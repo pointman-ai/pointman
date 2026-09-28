@@ -1,0 +1,359 @@
+import Foundation
+
+// Mirrors the server's JSON (snake_case keys are converted by the decoder).
+
+struct ProjectRef: Codable, Hashable {
+    let slug: String
+    let name: String
+}
+
+struct FileRef: Codable, Hashable, Identifiable {
+    let role: String
+    let name: String
+    let path: String?
+    let mime: String?
+    let size: Int?
+    let width: Int?
+    let height: Int?
+    let duration: Double?
+    let sha256: String
+    let url: String
+
+    var id: String { role + sha256 }
+    var aspect: CGFloat? {
+        guard let w = width, let h = height, w > 0, h > 0 else { return nil }
+        return CGFloat(w) / CGFloat(h)
+    }
+    var fileExtension: String { (name as NSString).pathExtension.lowercased() }
+}
+
+struct Version: Codable, Hashable, Identifiable {
+    let id: Int
+    let assetId: Int
+    let number: Int
+    let createdAt: Double
+    let caption: String?
+    let publishedBy: String?
+    let source: [String: JSONValue]?
+    let meta: [String: JSONValue]
+    let timeline: TimelineMeta?
+    let noteCount: Int
+    let files: [FileRef]
+    let pageUrl: String?
+
+    func file(_ role: String) -> FileRef? { files.first { $0.role == role } }
+    var thumb: FileRef? { file("thumb") ?? file("poster") ?? file("preview") ?? file("image") }
+    var date: Date { Date(timeIntervalSince1970: createdAt) }
+    var duration: Double? {
+        meta["duration"]?.double ?? file("video")?.duration ?? file("audio")?.duration
+    }
+}
+
+struct Asset: Codable, Hashable, Identifiable {
+    let id: Int
+    let path: String
+    let title: String
+    let kind: String
+    let project: ProjectRef
+    let createdAt: Double
+    let updatedAt: Double
+    let versionCount: Int
+    let openNotes: Int
+    let latest: Version?
+    var versions: [Version]?
+    var notes: [Note]?
+
+    var folder: String {
+        let parts = path.split(separator: "/").dropFirst().dropLast()
+        return parts.joined(separator: "/")
+    }
+    var updated: Date { Date(timeIntervalSince1970: updatedAt) }
+}
+
+struct FeedItem: Codable, Hashable, Identifiable {
+    let asset: Asset
+    let version: Version
+    var id: Int { version.id }
+}
+
+struct FeedPage: Codable {
+    let items: [FeedItem]
+    let next: String?
+}
+
+struct Project: Codable, Hashable, Identifiable {
+    let slug: String
+    let name: String
+    let createdAt: Double
+    let updatedAt: Double
+    let assetCount: Int
+    let kinds: [String: Int]
+    let coverUrl: String?
+    var id: String { slug }
+}
+
+struct NoteAsset: Codable, Hashable {
+    let title: String
+    let kind: String
+    let path: String
+    let project: ProjectRef
+}
+
+struct Note: Codable, Hashable, Identifiable {
+    let id: Int
+    let assetId: Int
+    let versionId: Int?
+    let body: String
+    let timecode: Double?
+    let x: Double?
+    let y: Double?
+    let author: String?
+    let createdAt: Double
+    let updatedAt: Double
+    let syncedAt: Double?
+    let resolved: Bool
+    let deleted: Bool
+    let syncInfo: [String: JSONValue]?
+    let asset: NoteAsset?
+    let versionNumber: Int?
+
+    var created: Date { Date(timeIntervalSince1970: createdAt) }
+    var markerFrame: Int? { syncInfo?["frame"]?.int }
+}
+
+struct ReviewRequest: Codable, Hashable, Identifiable {
+    let id: Int
+    let kind: String
+    let params: [String: JSONValue]
+    let status: String
+    let progress: Double?
+    let message: String?
+    let result: [String: JSONValue]?
+    let createdBy: String?
+    let claimedBy: String?
+    let createdAt: Double
+    let updatedAt: Double
+
+    var isOpen: Bool { status == "queued" || status == "running" }
+    // the decoder camel-cases dictionary keys too, so "asset_id" arrives as "assetId"
+    var resultAssetId: Int? { result?["assetId"]?.int }
+    var title: String {
+        switch kind {
+        case "resolve_render": return "Render " + (params["timeline"]?.string ?? "current timeline")
+        case "resolve_still": return "Grab current frame"
+        case "publish": return "Publish " + ((params["path"]?.string ?? "").split(separator: "/").last.map(String.init) ?? "")
+        case "rescan": return "Rescan the Mac"
+        default: return kind
+        }
+    }
+}
+
+struct ServerStatus: Codable {
+    struct Server: Codable { let version: String; let storage: String; let time: Double }
+    struct Counts: Codable {
+        let assets: Int
+        let versions: Int
+        let openNotes: Int
+        let openRequests: Int
+        let storedBytes: Int
+    }
+    let server: Server
+    let agents: [AgentStatus]
+    let counts: Counts
+}
+
+struct AgentStatus: Codable, Identifiable {
+    let name: String
+    let lastSeen: Double
+    let online: Bool
+    let info: AgentInfo
+    var id: String { name }
+}
+
+struct AgentInfo: Codable {
+    struct Queue: Codable {
+        let waiting: Int?
+        let queued: Int?
+        let active: [ActiveJob]?
+        let published: Int?
+        let failed: Int?
+    }
+    struct ActiveJob: Codable, Hashable {
+        let path: String?
+        let stage: String?
+        let progress: Double?
+        let started: Double?
+    }
+    struct Failure: Codable, Hashable {
+        let path: String
+        let error: String?
+        let attempts: Int?
+    }
+    let hostname: String?
+    let version: String?
+    let root: String?
+    let diskFreeGb: Double?
+    let queue: Queue?
+    let failures: [Failure]?
+    let resolve: ResolveStatus?
+    let lastScan: Double?
+    let lastError: String?
+}
+
+struct ResolveStatus: Codable {
+    struct Timeline: Codable {
+        let name: String
+        let fps: Double?
+        let duration: Double?
+        let timecode: String?
+        let startTimecode: String?
+        let videoTracks: Int?
+        let audioTracks: Int?
+        let markers: Int?
+    }
+    let connected: Bool
+    let reason: String?
+    let version: String?
+    let page: String?
+    let project: String?
+    let rendering: Bool?
+    let timelines: [String]?
+    let timeline: Timeline?
+}
+
+struct TimelineMeta: Codable, Hashable {
+    struct Track: Codable, Hashable {
+        let type: String
+        let index: Int
+        let name: String?
+        let clips: [Clip]
+    }
+    struct Clip: Codable, Hashable {
+        let name: String
+        let start: Double
+        let end: Double
+    }
+    struct Marker: Codable, Hashable {
+        let frame: Int
+        let color: String?
+        let name: String?
+        let note: String?
+        let duration: Double?
+        let custom: String?
+    }
+    let name: String
+    let project: String?
+    let fps: Double
+    let startFrame: Int?
+    let durationFrames: Int
+    let startTimecode: String?
+    let width: Int?
+    let height: Int?
+    let tracks: [Track]
+    let markers: [Marker]
+
+    var duration: Double { Double(durationFrames) / max(fps, 1) }
+}
+
+struct FileListing: Codable {
+    let updatedAt: Double?
+    let root: String?
+    let path: String
+    let entries: [FileEntry]
+}
+
+struct FileEntry: Codable, Hashable, Identifiable {
+    let name: String
+    let path: String
+    let dir: Bool
+    let size: Int?
+    let mtime: Double?
+    let kind: String?
+    let count: Int?
+    let assetId: Int?
+    var id: String { path }
+}
+
+struct Me: Codable {
+    let name: String
+    let role: String
+}
+
+// MARK: - request bodies
+
+struct NoteBody: Encodable {
+    let body: String
+    let versionId: Int?
+    let timecode: Double?
+    let x: Double?
+    let y: Double?
+}
+
+struct NotePatchBody: Encodable {
+    var body: String? = nil
+    var resolved: Bool? = nil
+}
+
+struct RequestBody: Encodable {
+    let kind: String
+    let params: [String: JSONValue]
+}
+
+struct CancelBody: Encodable {
+    let status = "cancelled"
+}
+
+struct PushRegisterBody: Encodable {
+    let token: String
+    let deviceName: String
+    let environment: String
+}
+
+// MARK: - JSON values of unknown shape (meta, params, results)
+
+enum JSONValue: Codable, Hashable {
+    case string(String)
+    case number(Double)
+    case bool(Bool)
+    case object([String: JSONValue])
+    case array([JSONValue])
+    case null
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let b = try? c.decode(Bool.self) { self = .bool(b) }
+        else if let n = try? c.decode(Double.self) { self = .number(n) }
+        else if let s = try? c.decode(String.self) { self = .string(s) }
+        else if let a = try? c.decode([JSONValue].self) { self = .array(a) }
+        else { self = .object(try c.decode([String: JSONValue].self)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .string(let s): try c.encode(s)
+        case .number(let n): try c.encode(n)
+        case .bool(let b): try c.encode(b)
+        case .object(let o): try c.encode(o)
+        case .array(let a): try c.encode(a)
+        case .null: try c.encodeNil()
+        }
+    }
+
+    var string: String? { if case .string(let s) = self { return s }; return nil }
+    var double: Double? { if case .number(let n) = self { return n }; return nil }
+    var int: Int? { double.map { Int($0) } }
+    var bool: Bool? { if case .bool(let b) = self { return b }; return nil }
+
+    var display: String {
+        switch self {
+        case .string(let s): return s
+        case .number(let n): return n == n.rounded() && abs(n) < 1e15 ? String(Int(n)) : String(format: "%.2f", n)
+        case .bool(let b): return b ? "yes" : "no"
+        case .array(let a): return a.map(\.display).joined(separator: ", ")
+        case .object: return "…"
+        case .null: return "–"
+        }
+    }
+}

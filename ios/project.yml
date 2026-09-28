@@ -1,0 +1,80 @@
+# Generate the Xcode project with:  cd ios && xcodegen
+name: Dailies
+options:
+  bundleIdPrefix: ai.aurelio
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: 73UM3JNDJ3
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+targets:
+  Dailies:
+    type: application
+    platform: iOS
+    sources:
+      - path: Dailies
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.aurelio.dailies
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Dailies/Info.plist
+    info:
+      path: Dailies/Info.plist
+      properties:
+        CFBundleDisplayName: Dailies
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen:
+          UIColorName: AccentColor
+        UIApplicationSupportsIndirectInputEvents: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSAppTransportSecurity:
+          # the local phase talks plain HTTP to the Mac; the Hetzner server uses HTTPS
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: Dailies connects to the review server running on your Mac while you're on the same Wi-Fi.
+        NSCameraUsageDescription: Scan the pairing QR code that `dailies pair` shows on your Mac.
+        CFBundleURLTypes:
+          - CFBundleURLName: ai.aurelio.dailies
+            CFBundleURLSchemes: [dailies]
+        UIBackgroundModes: [fetch, audio]
+        BGTaskSchedulerPermittedIdentifiers: [ai.aurelio.dailies.refresh]
+        ITSAppUsesNonExemptEncryption: false
+  DailiesUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: DailiesUITests
+    dependencies:
+      - target: Dailies
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.aurelio.dailies.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Dailies
+schemes:
+  Dailies:
+    build:
+      targets:
+        Dailies: all
+        DailiesUITests: [test]
+    test:
+      targets:
+        - DailiesUITests

@@ -1,0 +1,355 @@
+import SwiftUI
+
+/// The Mac's side of things: is it online, what's it working on, Resolve, and
+/// requests that run on the Mac (renders, stills, publishing old files).
+struct MacView: View {
+    @Environment(AppModel.self) private var model
+    @State private var requests: [ReviewRequest] = []
+    @State private var toast: String?
+    @State private var renderTimeline: String?
+
+    var body: some View {
+        List {
+            agentSection
+            resolveSection
+            Section("Requests") {
+                if requests.isEmpty {
+                    Text("Nothing asked of the Mac yet.").foregroundStyle(.secondary)
+                }
+                ForEach(requests.prefix(8)) { r in RequestRow(request: r) }
+                if requests.count > 8 {
+                    NavigationLink("All requests", value: Route.requests)
+                }
+            }
+            Section {
+                NavigationLink(value: Route.folder("")) {
+                    Label("Files on the Mac", systemImage: "folder")
+                }
+                Button {
+                    Task { await ask("rescan", [:], "Rescan requested") }
+                } label: {
+                    Label("Rescan for new files", systemImage: "arrow.triangle.2.circlepath")
+                }
+            } footer: {
+                Text("Browse everything in the watched folder, including files from before dailies was set up, and ask the Mac to publish them.")
+            }
+            serverSection
+        }
+        .navigationTitle("Mac")
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
+        .refreshable { await refresh() }
+        .task {
+            while !Task.isCancelled {
+                await refresh()
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let toast {
+                Text(toast).font(.footnote.weight(.medium)).padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(.regularMaterial, in: Capsule()).padding(.bottom, 20)
+            }
+        }
+    }
+
+    // MARK: sections
+
+    @ViewBuilder
+    private var agentSection: some View {
+        Section("Mac") {
+            if let agent = model.agent {
+                HStack(spacing: 10) {
+                    StatusDot(online: agent.online)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(agent.info.hostname ?? agent.name).font(.headline)
+                        Text(agent.online ? "Online · checked in \(Fmt.ago(agent.lastSeen))" : "Offline · last seen \(Fmt.ago(agent.lastSeen))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if let gb = agent.info.diskFreeGb {
+                        Text("\(Int(gb)) GB free").font(.caption).foregroundStyle(gb < 20 ? .orange : .secondary)
+                    }
+                }
+                if let q = agent.info.queue {
+                    ForEach(Array((q.active ?? []).enumerated()), id: \.offset) { _, job in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text((job.path ?? "").split(separator: "/").last.map(String.init) ?? "…").lineLimit(1)
+                                Spacer()
+                                Text(job.stage ?? "").font(.caption).foregroundStyle(.secondary)
+                            }
+                            if let p = job.progress { ProgressView(value: p) } else { ProgressView().progressViewStyle(.linear) }
+                        }
+                    }
+                    HStack {
+                        stat("\(q.waiting ?? 0)", "settling")
+                        stat("\(q.queued ?? 0)", "queued")
+                        stat("\(q.published ?? 0)", "published")
+                        stat("\(q.failed ?? 0)", "failed", warn: (q.failed ?? 0) > 0)
+                    }
+                }
+                if let failures = agent.info.failures, !failures.isEmpty {
+                    DisclosureGroup("Recent failures") {
+                        ForEach(failures, id: \.path) { f in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(f.path).font(.caption.weight(.medium))
+                                Text(f.error ?? "").font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            } else if let error = model.statusError {
+                Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary)
+            } else {
+                Text("The Mac agent hasn't checked in yet. Run `dailies agent run` on the Mac.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var resolveSection: some View {
+        let resolve = model.agent?.info.resolve
+        Section {
+            if let r = resolve, r.connected {
+                LabeledContent("Project", value: r.project ?? "–")
+                if let tl = r.timeline {
+                    LabeledContent("Timeline", value: tl.name)
+                    LabeledContent("Playhead", value: "\(tl.timecode ?? "–") of \(Fmt.timecode(tl.duration))")
+                    LabeledContent("Tracks", value: "\(tl.videoTracks ?? 0) video · \(tl.audioTracks ?? 0) audio · \(tl.markers ?? 0) markers")
+                }
+                LabeledContent("Page", value: (r.page ?? "–").capitalized)
+                if r.rendering == true { Label("Rendering…", systemImage: "gearshape.2").foregroundStyle(.orange) }
+            } else {
+                Label(resolve?.reason ?? (model.macOnline ? "Not connected" : "Mac offline"), systemImage: "exclamationmark.circle")
+                    .foregroundStyle(.secondary)
+            }
+            if let timelines = resolve?.timelines, timelines.count > 1 {
+                Picker("Render", selection: $renderTimeline) {
+                    Text("Current timeline").tag(String?.none)
+                    ForEach(timelines, id: \.self) { Text($0).tag(Optional($0)) }
+                }
+            }
+            Button {
+                var params: [String: JSONValue] = [:]
+                if let t = renderTimeline { params["timeline"] = .string(t) }
+                Task { await ask("resolve_render", params, "Render queued") }
+            } label: {
+                Label("Render a preview", systemImage: "play.rectangle.on.rectangle")
+            }
+            Button {
+                Task { await ask("resolve_still", [:], "Frame grab queued") }
+            } label: {
+                Label("Grab the current frame", systemImage: "camera.viewfinder")
+            }
+        } header: {
+            Text("DaVinci Resolve")
+        } footer: {
+            Text("A preview render is a 720p copy of the whole timeline, published as a new version with the timeline layout. Notes on it become markers in Resolve. Resolve is busy while it renders.")
+        }
+    }
+
+    private var serverSection: some View {
+        Section("Server") {
+            if let s = model.status {
+                LabeledContent("Address", value: model.api?.baseURL.absoluteString ?? "–")
+                LabeledContent("Storage", value: "\(s.server.storage) · \(Fmt.bytes(s.counts.storedBytes))")
+                LabeledContent("Library", value: "\(s.counts.assets) items · \(s.counts.versions) versions")
+                LabeledContent("Version", value: s.server.version)
+            } else if let e = model.statusError {
+                Text(e).foregroundStyle(.red)
+            }
+        }
+    }
+
+    private func stat(_ value: String, _ label: String, warn: Bool = false) -> some View {
+        VStack(spacing: 1) {
+            Text(value).font(.headline.monospacedDigit()).foregroundStyle(warn ? .orange : .primary)
+            Text(label).font(.caption2).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: actions
+
+    private func refresh() async {
+        await model.refreshStatus()
+        if let api = model.api, let r = try? await api.requests() { requests = r }
+    }
+
+    private func ask(_ kind: String, _ params: [String: JSONValue], _ message: String) async {
+        guard let api = model.api else { return }
+        do {
+            _ = try await api.createRequest(kind, params: params)
+            flash(model.macOnline ? message : message + ": runs when the Mac is back")
+            await refresh()
+        } catch { flash(error.localizedDescription) }
+    }
+
+    private func flash(_ message: String) {
+        withAnimation { toast = message }
+        Task {
+            try? await Task.sleep(for: .seconds(2.5))
+            withAnimation { if toast == message { toast = nil } }
+        }
+    }
+}
+
+struct RequestRow: View {
+    @Environment(AppModel.self) private var model
+    let request: ReviewRequest
+
+    var body: some View {
+        let content = VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                icon
+                Text(request.title).lineLimit(1)
+                Spacer()
+                Text(Fmt.ago(request.createdAt)).font(.caption2).foregroundStyle(.secondary)
+            }
+            if request.status == "running", let p = request.progress {
+                ProgressView(value: p / 100)
+            }
+            if let m = request.message, !m.isEmpty {
+                Text(m).font(.caption).foregroundStyle(request.status == "failed" ? .red : .secondary).lineLimit(2)
+            }
+        }
+        Group {
+            if let id = request.resultAssetId, request.status == "done" {
+                NavigationLink(value: Route.asset(id)) { content }
+            } else {
+                content
+            }
+        }
+        .swipeActions {
+            if request.isOpen {
+                Button("Cancel", role: .destructive) {
+                    Task { _ = try? await model.api?.cancelRequest(request.id) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var icon: some View {
+        switch request.status {
+        case "queued": Image(systemName: "clock").foregroundStyle(.secondary)
+        case "running": ProgressView().controlSize(.mini)
+        case "done": Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        case "failed": Image(systemName: "xmark.octagon.fill").foregroundStyle(.red)
+        default: Image(systemName: "minus.circle").foregroundStyle(.secondary)
+        }
+    }
+}
+
+struct RequestsView: View {
+    @Environment(AppModel.self) private var model
+    @State private var requests: [ReviewRequest] = []
+
+    var body: some View {
+        List(requests) { RequestRow(request: $0) }
+            .navigationTitle("Requests")
+            .task {
+                while !Task.isCancelled {
+                    if let api = model.api, let r = try? await api.requests() { requests = r }
+                    try? await Task.sleep(for: .seconds(3))
+                }
+            }
+    }
+}
+
+struct FileBrowserView: View {
+    @Environment(AppModel.self) private var model
+    let path: String
+    @State private var listing: FileListing?
+    @State private var error: String?
+    @State private var query = ""
+    @State private var confirm: FileEntry?
+    @State private var toast: String?
+
+    var body: some View {
+        List {
+            if let listing {
+                if path.isEmpty, let updated = listing.updatedAt {
+                    Text("As of \(Fmt.ago(updated)) · \(listing.root ?? "")").font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(entries(listing)) { entry in
+                    if entry.dir {
+                        NavigationLink(value: Route.folder(entry.path)) {
+                            row(entry, icon: "folder.fill", detail: "\(entry.count ?? 0) files · \(Fmt.bytes(entry.size))")
+                        }
+                        .contextMenu {
+                            Button("Publish everything in here") { confirm = entry }
+                        }
+                    } else if let id = entry.assetId {
+                        NavigationLink(value: Route.asset(id)) {
+                            row(entry, icon: Kind.icon(entry.kind ?? ""), detail: "\(Fmt.bytes(entry.size)) · published", published: true)
+                        }
+                    } else {
+                        Button { confirm = entry } label: {
+                            row(entry, icon: Kind.icon(entry.kind ?? ""), detail: "\(Fmt.bytes(entry.size)) · \(Fmt.ago(entry.mtime))")
+                        }
+                        .foregroundStyle(.primary)
+                    }
+                }
+            } else if let error {
+                Text(error).foregroundStyle(.red)
+            } else {
+                ProgressView()
+            }
+        }
+        .navigationTitle(path.isEmpty ? "Files on the Mac" : String(path.split(separator: "/").last ?? ""))
+        .searchable(text: $query, prompt: "Filter")
+        .task { await load() }
+        .refreshable { await load() }
+        .confirmationDialog(confirm.map { "Publish \($0.name)?" } ?? "", isPresented: Binding(
+            get: { confirm != nil }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible) {
+            Button(confirm?.dir == true ? "Publish all \(confirm?.count ?? 0) files" : "Publish") {
+                if let entry = confirm { Task { await publish(entry) } }
+            }
+        } message: {
+            Text(model.macOnline ? "The Mac makes a phone-sized copy and uploads it."
+                                 : "The Mac is offline; it will do this when it's back.")
+        }
+        .overlay(alignment: .bottom) {
+            if let toast {
+                Text(toast).font(.footnote.weight(.medium)).padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(.regularMaterial, in: Capsule()).padding(.bottom, 20)
+            }
+        }
+    }
+
+    private func entries(_ listing: FileListing) -> [FileEntry] {
+        query.isEmpty ? listing.entries : listing.entries.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
+
+    private func row(_ e: FileEntry, icon: String, detail: String, published: Bool = false) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon).foregroundStyle(e.dir ? Color.accentColor : Kind.color(e.kind ?? "")).frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(e.name).lineLimit(1)
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if published { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+        }
+    }
+
+    private func load() async {
+        guard let api = model.api else { return }
+        do {
+            listing = try await api.files(path: path)
+            error = nil
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func publish(_ entry: FileEntry) async {
+        guard let api = model.api else { return }
+        do {
+            _ = try await api.createRequest("publish", params: ["path": .string(entry.path)])
+            withAnimation { toast = "Queued for the Mac" }
+            try? await Task.sleep(for: .seconds(2))
+            withAnimation { toast = nil }
+        } catch { self.error = error.localizedDescription }
+    }
+}

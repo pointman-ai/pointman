@@ -210,6 +210,38 @@ def cmd_status(args) -> None:
             print(f"  Resolve: {r.get('reason', 'not connected')}")
 
 
+def cmd_storage(args) -> None:
+    """Copy local blobs into the S3 bucket set in the environment (after moving
+    the data folder to the server and switching DAILIES_STORAGE to s3), or
+    report what's stored and what isn't referenced any more."""
+    from .server import db, storage
+
+    data_dir = _data_dir(args)
+    conn = db.connect(data_dir / "dailies.db")
+    rows = conn.execute("SELECT sha256, size, mime FROM blobs").fetchall()
+    if args.action == "stats":
+        total = sum(r["size"] for r in rows)
+        orphans = conn.execute("SELECT COUNT(*) FROM blobs WHERE sha256 NOT IN (SELECT sha256 FROM files)").fetchone()[0]
+        print(f"{len(rows)} blobs, {total / 1e9:.2f} GB, {orphans} unreferenced")
+        return
+    local = storage.LocalStorage(data_dir / "blobs")
+    os.environ["DAILIES_STORAGE"] = "s3"
+    remote = storage.from_env(data_dir)
+    done = 0
+    for i, r in enumerate(rows, 1):
+        path = local.local_path(r["sha256"])
+        if path is None or remote.has(r["sha256"]):
+            continue
+        tmp = path.with_suffix(".upload")
+        import shutil
+
+        shutil.copy2(path, tmp)
+        remote.put_file(r["sha256"], tmp, r["mime"])
+        done += 1
+        print(f"\r{i}/{len(rows)} uploaded {done}", end="", flush=True)
+    print(f"\nuploaded {done} blobs; set DAILIES_STORAGE=s3 and restart the server")
+
+
 def cmd_setup_local(args) -> None:
     """Local phase: the server runs on this Mac. Creates tokens, the agent config
     and a pairing code. Run once."""
@@ -332,6 +364,11 @@ def main(argv: list[str] | None = None) -> None:
 
     st = sub.add_parser("status", help="server and agent status")
     st.set_defaults(func=cmd_status)
+
+    so = sub.add_parser("storage", help="blob storage: stats, or copy local blobs to S3")
+    so.add_argument("action", choices=["stats", "push-s3"])
+    so.add_argument("--data")
+    so.set_defaults(func=cmd_storage)
 
     sl = sub.add_parser("setup-local", help="one-time setup with the server on this Mac")
     sl.add_argument("--root", default="~/Documents/youtube")

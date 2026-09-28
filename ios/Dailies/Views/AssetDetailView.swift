@@ -1,0 +1,477 @@
+import SwiftUI
+
+struct AssetDetailView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let assetId: Int
+    var initialSeek: Double?
+
+    @State private var asset: Asset?
+    @State private var versionId: Int?
+    @State private var player = PlayerModel()
+    @State private var error: String?
+
+    @State private var noteText = ""
+    @State private var stampTime = true
+    @State private var pinMode = false
+    @State private var pendingPin: CGPoint?
+    @State private var sending = false
+    @FocusState private var composing: Bool
+
+    @State private var zoom: FileRef?
+    @State private var fullPage: URL?
+    @State private var comparing: CompareItem?
+    @State private var confirmDelete = false
+    @State private var toast: String?
+    @State private var offline = false
+
+    private var versions: [Version] { asset?.versions ?? [] }
+    private var version: Version? { versions.first { $0.id == versionId } ?? asset?.latest }
+    private var kind: String { asset?.kind ?? "" }
+    private var isTimed: Bool { ["video", "audio", "timeline"].contains(kind) }
+    private var notes: [Note] { asset?.notes ?? [] }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if let asset, let version {
+                    viewer(asset, version)
+                    header(asset, version)
+                    if let caption = version.caption, !caption.isEmpty {
+                        Text(caption).font(.callout)
+                            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                    }
+                    notesSection(asset, version)
+                    details(asset, version)
+                } else if let error {
+                    ContentUnavailableView("Couldn't load", systemImage: "exclamationmark.triangle", description: Text(error))
+                } else {
+                    ProgressView().frame(maxWidth: .infinity, minHeight: 300)
+                }
+            }
+            .padding()
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .navigationTitle(asset?.title ?? "")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { menu } }
+        .task { await load() }
+        .task(id: version?.id) { loadMedia() }
+        .onDisappear { player.player.pause() }
+        .sheet(item: $zoom) { ZoomableImageView(file: $0) }
+        .fullScreenCover(item: $fullPage) { url in FullScreenPage(url: url, title: asset?.title ?? "") }
+        .fullScreenCover(item: $comparing) { c in
+            CompareView(before: c.before, after: c.after, beforeLabel: c.beforeLabel, afterLabel: c.afterLabel)
+        }
+        .confirmationDialog("Delete this from the review server?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete all versions", role: .destructive) { Task { await deleteAsset() } }
+        } message: {
+            Text("The files on the Mac aren't touched. If the file changes again it will be published again.")
+        }
+        .overlay(alignment: .bottom) {
+            if let toast {
+                Text(toast).font(.footnote.weight(.medium)).padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(.regularMaterial, in: Capsule()).padding(.bottom, 20)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+    }
+
+    // MARK: viewer
+
+    @ViewBuilder
+    private func viewer(_ asset: Asset, _ v: Version) -> some View {
+        switch asset.kind {
+        case "video", "timeline":
+            VideoView(player: player.player)
+                .aspectRatio(v.file("video")?.aspect ?? 16 / 9, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+            if let meta = v.timeline {
+                TimelineStrip(meta: meta, notes: notes.filter { $0.versionId == v.id }, player: player)
+            }
+        case "audio":
+            AudioScrubber(player: player, waveform: v.file("waveform"),
+                          marks: notes.compactMap { $0.versionId == v.id ? $0.timecode : nil })
+        case "image":
+            PinnedImage(file: v.file("image"), notes: notes.filter { $0.versionId == v.id }, pinMode: pinMode,
+                        pending: pendingPin, onTap: { pendingPin = $0; composing = true },
+                        onOpen: { zoom = v.file("image") })
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+        case "model":
+            ModelViewer(usdz: v.file("usdz"), preview: v.file("preview"))
+        case "page":
+            if let page = v.pageUrl, let api = model.api {
+                WebPage(url: api.url(page))
+                    .frame(height: 540)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(.quaternary))
+                Button { fullPage = api.url(page) } label: {
+                    Label("Open full screen", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+                .buttonStyle(.bordered)
+            }
+        case "document":
+            if let doc = v.file("document") { DocumentViewer(file: doc) }
+        default:
+            RemoteImage(file: v.thumb, contentMode: .fit)
+        }
+    }
+
+    private func loadMedia() {
+        guard let v = version, let api = model.api else { return }
+        guard let file = v.file("video") ?? v.file("audio") else { return }
+        let url = MediaCache.shared.isOffline(file) ? MediaCache.shared.offlineURL(for: file) : api.url(file.url)
+        let seek = player.url == nil ? initialSeek : nil
+        player.load(url, duration: file.duration ?? v.duration, seek: seek)
+        offline = MediaCache.shared.isOffline(file)
+    }
+
+    // MARK: header
+
+    private func header(_ asset: Asset, _ v: Version) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(asset.title).font(.title3.bold()).textSelection(.enabled)
+                    Text(asset.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+                Spacer()
+                KindBadge(kind: asset.kind)
+            }
+            if versions.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(versions) { ver in
+                            let on = ver.id == v.id
+                            Button { versionId = ver.id } label: {
+                                VStack(spacing: 1) {
+                                    Text("v\(ver.number)").font(.caption.weight(.bold))
+                                    Text(Fmt.ago(ver.createdAt)).font(.system(size: 9))
+                                }
+                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .background(on ? Color.accentColor : Color.secondary.opacity(0.15), in: Capsule())
+                                .foregroundStyle(on ? Color.white : Color.primary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                if let other = compareTarget(v), let a = compareFile(v), let b = compareFile(other) {
+                    Button {
+                        comparing = CompareItem(before: b, after: a, beforeLabel: "v\(other.number)", afterLabel: "v\(v.number)")
+                    } label: {
+                        Label("Compare with v\(other.number)", systemImage: "square.split.2x1")
+                    }
+                    .buttonStyle(.bordered).controlSize(.small)
+                }
+            }
+            HStack(spacing: 12) {
+                Label(Fmt.ago(v.createdAt), systemImage: "clock")
+                if let by = v.publishedBy { Label(by, systemImage: "person") }
+                if offline { Label("Offline", systemImage: "arrow.down.circle.fill") }
+            }
+            .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func compareTarget(_ v: Version) -> Version? {
+        guard ["image", "model", "video", "timeline"].contains(kind) else { return nil }
+        return versions.first { $0.number < v.number } ?? versions.first { $0.number > v.number }
+    }
+
+    private func compareFile(_ v: Version) -> FileRef? {
+        v.file("image") ?? v.file("preview") ?? v.file("poster")
+    }
+
+    // MARK: notes
+
+    private func notesSection(_ asset: Asset, _ v: Version) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Notes").font(.headline)
+                if asset.openNotes > 0 { Text("\(asset.openNotes) open").font(.caption).foregroundStyle(.secondary) }
+                Spacer()
+                if kind == "timeline" {
+                    Text("Become markers in Resolve").font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            composer
+            ForEach(notes) { note in
+                NoteRow(note: note, otherVersion: note.versionId != v.id ? note.versionNumber : nil,
+                        pinIndex: pinIndex(note, v),
+                        onSeek: { t in player.seek(t, play: true) },
+                        onToggle: { Task { await toggle(note) } },
+                        onDelete: { Task { await deleteNote(note) } })
+            }
+        }
+    }
+
+    private func pinIndex(_ note: Note, _ v: Version) -> Int? {
+        guard note.x != nil, note.versionId == v.id else { return nil }
+        return notes.filter { $0.x != nil && $0.versionId == v.id }.firstIndex(of: note).map { $0 + 1 }
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField(isTimed ? "Note at \(Fmt.timecode(player.time))…" : "Add a note…", text: $noteText, axis: .vertical)
+                .lineLimit(1...6)
+                .focused($composing)
+                .accessibilityIdentifier("note-field")
+                .padding(10)
+                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+            HStack(spacing: 8) {
+                if isTimed {
+                    Toggle(isOn: $stampTime) {
+                        Label(Fmt.timecode(player.time), systemImage: "clock").font(.caption.monospacedDigit())
+                    }
+                    .toggleStyle(.button).controlSize(.small)
+                }
+                if kind == "image" {
+                    Toggle(isOn: $pinMode) {
+                        Label(pendingPin == nil ? "Pin" : "Pinned", systemImage: pendingPin == nil ? "mappin" : "mappin.circle.fill")
+                            .font(.caption)
+                    }
+                    .toggleStyle(.button).controlSize(.small)
+                    .accessibilityIdentifier("pin-toggle")
+                    .onChange(of: pinMode) { _, on in if !on { pendingPin = nil } }
+                }
+                Spacer()
+                Button {
+                    Task { await sendNote() }
+                } label: {
+                    if sending { ProgressView() } else { Label("Add", systemImage: "arrow.up.circle.fill") }
+                }
+                .buttonStyle(.borderedProminent).controlSize(.small)
+                .accessibilityIdentifier("note-add")
+                .disabled(noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
+            }
+        }
+    }
+
+    // MARK: details
+
+    private func details(_ asset: Asset, _ v: Version) -> some View {
+        DisclosureGroup("Details") {
+            VStack(alignment: .leading, spacing: 6) {
+                row("Project", asset.project.name)
+                row("Versions", "\(asset.versionCount)")
+                row("Published", v.date.formatted(date: .abbreviated, time: .shortened))
+                ForEach(v.meta.keys.sorted().filter { isScalar(v.meta[$0]) }, id: \.self) { key in
+                    row(Fmt.label(forKey: key), format(key, v.meta[key]!))
+                }
+                ForEach(v.files) { f in
+                    row("File: \(f.role)", "\(f.name) · \(Fmt.bytes(f.size))")
+                }
+            }
+            .padding(.top, 6)
+        }
+        .font(.subheadline)
+    }
+
+    private func row(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .top) {
+            Text(label).foregroundStyle(.secondary)
+            Spacer()
+            Text(value).multilineTextAlignment(.trailing).textSelection(.enabled)
+        }
+        .font(.caption)
+    }
+
+    private func isScalar(_ value: JSONValue?) -> Bool {
+        switch value {
+        case .string, .number, .bool: return true
+        case .array(let items): return items.count <= 6 && !items.contains { if case .object = $0 { return true }; return false }
+        default: return false
+        }
+    }
+
+    private func format(_ key: String, _ value: JSONValue) -> String {
+        switch key {
+        case "bytes": return Fmt.bytes(value.int)
+        case "duration": return Fmt.timecode(value.double)
+        case "bitrate": return value.double.map { String(format: "%.1f Mbps", $0 / 1e6) } ?? value.display
+        case "renderedAt", "lastScan": return value.double.map { Fmt.ago($0) } ?? value.display
+        default: return value.display
+        }
+    }
+
+    // MARK: menu
+
+    private var menu: some View {
+        Menu {
+            if let v = version, let main = mainFile(v) {
+                if offline {
+                    Button { Task { await MediaCache.shared.removeOffline(main); offline = false; show("Removed offline copy") } } label: {
+                        Label("Remove offline copy", systemImage: "arrow.down.circle.dotted")
+                    }
+                } else {
+                    Button { Task { await saveOffline(main) } } label: { Label("Save offline", systemImage: "arrow.down.circle") }
+                }
+                if let api = model.api {
+                    ShareLink(item: api.url(v.pageUrl ?? main.url)) { Label("Share link (24 h)", systemImage: "square.and.arrow.up") }
+                }
+            }
+            if let asset {
+                if asset.kind == "timeline", let tl = version?.timeline {
+                    Button { Task { await request("resolve_render", ["timeline": .string(tl.name)], "Render queued on the Mac") } } label: {
+                        Label("Render a fresh preview", systemImage: "arrow.clockwise")
+                    }
+                } else if !asset.path.hasPrefix("resolve/") {
+                    Button { Task { await request("publish", ["path": .string(asset.path)], "Asked the Mac to republish") } } label: {
+                        Label("Republish from the Mac", systemImage: "arrow.clockwise")
+                    }
+                }
+                Button { UIPasteboard.general.string = asset.path; show("Path copied") } label: {
+                    Label("Copy path", systemImage: "doc.on.doc")
+                }
+                Button(role: .destructive) { confirmDelete = true } label: { Label("Delete from server", systemImage: "trash") }
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+    }
+
+    private func mainFile(_ v: Version) -> FileRef? {
+        v.file("video") ?? v.file("audio") ?? v.file("usdz") ?? v.file("image") ?? v.file("document")
+    }
+
+    // MARK: actions
+
+    private func load() async {
+        guard let api = model.api else { return }
+        do {
+            let a = try await api.asset(assetId)
+            asset = a
+            if versionId == nil || !(a.versions ?? []).contains(where: { $0.id == versionId }) {
+                versionId = a.latest?.id
+            }
+            error = nil
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func sendNote() async {
+        guard let api = model.api, let v = version else { return }
+        sending = true
+        defer { sending = false }
+        let body = NoteBody(body: noteText.trimmingCharacters(in: .whitespacesAndNewlines), versionId: v.id,
+                            timecode: isTimed && stampTime ? player.time : nil,
+                            x: pendingPin.map { Double($0.x) }, y: pendingPin.map { Double($0.y) })
+        do {
+            _ = try await api.addNote(asset: assetId, body)
+            noteText = ""
+            pendingPin = nil
+            pinMode = false
+            composing = false
+            await load()
+            await model.refreshStatus()
+        } catch { show(error.localizedDescription) }
+    }
+
+    private func toggle(_ note: Note) async {
+        guard let api = model.api else { return }
+        _ = try? await api.patchNote(note.id, NotePatchBody(resolved: !note.resolved))
+        await load()
+        await model.refreshStatus()
+    }
+
+    private func deleteNote(_ note: Note) async {
+        guard let api = model.api else { return }
+        try? await api.deleteNote(note.id)
+        await load()
+    }
+
+    private func deleteAsset() async {
+        guard let api = model.api else { return }
+        do {
+            try await api.deleteAsset(assetId)
+            dismiss()
+        } catch { show(error.localizedDescription) }
+    }
+
+    private func saveOffline(_ file: FileRef) async {
+        guard let api = model.api else { return }
+        show("Downloading…")
+        do {
+            _ = try await MediaCache.shared.download(file, from: api.url(file.url))
+            offline = true
+            show("Saved for offline viewing")
+        } catch { show(error.localizedDescription) }
+    }
+
+    private func request(_ kind: String, _ params: [String: JSONValue], _ message: String) async {
+        guard let api = model.api else { return }
+        do {
+            _ = try await api.createRequest(kind, params: params)
+            show(model.macOnline ? message : message + " (when it's back online)")
+        } catch { show(error.localizedDescription) }
+    }
+
+    private func show(_ message: String) {
+        withAnimation { toast = message }
+        Task {
+            try? await Task.sleep(for: .seconds(2.5))
+            withAnimation { if toast == message { toast = nil } }
+        }
+    }
+}
+
+struct CompareItem: Identifiable {
+    let before: FileRef
+    let after: FileRef
+    let beforeLabel: String
+    let afterLabel: String
+    var id: String { before.sha256 + after.sha256 }
+}
+
+extension URL: @retroactive Identifiable {
+    public var id: String { absoluteString }
+}
+
+struct NoteRow: View {
+    let note: Note
+    var otherVersion: Int?
+    var pinIndex: Int?
+    var onSeek: (Double) -> Void
+    var onToggle: () -> Void
+    var onDelete: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Button(action: onToggle) {
+                Image(systemName: note.resolved ? "checkmark.circle.fill" : "circle")
+                    .font(.title3).foregroundStyle(note.resolved ? Color.green : Color.secondary)
+            }
+            .buttonStyle(.plain)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    if let t = note.timecode {
+                        Button { onSeek(t) } label: {
+                            Text(Fmt.timecode(t)).font(.caption.monospacedDigit().weight(.semibold))
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Color.accentColor.opacity(0.15), in: Capsule())
+                        }
+                        .buttonStyle(.plain).foregroundStyle(.tint)
+                    }
+                    if let pinIndex {
+                        Text("\(pinIndex)").font(.caption2.bold()).foregroundStyle(.white)
+                            .frame(width: 18, height: 18).background(Color.accentColor, in: Circle())
+                    }
+                    if let otherVersion { Text("v\(otherVersion)").font(.caption2).foregroundStyle(.secondary) }
+                    Spacer()
+                    SyncBadge(note: note)
+                }
+                Text(note.body).strikethrough(note.resolved, color: .secondary)
+                    .foregroundStyle(note.resolved ? .secondary : .primary)
+                Text("\(note.author ?? "") · \(Fmt.ago(note.createdAt))").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .padding(10)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+        .contextMenu {
+            Button(note.resolved ? "Reopen" : "Resolve", action: onToggle)
+            Button("Copy text") { UIPasteboard.general.string = note.body }
+            Button("Delete", role: .destructive, action: onDelete)
+        }
+    }
+}

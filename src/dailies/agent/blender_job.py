@@ -65,6 +65,22 @@ def bounds(objs):
     return (lo + hi) / 2, max((hi - lo).length / 2, 0.01)
 
 
+if not args.no_usdz:
+    usdz = out / "model.usdz"
+    # Y-up like SceneKit and AR Quick Look expect; textures capped for the phone.
+    # Options vary between Blender versions, so pass only the ones this one has.
+    wanted = {"export_materials": True, "generate_preview_surface": True, "convert_orientation": True,
+              "export_global_forward_selection": "NEGATIVE_Z", "export_global_up_selection": "Y",
+              "export_textures_mode": "NEW", "usdz_downscale_size": "2048"}
+    known = {p.identifier for p in bpy.ops.wm.usd_export.get_rna_type().properties}
+    try:
+        bpy.ops.wm.usd_export(filepath=str(usdz), **{k: v for k, v in wanted.items() if k in known})
+    except Exception as e:  # noqa: BLE001 - report and carry on with the preview alone
+        info["warnings"].append(f"usdz export failed: {e}")
+    if usdz.exists() and usdz.stat().st_size > args.max_usdz_mb * 1024 * 1024:
+        info["warnings"].append(f"usdz is {usdz.stat().st_size / 1e6:.0f} MB; skipped")
+        usdz.unlink()
+
 if scene.camera is None:
     # frame everything from a three-quarter view
     center, radius = bounds(meshes or visible)
@@ -107,18 +123,5 @@ scene.render.image_settings.file_format = "PNG"
 scene.render.filepath = str(out / "preview.png")
 scene.render.film_transparent = False
 bpy.ops.render.render(write_still=True)
-
-if not args.no_usdz:
-    usdz = out / "model.usdz"
-    try:
-        bpy.ops.wm.usd_export(filepath=str(usdz), export_materials=True, generate_preview_surface=True,
-                              export_textures=True)
-    except TypeError:
-        bpy.ops.wm.usd_export(filepath=str(usdz))
-    except Exception as e:  # noqa: BLE001 - report and carry on with the preview alone
-        info["warnings"].append(f"usdz export failed: {e}")
-    if usdz.exists() and usdz.stat().st_size > args.max_usdz_mb * 1024 * 1024:
-        info["warnings"].append(f"usdz is {usdz.stat().st_size / 1e6:.0f} MB; skipped")
-        usdz.unlink()
 
 (out / "info.json").write_text(json.dumps(info))

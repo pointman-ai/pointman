@@ -1,0 +1,6 @@
+.venv
+.git
+ios
+tests
+**/__pycache__
+deploy/.env

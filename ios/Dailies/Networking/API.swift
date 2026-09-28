@@ -1,0 +1,137 @@
+import Foundation
+
+enum APIError: LocalizedError {
+    case http(Int, String)
+    case notPaired
+
+    var errorDescription: String? {
+        switch self {
+        case .http(let code, let message):
+            if code == 401 { return "The server doesn't recognise this phone's token. Pair again from Settings." }
+            return "Server error \(code): \(message)"
+        case .notPaired: return "Not connected to a server yet."
+        }
+    }
+}
+
+/// Thin JSON client for the dailies server.
+struct API {
+    let baseURL: URL
+    let token: String
+
+    static let session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 20
+        config.waitsForConnectivity = false
+        config.urlCache = nil
+        return URLSession(configuration: config)
+    }()
+
+    static let decoder: JSONDecoder = {
+        let d = JSONDecoder()
+        d.keyDecodingStrategy = .convertFromSnakeCase
+        return d
+    }()
+
+    static let encoder: JSONEncoder = {
+        let e = JSONEncoder()
+        e.keyEncodingStrategy = .convertToSnakeCase
+        return e
+    }()
+
+    /// Media URLs come back relative to the server ("/media/..."); make them absolute.
+    func url(_ path: String) -> URL {
+        URL(string: path, relativeTo: baseURL)?.absoluteURL ?? baseURL
+    }
+
+    private func request(_ method: String, _ path: String, query: [String: String?] = [:], body: Data? = nil) -> URLRequest {
+        var comps = URLComponents(url: url(path), resolvingAgainstBaseURL: true)!
+        let items = query.compactMap { k, v in v.map { URLQueryItem(name: k, value: $0) } }
+        if !items.isEmpty { comps.queryItems = items }
+        var req = URLRequest(url: comps.url!)
+        req.httpMethod = method
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let body {
+            req.httpBody = body
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        return req
+    }
+
+    private func perform<T: Decodable>(_ req: URLRequest) async throws -> T {
+        let (data, response) = try await API.session.data(for: req)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(code) else {
+            let detail = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["detail"] as? String
+            throw APIError.http(code, detail ?? String(data: data, encoding: .utf8) ?? "")
+        }
+        if T.self == Empty.self { return Empty() as! T }
+        return try API.decoder.decode(T.self, from: data)
+    }
+
+    func get<T: Decodable>(_ path: String, query: [String: String?] = [:]) async throws -> T {
+        try await perform(request("GET", path, query: query))
+    }
+
+    func send<T: Decodable, B: Encodable>(_ method: String, _ path: String, _ body: B) async throws -> T {
+        try await perform(request(method, path, body: try API.encoder.encode(body)))
+    }
+
+    func delete(_ path: String) async throws {
+        let _: Empty = try await perform(request("DELETE", path))
+    }
+
+    // MARK: endpoints
+
+    func me() async throws -> Me { try await get("/api/me") }
+    func status() async throws -> ServerStatus { try await get("/api/status") }
+
+    func feed(before: String? = nil, kind: String? = nil, project: String? = nil, limit: Int = 40) async throws -> FeedPage {
+        try await get("/api/feed", query: ["before": before, "kind": kind, "project": project, "limit": String(limit)])
+    }
+
+    func projects() async throws -> [Project] { try await get("/api/projects") }
+
+    func assets(project: String? = nil, kind: String? = nil, q: String? = nil) async throws -> [Asset] {
+        try await get("/api/assets", query: ["project": project, "kind": kind, "q": q])
+    }
+
+    func asset(_ id: Int) async throws -> Asset { try await get("/api/assets/\(id)") }
+
+    func notes(open: Bool? = nil) async throws -> [Note] {
+        try await get("/api/notes", query: ["open": open.map { $0 ? "true" : "false" }])
+    }
+
+    func addNote(asset: Int, _ body: NoteBody) async throws -> Note {
+        try await send("POST", "/api/assets/\(asset)/notes", body)
+    }
+
+    func patchNote(_ id: Int, _ body: NotePatchBody) async throws -> Note {
+        try await send("PATCH", "/api/notes/\(id)", body)
+    }
+
+    func deleteNote(_ id: Int) async throws { try await delete("/api/notes/\(id)") }
+
+    func deleteAsset(_ id: Int) async throws { try await delete("/api/assets/\(id)") }
+
+    func requests(status: String? = nil) async throws -> [ReviewRequest] {
+        try await get("/api/requests", query: ["status": status])
+    }
+
+    func createRequest(_ kind: String, params: [String: JSONValue] = [:]) async throws -> ReviewRequest {
+        try await send("POST", "/api/requests", RequestBody(kind: kind, params: params))
+    }
+
+    func cancelRequest(_ id: Int) async throws -> ReviewRequest {
+        try await send("PATCH", "/api/requests/\(id)", CancelBody())
+    }
+
+    func files(path: String) async throws -> FileListing { try await get("/api/files", query: ["path": path]) }
+
+    func registerPush(token: String, deviceName: String, environment: String) async throws {
+        let _: Empty = try await send("POST", "/api/push/register",
+                                      PushRegisterBody(token: token, deviceName: deviceName, environment: environment))
+    }
+}
+
+struct Empty: Codable {}
