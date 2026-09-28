@@ -183,9 +183,11 @@ class ResolveBridge:
                cancelled: Callable[[], bool] = lambda: False) -> tuple[Path, dict]:
         """Render the whole timeline to a small H.265 file. The project's render
         settings are saved to a temporary preset first and restored afterwards."""
+        resolve = self.connect()
         project = self._project()
         if project.IsRenderingInProgress():
             raise RuntimeError("Resolve is already rendering")
+        page = resolve.GetCurrentPage()   # rendering switches to Deliver; put the user back afterwards
         tl = self._timeline(project, timeline)
         snap = self.snapshot(project, tl)
         previous = project.GetCurrentTimeline()
@@ -232,6 +234,8 @@ class ResolveBridge:
                 project.DeleteRenderPreset(preset)
             if switched and previous is not None:
                 project.SetCurrentTimeline(previous)
+            if page and resolve.GetCurrentPage() != page:
+                resolve.OpenPage(page)
         outs = sorted(work.glob(f"{name}*.mp4"), key=lambda p: p.stat().st_mtime)
         if not outs:
             raise RuntimeError("Resolve said it finished but no file appeared")
