@@ -1,0 +1,146 @@
+"""The agent end to end against an in-process server: scan a folder of generated
+media, publish it, and sync notes back into review-notes.md."""
+
+import shutil
+import subprocess
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from dailies.agent import config as agent_config
+from dailies.agent import pages
+from dailies.agent.config import AgentConfig, Rule, VideoProfile
+from dailies.server.app import create_app
+from tests.test_server import make_token
+
+needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+
+
+def ffmpeg(*args):
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *args], check=True)
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    monkeypatch.setenv("DAILIES_STORAGE", "local")
+    monkeypatch.setattr(agent_config, "CACHE_DIR", tmp_path / "cache")
+    from dailies.agent import daemon, publisher
+
+    monkeypatch.setattr(publisher, "CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(daemon, "CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(daemon, "STATE_DIR", tmp_path / "state")
+    app = create_app(tmp_path / "server")
+    agent_headers = make_token(tmp_path / "server", "mac", "agent")
+    viewer_headers = make_token(tmp_path / "server", "iphone", "viewer")
+    root = tmp_path / "youtube"
+    (root / "jev" / "raw").mkdir(parents=True)
+    (root / "jev" / "compare").mkdir()
+    (root / "scene").mkdir()
+    cfg = AgentConfig(server="http://test", token=agent_headers["Authorization"].split()[1], root=root,
+                      name="mac", stable_seconds=0, resolve=False, min_free_gb=0,
+                      rules=[Rule(match="*/raw/*", video=VideoProfile(height=360, bitrate="800k"))])
+    return app, cfg, root, viewer_headers
+
+
+def make_agent(app, cfg, since=3600):
+    from dailies.agent.daemon import Agent
+
+    agent = Agent(cfg, since=since)
+    test_client = TestClient(app)
+    test_client.headers.update(agent.client.http.headers)
+    agent.client.http = test_client
+    return agent
+
+
+@needs_ffmpeg
+def test_scan_publish_and_notes(world):
+    app, cfg, root, viewer = world
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=25:duration=2", "-f", "lavfi", "-i",
+           "sine=duration=2", "-c:v", "libx264", "-b:v", "20M", "-pix_fmt", "yuv420p", "-c:a", "aac",
+           str(root / "jev" / "raw" / "C0001.MP4"))
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=300:duration=1", str(root / "jev" / "compare" / "a.wav"))
+    (root / "jev" / "compare" / "page.html").write_text(
+        '<title>A/B</title><script>new Audio("a.wav"); fetch("../notes.json")</script>')
+    (root / "jev" / "notes.json").write_text("{}")
+    from PIL import Image
+
+    Image.new("RGBA", (800, 600), (120, 80, 255, 128)).save(root / "scene" / "concept.png")
+    (root / "scene" / "readme.md").write_text("# not published automatically")
+
+    agent = make_agent(app, cfg)
+    agent.client_name = "mac"
+    agent.full_scan()
+    agent.settle()
+    for q in (agent.light, agent.heavy):
+        while not q.empty():
+            agent.run_file_job("test", q.get())
+
+    client = TestClient(app)
+    items = client.get("/api/feed", headers=viewer).json()["items"]
+    by_path = {i["asset"]["path"]: i for i in items}
+    assert set(by_path) == {"jev/raw/C0001.MP4", "jev/compare/page.html", "scene/concept.png"}
+
+    video = by_path["jev/raw/C0001.MP4"]["version"]
+    proxy = next(f for f in video["files"] if f["role"] == "video")
+    assert proxy["height"] == 360 and proxy["mime"] == "video/mp4"
+    assert video["meta"]["width"] == 1920
+
+    page = by_path["jev/compare/page.html"]["version"]
+    html = client.get(page["page_url"]).text
+    assert '"_up/jev/notes.json"' in html          # outside the page's folder: rewritten
+    base = page["page_url"].rsplit("/", 1)[0]
+    assert client.get(f"{base}/a.wav").status_code == 200
+    assert client.get(f"{base}/_up/jev/notes.json").text == "{}"
+    assert agent.state.file("jev/compare/a.wav")["status"] == "skipped"
+    assert agent.state.file("scene/readme.md")["status"] == "skipped"
+
+    # unchanged files aren't republished on the next scan
+    agent.full_scan()
+    agent.settle()
+    assert agent.light.empty() and agent.heavy.empty()
+
+    # a note from the phone lands in jev/review-notes.md and is marked as seen by the Mac
+    asset_id = by_path["jev/raw/C0001.MP4"]["asset"]["id"]
+    client.post(f"/api/assets/{asset_id}/notes", json={"body": "Punch in here", "timecode": 75.2}, headers=viewer)
+    agent.sync_notes()
+    text = (root / "jev" / "review-notes.md").read_text()
+    assert "Punch in here" in text and "[1:15]" in text
+    note = client.get("/api/notes", headers=viewer).json()[0]
+    assert note["synced_at"] and note["sync_info"]["notes_file"] == "jev/review-notes.md"
+
+
+def test_baseline_skips_old_files(world):
+    app, cfg, root, viewer = world
+    old = root / "scene" / "old.png"
+    from PIL import Image
+
+    Image.new("RGB", (10, 10)).save(old)
+    past = time.time() - 86400
+    import os
+
+    os.utime(old, (past, past))
+    agent = make_agent(app, cfg, since=3600)
+    agent.full_scan()
+    assert agent.state.file("scene/old.png")["status"] == "seen"
+    assert not agent.candidates
+
+
+def test_page_references():
+    html = """<img src="a.png"> <script>const v=[{file:"1-raw.wav"},{file:'2 x.wav'}];
+              fetch(`data/cuts.json`); x = "https://cdn/x.js"; url('bg.jpg')</script>"""
+    assert pages.references(html) == ["a.png", "1-raw.wav", "data/cuts.json", "bg.jpg"]
+
+
+def test_rules():
+    cfg = AgentConfig(server="", token="", root=agent_config.Path("/r"),
+                      rules=[Rule(match="assets/*", skip=True),
+                             Rule(match="*/raw/*", video=VideoProfile(height=720, bitrate="2M"))])
+    assert cfg.auto_publish("jev/cut.mp4")
+    assert not cfg.auto_publish("assets/broll/x.mp4")
+    assert not cfg.auto_publish("jev/.cache/x.mp4")
+    assert not cfg.auto_publish("jev/notes.md")
+    assert cfg.auto_publish("jev/brief.pdf")
+    assert not cfg.auto_publish("jev/project.cmproj/media/x.mp4")
+    assert cfg.video_profile("jev/raw/C0001.MP4").height == 720
+    assert cfg.video_profile("jev/cut.mp4").height == 1080

@@ -1,0 +1,197 @@
+import gzip
+import hashlib
+import json
+import secrets
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from dailies.server import db
+from dailies.server.app import create_app, hash_token
+
+
+def make_token(data_dir, name, role):
+    token = secrets.token_urlsafe(24)
+    conn = db.connect(data_dir / "dailies.db")
+    conn.execute("INSERT INTO tokens (name, role, token_hash, created_at) VALUES (?, ?, ?, ?)",
+                 (name, role, hash_token(token), time.time()))
+    conn.close()
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("DAILIES_STORAGE", "local")
+    app = create_app(tmp_path)
+    client = TestClient(app)
+    return client, make_token(tmp_path, "mac", "agent"), make_token(tmp_path, "iphone", "viewer")
+
+
+def upload(client, headers, data: bytes, mime="application/octet-stream", chunk=7):
+    sha = hashlib.sha256(data).hexdigest()
+    r = client.post("/api/uploads", json={"sha256": sha, "size": len(data), "mime": mime}, headers=headers)
+    r.raise_for_status()
+    if r.json()["exists"]:
+        return sha
+    uid, offset = r.json()["id"], r.json()["received"]
+    while offset < len(data):
+        r = client.put(f"/api/uploads/{uid}", params={"offset": offset}, content=data[offset:offset + chunk],
+                       headers=headers)
+        r.raise_for_status()
+        offset = r.json()["received"]
+    client.post(f"/api/uploads/{uid}/complete", headers=headers).raise_for_status()
+    return sha
+
+
+def publish(client, headers, path, files, kind="image", **extra):
+    body = {"project": {"slug": path.split("/")[0], "name": path.split("/")[0].title()},
+            "asset": {"path": path, "title": path.rsplit("/", 1)[-1], "kind": kind},
+            "files": files, **extra}
+    r = client.post("/api/publish", json=body, headers=headers)
+    r.raise_for_status()
+    return r.json()
+
+
+def test_auth_required(env):
+    client, agent, viewer = env
+    assert client.get("/api/feed").status_code == 401
+    assert client.get("/api/feed", headers={"Authorization": "Bearer nope"}).status_code == 401
+    assert client.get("/api/feed", headers=viewer).status_code == 200
+    # viewers can't upload
+    r = client.post("/api/uploads", json={"sha256": "0" * 64, "size": 1}, headers=viewer)
+    assert r.status_code == 403
+
+
+def test_upload_publish_feed_and_media(env):
+    client, agent, viewer = env
+    data = b"fake png bytes " * 100
+    sha = upload(client, agent, data, "image/png")
+    # the same blob again is deduped
+    assert client.post("/api/uploads", json={"sha256": sha, "size": len(data)}, headers=agent).json()["exists"]
+
+    out = publish(client, agent, "scene/concept/a.png",
+                  [{"role": "image", "sha256": sha, "name": "a.png", "mime": "image/png", "size": len(data)},
+                   {"role": "thumb", "sha256": sha, "name": "a-thumb.png", "mime": "image/png"}],
+                  caption="first pass")
+    assert out["number"] == 1 and not out["deduped"]
+    # identical files don't make a new version
+    again = publish(client, agent, "scene/concept/a.png",
+                    [{"role": "image", "sha256": sha, "name": "a.png", "mime": "image/png"},
+                     {"role": "thumb", "sha256": sha, "name": "a-thumb.png", "mime": "image/png"}])
+    assert again["deduped"] and again["version_id"] == out["version_id"]
+
+    feed = client.get("/api/feed", headers=viewer).json()
+    assert len(feed["items"]) == 1
+    item = feed["items"][0]
+    assert item["asset"]["project"]["slug"] == "scene"
+    assert item["version"]["caption"] == "first pass"
+    url = next(f["url"] for f in item["version"]["files"] if f["role"] == "image")
+
+    r = client.get(url)
+    assert r.status_code == 200 and r.content == data
+    assert r.headers["content-type"] == "image/png"
+    # range requests work (AVPlayer needs them)
+    r = client.get(url, headers={"Range": "bytes=0-9"})
+    assert r.status_code == 206 and r.content == data[:10]
+    # tampered signature
+    assert client.get(url.replace("s=", "s=0")).status_code == 403
+
+    projects = client.get("/api/projects", headers=viewer).json()
+    assert projects[0]["slug"] == "scene" and projects[0]["asset_count"] == 1
+    assert projects[0]["cover_url"]
+
+
+def test_versions_and_notes(env):
+    client, agent, viewer = env
+    v1 = upload(client, agent, b"one")
+    v2 = upload(client, agent, b"two")
+    a = publish(client, agent, "jev/cut.mp4", [{"role": "video", "sha256": v1, "name": "cut.mp4"}], kind="video")
+    b = publish(client, agent, "jev/cut.mp4", [{"role": "video", "sha256": v2, "name": "cut.mp4"}], kind="video")
+    assert b["number"] == 2 and b["asset_id"] == a["asset_id"]
+
+    r = client.post(f"/api/assets/{a['asset_id']}/notes", json={"body": "cut this pause", "timecode": 12.5},
+                    headers=viewer)
+    note = r.json()
+    assert note["version_id"] == b["version_id"] and note["author"] == "iphone"
+
+    detail = client.get(f"/api/assets/{a['asset_id']}", headers=viewer).json()
+    assert [v["number"] for v in detail["versions"]] == [2, 1]
+    assert detail["open_notes"] == 1 and detail["notes"][0]["timecode"] == 12.5
+
+    since = time.time() - 60
+    changed = client.get("/api/notes", params={"since": since, "include_deleted": True}, headers=agent).json()
+    assert [n["id"] for n in changed] == [note["id"]]
+    client.post(f"/api/notes/{note['id']}/synced", json={"info": {"marker_frame": 312}}, headers=agent)
+    assert client.get("/api/notes", headers=viewer).json()[0]["sync_info"] == {"marker_frame": 312}
+
+    client.patch(f"/api/notes/{note['id']}", json={"resolved": True}, headers=viewer)
+    assert client.get(f"/api/assets/{a['asset_id']}", headers=viewer).json()["open_notes"] == 0
+    client.delete(f"/api/notes/{note['id']}", headers=viewer)
+    assert client.get("/api/notes", headers=viewer).json() == []
+
+
+def test_requests_flow(env):
+    client, agent, viewer = env
+    r = client.post("/api/requests", json={"kind": "resolve_render", "params": {}}, headers=viewer).json()
+    assert r["status"] == "queued"
+    assert client.post("/api/requests", json={"kind": "rm -rf"}, headers=viewer).status_code == 400
+    # agent that can't do Resolve work skips it
+    assert client.post("/api/requests/claim", json={"kinds": ["publish"]}, headers=agent).json() is None
+    claimed = client.post("/api/requests/claim", json={}, headers=agent).json()
+    assert claimed["id"] == r["id"] and claimed["status"] == "running"
+    assert client.post("/api/requests/claim", json={}, headers=agent).json() is None
+    # the phone can cancel but not finish
+    assert client.patch(f"/api/requests/{r['id']}", json={"status": "done"}, headers=viewer).status_code == 403
+    client.patch(f"/api/requests/{r['id']}", json={"progress": 50}, headers=agent)
+    done = client.patch(f"/api/requests/{r['id']}", json={"status": "done", "result": {"asset_id": 1}},
+                        headers=agent).json()
+    assert done["status"] == "done" and done["progress"] == 50
+    assert client.get("/api/requests", params={"status": "open"}, headers=viewer).json() == []
+
+
+def test_heartbeat_index_and_browse(env):
+    client, agent, viewer = env
+    client.post("/api/agent/heartbeat", json={"info": {"hostname": "mac", "resolve": None}}, headers=agent)
+    status = client.get("/api/status", headers=viewer).json()
+    assert status["agents"][0]["online"] and status["agents"][0]["info"]["hostname"] == "mac"
+
+    index = {"root": "/Users/x/youtube", "files": [
+        {"path": "jev/raw/C0001.MP4", "size": 100, "mtime": 5, "kind": "video"},
+        {"path": "jev/raw/C0002.MP4", "size": 50, "mtime": 6, "kind": "video"},
+        {"path": "jev/notes.pdf", "size": 1, "mtime": 1, "kind": "document"},
+        {"path": "scene/a.png", "size": 1, "mtime": 9, "kind": "image"},
+    ]}
+    client.put("/api/agent/index", content=gzip.compress(json.dumps(index).encode()), headers=agent)
+    top = client.get("/api/files", headers=viewer).json()
+    assert [e["name"] for e in top["entries"]] == ["scene", "jev"]
+    jev = client.get("/api/files", params={"path": "jev"}, headers=viewer).json()
+    assert [e["name"] for e in jev["entries"]] == ["raw", "notes.pdf"]
+    assert jev["entries"][0]["count"] == 2 and jev["entries"][0]["size"] == 150
+
+
+def test_page_bundle_served_under_signed_prefix(env):
+    client, agent, viewer = env
+    html = b'<audio src="1-raw.wav"></audio>'
+    wav = b"RIFF....WAVE"
+    h, w = upload(client, agent, html, "text/html"), upload(client, agent, wav, "audio/wav")
+    publish(client, agent, "jev/audio-compare/compare.html",
+            [{"role": "page", "sha256": h, "name": "compare.html", "path": "compare.html", "mime": "text/html"},
+             {"role": "page_file", "sha256": w, "name": "1-raw.wav", "path": "1-raw.wav", "mime": "audio/wav"}],
+            kind="page")
+    version = client.get("/api/feed", headers=viewer).json()["items"][0]["version"]
+    assert all(f["role"] != "page_file" for f in version["files"])
+    page_url = version["page_url"]
+    assert client.get(page_url).content == html
+    sibling = page_url.rsplit("/", 1)[0] + "/1-raw.wav"
+    assert client.get(sibling).content == wav
+    assert client.get(page_url.rsplit("/", 1)[0] + "/secret.txt").status_code == 404
+
+
+def test_delete_asset_frees_blobs(env, tmp_path):
+    client, agent, viewer = env
+    sha = upload(client, agent, b"x" * 1000)
+    out = publish(client, agent, "jev/x.png", [{"role": "image", "sha256": sha, "name": "x.png"}])
+    r = client.delete(f"/api/assets/{out['asset_id']}", headers=viewer).json()
+    assert r["freed_bytes"] == 1000
+    assert not (tmp_path / "blobs" / sha[:2] / sha).exists()

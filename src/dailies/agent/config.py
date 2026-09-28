@@ -1,0 +1,178 @@
+"""Agent settings, read from ~/.config/dailies/agent.toml (or $DAILIES_AGENT_CONFIG).
+
+`dailies agent init` writes a starting file; everything except `server`,
+`token` and `root` has a default.
+"""
+
+import fnmatch
+import os
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+CONFIG_PATH = Path(os.environ.get("DAILIES_AGENT_CONFIG", "~/.config/dailies/agent.toml")).expanduser()
+STATE_DIR = Path(os.environ.get("DAILIES_AGENT_STATE",
+                                "~/Library/Application Support/dailies/agent")).expanduser()
+CACHE_DIR = Path(os.environ.get("DAILIES_AGENT_CACHE", "~/Library/Caches/dailies")).expanduser()
+
+EXTENSIONS = {
+    "video": {"mp4", "mov", "m4v", "mkv", "webm", "avi", "mts", "mxf"},
+    "image": {"png", "jpg", "jpeg", "heic", "heif", "webp", "gif", "tif", "tiff", "psd", "bmp", "svg", "ai"},
+    "audio": {"wav", "mp3", "m4a", "aac", "flac", "aif", "aiff", "ogg", "opus"},
+    "model": {"blend", "glb", "gltf", "usdz", "usd", "usda", "usdc", "fbx", "obj"},
+    "page": {"html", "htm"},
+    "document": {"pdf", "md", "txt"},
+}
+KIND_OF = {ext: kind for kind, exts in EXTENSIONS.items() for ext in exts}
+
+DEFAULT_IGNORE = [
+    ".*",  # .git, .venv, .cache, .DS_Store, ...
+    "__pycache__", "node_modules", "*.egg-info", "site-packages",
+    # app bundles and project packages: their insides aren't reviewable on their own
+    "*.cmproj", "*.tscproj", "*.fcpbundle", "*.app", "*.photoslibrary", "*.logicx",
+    "*.blend1", "*.blend@", "~*",
+    "review-notes.md",
+]
+
+
+def kind_of(path: str | Path) -> str | None:
+    return KIND_OF.get(Path(path).suffix.lower().lstrip("."))
+
+
+@dataclass
+class VideoProfile:
+    height: int = 1080   # the proxy's short side, so vertical shorts get the same detail
+    bitrate: str = "4M"
+    audio_bitrate: str = "160k"
+
+
+@dataclass
+class Rule:
+    match: str
+    skip: bool = False
+    video: VideoProfile | None = None
+
+
+@dataclass
+class AgentConfig:
+    server: str
+    token: str
+    root: Path
+    name: str = ""
+    stable_seconds: int = 20
+    scan_interval: int = 300
+    ignore: list[str] = field(default_factory=lambda: list(DEFAULT_IGNORE))
+    auto_kinds: set[str] = field(default_factory=lambda: {"video", "image", "audio", "page", "model"})
+    auto_documents: set[str] = field(default_factory=lambda: {"pdf"})
+    video: VideoProfile = field(default_factory=VideoProfile)
+    rules: list[Rule] = field(default_factory=list)
+    notes_file: str = "review-notes.md"
+    min_free_gb: float = 10.0
+    resolve: bool = True
+    blender: str = "/Applications/Blender.app/Contents/MacOS/Blender"
+    keep_awake: str = "while_busy"   # while_busy | always | never
+
+    # ---------------------------------------------------------------- rules
+
+    def ignored(self, rel: str) -> bool:
+        return any(fnmatch.fnmatch(part, pat) for part in rel.split("/") for pat in self.ignore)
+
+    def rule_for(self, rel: str) -> Rule | None:
+        for rule in self.rules:
+            if fnmatch.fnmatch(rel, rule.match):
+                return rule
+        return None
+
+    def video_profile(self, rel: str) -> VideoProfile:
+        rule = self.rule_for(rel)
+        return rule.video if rule and rule.video else self.video
+
+    def auto_publish(self, rel: str) -> bool:
+        """Should a new or changed file here be published without being asked?"""
+        if self.ignored(rel):
+            return False
+        rule = self.rule_for(rel)
+        if rule and rule.skip:
+            return False
+        kind = kind_of(rel)
+        if kind == "document":
+            return Path(rel).suffix.lower().lstrip(".") in self.auto_documents
+        return kind in self.auto_kinds
+
+
+def _profile(d: dict | None, base: VideoProfile) -> VideoProfile:
+    d = d or {}
+    return VideoProfile(height=int(d.get("height", base.height)), bitrate=str(d.get("bitrate", base.bitrate)),
+                        audio_bitrate=str(d.get("audio_bitrate", base.audio_bitrate)))
+
+
+def load(path: Path = CONFIG_PATH) -> AgentConfig:
+    if not path.exists():
+        raise SystemExit(f"No agent config at {path}. Run `dailies agent init` (or `dailies setup-local`).")
+    d = tomllib.loads(path.read_text())
+    base = _profile(d.get("video"), VideoProfile())
+    cfg = AgentConfig(server=d["server"].rstrip("/"), token=d["token"], root=Path(d["root"]).expanduser())
+    cfg.name = d.get("name", os.uname().nodename.split(".")[0])
+    cfg.video = base
+    for key in ("stable_seconds", "scan_interval", "notes_file", "min_free_gb", "resolve", "blender", "keep_awake"):
+        if key in d:
+            setattr(cfg, key, d[key])
+    if "ignore" in d:
+        cfg.ignore = list(d["ignore"])
+    cfg.ignore += d.get("extra_ignore", [])
+    if "auto_kinds" in d:
+        cfg.auto_kinds = set(d["auto_kinds"])
+    if "auto_documents" in d:
+        cfg.auto_documents = set(d["auto_documents"])
+    cfg.rules = [Rule(match=r["match"], skip=bool(r.get("skip", False)),
+                      video=_profile(r["video"], base) if "video" in r else None)
+                 for r in d.get("rules", [])]
+    return cfg
+
+
+TEMPLATE = """\
+# dailies agent: publishes new work under `root` to the review server.
+server = "{server}"
+token = "{token}"
+root = "{root}"
+
+# A file is published once its size and modified time have held still this long
+# (so OBS recordings and renders in progress are left alone until they finish).
+stable_seconds = 20
+# Full rescan interval in seconds. File system events catch most changes sooner.
+scan_interval = 300
+
+# Published without being asked: new or changed files of these kinds.
+# Anything else (and anything older than the first run) can be published with
+# `dailies push <path>` or from the app's Mac tab.
+auto_kinds = ["video", "image", "audio", "page", "model"]
+auto_documents = ["pdf"]
+
+# Folder or file names to skip anywhere in the tree (shell-style patterns).
+extra_ignore = []
+
+# Comments from the app are written to <project>/{notes_file}
+# so Claude sessions and you can read them. Set to "" to turn off.
+notes_file = "review-notes.md"
+
+# Video proxies: the short side is scaled down to `height`; HEVC via VideoToolbox.
+[video]
+height = 1080
+bitrate = "4M"
+
+# Raw camera footage is long and heavy: smaller proxies.
+[[rules]]
+match = "*/raw/*"
+video = {{ height = 720, bitrate = "2500k" }}
+
+# Stock library: uncomment to stop auto-publishing it.
+# [[rules]]
+# match = "assets/*"
+# skip = true
+"""
+
+
+def write_template(path: Path, *, server: str, token: str, root: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(TEMPLATE.format(server=server, token=token, root=root, notes_file="review-notes.md"))
+    path.chmod(0o600)

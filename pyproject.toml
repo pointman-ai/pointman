@@ -1,0 +1,41 @@
+[project]
+name = "dailies"
+version = "0.1.0"
+description = "Review server, Mac publishing agent and iOS app for the YouTube channel's work in progress."
+authors = [
+    { name = "James Briggs", email = "35938317+jamescalam@users.noreply.github.com" }
+]
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.141.1",
+    "httpx[http2]>=0.28.1",
+    "pillow>=12.3.0",
+    "pyjwt[crypto]>=2.15.0",
+    "qrcode>=8.2",
+    "uvicorn[standard]>=0.54.0",
+    "watchfiles>=1.3.0",
+]
+
+[project.optional-dependencies]
+s3 = [
+    "boto3>=1.43.103",
+]
+
+[project.scripts]
+dailies = "dailies.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dailies"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+]
