@@ -161,13 +161,15 @@ def build_image(src: Path, work: Path, progress: Progress) -> Build:
             big = im.copy()
             big.thumbnail((IMAGE_MAX, IMAGE_MAX), Image.LANCZOS)
             has_alpha = big.mode in ("RGBA", "LA") or "transparency" in big.info
+            # a fixed name, so a source called thumb.* can't collide with the thumbnail
             if has_alpha:
-                dest = work / (src.stem + ".png")
+                dest = work / "display.png"
                 big.save(dest, "PNG", optimize=True)
             else:
-                dest = work / (src.stem + ".jpg")
+                dest = work / "display.jpg"
                 big.convert("RGB").save(dest, "JPEG", quality=90)
-            files.append(OutFile("image", dest, dest.name, mime_of(dest), width=big.width, height=big.height))
+            files.append(OutFile("image", dest, src.stem + dest.suffix, mime_of(dest), width=big.width,
+                                 height=big.height))
         files.append(save_thumb(im, work / "thumb.jpg"))
     meta = {"width": w, "height": h, "format": src.suffix.lower().lstrip("."), "bytes": src.stat().st_size}
     return Build("image", files, meta)

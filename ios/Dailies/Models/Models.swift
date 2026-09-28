@@ -68,6 +68,8 @@ struct Asset: Codable, Hashable, Identifiable {
         return parts.joined(separator: "/")
     }
     var updated: Date { Date(timeIntervalSince1970: updatedAt) }
+    /// the directory the file sits in, e.g. "scene/work/anim"
+    var parentPath: String { path.split(separator: "/").dropLast().joined(separator: "/") }
 }
 
 struct FeedItem: Codable, Hashable, Identifiable {

@@ -73,7 +73,7 @@ final class AppModel {
     static func parsePairing(_ link: String) -> (URL, String, String?)? {
         guard let comps = URLComponents(string: link.trimmingCharacters(in: .whitespacesAndNewlines)),
               comps.scheme == "dailies", comps.host == "pair" else { return nil }
-        let q = Dictionary(uniqueKeysWithValues: (comps.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        let q = Dictionary((comps.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
         guard let s = q["url"], let url = URL(string: s), let token = q["token"], !token.isEmpty else { return nil }
         return (url, token, q["name"])
     }

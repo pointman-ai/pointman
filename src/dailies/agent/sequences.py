@@ -24,8 +24,9 @@ def key_for(rel: str) -> tuple[str, re.Match] | None:
     return f"{folder}{m['prefix']}{'#' * len(m['num'])}.{m['ext']}", m
 
 
-def frames(root: Path, key: str) -> list[Path]:
-    """The frames on disk for a sequence key, in order."""
+def frames(root: Path, key: str, listing: list[Path] | None = None) -> list[Path]:
+    """The frames on disk for a sequence key, in order. Pass `listing` (the
+    folder's entries) to avoid listing the folder again."""
     folder, _, pattern = key.rpartition("/")
     prefix = pattern.split("#", 1)[0]
     digits = pattern.count("#")
@@ -33,9 +34,10 @@ def frames(root: Path, key: str) -> list[Path]:
     rx = re.compile(re.escape(prefix) + r"(\d{%d})\.%s$" % (digits, re.escape(ext)), re.IGNORECASE)
     d = root / folder if folder else root
     try:
-        found = [(int(m.group(1)), p) for p in d.iterdir() if (m := rx.match(p.name))]
+        entries = listing if listing is not None else list(d.iterdir())
     except OSError:
         return []
+    found = [(int(m.group(1)), p) for p in entries if (m := rx.match(p.name))]
     return [p for _, p in sorted(found)]
 
 
@@ -90,4 +92,14 @@ def build_sequence(root: Path, key: str, work: Path, progress: Progress, *, fps:
 
 def newest_mtime(root: Path, key: str) -> float:
     return max((p.stat().st_mtime for p in frames(root, key)), default=0.0)
+
+
+def quiet_window(mtimes: list[float], minimum: float) -> float:
+    """How long a sequence must go without new frames before it counts as
+    finished: at least `minimum`, and three times the usual gap between frames,
+    so a slow render (a minute or more per frame) isn't published after every frame."""
+    ts = sorted(mtimes)[-21:]
+    gaps = sorted(b - a for a, b in zip(ts, ts[1:]) if b > a)
+    typical = gaps[len(gaps) // 2] if gaps else 0.0
+    return max(minimum, 3 * typical)
 

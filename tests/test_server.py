@@ -90,6 +90,7 @@ def test_upload_publish_feed_and_media(env):
 
     r = client.get(url)
     assert r.status_code == 200 and r.content == data
+    assert r.headers["x-content-type-options"] == "nosniff"
     assert r.headers["content-type"] == "image/png"
     # range requests work (AVPlayer needs them)
     r = client.get(url, headers={"Range": "bytes=0-9"})
@@ -99,6 +100,9 @@ def test_upload_publish_feed_and_media(env):
 
     assert len(client.get("/api/assets", params={"prefix": "scene/concept/"}, headers=viewer).json()) == 1
     assert client.get("/api/assets", params={"prefix": "scene/concep_/"}, headers=viewer).json() == []
+    assert len(client.get("/api/assets", params={"parent": "scene/concept"}, headers=viewer).json()) == 1
+    assert client.get("/api/assets", params={"parent": "scene"}, headers=viewer).json() == []
+
 
     projects = client.get("/api/projects", headers=viewer).json()
     assert projects[0]["slug"] == "scene" and projects[0]["asset_count"] == 1
@@ -186,6 +190,8 @@ def test_page_bundle_served_under_signed_prefix(env):
     assert all(f["role"] != "page_file" for f in version["files"])
     page_url = version["page_url"]
     assert client.get(page_url).content == html
+    # published HTML runs sandboxed, so it can't read the web viewer's token
+    assert "sandbox" in client.get(page_url).headers["content-security-policy"]
     sibling = page_url.rsplit("/", 1)[0] + "/1-raw.wav"
     assert client.get(sibling).content == wav
     assert client.get(page_url.rsplit("/", 1)[0] + "/secret.txt").status_code == 404

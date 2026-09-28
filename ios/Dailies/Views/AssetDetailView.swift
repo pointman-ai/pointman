@@ -208,8 +208,8 @@ struct AssetDetailView: View {
     }
 
     private func pinIndex(_ note: Note, _ v: Version) -> Int? {
-        guard note.x != nil, note.versionId == v.id else { return nil }
-        return notes.filter { $0.x != nil && $0.versionId == v.id }.firstIndex(of: note).map { $0 + 1 }
+        guard note.x != nil, note.y != nil, note.versionId == v.id else { return nil }
+        return notes.filter { $0.x != nil && $0.y != nil && $0.versionId == v.id }.firstIndex(of: note).map { $0 + 1 }
     }
 
     private var composer: some View {

@@ -144,7 +144,7 @@ struct AssetTile: View {
 struct ProjectDetailView: View {
     @Environment(AppModel.self) private var model
     let project: ProjectRef
-    /// show one folder only (from a grouped feed card), e.g. "work/catalog"
+    /// show one folder only (from a grouped feed card): its full path, e.g. "scene/work/catalog"
     var folder: String? = nil
     @State private var assets: [Asset] = []
     @State private var kind: String?
@@ -186,8 +186,7 @@ struct ProjectDetailView: View {
     }
 
     private func fetch(_ api: API) async throws -> [Asset] {
-        let prefix = folder.map { "\(project.slug)/\($0)/" }
-        return try await api.assets(project: project.slug, kind: kind, prefix: prefix)
+        try await api.assets(project: project.slug, kind: kind, parent: folder)
     }
 
     private var groups: [(String, [Asset])] {

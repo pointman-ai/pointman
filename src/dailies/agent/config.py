@@ -71,6 +71,9 @@ class AgentConfig:
     resolve: bool = True
     blender: str = "/Applications/Blender.app/Contents/MacOS/Blender"
     keep_awake: str = "while_busy"   # while_busy | always | never
+    # render a Resolve preview on its own once the timeline has changed and both it
+    # and the Mac's keyboard/mouse have been idle this long (0 = only when asked)
+    auto_render_idle_minutes: int = 15
 
     # ---------------------------------------------------------------- rules
 
@@ -114,7 +117,8 @@ def load(path: Path = CONFIG_PATH) -> AgentConfig:
     cfg = AgentConfig(server=d["server"].rstrip("/"), token=d["token"], root=Path(d["root"]).expanduser())
     cfg.name = d.get("name", os.uname().nodename.split(".")[0])
     cfg.video = base
-    for key in ("stable_seconds", "scan_interval", "notes_file", "min_free_gb", "resolve", "blender", "keep_awake"):
+    for key in ("stable_seconds", "scan_interval", "notes_file", "min_free_gb", "resolve", "blender", "keep_awake",
+                "auto_render_idle_minutes"):
         if key in d:
             setattr(cfg, key, d[key])
     if "ignore" in d:
@@ -154,6 +158,11 @@ extra_ignore = []
 # Comments from the app are written to <project>/{notes_file}
 # so Claude sessions and you can read them. Set to "" to turn off.
 notes_file = "review-notes.md"
+
+# DaVinci Resolve: render a preview of the open timeline by itself once the edit
+# has changed and nobody has touched the timeline or the Mac for this many
+# minutes (so it never interrupts you mid-edit). 0 = only when asked from the app.
+auto_render_idle_minutes = 15
 
 # Video proxies: the short side is scaled down to `height`; HEVC via VideoToolbox.
 [video]

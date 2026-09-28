@@ -155,7 +155,8 @@ def cmd_agent(args) -> None:
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    Agent(config.load(), since=parse_since(args.since)).run(once=args.once)
+    logging.getLogger("watchfiles").setLevel(logging.WARNING)
+    Agent(config.load(), since=parse_since(args.since)).run(once=args.once, takeover=args.takeover)
 
 
 def cmd_push(args) -> None:
@@ -324,6 +325,7 @@ def main(argv: list[str] | None = None) -> None:
     a.add_argument("--root", default="~/Documents/youtube")
     a.add_argument("--force", action="store_true")
     a.add_argument("--once", action="store_true", help="scan, publish what's pending, then exit")
+    a.add_argument("--takeover", action="store_true", help="stop another running agent instead of waiting for it")
     a.add_argument("--since", help="first run only: also publish files changed in this window (e.g. 2d)")
     a.add_argument("-v", "--verbose", action="store_true")
     a.set_defaults(func=cmd_agent)

@@ -92,9 +92,9 @@ struct PinnedImage: View {
             .overlay {
                 GeometryReader { geo in
                     ZStack {
-                        ForEach(Array(notes.filter { $0.x != nil }.enumerated()), id: \.element.id) { i, note in
+                        ForEach(Array(notes.filter { $0.x != nil && $0.y != nil }.enumerated()), id: \.element.id) { i, note in
                             pin("\(i + 1)", resolved: note.resolved)
-                                .position(x: geo.size.width * note.x!, y: geo.size.height * note.y!)
+                                .position(x: geo.size.width * (note.x ?? 0), y: geo.size.height * (note.y ?? 0))
                         }
                         if let p = pending {
                             pin("+", resolved: false).position(x: geo.size.width * p.x, y: geo.size.height * p.y)

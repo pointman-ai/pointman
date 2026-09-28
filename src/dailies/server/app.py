@@ -377,9 +377,14 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.get("/api/assets")
     def list_assets(project: str | None = None, kind: str | None = None, q: str | None = None,
-                    prefix: str | None = None, limit: int = Query(200, le=1000),
+                    prefix: str | None = None, parent: str | None = None, limit: int = Query(200, le=1000),
                     p: Principal = Depends(viewer), conn=Depends(get_db)):
         where, args = [], []
+        if parent is not None:
+            # files directly inside this folder (not in subfolders)
+            base = parent.strip("/") + "/"
+            where.append("substr(a.path, 1, ?) = ? AND instr(substr(a.path, ?), '/') = 0")
+            args += [len(base), base, len(base) + 1]
         if prefix:
             # not LIKE: underscores are common in file names
             where.append("substr(a.path, 1, ?) = ?")
@@ -430,14 +435,25 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return {"deleted": asset_id, "freed_bytes": freed}
 
     def collect_garbage(conn, shas: list[str]) -> int:
-        freed = 0
-        for sha in shas:
-            if conn.execute("SELECT 1 FROM files WHERE sha256 = ? LIMIT 1", (sha,)).fetchone():
-                continue
-            row = conn.execute("SELECT size FROM blobs WHERE sha256 = ?", (sha,)).fetchone()
+        """Drop blobs nothing references any more. The check and the row delete
+        share a transaction, so a publish can't grab a blob that's being removed;
+        the files themselves go only after the commit."""
+        doomed, freed = [], 0
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            for sha in shas:
+                if conn.execute("SELECT 1 FROM files WHERE sha256 = ? LIMIT 1", (sha,)).fetchone():
+                    continue
+                row = conn.execute("SELECT size FROM blobs WHERE sha256 = ?", (sha,)).fetchone()
+                conn.execute("DELETE FROM blobs WHERE sha256 = ?", (sha,))
+                doomed.append(sha)
+                freed += row["size"] if row else 0
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+        for sha in doomed:
             storage.delete(sha)
-            conn.execute("DELETE FROM blobs WHERE sha256 = ?", (sha,))
-            freed += row["size"] if row else 0
         return freed
 
     # ------------------------------------------------------------ media
@@ -445,6 +461,17 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def blob_mime(conn, sha: str) -> str | None:
         row = conn.execute("SELECT mime FROM blobs WHERE sha256 = ?", (sha,)).fetchone()
         return row["mime"] if row else None
+
+    # Published HTML is untrusted: it runs in a sandbox with an opaque origin, so it
+    # can't read the web viewer's token or call the API as the viewer.
+    SANDBOX = {"Content-Security-Policy": "sandbox allow-scripts allow-popups allow-forms allow-modals",
+               "X-Content-Type-Options": "nosniff", "Access-Control-Allow-Origin": "*"}
+    SCRIPTABLE = ("text/html", "application/xhtml", "image/svg", "text/xml", "application/xml")
+
+    def safety_headers(mime: str | None) -> dict:
+        if (mime or "").startswith(SCRIPTABLE):
+            return SANDBOX
+        return {"X-Content-Type-Options": "nosniff", "Access-Control-Allow-Origin": "*"}
 
     def serve_blob(conn, sha: str, name: str, mime: str | None):
         url = storage.presigned_url(sha, name, mime)
@@ -454,7 +481,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if path is None:
             raise HTTPException(404, "blob missing from storage")
         return FileResponse(path, media_type=mime or "application/octet-stream",
-                            headers={"Cache-Control": "private, max-age=31536000, immutable"})
+                            headers={"Cache-Control": "private, max-age=31536000, immutable",
+                                     **safety_headers(mime)})
 
     @app.api_route("/media/{sha}/{name}", methods=["GET", "HEAD"])
     def media(sha: str, name: str, e: int, s: str, conn=Depends(get_db)):
@@ -470,7 +498,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             raise HTTPException(404, "not part of this page")
         if f["role"] == "page" and storage.local_path(f["sha256"]) is None:
             # the HTML itself has to come from this origin so relative links resolve here
-            return StreamingResponse(storage.iter_bytes(f["sha256"]), media_type="text/html; charset=utf-8")
+            return StreamingResponse(storage.iter_bytes(f["sha256"]), media_type="text/html; charset=utf-8",
+                                     headers=SANDBOX)
         return serve_blob(conn, f["sha256"], f["name"], f["mime"])
 
     # ------------------------------------------------------------ uploads (agent)
@@ -550,10 +579,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             raise HTTPException(400, f"unknown kind {kind!r}")
         if not body.files:
             raise HTTPException(400, "a version needs at least one file")
-        missing = [f.sha256 for f in body.files
-                   if conn.execute("SELECT 1 FROM blobs WHERE sha256 = ?", (f.sha256,)).fetchone() is None]
-        if missing:
-            raise HTTPException(400, f"upload these blobs first: {missing}")
         slug = body.project["slug"]
         path, title = body.asset["path"], body.asset.get("title") or body.asset["path"].rsplit("/", 1)[-1]
         fingerprint = hashlib.sha1(json.dumps(sorted((f.role, f.path or "", f.sha256) for f in body.files))
@@ -561,6 +586,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         t = db.now()
         conn.execute("BEGIN IMMEDIATE")
         try:
+            missing = [f.sha256 for f in body.files
+                       if conn.execute("SELECT 1 FROM blobs WHERE sha256 = ?", (f.sha256,)).fetchone() is None]
+            if missing:
+                raise HTTPException(400, f"upload these blobs first: {missing}")
             conn.execute("""INSERT INTO projects (slug, name, created_at, updated_at) VALUES (?, ?, ?, ?)
                             ON CONFLICT(slug) DO NOTHING""",
                          (slug, body.project.get("name") or slug, t, t))

@@ -33,7 +33,7 @@ struct FeedView: View {
                                 .buttonStyle(.plain)
                             case .burst(let items):
                                 let first = items[0].asset
-                                NavigationLink(value: Route.assetFolder(first.project, first.folder)) {
+                                NavigationLink(value: Route.assetFolder(first.project, first.parentPath)) {
                                     FeedBurstCard(items: items, isNew: items[0].version.createdAt > highlightAfter)
                                 }
                                 .buttonStyle(.plain)
@@ -248,7 +248,7 @@ enum FeedEntry: Identifiable {
         }
         for item in items {
             if let last = run.last, last.asset.project.slug == item.asset.project.slug,
-               last.asset.folder == item.asset.folder {
+               last.asset.parentPath == item.asset.parentPath {
                 run.append(item)
             } else {
                 flush()

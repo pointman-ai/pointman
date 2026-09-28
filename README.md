@@ -34,6 +34,15 @@ publishes the file as a new **version** of that asset:
 | Review pages (`html`) | The page bundled with every local file it loads (the A/B WAVs, JSON, images). Large WAVs become AAC and paths outside the page's folder are rewritten, so the page works unchanged in the app. Files a page owns aren't published separately. |
 | PDF | The original, plus a thumbnail of page one. |
 
+**Numbered image sequences** (`Set-0001.png`, `Set-0002.png`, …: render
+passes, simulations) become one video asset, `Set-####.png`, published once
+the render has stopped writing frames. Frames published on their own before
+the sequence formed are removed again.
+
+**Bursts:** when many files land in one folder (a batch of debug images, an
+asset catalog), the feed shows them as a single stack card that opens that
+folder.
+
 Files that were already there before the first run aren't published
 automatically. Publish them with `dailies push`, or from the app: Mac tab >
 Files on the Mac. Identical content is never stored twice.
@@ -51,6 +60,11 @@ ignore, and proxy sizes per path pattern.
   timeline's layout (tracks, clips, markers), which the app draws under the
   player. Notes on a render become **markers on that Resolve timeline**:
   purple while open, green once resolved.
+- **Automatic previews:** when the open timeline has changed since the last
+  render, and neither the timeline nor the Mac's keyboard and mouse have been
+  touched for 15 minutes, the agent renders a preview on its own. So when you
+  step away, the latest cut shows up on the phone. Set
+  `auto_render_idle_minutes = 0` in `agent.toml` to only render when asked.
 - **Grab the current frame** publishes the frame under Resolve's playhead.
 - The render saves your project's render settings to a temporary preset first
   and restores them afterwards. Resolve is busy while it renders.
@@ -62,18 +76,38 @@ when it comes back.
 ## Setup (local phase)
 
 ```bash
-cd ~/Documents/dailies
-uv sync
-uv run dailies setup-local       # tokens + ~/.config/dailies/agent.toml
-uv run dailies launchd install   # server + agent now and at login (logs: ~/Library/Logs/dailies)
-uv run dailies pair              # QR code for the phone
+cd ~/Documents/dailies && uv sync
+uv run dailies setup-local                                   # tokens + ~/.config/dailies/agent.toml
+uv tool install --python 3.12 --with boto3 ~/Documents/dailies   # a copy outside ~/Documents
+~/.local/bin/dailies launchd install                         # server + agent now and at login
+~/.local/bin/dailies pair                                    # QR code for the phone
 ```
 
-With the server on the Mac, the phone has to be on the same Wi-Fi (it uses
-`http://<mac>.local:8787`), and the Mac mustn't sleep. The server's launchd job
-runs under `caffeinate -s`, which keeps the Mac awake while it's on power. If
-you close the lid it still sleeps unless an external display is connected.
+**Why the extra copy:** macOS won't let background (launchd) jobs read
+`~/Documents`. So the server runs from the `uv tool` copy, and keeps its data
+in `~/Library/Application Support/dailies`. The agent does have to read
+`~/Documents/youtube`, so launchd starts it through a small signed helper app,
+`~/Applications/Dailies Agent.app`. macOS asks once whether "Dailies Agent"
+may access your Documents folder. If `~/Library/Logs/dailies/agent.log` shows
+`Operation not permitted`, add that app under **System Settings > Privacy &
+Security > Full Disk Access** and run `dailies launchd install --agent` again.
+
+After changing the code, update the copy: `uv tool install --reinstall ~/Documents/dailies`,
+then `dailies launchd install`.
+
+With the server on the Mac:
+- The phone has to be on the same Wi-Fi. It uses `http://<mac>.local:8787`.
+- The Mac mustn't sleep. `serve --keep-awake` holds `caffeinate -s`, which keeps
+  it awake while it's on power, but closing the lid still sends it to sleep
+  unless an external display is connected.
+
 Moving the server to Hetzner removes both limits.
+
+**Web viewer:** the server also serves a browser version at its root
+(`http://<mac>.local:8787/`). Paste the token, or open
+`http://<mac>.local:8787/#pair=<token>`. It has the feed, projects, the viewers
+with notes and pins, Resolve actions and the Mac file browser. It's useful on
+a laptop, or when the free-provisioning app has expired.
 
 ### Everyday commands
 
@@ -84,6 +118,7 @@ dailies push understanding-jev/raw/C0002.MP4     # old footage on demand
 dailies agent run -v                             # the agent in the foreground, for debugging
 dailies token list | dailies token revoke iphone
 dailies storage stats
+dailies agent retry                              # retry files that failed to publish
 ```
 
 `-m/--caption` is shown with the item in the app. It's a good way for a

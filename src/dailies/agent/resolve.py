@@ -5,7 +5,11 @@ using: Local. Every call here happens on the agent's single Resolve thread,
 because the API isn't meant to be driven from several threads at once.
 """
 
+import hashlib
+import json
 import os
+import re
+import subprocess
 import sys
 import time
 from collections.abc import Callable
@@ -18,6 +22,25 @@ APP = "/Applications/DaVinci Resolve/DaVinci Resolve.app"
 
 class ResolveUnavailable(RuntimeError):
     pass
+
+
+def snapshot_digest(snap: dict) -> str:
+    """Changes whenever the edit does: clips, trims, tracks or markers."""
+    keep = {k: snap.get(k) for k in ("name", "project", "duration_frames", "tracks")}
+    # markers dailies added for phone notes aren't edits
+    keep["markers"] = [m for m in snap.get("markers", []) if not str(m.get("custom") or "").startswith("dailies:")]
+    return hashlib.sha1(json.dumps(keep, sort_keys=True).encode()).hexdigest()
+
+
+def hid_idle_seconds() -> float:
+    """Seconds since the keyboard, mouse or trackpad was last used."""
+    try:
+        out = subprocess.run(["ioreg", "-c", "IOHIDSystem", "-d", "4"], capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return 0.0
+    m = re.search(r'"HIDIdleTime" = (\d+)', out)
+    return int(m.group(1)) / 1e9 if m else 0.0
 
 
 def _fps(value) -> float:
@@ -144,6 +167,14 @@ class ResolveBridge:
                 "width": int(tl.GetSetting("timelineResolutionWidth") or 1920),
                 "height": int(tl.GetSetting("timelineResolutionHeight") or 1080),
                 "tracks": tracks, "markers": markers}
+
+    def signature(self) -> tuple[str, str, str] | None:
+        """(project, timeline, digest) of the timeline open in Resolve, or None."""
+        project = self._project()
+        tl = project.GetCurrentTimeline()
+        if tl is None:
+            return None
+        return project.GetName(), tl.GetName(), snapshot_digest(self.snapshot(project, tl))
 
     # ------------------------------------------------------------ rendering
 

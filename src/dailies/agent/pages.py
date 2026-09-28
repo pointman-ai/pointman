@@ -47,12 +47,27 @@ def owned_files(page: Path) -> set[Path]:
     return out
 
 
+def _rewrite(html: str, mapping: dict[str, str]) -> str:
+    """Replace exactly the matched references (not every substring that looks alike:
+    rewriting `mix.wav` mustn't touch `old-mix.wav`)."""
+    def sub(pattern: re.Pattern, group: int, text: str) -> str:
+        def repl(m: re.Match) -> str:
+            new = mapping.get(m.group(group).strip())
+            if not new:
+                return m.group(0)
+            a, b = m.span(group)
+            return m.group(0)[: a - m.start()] + new + m.group(0)[b - m.start():]
+        return pattern.sub(repl, text)
+    return sub(CSS_URL, 1, sub(QUOTED, 2, html))
+
+
 def build_page(src: Path, root: Path, work: Path, progress: Progress) -> Build:
     progress("page", None)
     html = src.read_text(encoding="utf-8", errors="replace")
     root = root.resolve()
     files: list[OutFile] = []
     rewrites: dict[str, str] = {}
+    bundled: set[str] = set()
     total = 0
     for ref in references(html):
         target = (src.parent / ref.split("?")[0]).resolve()
@@ -66,20 +81,25 @@ def build_page(src: Path, root: Path, work: Path, progress: Progress) -> Build:
         kind = media.kind_of_ext(target)
         path = target
         if kind == "audio" and size > HEAVY_AUDIO and target.suffix.lower() in (".wav", ".aif", ".aiff", ".flac"):
-            path = work / (target.stem + ".m4a")
+            bundle = bundle.rsplit(".", 1)[0] + ".m4a"
+            path = work / "bundle" / bundle   # mirrors the bundle path, so same-named files don't collide
+            path.parent.mkdir(parents=True, exist_ok=True)
             subprocess.run(["ffmpeg", "-hide_banner", "-y", "-i", str(target), "-c:a", "aac_at", "-b:a", "192k",
                             str(path)], capture_output=True, check=True)
-            bundle = bundle.rsplit(".", 1)[0] + ".m4a"
         elif kind == "video" and size > HEAVY_VIDEO:
-            proxy = media.build_video(target, _subdir(work, target.stem), progress, height=720, bitrate="2500k")
-            path = proxy.files[0].path
             bundle = bundle.rsplit(".", 1)[0] + ".mp4"
+            out_dir = work / "bundle-video" / bundle
+            out_dir.mkdir(parents=True, exist_ok=True)
+            proxy = media.build_video(target, out_dir, progress, height=720, bitrate="2500k")
+            path = proxy.files[0].path
+        if bundle in bundled:
+            continue
+        bundled.add(bundle)
         if bundle != ref.split("?")[0]:
             rewrites[ref] = bundle
         files.append(OutFile("page_file", path, path.name, media.mime_of(path), rel=bundle))
         total += path.stat().st_size
-    for old in sorted(rewrites, key=len, reverse=True):
-        html = html.replace(old, rewrites[old])
+    html = _rewrite(html, rewrites)
     page = work / src.name
     page.write_text(html, encoding="utf-8")
     files.insert(0, OutFile("page", page, src.name, "text/html", rel=src.name))

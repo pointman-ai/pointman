@@ -179,6 +179,48 @@ def test_page_references():
                                       "../audio/clean.wav", "img/bg.jpg", "grain.png"]
 
 
+def test_page_rewrite_is_exact_and_bundles_dont_collide(tmp_path):
+    from dailies.agent.pages import _rewrite, build_page
+
+    html = '<script>a = "mix.wav"; b = "old-mix.wav"; c = "../x/mix.wav"</script>'
+    assert _rewrite(html, {"mix.wav": "mix.m4a"}) == '<script>a = "mix.m4a"; b = "old-mix.wav"; c = "../x/mix.wav"</script>'
+
+    root = tmp_path / "root"
+    (root / "p" / "a").mkdir(parents=True)
+    (root / "p" / "b").mkdir(parents=True)
+    import wave
+
+    for i, folder in enumerate(("a", "b")):
+        with wave.open(str(root / "p" / folder / "mix.wav"), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(8000)
+            w.writeframes(bytes([i + 1]) * 16000)
+    page = root / "p" / "page.html"
+    page.write_text('<script>new Audio("a/mix.wav"); new Audio("b/mix.wav")</script>', encoding="utf-8")
+    import dailies.agent.pages as pages_mod
+
+    old = pages_mod.HEAVY_AUDIO
+    pages_mod.HEAVY_AUDIO = 1000   # force the AAC path for both
+    try:
+        work = tmp_path / "work"
+        work.mkdir()
+        build = build_page(page, root, work, lambda *a: None)
+    finally:
+        pages_mod.HEAVY_AUDIO = old
+    bundled = {f.rel: f.path for f in build.files if f.role == "page_file"}
+    assert set(bundled) == {"a/mix.m4a", "b/mix.m4a"}
+    assert bundled["a/mix.m4a"] != bundled["b/mix.m4a"]
+    assert '"a/mix.m4a"' in (work / "page.html").read_text(encoding="utf-8")
+
+
+def test_quiet_window_adapts_to_slow_renders():
+    from dailies.agent.sequences import quiet_window
+
+    assert quiet_window([0, 1, 2, 3], 60) == 60                  # fast render: the minimum
+    assert quiet_window([0, 90, 180, 270, 360], 60) == 270       # 90 s per frame: wait 3 frames
+
+
 def test_rules():
     cfg = AgentConfig(server="", token="", root=agent_config.Path("/r"),
                       rules=[Rule(match="assets/*", skip=True),

@@ -9,6 +9,7 @@ Threads:
 - heartbeat: tells the server the Mac is alive and what it's doing
 """
 
+import fcntl
 import hashlib
 import json
 import logging
@@ -31,13 +32,14 @@ from . import pages, sequences
 from .client import Client, ServerError
 from .config import CACHE_DIR, STATE_DIR, AgentConfig, kind_of
 from .publisher import Publisher
-from .resolve import ResolveBridge, ResolveUnavailable
+from .resolve import ResolveBridge, ResolveUnavailable, hid_idle_seconds, snapshot_digest
 from .state import State
 
 log = logging.getLogger("dailies.agent")
 
 HEAVY = {"video", "model"}
-SEQUENCE_WAIT = 3   # x stable_seconds: a render writing frames must pause this long
+SEQUENCE_WAIT = 3   # x stable_seconds: a render writing frames must pause at least this long
+SEQUENCE_MIN_INTERVAL = 600   # republish a growing sequence at most every 10 minutes
 MAX_ATTEMPTS = 3
 
 
@@ -69,11 +71,13 @@ class Agent:
         self.active: dict[str, dict] = {}
         self.resolve_status: dict = {"connected": False, "reason": "not checked yet"}
         self.pending_markers: dict[int, dict] = {}
+        self._timeline_seen: dict[str, tuple[str, float]] = {}
         self.last_scan = 0.0
         self.last_error: str | None = None
         self.scan_now = threading.Event()
         self._index_hash = ""
         self._caffeinate: subprocess.Popen | None = None
+        self._awake_lock = threading.Lock()
         if self.state.get("baseline") is None:
             self.state.set("baseline", time.time() - (since or 0))
         self.baseline = float(self.state.get("baseline"))
@@ -153,15 +157,19 @@ class Agent:
             if prev is None or prev[:2] != (size, mtime):
                 self.candidates[rel] = (size, mtime, time.time())
 
-    def owned_by_page(self, rel: str) -> str | None:
+    def owned_by_page(self, rel: str, cache: dict | None = None) -> str | None:
         """Files an HTML page loads are published with the page, not on their own."""
         src = (self.cfg.root / rel).resolve()
         if kind_of(rel) == "page":
             return None
-        for html in list(src.parent.glob("*.htm*")):
-            if src in pages.owned_files(html):
-                return html.name
-        return None
+        cache = {} if cache is None else cache
+        if src.parent not in cache:
+            owned = {}
+            for html in src.parent.glob("*.htm*"):
+                for f in pages.owned_files(html):
+                    owned.setdefault(f, html.name)
+            cache[src.parent] = owned
+        return cache[src.parent].get(src)
 
     def settle(self) -> None:
         now = time.time()
@@ -188,31 +196,68 @@ class Agent:
                 elif now - first >= self.cfg.stable_seconds and now - mtime >= self.cfg.stable_seconds:
                     del self.candidates[rel]
                     ready.append((rel, size, mtime, first))
-        for rel, size, mtime, first in ready:
-            owner = self.owned_by_page(rel)
+        if not ready:
+            return
+        # one directory listing and one page scan per folder per tick, however many files are ready
+        owned_cache: dict = {}
+        listings: dict[Path, list[Path]] = {}
+
+        def listing(folder: Path) -> list[Path]:
+            if folder not in listings:
+                try:
+                    listings[folder] = list(folder.iterdir())
+                except OSError:
+                    listings[folder] = []
+            return listings[folder]
+
+        frames_by_key: dict[str, list[tuple]] = {}
+        for item in ready:
+            rel, size, mtime, first = item
+            owner = self.owned_by_page(rel, owned_cache)
             if owner:
                 self.state.mark(rel, size, mtime, "skipped", error=f"part of {owner}")
                 continue
-            if sequences.key_for(rel):
-                # a numbered frame: wait until the render has stopped writing frames, then
-                # publish the sequence once (or the file alone if no sequence formed)
-                seq = sequences.sequence_of(self.cfg.root, rel)
-                newest = sequences.newest_mtime(self.cfg.root, seq) if seq else mtime
-                if now - newest < self.cfg.stable_seconds * SEQUENCE_WAIT:
-                    with self.lock:
+            k = sequences.key_for(rel)
+            if k:
+                frames_by_key.setdefault(k[0], []).append(item)
+            else:
+                self.enqueue(Job("file", rel=rel))
+        minimum = self.cfg.stable_seconds * SEQUENCE_WAIT
+        for key, items in frames_by_key.items():
+            folder = self.cfg.root / key.rpartition("/")[0]
+            frames = sequences.frames(self.cfg.root, key, listing(folder))
+            mtimes = []
+            for f in frames:
+                try:
+                    mtimes.append(f.stat().st_mtime)
+                except OSError:
+                    pass
+            newest = max(mtimes, default=0.0)
+            wait = now - newest < sequences.quiet_window(mtimes, minimum)
+            is_sequence = len(frames) >= sequences.MIN_FRAMES
+            if is_sequence and not wait:
+                last = float(self.state.get(f"sequence_published:{key}", "0"))
+                wait = now - last < SEQUENCE_MIN_INTERVAL
+            if wait:
+                # a render may still be writing frames: look again later
+                with self.lock:
+                    for rel, size, mtime, first in items:
                         self.candidates[rel] = (size, mtime, first)
-                    continue
-                if seq:
-                    self.state.mark(rel, size, mtime, "skipped", error=f"frame of {seq}")
-                    self.enqueue(Job("sequence", rel=seq))
-                    continue
-            self.enqueue(Job("file", rel=rel))
+                continue
+            if is_sequence:
+                for rel, size, mtime, _ in items:
+                    self.state.mark(rel, size, mtime, "skipped", error=f"frame of {key}")
+                self.enqueue(Job("sequence", rel=key))
+            else:
+                for rel, *_ in items:
+                    self.enqueue(Job("file", rel=rel))
 
-    def enqueue(self, job: Job) -> None:
+    def enqueue(self, job: Job) -> bool:
+        """Queue a job; False if the same file or sequence is already queued."""
         if job.kind in ("file", "sequence"):
             with self.lock:
                 if job.rel in self.queued:
-                    return
+                    return False
                 self.queued.add(job.rel)
             if job.kind == "file":
                 try:
@@ -225,6 +270,7 @@ class Agent:
         else:
             self.resolve_q.put(job)
         self.update_awake()
+        return True
 
     # ------------------------------------------------------------ workers
 
@@ -266,6 +312,7 @@ class Agent:
             if job.kind == "sequence":
                 out = self.publisher.publish_sequence(rel, caption=job.caption, by=job.by,
                                                       report=self.reporter(name, job.request))
+                self.state.set(f"sequence_published:{rel}", time.time())
                 if out is None:
                     return
             else:
@@ -292,7 +339,7 @@ class Agent:
     # ------------------------------------------------------------ Resolve thread
 
     def resolve_loop(self) -> None:
-        last_status = last_markers = 0.0
+        last_status = last_markers = last_auto = 0.0
         while not self.stop.is_set():
             try:
                 job = self.resolve_q.get(timeout=2)
@@ -309,6 +356,39 @@ class Agent:
             if self.bridge and self.pending_markers and time.time() - last_markers > 15:
                 last_markers = time.time()
                 self.apply_markers()
+            if (self.bridge and self.cfg.auto_render_idle_minutes > 0 and self.resolve_status.get("connected")
+                    and time.time() - last_auto > 60):
+                last_auto = time.time()
+                try:
+                    self.maybe_auto_render()
+                except Exception as e:  # noqa: BLE001 - never let this take the Resolve thread down
+                    log.warning("auto render check failed: %s", e)
+
+    def maybe_auto_render(self) -> None:
+        """Queue a preview render when the open timeline has changed since the last
+        render and neither it nor the Mac's keyboard/mouse has been touched for
+        `auto_render_idle_minutes`."""
+        sig = self.bridge.signature()
+        if sig is None:
+            return
+        project, timeline, digest = sig
+        key = f"{project}/{timeline}"
+        now = time.time()
+        seen = self._timeline_seen.get(key)
+        if seen is None or seen[0] != digest:
+            self._timeline_seen[key] = (digest, now)
+            return
+        idle = self.cfg.auto_render_idle_minutes * 60
+        if self.state.get(f"rendered:{key}") == digest or now - seen[1] < idle:
+            return
+        if self.resolve_status.get("rendering") or not self.resolve_q.empty() or "resolve" in self.active:
+            return
+        if hid_idle_seconds() < idle:
+            return
+        log.info("auto render: %s changed and the Mac has been idle", key)
+        self.enqueue(Job("resolve_render", params={
+            "timeline": timeline, "auto": True,
+            "caption": f"Automatic preview: the edit changed and the Mac was idle for {self.cfg.auto_render_idle_minutes}+ min"}))
 
     def run_resolve_job(self, job: Job) -> None:
         req = job.request
@@ -328,6 +408,7 @@ class Agent:
                     work, timeline=job.params.get("timeline"), height=int(job.params.get("height", 720)),
                     progress=lambda f: report("render", f), cancelled=cancelled)
                 out = self.publisher.publish_render(rendered, snap, work, report, caption=job.params.get("caption"))
+                self.state.set(f"rendered:{snap['project']}/{snap['name']}", snapshot_digest(snap))
                 message = f"Rendered {snap['name']}"
             else:
                 png, info = self.bridge.still(work)
@@ -351,11 +432,14 @@ class Agent:
             return False
 
     def apply_markers(self) -> None:
-        for nid, note in list(self.pending_markers.items()):
+        with self.lock:
+            pending = list(self.pending_markers.items())
+        for nid, note in pending:
             asset = note.get("asset") or {}
             parts = asset.get("path", "").split("/", 2)
             if len(parts) < 3:
-                self.pending_markers.pop(nid)
+                with self.lock:
+                    self.pending_markers.pop(nid, None)
                 continue
             try:
                 info = self.bridge.apply_note(note, parts[1], parts[2])
@@ -365,13 +449,17 @@ class Agent:
                 info = {"marker": "failed", "error": str(e)}
             if info is None:
                 continue   # its project isn't open in Resolve; try again later
-            self.pending_markers.pop(nid)
+            with self.lock:
+                # a newer edit of the note may have arrived meanwhile: keep that one pending
+                if self.pending_markers.get(nid) is note:
+                    self.pending_markers.pop(nid)
             self.state.set_note_state(nid, note["updated_at"], json.dumps(info))
             try:
                 self.client.note_synced(nid, info)
             except ServerError:
                 pass
-        self.state.set("pending_markers", json.dumps(self.pending_markers))
+        with self.lock:
+            self.state.set("pending_markers", json.dumps(self.pending_markers))
 
     # ------------------------------------------------------------ requests and notes
 
@@ -383,7 +471,11 @@ class Agent:
             req = self.client.claim(kinds)
             if not req:
                 return
-            self.handle_request(req)
+            try:
+                self.handle_request(req)
+            except Exception as e:  # noqa: BLE001 - a bad request mustn't take the agent down
+                log.exception("request %s failed", req.get("id"))
+                self._finish(req, "failed", f"couldn't handle this request: {e}")
 
     def handle_request(self, req: dict) -> None:
         kind, params = req["kind"], req.get("params") or {}
@@ -397,16 +489,20 @@ class Agent:
                 self._finish(req, "failed", f"{rel!r} isn't under {self.cfg.root}")
                 return
             if target.is_dir():
-                files = [r for r, _, _ in self.walk() if r.startswith(rel + "/") and not self.cfg.ignored(r)]
-                for r in files:
-                    self.enqueue(Job("file", rel=r, by=req.get("created_by")))
-                self._finish(req, "done", f"Queued {len(files)} files")
+                # through the usual settling, so sequences and page bundles are grouped
+                count = 0
+                for r, size, mtime in self.walk():
+                    if r.startswith(rel + "/"):
+                        self.consider(r, size, mtime, force=True)
+                        count += 1
+                self._finish(req, "done", f"Queued {count} files")
             elif kind_of(rel) is None:
                 self._finish(req, "failed", f"can't publish {target.suffix} files")
-            else:
-                self.enqueue(Job("file", rel=rel, caption=params.get("caption"), by=req.get("created_by"),
-                                 request=req))
+            elif self.enqueue(Job("file", rel=rel, caption=params.get("caption"), by=req.get("created_by"),
+                                  request=req)):
                 self.client.update_request(req["id"], message="queued on the Mac")
+            else:
+                self._finish(req, "done", "Already being published; it'll show up in the feed shortly")
         elif kind in ("resolve_render", "resolve_still"):
             self.client.update_request(req["id"], message="waiting for Resolve")
             self.enqueue(Job(kind, request=req, params=params))
@@ -424,16 +520,23 @@ class Agent:
 
     def sync_notes(self) -> None:
         since = float(self.state.get("notes_since", "0"))
-        changed = self.client.notes_since(since)
+        # re-read a little overlap: server timestamps are taken before commit, so a note
+        # can land with a time just below a cursor we already moved past
+        changed = self.client.notes_since(max(0.0, since - 30))
+        changed = [n for n in changed
+                   if not ((st := self.state.note_state(n["id"])) and st["updated_at"] == n["updated_at"])
+                   or n["updated_at"] > since]
         if not changed:
             return
         for n in changed:
             since = max(since, n["updated_at"])
             if (n.get("asset") or {}).get("kind") == "timeline" and n.get("timecode") is not None:
                 if self.bridge:
-                    self.pending_markers[n["id"]] = n
+                    with self.lock:
+                        self.pending_markers[n["id"]] = n
         self.state.set("notes_since", since)
-        self.state.set("pending_markers", json.dumps(self.pending_markers))
+        with self.lock:
+            self.state.set("pending_markers", json.dumps(self.pending_markers))
         written = self.write_notes_files()
         for n in changed:
             if n["id"] not in self.pending_markers and not n.get("deleted") and not n.get("synced_at"):
@@ -442,6 +545,8 @@ class Agent:
                     self.client.note_synced(n["id"], info)
                 except ServerError:
                     pass
+            if n["id"] not in self.pending_markers:
+                self.state.set_note_state(n["id"], n["updated_at"], None)
 
     def write_notes_files(self) -> dict[str, str]:
         """Every project's comments, as <project>/review-notes.md for Claude sessions to read."""
@@ -492,14 +597,26 @@ class Agent:
     def update_awake(self) -> None:
         busy = bool(self.active) or not self.heavy.empty() or not self.light.empty() or not self.resolve_q.empty()
         want = self.cfg.keep_awake == "always" or (self.cfg.keep_awake == "while_busy" and busy)
-        running = self._caffeinate is not None and self._caffeinate.poll() is None
-        if want and not running:
-            self._caffeinate = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
-        elif not want and running:
-            self._caffeinate.terminate()
-            self._caffeinate = None
+        with self._awake_lock:
+            running = self._caffeinate is not None and self._caffeinate.poll() is None
+            if want and not running:
+                self._caffeinate = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+            elif not want and running:
+                self._caffeinate.terminate()
+                self._caffeinate = None
 
     # ------------------------------------------------------------ main
+
+    def _step(self, name: str, fn) -> None:
+        """Run one part of the main loop; log failures instead of dying (launchd
+        would just restart us into the same problem)."""
+        try:
+            fn()
+        except ServerError as e:
+            log.warning("%s: %s", name, e)
+        except Exception as e:  # noqa: BLE001
+            log.exception("%s failed", name)
+            self.last_error = f"{name}: {e}"
 
     def watch_loop(self) -> None:
         root = str(self.cfg.root)
@@ -514,7 +631,33 @@ class Agent:
                     if kind_of(rel) and not self.cfg.ignored(rel):
                         self.dirty.add(rel)
 
-    def run(self, *, once: bool = False) -> None:
+    def acquire_lock(self, takeover: bool) -> None:
+        """One agent at a time. The launchd agent passes takeover=True and stops an
+        agent that was started by hand (e.g. from a terminal) instead of waiting."""
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        self._lock = open(STATE_DIR / "agent.lock", "a+")
+        try:
+            fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            self._lock.seek(0)
+            holder = self._lock.read().strip()
+            if takeover and holder.isdigit():
+                log.info("taking over from the agent already running (pid %s)", holder)
+                try:
+                    os.kill(int(holder), signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            else:
+                log.info("another agent (pid %s) is running; waiting for it to stop", holder)
+            fcntl.flock(self._lock, fcntl.LOCK_EX)
+        self._lock.seek(0)
+        self._lock.truncate()
+        self._lock.write(str(os.getpid()))
+        self._lock.flush()
+
+    def run(self, *, once: bool = False, takeover: bool = False) -> None:
+        signal.signal(signal.SIGTERM, lambda *_: self.stop.set())
+        self.acquire_lock(takeover)
         me = self.client.me()
         self.client_name = me["name"]
         if me["role"] not in ("agent", "admin"):
@@ -532,27 +675,21 @@ class Agent:
             t.start()
         if once:
             self.cfg.stable_seconds = 0
-        signal.signal(signal.SIGTERM, lambda *_: self.stop.set())
         last_requests = last_notes = 0.0
-        self.full_scan()
+        self._step("scan", self.full_scan)
         try:
             while not self.stop.is_set():
                 if self.scan_now.is_set() or time.time() - self.last_scan > self.cfg.scan_interval:
                     self.scan_now.clear()
-                    self.full_scan()
-                self.settle()
+                    self._step("scan", self.full_scan)
+                    self.last_scan = time.time()
+                self._step("settle", self.settle)
                 if time.time() - last_requests > 4:
                     last_requests = time.time()
-                    try:
-                        self.poll_requests()
-                    except ServerError as e:
-                        log.warning("requests: %s", e)
+                    self._step("requests", self.poll_requests)
                 if time.time() - last_notes > 15:
                     last_notes = time.time()
-                    try:
-                        self.sync_notes()
-                    except ServerError as e:
-                        log.warning("notes: %s", e)
+                    self._step("notes", self.sync_notes)
                 if once and not self.candidates and not self.active and not self.queued \
                         and self.resolve_q.empty():
                     break

@@ -233,6 +233,7 @@ const dayName = (t) => {
   return d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
 };
 const folderOf = (path) => path.split("/").slice(1, -1).join("/");
+const parentOf = (path) => path.split("/").slice(0, -1).join("/");
 const file = (v, role) => v && v.files.find((f) => f.role === role);
 const thumbOf = (v) => file(v, "thumb") || file(v, "poster") || file(v, "preview") || file(v, "image");
 function toast(msg) {
@@ -301,9 +302,9 @@ function feedCard(item, isNew) {
   </a>`;
 }
 function burstCard(items, isNew) {
-  const a = items[0].asset, folder = folderOf(a.path);
+  const a = items[0].asset, folder = folderOf(a.path), parent = parentOf(a.path);
   const imgs = items.slice(0, 6).map((i) => { const t = thumbOf(i.version); return t ? `<img loading="lazy" alt="" src="${esc(t.url)}">` : `<img alt="">`; }).join("");
-  return `<a class="card" href="#folder-${encodeURIComponent(a.project.slug)}/${encodeURIComponent(folder)}">
+  return `<a class="card" href="#folder-${encodeURIComponent(a.project.slug)}/${encodeURIComponent(parent)}">
     <div style="position:relative"><div class="stack">${imgs}</div><span class="badge">${items.length} items</span>${isNew ? `<span class="badge new">NEW</span>` : ""}</div>
     <div class="title">${esc(folder.split("/").pop() || a.project.name)}</div>
     <div class="meta">${esc(a.project.name)} · ${esc(folder)}</div></a>`;
@@ -313,7 +314,7 @@ function groupBursts(items) {
   const flush = () => { if (run.length >= 4) out.push({ burst: run }); else run.forEach((i) => out.push({ item: i })); run = []; };
   for (const i of items) {
     const last = run[run.length - 1];
-    if (last && last.asset.project.slug === i.asset.project.slug && folderOf(last.asset.path) === folderOf(i.asset.path)) run.push(i);
+    if (last && last.asset.project.slug === i.asset.project.slug && parentOf(last.asset.path) === parentOf(i.asset.path)) run.push(i);
     else { flush(); run = [i]; }
   }
   flush();
@@ -374,7 +375,7 @@ function assetGrid(assets, showProject) {
 }
 async function showProject(slug, folder) {
   const q = new URLSearchParams({ project: slug });
-  if (folder != null) q.set("prefix", `${slug}/${folder}/`);
+  if (folder != null) q.set("parent", folder);
   const assets = await api(`/api/assets?${q}`);
   const groups = {};
   for (const a of assets) (groups[folderOf(a.path)] ||= []).push(a);
@@ -397,9 +398,9 @@ async function showAsset(id, versionId) {
         ${v.caption ? `<div class="panel" style="margin-top:14px">${esc(v.caption)}</div>` : ""}
         <h2>Details</h2>
         <dl class="kv panel">${[["Path", a.path], ["Published", new Date(v.created_at * 1000).toLocaleString()], ["By", v.published_by],
-          ...Object.entries(v.meta).filter(([, x]) => x != null && typeof x !== "object").map(([k, x]) => [k.replace(/_/g, " "), k === "bytes" ? bytes(x) : k === "duration" ? tc(x) : x]),
-          ...v.files.map((f) => [f.role, `<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a> · ${bytes(f.size)}`])]
-          .map(([k, x]) => `<dt>${esc(k)}</dt><dd>${String(x).startsWith("<a ") ? x : esc(x)}</dd>`).join("")}</dl>
+          ...Object.entries(v.meta).filter(([, x]) => x != null && typeof x !== "object").map(([k, x]) => [k.replace(/_/g, " "), k === "bytes" ? bytes(x) : k === "duration" ? tc(x) : x])]
+          .map(([k, x]) => `<dt>${esc(k)}</dt><dd>${esc(x)}</dd>`).join("")}${v.files.map((f) =>
+          `<dt>${esc(f.role)}</dt><dd><a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a> · ${esc(bytes(f.size))}</dd>`).join("")}</dl>
       </div>
       <div class="side">
         <div class="panel">
@@ -422,7 +423,7 @@ function viewerHTML(a, v) {
   }
   if (a.kind === "audio" && f("audio")) return `<div class="audio-box">${f("waveform") ? `<img alt="Waveform" src="${esc(f("waveform").url)}">` : ""}<audio id="player" controls preload="metadata" src="${esc(f("audio").url)}"></audio></div>`;
   if (a.kind === "image" && f("image")) return `<img id="image" alt="${esc(a.title)}" src="${esc(f("image").url)}"><div class="pins" id="pins"></div>`;
-  if (a.kind === "page" && v.page_url) return `<iframe src="${esc(v.page_url)}" title="${esc(a.title)}"></iframe>`;
+  if (a.kind === "page" && v.page_url) return `<iframe sandbox="allow-scripts allow-popups allow-forms" src="${esc(v.page_url)}" title="${esc(a.title)}"></iframe>`;
   if (a.kind === "model") {
     const usdz = f("usdz"), prev = f("preview");
     // Safari opens AR Quick Look for a rel="ar" link whose only child is an image

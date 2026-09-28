@@ -14,6 +14,7 @@ import os
 import plistlib
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 LAUNCH_AGENTS = Path.home() / "Library" / "LaunchAgents"
@@ -125,13 +126,18 @@ def install(*, server: bool, agent: bool, port: int, root: Path | None) -> None:
     if agent:
         helper = build_helper()
         env = {"DAILIES_ROOT": str(root)} if root else None
-        jobs.append(("ai.aurelio.dailies.agent", [str(helper), str(exe), "agent", "run"], True, env))
+        jobs.append(("ai.aurelio.dailies.agent", [str(helper), str(exe), "agent", "run", "--takeover"], True, env))
     for label, argv, background, env in jobs:
         path = LAUNCH_AGENTS / f"{label}.plist"
         _bootout(label)
         path.write_bytes(plist(label, argv, LOG_DIR / f"{label.rsplit('.', 1)[-1]}.log", background=background,
                                env=env))
-        r = subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(path)], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        for attempt in range(3):
+            r = subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(path)], capture_output=True,
+                               text=True, encoding="utf-8", errors="replace")
+            if r.returncode == 0:
+                break
+            time.sleep(2)   # "Input/output error" while the old job is still shutting down
         print(f"{label}: {'started' if r.returncode == 0 else 'failed: ' + r.stderr.strip()}")
     print(f"logs: {LOG_DIR}")
     if agent:
@@ -149,4 +155,9 @@ def uninstall(*, server: bool, agent: bool) -> None:
 
 
 def _bootout(label: str) -> None:
-    subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{label}"], capture_output=True)
+    target = f"gui/{os.getuid()}/{label}"
+    subprocess.run(["launchctl", "bootout", target], capture_output=True)
+    for _ in range(20):   # wait until launchd has really let go of it
+        if subprocess.run(["launchctl", "print", target], capture_output=True).returncode != 0:
+            return
+        time.sleep(0.25)
