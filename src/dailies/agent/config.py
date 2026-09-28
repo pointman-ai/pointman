@@ -109,7 +109,7 @@ def _profile(d: dict | None, base: VideoProfile) -> VideoProfile:
 def load(path: Path = CONFIG_PATH) -> AgentConfig:
     if not path.exists():
         raise SystemExit(f"No agent config at {path}. Run `dailies agent init` (or `dailies setup-local`).")
-    d = tomllib.loads(path.read_text())
+    d = tomllib.loads(path.read_text(encoding="utf-8"))
     base = _profile(d.get("video"), VideoProfile())
     cfg = AgentConfig(server=d["server"].rstrip("/"), token=d["token"], root=Path(d["root"]).expanduser())
     cfg.name = d.get("name", os.uname().nodename.split(".")[0])
@@ -174,5 +174,6 @@ video = {{ height = 720, bitrate = "2500k" }}
 
 def write_template(path: Path, *, server: str, token: str, root: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(TEMPLATE.format(server=server, token=token, root=root, notes_file="review-notes.md"))
+    path.write_text(TEMPLATE.format(server=server, token=token, root=root, notes_file="review-notes.md"),
+                    encoding="utf-8")
     path.chmod(0o600)

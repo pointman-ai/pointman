@@ -10,20 +10,23 @@ from pathlib import Path
 from . import media
 from .media import Build, OutFile, Progress
 
-REF = re.compile(
-    r"""["'`(=]\s*([^"'`()<>\s]+?\.(?:wav|mp3|m4a|aac|flac|ogg|opus|mp4|mov|m4v|webm|png|jpe?g|gif|webp|svg|"""
-    r"""json|css|js|txt|vtt|csv|pdf))(?:[?#][^"'`()<>\s]*)?\s*["'`)]""",
-    re.IGNORECASE,
-)
+EXT = r"wav|mp3|m4a|aac|flac|ogg|opus|mp4|mov|m4v|webm|png|jpe?g|gif|webp|svg|json|css|js|txt|vtt|csv|pdf"
+# quoted strings may contain spaces and brackets ("2-current (broadcast).wav"); CSS url() may be bare
+QUOTED = re.compile(r"""(["'`])([^"'`<>\n]*?\.(?:%s))(?:[?#][^"'`<>\n]*)?\1""" % EXT, re.IGNORECASE)
+CSS_URL = re.compile(r"""url\(\s*([^)"'\s]+?\.(?:%s))(?:[?#][^)\s]*)?\s*\)""" % EXT, re.IGNORECASE)
 HEAVY_AUDIO = 20 * 1024 * 1024
 HEAVY_VIDEO = 50 * 1024 * 1024
 
 
 def references(html: str) -> list[str]:
+    found = [(m.start(), m.group(2)) for m in QUOTED.finditer(html)]
+    found += [(m.start(), m.group(1)) for m in CSS_URL.finditer(html)]
     refs = []
-    for m in REF.finditer(html):
-        ref = m.group(1)
-        if ref.startswith(("http:", "https:", "data:", "//", "blob:", "mailto:")):
+    for _, ref in sorted(found):
+        ref = ref.strip()
+        external = ref.startswith(("http:", "https:", "data:", "//", "blob:", "mailto:"))
+        fragment = ref.startswith(".") and not ref.startswith(("./", "../"))   # e.g. "x" + ".wav"
+        if not ref or external or fragment:
             continue
         if ref not in refs:
             refs.append(ref)
@@ -33,7 +36,7 @@ def references(html: str) -> list[str]:
 def owned_files(page: Path) -> set[Path]:
     """The local files a page uses (so they aren't also published on their own)."""
     try:
-        html = page.read_text(errors="replace")
+        html = page.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return set()
     out = set()
@@ -46,7 +49,7 @@ def owned_files(page: Path) -> set[Path]:
 
 def build_page(src: Path, root: Path, work: Path, progress: Progress) -> Build:
     progress("page", None)
-    html = src.read_text(errors="replace")
+    html = src.read_text(encoding="utf-8", errors="replace")
     root = root.resolve()
     files: list[OutFile] = []
     rewrites: dict[str, str] = {}
@@ -78,7 +81,7 @@ def build_page(src: Path, root: Path, work: Path, progress: Progress) -> Build:
     for old in sorted(rewrites, key=len, reverse=True):
         html = html.replace(old, rewrites[old])
     page = work / src.name
-    page.write_text(html)
+    page.write_text(html, encoding="utf-8")
     files.insert(0, OutFile("page", page, src.name, "text/html", rel=src.name))
     thumb = _snapshot(page, work)
     if thumb:

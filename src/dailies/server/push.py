@@ -19,7 +19,7 @@ from pathlib import Path
 class Notifier:
     def __init__(self, key: str | None = None, key_id: str | None = None, team_id: str | None = None,
                  topic: str = "ai.aurelio.dailies"):
-        self.key = Path(key).read_text() if key and Path(key).exists() else None
+        self.key = Path(key).read_text(encoding="utf-8") if key and Path(key).exists() else None
         self.key_id, self.team_id, self.topic = key_id, team_id, topic
         self.enabled = bool(self.key and key_id and team_id)
         self._jwt: tuple[float, str] | None = None

@@ -9,6 +9,7 @@ enum Tab: String, Hashable {
 enum Route: Hashable {
     case asset(Int, seek: Double? = nil)
     case project(ProjectRef)
+    case assetFolder(ProjectRef, String)
     case folder(String)
     case requests
 }

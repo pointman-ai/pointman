@@ -92,8 +92,8 @@ struct API {
 
     func projects() async throws -> [Project] { try await get("/api/projects") }
 
-    func assets(project: String? = nil, kind: String? = nil, q: String? = nil) async throws -> [Asset] {
-        try await get("/api/assets", query: ["project": project, "kind": kind, "q": q])
+    func assets(project: String? = nil, kind: String? = nil, q: String? = nil, prefix: String? = nil) async throws -> [Asset] {
+        try await get("/api/assets", query: ["project": project, "kind": kind, "q": q, "prefix": prefix])
     }
 
     func asset(_ id: Int) async throws -> Asset { try await get("/api/assets/\(id)") }

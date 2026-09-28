@@ -1,0 +1,93 @@
+"""Numbered image sequences (Blender render passes, simulation frames, ...).
+
+`Set-0001.png ... Set-0050.png` is one thing to review, not fifty. Frames that
+belong to a sequence are published together as a single video asset whose path
+uses `#` for the frame number: `scene/work/seq-a/Set-####.png`.
+"""
+
+import re
+from pathlib import Path
+
+from . import media
+from .media import Build, Progress
+
+FRAME = re.compile(r"^(?P<prefix>.*?)(?P<num>\d{3,})\.(?P<ext>png|jpe?g|exr|tiff?|webp)$", re.IGNORECASE)
+MIN_FRAMES = 8
+
+
+def key_for(rel: str) -> tuple[str, re.Match] | None:
+    name = rel.rsplit("/", 1)[-1]
+    m = FRAME.match(name)
+    if not m:
+        return None
+    folder = rel[: -len(name)]
+    return f"{folder}{m['prefix']}{'#' * len(m['num'])}.{m['ext']}", m
+
+
+def frames(root: Path, key: str) -> list[Path]:
+    """The frames on disk for a sequence key, in order."""
+    folder, _, pattern = key.rpartition("/")
+    prefix = pattern.split("#", 1)[0]
+    digits = pattern.count("#")
+    ext = pattern.rsplit(".", 1)[-1]
+    rx = re.compile(re.escape(prefix) + r"(\d{%d})\.%s$" % (digits, re.escape(ext)), re.IGNORECASE)
+    d = root / folder if folder else root
+    try:
+        found = [(int(m.group(1)), p) for p in d.iterdir() if (m := rx.match(p.name))]
+    except OSError:
+        return []
+    return [p for _, p in sorted(found)]
+
+
+def sequence_of(root: Path, rel: str) -> str | None:
+    """The sequence key if `rel` is one frame of a sequence with enough frames."""
+    k = key_for(rel)
+    if k is None:
+        return None
+    return k[0] if len(frames(root, k[0])) >= MIN_FRAMES else None
+
+
+def build_sequence(root: Path, key: str, work: Path, progress: Progress, *, fps: float = 24,
+                   height: int = 1080, bitrate: str = "6M") -> Build:
+    files = frames(root, key)
+    if len(files) < 2:
+        raise RuntimeError("sequence has fewer than two frames")
+    listing = work / "frames.txt"
+    def quoted(p: Path) -> str:
+        return "'" + p.as_posix().replace("'", "'\\''") + "'"
+
+    listing.write_text("".join(f"file {quoted(p)}\nduration {1 / fps:.6f}\n" for p in files)
+                       + f"file {quoted(files[-1])}\n", encoding="utf-8")
+    out = work / (key.rsplit("/", 1)[-1].replace("#", "").rstrip("-_.") or "sequence").rsplit(".", 1)[0]
+    out = out.with_suffix(".mp4")
+    duration = len(files) / fps
+    scale = f"scale='if(gt(iw,ih),-2,min({height},iw))':'if(gt(iw,ih),min({height},ih),-2)',format=yuv420p"
+    vcodec = (["-c:v", "hevc_videotoolbox", "-b:v", bitrate, "-tag:v", "hvc1", "-allow_sw", "1"]
+              if "hevc_videotoolbox" in media.encoders() else ["-c:v", "libx264", "-crf", "20"])
+    media.ffmpeg_with_progress(["-f", "concat", "-safe", "0", "-i", str(listing), "-vf", scale, "-r", str(fps),
+                                *vcodec, "-movflags", "+faststart", str(out)], duration, progress, "sequence")
+    mid = files[len(files) // 2]
+    from PIL import Image
+
+    with Image.open(mid) as im:
+        width, h = im.size
+        flat = media._flatten(im)
+        flat.thumbnail((media.POSTER, media.POSTER), Image.LANCZOS)
+        poster_path = work / "poster.jpg"
+        flat.save(poster_path, "JPEG", quality=88)
+        poster = media.OutFile("poster", poster_path, "poster.jpg", "image/jpeg", width=flat.width, height=flat.height)
+        thumb = media.save_thumb(im, work / "thumb.jpg")
+    info = media.probe(out)
+    v = next(s for s in info["streams"] if s["codec_type"] == "video")
+    proxy = media.OutFile("video", out, out.name, "video/mp4", width=int(v["width"]), height=int(v["height"]),
+                          duration=duration)
+    first, last = (FRAME.match(files[0].name)["num"], FRAME.match(files[-1].name)["num"])
+    meta = {"duration": duration, "frames": len(files), "first_frame": int(first), "last_frame": int(last),
+            "fps": fps, "width": width, "height": h, "sequence": True,
+            "bytes": sum(p.stat().st_size for p in files)}
+    return Build("video", [proxy, poster, thumb], meta)
+
+
+def newest_mtime(root: Path, key: str) -> float:
+    return max((p.stat().st_mtime for p in frames(root, key)), default=0.0)
+

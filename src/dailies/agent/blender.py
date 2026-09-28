@@ -24,12 +24,12 @@ def build_model(src: Path, work: Path, progress: Progress, *, blender: str, time
                "--import", str(src)]
         if ext == ".usdz":
             cmd.append("--no-usdz")   # the original is already what the phone wants
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     info_path = out / "info.json"
     if r.returncode != 0 or not info_path.exists():
         tail = (r.stderr or r.stdout).strip().splitlines()[-8:]
         raise RuntimeError("Blender failed: " + " | ".join(tail))
-    info = json.loads(info_path.read_text())
+    info = json.loads(info_path.read_text(encoding="utf-8"))
     files = []
     preview = out / "preview.png"
     if preview.exists():

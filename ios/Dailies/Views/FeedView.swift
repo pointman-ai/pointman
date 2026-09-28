@@ -24,11 +24,20 @@ struct FeedView: View {
                 }
                 ForEach(days, id: \.0) { day, dayItems in
                     Section {
-                        ForEach(dayItems) { item in
-                            NavigationLink(value: Route.asset(item.asset.id)) {
-                                FeedCard(item: item, isNew: item.version.createdAt > highlightAfter)
+                        ForEach(FeedEntry.group(dayItems)) { entry in
+                            switch entry {
+                            case .single(let item):
+                                NavigationLink(value: Route.asset(item.asset.id)) {
+                                    FeedCard(item: item, isNew: item.version.createdAt > highlightAfter)
+                                }
+                                .buttonStyle(.plain)
+                            case .burst(let items):
+                                let first = items[0].asset
+                                NavigationLink(value: Route.assetFolder(first.project, first.folder)) {
+                                    FeedBurstCard(items: items, isNew: items[0].version.createdAt > highlightAfter)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     } header: {
                         Text(day)
@@ -211,5 +220,91 @@ struct MacBanner: View {
             .padding(10)
             .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
         }
+    }
+}
+
+
+/// Consecutive items from the same folder (a render pass, a batch of debug
+/// images, an asset catalog) collapse into one card so they don't bury the feed.
+enum FeedEntry: Identifiable {
+    case single(FeedItem)
+    case burst([FeedItem])
+
+    static let minBurst = 4
+
+    var id: String {
+        switch self {
+        case .single(let i): return "s\(i.id)"
+        case .burst(let items): return "b\(items[0].id)-\(items.count)"
+        }
+    }
+
+    static func group(_ items: [FeedItem]) -> [FeedEntry] {
+        var out: [FeedEntry] = []
+        var run: [FeedItem] = []
+        func flush() {
+            if run.count >= minBurst { out.append(.burst(run)) } else { out += run.map { .single($0) } }
+            run = []
+        }
+        for item in items {
+            if let last = run.last, last.asset.project.slug == item.asset.project.slug,
+               last.asset.folder == item.asset.folder {
+                run.append(item)
+            } else {
+                flush()
+                run = [item]
+            }
+        }
+        flush()
+        return out
+    }
+}
+
+struct FeedBurstCard: View {
+    let items: [FeedItem]
+    var isNew = false
+
+    var body: some View {
+        let a = items[0].asset
+        VStack(alignment: .leading, spacing: 8) {
+            let shown = Array(items.prefix(6))
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 3), spacing: 3) {
+                ForEach(shown) { item in
+                    RemoteImage(file: item.version.thumb, maxPixel: 400).fillBox(1)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(alignment: .topLeading) {
+                HStack {
+                    Label("\(items.count) items", systemImage: "square.stack.3d.up.fill")
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(.ultraThinMaterial, in: Capsule())
+                    Spacer()
+                    if isNew {
+                        Text("NEW").font(.caption2.weight(.heavy))
+                            .padding(.horizontal, 7).padding(.vertical, 3)
+                            .background(Color.accentColor, in: Capsule()).foregroundStyle(.white)
+                    }
+                }
+                .padding(8)
+            }
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(a.folder.isEmpty ? a.project.name : (a.folder.split(separator: "/").last.map(String.init) ?? a.folder))
+                        .font(.headline).lineLimit(1)
+                    Text("\(a.project.name) · \(a.folder) · \(kindSummary)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+                Text(Fmt.time(items[0].version.date)).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    private var kindSummary: String {
+        let counts = Dictionary(grouping: items, by: \.asset.kind).mapValues(\.count)
+        return counts.sorted { $0.value > $1.value }.map { "\($0.value) \(Kind.label($0.key).lowercased())" }
+            .joined(separator: ", ")
     }
 }

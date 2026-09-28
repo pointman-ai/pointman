@@ -13,6 +13,9 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+# renders and plates can be huge (16k wide); they're our own files, not untrusted input
+Image.MAX_IMAGE_PIXELS = None
+
 Progress = Callable[[str, float | None], None]
 
 THUMB = 640
@@ -50,7 +53,7 @@ def mime_of(path: Path | str) -> str:
 
 
 def run(cmd: list[str], *, timeout: float | None = None) -> subprocess.CompletedProcess:
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     if r.returncode != 0:
         tail = (r.stderr or r.stdout).strip().splitlines()[-6:]
         raise RuntimeError(f"{Path(cmd[0]).name} failed: " + " | ".join(tail))
@@ -59,7 +62,7 @@ def run(cmd: list[str], *, timeout: float | None = None) -> subprocess.Completed
 
 @cache
 def encoders() -> str:
-    return subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True).stdout
+    return subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout
 
 
 def probe(path: Path) -> dict:
@@ -91,7 +94,7 @@ def _bitrate_bps(value: str) -> int:
 def ffmpeg_with_progress(cmd: list[str], duration: float | None, progress: Progress, stage: str) -> None:
     """Run ffmpeg, reporting how far through the source it is."""
     full = ["ffmpeg", "-hide_banner", "-nostats", "-y", "-progress", "pipe:1", *cmd]
-    proc = subprocess.Popen(full, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    proc = subprocess.Popen(full, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     last = -1.0
     assert proc.stdout
     for line in proc.stdout:

@@ -84,6 +84,7 @@ struct RouteView: View {
         switch route {
         case .asset(let id, let seek): AssetDetailView(assetId: id, initialSeek: seek)
         case .project(let project): ProjectDetailView(project: project)
+        case .assetFolder(let project, let folder): ProjectDetailView(project: project, folder: folder)
         case .folder(let path): FileBrowserView(path: path)
         case .requests: RequestsView()
         }

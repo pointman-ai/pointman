@@ -97,6 +97,9 @@ def test_upload_publish_feed_and_media(env):
     # tampered signature
     assert client.get(url.replace("s=", "s=0")).status_code == 403
 
+    assert len(client.get("/api/assets", params={"prefix": "scene/concept/"}, headers=viewer).json()) == 1
+    assert client.get("/api/assets", params={"prefix": "scene/concep_/"}, headers=viewer).json() == []
+
     projects = client.get("/api/projects", headers=viewer).json()
     assert projects[0]["slug"] == "scene" and projects[0]["asset_count"] == 1
     assert projects[0]["cover_url"]

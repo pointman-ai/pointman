@@ -22,8 +22,6 @@ from pathlib import Path
 from urllib.parse import quote
 
 DEFAULT_PORT = 8787
-LAUNCH_AGENTS = Path.home() / "Library" / "LaunchAgents"
-LOG_DIR = Path.home() / "Library" / "Logs" / "dailies"
 
 
 def parse_since(value: str | None) -> float | None:
@@ -60,7 +58,7 @@ def create_token(data_dir: Path, name: str, role: str) -> str:
 
 def local_url(port: int) -> str:
     try:
-        host = subprocess.run(["scutil", "--get", "LocalHostName"], capture_output=True, text=True).stdout.strip()
+        host = subprocess.run(["scutil", "--get", "LocalHostName"], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.strip()
     except FileNotFoundError:
         host = ""
     return f"http://{host}.local:{port}" if host else f"http://localhost:{port}"
@@ -89,6 +87,9 @@ def cmd_serve(args) -> None:
 
     from .server.app import create_app
 
+    if args.keep_awake:
+        # the phone can only reach a local server while the Mac is awake (on power: -s)
+        subprocess.Popen(["caffeinate", "-s", "-w", str(os.getpid())])
     app = create_app(_data_dir(args))
     uvicorn.run(app, host=args.host, port=args.port, log_level="info", proxy_headers=True,
                 forwarded_allow_ips="*", timeout_keep_alive=30)
@@ -132,6 +133,16 @@ def cmd_pair(args) -> None:
 def cmd_agent(args) -> None:
     from .agent import config
 
+    if args.action == "retry":
+        from .agent.daemon import STATE_DIR
+        from .agent.state import State
+
+        state = State(STATE_DIR / "state.db")
+        failed = state.failures(10_000)
+        state.execute("UPDATE files SET attempts = 0, updated_at = 0 WHERE status = 'failed'")
+        print(f"{len(failed)} failed file(s) will be retried on the agent's next scan"
+              " (restart it, or send a rescan from the app)")
+        return
     if args.action == "init":
         if config.CONFIG_PATH.exists() and not args.force:
             raise SystemExit(f"{config.CONFIG_PATH} exists; pass --force to overwrite")
@@ -255,66 +266,26 @@ def cmd_setup_local(args) -> None:
     config.write_template(config.CONFIG_PATH, server=f"http://localhost:{args.port}", token=agent_token,
                           root=Path(args.root).expanduser())
     print(f"server data: {data_dir}\nagent config: {config.CONFIG_PATH}\n")
-    print("Next:\n  dailies launchd install        # server + agent start now and at login")
+    print("Next:\n  uv tool install --python 3.12 --with boto3 ~/Documents/dailies   # a copy launchd may run")
+    print("  ~/.local/bin/dailies launchd install        # server + agent start now and at login")
     print(f"  dailies pair --url {url}   # QR code for the phone\n")
 
 
 # ---------------------------------------------------------------- launchd
 
 
-PLIST = """<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>{label}</string>
-  <key>ProgramArguments</key>
-  <array>{args}</array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>ThrottleInterval</key><integer>10</integer>
-  <key>ProcessType</key><string>{process_type}</string>
-  <key>EnvironmentVariables</key>
-  <dict>
-    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
-    <key>PYTHONUNBUFFERED</key><string>1</string>
-  </dict>
-  <key>StandardOutPath</key><string>{log}</string>
-  <key>StandardErrorPath</key><string>{log}</string>
-</dict>
-</plist>
-"""
-
-
-def _plist(label: str, argv: list[str], log: Path, process_type: str = "Standard") -> str:
-    args = "".join(f"\n    <string>{a}</string>" for a in argv) + "\n  "
-    return PLIST.format(label=label, args=args, log=log, process_type=process_type)
-
-
 def cmd_launchd(args) -> None:
-    exe = str(Path(sys.argv[0]).resolve()) if Path(sys.argv[0]).name == "dailies" else \
-        str(Path(sys.executable).with_name("dailies"))
-    services = []
-    if args.server:
-        # keep the Mac from idle-sleeping while it's the server (on power only: -s)
-        services.append(("ai.aurelio.dailies.server",
-                         ["/usr/bin/caffeinate", "-s", exe, "serve", "--port", str(args.port)], "Standard"))
-    if args.agent:
-        services.append(("ai.aurelio.dailies.agent", [exe, "agent", "run"], "Background"))
-    LAUNCH_AGENTS.mkdir(parents=True, exist_ok=True)
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
-    uid = os.getuid()
-    for label, argv, ptype in services:
-        path = LAUNCH_AGENTS / f"{label}.plist"
-        subprocess.run(["launchctl", "bootout", f"gui/{uid}/{label}"], capture_output=True)
-        if args.action == "install":
-            path.write_text(_plist(label, argv, LOG_DIR / f"{label.rsplit('.', 1)[-1]}.log", ptype))
-            r = subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", str(path)], capture_output=True, text=True)
-            print(f"{label}: {'started' if r.returncode == 0 else 'failed: ' + r.stderr.strip()}")
-        else:
-            path.unlink(missing_ok=True)
-            print(f"{label}: removed")
+    from . import launchd
+
     if args.action == "install":
-        print(f"logs: {LOG_DIR}")
+        root = None
+        if args.agent:
+            from .agent import config
+
+            root = config.load().root
+        launchd.install(server=args.server, agent=args.agent, port=args.port, root=root)
+    else:
+        launchd.uninstall(server=args.server, agent=args.agent)
 
 
 # ---------------------------------------------------------------- main
@@ -328,6 +299,7 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--host", default="0.0.0.0")
     s.add_argument("--port", type=int, default=int(os.environ.get("PORT", DEFAULT_PORT)))
     s.add_argument("--data", help="data folder (default ~/Library/Application Support/dailies/server or $DAILIES_DATA)")
+    s.add_argument("--keep-awake", action="store_true", help="stop the Mac idle-sleeping while on power")
     s.set_defaults(func=cmd_serve)
 
     t = sub.add_parser("token", help="manage access tokens (run where the server's data is)")
@@ -346,7 +318,7 @@ def main(argv: list[str] | None = None) -> None:
     pr.set_defaults(func=cmd_pair)
 
     a = sub.add_parser("agent", help="the Mac agent")
-    a.add_argument("action", choices=["init", "run"])
+    a.add_argument("action", choices=["init", "run", "retry"])
     a.add_argument("--server")
     a.add_argument("--token")
     a.add_argument("--root", default="~/Documents/youtube")

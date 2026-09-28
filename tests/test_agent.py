@@ -110,6 +110,51 @@ def test_scan_publish_and_notes(world):
     assert note["synced_at"] and note["sync_info"]["notes_file"] == "jev/review-notes.md"
 
 
+@needs_ffmpeg
+def test_frame_sequence_published_as_one_video(world):
+    app, cfg, root, viewer = world
+    from PIL import Image
+
+    seq = root / "scene" / "renders"
+    seq.mkdir()
+    for i in range(1, 11):
+        Image.new("RGBA", (320, 180), (i * 20, 40, 200, 255)).save(seq / f"Set-{i:04d}.png")
+    Image.new("RGB", (64, 64)).save(seq / "notes-001.png")   # a lone numbered file isn't a sequence
+    agent = make_agent(app, cfg)
+    agent.client_name = "mac"
+    agent.full_scan()
+    agent.settle()
+    jobs = []
+    for q in (agent.light, agent.heavy):
+        while not q.empty():
+            jobs.append(q.get())
+    assert sorted((j.kind, j.rel) for j in jobs) == [("file", "scene/renders/notes-001.png"),
+                                                     ("sequence", "scene/renders/Set-####.png")]
+    for j in jobs:
+        agent.run_file_job("test", j)
+    # a second frame settling later doesn't republish an unchanged sequence
+    assert agent.publisher.publish_sequence("scene/renders/Set-####.png") is None
+
+    # frames of a render that were published alone before the sequence formed are folded in
+    for i in range(1, 3):
+        Image.new("RGB", (320, 180), (200, 40, i * 50)).save(seq / f"Anim-{i:04d}.png")
+    agent.full_scan()
+    agent.settle()
+    while not agent.light.empty():
+        agent.run_file_job("test", agent.light.get())
+    for i in range(3, 12):
+        Image.new("RGB", (320, 180), (200, 40, i * 20)).save(seq / f"Anim-{i:04d}.png")
+    assert agent.publisher.publish_sequence("scene/renders/Anim-####.png")
+    paths = [i["asset"]["path"] for i in TestClient(app).get("/api/feed", headers=viewer).json()["items"]]
+    assert "scene/renders/Anim-####.png" in paths and "scene/renders/Anim-0001.png" not in paths
+
+    items = TestClient(app).get("/api/feed", headers=viewer).json()["items"]
+    seq_item = next(i for i in items if i["asset"]["path"] == "scene/renders/Set-####.png")
+    assert seq_item["asset"]["kind"] == "video"
+    assert seq_item["version"]["meta"]["frames"] == 10
+    assert agent.state.file("scene/renders/Set-0003.png")["status"] == "skipped"
+
+
 def test_baseline_skips_old_files(world):
     app, cfg, root, viewer = world
     old = root / "scene" / "old.png"
@@ -127,9 +172,11 @@ def test_baseline_skips_old_files(world):
 
 
 def test_page_references():
-    html = """<img src="a.png"> <script>const v=[{file:"1-raw.wav"},{file:'2 x.wav'}];
-              fetch(`data/cuts.json`); x = "https://cdn/x.js"; url('bg.jpg')</script>"""
-    assert pages.references(html) == ["a.png", "1-raw.wav", "data/cuts.json", "bg.jpg"]
+    html = """<img src="a.png"> <script>const v=[{file:"1-raw.wav"},{file:'2-current (broadcast).wav'}];
+              fetch(`data/cuts.json`); x = "https://cdn/x.js"; y = "../audio/clean.wav" + ".wav"</script>
+              <style>.h { background: url(img/bg.jpg) } .g { background: url('grain.png') }</style>"""
+    assert pages.references(html) == ["a.png", "1-raw.wav", "2-current (broadcast).wav", "data/cuts.json",
+                                      "../audio/clean.wav", "img/bg.jpg", "grain.png"]
 
 
 def test_rules():

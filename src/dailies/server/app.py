@@ -49,9 +49,9 @@ def load_secret(data_dir: Path) -> bytes:
         return env.encode()
     path = data_dir / "secret"
     if not path.exists():
-        path.write_text(secrets.token_hex(32))
+        path.write_text(secrets.token_hex(32), encoding="utf-8")
         path.chmod(0o600)
-    return path.read_text().strip().encode()
+    return path.read_text(encoding="utf-8").strip().encode()
 
 
 @dataclass
@@ -377,8 +377,13 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.get("/api/assets")
     def list_assets(project: str | None = None, kind: str | None = None, q: str | None = None,
-                    limit: int = Query(200, le=1000), p: Principal = Depends(viewer), conn=Depends(get_db)):
+                    prefix: str | None = None, limit: int = Query(200, le=1000),
+                    p: Principal = Depends(viewer), conn=Depends(get_db)):
         where, args = [], []
+        if prefix:
+            # not LIKE: underscores are common in file names
+            where.append("substr(a.path, 1, ?) = ?")
+            args += [len(prefix), prefix]
         if project:
             where.append("p.slug = ?")
             args.append(project)
@@ -802,7 +807,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/", response_class=HTMLResponse)
     def web():
         if web_index.exists():
-            return HTMLResponse(web_index.read_text())
+            return HTMLResponse(web_index.read_text(encoding="utf-8"))
         return HTMLResponse("<p>dailies server</p>")
 
     return app

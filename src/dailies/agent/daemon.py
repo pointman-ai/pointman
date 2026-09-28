@@ -27,7 +27,7 @@ from pathlib import Path
 import watchfiles
 
 from .. import __version__
-from . import pages
+from . import pages, sequences
 from .client import Client, ServerError
 from .config import CACHE_DIR, STATE_DIR, AgentConfig, kind_of
 from .publisher import Publisher
@@ -37,12 +37,13 @@ from .state import State
 log = logging.getLogger("dailies.agent")
 
 HEAVY = {"video", "model"}
+SEQUENCE_WAIT = 3   # x stable_seconds: a render writing frames must pause this long
 MAX_ATTEMPTS = 3
 
 
 @dataclass
 class Job:
-    kind: str                       # file | resolve_render | resolve_still
+    kind: str                       # file | sequence | resolve_render | resolve_still
     rel: str | None = None
     caption: str | None = None
     by: str | None = None
@@ -186,26 +187,41 @@ class Agent:
                     self.candidates[rel] = (st.st_size, st.st_mtime, now)
                 elif now - first >= self.cfg.stable_seconds and now - mtime >= self.cfg.stable_seconds:
                     del self.candidates[rel]
-                    ready.append((rel, size, mtime))
-        for rel, size, mtime in ready:
+                    ready.append((rel, size, mtime, first))
+        for rel, size, mtime, first in ready:
             owner = self.owned_by_page(rel)
             if owner:
                 self.state.mark(rel, size, mtime, "skipped", error=f"part of {owner}")
                 continue
+            if sequences.key_for(rel):
+                # a numbered frame: wait until the render has stopped writing frames, then
+                # publish the sequence once (or the file alone if no sequence formed)
+                seq = sequences.sequence_of(self.cfg.root, rel)
+                newest = sequences.newest_mtime(self.cfg.root, seq) if seq else mtime
+                if now - newest < self.cfg.stable_seconds * SEQUENCE_WAIT:
+                    with self.lock:
+                        self.candidates[rel] = (size, mtime, first)
+                    continue
+                if seq:
+                    self.state.mark(rel, size, mtime, "skipped", error=f"frame of {seq}")
+                    self.enqueue(Job("sequence", rel=seq))
+                    continue
             self.enqueue(Job("file", rel=rel))
 
     def enqueue(self, job: Job) -> None:
-        if job.kind == "file":
+        if job.kind in ("file", "sequence"):
             with self.lock:
                 if job.rel in self.queued:
                     return
                 self.queued.add(job.rel)
-            try:
-                st = (self.cfg.root / job.rel).stat()
-                self.state.mark(job.rel, st.st_size, st.st_mtime, "queued")
-            except OSError:
-                pass
-            (self.heavy if kind_of(job.rel) in HEAVY else self.light).put(job)
+            if job.kind == "file":
+                try:
+                    st = (self.cfg.root / job.rel).stat()
+                    self.state.mark(job.rel, st.st_size, st.st_mtime, "queued")
+                except OSError:
+                    pass
+            heavy = job.kind == "sequence" or kind_of(job.rel) in HEAVY
+            (self.heavy if heavy else self.light).put(job)
         else:
             self.resolve_q.put(job)
         self.update_awake()
@@ -247,8 +263,14 @@ class Agent:
         rel = job.rel
         log.info("publishing %s", rel)
         try:
-            out = self.publisher.publish_file(rel, caption=job.caption, by=job.by,
-                                              report=self.reporter(name, job.request))
+            if job.kind == "sequence":
+                out = self.publisher.publish_sequence(rel, caption=job.caption, by=job.by,
+                                                      report=self.reporter(name, job.request))
+                if out is None:
+                    return
+            else:
+                out = self.publisher.publish_file(rel, caption=job.caption, by=job.by,
+                                                  report=self.reporter(name, job.request))
         except Exception as e:  # noqa: BLE001 - one bad file mustn't stop the agent
             log.exception("failed: %s", rel)
             self.last_error = f"{rel}: {e}"
@@ -438,8 +460,8 @@ class Agent:
             if not ns and not path.exists():
                 continue
             text = render_notes(folder.name, ns)
-            if not path.exists() or path.read_text() != text:
-                path.write_text(text)
+            if not path.exists() or path.read_text(encoding="utf-8") != text:
+                path.write_text(text, encoding="utf-8")
             written[folder.name] = str(path.relative_to(self.cfg.root))
         return written
 

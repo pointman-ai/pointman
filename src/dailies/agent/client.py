@@ -118,5 +118,8 @@ class Client:
     def note_synced(self, note_id: int, info: dict) -> None:
         self._call("POST", f"/api/notes/{note_id}/synced", json={"info": info})
 
+    def delete_asset(self, asset_id: int) -> None:
+        self._call("DELETE", f"/api/assets/{asset_id}")
+
     def status(self) -> dict:
         return self._call("GET", "/api/status")

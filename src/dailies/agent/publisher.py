@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import media, pages
+from . import media, pages, sequences
 from .blender import build_model
 from .client import Client
 from .config import CACHE_DIR, AgentConfig, kind_of
@@ -113,6 +113,48 @@ class Publisher:
             shutil.rmtree(work, ignore_errors=True)
         self.state.mark(rel, st.st_size, st.st_mtime, "published", asset_id=out["asset_id"],
                         version_id=out["version_id"])
+        return out
+
+    # ------------------------------------------------------------ image sequences
+
+    def publish_sequence(self, key: str, *, caption: str | None = None, by: str | None = None,
+                         report: Report = _quiet) -> dict | None:
+        """Publish a numbered frame sequence as one video. None if nothing changed
+        since the last time (several frames settling at once all point here)."""
+        frames = sequences.frames(self.cfg.root, key)
+        if not frames:
+            return None
+        count, newest = len(frames), max(p.stat().st_mtime for p in frames)
+        row = self.state.file(key)
+        if row and row["status"] == "published" and (row["size"], row["mtime"]) == (count, newest):
+            return None
+        self.state.mark(key, count, newest, "processing")
+        work = self.workdir()
+        try:
+            self.check_disk()
+            p = self.cfg.video_profile(key)
+            build = sequences.build_sequence(self.cfg.root, key, work, report, height=p.height)
+            out = self.upload_and_publish(
+                build, project=self.project_for(key), asset_path=key, title=key.rsplit("/", 1)[-1],
+                caption=caption, by=by, source={"path": key, "frames": count, "mtime": newest, "host": self.cfg.name},
+                report=report)
+        except Exception as e:
+            self.state.mark(key, count, newest, "failed", error=str(e)[:500], bump_attempts=True)
+            raise
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        self.state.mark(key, count, newest, "published", asset_id=out["asset_id"], version_id=out["version_id"])
+        # frames published one by one before the sequence formed: remove them from the review server
+        for frame in frames:
+            rel = frame.relative_to(self.cfg.root).as_posix()
+            row = self.state.file(rel)
+            if row and row["status"] == "published" and row["asset_id"]:
+                try:
+                    self.client.delete_asset(row["asset_id"])
+                except Exception:  # noqa: BLE001 - leaving a stray frame is harmless
+                    continue
+            if row:
+                self.state.mark(rel, row["size"], row["mtime"], "skipped", error=f"frame of {key}")
         return out
 
     # ------------------------------------------------------------ Resolve

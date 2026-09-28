@@ -124,4 +124,4 @@ scene.render.filepath = str(out / "preview.png")
 scene.render.film_transparent = False
 bpy.ops.render.render(write_still=True)
 
-(out / "info.json").write_text(json.dumps(info))
+(out / "info.json").write_text(json.dumps(info), encoding="utf-8")
