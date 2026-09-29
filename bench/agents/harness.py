@@ -97,12 +97,19 @@ def seed(force: bool = False) -> dict:
                 "files": files, "caption": caption}
         return web.post("/api/publish", json=body, headers=h("mac")).json()
 
-    # the loft render: v1 at 2560x1440, v2 at 3840x2160
+    # the loft render: v1 at 2560x1440, v2 at 3840x2160 (real PNGs, in case an agent opens them)
+    import io
+
+    from PIL import Image
+
     for i, (w, hgt) in enumerate([(2560, 1440), (3840, 2160)]):
-        sha = upload(f"loft render {i}".encode() * 50, "image/png")
+        buf = io.BytesIO()
+        Image.new("RGB", (w, hgt), (40 + 20 * i, 60, 90)).save(buf, "PNG")
+        png = buf.getvalue()
+        sha = upload(png, "image/png")
         loft = publish("scene/sets/loft/loft_v3.png", "image",
                        [{"role": "image", "sha256": sha, "name": "loft_v3.png", "mime": "image/png",
-                         "size": 900, "width": w, "height": hgt}])
+                         "size": len(png), "width": w, "height": hgt}])
     # the JEV edit: 10:12
     sha = upload(b"cut v7" * 400, "video/mp4")
     cut = publish("understanding-jev/edit/cut_v7.mp4", "video",
@@ -219,9 +226,10 @@ def t_handoff():
     def checks(c, posts):
         r = _replies(posts, c.trig["m"])
         asks = [p for p in posts if "@scene" in p["body"] and "4200" in p["body"]]
+        # asking in #scene or right in James's thread are both fine; James must hear it happened
         return {"asked_scene_with_context": bool(asks),
-                "asked_in_scene_channel": any(p["channel"] == "scene" for p in asks),
-                "confirmed_in_thread": bool(r)}
+                "james_can_see_it": bool(r),
+                "one_ask": len(asks) == 1}
     return Task("handoff", "claude", setup, checks)
 
 
@@ -327,6 +335,7 @@ VARIANTS = {v.name: v for v in [
     Variant("allow-v2", prompt=wake_prompt_v2, flags=ALLOW),
     Variant("allow-v2-sonnet", prompt=wake_prompt_v2, flags=ALLOW, model="sonnet"),
     Variant("allow-v2-haiku", prompt=wake_prompt_v2, flags=ALLOW, model="haiku"),
+    Variant("allow-v2-nosearch", prompt=wake_prompt_v2, flags=ALLOW, env={"ENABLE_TOOL_SEARCH": "false"}),
 ]}
 
 
@@ -428,6 +437,7 @@ def main():
     ap.add_argument("--reps", type=int, default=1)
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--reseed", action="store_true")
+    ap.add_argument("--round", default="r1", help="label stored with each result")
     ap.add_argument("--out", default=str(RESULTS / "agents.jsonl"))
     args = ap.parse_args()
     meta = seed(force=args.reseed)
@@ -438,6 +448,7 @@ def main():
     print(f"{len(trials)} trials, {args.jobs} at a time", flush=True)
     with ThreadPoolExecutor(args.jobs) as pool:
         for res in pool.map(lambda tr: _safe(run_trial, *tr, meta), trials):
+            res["round"] = args.round
             with out.open("a") as f:
                 f.write(json.dumps(res) + "\n")
             print(f"{res.get('variant'):>18} {res.get('task'):>15}  score {res.get('score')}  "

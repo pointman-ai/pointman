@@ -1,0 +1,32 @@
+HTTP Request: POST http://testserver/api/uploads "HTTP/1.1 200 OK"
+HTTP Request: PUT http://testserver/api/uploads/e383cf93635c492f807b5525f290e363?offset=0 "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/uploads/e383cf93635c492f807b5525f290e363/complete "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/publish "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/uploads "HTTP/1.1 200 OK"
+HTTP Request: PUT http://testserver/api/uploads/b7eb52a47bf840ae8db98fdd04df76d7?offset=0 "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/uploads/b7eb52a47bf840ae8db98fdd04df76d7/complete "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/publish "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/uploads "HTTP/1.1 200 OK"
+HTTP Request: PUT http://testserver/api/uploads/e6b9a9cb6b9d4632b9b56bb47cac217f?offset=0 "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/uploads/e6b9a9cb6b9d4632b9b56bb47cac217f/complete "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/publish "HTTP/1.1 200 OK"
+HTTP Request: GET http://testserver/api/channels "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/channels/1/messages "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/channels/2/messages "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/channels/2/messages "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/channels/3/messages "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/channels/1/messages "HTTP/1.1 200 OK"
+HTTP Request: POST http://testserver/api/channels/1/messages "HTTP/1.1 200 OK"
+80 trials, 5 at a time
+          baseline            pong  score 1.0  turns 4  9.7s  $0.100  classifier errors 0  
+          baseline  asset_question  score 1.0  turns 7  18.6s  $0.129  classifier errors 0  
+          baseline         handoff  score 0.667  turns 7  19.1s  $0.127  classifier errors 0  
+          baseline          thanks  score 1.0  turns 5  17.2s  $0.107  classifier errors 0  
+          baseline         options  score 1.0  turns 14  37.4s  $0.194  classifier errors 0  
+          baseline            note  score 1.0  turns 7  19.4s  $0.126  classifier errors 0  
+          baseline      two_things  score 1.0  turns 6  12.9s  $0.116  classifier errors 0  
+          baseline         summary  score 1.0  turns 6  16.1s  $0.120  classifier errors 0  
+          allow-v2            pong  score 1.0  turns 3  11.0s  $0.093  classifier errors 0  
+          allow-v2  asset_question  score 1.0  turns 4  11.4s  $0.105  classifier errors 0  
+          allow-v2         handoff  score 0.667  turns 6  14.5s  $0.117  classifier errors 0  
+          allow-v2          thanks  score 1.0  turns 3  8.3s  $0.092  classifier errors 0  

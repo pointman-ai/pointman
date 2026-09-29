@@ -69,12 +69,31 @@ def build(ctx) -> MCPServer:
         files = {f["role"]: f for f in version["files"]}
         return next((files[r] for r in MAIN_ROLES if r in files), None)
 
+    def describe_file(f: dict) -> str:
+        """'3840×2160 · 2.6 MB · image/png', '10:12 · 1920×1080 · 48 MB' ... whatever is known."""
+        bits = []
+        if f.get("duration"):
+            s = int(f["duration"])
+            bits.append(f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}")
+        if f.get("width") and f.get("height"):
+            bits.append(f"{f['width']}×{f['height']}")
+        if f.get("size"):
+            size = f["size"]
+            bits.append(f"{size / 1e9:.1f} GB" if size >= 1e9 else f"{size / 1e6:.1f} MB" if size >= 1e5
+                        else f"{size / 1e3:.0f} KB")
+        if f.get("mime"):
+            bits.append(f["mime"])
+        return " · ".join(bits)
+
     def attachment_line(att: dict, url_base: str, indent: str) -> str:
         a, v = att["asset"], att["version"]
         bits = [f"asset {a['id']}", a["kind"], a["path"]]
         if v:
             bits.append(f"v{v['number']}")
-            if v["meta"].get("duration"):
+            f = main_file(v)
+            if f and (f.get("duration") or f.get("width")):
+                bits.append(describe_file({k: f.get(k) for k in ("duration", "width", "height")}))
+            elif v["meta"].get("duration"):
                 s = int(v["meta"]["duration"])
                 bits.append(f"{s // 60}:{s % 60:02d}")
         if att.get("note"):
@@ -331,14 +350,21 @@ def build(ctx) -> MCPServer:
                 raise ToolError(f"no asset {asset_id}")
             vrows = conn.execute("SELECT * FROM versions WHERE asset_id = ? ORDER BY number DESC", (asset_id,)).fetchall()
             versions = ctx.versions_out(conn, vrows)
-            lines = [f"asset {a['id']} · {a['kind']} · {a['path']} ({a['project_name']})"]
-            for v in versions[:5]:
+            lines = [f"asset {a['id']} · {a['kind']} · {a['path']} ({a['project_name']}) · "
+                     f"link messageboard://asset/{a['id']}"]
+            for i, v in enumerate(versions[:5]):
                 caption = f" — {v['caption']}" if v["caption"] else ""
-                lines.append(f"  v{v['number']} {when(v['created_at'])} by {v['published_by']}{caption}")
+                main = main_file(v)
+                facts = f" · {describe_file(main)}" if main else ""
+                latest = " (latest)" if i == 0 else ""
+                lines.append(f"  v{v['number']}{latest} [version id {v['id']}] {when(v['created_at'])} by "
+                             f"{v['published_by']}{facts}{caption}")
                 if v.get("page_url"):
                     lines.append(f"    page: {url}{v['page_url']}")
                 for f in v["files"]:
                     lines.append(f"    {f['role']}: {url}{f['url']}")
+            if len(versions) > 5:
+                lines.append(f"  … {len(versions) - 5} older versions")
             notes = conn.execute(ctx.note_select + " WHERE n.asset_id = ? AND n.deleted = 0 ORDER BY n.created_at",
                                  (asset_id,)).fetchall()
             for n in notes:

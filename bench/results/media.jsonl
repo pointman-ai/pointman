@@ -1,2 +1,5 @@
 {"at": "2026-09-29 23:01:00", "label": "redirect-to-bucket", "role": "thumb", "n": 20, "seconds": 3.13, "kb": 732, "ok": 20}
 {"at": "2026-09-29 23:01:04", "label": "redirect-to-bucket", "role": "poster", "n": 8, "seconds": 2.67, "kb": 1183, "ok": 8}
+{"at": "2026-09-29 23:02:37", "label": "board-cache-run1", "role": "thumb", "n": 20, "seconds": 1.49, "kb": 732, "ok": 20}
+{"at": "2026-09-29 23:02:39", "label": "board-cache-run2", "role": "thumb", "n": 20, "seconds": 1.26, "kb": 732, "ok": 20}
+{"at": "2026-09-29 23:02:42", "label": "board-cache", "role": "poster", "n": 8, "seconds": 1.31, "kb": 1183, "ok": 8}

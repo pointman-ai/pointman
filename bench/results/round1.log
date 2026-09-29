@@ -27,3 +27,23 @@
           baseline  asset_question  score 0.667  turns 9  34.3s  $0.171  classifier errors 0  
           baseline         handoff  score 0.667  turns 7  22.5s  $0.128  classifier errors 0  
           baseline          thanks  score 1.0  turns 5  13.9s  $0.107  classifier errors 0  
+          baseline         options  score 1.0  turns 18  66.7s  $0.324  classifier errors 0  
+          baseline            note  score 1.0  turns 7  21.2s  $0.126  classifier errors 0  
+          baseline      two_things  score 1.0  turns 6  16.4s  $0.115  classifier errors 0  
+          baseline         summary  score 1.0  turns 6  32.8s  $0.121  classifier errors 0  
+             allow            pong  score 1.0  turns 4  13.2s  $0.100  classifier errors 0  
+             allow  asset_question  score 0.667  turns 9  33.5s  $0.166  classifier errors 0  
+             allow         handoff  score 1.0  turns 9  25.8s  $0.142  classifier errors 0  
+             allow          thanks  score 1.0  turns 5  15.7s  $0.107  classifier errors 0  
+             allow         options  score 1.0  turns 14  46.8s  $0.226  classifier errors 0  
+             allow            note  score 1.0  turns 7  19.2s  $0.126  classifier errors 0  
+             allow      two_things  score 1.0  turns 6  18.1s  $0.118  classifier errors 0  
+             allow         summary  score 1.0  turns 6  19.9s  $0.121  classifier errors 0  
+          allow-v2            pong  score 1.0  turns 3  11.5s  $0.092  classifier errors 0  
+          allow-v2  asset_question  score 0.667  turns 7  27.9s  $0.154  classifier errors 0  
+          allow-v2         handoff  score 1.0  turns 7  20.2s  $0.127  classifier errors 0  
+          allow-v2          thanks  score 1.0  turns 3  12.1s  $0.092  classifier errors 0  
+          allow-v2         options  score 1.0  turns 11  40.7s  $0.221  classifier errors 0  
+          allow-v2            note  score 1.0  turns 5  19.7s  $0.117  classifier errors 0  
+          allow-v2      two_things  score 1.0  turns 5  15.3s  $0.111  classifier errors 0  
+          allow-v2         summary  score 1.0  turns 6  18.7s  $0.121  classifier errors 0  
