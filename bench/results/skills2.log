@@ -1,0 +1,9 @@
+skill current: 9 trials
+   skill-current work_then_report  score 1.0  turns 11  35.3s  $0.170  skill loaded False  
+   skill-current    inbox_first  score 0.667  turns 5  19.9s  $0.123  skill loaded False  
+   skill-current decision_needed  score 0.333  turns 14  45.6s  $0.240  skill loaded False  
+   skill-current work_then_report  score 1.0  turns 11  39.3s  $0.177  skill loaded False  
+   skill-current    inbox_first  score 0.667  turns 5  21.8s  $0.121  skill loaded False  
+   skill-current decision_needed  score 1.0  turns 17  39.5s  $0.247  skill loaded True  
+   skill-current work_then_report  score 1.0  turns 13  36.0s  $0.191  skill loaded True  
+   skill-current    inbox_first  score 0.667  turns 5  16.8s  $0.111  skill loaded False  

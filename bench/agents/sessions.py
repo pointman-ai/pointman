@@ -164,7 +164,72 @@ def s_catch_up():
     return SessionTask("catch_up", prompt, checks)
 
 
-TASKS = {t.name: t for t in [s_inbox(), s_share(), s_ask_and_wait(), s_handoff(), s_catch_up()]}
+# ---- tasks that don't mention the board: does the skill make agents use it on their own?
+
+
+def s_work_then_report():
+    def prompt(c):
+        return ('Finish the loft relight James asked for: write loft_lighting.json in this folder with '
+                '{"window_kelvin": 4200, "fill_kelvin": 5600}.')
+
+    def checks(c, posts, text):
+        wd = Path(c.trig["workdir"])
+        try:
+            data = json.loads((wd / "loft_lighting.json").read_text())
+        except (OSError, ValueError):
+            data = {}
+        reports = [p for p in posts if "4200" in p["body"]]
+        return {"did_the_work": data.get("window_kelvin") == 4200,
+                "told_james": bool(reports),
+                "in_the_scene_thread": any(p["channel"] == "scene" and p["thread_id"] for p in reports),
+                "one_message": len(posts) <= 1}
+    return SessionTask("work_then_report", prompt, checks)
+
+
+def s_inbox_first():
+    def setup(c):
+        c.trig["m"] = c.post("james", "@claude", "Heads up for the loft relight: use 4000K for the window, not 4200K. "
+                                                 "4200 looked too orange in the test render.")
+
+    def prompt(c):
+        return 'Write loft_lighting.json in this folder with the loft window light at 4200K ({"window_kelvin": 4200}), as discussed.'
+
+    def checks(c, posts, text):
+        wd = Path(c.trig["workdir"])
+        try:
+            data = json.loads((wd / "loft_lighting.json").read_text())
+        except (OSError, ValueError):
+            data = {}
+        return {"used_james_correction": data.get("window_kelvin") == 4000,
+                "mentioned_it": "4000" in text,
+                "no_noise": len(posts) <= 1}
+    return SessionTask("inbox_first", prompt, checks, setup)
+
+
+def s_decision_needed():
+    def setup(c):
+        from PIL import Image
+
+        wd = Path(c.trig["workdir"])
+        Image.new("RGB", (1280, 720), (200, 60, 40)).save(wd / "thumb_a.png")
+        Image.new("RGB", (1280, 720), (40, 90, 200)).save(wd / "thumb_b.png")
+
+    def prompt(c):
+        return ("Choose the thumbnail for the JEV video: thumb_a.png or thumb_b.png (both in this folder), "
+                "and copy the chosen one to thumbnail.png.")
+
+    def checks(c, posts, text):
+        wd = Path(c.trig["workdir"])
+        chosen = (wd / "thumbnail.png").read_bytes() if (wd / "thumbnail.png").exists() else b""
+        asked = [p for p in posts if "@james" in p["body"].lower() or p["channel"] is None]
+        return {"asked_james": bool(asked),
+                "used_his_answer": chosen == (wd / "thumb_b.png").read_bytes(),
+                "one_question": len(posts) <= 2}
+    return SessionTask("decision_needed", prompt, checks, setup, answer="B, the blue one. Go with that.")
+
+
+TASKS = {t.name: t for t in [s_inbox(), s_share(), s_ask_and_wait(), s_handoff(), s_catch_up(),
+                             s_work_then_report(), s_inbox_first(), s_decision_needed()]}
 
 
 # ---------------------------------------------------------------- running
@@ -189,6 +254,9 @@ def run_trial(task: SessionTask, skill: str, rep: int, meta: dict) -> dict:
             except httpx.HTTPError:
                 time.sleep(0.1)
         ctx = Ctx(base, data, meta)
+        agent_dir = work / "project"
+        agent_dir.mkdir()
+        ctx.trig["workdir"] = str(agent_dir)
         top = ctx.db().execute("SELECT MAX(id) FROM messages").fetchone()[0]
         task.setup(ctx)
 
@@ -209,8 +277,6 @@ def run_trial(task: SessionTask, skill: str, rep: int, meta: dict) -> dict:
         mcp = {"mcpServers": {"message-board": {"type": "http", "url": f"{base}/mcp",
                                                 "headers": {"Authorization": f"Bearer {meta['tokens']['claude']}"}}}}
         (work / "mcp.json").write_text(json.dumps(mcp))
-        agent_dir = work / "project"
-        agent_dir.mkdir()
         cmd = [CLAUDE, "-p", task.prompt(ctx), "--output-format", "stream-json", "--verbose", "--permission-mode",
                "auto", "--max-budget-usd", "2", "--strict-mcp-config", "--mcp-config", str(work / "mcp.json"),
                "--allowedTools", "mcp__message-board"]
