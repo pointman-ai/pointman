@@ -79,7 +79,8 @@ class AgentConfig:
     # direct uploads to the bucket: parts in flight at once, and their size in MiB
     upload_parallel: int = 16
     upload_part_mb: int = 8
-    light_workers: int = 3       # images, audio, pages published side by side (video/3D: one at a time)
+    light_workers: int = 6       # images, audio, pages published side by side (video/3D: one at a time);
+                                 # 1 -> 6 at once: 0.27 -> 1.7 MB/s for a folder of images (bench/results)
 
     # ---------------------------------------------------------------- rules
 
