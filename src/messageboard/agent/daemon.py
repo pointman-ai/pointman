@@ -642,7 +642,7 @@ class Agent:
                 self.stop.wait(5)
                 continue
             waited = []
-            self._step("wake wait", lambda: waited.append(self.waker.wait_for_work(5 if self.waker.runs else 25)))
+            self._step("wake wait", lambda: waited.append(self.waker.wait_for_work(5 if self.waker.runs else 20)))
             if not (waited and waited[0]):
                 self.stop.wait(5)
 

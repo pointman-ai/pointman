@@ -176,7 +176,8 @@ struct API {
     func message(_ id: Int) async throws -> Message { try await get("/api/messages/\(id)") }
 
     /// Long poll: comes back when anything this person can see changes (or after `wait` seconds).
-    func changes(after etag: String?, feedSince: Double?, wait: Int = 25) async throws -> Changes {
+    /// 20 s: home routers and mobile networks tend to drop connections that stay silent for ~30 s.
+    func changes(after etag: String?, feedSince: Double?, wait: Int = 20) async throws -> Changes {
         var req = request("GET", "/api/changes", query: ["after": etag, "wait": String(wait),
                                                          "feed_since": feedSince.map { String($0) }])
         req.timeoutInterval = TimeInterval(wait + 20)
