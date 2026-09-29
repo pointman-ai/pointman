@@ -7,3 +7,25 @@ skill current: 9 trials
    skill-current decision_needed  score 1.0  turns 17  39.5s  $0.247  skill loaded True  
    skill-current work_then_report  score 1.0  turns 13  36.0s  $0.191  skill loaded True  
    skill-current    inbox_first  score 0.667  turns 5  16.8s  $0.111  skill loaded False  
+   skill-current decision_needed  score 1.0  turns 18  43.3s  $0.266  skill loaded True  
+skill concise: 9 trials
+   skill-concise work_then_report  score 1.0  turns 11  57.6s  $0.178  skill loaded False  
+   skill-concise    inbox_first  score 0.667  turns 5  34.6s  $0.124  skill loaded False  
+   skill-concise decision_needed  score 1.0  turns 15  55.9s  $0.247  skill loaded False  
+   skill-concise work_then_report  score 1.0  turns 11  51.9s  $0.171  skill loaded False  
+   skill-concise    inbox_first  score 0.667  turns 5  38.2s  $0.125  skill loaded False  
+   skill-concise decision_needed  score 0.667  turns 13  40.9s  $0.222  skill loaded False  
+   skill-concise work_then_report  score 1.0  turns 11  33.2s  $0.167  skill loaded False  
+   skill-concise    inbox_first  score 0.667  turns 5  17.3s  $0.118  skill loaded False  
+   skill-concise decision_needed  score 0.667  turns 14  57.0s  $0.289  skill loaded False  
+skill none: 9 trials
+      skill-none work_then_report  score 1.0  turns 11  37.4s  $0.168  skill loaded False  
+      skill-none    inbox_first  score 0.667  turns 5  20.7s  $0.117  skill loaded False  
+      skill-none decision_needed  score 0.667  turns 13  42.0s  $0.224  skill loaded False  
+      skill-none work_then_report  score 1.0  turns 10  34.9s  $0.162  skill loaded False  
+      skill-none    inbox_first  score 0.667  turns 5  17.4s  $0.115  skill loaded False  
+      skill-none decision_needed  score 1.0  turns 15  42.5s  $0.244  skill loaded False  
+      skill-none work_then_report  score 1.0  turns 11  43.4s  $0.167  skill loaded False  
+      skill-none    inbox_first  score 0.667  turns 5  20.3s  $0.121  skill loaded False  
+      skill-none decision_needed  score 0.333  turns 15  67.0s  $0.218  skill loaded False  
+restored the installed skill
