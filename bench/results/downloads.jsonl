@@ -2,3 +2,7 @@
 {"at": "2026-09-30 07:16:19", "label": "baseline-2", "cold_full_median_s": 2.000585, "cold_full_mbps": 1.29, "cold_full_kb": 13937, "warm_20_thumbs_s": 1.34, "warm_8_full_s": 1.76, "warm_8_full_mb": 13.9}
 {"at": "2026-09-30 07:17:49", "label": "baseline-3", "cold_full_median_s": 2.268615, "cold_full_mbps": 0.4, "cold_full_kb": 13937, "warm_20_thumbs_s": 1.27, "warm_8_full_s": 11.43, "warm_8_full_mb": 13.9}
 {"at": "2026-09-30 07:18:12", "label": "baseline-4", "cold_full_median_s": 2.125792, "cold_full_mbps": 1.31, "cold_full_kb": 13937, "warm_20_thumbs_s": 1.25, "warm_8_full_s": 4.22, "warm_8_full_mb": 13.9}
+{"at": "2026-09-30 07:20:05", "label": "bbr-1", "cold_full_median_s": 2.0229, "cold_full_mbps": 1.32, "cold_full_kb": 13937, "warm_20_thumbs_s": 1.26, "warm_8_full_s": 1.66, "warm_8_full_mb": 13.9}
+{"at": "2026-09-30 07:20:26", "label": "bbr-2", "cold_full_median_s": 2.091607, "cold_full_mbps": 1.33, "cold_full_kb": 13937, "warm_20_thumbs_s": 1.29, "warm_8_full_s": 2.21, "warm_8_full_mb": 13.9}
+{"at": "2026-09-30 07:20:46", "label": "bbr-3", "cold_full_median_s": 2.014355, "cold_full_mbps": 1.29, "cold_full_kb": 13937, "warm_20_thumbs_s": 1.29, "warm_8_full_s": 1.58, "warm_8_full_mb": 13.9}
+{"at": "2026-09-30 07:21:25", "label": "bbr-4", "cold_full_median_s": 2.214903, "cold_full_mbps": 1.27, "cold_full_kb": 13937, "warm_20_thumbs_s": 1.27, "warm_8_full_s": 1.6, "warm_8_full_mb": 13.9}
