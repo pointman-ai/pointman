@@ -43,6 +43,7 @@ def world(tmp_path, monkeypatch):
         http.headers.update({"Authorization": mac["Authorization"]})
         client.http = http
         waker = wake.Waker(client, State(tmp_path / "state.db"), cfg_path)
+        waker.tick()   # first sight of each agent: sets its baseline
         yield {"http": http, "james": james, "waker": waker, "tmp": tmp_path, "cfg": cfg_path}
 
 
@@ -102,6 +103,9 @@ def test_failures_are_reported_in_the_thread(world, monkeypatch):
     assert http.get("/api/runs", headers=james).json()[0]["status"] == "failed"
     replies = http.get(f"/api/messages/{msg['id']}/thread", headers=james).json()["replies"]
     assert replies[0]["author"]["handle"] == "mac" and "couldn't finish" in replies[0]["body"]
+    # the Mac's note doesn't wake the agent again
+    waker.tick()
+    assert not waker.runs
 
 
 def test_runs_per_hour_cap(world):
@@ -114,7 +118,7 @@ def test_runs_per_hour_cap(world):
     runs = http.get("/api/runs", headers=james).json()
     assert len(runs) == 3   # the fourth is held back
     thread_notes = http.get("/api/inbox", headers=james).json()["items"]
-    assert any("Paused @scene" in i["message"]["body"] for i in thread_notes)
+    assert any("Paused scene" in i["message"]["body"] for i in thread_notes)
 
 
 def test_stop_from_the_app(world, monkeypatch):
@@ -130,3 +134,29 @@ def test_stop_from_the_app(world, monkeypatch):
     assert http.get("/api/runs", headers=james).json()[0]["status"] == "cancelled"
     with pytest.raises(ProcessLookupError):
         os.kill(run.pid, 0)
+
+
+def test_enabling_an_agent_ignores_its_backlog(tmp_path, monkeypatch):
+    monkeypatch.setenv("MB_STORAGE", "local")
+    monkeypatch.setattr(wake, "RUN_LOGS", tmp_path / "runs")
+    app = create_app(tmp_path / "server")
+    mac = make_token(tmp_path / "server", "mac", "daemon", "agent")
+    james = make_token(tmp_path / "server", "james", "member", "human")
+    make_token(tmp_path / "server", "scene", "member", "agent")
+    (tmp_path / "p").mkdir()
+    cfg_path = tmp_path / "wake.toml"
+    wake.save(wake.WakeConfig(claude="/bin/false", agents=[wake.WakeAgent("scene", tmp_path / "p")]), cfg_path)
+    with TestClient(app) as http:
+        ch = general(http, james)
+        http.post(f"/api/channels/{ch}/messages", json={"body": "old news @scene"}, headers=james)
+        client = Client("http://test", "x")
+        http.headers.update({"Authorization": mac["Authorization"]})
+        client.http = http
+        waker = wake.Waker(client, State(tmp_path / "state.db"), cfg_path)
+        waker.tick()
+        waker.tick()
+        assert not waker.runs
+        # a message from the Mac itself never wakes anyone
+        http.post(f"/api/channels/{ch}/messages", json={"body": "@scene dailies are in"}, headers=mac)
+        waker.tick()
+        assert not waker.runs

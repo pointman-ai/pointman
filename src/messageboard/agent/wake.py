@@ -156,6 +156,7 @@ class Waker:
         self._mtime = -1.0
         self.runs: dict[str, Running] = {}
         self._noted: dict[str, float] = {}
+        self._me: str | None = None
         RUN_LOGS.mkdir(parents=True, exist_ok=True)
         self._adopt()
 
@@ -184,19 +185,28 @@ class Waker:
         if self.runs:
             self.check_cancellations()
         pending = self.client._call("GET", "/api/wake/pending")
+        if self._me is None:
+            self._me = self.client.me()["member"]["handle"]
         for agent in self.cfg.agents:
-            last = int(self.state.get(f"wake_last:{agent.handle}", "0"))
-            items = [i for i in pending.get(agent.handle, []) if i["id"] > last]
+            waiting = pending.get(agent.handle, [])
+            stored = self.state.get(f"wake_last:{agent.handle}")
+            if stored is None:
+                # just enabled: only what arrives from now on wakes it, not an old backlog
+                self.state.set(f"wake_last:{agent.handle}", max((i["id"] for i in waiting), default=0))
+                continue
+            last = int(stored)
+            # the Mac's own posts (dailies, notes about runs) never wake anyone
+            items = [i for i in waiting if i["id"] > last and i["author"] != self._me]
             if not items or agent.handle in self.runs:
                 continue   # nothing new, or busy: what arrives now wakes it once the run ends
             if len(self.runs) >= self.cfg.max_concurrent:
                 return
             if not agent.dir.is_dir():
-                self._note(agent.handle, items[0], f"@{agent.handle} can't start: its folder {agent.dir} doesn't exist.")
+                self._note(agent.handle, items[0], f"{agent.handle} can't start: its folder {agent.dir} doesn't exist.")
                 self.state.set(f"wake_last:{agent.handle}", max(i["id"] for i in items))
                 continue
             if self._runs_last_hour(agent.handle) >= self.cfg.max_runs_per_hour:
-                self._note(agent.handle, items[0], f"Paused @{agent.handle}: it has already run "
+                self._note(agent.handle, items[0], f"Paused {agent.handle}: it has already run "
                            f"{self.cfg.max_runs_per_hour} times in the last hour. Mention it again later.")
                 self.state.set(f"wake_last:{agent.handle}", max(i["id"] for i in items))
                 continue
@@ -296,7 +306,7 @@ class Waker:
                 "status": status, "cost_usd": cost, "summary": summary, "error": (error or "")[:1000] or None})
             if status == "failed":
                 self.client._call("POST", f"/api/channels/{r.channel_id}/messages", json={
-                    "body": f"@{r.handle} couldn't finish this: {(error or 'unknown error')[:300]}",
+                    "body": f"{r.handle} couldn't finish this: {(error or 'unknown error')[:300]}",
                     "thread_id": r.thread_id})
         except ServerError as e:
             log.warning("wake: couldn't report run %s: %s", r.run_id, e)
