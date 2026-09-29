@@ -11,11 +11,15 @@ from messageboard.server import db
 from messageboard.server.app import create_app, hash_token
 
 
-def make_token(data_dir, name, role):
+def make_token(data_dir, name, role, kind=None):
+    """A token for a member called `name` (made if needed): 'agent' tokens are the Mac daemon."""
     token = secrets.token_urlsafe(24)
     conn = db.connect(data_dir / "board.db")
-    conn.execute("INSERT INTO tokens (name, role, token_hash, created_at) VALUES (?, ?, ?, ?)",
-                 (name, role, hash_token(token), time.time()))
+    role = {"agent": "daemon", "viewer": "member"}.get(role, role)
+    kind = kind or ("agent" if role == "daemon" else "human")
+    member_id = db.ensure_member(conn, name.lower(), name.title(), kind, None)
+    conn.execute("INSERT INTO tokens (name, role, token_hash, member_id, created_at) VALUES (?, ?, ?, ?, ?)",
+                 (name, role, hash_token(token), member_id, time.time()))
     conn.close()
     return {"Authorization": f"Bearer {token}"}
 
@@ -45,7 +49,7 @@ def upload(client, headers, data: bytes, mime="application/octet-stream", chunk=
 
 
 def publish(client, headers, path, files, kind="image", **extra):
-    body = {"project": {"slug": path.split("/")[0], "name": path.split("/")[0].title()},
+    body = {"project": {"slug": path.split("/")[0], "name": path.split("/")[0]},
             "asset": {"path": path, "title": path.rsplit("/", 1)[-1], "kind": kind},
             "files": files, **extra}
     r = client.post("/api/publish", json=body, headers=headers)
@@ -58,8 +62,11 @@ def test_auth_required(env):
     assert client.get("/api/feed").status_code == 401
     assert client.get("/api/feed", headers={"Authorization": "Bearer nope"}).status_code == 401
     assert client.get("/api/feed", headers=viewer).status_code == 200
-    # viewers can't upload
+    # members can upload attachments, but only the Mac publishes dailies
     r = client.post("/api/uploads", json={"sha256": "0" * 64, "size": 1}, headers=viewer)
+    assert r.status_code == 200
+    r = client.post("/api/publish", json={"project": {"slug": "x"}, "asset": {"path": "x/y.png"}, "files": []},
+                    headers=viewer)
     assert r.status_code == 403
 
 

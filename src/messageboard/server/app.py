@@ -9,27 +9,37 @@ import gzip
 import hashlib
 import hmac
 import json
+import logging
 import os
+import re
 import secrets
 import sqlite3
 import time
 import uuid
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from types import SimpleNamespace
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse,
+                               StreamingResponse)
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.routing import Mount
 from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import db, push
+from . import board, db, mcp_tools, push, skill
 from .storage import from_env
 
-ROLES = {"viewer": 0, "agent": 1, "admin": 2}
+log = logging.getLogger("messageboard.server")
+
+# member: people and AI agents (read, post, upload attachments); daemon: the Mac agent
+# (publishes dailies, takes requests); admin. v1 names are kept as aliases.
+ROLES = {"member": 0, "viewer": 0, "daemon": 1, "agent": 1, "admin": 2}
 KINDS = {"video", "image", "audio", "page", "model", "document", "timeline", "other"}
 REQUEST_KINDS = {"publish", "resolve_render", "resolve_still", "rescan"}
 ONLINE_SECONDS = 90
@@ -57,8 +67,16 @@ def load_secret(data_dir: Path) -> bytes:
 
 @dataclass
 class Principal:
-    name: str
+    name: str            # the token's name (a device or session)
     role: str
+    member_id: int
+    handle: str
+    kind: str            # human | agent
+    member_name: str
+
+    @property
+    def admin(self) -> bool:
+        return self.role == "admin"
 
 
 # ---------------------------------------------------------------- request bodies
@@ -85,6 +103,7 @@ class PublishIn(BaseModel):
     files: list[FileIn]
     by: str | None = None
     force_new_version: bool = False
+    post: dict[str, Any] | None = None    # {"request_id": n}: post it where the requester asked
 
 
 class UploadIn(BaseModel):
@@ -130,6 +149,46 @@ class HeartbeatIn(BaseModel):
     info: dict[str, Any] = {}
 
 
+class ChannelIn(BaseModel):
+    name: str
+    topic: str | None = None
+
+
+class DMIn(BaseModel):
+    handle: str
+
+
+class AttachmentRef(BaseModel):
+    asset_id: int
+    version_id: int | None = None
+
+
+class MessageIn(BaseModel):
+    body: str = ""
+    thread_id: int | None = None
+    attachments: list[AttachmentRef] = []
+
+
+class EditIn(BaseModel):
+    body: str
+
+
+class ReadIn(BaseModel):
+    message_id: int
+
+
+class ReactionIn(BaseModel):
+    emoji: str
+
+
+class AttachmentIn(BaseModel):
+    name: str
+    kind: str
+    files: list[FileIn]
+    caption: str | None = None
+    meta: dict[str, Any] | None = None
+
+
 class PushRegisterIn(BaseModel):
     token: str
     device_name: str | None = None
@@ -144,19 +203,42 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     data_dir.mkdir(parents=True, exist_ok=True)
     db_path = data_dir / "board.db"
     db.init(db_path)
+    conn0 = db.connect(db_path)
+    try:
+        with db.transaction(conn0):
+            if n := board.backfill(conn0):
+                log.info("posted %d folders of existing dailies into their channels", n)
+    finally:
+        conn0.close()
     storage = from_env(data_dir)
     secret = load_secret(data_dir)
     upload_dir = data_dir / "uploads"
     upload_dir.mkdir(exist_ok=True)
     notifier = push.from_env()
+    # what the MCP tools share with the REST API (filled in as the pieces are defined)
+    ctx = SimpleNamespace(db_path=db_path, data_dir=data_dir, storage=storage)
 
     @asynccontextmanager
     async def lifespan(app):
-        yield
+        # the MCP app is mounted, and mounted apps don't get lifespan events: run its manager here
+        async with app.state.mcp.session_manager.run():
+            yield
 
     app = FastAPI(title="Message Board", version=__version__, lifespan=lifespan)
     app.state.data_dir = data_dir
     app.state.storage = storage
+
+    def principal_for_token(conn, token: str) -> Principal | None:
+        row = conn.execute("""SELECT t.id, t.name, t.role, t.last_used, t.member_id, m.handle, m.kind,
+                                     m.name AS member_name, m.last_seen
+                              FROM tokens t JOIN members m ON m.id = t.member_id WHERE t.token_hash = ?""",
+                           (hash_token(token),)).fetchone()
+        if row is None:
+            return None
+        if not row["last_used"] or db.now() - row["last_used"] > 60:
+            conn.execute("UPDATE tokens SET last_used = ? WHERE id = ?", (db.now(), row["id"]))
+            conn.execute("UPDATE members SET last_seen = ? WHERE id = ?", (db.now(), row["member_id"]))
+        return Principal(row["name"], row["role"], row["member_id"], row["handle"], row["kind"], row["member_name"])
 
     def get_db():
         conn = db.connect(db_path)
@@ -170,13 +252,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if not authorization or not authorization.lower().startswith("bearer "):
             raise HTTPException(401, "missing bearer token")
         token = authorization.split(" ", 1)[1].strip()
-        row = conn.execute("SELECT id, name, role, last_used FROM tokens WHERE token_hash = ?",
-                           (hash_token(token),)).fetchone()
-        if row is None:
+        p = principal_for_token(conn, token)
+        if p is None:
             raise HTTPException(401, "unknown token")
-        if not row["last_used"] or db.now() - row["last_used"] > 60:
-            conn.execute("UPDATE tokens SET last_used = ? WHERE id = ?", (db.now(), row["id"]))
-        return Principal(row["name"], row["role"])
+        return p
 
     def require(role: str):
         def check(p: Principal = Depends(principal)) -> Principal:
@@ -185,7 +264,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             return p
         return check
 
-    viewer, agent = require("viewer"), require("agent")
+    viewer, agent = require("member"), require("daemon")
+    ctx.principal_for_token = principal_for_token
 
     # ------------------------------------------------------------ signing
 
@@ -292,6 +372,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             out["version_number"] = n["version_number"]
         return out
 
+    ctx.asset_select, ctx.assets_out, ctx.versions_out, ctx.note_out = ASSET_SELECT, assets_out, versions_out, note_out
+
     def request_out(r: sqlite3.Row) -> dict:
         return {
             "id": r["id"], "kind": r["kind"], "params": db.loads(r["params"], {}),
@@ -300,6 +382,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             "claimed_by": r["claimed_by"], "created_at": r["created_at"], "updated_at": r["updated_at"],
         }
 
+    ctx.request_out = request_out
+
     # ------------------------------------------------------------ basics
 
     @app.get("/api/health")
@@ -307,8 +391,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return {"ok": True, "version": __version__}
 
     @app.get("/api/me")
-    def me(p: Principal = Depends(viewer)):
-        return {"name": p.name, "role": p.role}
+    def me(p: Principal = Depends(viewer), conn=Depends(get_db)):
+        return {"name": p.name, "role": p.role, "member": member_out(board.member(conn, p.member_id))}
 
     @app.get("/api/status")
     def status(p: Principal = Depends(viewer), conn=Depends(get_db)):
@@ -420,6 +504,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.delete("/api/assets/{asset_id}")
     def delete_asset(asset_id: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        if p.kind != "human" and not p.admin and p.role != "daemon":
+            raise HTTPException(403, "only people (and the Mac) can delete from the dailies")
         if conn.execute("SELECT 1 FROM assets WHERE id = ?", (asset_id,)).fetchone() is None:
             raise HTTPException(404, "no such asset")
         shas = [r[0] for r in conn.execute(
@@ -427,6 +513,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             (asset_id,))]
         conn.execute("BEGIN")
         conn.execute("DELETE FROM notes WHERE asset_id = ?", (asset_id,))
+        conn.execute("DELETE FROM message_attachments WHERE asset_id = ?", (asset_id,))
         conn.execute("DELETE FROM files WHERE version_id IN (SELECT id FROM versions WHERE asset_id = ?)",
                      (asset_id,))
         conn.execute("DELETE FROM versions WHERE asset_id = ?", (asset_id,))
@@ -506,14 +593,14 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     # ------------------------------------------------------------ uploads (agent)
 
     @app.get("/api/blobs/{sha}")
-    def blob_exists(sha: str, p: Principal = Depends(agent), conn=Depends(get_db)):
+    def blob_exists(sha: str, p: Principal = Depends(viewer), conn=Depends(get_db)):
         row = conn.execute("SELECT * FROM blobs WHERE sha256 = ?", (sha,)).fetchone()
         if row is None or not storage.has(sha):
             raise HTTPException(404, "no such blob")
         return dict(row)
 
     @app.post("/api/uploads")
-    def start_upload(body: UploadIn, p: Principal = Depends(agent), conn=Depends(get_db)):
+    def start_upload(body: UploadIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
         row = conn.execute("SELECT 1 FROM blobs WHERE sha256 = ?", (body.sha256,)).fetchone()
         if row and storage.has(body.sha256):
             return {"exists": True}
@@ -531,7 +618,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return {"exists": False, "id": uid, "received": 0}
 
     @app.put("/api/uploads/{uid}")
-    async def upload_chunk(uid: str, offset: int, request: Request, p: Principal = Depends(agent),
+    async def upload_chunk(uid: str, offset: int, request: Request, p: Principal = Depends(viewer),
                            conn=Depends(get_db)):
         up = conn.execute("SELECT * FROM uploads WHERE id = ?", (uid,)).fetchone()
         if up is None:
@@ -552,7 +639,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return {"received": size}
 
     @app.post("/api/uploads/{uid}/complete")
-    def complete_upload(uid: str, p: Principal = Depends(agent), conn=Depends(get_db)):
+    def complete_upload(uid: str, p: Principal = Depends(viewer), conn=Depends(get_db)):
         up = conn.execute("SELECT * FROM uploads WHERE id = ?", (uid,)).fetchone()
         if up is None:
             raise HTTPException(404, "no such upload")
@@ -575,6 +662,22 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.post("/api/publish")
     def publish(body: PublishIn, p: Principal = Depends(agent), conn=Depends(get_db)):
+        with db.transaction(conn):
+            asset_id, version_id, number, deduped = insert_version(conn, body, p)
+        message_id = announce_publish(conn, asset_id, version_id, p, body, deduped=deduped)
+        if not deduped:
+            title = body.asset.get("title") or body.asset["path"].rsplit("/", 1)[-1]
+            notifier.send_async(conn_factory=lambda: db.connect(db_path),
+                                title=f"{body.project.get('name') or body.project['slug']}: {title}",
+                                body=body.caption or f"New {body.asset.get('kind', 'file')}"
+                                + (f" (v{number})" if number > 1 else ""),
+                                data={"asset_id": asset_id, "version_id": version_id, "message_id": message_id})
+        return {"asset_id": asset_id, "version_id": version_id, "number": number, "deduped": deduped,
+                "message_id": message_id}
+
+    def insert_version(conn, body: PublishIn, p: Principal) -> tuple[int, int, int, bool]:
+        """Inside a transaction: make the project and asset if needed and add a
+        version, unless it's identical to the latest one (then that's returned)."""
         kind = body.asset.get("kind", "other")
         if kind not in KINDS:
             raise HTTPException(400, f"unknown kind {kind!r}")
@@ -585,53 +688,61 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         fingerprint = hashlib.sha1(json.dumps(sorted((f.role, f.path or "", f.sha256) for f in body.files))
                                    .encode()).hexdigest()
         t = db.now()
-        conn.execute("BEGIN IMMEDIATE")
+        missing = [f.sha256 for f in body.files
+                   if conn.execute("SELECT 1 FROM blobs WHERE sha256 = ?", (f.sha256,)).fetchone() is None]
+        if missing:
+            raise HTTPException(400, f"upload these blobs first: {missing}")
+        conn.execute("""INSERT INTO projects (slug, name, created_at, updated_at) VALUES (?, ?, ?, ?)
+                        ON CONFLICT(slug) DO NOTHING""", (slug, body.project.get("name") or slug, t, t))
+        project_id = conn.execute("SELECT id FROM projects WHERE slug = ?", (slug,)).fetchone()["id"]
+        a = conn.execute("SELECT * FROM assets WHERE project_id = ? AND path = ?", (project_id, path)).fetchone()
+        if a is None:
+            asset_id = conn.execute("""INSERT INTO assets (project_id, path, title, kind, created_at, updated_at)
+                                       VALUES (?, ?, ?, ?, ?, ?)""", (project_id, path, title, kind, t, t)).lastrowid
+            latest = None
+        else:
+            asset_id = a["id"]
+            latest = conn.execute("SELECT * FROM versions WHERE id = ?", (a["latest_version_id"],)).fetchone()
+        if latest is not None and latest["fingerprint"] == fingerprint and not body.force_new_version:
+            return asset_id, latest["id"], latest["number"], True
+        number = (conn.execute("SELECT MAX(number) FROM versions WHERE asset_id = ?", (asset_id,)).fetchone()[0]
+                  or 0) + 1
+        version_id = conn.execute("""
+            INSERT INTO versions (asset_id, number, created_at, caption, source, meta, fingerprint, published_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (asset_id, number, t, body.caption, db.dumps(body.source), db.dumps(body.meta or {}),
+             fingerprint, body.by or p.handle)).lastrowid
+        for f in body.files:
+            conn.execute("""INSERT INTO files (version_id, role, sha256, name, path, mime, size, width, height, duration)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                         (version_id, f.role, f.sha256, f.name, f.path, f.mime, f.size, f.width, f.height,
+                          f.duration))
+        conn.execute("UPDATE assets SET latest_version_id = ?, updated_at = ?, title = ?, kind = ? WHERE id = ?",
+                     (version_id, t, title, kind, asset_id))
+        conn.execute("UPDATE projects SET updated_at = ? WHERE id = ?", (t, project_id))
+        return asset_id, version_id, number, False
+
+    def announce_publish(conn, asset_id: int, version_id: int, p: Principal, body: PublishIn,
+                         deduped: bool) -> int | None:
+        """Put a publish on the board: where the requester asked (a shared file), or
+        as a dailies update in the project's channel."""
+        rid = (body.post or {}).get("request_id")
+        req = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone() if rid else None
+        params = db.loads(req["params"], {}) if req else {}
         try:
-            missing = [f.sha256 for f in body.files
-                       if conn.execute("SELECT 1 FROM blobs WHERE sha256 = ?", (f.sha256,)).fetchone() is None]
-            if missing:
-                raise HTTPException(400, f"upload these blobs first: {missing}")
-            conn.execute("""INSERT INTO projects (slug, name, created_at, updated_at) VALUES (?, ?, ?, ?)
-                            ON CONFLICT(slug) DO NOTHING""",
-                         (slug, body.project.get("name") or slug, t, t))
-            project_id = conn.execute("SELECT id FROM projects WHERE slug = ?", (slug,)).fetchone()["id"]
-            a = conn.execute("SELECT * FROM assets WHERE project_id = ? AND path = ?", (project_id, path)).fetchone()
-            if a is None:
-                asset_id = conn.execute("""INSERT INTO assets (project_id, path, title, kind, created_at, updated_at)
-                                           VALUES (?, ?, ?, ?, ?, ?)""",
-                                        (project_id, path, title, kind, t, t)).lastrowid
-                latest = None
-            else:
-                asset_id = a["id"]
-                latest = conn.execute("SELECT * FROM versions WHERE id = ?", (a["latest_version_id"],)).fetchone()
-            if latest is not None and latest["fingerprint"] == fingerprint and not body.force_new_version:
-                conn.execute("COMMIT")
-                return {"asset_id": asset_id, "version_id": latest["id"], "number": latest["number"],
-                        "deduped": True}
-            number = (conn.execute("SELECT MAX(number) FROM versions WHERE asset_id = ?",
-                                   (asset_id,)).fetchone()[0] or 0) + 1
-            version_id = conn.execute("""
-                INSERT INTO versions (asset_id, number, created_at, caption, source, meta, fingerprint, published_by)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                (asset_id, number, t, body.caption, db.dumps(body.source), db.dumps(body.meta or {}),
-                 fingerprint, body.by or p.name)).lastrowid
-            for f in body.files:
-                conn.execute("""INSERT INTO files (version_id, role, sha256, name, path, mime, size, width, height, duration)
-                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                             (version_id, f.role, f.sha256, f.name, f.path, f.mime, f.size, f.width,
-                              f.height, f.duration))
-            conn.execute("UPDATE assets SET latest_version_id = ?, updated_at = ?, title = ?, kind = ? WHERE id = ?",
-                         (version_id, t, title, kind, asset_id))
-            conn.execute("UPDATE projects SET updated_at = ? WHERE id = ?", (t, project_id))
-            conn.execute("COMMIT")
-        except Exception:
-            conn.execute("ROLLBACK")
-            raise
-        notifier.send_async(conn_factory=lambda: db.connect(db_path),
-                            title=f"{body.project.get('name') or slug}: {title}",
-                            body=body.caption or f"New {kind}" + (f" (v{number})" if number > 1 else ""),
-                            data={"asset_id": asset_id, "version_id": version_id})
-        return {"asset_id": asset_id, "version_id": version_id, "number": number, "deduped": False}
+            with db.transaction(conn):
+                if req and params.get("channel_id"):
+                    return board.announce(conn, asset_id=asset_id, version_id=version_id,
+                                          author_id=req["member_id"] or p.member_id,
+                                          channel_id=params["channel_id"], thread_id=params.get("thread_id"),
+                                          text=params.get("text"), caption=body.caption)
+                if deduped:
+                    return None
+                return board.announce(conn, asset_id=asset_id, version_id=version_id, author_id=p.member_id,
+                                      caption=body.caption)
+        except board.BoardError as e:
+            log.warning("couldn't post asset %s to the board: %s", asset_id, e)
+            return None
 
     # ------------------------------------------------------------ notes
 
@@ -641,6 +752,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         FROM notes n JOIN assets a ON a.id = n.asset_id JOIN projects p ON p.id = a.project_id
         LEFT JOIN versions v ON v.id = n.version_id
     """
+    ctx.note_select = NOTE_SELECT
 
     @app.get("/api/notes")
     def list_notes(asset_id: int | None = None, open: bool | None = None, since: float | None = None,
@@ -704,8 +816,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if body.kind not in REQUEST_KINDS:
             raise HTTPException(400, f"unknown request kind {body.kind!r}")
         t = db.now()
-        rid = conn.execute("""INSERT INTO requests (kind, params, created_by, created_at, updated_at)
-                              VALUES (?, ?, ?, ?, ?)""", (body.kind, db.dumps(body.params), p.name, t, t)).lastrowid
+        rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, created_at, updated_at)
+                              VALUES (?, ?, ?, ?, ?, ?)""",
+                           (body.kind, db.dumps(body.params), p.handle, p.member_id, t, t)).lastrowid
         return request_out(conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone())
 
     @app.get("/api/requests")
@@ -824,12 +937,265 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.post("/api/push/register")
     def push_register(body: PushRegisterIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        conn.execute("""INSERT INTO push_devices (token, device_name, environment, created_at) VALUES (?, ?, ?, ?)
+        conn.execute("""INSERT INTO push_devices (token, device_name, environment, member_id, created_at)
+                        VALUES (?, ?, ?, ?, ?)
                         ON CONFLICT(token) DO UPDATE SET device_name = excluded.device_name,
-                        environment = excluded.environment""",
-                     (body.token, body.device_name or p.name, body.environment, db.now()))
+                        environment = excluded.environment, member_id = excluded.member_id""",
+                     (body.token, body.device_name or p.name, body.environment, p.member_id, db.now()))
         return {"ok": True, "enabled": notifier.enabled}
 
+    # ------------------------------------------------------------ board: serialising
+
+    def member_out(m) -> dict:
+        return {"id": m["id"], "handle": m["handle"], "name": m["name"], "kind": m["kind"],
+                "description": m["description"], "last_seen": m["last_seen"]}
+
+    def messages_out(conn, rows, viewer_id: int, *, attachment_limit: int | None = 12) -> list[dict]:
+        rows = list(rows)
+        if not rows:
+            return []
+        ids = [r["id"] for r in rows]
+        marks = ",".join("?" * len(ids))
+        author_ids = sorted({r["author_id"] for r in rows})
+        authors = {m["id"]: member_out(m) for m in conn.execute(
+            f"SELECT * FROM members WHERE id IN ({','.join('?' * len(author_ids))})", author_ids)}
+        by_msg: dict[int, list] = {}
+        for a in conn.execute(f"SELECT * FROM message_attachments WHERE message_id IN ({marks}) "
+                              "ORDER BY message_id, position", ids):
+            by_msg.setdefault(a["message_id"], []).append(a)
+        shown = {mid: (lst[:attachment_limit] if attachment_limit else lst) for mid, lst in by_msg.items()}
+        wanted = [a for lst in shown.values() for a in lst]
+        asset_ids = sorted({a["asset_id"] for a in wanted})
+        assets = {}
+        if asset_ids:
+            for a in conn.execute(ASSET_SELECT + f" WHERE a.id IN ({','.join('?' * len(asset_ids))})", asset_ids):
+                assets[a["id"]] = a
+        version_ids = sorted({a["version_id"] for a in wanted if a["version_id"]}
+                             | {a["latest_version_id"] for a in assets.values() if a["latest_version_id"]})
+        versions = {}
+        if version_ids:
+            vrows = conn.execute(f"SELECT * FROM versions WHERE id IN ({','.join('?' * len(version_ids))})",
+                                 version_ids).fetchall()
+            versions = {v["id"]: v for v in versions_out(conn, vrows)}
+        reactions: dict[int, list] = {}
+        for r in conn.execute(f"""SELECT r.message_id, r.emoji, COUNT(*) n, GROUP_CONCAT(m.handle) handles,
+                                         MAX(r.member_id = ?) mine
+                                  FROM reactions r JOIN members m ON m.id = r.member_id
+                                  WHERE r.message_id IN ({marks}) GROUP BY r.message_id, r.emoji
+                                  ORDER BY MIN(r.created_at)""", [viewer_id] + ids):
+            reactions.setdefault(r["message_id"], []).append(
+                {"emoji": r["emoji"], "count": r["n"], "handles": (r["handles"] or "").split(","),
+                 "mine": bool(r["mine"])})
+        mentions: dict[int, list] = {}
+        for r in conn.execute(f"""SELECT x.message_id, m.handle FROM mentions x JOIN members m ON m.id = x.member_id
+                                  WHERE x.message_id IN ({marks})""", ids):
+            mentions.setdefault(r["message_id"], []).append(r["handle"])
+        out = []
+        for r in rows:
+            attachments = []
+            for a in shown.get(r["id"], []):
+                asset = assets.get(a["asset_id"])
+                if asset is not None:
+                    attachments.append({"asset": asset_out(asset, None),
+                                        "version": versions.get(a["version_id"] or asset["latest_version_id"])})
+            out.append({
+                "id": r["id"], "channel_id": r["channel_id"], "thread_id": r["thread_id"],
+                "author": authors.get(r["author_id"]), "body": r["body"], "kind": r["kind"],
+                "meta": db.loads(r["meta"], {}) or {}, "created_at": r["created_at"], "edited_at": r["edited_at"],
+                "deleted": bool(r["deleted"]), "reply_count": r["reply_count"], "last_reply_at": r["last_reply_at"],
+                "attachments": attachments, "attachment_count": len(by_msg.get(r["id"], [])),
+                "reactions": reactions.get(r["id"], []), "mentions": mentions.get(r["id"], []),
+            })
+        return out
+
+    def preview(text: str, n: int = 140) -> str:
+        text = re.sub(r"[*_`>#]+", "", text or "").replace("\n", " ").strip()
+        return text if len(text) <= n else text[: n - 1] + "…"
+
+    def channel_out(conn, c: dict, me: int) -> dict:
+        out = {k: c[k] for k in ("id", "name", "kind", "topic", "project_slug", "created_at", "last_message_at",
+                                 "unread", "last_read")}
+        out["mentions"] = c["mentioned"]
+        if c["kind"] == "dm":
+            people = [member_out(m) for m in board.dm_members(conn, c["id"])]
+            out["members"] = people
+            others = [m for m in people if m["id"] != me] or people
+            out["title"] = ", ".join(m["name"] for m in others)
+        else:
+            out["title"] = f"#{c['name']}"
+        last = None
+        if c.get("last_message_id"):
+            row = conn.execute("""SELECT m.*, a.handle, a.name AS author_name,
+                                     (SELECT COUNT(*) FROM message_attachments WHERE message_id = m.id) atts
+                                  FROM messages m JOIN members a ON a.id = m.author_id WHERE m.id = ?""",
+                               (c["last_message_id"],)).fetchone()
+            if row:
+                last = {"id": row["id"], "author": row["handle"], "author_name": row["author_name"],
+                        "body": preview(row["body"]), "created_at": row["created_at"],
+                        "attachment_count": row["atts"]}
+        out["last_message"] = last
+        return out
+
+    ctx.member_out, ctx.messages_out, ctx.channel_out, ctx.preview = member_out, messages_out, channel_out, preview
+
+    @app.exception_handler(board.BoardError)
+    async def board_error(request: Request, exc: board.BoardError):
+        return JSONResponse({"detail": str(exc)}, status_code=400)
+
+    # ------------------------------------------------------------ board: endpoints
+
+    @app.get("/api/members")
+    def list_members(p: Principal = Depends(viewer), conn=Depends(get_db)):
+        return [member_out(m) for m in board.members(conn)]
+
+    @app.get("/api/channels")
+    def list_channels(p: Principal = Depends(viewer), conn=Depends(get_db)):
+        return [channel_out(conn, c, p.member_id) for c in board.channels_for(conn, p.member_id)]
+
+    @app.post("/api/channels")
+    def new_channel(body: ChannelIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        with db.transaction(conn):
+            cid = board.create_channel(conn, body.name, body.topic, p.member_id)
+        return one_channel(conn, cid, p)
+
+    def one_channel(conn, cid: int, p: Principal) -> dict:
+        for c in board.channels_for(conn, p.member_id):
+            if c["id"] == cid:
+                return channel_out(conn, c, p.member_id)
+        raise HTTPException(404, "no such channel")
+
+    @app.post("/api/dms")
+    def open_dm(body: DMIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        other = board.member_by_handle(conn, body.handle)
+        if other is None:
+            raise HTTPException(404, f"nobody called @{body.handle}")
+        with db.transaction(conn):
+            cid = board.dm(conn, [p.member_id, other["id"]])
+        return one_channel(conn, cid, p)
+
+    @app.get("/api/channels/{cid}")
+    def get_channel(cid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        return one_channel(conn, cid, p)
+
+    @app.get("/api/channels/{cid}/messages")
+    def channel_messages(cid: int, before: int | None = None, after: int | None = None,
+                         limit: int = Query(50, le=200), p: Principal = Depends(viewer), conn=Depends(get_db)):
+        ch = board.channel(conn, cid)
+        if not board.can_see(conn, ch, p.member_id):
+            raise HTTPException(404, "no such channel")
+        rows = board.history(conn, cid, before=before, after=after, limit=limit)
+        return {"messages": messages_out(conn, rows, p.member_id),
+                "has_more": after is None and len(rows) == limit}
+
+    @app.post("/api/channels/{cid}/messages")
+    def post_message(cid: int, body: MessageIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        with db.transaction(conn):
+            mid = board.post(conn, cid, p.member_id, body.body, thread_id=body.thread_id,
+                             attachments=[(a.asset_id, a.version_id) for a in body.attachments])
+        return messages_out(conn, [board.message(conn, mid)], p.member_id, attachment_limit=None)[0]
+
+    @app.post("/api/channels/{cid}/read")
+    def read_channel(cid: int, body: ReadIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        board.mark_read(conn, cid, p.member_id, body.message_id)
+        return {"ok": True}
+
+    def visible_message(conn, mid: int, p: Principal):
+        m = board.message(conn, mid)
+        if not board.can_see(conn, board.channel(conn, m["channel_id"]), p.member_id):
+            raise HTTPException(404, "no such message")
+        return m
+
+    @app.get("/api/messages/{mid}")
+    def get_message(mid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        return messages_out(conn, [visible_message(conn, mid, p)], p.member_id, attachment_limit=None)[0]
+
+    @app.get("/api/messages/{mid}/thread")
+    def get_thread(mid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        visible_message(conn, mid, p)
+        root, replies = board.thread(conn, mid)
+        out = messages_out(conn, [root, *replies], p.member_id)
+        return {"root": out[0], "replies": out[1:]}
+
+    @app.patch("/api/messages/{mid}")
+    def edit_message(mid: int, body: EditIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        with db.transaction(conn):
+            board.edit(conn, mid, p.member_id, body.body, admin=p.admin)
+        return messages_out(conn, [board.message(conn, mid)], p.member_id)[0]
+
+    @app.delete("/api/messages/{mid}")
+    def delete_message(mid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        with db.transaction(conn):
+            board.delete(conn, mid, p.member_id, admin=p.admin)
+        return {"deleted": mid}
+
+    @app.post("/api/messages/{mid}/reactions")
+    def react(mid: int, body: ReactionIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        visible_message(conn, mid, p)
+        on = board.toggle_reaction(conn, mid, p.member_id, body.emoji)
+        return {"on": on, "message": messages_out(conn, [board.message(conn, mid)], p.member_id)[0]}
+
+    @app.get("/api/inbox")
+    def get_inbox(since: int | None = None, limit: int = Query(50, le=500), newest_first: bool = True,
+                  p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """Mentions, DMs and replies to your threads. The app shows recent ones
+        (since=0) and marks them seen; agents take only what's new."""
+        items = board.inbox(conn, p.member_id, since=since, limit=limit, newest_first=newest_first)
+        rendered = messages_out(conn, [r for r, _ in items], p.member_id, attachment_limit=4)
+        cursor = board.member(conn, p.member_id)["inbox_cursor"]
+        return {"items": [{"why": why, "message": m, "unread": m["id"] > cursor}
+                          for (_, why), m in zip(items, rendered)],
+                "cursor": cursor, "unread": board.unread_inbox(conn, p.member_id)}
+
+    @app.post("/api/inbox/seen")
+    def inbox_seen(body: ReadIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        board.advance_inbox(conn, p.member_id, body.message_id)
+        return {"ok": True, "unread": board.unread_inbox(conn, p.member_id)}
+
+    @app.get("/api/search")
+    def search_all(q: str, limit: int = Query(30, le=200), p: Principal = Depends(viewer), conn=Depends(get_db)):
+        rows = board.search(conn, p.member_id, q, limit)
+        found = conn.execute(ASSET_SELECT + " WHERE a.title LIKE ? OR a.path LIKE ? ORDER BY a.updated_at DESC LIMIT ?",
+                             (f"%{q}%", f"%{q}%", limit)).fetchall()
+        return {"messages": messages_out(conn, rows, p.member_id, attachment_limit=4),
+                "assets": assets_out(conn, found)}
+
+    @app.post("/api/attachments")
+    def new_attachment(body: AttachmentIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """A file uploaded straight from the phone (or an agent): becomes an asset in
+        the 'board' project that a message can attach."""
+        if body.kind not in KINDS:
+            raise HTTPException(400, f"unknown kind {body.kind!r}")
+        name = re.sub(r"[/\\:]", "-", body.name.strip()) or "file"
+        t = db.now()
+        path = f"board/uploads/{p.handle}/{time.strftime('%Y%m%d-%H%M%S', time.localtime(t))}-{name}"
+        pub = PublishIn(project={"slug": "board", "name": "Board uploads"},
+                        asset={"path": path, "title": name, "kind": body.kind},
+                        caption=body.caption, files=body.files, by=p.handle, meta=body.meta)
+        with db.transaction(conn):
+            asset_id, version_id, _, _ = insert_version(conn, pub, p)
+        a = conn.execute(ASSET_SELECT + " WHERE a.id = ?", (asset_id,)).fetchone()
+        return assets_out(conn, [a])[0] | {"version_id": version_id}
+
+    # ------------------------------------------------------------ skill + MCP for agents
+
+    def base_url(request: Request) -> str:
+        proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+        host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+        return f"{proto}://{host}"
+
+    @app.get("/skill", response_class=PlainTextResponse)
+    @app.get("/skill/SKILL.md", response_class=PlainTextResponse)
+    def skill_file(request: Request, conn=Depends(get_db)):
+        humans = [(m["handle"], m["name"]) for m in board.members(conn) if m["kind"] == "human"]
+        return PlainTextResponse(skill.render(base_url(request), humans), media_type="text/markdown; charset=utf-8")
+
+    @app.get("/skill/install.sh", response_class=PlainTextResponse)
+    def skill_install(request: Request):
+        return PlainTextResponse(skill.install_script(base_url(request)), media_type="text/x-shellscript")
+
+    ctx.base_url = base_url
+    mcp_server = mcp_tools.build(ctx)
+    app.state.mcp = mcp_server
     # ------------------------------------------------------------ web viewer
 
     web_index = Path(__file__).parent / "web" / "index.html"
@@ -840,4 +1206,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             return HTMLResponse(web_index.read_text(encoding="utf-8"))
         return HTMLResponse("<p>Message Board server</p>")
 
+    # MCP for agents at /mcp (mounted last: it catches whatever the routes above don't)
+    app.router.routes.append(Mount("/", app=mcp_server.streamable_http_app(
+        streamable_http_path="/mcp", stateless_http=True, json_response=True,
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))))
     return app

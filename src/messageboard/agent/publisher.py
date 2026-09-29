@@ -72,7 +72,7 @@ class Publisher:
 
     def upload_and_publish(self, build: Build, *, project: dict, asset_path: str, title: str,
                            kind: str | None = None, caption: str | None = None, by: str | None = None,
-                           source: dict | None = None, report: Report = _quiet) -> dict:
+                           source: dict | None = None, report: Report = _quiet, post: dict | None = None) -> dict:
         total = sum(f.path.stat().st_size for f in build.files) or 1
         done = 0
         shas: dict[Path, str] = {}
@@ -89,13 +89,15 @@ class Publisher:
         report("publish", None)
         return self.client.publish({
             "project": project, "asset": {"path": asset_path, "title": title, "kind": kind or build.kind},
-            "caption": caption, "source": source, "meta": build.meta, "files": files, "by": by,
+            "caption": caption, "source": source, "meta": build.meta, "files": files, "by": by, "post": post,
         })
 
     # ------------------------------------------------------------ files under root
 
     def publish_file(self, rel: str, *, caption: str | None = None, by: str | None = None,
-                     report: Report = _quiet) -> dict:
+                     report: Report = _quiet, post: dict | None = None) -> dict:
+        """post: {"request_id": n} for a file someone shared on the board, so the server posts
+        it where they asked, as them."""
         src = self.cfg.root / rel
         st = src.stat()
         self.state.mark(rel, st.st_size, st.st_mtime, "processing")
@@ -105,7 +107,7 @@ class Publisher:
             out = self.upload_and_publish(
                 build, project=self.project_for(rel), asset_path=rel, title=src.name, caption=caption, by=by,
                 source={"path": rel, "size": st.st_size, "mtime": st.st_mtime, "host": self.cfg.name},
-                report=report)
+                report=report, post=post)
         except Exception as e:
             self.state.mark(rel, st.st_size, st.st_mtime, "failed", error=str(e)[:500], bump_attempts=True)
             raise

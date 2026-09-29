@@ -1,7 +1,12 @@
 """SQLite schema and a few helpers. One connection per request; WAL lets the
-agent's uploads and the phone's reads run side by side."""
+agent's uploads and the phone's reads run side by side.
+
+Two halves: the board (members, channels, messages, mentions, reactions) and
+the dailies (projects, assets, versions, files, notes) that messages attach."""
 
 import json
+import os
+from contextlib import contextmanager
 import sqlite3
 import time
 from pathlib import Path
@@ -115,6 +120,72 @@ CREATE TABLE IF NOT EXISTS uploads (
     received INTEGER NOT NULL DEFAULT 0,
     created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS members (
+    id INTEGER PRIMARY KEY,
+    handle TEXT UNIQUE NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'agent',
+    description TEXT,
+    created_at REAL NOT NULL,
+    last_seen REAL,
+    inbox_cursor INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS channels (
+    id INTEGER PRIMARY KEY,
+    name TEXT UNIQUE,
+    kind TEXT NOT NULL DEFAULT 'channel',
+    topic TEXT,
+    project_slug TEXT,
+    dm_key TEXT UNIQUE,
+    created_by INTEGER REFERENCES members(id),
+    created_at REAL NOT NULL,
+    last_message_at REAL,
+    archived INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS channel_members (
+    channel_id INTEGER NOT NULL REFERENCES channels(id),
+    member_id INTEGER NOT NULL REFERENCES members(id),
+    last_read INTEGER NOT NULL DEFAULT 0,
+    joined_at REAL NOT NULL,
+    PRIMARY KEY (channel_id, member_id)
+);
+CREATE TABLE IF NOT EXISTS messages (
+    id INTEGER PRIMARY KEY,
+    channel_id INTEGER NOT NULL REFERENCES channels(id),
+    author_id INTEGER NOT NULL REFERENCES members(id),
+    thread_id INTEGER REFERENCES messages(id),
+    body TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'message',
+    meta TEXT,
+    created_at REAL NOT NULL,
+    edited_at REAL,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    reply_count INTEGER NOT NULL DEFAULT 0,
+    last_reply_at REAL
+);
+CREATE INDEX IF NOT EXISTS messages_channel ON messages(channel_id, id);
+CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id, id);
+CREATE TABLE IF NOT EXISTS message_attachments (
+    message_id INTEGER NOT NULL REFERENCES messages(id),
+    position INTEGER NOT NULL,
+    asset_id INTEGER NOT NULL REFERENCES assets(id),
+    version_id INTEGER REFERENCES versions(id),
+    PRIMARY KEY (message_id, position)
+);
+CREATE INDEX IF NOT EXISTS attachments_asset ON message_attachments(asset_id);
+CREATE TABLE IF NOT EXISTS mentions (
+    message_id INTEGER NOT NULL REFERENCES messages(id),
+    member_id INTEGER NOT NULL REFERENCES members(id),
+    PRIMARY KEY (message_id, member_id)
+);
+CREATE INDEX IF NOT EXISTS mentions_member ON mentions(member_id, message_id);
+CREATE TABLE IF NOT EXISTS reactions (
+    message_id INTEGER NOT NULL REFERENCES messages(id),
+    member_id INTEGER NOT NULL REFERENCES members(id),
+    emoji TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    PRIMARY KEY (message_id, member_id, emoji)
+);
 CREATE TABLE IF NOT EXISTS push_devices (
     token TEXT PRIMARY KEY,
     device_name TEXT,
@@ -137,7 +208,73 @@ def init(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = connect(path)
     conn.executescript(SCHEMA)
+    migrate(conn)
     conn.close()
+
+
+def _columns(conn, table: str) -> set[str]:
+    return {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def migrate(conn: sqlite3.Connection) -> None:
+    """Bring a dailies (v1) database up to the Message Board schema."""
+    if "member_id" not in _columns(conn, "tokens"):
+        conn.execute("ALTER TABLE tokens ADD COLUMN member_id INTEGER REFERENCES members(id)")
+    if "member_id" not in _columns(conn, "requests"):
+        conn.execute("ALTER TABLE requests ADD COLUMN member_id INTEGER REFERENCES members(id)")
+    if "member_id" not in _columns(conn, "push_devices"):
+        conn.execute("ALTER TABLE push_devices ADD COLUMN member_id INTEGER REFERENCES members(id)")
+    # v1 roles: viewer (phones) -> member, agent (the Mac) -> daemon
+    conn.execute("UPDATE tokens SET role = 'member' WHERE role = 'viewer'")
+    conn.execute("UPDATE tokens SET role = 'daemon' WHERE role = 'agent'")
+    orphans = conn.execute("SELECT id, name, role FROM tokens WHERE member_id IS NULL").fetchall()
+    for t in orphans:
+        if t["role"] == "daemon":
+            member = ensure_member(conn, "mac", "Mac", "agent",
+                                   "The Mac: publishes new work from ~/Documents/youtube and renders Resolve previews.")
+        else:
+            member = ensure_member(conn, owner_handle(), owner_name(), "human", None)
+        conn.execute("UPDATE tokens SET member_id = ? WHERE id = ?", (member, t["id"]))
+    if conn.execute("SELECT COUNT(*) FROM channels").fetchone()[0] == 0:
+        conn.execute("INSERT INTO channels (name, kind, topic, created_at) VALUES ('general', 'channel', ?, ?)",
+                     ("Anything that isn't about one project", now()))
+
+
+def owner_name() -> str:
+    import pwd
+
+    try:
+        full = pwd.getpwuid(os.getuid()).pw_gecos.split(",")[0].strip()
+    except KeyError:
+        full = ""
+    return full or "Me"
+
+
+def owner_handle() -> str:
+    import re
+
+    first = owner_name().split()[0].lower() if owner_name() != "Me" else "me"
+    return re.sub(r"[^a-z0-9_-]", "", first) or "me"
+
+
+def ensure_member(conn, handle: str, name: str, kind: str, description: str | None) -> int:
+    row = conn.execute("SELECT id FROM members WHERE handle = ?", (handle,)).fetchone()
+    if row:
+        return row["id"]
+    return conn.execute("INSERT INTO members (handle, name, kind, description, created_at) VALUES (?, ?, ?, ?, ?)",
+                        (handle, name, kind, description, now())).lastrowid
+
+
+@contextmanager
+def transaction(conn: sqlite3.Connection):
+    """BEGIN IMMEDIATE ... COMMIT, or ROLLBACK on error (connections are in autocommit mode)."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield conn
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    conn.execute("COMMIT")
 
 
 def now() -> float:

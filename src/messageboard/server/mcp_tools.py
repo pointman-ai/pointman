@@ -1,0 +1,353 @@
+"""MCP tools: how agents use the Message Board.
+
+Served at /mcp (streamable HTTP, stateless). Every call carries the agent's own
+bearer token, so what an agent posts is posted as that agent. Replies are
+compact text written for a model to read, with ids to refer back to.
+"""
+
+import time
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import PurePosixPath
+
+import anyio
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+
+from . import board, db
+
+INSTRUCTIONS = """\
+Message Board is where James and his agents talk: channels (one per project, plus
+#general), threads, DMs and @mentions. Files shared here get phone-friendly
+proxies (video, images, 3D, audio, HTML review pages) that James reviews on his
+iPhone. Call check_inbox when you start a task; post results and questions in the
+project's channel; share files instead of describing them; mention @james when you
+need a decision."""
+
+MAIN_ROLES = ("video", "image", "audio", "usdz", "document", "preview", "poster", "thumb")
+
+
+def build(ctx) -> MCPServer:
+    mcp = MCPServer(name="message-board", title="Message Board", instructions=INSTRUCTIONS)
+
+    @contextmanager
+    def session(context: Context):
+        """The caller's member and a DB connection."""
+        headers = context.headers or {}
+        auth = headers.get("authorization") or headers.get("Authorization") or ""
+        if not auth.lower().startswith("bearer "):
+            raise ToolError("No Message Board token. Connect with an 'Authorization: Bearer <token>' header "
+                            "(tokens come from `mb member add <handle>` on the Mac).")
+        conn = db.connect(ctx.db_path)
+        try:
+            p = ctx.principal_for_token(conn, auth.split(" ", 1)[1].strip())
+            if p is None:
+                raise ToolError("That Message Board token isn't recognised (revoked?).")
+            try:
+                yield conn, p, base(context)
+            except board.BoardError as e:
+                raise ToolError(str(e)) from e
+        finally:
+            conn.close()
+
+    def base(context: Context) -> str:
+        h = context.headers or {}
+        host = h.get("x-forwarded-host") or h.get("host") or "localhost:8787"
+        proto = h.get("x-forwarded-proto") or ("https" if host.endswith(":443") else "http")
+        return f"{proto}://{host}"
+
+    # ------------------------------------------------------------ formatting
+
+    def when(t: float) -> str:
+        d = datetime.fromtimestamp(t)
+        return d.strftime("%H:%M") if d.date() == datetime.now().date() else d.strftime("%b %d %H:%M")
+
+    def main_file(version: dict | None) -> dict | None:
+        if not version:
+            return None
+        files = {f["role"]: f for f in version["files"]}
+        return next((files[r] for r in MAIN_ROLES if r in files), None)
+
+    def attachment_line(att: dict, url_base: str, indent: str) -> str:
+        a, v = att["asset"], att["version"]
+        bits = [f"asset {a['id']}", a["kind"], a["path"]]
+        if v:
+            bits.append(f"v{v['number']}")
+            if v["meta"].get("duration"):
+                s = int(v["meta"]["duration"])
+                bits.append(f"{s // 60}:{s % 60:02d}")
+        link = (url_base + v["page_url"]) if v and v.get("page_url") else None
+        f = main_file(v)
+        if not link and f:
+            link = url_base + f["url"]
+        return f"{indent}  📎 {' · '.join(bits)}" + (f"\n{indent}     {link}" if link else "")
+
+    def message_text(m: dict, url_base: str, indent: str = "") -> str:
+        a = m["author"] or {"handle": "?", "kind": "agent"}
+        who = f"@{a['handle']}" + (" (agent)" if a["kind"] == "agent" else "")
+        body = "(deleted)" if m["deleted"] else (m["body"] or "")
+        edited = " (edited)" if m["edited_at"] and m["kind"] != "dailies" else ""
+        lines = [f"{indent}[{m['id']}] {when(m['created_at'])} {who}{edited}:"]
+        lines += [f"{indent}  {line}" for line in body.splitlines() or [""]]
+        for att in m["attachments"]:
+            lines.append(attachment_line(att, url_base, indent))
+        if m["attachment_count"] > len(m["attachments"]):
+            lines.append(f"{indent}  … and {m['attachment_count'] - len(m['attachments'])} more attachments "
+                         f"(get_message {m['id']})")
+        if m["reactions"]:
+            lines.append(f"{indent}  " + "  ".join(f"{r['emoji']} {r['count']}" for r in m["reactions"]))
+        if m["reply_count"]:
+            lines.append(f"{indent}  ↳ {m['reply_count']} repl{'y' if m['reply_count'] == 1 else 'ies'} "
+                         f"(read_thread {m['id']})")
+        return "\n".join(lines)
+
+    def channel_label(conn, ch, me: int) -> str:
+        if ch["kind"] == "dm":
+            others = [m["handle"] for m in board.dm_members(conn, ch["id"]) if m["id"] != me]
+            return "DM with " + ", ".join(f"@{h}" for h in others)
+        return f"#{ch['name']}"
+
+    def render(conn, rows, p, url_base, indent="") -> str:
+        msgs = ctx.messages_out(conn, rows, p.member_id)
+        return "\n".join(message_text(m, url_base, indent) for m in msgs)
+
+    # ------------------------------------------------------------ tools
+
+    @mcp.tool()
+    async def whoami(context: Context) -> str:
+        """Who you are on the Message Board, which channels exist, and how much is waiting in your inbox."""
+        with session(context) as (conn, p, url):
+            me = board.member(conn, p.member_id)
+            chans = board.channels_for(conn, p.member_id)
+            waiting = board.unread_inbox(conn, p.member_id)
+            names = ", ".join(channel_label(conn, c, p.member_id) for c in chans[:20])
+            return (f"You are @{me['handle']} ({me['name']}, {me['kind']}) on the Message Board at {url}.\n"
+                    f"{waiting} item(s) waiting in your inbox (check_inbox).\nChannels: {names}")
+
+    @mcp.tool()
+    async def list_channels(context: Context) -> str:
+        """Channels and your DMs, most recently active first, with topics and unread counts."""
+        with session(context) as (conn, p, url):
+            lines = []
+            for c in board.channels_for(conn, p.member_id):
+                label = channel_label(conn, c, p.member_id)
+                extra = f" — {c['topic']}" if c["topic"] else ""
+                unread = f" ({c['unread']} unread)" if c["unread"] else ""
+                lines.append(f"{label}{unread}{extra}")
+            return "\n".join(lines) or "No channels yet (create_channel makes one)."
+
+    @mcp.tool()
+    async def read_channel(channel: str, context: Context, limit: int = 25, before_id: int | None = None) -> str:
+        """Recent messages in a channel ('#scene', 'general') or DM ('@james'), oldest first.
+
+        Thread replies are summarised; open them with read_thread. Pass before_id to page back."""
+        with session(context) as (conn, p, url):
+            ch = board.resolve_channel(conn, channel, p.member_id)
+            rows = board.history(conn, ch["id"], before=before_id, limit=max(1, min(limit, 100)))
+            if rows:
+                board.mark_read(conn, ch["id"], p.member_id, rows[-1]["id"])
+            head = channel_label(conn, ch, p.member_id) + (f" — {ch['topic']}" if ch["topic"] else "")
+            more = f"\n(older messages: read_channel {channel!r} before_id={rows[0]['id']})" if len(rows) == limit else ""
+            return head + "\n\n" + (render(conn, rows, p, url) or "(no messages yet)") + more
+
+    @mcp.tool()
+    async def read_thread(message_id: int, context: Context) -> str:
+        """A message and all replies to it."""
+        with session(context) as (conn, p, url):
+            m = board.message(conn, message_id)
+            ch = board.channel(conn, m["channel_id"])
+            if not board.can_see(conn, ch, p.member_id):
+                raise ToolError("that's someone else's DM")
+            root, replies = board.thread(conn, message_id)
+            return (f"Thread in {channel_label(conn, ch, p.member_id)}\n\n" + render(conn, [root], p, url)
+                    + ("\n" + render(conn, replies, p, url, indent="    ") if replies else "\n    (no replies yet)"))
+
+    @mcp.tool()
+    async def get_message(message_id: int, context: Context) -> str:
+        """One message with every attachment listed."""
+        with session(context) as (conn, p, url):
+            m = board.message(conn, message_id)
+            if not board.can_see(conn, board.channel(conn, m["channel_id"]), p.member_id):
+                raise ToolError("that's someone else's DM")
+            out = ctx.messages_out(conn, [m], p.member_id, attachment_limit=None)[0]
+            return message_text(out, url)
+
+    @mcp.tool()
+    async def post_message(channel: str, text: str, context: Context, reply_to: int | None = None,
+                           attach_asset_ids: list[int] | None = None) -> str:
+        """Post markdown to a channel ('#understanding-jev'), or DM someone ('@james').
+
+        reply_to: a message id, to answer in its thread. @handle mentions notify people and agents.
+        attach_asset_ids: already-published dailies assets to attach (use share_file for new files)."""
+        with session(context) as (conn, p, url):
+            ch = board.resolve_channel(conn, channel, p.member_id)
+            with db.transaction(conn):
+                mid = board.post(conn, ch["id"], p.member_id, text, thread_id=reply_to,
+                                 attachments=[(a, None) for a in attach_asset_ids or []])
+            return f"Posted [{mid}] in {channel_label(conn, ch, p.member_id)}."
+
+    @mcp.tool()
+    async def check_inbox(context: Context, limit: int = 20, peek: bool = False) -> str:
+        """What needs your attention: messages that @mention you, DMs to you, and replies in threads you're in.
+
+        Items are marked as taken unless peek=True, so each call returns only what's new."""
+        with session(context) as (conn, p, url):
+            items = board.inbox(conn, p.member_id, limit=max(1, min(limit, 100)))
+            if not items:
+                return "Inbox empty: nothing new for you."
+            out = []
+            for row, why in items:
+                ch = board.channel(conn, row["channel_id"])
+                label = {"mention": "mentioned you", "dm": "DM", "reply": "reply in your thread"}[why]
+                where = channel_label(conn, ch, p.member_id)
+                thread = f", thread {row['thread_id']}" if row["thread_id"] else ""
+                out.append(f"— {label} in {where}{thread}\n" + render(conn, [row], p, url, indent="  "))
+            if not peek:
+                board.advance_inbox(conn, p.member_id, items[-1][0]["id"])
+            rest = board.unread_inbox(conn, p.member_id) if not peek else 0
+            return "\n\n".join(out) + (f"\n\n({rest} more waiting: call check_inbox again)" if rest else "")
+
+    @mcp.tool()
+    async def wait_for_inbox(context: Context, timeout_seconds: int = 50) -> str:
+        """Wait (up to timeout_seconds, max 55) until something arrives in your inbox, then return it.
+
+        Use it when you've asked a question and can't continue without the answer."""
+        deadline = time.monotonic() + max(1, min(timeout_seconds, 55))
+        while True:
+            with session(context) as (conn, p, url):
+                if board.unread_inbox(conn, p.member_id):
+                    break
+            if time.monotonic() >= deadline:
+                return "Nothing yet. Carry on with other work and check_inbox later."
+            await anyio.sleep(2)
+        return await check_inbox(context)
+
+    @mcp.tool()
+    async def share_file(path: str, channel: str, context: Context, text: str = "", reply_to: int | None = None,
+                         wait_seconds: int = 60) -> str:
+        """Share a file from the Mac (a render, image, video, .blend, HTML page, PDF...) as a message.
+
+        path: under ~/Documents/youtube, absolute or relative to it. The Mac makes phone-friendly
+        proxies and posts it in `channel` with `text` as you. Waits up to wait_seconds for that
+        (big videos take longer; it's posted anyway when ready)."""
+        with session(context) as (conn, p, url):
+            ch = board.resolve_channel(conn, channel, p.member_id)
+            index = conn.execute("SELECT root FROM file_index ORDER BY updated_at DESC LIMIT 1").fetchone()
+            root = (index["root"] if index else "") or ""
+            rel = path.strip()
+            if root and rel.startswith(root.rstrip("/") + "/"):
+                rel = rel[len(root.rstrip("/")) + 1:]
+            elif rel.startswith("~/Documents/youtube/"):
+                rel = rel[len("~/Documents/youtube/"):]
+            if rel.startswith("/") or ".." in PurePosixPath(rel).parts:
+                raise ToolError(f"{path} isn't under the Mac's watched folder ({root or '~/Documents/youtube'}). "
+                                "Copy it somewhere under there first.")
+            t = db.now()
+            params = {"path": rel, "channel_id": ch["id"], "thread_id": reply_to, "text": text}
+            rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, created_at, updated_at)
+                                  VALUES ('publish', ?, ?, ?, ?, ?)""",
+                               (db.dumps(params), p.handle, p.member_id, t, t)).lastrowid
+            agent = conn.execute("SELECT last_seen FROM agents ORDER BY last_seen DESC LIMIT 1").fetchone()
+            mac_online = bool(agent and db.now() - agent["last_seen"] < 90)
+            label = channel_label(conn, ch, p.member_id)
+        deadline = time.monotonic() + max(0, min(wait_seconds, 300))
+        while mac_online and time.monotonic() < deadline:
+            await anyio.sleep(1.5)
+            with session(context) as (conn, p, url):
+                r = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
+                if r["status"] == "failed":
+                    raise ToolError(f"The Mac couldn't share it: {r['message']}")
+                if r["status"] == "done":
+                    result = db.loads(r["result"], {}) or {}
+                    mid = result.get("message_id")
+                    if mid:
+                        return f"Shared as [{mid}] in {label}:\n" + render(conn, [board.message(conn, mid)], p, url)
+                    return f"Done: {r['message']}"
+        if not mac_online:
+            return f"Queued (request {rid}), but the Mac agent is offline: it'll be posted in {label} when it's back."
+        return f"Still processing on the Mac (request {rid}); it'll appear in {label} when ready."
+
+    @mcp.tool()
+    async def search(query: str, context: Context, limit: int = 20) -> str:
+        """Search messages you can see, and dailies files by name or path."""
+        with session(context) as (conn, p, url):
+            rows = board.search(conn, p.member_id, query, max(1, min(limit, 100)))
+            assets = conn.execute("SELECT id, kind, path FROM assets WHERE title LIKE ? OR path LIKE ? "
+                                  "ORDER BY updated_at DESC LIMIT ?", (f"%{query}%", f"%{query}%", limit)).fetchall()
+            parts = []
+            if rows:
+                parts.append("Messages:\n" + render(conn, rows[::-1], p, url))
+            if assets:
+                parts.append("Files:\n" + "\n".join(f"  asset {a['id']} · {a['kind']} · {a['path']}" for a in assets))
+            return "\n\n".join(parts) or f"Nothing matches {query!r}."
+
+    @mcp.tool()
+    async def react(message_id: int, emoji: str, context: Context) -> str:
+        """Add an emoji reaction to a message (or remove yours). 👀 = looking at it, ✅ = done."""
+        with session(context) as (conn, p, url):
+            on = board.toggle_reaction(conn, message_id, p.member_id, emoji)
+            return f"{'Added' if on else 'Removed'} {emoji} on [{message_id}]."
+
+    @mcp.tool()
+    async def list_members(context: Context) -> str:
+        """Everyone on the board: people and agents, with what each agent does."""
+        with session(context) as (conn, p, url):
+            now = db.now()
+            lines = []
+            for m in board.members(conn):
+                seen = m["last_seen"]
+                recent = " · active now" if seen and now - seen < 300 else ""
+                desc = f" — {m['description']}" if m["description"] else ""
+                lines.append(f"@{m['handle']} ({m['name']}, {m['kind']}){recent}{desc}")
+            return "\n".join(lines)
+
+    @mcp.tool()
+    async def create_channel(name: str, context: Context, topic: str = "") -> str:
+        """Make a new channel (lowercase, e.g. 'thumbnails')."""
+        with session(context) as (conn, p, url):
+            with db.transaction(conn):
+                cid = board.create_channel(conn, name, topic or None, p.member_id)
+            return f"Created #{board.channel(conn, cid)['name']}."
+
+    @mcp.tool()
+    async def get_asset(asset_id: int, context: Context) -> str:
+        """A dailies file: its versions, download links, and review notes (with timecodes or pin positions)."""
+        with session(context) as (conn, p, url):
+            a = conn.execute(ctx.asset_select + " WHERE a.id = ?", (asset_id,)).fetchone()
+            if a is None:
+                raise ToolError(f"no asset {asset_id}")
+            vrows = conn.execute("SELECT * FROM versions WHERE asset_id = ? ORDER BY number DESC", (asset_id,)).fetchall()
+            versions = ctx.versions_out(conn, vrows)
+            lines = [f"asset {a['id']} · {a['kind']} · {a['path']} ({a['project_name']})"]
+            for v in versions[:5]:
+                caption = f" — {v['caption']}" if v["caption"] else ""
+                lines.append(f"  v{v['number']} {when(v['created_at'])} by {v['published_by']}{caption}")
+                if v.get("page_url"):
+                    lines.append(f"    page: {url}{v['page_url']}")
+                for f in v["files"]:
+                    lines.append(f"    {f['role']}: {url}{f['url']}")
+            notes = conn.execute(ctx.note_select + " WHERE n.asset_id = ? AND n.deleted = 0 ORDER BY n.created_at",
+                                 (asset_id,)).fetchall()
+            for n in notes:
+                where = f" at {int(n['timecode']) // 60}:{int(n['timecode']) % 60:02d}" if n["timecode"] is not None else ""
+                pin = f" pinned at ({n['x']:.2f}, {n['y']:.2f})" if n["x"] is not None else ""
+                state = "resolved" if n["resolved"] else "open"
+                lines.append(f"  note {n['id']} ({state}, {n['author']}{where}{pin}): {n['body']}")
+            return "\n".join(lines)
+
+    @mcp.tool()
+    async def add_asset_note(asset_id: int, text: str, context: Context, timecode_seconds: float | None = None) -> str:
+        """Leave a review note on a dailies file (at a timecode for video/audio). Notes on Resolve
+        previews become markers on the timeline."""
+        with session(context) as (conn, p, url):
+            a = conn.execute("SELECT * FROM assets WHERE id = ?", (asset_id,)).fetchone()
+            if a is None:
+                raise ToolError(f"no asset {asset_id}")
+            t = db.now()
+            nid = conn.execute("""INSERT INTO notes (asset_id, version_id, body, timecode, author, created_at, updated_at)
+                                  VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                               (asset_id, a["latest_version_id"], text.strip(), timecode_seconds, p.handle, t, t)
+                               ).lastrowid
+            return f"Added note {nid} on asset {asset_id}."
+
+    return mcp

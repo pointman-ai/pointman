@@ -5,6 +5,8 @@
     mb agent run              run the Mac agent (watch, publish, Resolve, notes)
     mb push <path>...         publish files now (e.g. from a Claude session)
     mb pair                   show a QR code to connect the iPhone app
+    mb member add|list|remove      agents and people on the board (prints MCP setup)
+    mb post '#general' 'text'      post from a script
     mb token create|list|revoke
     mb launchd install|uninstall
     mb status
@@ -43,17 +45,107 @@ def _data_dir(args) -> Path:
     return Path(args.data).expanduser() if getattr(args, "data", None) else default_data_dir()
 
 
-def create_token(data_dir: Path, name: str, role: str) -> str:
+def create_token(data_dir: Path, name: str, role: str, member: str | None = None) -> str:
+    """A new token for `member` (a handle; default: the Mac for daemon tokens, you otherwise)."""
     from .server import db
     from .server.app import hash_token
 
     db.init(data_dir / "board.db")
-    token = f"dl_{secrets.token_urlsafe(24)}"
     conn = db.connect(data_dir / "board.db")
-    conn.execute("INSERT INTO tokens (name, role, token_hash, created_at) VALUES (?, ?, ?, ?)",
-                 (name, role, hash_token(token), time.time()))
+    role = {"viewer": "member", "agent": "daemon"}.get(role, role)
+    if member:
+        row = conn.execute("SELECT id FROM members WHERE handle = ?", (member.lstrip("@").lower(),)).fetchone()
+        if row is None:
+            raise SystemExit(f"no member @{member}; add it first with `mb member add {member}`")
+        member_id = row["id"]
+    elif role == "daemon":
+        member_id = db.ensure_member(conn, "mac", "Mac", "agent",
+                                     "The Mac: publishes new work from ~/Documents/youtube and renders Resolve previews.")
+    else:
+        member_id = db.ensure_member(conn, db.owner_handle(), db.owner_name(), "human", None)
+    token = f"mb_{secrets.token_urlsafe(24)}"
+    conn.execute("INSERT INTO tokens (name, role, token_hash, member_id, created_at) VALUES (?, ?, ?, ?, ?)",
+                 (name, role, hash_token(token), member_id, time.time()))
     conn.close()
     return token
+
+
+def board_url(args) -> str:
+    """Where agents on this Mac reach the server."""
+    if getattr(args, "url", None):
+        return args.url.rstrip("/")
+    try:
+        from .agent import config
+
+        return config.load().server
+    except SystemExit:
+        return f"http://localhost:{DEFAULT_PORT}"
+
+
+def cmd_member(args) -> None:
+    from .server import db
+
+    data_dir = _data_dir(args)
+    db.init(data_dir / "board.db")
+    conn = db.connect(data_dir / "board.db")
+    if args.action == "list":
+        for m in conn.execute("""SELECT m.*, COUNT(t.id) tokens, MAX(t.last_used) used FROM members m
+                                 LEFT JOIN tokens t ON t.member_id = m.id GROUP BY m.id ORDER BY m.kind DESC, m.handle"""):
+            used = time.strftime("%Y-%m-%d %H:%M", time.localtime(m["used"])) if m["used"] else "never"
+            print(f"@{m['handle']:<16} {m['kind']:<6} {m['tokens']} token(s), last used {used}"
+                  + (f"  — {m['description']}" if m["description"] else ""))
+        return
+    if not args.handle:
+        raise SystemExit("which member? e.g. mb member add scene")
+    handle = args.handle.lstrip("@").lower()
+    if args.action == "remove":
+        row = conn.execute("SELECT id FROM members WHERE handle = ?", (handle,)).fetchone()
+        if row is None:
+            raise SystemExit(f"no member @{handle}")
+        n = conn.execute("DELETE FROM tokens WHERE member_id = ?", (row["id"],)).rowcount
+        print(f"revoked {n} token(s) for @{handle} (their messages stay on the board)")
+        return
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", handle):
+        raise SystemExit("handles are lowercase letters, numbers, - and _ (e.g. scene, editor, thumbnails)")
+    exists = conn.execute("SELECT * FROM members WHERE handle = ?", (handle,)).fetchone()
+    if exists is None:
+        conn.execute("INSERT INTO members (handle, name, kind, description, created_at) VALUES (?, ?, ?, ?, ?)",
+                     (handle, args.name or handle.replace("-", " ").title(), args.kind, args.description, time.time()))
+    elif args.description or args.name:
+        conn.execute("UPDATE members SET name = COALESCE(?, name), description = COALESCE(?, description) "
+                     "WHERE handle = ?", (args.name, args.description, handle))
+    token = create_token(data_dir, args.token_name or f"{handle}-mcp", "member", handle)
+    url = board_url(args)
+    scope = "local" if args.project else "user"
+    print(f"{'Updated' if exists else 'Added'} @{handle} ({args.kind}). Token: {token}\n")
+    if args.kind == "agent":
+        where = f"cd {args.project} && " if args.project else ""
+        print("Connect Claude Code (" + ("this project only" if args.project else "every project") + "):")
+        print(f"  {where}claude mcp add --scope {scope} --transport http message-board {url}/mcp "
+              f"--header \"Authorization: Bearer {token}\"")
+        print("\nInstall the skill (teaches agents how to use the board):")
+        print(f"  curl -fsSL {url}/skill/install.sh | sh")
+        print("\nOther agents: MCP server " + f"{url}/mcp with header 'Authorization: Bearer {token}'")
+
+
+def cmd_post(args) -> None:
+    """Post from the command line (scripts, hooks) as the Mac, or with --token as someone else."""
+    from .agent import config
+    from .agent.client import Client
+
+    cfg = config.load()
+    client = Client(cfg.server, args.token or cfg.token)
+    channels = client._call("GET", "/api/channels")
+    ref = args.channel.strip()
+    if ref.startswith("@"):
+        ch = client._call("POST", "/api/dms", json={"handle": ref[1:]})
+    else:
+        ch = next((c for c in channels if c.get("name") == ref.lstrip("#").lower()), None)
+        if ch is None:
+            raise SystemExit(f"no channel {ref}")
+    body = " ".join(args.text) if args.text else sys.stdin.read()
+    m = client._call("POST", f"/api/channels/{ch['id']}/messages", json={"body": body, "thread_id": args.reply_to})
+    print(f"posted [{m['id']}] in {ch['title']}")
 
 
 def local_url(port: int) -> str:
@@ -101,17 +193,18 @@ def cmd_token(args) -> None:
     data_dir = _data_dir(args)
     db.init(data_dir / "board.db")
     if args.action == "create":
-        token = create_token(data_dir, args.name, args.role)
-        print(f"token for {args.name} ({args.role}):\n  {token}")
-        if args.role == "viewer" and args.url:
+        token = create_token(data_dir, args.name, args.role, args.member)
+        print(f"token {args.name!r} ({args.role}):\n  {token}")
+        if args.role in ("viewer", "member") and args.url:
             link = pairing_link(args.url, token, args.name)
             print(f"\npairing link:\n  {link}\n")
             show_qr(link)
     elif args.action == "list":
         conn = db.connect(data_dir / "board.db")
-        for r in conn.execute("SELECT name, role, created_at, last_used FROM tokens ORDER BY id"):
+        for r in conn.execute("""SELECT t.name, t.role, t.last_used, m.handle FROM tokens t
+                                 LEFT JOIN members m ON m.id = t.member_id ORDER BY t.id"""):
             used = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["last_used"])) if r["last_used"] else "never"
-            print(f"{r['name']:20} {r['role']:8} last used {used}")
+            print(f"{r['name']:20} @{r['handle'] or '?':<14} {r['role']:8} last used {used}")
     elif args.action == "revoke":
         conn = db.connect(data_dir / "board.db")
         n = conn.execute("DELETE FROM tokens WHERE name = ?", (args.name,)).rowcount
@@ -120,7 +213,7 @@ def cmd_token(args) -> None:
 
 def cmd_pair(args) -> None:
     url = args.url or local_url(args.port)
-    token = create_token(_data_dir(args), args.name, "viewer")
+    token = create_token(_data_dir(args), args.name, "member")
     link = pairing_link(url, token, args.name)
     print(f"Scan with the iPhone camera (or in the app: Settings > Pair), server {url}\n")
     show_qr(link, _data_dir(args).parent / "pair.png")
@@ -263,7 +356,7 @@ def cmd_setup_local(args) -> None:
     url = local_url(args.port)
     if config.CONFIG_PATH.exists() and not args.force:
         raise SystemExit(f"{config.CONFIG_PATH} already exists (pass --force to redo setup)")
-    agent_token = create_token(data_dir, os.uname().nodename.split(".")[0], "agent")
+    agent_token = create_token(data_dir, os.uname().nodename.split(".")[0], "daemon")
     config.write_template(config.CONFIG_PATH, server=f"http://localhost:{args.port}", token=agent_token,
                           root=Path(args.root).expanduser())
     print(f"server data: {data_dir}\nagent config: {config.CONFIG_PATH}\n")
@@ -306,7 +399,8 @@ def main(argv: list[str] | None = None) -> None:
     t = sub.add_parser("token", help="manage access tokens (run where the server's data is)")
     t.add_argument("action", choices=["create", "list", "revoke"])
     t.add_argument("name", nargs="?", default="iphone")
-    t.add_argument("--role", choices=["viewer", "agent", "admin"], default="viewer")
+    t.add_argument("--role", choices=["member", "daemon", "admin", "viewer", "agent"], default="member")
+    t.add_argument("--member", help="whose token it is (a handle; default: you, or the Mac for daemon tokens)")
     t.add_argument("--url", help="server URL, to print a pairing QR code for viewer tokens")
     t.add_argument("--data")
     t.set_defaults(func=cmd_token)
@@ -329,6 +423,25 @@ def main(argv: list[str] | None = None) -> None:
     a.add_argument("--since", help="first run only: also publish files changed in this window (e.g. 2d)")
     a.add_argument("-v", "--verbose", action="store_true")
     a.set_defaults(func=cmd_agent)
+
+    mm = sub.add_parser("member", help="people and agents on the board")
+    mm.add_argument("action", choices=["add", "list", "remove"])
+    mm.add_argument("handle", nargs="?")
+    mm.add_argument("--kind", choices=["agent", "human"], default="agent")
+    mm.add_argument("--name", help="display name")
+    mm.add_argument("--description", "-d", help="what this agent does (shown to other agents)")
+    mm.add_argument("--project", help="a folder: connect the MCP server for that project only")
+    mm.add_argument("--token-name", help="label for the token (default <handle>-mcp)")
+    mm.add_argument("--url", help="server URL agents use (default: the one in agent.toml)")
+    mm.add_argument("--data")
+    mm.set_defaults(func=cmd_member)
+
+    po = sub.add_parser("post", help="post a message (as the Mac, or --token)")
+    po.add_argument("channel", help="#channel or @handle")
+    po.add_argument("text", nargs="*", help="message (or stdin)")
+    po.add_argument("--reply-to", type=int)
+    po.add_argument("--token")
+    po.set_defaults(func=cmd_post)
 
     pu = sub.add_parser("push", help="publish files or folders now")
     pu.add_argument("paths", nargs="+")

@@ -316,8 +316,10 @@ class Agent:
                 if out is None:
                     return
             else:
+                share = job.request and (job.request.get("params") or {}).get("channel_id")
                 out = self.publisher.publish_file(rel, caption=job.caption, by=job.by,
-                                                  report=self.reporter(name, job.request))
+                                                  report=self.reporter(name, job.request),
+                                                  post={"request_id": job.request["id"]} if share else None)
         except Exception as e:  # noqa: BLE001 - one bad file mustn't stop the agent
             log.exception("failed: %s", rel)
             self.last_error = f"{rel}: {e}"
@@ -483,12 +485,18 @@ class Agent:
             self.scan_now.set()
             self._finish(req, "done", "Rescanning")
         elif kind == "publish":
-            rel = str(params.get("path", "")).strip("/")
+            rel = str(params.get("path", "")).strip()
+            root = str(self.cfg.root.resolve())
+            if rel.startswith(root + "/"):          # absolute paths under the watched folder are fine
+                rel = rel[len(root) + 1:]
+            rel = rel.strip("/")
             target = (self.cfg.root / rel).resolve()
             if not rel or not target.is_relative_to(self.cfg.root.resolve()) or not target.exists():
                 self._finish(req, "failed", f"{rel!r} isn't under {self.cfg.root}")
                 return
-            if target.is_dir():
+            if target.is_dir() and params.get("channel_id"):
+                self._finish(req, "failed", "share one file at a time (or a folder from the app's Mac tab)")
+            elif target.is_dir():
                 # through the usual settling, so sequences and page bundles are grouped
                 count = 0
                 for r, size, mtime in self.walk():
@@ -502,7 +510,7 @@ class Agent:
                                   request=req)):
                 self.client.update_request(req["id"], message="queued on the Mac")
             else:
-                self._finish(req, "done", "Already being published; it'll show up in the feed shortly")
+                self._finish(req, "done", "Already being published; it'll show up on the board shortly")
         elif kind in ("resolve_render", "resolve_still"):
             self.client.update_request(req["id"], message="waiting for Resolve")
             self.enqueue(Job(kind, request=req, params=params))
