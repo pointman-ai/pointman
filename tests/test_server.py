@@ -259,3 +259,17 @@ def test_admin_api_manages_members_and_tokens(tmp_path, capsys):
     assert "Added @scene (agent)" in capsys.readouterr().out
     cli.main(["member", "list", "--data", str(tmp_path)])
     assert "@scene" in capsys.readouterr().out
+
+
+def test_admin_deletes_only_unreferenced_blobs(tmp_path):
+    client = TestClient(create_app(tmp_path))
+    admin = make_token(tmp_path, "boss", "admin")
+    agent = make_token(tmp_path, "mac", "agent")
+    used = upload(client, agent, b"in use" * 100, "image/png")
+    spare = upload(client, agent, b"benchmark" * 100, "application/octet-stream")
+    publish(client, agent, "p/a.png", [{"role": "image", "sha256": used, "name": "a.png", "mime": "image/png"}])
+    r = client.post("/api/admin/blobs/delete", headers=admin, json={"sha256": [used, spare]})
+    assert r.json() == {"deleted": 1, "kept_in_use": 1}
+    assert client.get(f"/api/blobs/{spare}", headers=agent).status_code == 404
+    assert client.get(f"/api/blobs/{used}", headers=agent).status_code == 200
+    assert client.post("/api/admin/blobs/delete", headers=agent, json={"sha256": [used]}).status_code == 403

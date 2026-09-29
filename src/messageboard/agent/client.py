@@ -66,10 +66,11 @@ class Client:
 
     # ------------------------------------------------------------ uploads
 
-    def upload(self, path: Path, mime: str | None, progress: Callable[[float], None] = lambda f: None) -> str:
+    def upload(self, path: Path, mime: str | None, progress: Callable[[float], None] = lambda f: None, *,
+               direct: bool = True) -> str:
         sha = sha256_file(path)
         size = path.stat().st_size
-        ask = {"sha256": sha, "size": size, "mime": mime, "direct": True, "part_size": self.part_size}
+        ask = {"sha256": sha, "size": size, "mime": mime, "direct": direct, "part_size": self.part_size}
         start = self._call("POST", "/api/uploads", json=ask)
         if start["exists"]:
             return sha

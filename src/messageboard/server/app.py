@@ -1248,6 +1248,22 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def admin_create_token(body: TokenIn, p: Principal = Depends(admin_only), conn=Depends(get_db)):
         return {"token": admin_call(admin.create_token, conn, body.name, body.role, body.member)}
 
+    class BlobsIn(BaseModel):
+        sha256: list[str]
+
+    @app.post("/api/admin/blobs/delete")
+    def admin_delete_blobs(body: BlobsIn, p: Principal = Depends(admin_only), conn=Depends(get_db)):
+        """Remove stored blobs that no file refers to (benchmarks, abandoned uploads)."""
+        deleted, kept = 0, 0
+        for sha in body.sha256:
+            if conn.execute("SELECT 1 FROM files WHERE sha256 = ? LIMIT 1", (sha,)).fetchone():
+                kept += 1
+                continue
+            storage.delete(sha)
+            conn.execute("DELETE FROM blobs WHERE sha256 = ?", (sha,))
+            deleted += 1
+        return {"deleted": deleted, "kept_in_use": kept}
+
     @app.delete("/api/admin/tokens/{name}")
     def admin_revoke_token(name: str, p: Principal = Depends(admin_only), conn=Depends(get_db)):
         return {"revoked": admin.revoke_token(conn, name)}
