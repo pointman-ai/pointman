@@ -122,6 +122,19 @@ It has four tabs:
 - **Dailies:** the media feed, with projects and review notes in the toolbar.
 - **Mac:** status, Resolve renders and stills, requests, and the Mac's files.
 
+**Live and fast from far away:**
+- The app holds one long poll open (`/api/changes`). New messages, reactions,
+  agent runs and badges show up in about a second, with no polling.
+- Thumbnails, posters and images come from the board's own cache over the
+  connection it already has.
+- Video, 3D and documents stream straight from the bucket.
+- Photos and videos you attach upload straight to the bucket, 12 parts at a
+  time.
+- The app follows the board if it moves. The old address answers with
+  `X-MB-Moved-To`, and a Mac `.local` address falls back to
+  `MBFallbackServer` (`board.aurelio.ai`), keeping the same token.
+- Measurements are in [bench/README.md](bench/README.md).
+
 Inside a channel:
 - Messages show their attachments inline: a video, a USDZ model, a review
   page, or a grid for a batch of files.

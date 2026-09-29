@@ -103,8 +103,18 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "link-copied")
     }
 
-    /// Needs a message in #general containing messageboard://asset/<id>.
+    /// Posts a message with a file link to #general, then taps the link.
     func testAssetLinkInMessageOpensFile() throws {
+        let server = env["DAILIES_SERVER"]!, token = env["DAILIES_TOKEN"]!
+        let asset = env["DAILIES_IMAGE"] ?? "2"
+        var req = URLRequest(url: URL(string: server + "/api/channels/1/messages")!)
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: ["body": "Look at messageboard://asset/\(asset) please"])
+        let posted = expectation(description: "posted")
+        URLSession.shared.dataTask(with: req) { _, _, _ in posted.fulfill() }.resume()
+        wait(for: [posted], timeout: 10)
         let app = try launch()
         XCTAssertTrue(app.staticTexts["general"].waitForExistence(timeout: 10))
         app.staticTexts["general"].tap()
@@ -192,9 +202,13 @@ final class MessageBoardUITests: XCTestCase {
         app.buttons["send"].tap()
         let posted = app.staticTexts[text]
         XCTAssertTrue(posted.waitForExistence(timeout: 10))
-        posted.press(forDuration: 1.0)
+        sleep(2)   // let the scroll to the new message and the live refresh settle
         let thumbs = app.buttons["👍"].firstMatch
-        XCTAssertTrue(thumbs.waitForExistence(timeout: 5))
+        for _ in 0..<2 where !thumbs.exists {
+            posted.press(forDuration: 1.0)
+            _ = thumbs.waitForExistence(timeout: 4)
+        }
+        XCTAssertTrue(thumbs.exists)
         sleep(1)   // let the context menu finish animating in
         thumbs.tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '👍 1'")).firstMatch

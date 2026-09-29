@@ -161,12 +161,16 @@ final class AppModel {
     func refreshBoard() async {
         guard let api else { return }
         do {
+            // all at once: from far away each request is a round trip (~0.2 s)
+            let needMe = me == nil, needMembers = members.isEmpty
             async let chans = api.channels()
             async let unread = api.unreadInbox()
+            async let who = needMe ? (try? await api.whoami())?.member : nil
+            async let people = needMembers ? (try? await api.members()) : nil
             channels = try await chans
             inboxUnread = try await unread
-            if me == nil { me = try? await api.whoami().member }
-            if members.isEmpty { members = (try? await api.members()) ?? [] }
+            if let w = await who { me = w }
+            if let p = await people { members = p }
             boardError = nil
         } catch {
             boardError = error.localizedDescription

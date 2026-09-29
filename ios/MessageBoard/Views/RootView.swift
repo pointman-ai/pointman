@@ -78,8 +78,9 @@ struct MainTabs: View {
             // keep the board, the Mac's status and the badges fresh while the app is open: a long poll
             // that answers the moment something changes, or plain polling against an older server
             await model.preferFallback()
-            await model.refreshBoard()
-            await model.refreshStatus()
+            async let board: Void = model.refreshBoard()
+            async let status: Void = model.refreshStatus()
+            _ = await (board, status)
             var tick = 0
             while !Task.isCancelled {
                 if await model.followChanges() { continue }
