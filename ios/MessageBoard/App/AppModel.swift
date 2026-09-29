@@ -102,7 +102,7 @@ final class AppModel {
     }
 
     /// The board moved (its old address said where): carry on there with the same token, if it's accepted.
-    func follow(to url: URL) async {
+    func follow(to url: URL, quietly: Bool = false) async {
         guard let api, url != api.baseURL, following == nil else { return }
         following = url
         defer { following = nil }
@@ -110,7 +110,9 @@ final class AppModel {
         do {
             _ = try await candidate.me()
         } catch {
-            notice = "The board moved to \(url.host ?? url.absoluteString), but it didn't accept this phone. Pair again from Settings."
+            if !quietly {
+                notice = "The board moved to \(url.host ?? url.absoluteString), but it didn't accept this phone. Pair again from Settings."
+            }
             return
         }
         UserDefaults.standard.set(url, forKey: "serverURL")
@@ -118,6 +120,32 @@ final class AppModel {
         notice = "Moved to \(url.host ?? url.absoluteString)"
         await refreshStatus()
         await refreshBoard()
+    }
+
+    /// If the saved server can't be reached at all (e.g. the Mac's local address from another
+    /// network), try the fallback server from Info.plist with the same token, once per launch.
+    private var triedFallback = false
+
+    private var fallbackServer: URL? {
+        (Bundle.main.object(forInfoDictionaryKey: "MBFallbackServer") as? String).flatMap(URL.init(string:))
+    }
+
+    /// Paired with a Mac's local address (.local) while the board lives at the fallback server:
+    /// move over at launch without waiting for the local address to fail.
+    func preferFallback() async {
+        guard let api, api.baseURL.host?.hasSuffix(".local") == true, let url = fallbackServer,
+              url != api.baseURL, !triedFallback else { return }
+        triedFallback = true
+        await follow(to: url, quietly: true)
+    }
+
+    func tryFallback(after error: Error) async {
+        guard !triedFallback, let urlError = error as? URLError,
+              [.cannotFindHost, .cannotConnectToHost, .timedOut, .dnsLookupFailed, .networkConnectionLost]
+                .contains(urlError.code),
+              let url = fallbackServer else { return }
+        triedFallback = true
+        await follow(to: url, quietly: true)
     }
 
     /// dailies://pair?url=...&token=...&name=...
@@ -142,6 +170,7 @@ final class AppModel {
             boardError = nil
         } catch {
             boardError = error.localizedDescription
+            await tryFallback(after: error)
         }
     }
 

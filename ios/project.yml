@@ -58,6 +58,8 @@ targets:
         UIBackgroundModes: [fetch, audio]
         BGTaskSchedulerPermittedIdentifiers: [ai.aurelio.dailies.refresh]
         ITSAppUsesNonExemptEncryption: false
+        # where the board lives if the saved server can't be reached (it moved there from the Mac)
+        MBFallbackServer: https://board.aurelio.ai
   MessageBoardUITests:
     type: bundle.ui-testing
     platform: iOS

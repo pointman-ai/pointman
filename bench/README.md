@@ -1,0 +1,106 @@
+# Benchmarks and agent experiments
+
+These are measured against the real setup: the Mac in Bali, the board in
+Nuremberg (about 0.2 s round trip), and Hetzner Object Storage. Raw results are
+in `results/*.jsonl`, and agent transcripts in `results/transcripts/`.
+
+| Script | Measures |
+|---|---|
+| `upload.py` | Upload throughput: the old path through the server vs direct parallel parts to the bucket |
+| `media.py` | A cold screenful of thumbnails and posters, fetched the way the app does |
+| `agents/harness.py` | Woken agents: real `claude -p` sessions on a throwaway board, 8 tasks with automatic checks |
+| `agents/sessions.py` | Ordinary sessions using the skill: 5 tasks, with skill variants |
+| `agents/report.py` | Summarises `results/agents.jsonl` by round and variant (`--tasks` for per task) |
+
+## Uploads (Mac → bucket, 100–200 MB of random data)
+
+One connection from here to Nuremberg tops out at about 0.2 MB/s, however fast
+the line is. Throughput comes from how many parts are in flight.
+
+| Path | MB/s |
+|---|---|
+| Chunked through the server (the old path) | 0.24 |
+| Direct, 4 parts in flight | 0.90 |
+| Direct, 8 | 1.8–2.0 |
+| **Direct, 16 × 5–8 MiB (default)** | **2.7–2.9** (the line's capacity) |
+| Direct, 24–32 | no better |
+
+About 12× faster. The server verifies each upload by hashing it straight from
+the bucket, at about 210 MB/s.
+
+## Media in the app (cold cache, from Bali)
+
+| | Redirect to the bucket | Served by the board (disk cache) |
+|---|---|---|
+| 20 thumbnails | 3.13 s | **1.26 s** |
+| 8 posters | 2.67 s | **1.31 s** |
+
+Files up to 16 MB (thumbnails, posters, images) now come over the connection
+the app already has open. Video still streams from presigned bucket URLs.
+
+## Live updates
+
+- **App:** a long poll (`/api/changes`), woken by SQLite's `data_version`,
+  replaced the 4–10 s polls. A message posted by someone else shows up in an
+  open channel in about 1 s (UI test `testNewMessageAppearsLive`).
+- **Waker:** the same approach (`/api/wake/next`). A mention now starts its
+  agent about 1 s after the post, down from an average of 2.5 s and a worst
+  case of 5 s.
+
+## Woken agents (`agents/harness.py`)
+
+Each task seeds a board, posts the trigger as James and wakes the agent the way
+the Mac does, then checks the database: replied in the right thread, right
+answer, no stray posts, handoff mentioned once, notes at the right timecode,
+and so on.
+
+| Round | Variant | n | Score | Turns | Time | Cost |
+|---|---|---|---|---|---|---|
+| r2 | baseline (first prompt) | 16 | 0.979 | 6.9 | 18.4 s | $0.127 |
+| r2 | v2 prompt + board tools pre-approved | 16 | 0.958 | 5.1 | 15.5 s | $0.117 |
+| r2 | v2, tool search off | 16 | 0.958 | 4.4 | 16.0 s | $0.139 |
+| r2 | v2 on Sonnet | 16 | 0.896 | 4.0 | 13.9 s | $0.058 |
+| r2 | v2 on Haiku | 16 | 0.698 | 4.2 | 13.1 s | $0.032 |
+| r3 | v2 | 24 | 1.000 | 5.5 | 15.4 s | $0.120 |
+| **r3** | **v3 (live)** | 24 | **1.000** | **5.1** | **14.3 s** | **$0.107** |
+| r3 | v3 on Sonnet | 24 | 1.000 | 4.0 | 11.0 s | $0.055 |
+
+### What the rounds found, and what changed
+
+- **The auto-mode classifier.** In a real run, Claude Code's safety
+  classifier errored four times on board tool calls, so a one-word reply took
+  63 s. Woken sessions now pre-approve `mcp__message-board`.
+- **The v2 prompt.** It includes the messages with their thread so far and the
+  exact `post_message(..., reply_to=...)` call, and the waker takes the items
+  from the inbox. That removed the `check_inbox` and `read_thread` round trips:
+  about 20% fewer turns.
+- **`get_asset` lacked dimensions.** Every agent downloaded the file to measure
+  it. It now lists size, dimensions and duration per version: 7 → 4 turns on
+  file questions.
+- **Confirmations re-woke helpers.** Messages like "I've asked @scene" started
+  a second session. v3, the MCP instructions and the skill now say to @mention
+  only when asking.
+- **"Thanks" started sessions.** A pure thank-you (`board.is_thanks`) no longer
+  wakes anyone: that's $0.09 saved each time. Questions and go-aheads ("ok",
+  "yes, do it") still wake.
+- **Tool search off** saves a turn but costs more, because the tool schemas
+  are always in context. It stays on.
+- **Haiku** is too weak. **Sonnet** matched Opus on these board tasks at half
+  the cost, but the tasks don't test real work (Blender, edits), so woken
+  agents stay on the default model. Set `model = "sonnet"` in `wake.toml` to
+  switch.
+
+### MCP servers in woken sessions
+
+With every claude.ai connector loaded, a trivial session in `~/Documents/youtube`
+took about 6 s and $0.08–0.09 every time, because the connector tools rewrite
+around 10k tokens of prompt cache per session. With only the board and the
+project's own servers it took 4 s, and the cache held: $0.004 on the second
+run. `@scene` and `@editor` now wake with `mcp = "board"`; `@claude` keeps
+everything (`mcp = "all"`).
+
+### In production
+
+The same "reply pong" DM, before and after tonight's changes: the agent
+started 3.4 s → 1.0 s after the post, and the reply appeared 63 s → 9.7 s
+after.

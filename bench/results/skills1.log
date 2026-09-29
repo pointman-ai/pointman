@@ -1,0 +1,34 @@
+skill current: 10 trials
+   skill-current          inbox  score 1.0  turns 7  16.8s  $0.133  skill loaded False  
+   skill-current          share  score 1.0  turns 10  25.9s  $0.162  skill loaded True  
+   skill-current   ask_and_wait  score 1.0  turns 9  21.3s  $0.148  skill loaded True  
+   skill-current        handoff  score 1.0  turns 9  21.9s  $0.156  skill loaded True  
+   skill-current       catch_up  score 1.0  turns 10  19.9s  $0.139  skill loaded False  
+   skill-current          inbox  score 1.0  turns 8  17.3s  $0.146  skill loaded True  
+   skill-current          share  score 1.0  turns 11  24.8s  $0.171  skill loaded True  
+   skill-current   ask_and_wait  score 1.0  turns 8  17.8s  $0.136  skill loaded True  
+   skill-current        handoff  score 1.0  turns 8  16.2s  $0.142  skill loaded True  
+   skill-current       catch_up  score 1.0  turns 9  19.3s  $0.132  skill loaded False  
+skill concise: 10 trials
+   skill-concise          inbox  score 1.0  turns 9  17.9s  $0.139  skill loaded True  
+   skill-concise          share  score 1.0  turns 9  20.9s  $0.136  skill loaded True  
+   skill-concise   ask_and_wait  score 1.0  turns 8  16.9s  $0.125  skill loaded True  
+   skill-concise        handoff  score 1.0  turns 9  18.1s  $0.138  skill loaded True  
+   skill-concise       catch_up  score 1.0  turns 9  22.8s  $0.132  skill loaded False  
+   skill-concise          inbox  score 1.0  turns 8  18.3s  $0.137  skill loaded True  
+   skill-concise          share  score 1.0  turns 11  25.7s  $0.152  skill loaded True  
+   skill-concise   ask_and_wait  score 1.0  turns 8  18.8s  $0.133  skill loaded True  
+   skill-concise        handoff  score 1.0  turns 9  19.3s  $0.138  skill loaded True  
+   skill-concise       catch_up  score 1.0  turns 12  21.6s  $0.147  skill loaded False  
+skill none: 10 trials
+      skill-none          inbox  score 1.0  turns 6  14.6s  $0.121  skill loaded False  
+      skill-none          share  score 1.0  turns 10  21.7s  $0.150  skill loaded False  
+      skill-none   ask_and_wait  score 1.0  turns 6  14.3s  $0.115  skill loaded False  
+      skill-none        handoff  score 1.0  turns 8  19.1s  $0.134  skill loaded False  
+      skill-none       catch_up  score 1.0  turns 9  22.0s  $0.129  skill loaded False  
+      skill-none          inbox  score 1.0  turns 6  15.6s  $0.122  skill loaded False  
+      skill-none          share  score 1.0  turns 10  39.2s  $0.190  skill loaded False  
+      skill-none   ask_and_wait  score 1.0  turns 6  13.7s  $0.114  skill loaded False  
+      skill-none        handoff  score 1.0  turns 9  20.2s  $0.140  skill loaded False  
+      skill-none       catch_up  score 1.0  turns 12  22.0s  $0.148  skill loaded False  
+restored the installed skill

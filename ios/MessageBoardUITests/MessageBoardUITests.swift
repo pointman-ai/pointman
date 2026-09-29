@@ -156,6 +156,18 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "live-message")
     }
 
+    /// The saved server can't be reached at all: the app tries MBFallbackServer with the same token.
+    /// Needs DAILIES_FALLBACK_TOKEN: a token the fallback server (Info.plist) accepts.
+    func testFallsBackWhenTheServerIsUnreachable() throws {
+        guard let token = env["DAILIES_FALLBACK_TOKEN"] else { throw XCTSkip("set TEST_RUNNER_DAILIES_FALLBACK_TOKEN") }
+        let app = XCUIApplication()
+        app.launchArguments = ["-DailiesServer", "http://no-such-mac.local:8787", "-DailiesToken", token]
+        app.launch()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Moved to'")).firstMatch
+            .waitForExistence(timeout: 30))
+        shot(app, "fallback")
+    }
+
     func testModelRotates() throws {
         let id = env["DAILIES_MODEL"] ?? "6"
         let app = try launch(["-DailiesAsset", id])
