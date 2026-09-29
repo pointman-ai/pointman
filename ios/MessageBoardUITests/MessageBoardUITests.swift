@@ -17,6 +17,15 @@ final class MessageBoardUITests: XCTestCase {
         return app
     }
 
+    /// Swipes up until the element is on screen (lists only build visible rows).
+    private func scroll(_ app: XCUIApplication, to element: XCUIElement, swipes: Int = 6) -> Bool {
+        for _ in 0..<swipes {
+            if element.waitForExistence(timeout: 2), element.isHittable { return true }
+            app.swipeUp()
+        }
+        return element.exists
+    }
+
     private func shot(_ app: XCUIApplication, _ name: String) {
         let a = XCTAttachment(screenshot: app.screenshot())
         a.name = name
@@ -146,10 +155,11 @@ final class MessageBoardUITests: XCTestCase {
         let render = app.buttons["Render a preview"]
         XCTAssertTrue(render.waitForExistence(timeout: 10))
         render.tap()
-        XCTAssertTrue(app.staticTexts["Render current timeline"].waitForExistence(timeout: 10))
+        XCTAssertTrue(scroll(app, to: app.staticTexts["Render current timeline"]))
         shot(app, "mac-render-queued")
-        app.swipeUp()
-        app.buttons["Files on the Mac"].tap()
+        let files = app.buttons["Files on the Mac"]
+        XCTAssertTrue(scroll(app, to: files))
+        files.tap()
         XCTAssertTrue(app.navigationBars["Files on the Mac"].waitForExistence(timeout: 10))
         shot(app, "mac-files")
     }
