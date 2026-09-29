@@ -14,3 +14,4 @@ deploy/.env
 *.p8
 ios/MessageBoard.xcodeproj/xcuserdata/
 ios/MessageBoard.xcodeproj/project.xcworkspace/xcuserdata/
+bench/results/transcripts/
