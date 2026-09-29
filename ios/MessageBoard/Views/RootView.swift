@@ -25,6 +25,21 @@ struct RootView: View {
         .sheet(item: $pairing) { request in
             ConfirmPairingView(request: request)
         }
+        .overlay(alignment: .top) {
+            if let notice = model.notice {
+                Text(notice).font(.footnote.weight(.medium)).multilineTextAlignment(.center)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(.top, 8).padding(.horizontal, 16)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .task {
+                        try? await Task.sleep(for: .seconds(5))
+                        withAnimation { if model.notice == notice { model.notice = nil } }
+                    }
+                    .onTapGesture { withAnimation { model.notice = nil } }
+            }
+        }
+        .animation(.default, value: model.notice)
         .tint(Color("AccentColor"))
         // links inside messages (messageboard://asset/…) open in the app, in the current tab
         .environment(\.openURL, OpenURLAction { url in

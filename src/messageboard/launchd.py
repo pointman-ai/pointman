@@ -115,14 +115,14 @@ def plist(label: str, argv: list[str], log: Path, *, background: bool, env: dict
     })
 
 
-def install(*, server: bool, agent: bool, port: int, root: Path | None) -> None:
+def install(*, server: bool, agent: bool, port: int, root: Path | None, moved_to: str | None = None) -> None:
     exe = mb_executable()
     LAUNCH_AGENTS.mkdir(parents=True, exist_ok=True)
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     jobs = []
     if server:
-        jobs.append(("ai.aurelio.messageboard.server", [str(exe), "serve", "--port", str(port), "--keep-awake"],
-                     False, None))
+        argv = [str(exe), "serve", "--port", str(port)] + (["--moved-to", moved_to] if moved_to else ["--keep-awake"])
+        jobs.append(("ai.aurelio.messageboard.server", argv, False, None))
     if agent:
         helper = build_helper()
         env = {"DAILIES_ROOT": str(root)} if root else None

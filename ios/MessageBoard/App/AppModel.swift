@@ -35,6 +35,10 @@ final class AppModel {
     var inboxUnread = 0
     var boardError: String?
 
+    /// "Moved to board.aurelio.ai" after following the board to its new address.
+    var notice: String?
+    private var following: URL?
+
     var status: ServerStatus?
     var statusError: String?
     var lastStatusAt: Date?
@@ -47,6 +51,10 @@ final class AppModel {
 
     init() {
         lastSeenFeedAt = UserDefaults.standard.double(forKey: "lastSeenFeedAt")
+        NotificationCenter.default.addObserver(forName: .boardMoved, object: nil, queue: .main) { [weak self] note in
+            guard let url = note.userInfo?["url"] as? URL else { return }
+            Task { @MainActor in await self?.follow(to: url) }
+        }
         if let url = UserDefaults.standard.url(forKey: "serverURL"), let token = Keychain.get("token") {
             api = API(baseURL: url, token: token)
         }
@@ -85,6 +93,25 @@ final class AppModel {
         UserDefaults.standard.set(deviceName, forKey: "deviceName")
         api = candidate
         await refreshStatus()
+    }
+
+    /// The board moved (its old address said where): carry on there with the same token, if it's accepted.
+    func follow(to url: URL) async {
+        guard let api, url != api.baseURL, following == nil else { return }
+        following = url
+        defer { following = nil }
+        let candidate = API(baseURL: url, token: api.token)
+        do {
+            _ = try await candidate.me()
+        } catch {
+            notice = "The board moved to \(url.host ?? url.absoluteString), but it didn't accept this phone. Pair again from Settings."
+            return
+        }
+        UserDefaults.standard.set(url, forKey: "serverURL")
+        self.api = candidate
+        notice = "Moved to \(url.host ?? url.absoluteString)"
+        await refreshStatus()
+        await refreshBoard()
     }
 
     /// dailies://pair?url=...&token=...&name=...

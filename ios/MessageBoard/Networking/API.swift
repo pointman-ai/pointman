@@ -4,6 +4,7 @@ import Foundation
 enum APIError: LocalizedError {
     case http(Int, String)
     case notPaired
+    case moved(URL)
 
     var errorDescription: String? {
         switch self {
@@ -11,8 +12,13 @@ enum APIError: LocalizedError {
             if code == 401 { return "The server doesn't recognise this phone's token. Pair again from Settings." }
             return "Server error \(code): \(message)"
         case .notPaired: return "Not connected to a server yet."
+        case .moved(let url): return "The board moved to \(url.host ?? url.absoluteString)."
         }
     }
+}
+
+extension Notification.Name {
+    static let boardMoved = Notification.Name("boardMoved")
 }
 
 /// Thin JSON client for the dailies server.
@@ -62,6 +68,12 @@ struct API {
     private func perform<T: Decodable>(_ req: URLRequest) async throws -> T {
         let (data, response) = try await API.session.data(for: req)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        // the old server answers everything with the board's new address (see `mb serve --moved-to`)
+        if let moved = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-MB-Moved-To"),
+           let url = URL(string: moved), url != baseURL {
+            NotificationCenter.default.post(name: .boardMoved, object: nil, userInfo: ["url": url])
+            throw APIError.moved(url)
+        }
         guard (200..<300).contains(code) else {
             let detail = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["detail"] as? String
             throw APIError.http(code, detail ?? String(data: data, encoding: .utf8) ?? "")

@@ -210,12 +210,12 @@ def show_qr(link: str, png: Path | None = None) -> None:
 def cmd_serve(args) -> None:
     import uvicorn
 
-    from .server.app import create_app
+    from .server.app import create_app, create_moved_app
 
-    if args.keep_awake:
+    if args.keep_awake and not args.moved_to:
         # the phone can only reach a local server while the Mac is awake (on power: -s)
         subprocess.Popen(["caffeinate", "-s", "-w", str(os.getpid())])
-    app = create_app(_data_dir(args))
+    app = create_moved_app(args.moved_to) if args.moved_to else create_app(_data_dir(args))
     uvicorn.run(app, host=args.host, port=args.port, log_level="info", proxy_headers=True,
                 forwarded_allow_ips="*", timeout_keep_alive=30)
 
@@ -456,7 +456,7 @@ def cmd_launchd(args) -> None:
             from .agent import config
 
             root = config.load().root
-        launchd.install(server=args.server, agent=args.agent, port=args.port, root=root)
+        launchd.install(server=args.server, agent=args.agent, port=args.port, root=root, moved_to=args.moved_to)
     else:
         launchd.uninstall(server=args.server, agent=args.agent)
 
@@ -473,6 +473,8 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--port", type=int, default=int(os.environ.get("PORT", DEFAULT_PORT)))
     s.add_argument("--data", help="data folder (default ~/Library/Application Support/message-board/server or $MB_DATA)")
     s.add_argument("--keep-awake", action="store_true", help="stop the Mac idle-sleeping while on power")
+    s.add_argument("--moved-to", metavar="URL",
+                   help="the board moved there: answer every request with its new address (the app follows)")
     s.set_defaults(func=cmd_serve)
 
     t = sub.add_parser("token", help="manage access tokens (run where the server's data is)")
@@ -561,6 +563,8 @@ def main(argv: list[str] | None = None) -> None:
     ld.add_argument("--server", action="store_true", help="the local server (skip once it's on Hetzner)")
     ld.add_argument("--agent", action="store_true")
     ld.add_argument("--port", type=int, default=DEFAULT_PORT)
+    ld.add_argument("--moved-to", metavar="URL",
+                    help="run the local server only to point old clients at the board's new address")
     ld.set_defaults(func=cmd_launchd)
 
     args = p.parse_args(argv)

@@ -116,6 +116,20 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "link-opened-asset")
     }
 
+    /// DAILIES_MOVED_SERVER is `mb serve --moved-to <DAILIES_SERVER>`: the app should follow with its token.
+    func testFollowsTheBoardWhenItMoves() throws {
+        guard let old = env["DAILIES_MOVED_SERVER"], let token = env["DAILIES_TOKEN"] else {
+            throw XCTSkip("set TEST_RUNNER_DAILIES_MOVED_SERVER")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["-DailiesServer", old, "-DailiesToken", token]
+        app.launch()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Moved to'")).firstMatch
+            .waitForExistence(timeout: 15))
+        shot(app, "followed-move")
+        XCTAssertTrue(app.staticTexts["general"].waitForExistence(timeout: 10))
+    }
+
     func testModelRotates() throws {
         let id = env["DAILIES_MODEL"] ?? "6"
         let app = try launch(["-DailiesAsset", id])
