@@ -79,6 +79,7 @@ class AgentConfig:
     # direct uploads to the bucket: parts in flight at once, and their size in MiB
     upload_parallel: int = 16
     upload_part_mb: int = 8
+    light_workers: int = 3       # images, audio, pages published side by side (video/3D: one at a time)
 
     # ---------------------------------------------------------------- rules
 
@@ -123,7 +124,7 @@ def load(path: Path = CONFIG_PATH) -> AgentConfig:
     cfg.name = d.get("name", os.uname().nodename.split(".")[0])
     cfg.video = base
     for key in ("stable_seconds", "scan_interval", "notes_file", "min_free_gb", "resolve", "blender", "keep_awake",
-                "auto_render_idle_minutes", "upload_parallel", "upload_part_mb", "admin_token"):
+                "auto_render_idle_minutes", "upload_parallel", "upload_part_mb", "admin_token", "light_workers"):
         if key in d:
             setattr(cfg, key, d[key])
     if "ignore" in d:

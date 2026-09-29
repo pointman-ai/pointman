@@ -2,8 +2,10 @@
 
 import shutil
 import tempfile
+import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import media, pages, sequences
@@ -73,16 +75,25 @@ class Publisher:
     def upload_and_publish(self, build: Build, *, project: dict, asset_path: str, title: str,
                            kind: str | None = None, caption: str | None = None, by: str | None = None,
                            source: dict | None = None, report: Report = _quiet, post: dict | None = None) -> dict:
-        total = sum(f.path.stat().st_size for f in build.files) or 1
-        done = 0
-        shas: dict[Path, str] = {}
+        unique = list({f.path: f for f in build.files}.values())
+        total = sum(f.path.stat().st_size for f in unique) or 1
+        sent: dict[Path, float] = {}
+        lock = threading.Lock()
+
+        def upload(f) -> str:
+            size = f.path.stat().st_size
+
+            def progress(frac: float) -> None:
+                with lock:
+                    sent[f.path] = frac * size
+                    report("upload", sum(sent.values()) / total)
+            return self.client.upload(f.path, f.mime, progress)
+
+        # a video's proxy, poster, thumbnail and waveform go up side by side (the big one in parts)
+        with ThreadPoolExecutor(max(1, min(4, len(unique)))) as pool:
+            shas = dict(zip([f.path for f in unique], pool.map(upload, unique)))
         files = []
         for f in build.files:
-            if f.path not in shas:
-                size = f.path.stat().st_size
-                shas[f.path] = self.client.upload(
-                    f.path, f.mime, lambda frac, base=done, size=size: report("upload", (base + frac * size) / total))
-                done += size
             files.append({"role": f.role, "sha256": shas[f.path], "name": f.name, "path": f.rel,
                           "mime": f.mime, "size": f.path.stat().st_size, "width": f.width,
                           "height": f.height, "duration": f.duration})

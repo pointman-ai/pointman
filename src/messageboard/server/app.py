@@ -747,6 +747,35 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             raise HTTPException(404, "no such blob")
         return dict(row)
 
+    SMALL_UPLOAD = 16 * MiB
+
+    @app.put("/api/blobs/{sha}")
+    async def put_blob(sha: str, request: Request, mime: str | None = None, p: Principal = Depends(viewer),
+                       conn=Depends(get_db)):
+        """A small file in one round trip (the resumable protocol takes three): the body is
+        checked against its sha256 and stored. For files up to 16 MiB."""
+        if not re.fullmatch(r"[0-9a-f]{64}", sha):
+            raise HTTPException(400, "not a sha256")
+        tmp = upload_dir / f"put-{uuid.uuid4().hex}.part"
+        h, size = hashlib.sha256(), 0
+        try:
+            with open(tmp, "wb") as f:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > SMALL_UPLOAD:
+                        raise HTTPException(413, "too big for a one-shot upload: use POST /api/uploads")
+                    h.update(chunk)
+                    f.write(chunk)
+            if h.hexdigest() != sha:
+                raise HTTPException(400, "the bytes don't match that sha256")
+            if not storage.has(sha):
+                await asyncio.to_thread(storage.put_file, sha, tmp, mime)
+            conn.execute("INSERT OR IGNORE INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?)",
+                         (sha, size, mime, db.now()))
+            return {"sha256": sha, "size": size}
+        finally:
+            tmp.unlink(missing_ok=True)
+
     @app.post("/api/uploads")
     def start_upload(body: UploadIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
         row = conn.execute("SELECT 1 FROM blobs WHERE sha256 = ?", (body.sha256,)).fetchone()
