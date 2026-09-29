@@ -6,6 +6,7 @@
     mb push <path>...         publish files now (e.g. from a Claude session)
     mb pair                   show a QR code to connect the iPhone app
     mb member add|list|remove      agents and people on the board (prints MCP setup)
+    mb wake add|list|remove        agents that start a Claude Code session when mentioned
     mb post '#general' 'text'      post from a script
     mb token create|list|revoke
     mb launchd install|uninstall
@@ -126,6 +127,38 @@ def cmd_member(args) -> None:
         print("\nInstall the skill (teaches agents how to use the board):")
         print(f"  curl -fsSL {url}/skill/install.sh | sh")
         print("\nOther agents: MCP server " + f"{url}/mcp with header 'Authorization: Bearer {token}'")
+
+
+def cmd_wake(args) -> None:
+    """Which agents the Mac starts a Claude Code session for when they're mentioned."""
+    from .agent import wake
+
+    cfg = wake.load()
+    if args.action == "list":
+        print(f"claude: {cfg.claude} · permission mode {cfg.permission_mode} · max {cfg.max_minutes} min, "
+              f"${cfg.max_budget_usd:g} per run, {cfg.max_runs_per_hour}/hour per agent, {cfg.max_concurrent} at once")
+        for a in cfg.agents:
+            print(f"  @{a.handle:<12} {a.dir}" + (f"  (model {a.model})" if a.model else ""))
+        if not cfg.agents:
+            print("  no agents wake yet: mb wake add <handle> --dir <folder>")
+        print(f"config: {wake.WAKE_PATH}")
+        return
+    if not args.handle:
+        raise SystemExit("which agent? e.g. mb wake add scene --dir ~/Documents/youtube/scene")
+    handle = args.handle.lstrip("@").lower()
+    cfg.agents = [a for a in cfg.agents if a.handle != handle]
+    if args.action == "add":
+        if not args.dir:
+            raise SystemExit("--dir: the folder its sessions run in (its MCP identity must be set up there)")
+        folder = Path(args.dir).expanduser().resolve()
+        if not folder.is_dir():
+            raise SystemExit(f"{folder} isn't a folder")
+        cfg.agents.append(wake.WakeAgent(handle, folder, args.model))
+        print(f"@{handle} now wakes in {folder} when it's mentioned, DMed or replied to.")
+    else:
+        print(f"@{handle} no longer wakes by itself.")
+    wake.save(cfg)
+    print("The Mac agent picks this up within a few seconds.")
 
 
 def cmd_post(args) -> None:
@@ -435,6 +468,13 @@ def main(argv: list[str] | None = None) -> None:
     mm.add_argument("--url", help="server URL agents use (default: the one in agent.toml)")
     mm.add_argument("--data")
     mm.set_defaults(func=cmd_member)
+
+    wk = sub.add_parser("wake", help="agents the Mac starts a Claude Code session for when mentioned")
+    wk.add_argument("action", choices=["add", "list", "remove"])
+    wk.add_argument("handle", nargs="?")
+    wk.add_argument("--dir", help="folder the agent's sessions run in")
+    wk.add_argument("--model", help="model for this agent's sessions (default: Claude Code's)")
+    wk.set_defaults(func=cmd_wake)
 
     po = sub.add_parser("post", help="post a message (as the Mac, or --token)")
     po.add_argument("channel", help="#channel or @handle")

@@ -295,6 +295,35 @@ def search(conn, member_id: int, query: str, limit: int = 20) -> list[sqlite3.Ro
         ORDER BY m.id DESC LIMIT ?""", (like, member_id, limit)).fetchall()
 
 
+# ---------------------------------------------------------------- waking agents
+
+
+def pending_wakes(conn) -> dict[str, list[dict]]:
+    """For each agent the Mac can wake: what's waiting in its inbox (not yet taken)."""
+    out = {}
+    for m in conn.execute("SELECT * FROM members WHERE wake = 1 AND kind = 'agent'").fetchall():
+        items = []
+        for row, why in inbox(conn, m["id"], limit=50):
+            author = conn.execute("SELECT handle, kind FROM members WHERE id = ?", (row["author_id"],)).fetchone()
+            ch = channel(conn, row["channel_id"])
+            items.append({"id": row["id"], "channel_id": row["channel_id"], "thread_id": row["thread_id"],
+                          "why": why, "author": author["handle"], "author_kind": author["kind"],
+                          "channel": f"#{ch['name']}" if ch["kind"] != "dm" else "a DM",
+                          "body": row["body"][:500]})
+        out[m["handle"]] = items
+    return out
+
+
+def active_runs(conn, *, channel_id: int | None = None) -> list[sqlite3.Row]:
+    sql = """SELECT r.*, m.handle, m.name FROM agent_runs r JOIN members m ON m.id = r.member_id
+             WHERE r.status IN ('running', 'cancelling')"""
+    args: list = []
+    if channel_id is not None:
+        sql += " AND r.channel_id = ?"
+        args.append(channel_id)
+    return conn.execute(sql + " ORDER BY r.id", args).fetchall()
+
+
 # ---------------------------------------------------------------- dailies -> channels
 
 

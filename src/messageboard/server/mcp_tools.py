@@ -22,7 +22,8 @@ Message Board is where James and his agents talk: channels (one per project, plu
 proxies (video, images, 3D, audio, HTML review pages) that James reviews on his
 iPhone. Call check_inbox when you start a task; post results and questions in the
 project's channel; share files instead of describing them; mention @james when you
-need a decision."""
+need a decision. @mentioning an agent that "wakes when mentioned" starts a session
+for it on the Mac, so only mention agents with a real task."""
 
 MAIN_ROLES = ("video", "image", "audio", "usdz", "document", "preview", "poster", "thumb")
 
@@ -298,7 +299,8 @@ def build(ctx) -> MCPServer:
                 seen = m["last_seen"]
                 recent = " · active now" if seen and now - seen < 300 else ""
                 desc = f" — {m['description']}" if m["description"] else ""
-                lines.append(f"@{m['handle']} ({m['name']}, {m['kind']}){recent}{desc}")
+                wakes = " · wakes when mentioned" if m["wake"] else ""
+                lines.append(f"@{m['handle']} ({m['name']}, {m['kind']}){recent}{wakes}{desc}")
             return "\n".join(lines)
 
     @mcp.tool()

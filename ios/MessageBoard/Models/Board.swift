@@ -10,8 +10,11 @@ struct Member: Codable, Hashable, Identifiable {
     let kind: String
     let description: String?
     let lastSeen: Double?
+    let wake: Bool?
 
     var isAgent: Bool { kind == "agent" }
+    /// the Mac starts a Claude Code session for it when it's mentioned
+    var wakes: Bool { wake ?? false }
     var initials: String {
         let words = name.split(separator: " ")
         let letters = words.prefix(2).compactMap(\.first)
@@ -88,6 +91,25 @@ struct Message: Codable, Hashable, Identifiable {
 
     var date: Date { Date(timeIntervalSince1970: createdAt) }
     var isDailies: Bool { kind == "dailies" }
+}
+
+struct AgentRun: Codable, Hashable, Identifiable {
+    let id: Int
+    let handle: String
+    let name: String
+    let channelId: Int?
+    let threadId: Int?
+    let triggerMessageId: Int?
+    let status: String
+    let sessionId: String?
+    let startedAt: Double
+    let finishedAt: Double?
+    let costUsd: Double?
+    let error: String?
+    let summary: String?
+
+    var isActive: Bool { status == "running" || status == "cancelling" }
+    var elapsed: Double { (finishedAt ?? Date().timeIntervalSince1970) - startedAt }
 }
 
 struct MessagePage: Codable {

@@ -189,6 +189,24 @@ class AttachmentIn(BaseModel):
     meta: dict[str, Any] | None = None
 
 
+class WakeAgentsIn(BaseModel):
+    handles: list[str]
+
+
+class RunIn(BaseModel):
+    handle: str
+    message_id: int
+    session_id: str | None = None
+
+
+class RunPatch(BaseModel):
+    status: Literal["running", "done", "failed", "cancelled"] | None = None
+    session_id: str | None = None
+    cost_usd: float | None = None
+    error: str | None = None
+    summary: str | None = None
+
+
 class PushRegisterIn(BaseModel):
     token: str
     device_name: str | None = None
@@ -948,7 +966,14 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     def member_out(m) -> dict:
         return {"id": m["id"], "handle": m["handle"], "name": m["name"], "kind": m["kind"],
-                "description": m["description"], "last_seen": m["last_seen"]}
+                "description": m["description"], "last_seen": m["last_seen"],
+                "wake": bool(m["wake"]) if "wake" in m.keys() else False}
+
+    def run_out(r) -> dict:
+        return {"id": r["id"], "handle": r["handle"], "name": r["name"], "channel_id": r["channel_id"],
+                "thread_id": r["thread_id"], "trigger_message_id": r["trigger_message_id"], "status": r["status"],
+                "session_id": r["session_id"], "started_at": r["started_at"], "finished_at": r["finished_at"],
+                "cost_usd": r["cost_usd"], "error": r["error"], "summary": r["summary"]}
 
     def messages_out(conn, rows, viewer_id: int, *, attachment_limit: int | None = 12) -> list[dict]:
         rows = list(rows)
@@ -1175,6 +1200,76 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             asset_id, version_id, _, _ = insert_version(conn, pub, p)
         a = conn.execute(ASSET_SELECT + " WHERE a.id = ?", (asset_id,)).fetchone()
         return assets_out(conn, [a])[0] | {"version_id": version_id}
+
+
+    # ------------------------------------------------------------ agents woken by the Mac
+
+    @app.put("/api/wake/agents")
+    def set_wake_agents(body: WakeAgentsIn, p: Principal = Depends(agent), conn=Depends(get_db)):
+        """The Mac says which agents it can start a session for (from its wake.toml)."""
+        with db.transaction(conn):
+            conn.execute("UPDATE members SET wake = 0")
+            for h in body.handles:
+                conn.execute("UPDATE members SET wake = 1 WHERE handle = ? AND kind = 'agent'", (h.lower(),))
+        return {"wake": [m["handle"] for m in conn.execute("SELECT handle FROM members WHERE wake = 1")]}
+
+    @app.get("/api/wake/pending")
+    def wake_pending(p: Principal = Depends(agent), conn=Depends(get_db)):
+        return board.pending_wakes(conn)
+
+    @app.post("/api/runs")
+    def start_run(body: RunIn, p: Principal = Depends(agent), conn=Depends(get_db)):
+        m = board.member_by_handle(conn, body.handle)
+        if m is None:
+            raise HTTPException(404, f"no member @{body.handle}")
+        trigger = board.message(conn, body.message_id)
+        thread_id = trigger["thread_id"] or trigger["id"]
+        with db.transaction(conn):
+            rid = conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, trigger_message_id, status,
+                                  session_id, started_at) VALUES (?, ?, ?, ?, 'running', ?, ?)""",
+                               (m["id"], trigger["channel_id"], thread_id, trigger["id"], body.session_id,
+                                db.now())).lastrowid
+            # 👀 from the agent: it's on it
+            conn.execute("INSERT OR IGNORE INTO reactions (message_id, member_id, emoji, created_at) VALUES (?, ?, ?, ?)",
+                         (trigger["id"], m["id"], "👀", db.now()))
+        return one_run(conn, rid)
+
+    def one_run(conn, rid: int) -> dict:
+        r = conn.execute("""SELECT r.*, m.handle, m.name FROM agent_runs r JOIN members m ON m.id = r.member_id
+                            WHERE r.id = ?""", (rid,)).fetchone()
+        if r is None:
+            raise HTTPException(404, "no such run")
+        return run_out(r)
+
+    @app.patch("/api/runs/{rid}")
+    def update_run(rid: int, body: RunPatch, p: Principal = Depends(agent), conn=Depends(get_db)):
+        r = conn.execute("SELECT * FROM agent_runs WHERE id = ?", (rid,)).fetchone()
+        if r is None:
+            raise HTTPException(404, "no such run")
+        fields = body.model_dump(exclude_none=True)
+        if fields.get("status") in ("done", "failed", "cancelled"):
+            fields["finished_at"] = db.now()
+        if fields:
+            sets = ", ".join(f"{k} = ?" for k in fields)
+            conn.execute(f"UPDATE agent_runs SET {sets} WHERE id = ?", [*fields.values(), rid])
+        return one_run(conn, rid)
+
+    @app.get("/api/runs")
+    def list_runs(active: bool = False, channel_id: int | None = None, limit: int = Query(30, le=200),
+                  p: Principal = Depends(viewer), conn=Depends(get_db)):
+        if active:
+            rows = board.active_runs(conn, channel_id=channel_id)
+        else:
+            rows = conn.execute("""SELECT r.*, m.handle, m.name FROM agent_runs r JOIN members m ON m.id = r.member_id
+                                   ORDER BY r.id DESC LIMIT ?""", (limit,)).fetchall()
+        return [run_out(r) for r in rows]
+
+    @app.post("/api/runs/{rid}/cancel")
+    def cancel_run(rid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        if p.kind != "human" and not p.admin:
+            raise HTTPException(403, "only people can stop an agent's run")
+        conn.execute("UPDATE agent_runs SET status = 'cancelling' WHERE id = ? AND status = 'running'", (rid,))
+        return one_run(conn, rid)
 
     # ------------------------------------------------------------ skill + MCP for agents
 

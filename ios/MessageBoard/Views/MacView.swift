@@ -5,6 +5,7 @@ import SwiftUI
 struct MacView: View {
     @Environment(AppModel.self) private var model
     @State private var requests: [ReviewRequest] = []
+    @State private var runs: [AgentRun] = []
     @State private var toast: String?
     @State private var renderTimeline: String?
 
@@ -12,6 +13,16 @@ struct MacView: View {
         List {
             agentSection
             resolveSection
+            Section {
+                if runs.isEmpty {
+                    Text("No agent has been started from the board yet.").foregroundStyle(.secondary)
+                }
+                ForEach(runs.prefix(10)) { run in RunRow(run: run) { Task { _ = try? await model.api?.cancelRun(run.id); await refresh() } } }
+            } header: {
+                Text("Agents")
+            } footer: {
+                Text("When an agent that wakes (⚡) is mentioned, DMed or replied to, the Mac starts a Claude Code session for it in its project folder. Set up with `mb wake add`.")
+            }
             Section("Requests") {
                 if requests.isEmpty {
                     Text("Nothing asked of the Mac yet.").foregroundStyle(.secondary)
@@ -175,6 +186,7 @@ struct MacView: View {
     private func refresh() async {
         await model.refreshStatus()
         if let api = model.api, let r = try? await api.requests() { requests = r }
+        if let api = model.api, let r = try? await api.recentRuns() { runs = r }
     }
 
     private func ask(_ kind: String, _ params: [String: JSONValue], _ message: String) async {
@@ -351,5 +363,55 @@ struct FileBrowserView: View {
             try? await Task.sleep(for: .seconds(2))
             withAnimation { toast = nil }
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+
+struct RunRow: View {
+    let run: AgentRun
+    var onStop: () -> Void
+
+    var body: some View {
+        let content = HStack(spacing: 10) {
+            icon
+            VStack(alignment: .leading, spacing: 2) {
+                Text("@\(run.handle)").font(.subheadline.weight(.semibold))
+                Text(detail).font(.caption).foregroundStyle(run.status == "failed" ? .red : .secondary).lineLimit(2)
+            }
+            Spacer()
+            Text(Fmt.ago(run.startedAt)).font(.caption2).foregroundStyle(.secondary)
+        }
+        Group {
+            if let thread = run.threadId {
+                NavigationLink(value: Route.thread(thread)) { content }
+            } else {
+                content
+            }
+        }
+        .swipeActions {
+            if run.status == "running" { Button("Stop", role: .destructive, action: onStop) }
+        }
+    }
+
+    private var detail: String {
+        switch run.status {
+        case "running": return "Working for \(Fmt.timecode(run.elapsed))"
+        case "cancelling": return "Stopping…"
+        case "done":
+            let cost = run.costUsd.map { String(format: " · $%.2f", $0) } ?? ""
+            return "Done in \(Fmt.timecode(run.elapsed))\(cost)"
+        case "cancelled": return "Stopped"
+        default: return run.error ?? "Failed"
+        }
+    }
+
+    @ViewBuilder
+    private var icon: some View {
+        switch run.status {
+        case "running", "cancelling": ProgressView().controlSize(.small)
+        case "done": Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        case "cancelled": Image(systemName: "stop.circle").foregroundStyle(.secondary)
+        default: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+        }
     }
 }

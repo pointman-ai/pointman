@@ -120,6 +120,7 @@ struct ChannelView: View {
     @State private var editing: Message?
     @State private var editText = ""
     @State private var lastRead = 0
+    @State private var runs: [AgentRun] = []
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -145,6 +146,9 @@ struct ChannelView: View {
                                    onEdit: { editing = m; editText = m.body },
                                    onDelete: { Task { await remove(m) } })
                             .id(m.id)
+                    }
+                    ForEach(runs) { run in
+                        WorkingRow(run: run) { Task { await stop(run) } }.padding(.vertical, 4)
                     }
                     Color.clear.frame(height: 1).id("bottom")
                 }
@@ -210,8 +214,14 @@ struct ChannelView: View {
         } catch { self.error = error.localizedDescription }
     }
 
+    private func stop(_ run: AgentRun) async {
+        _ = try? await model.api?.cancelRun(run.id)
+        runs = (try? await model.api?.activeRuns(channel: channelId)) ?? runs
+    }
+
     /// Latest page, merged: picks up new messages, edits, reactions and reply counts.
     private func refresh() async {
+        if let active = try? await model.api?.activeRuns(channel: channelId), active != runs { runs = active }
         guard let api = model.api, let page = try? await api.messages(in: channelId, limit: 30) else { return }
         var byId = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
         for m in page.messages { byId[m.id] = m }
@@ -307,6 +317,7 @@ struct ThreadView: View {
     @State private var pending: [PendingUpload] = []
     @State private var sending = false
     @State private var error: String?
+    @State private var runs: [AgentRun] = []
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -327,6 +338,12 @@ struct ThreadView: View {
                                        || m.createdAt - replies[i - 1].createdAt > 300,
                                    inThread: true, onReact: { e in Task { await react(m, e) } })
                             .id(m.id)
+                    }
+                    ForEach(runs) { run in
+                        WorkingRow(run: run) {
+                            Task { _ = try? await model.api?.cancelRun(run.id); await load() }
+                        }
+                        .padding(.vertical, 4)
                     }
                     Color.clear.frame(height: 1).id("bottom")
                 }
@@ -357,6 +374,8 @@ struct ThreadView: View {
             let t = try await api.thread(messageId)
             if t.root != root { root = t.root }
             if t.replies != replies { replies = t.replies }
+            let active = (try? await api.activeRuns(channel: t.root.channelId))?.filter { $0.threadId == t.root.id } ?? []
+            if active != runs { runs = active }
             error = nil
         } catch { self.error = error.localizedDescription }
     }
@@ -587,6 +606,10 @@ struct NewDMSheet: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(m.name).font(.body.weight(.medium))
                             Text(m.description ?? "@\(m.handle)").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            if m.wakes {
+                                Label("Starts working when you message it", systemImage: "bolt.fill")
+                                    .font(.caption2).foregroundStyle(.tint)
+                            }
                         }
                     }
                 }

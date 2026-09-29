@@ -185,6 +185,16 @@ struct API {
         return page.unread
     }
 
+    func activeRuns(channel: Int? = nil) async throws -> [AgentRun] {
+        try await get("/api/runs", query: ["active": "true", "channel_id": channel.map(String.init)])
+    }
+
+    func recentRuns(limit: Int = 20) async throws -> [AgentRun] {
+        try await get("/api/runs", query: ["limit": String(limit)])
+    }
+
+    func cancelRun(_ id: Int) async throws -> AgentRun { try await send("POST", "/api/runs/\(id)/cancel", EmptyBody()) }
+
     func search(_ q: String) async throws -> SearchResults { try await get("/api/search", query: ["q": q]) }
 
     // MARK: uploads (photos and videos from the phone)

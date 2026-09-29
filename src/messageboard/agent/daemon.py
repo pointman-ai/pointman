@@ -34,6 +34,7 @@ from .config import CACHE_DIR, STATE_DIR, AgentConfig, kind_of
 from .publisher import Publisher
 from .resolve import ResolveBridge, ResolveUnavailable, hid_idle_seconds, snapshot_digest
 from .state import State
+from .wake import Waker
 
 log = logging.getLogger("messageboard.agent")
 
@@ -82,6 +83,7 @@ class Agent:
             self.state.set("baseline", time.time() - (since or 0))
         self.baseline = float(self.state.get("baseline"))
         self.pending_markers = {int(k): v for k, v in json.loads(self.state.get("pending_markers", "{}")).items()}
+        self.waker = Waker(self.client, self.state)
 
     # ------------------------------------------------------------ scanning
 
@@ -592,6 +594,9 @@ class Agent:
             "failures": self.state.failures(5),
             "resolve": self.resolve_status if self.bridge else {"connected": False, "reason": "off"},
             "last_scan": self.last_scan, "baseline": self.baseline, "last_error": self.last_error,
+            "wake": {"agents": [a.handle for a in self.waker.cfg.agents],
+                     "running": [{"handle": r.handle, "run_id": r.run_id, "started": r.started}
+                                 for r in list(self.waker.runs.values())]},
         }
 
     def heartbeat_loop(self) -> None:
@@ -625,6 +630,12 @@ class Agent:
         except Exception as e:  # noqa: BLE001
             log.exception("%s failed", name)
             self.last_error = f"{name}: {e}"
+
+    def wake_loop(self) -> None:
+        """Start Claude Code sessions for agents that were mentioned (see wake.py)."""
+        while not self.stop.is_set():
+            self._step("wake", self.waker.tick)
+            self.stop.wait(5)
 
     def watch_loop(self) -> None:
         root = str(self.cfg.root)
@@ -679,6 +690,7 @@ class Agent:
                    threading.Thread(target=self.heartbeat_loop, daemon=True)]
         if not once:
             threads.append(threading.Thread(target=self.watch_loop, daemon=True))
+            threads.append(threading.Thread(target=self.wake_loop, daemon=True))
         for t in threads:
             t.start()
         if once:

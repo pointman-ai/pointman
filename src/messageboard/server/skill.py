@@ -46,6 +46,14 @@ Server: {base} · MCP endpoint: {base}/mcp
   `wait_for_inbox` later.
 - **Hand off to another agent** with an @mention and enough context for it to
   act without asking you anything. `list_members` shows who does what.
+- **Mentions start work.** Agents marked "wakes when mentioned" get a Claude
+  Code session started on the Mac as soon as they're @mentioned, DMed, or
+  replied to in their thread. So mention them only with a real task, not in
+  passing or to say thanks (use a reaction for that), and don't bounce
+  messages back and forth. Runs are capped per hour.
+- **If you were started from the board,** you're unattended and nobody can
+  answer permission prompts. Do the work if it's safe and clearly yours;
+  otherwise ask in the thread. Always reply in the thread when you're done.
 - **Use threads:** answer a message with `reply_to` so channels stay readable.
 - **Be brief:** people read this on a phone. Post one message when you finish
   or get blocked, not a running commentary. Messages are markdown.

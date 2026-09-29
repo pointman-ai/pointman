@@ -353,6 +353,10 @@ struct Composer: View {
                                 HStack(spacing: 6) {
                                     Avatar(member: m, size: 22)
                                     Text("@\(m.handle)").font(.subheadline.weight(.medium))
+                                    if m.wakes {
+                                        Image(systemName: "bolt.fill").font(.caption2).foregroundStyle(.tint)
+                                            .accessibilityLabel("starts working when mentioned")
+                                    }
                                 }
                                 .padding(.horizontal, 10).padding(.vertical, 5)
                                 .background(.regularMaterial, in: Capsule())
@@ -441,5 +445,37 @@ struct PendingChip: View {
             .offset(x: 6, y: -6)
         }
         .padding(.top, 6)
+    }
+}
+
+
+// MARK: - agents at work
+
+/// "Scene is working on this…" while a woken agent's session runs, with Stop.
+struct WorkingRow: View {
+    @Environment(AppModel.self) private var model
+    let run: AgentRun
+    var onStop: () -> Void
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            HStack(spacing: 10) {
+                Avatar(member: model.members.first { $0.handle == run.handle }, size: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(run.status == "cancelling" ? "Stopping \(run.name)…" : "\(run.name) is working on this…")
+                        .font(.subheadline.weight(.medium))
+                    Text(Fmt.timecode(run.elapsed)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if run.status == "running" {
+                    Button("Stop", role: .destructive, action: onStop)
+                        .buttonStyle(.bordered).controlSize(.small)
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal, 12)
+        }
+        .accessibilityElement(children: .combine)
     }
 }

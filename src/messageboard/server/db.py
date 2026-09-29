@@ -186,6 +186,21 @@ CREATE TABLE IF NOT EXISTS reactions (
     created_at REAL NOT NULL,
     PRIMARY KEY (message_id, member_id, emoji)
 );
+CREATE TABLE IF NOT EXISTS agent_runs (
+    id INTEGER PRIMARY KEY,
+    member_id INTEGER NOT NULL REFERENCES members(id),
+    channel_id INTEGER REFERENCES channels(id),
+    thread_id INTEGER REFERENCES messages(id),
+    trigger_message_id INTEGER REFERENCES messages(id),
+    status TEXT NOT NULL DEFAULT 'running',
+    session_id TEXT,
+    started_at REAL NOT NULL,
+    finished_at REAL,
+    cost_usd REAL,
+    error TEXT,
+    summary TEXT
+);
+CREATE INDEX IF NOT EXISTS agent_runs_status ON agent_runs(status);
 CREATE TABLE IF NOT EXISTS push_devices (
     token TEXT PRIMARY KEY,
     device_name TEXT,
@@ -222,6 +237,8 @@ def migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE tokens ADD COLUMN member_id INTEGER REFERENCES members(id)")
     if "member_id" not in _columns(conn, "requests"):
         conn.execute("ALTER TABLE requests ADD COLUMN member_id INTEGER REFERENCES members(id)")
+    if "wake" not in _columns(conn, "members"):
+        conn.execute("ALTER TABLE members ADD COLUMN wake INTEGER NOT NULL DEFAULT 0")
     if "member_id" not in _columns(conn, "push_devices"):
         conn.execute("ALTER TABLE push_devices ADD COLUMN member_id INTEGER REFERENCES members(id)")
     # v1 roles: viewer (phones) -> member, agent (the Mac) -> daemon

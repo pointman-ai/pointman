@@ -1,0 +1,327 @@
+"""Waking agents: when someone @mentions an agent, DMs it, or replies in one of its
+threads, the Mac starts a headless Claude Code session as that agent, in that
+agent's project folder. The session reads its inbox over MCP, does the work and
+replies in the thread.
+
+Configured in ~/.config/message-board/wake.toml (`mb wake add <handle> --dir ...`).
+Each thread gets one Claude session, resumed when the conversation continues,
+so the agent remembers what it did. Guard rails: one run per agent at a time,
+a cap on concurrent runs and on runs per hour, a time limit, a budget per run,
+and a message is never woken for twice.
+"""
+
+import json
+import logging
+import os
+import signal
+import shutil
+import subprocess
+import time
+import tomllib
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from ..env import env
+from .client import Client, ServerError
+from .state import State
+
+log = logging.getLogger("messageboard.wake")
+
+WAKE_PATH = Path(env("WAKE_CONFIG", "~/.config/message-board/wake.toml")).expanduser()
+RUN_LOGS = Path("~/Library/Logs/message-board/runs").expanduser()
+NAMESPACE = uuid.UUID("6f1c2a52-3a0e-4c7e-9a35-8b1f0d2a9e11")
+
+
+@dataclass
+class WakeAgent:
+    handle: str
+    dir: Path
+    model: str | None = None
+
+
+@dataclass
+class WakeConfig:
+    claude: str = ""
+    permission_mode: str = "auto"
+    max_minutes: int = 30
+    max_budget_usd: float = 5.0
+    max_concurrent: int = 2
+    max_runs_per_hour: int = 12
+    model: str | None = None
+    agents: list[WakeAgent] = field(default_factory=list)
+
+    def agent(self, handle: str) -> WakeAgent | None:
+        return next((a for a in self.agents if a.handle == handle), None)
+
+
+def find_claude() -> str:
+    for c in (shutil.which("claude"), "/opt/homebrew/bin/claude", str(Path.home() / ".local/bin/claude"),
+              "/usr/local/bin/claude", str(Path.home() / ".claude/local/claude")):
+        if c and Path(c).exists():
+            return c
+    return "claude"
+
+
+def load(path: Path = WAKE_PATH) -> WakeConfig:
+    cfg = WakeConfig(claude=find_claude())
+    if not path.exists():
+        return cfg
+    d = tomllib.loads(path.read_text(encoding="utf-8"))
+    for key in ("claude", "permission_mode", "max_minutes", "max_budget_usd", "max_concurrent", "max_runs_per_hour"):
+        if key in d:
+            setattr(cfg, key, d[key])
+    cfg.model = d.get("model") or None
+    cfg.agents = [WakeAgent(a["handle"].lstrip("@").lower(), Path(a["dir"]).expanduser(), a.get("model") or None)
+                  for a in d.get("agents", [])]
+    return cfg
+
+
+def save(cfg: WakeConfig, path: Path = WAKE_PATH) -> None:
+    def q(v) -> str:
+        return json.dumps(str(v))
+    lines = [
+        "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,",
+        "# or replied to on the Message Board. Managed with `mb wake add|remove|list`.",
+        f"claude = {q(cfg.claude)}",
+        f"permission_mode = {q(cfg.permission_mode)}   # auto: Claude Code's safety checks, no prompts",
+        f"max_minutes = {cfg.max_minutes}             # stop a run after this long",
+        f"max_budget_usd = {cfg.max_budget_usd}         # per run",
+        f"max_concurrent = {cfg.max_concurrent}",
+        f"max_runs_per_hour = {cfg.max_runs_per_hour}     # per agent: stops agents waking each other in a loop",
+        f"model = {q(cfg.model or '')}              # empty: Claude Code's default",
+        "",
+    ]
+    for a in cfg.agents:
+        lines += ["[[agents]]", f"handle = {q(a.handle)}", f"dir = {q(a.dir)}"]
+        if a.model:
+            lines.append(f"model = {q(a.model)}")
+        lines.append("")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def prompt(handle: str, items: list[dict]) -> str:
+    lines = [f"You are @{handle} on the Message Board. You were started automatically because there are "
+             "new messages for you:"]
+    for i in items[:10]:
+        where = i["channel"] + (f", in the thread of message {i['thread_id']}" if i["thread_id"] else "")
+        body = " ".join(i["body"].split())[:400]
+        lines.append(f"- [{i['id']}] {i['why']} from @{i['author']} in {where}: {body}")
+    if len(items) > 10:
+        lines.append(f"- … and {len(items) - 10} more")
+    lines += [
+        "",
+        "What to do:",
+        "1. Call check_inbox (message-board tools) to take everything that's waiting, and read_thread for context.",
+        "2. Do what's asked if it belongs to your work in this folder. If it's unclear, risky, irreversible, or "
+        "someone else's area, ask in the thread (or hand it to the right agent with an @mention) instead of guessing.",
+        "3. Reply in the same thread with post_message(reply_to=...): what you did, the result, and anything a person "
+        "needs to decide. Share files with share_file rather than describing them.",
+        "",
+        "Nobody is watching this session and nobody can answer permission prompts, so keep to safe, reversible "
+        "actions. Keep replies short: they're read on a phone.",
+    ]
+    return "\n".join(lines)
+
+
+@dataclass
+class Running:
+    run_id: int
+    handle: str
+    pid: int
+    started: float
+    out: str
+    err: str
+    channel_id: int
+    thread_id: int
+    proc: subprocess.Popen | None = None
+
+    def alive(self) -> bool:
+        if self.proc is not None:
+            return self.proc.poll() is None
+        try:
+            os.kill(self.pid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+
+
+class Waker:
+    def __init__(self, client: Client, state: State, config_path: Path = WAKE_PATH):
+        self.client, self.state, self.path = client, state, config_path
+        self.cfg = WakeConfig()
+        self._mtime = -1.0
+        self.runs: dict[str, Running] = {}
+        self._noted: dict[str, float] = {}
+        RUN_LOGS.mkdir(parents=True, exist_ok=True)
+        self._adopt()
+
+    # ------------------------------------------------------------ config
+
+    def reload(self) -> None:
+        mtime = self.path.stat().st_mtime if self.path.exists() else 0.0
+        if mtime == self._mtime:
+            return
+        self._mtime = mtime
+        self.cfg = load(self.path)
+        try:
+            self.client._call("PUT", "/api/wake/agents", json={"handles": [a.handle for a in self.cfg.agents]})
+            log.info("wake: %s", ", ".join(f"@{a.handle} in {a.dir}" for a in self.cfg.agents) or "no agents")
+        except ServerError as e:
+            self._mtime = -1.0   # try again next tick
+            log.warning("wake: couldn't tell the server which agents wake: %s", e)
+
+    # ------------------------------------------------------------ the loop
+
+    def tick(self) -> None:
+        self.reload()
+        self.reap()
+        if not self.cfg.agents:
+            return
+        if self.runs:
+            self.check_cancellations()
+        pending = self.client._call("GET", "/api/wake/pending")
+        for agent in self.cfg.agents:
+            last = int(self.state.get(f"wake_last:{agent.handle}", "0"))
+            items = [i for i in pending.get(agent.handle, []) if i["id"] > last]
+            if not items or agent.handle in self.runs:
+                continue   # nothing new, or busy: what arrives now wakes it once the run ends
+            if len(self.runs) >= self.cfg.max_concurrent:
+                return
+            if not agent.dir.is_dir():
+                self._note(agent.handle, items[0], f"@{agent.handle} can't start: its folder {agent.dir} doesn't exist.")
+                self.state.set(f"wake_last:{agent.handle}", max(i["id"] for i in items))
+                continue
+            if self._runs_last_hour(agent.handle) >= self.cfg.max_runs_per_hour:
+                self._note(agent.handle, items[0], f"Paused @{agent.handle}: it has already run "
+                           f"{self.cfg.max_runs_per_hour} times in the last hour. Mention it again later.")
+                self.state.set(f"wake_last:{agent.handle}", max(i["id"] for i in items))
+                continue
+            self.start(agent, items)
+
+    def _runs_last_hour(self, handle: str) -> int:
+        starts = json.loads(self.state.get(f"wake_starts:{handle}", "[]"))
+        return sum(1 for t in starts if time.time() - t < 3600)
+
+    def _record_start(self, handle: str) -> None:
+        starts = [t for t in json.loads(self.state.get(f"wake_starts:{handle}", "[]")) if time.time() - t < 3600]
+        self.state.set(f"wake_starts:{handle}", json.dumps(starts + [time.time()]))
+
+    def start(self, agent: WakeAgent, items: list[dict]) -> None:
+        trigger = items[0]
+        root = trigger["thread_id"] or trigger["id"]
+        key = f"wake_session:{agent.handle}:{root}"
+        existing = self.state.get(key)
+        session_id = existing or str(uuid.uuid5(NAMESPACE, f"{agent.handle}:{root}:{time.time()}"))
+        run = self.client._call("POST", "/api/runs", json={"handle": agent.handle, "message_id": trigger["id"],
+                                                          "session_id": session_id})
+        self.state.set(f"wake_last:{agent.handle}", max(i["id"] for i in items))
+        self._record_start(agent.handle)
+        cmd = [self.cfg.claude, "-p", prompt(agent.handle, items), "--output-format", "json",
+               "--permission-mode", self.cfg.permission_mode, "--max-budget-usd", str(self.cfg.max_budget_usd),
+               "--name", f"board @{agent.handle} thread {root}"]
+        cmd += ["--resume", session_id] if existing else ["--session-id", session_id]
+        model = agent.model or self.cfg.model
+        if model:
+            cmd += ["--model", model]
+        out = RUN_LOGS / f"run-{run['id']}.json"
+        err = RUN_LOGS / f"run-{run['id']}.log"
+        environ = dict(os.environ)
+        environ["PATH"] = f"{Path.home() / '.local/bin'}:{environ.get('PATH', '/usr/bin:/bin')}"
+        environ["MB_RUN_ID"] = str(run["id"])
+        with open(out, "wb") as o, open(err, "wb") as e:
+            proc = subprocess.Popen(cmd, cwd=agent.dir, stdout=o, stderr=e, stdin=subprocess.DEVNULL,
+                                    env=environ, start_new_session=True)
+        self.state.set(key, session_id)
+        r = Running(run["id"], agent.handle, proc.pid, time.time(), str(out), str(err), trigger["channel_id"], root,
+                    proc)
+        self.runs[agent.handle] = r
+        self._persist()
+        log.info("wake: started @%s for message %s (run %s, %s session %s)", agent.handle, trigger["id"],
+                 run["id"], "resumed" if existing else "new", session_id)
+
+    def reap(self) -> None:
+        for handle, r in list(self.runs.items()):
+            if r.alive():
+                if time.time() - r.started > self.cfg.max_minutes * 60:
+                    self._kill(r)
+                    self._finish(r, "failed", error=f"stopped after {self.cfg.max_minutes} minutes")
+                continue
+            try:
+                result = json.loads(Path(r.out).read_text(encoding="utf-8") or "{}")
+            except (OSError, json.JSONDecodeError):
+                result = {}
+            failed = not result or result.get("is_error")
+            error = None
+            if failed:
+                tail = Path(r.err).read_text(encoding="utf-8", errors="replace").strip().splitlines()[-3:] \
+                    if Path(r.err).exists() else []
+                error = (result.get("result") if isinstance(result.get("result"), str) else None) \
+                    or " | ".join(tail) or "the session ended without a result"
+            self._finish(r, "failed" if failed else "done", cost=result.get("total_cost_usd"),
+                         summary=(result.get("result") or "")[:2000] if not failed else None, error=error)
+
+    def check_cancellations(self) -> None:
+        try:
+            active = self.client._call("GET", "/api/runs", params={"active": "true"})
+        except ServerError:
+            return
+        cancelling = {a["id"] for a in active if a["status"] == "cancelling"}
+        for r in list(self.runs.values()):
+            if r.run_id in cancelling:
+                self._kill(r)
+                self._finish(r, "cancelled", error="stopped from the app")
+
+    def _kill(self, r: Running) -> None:
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(r.pid, sig)
+            except (ProcessLookupError, PermissionError):
+                return
+            for _ in range(20):
+                if not r.alive():
+                    return
+                time.sleep(0.25)
+
+    def _finish(self, r: Running, status: str, *, cost: float | None = None, summary: str | None = None,
+                error: str | None = None) -> None:
+        self.runs.pop(r.handle, None)
+        self._persist()
+        log.info("wake: @%s run %s %s%s", r.handle, r.run_id, status, f" ({error})" if error else "")
+        try:
+            self.client._call("PATCH", f"/api/runs/{r.run_id}", json={
+                "status": status, "cost_usd": cost, "summary": summary, "error": (error or "")[:1000] or None})
+            if status == "failed":
+                self.client._call("POST", f"/api/channels/{r.channel_id}/messages", json={
+                    "body": f"@{r.handle} couldn't finish this: {(error or 'unknown error')[:300]}",
+                    "thread_id": r.thread_id})
+        except ServerError as e:
+            log.warning("wake: couldn't report run %s: %s", r.run_id, e)
+
+    def _note(self, handle: str, item: dict, text: str) -> None:
+        """Say why an agent isn't starting, at most once an hour."""
+        if time.time() - self._noted.get(handle, 0) < 3600:
+            return
+        self._noted[handle] = time.time()
+        try:
+            self.client._call("POST", f"/api/channels/{item['channel_id']}/messages",
+                              json={"body": text, "thread_id": item["thread_id"] or item["id"]})
+        except ServerError:
+            pass
+
+    # ------------------------------------------------------------ restarts
+
+    def _persist(self) -> None:
+        self.state.set("wake_runs", json.dumps([
+            {k: getattr(r, k) for k in ("run_id", "handle", "pid", "started", "out", "err", "channel_id", "thread_id")}
+            for r in self.runs.values()]))
+
+    def _adopt(self) -> None:
+        """Runs started before the agent restarted keep going; keep watching them."""
+        for d in json.loads(self.state.get("wake_runs", "[]")):
+            self.runs[d["handle"]] = Running(**d)
+        if self.runs:
+            log.info("wake: still watching %s", ", ".join(f"@{h}" for h in self.runs))
