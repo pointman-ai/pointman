@@ -1,0 +1,445 @@
+import PhotosUI
+import SwiftUI
+
+// MARK: - avatar
+
+struct Avatar: View {
+    let member: Member?
+    var size: CGFloat = 36
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            Circle()
+                .fill((member?.color ?? .gray).gradient)
+                .frame(width: size, height: size)
+                .overlay {
+                    if member?.handle == "mac" {
+                        Image(systemName: "desktopcomputer").font(.system(size: size * 0.42, weight: .semibold))
+                            .foregroundStyle(.white)
+                    } else {
+                        Text(member?.initials ?? "?").font(.system(size: size * 0.38, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                }
+            if member?.isAgent == true && member?.handle != "mac" {
+                Image(systemName: "sparkles")
+                    .font(.system(size: size * 0.28, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(size * 0.07)
+                    .background(Color.accentColor, in: Circle())
+                    .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 1.5))
+                    .offset(x: size * 0.08, y: size * 0.08)
+            }
+        }
+        .accessibilityLabel(member.map { "\($0.name)\($0.isAgent ? ", agent" : "")" } ?? "unknown")
+    }
+}
+
+// MARK: - text
+
+/// Markdown (inline) with @mentions in bold.
+struct MessageText: View {
+    let text: String
+
+    var body: some View {
+        Text(Self.attributed(text))
+            .font(.body)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    static func attributed(_ text: String) -> AttributedString {
+        let bolded = text.replacingOccurrences(of: #"(?<![\w@/.`*])@([A-Za-z0-9][A-Za-z0-9_-]*)"#,
+                                               with: "**@$1**", options: .regularExpression)
+        let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        return (try? AttributedString(markdown: bolded, options: opts)) ?? AttributedString(text)
+    }
+}
+
+// MARK: - one message
+
+struct MessageRow: View {
+    @Environment(AppModel.self) private var model
+    let message: Message
+    var showHeader = true
+    var inThread = false
+    var highlighted = false
+    var onReply: () -> Void = {}
+    var onReact: (String) -> Void = { _ in }
+    var onEdit: () -> Void = {}
+    var onDelete: () -> Void = {}
+
+    static let quickReactions = ["👍", "👀", "✅", "❤️", "😂", "🔥"]
+
+    private var mine: Bool { message.author?.id == model.me?.id }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            if showHeader {
+                Avatar(member: message.author)
+            } else {
+                Color.clear.frame(width: 36, height: 1)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                if showHeader {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(message.author?.name ?? "Someone").font(.subheadline.weight(.semibold))
+                        if message.author?.isAgent == true {
+                            Text("AGENT").font(.system(size: 9, weight: .heavy)).tracking(0.5)
+                                .padding(.horizontal, 5).padding(.vertical, 2)
+                                .background(Color.accentColor.opacity(0.15), in: Capsule())
+                                .foregroundStyle(.tint)
+                        }
+                        Text(Fmt.time(message.date)).font(.caption).foregroundStyle(.secondary)
+                        if message.editedAt != nil && !message.isDailies {
+                            Text("edited").font(.caption2).foregroundStyle(.tertiary)
+                        }
+                    }
+                }
+                if message.deleted {
+                    Text("Message deleted").font(.subheadline.italic()).foregroundStyle(.secondary)
+                } else if !message.body.isEmpty {
+                    MessageText(text: message.body)
+                        .font(message.isDailies ? .subheadline : .body)
+                }
+                if !message.attachments.isEmpty {
+                    AttachmentsView(message: message)
+                }
+                if !message.reactions.isEmpty {
+                    ReactionsRow(reactions: message.reactions, onReact: onReact)
+                }
+                if message.replyCount > 0 && !inThread {
+                    NavigationLink(value: Route.thread(message.id)) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "arrowshape.turn.up.left.fill").font(.caption2)
+                            Text("\(message.replyCount) repl\(message.replyCount == 1 ? "y" : "ies")")
+                                .font(.caption.weight(.semibold))
+                            if let t = message.lastReplyAt {
+                                Text(Fmt.ago(t)).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .foregroundStyle(.tint)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, showHeader ? 8 : 2)
+        .background(highlighted ? Color.accentColor.opacity(0.08) : Color.clear)
+        .contentShape(Rectangle())
+        .contextMenu {
+            ControlGroup {
+                ForEach(Self.quickReactions.prefix(4), id: \.self) { e in Button(e) { onReact(e) } }
+            }
+            if !inThread { Button { onReply() } label: { Label("Reply in thread", systemImage: "arrowshape.turn.up.left") } }
+            Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } }
+            Button { UIPasteboard.general.string = message.body } label: { Label("Copy text", systemImage: "doc.on.doc") }
+            if mine && !message.deleted && !message.isDailies {
+                Button { onEdit() } label: { Label("Edit", systemImage: "pencil") }
+                Button(role: .destructive) { onDelete() } label: { Label("Delete", systemImage: "trash") }
+            }
+        }
+    }
+}
+
+struct ReactionsRow: View {
+    let reactions: [Reaction]
+    var onReact: (String) -> Void
+
+    var body: some View {
+        FlowRow(spacing: 6) {
+            ForEach(reactions, id: \.emoji) { r in
+                Button { onReact(r.emoji) } label: {
+                    HStack(spacing: 4) {
+                        Text(r.emoji)
+                        Text("\(r.count)").font(.caption.monospacedDigit().weight(.semibold))
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(r.mine ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12), in: Capsule())
+                    .overlay(Capsule().stroke(r.mine ? Color.accentColor.opacity(0.6) : .clear, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(r.emoji) \(r.count): \(r.handles.joined(separator: ", "))")
+            }
+        }
+    }
+}
+
+/// Wraps children onto new lines.
+struct FlowRow: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0, maxX: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > 0 && x + s.width > width { x = 0; y += rowH + spacing; rowH = 0 }
+            x += s.width + spacing
+            maxX = max(maxX, x - spacing)
+            rowH = max(rowH, s.height)
+        }
+        return CGSize(width: min(maxX, width), height: y + rowH)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, rowH: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + s.width > bounds.maxX { x = bounds.minX; y += rowH + spacing; rowH = 0 }
+            v.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s))
+            x += s.width + spacing
+            rowH = max(rowH, s.height)
+        }
+    }
+}
+
+// MARK: - attachments
+
+struct AttachmentsView: View {
+    let message: Message
+
+    var body: some View {
+        let atts = message.attachments
+        if atts.count == 1, let only = atts.first {
+            NavigationLink(value: Route.asset(only.asset.id)) { AttachmentCard(attachment: only) }
+                .buttonStyle(.plain)
+        } else {
+            let shown = Array(atts.prefix(6))
+            let extra = message.attachmentCount - shown.count
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 3), spacing: 3) {
+                ForEach(Array(shown.enumerated()), id: \.offset) { i, att in
+                    if i == shown.count - 1 && extra > 0 {
+                        NavigationLink(value: Route.message(message.id)) {
+                            AttachmentTile(attachment: att)
+                                .overlay { Color.black.opacity(0.55) }
+                                .overlay { Text("+\(extra + 1)").font(.title3.bold()).foregroundStyle(.white) }
+                        }
+                    } else {
+                        NavigationLink(value: Route.asset(att.asset.id)) { AttachmentTile(attachment: att) }
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .frame(maxWidth: 360)
+        }
+    }
+}
+
+struct AttachmentTile: View {
+    let attachment: Attachment
+
+    var body: some View {
+        ZStack {
+            if attachment.asset.kind == "audio" {
+                RemoteImage(file: attachment.version?.file("waveform"), maxPixel: 400, contentMode: .fit)
+                    .padding(4).background(Color(white: 0.1))
+            } else {
+                RemoteImage(file: attachment.thumb, maxPixel: 400)
+            }
+        }
+        .fillBox(1)
+        .overlay(alignment: .bottomLeading) {
+            if attachment.asset.kind != "image" {
+                Image(systemName: Kind.icon(attachment.asset.kind)).font(.caption2.weight(.bold))
+                    .foregroundStyle(.white).padding(4)
+                    .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 4)).padding(4)
+            }
+        }
+    }
+}
+
+struct AttachmentCard: View {
+    let attachment: Attachment
+
+    var body: some View {
+        let a = attachment.asset, v = attachment.version
+        let aspect = min(max((v?.thumb?.aspect ?? 16 / 9), 0.75), 2.2)
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack {
+                if a.kind == "audio" {
+                    RemoteImage(file: v?.file("waveform"), maxPixel: 900, contentMode: .fit)
+                        .padding(.horizontal, 10).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(white: 0.1))
+                } else {
+                    RemoteImage(file: attachment.thumb, maxPixel: 900)
+                }
+            }
+            .fillBox(a.kind == "audio" ? 3 : aspect)
+            .overlay {
+                if ["video", "timeline", "audio"].contains(a.kind) {
+                    Image(systemName: "play.fill").font(.title2).foregroundStyle(.white)
+                        .padding(14).background(.black.opacity(0.45), in: Circle())
+                }
+            }
+            .overlay(alignment: .topLeading) { KindBadge(kind: a.kind).padding(8) }
+            .overlay(alignment: .bottomTrailing) {
+                if let d = v?.duration, a.kind != "image" {
+                    Text(Fmt.timecode(d)).font(.caption2.monospacedDigit().weight(.semibold))
+                        .padding(.horizontal, 6).padding(.vertical, 3)
+                        .background(.black.opacity(0.6), in: Capsule()).foregroundStyle(.white).padding(8)
+                }
+            }
+            HStack {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(a.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(a.path).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+                if let v, v.number > 1 { Text("v\(v.number)").font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+            }
+            .padding(10)
+            .background(.quaternary.opacity(0.5))
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(.quaternary))
+        .frame(maxWidth: 360, alignment: .leading)
+    }
+}
+
+// MARK: - composer
+
+@MainActor
+@Observable
+final class PendingUpload: Identifiable {
+    let id = UUID()
+    let name: String
+    let kind: String
+    var preview: UIImage?
+    var progress: Double = 0
+    var result: CreatedAttachment?
+    var error: String?
+    init(name: String, kind: String) { self.name = name; self.kind = kind }
+}
+
+struct Composer: View {
+    @Environment(AppModel.self) private var model
+    @Binding var text: String
+    @Binding var pending: [PendingUpload]
+    var placeholder: String
+    var sending: Bool
+    var onSend: () -> Void
+    @State private var picks: [PhotosPickerItem] = []
+    @FocusState private var focused: Bool
+
+    private var mentionQuery: String? {
+        guard let last = text.split(separator: " ", omittingEmptySubsequences: false).last,
+              last.hasPrefix("@") else { return nil }
+        return String(last.dropFirst()).lowercased()
+    }
+
+    private var suggestions: [Member] {
+        guard let q = mentionQuery else { return [] }
+        return model.members.filter { $0.id != model.me?.id && ($0.handle.hasPrefix(q) || $0.name.lowercased().hasPrefix(q)) }
+    }
+
+    private var uploading: Bool { pending.contains { $0.result == nil && $0.error == nil } }
+    private var canSend: Bool {
+        !sending && !uploading && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                   || pending.contains { $0.result != nil })
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if !suggestions.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(suggestions) { m in
+                            Button { insert(m) } label: {
+                                HStack(spacing: 6) {
+                                    Avatar(member: m, size: 22)
+                                    Text("@\(m.handle)").font(.subheadline.weight(.medium))
+                                }
+                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .background(.regularMaterial, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                }
+            }
+            if !pending.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(pending) { p in PendingChip(upload: p) { pending.removeAll { $0.id == p.id } } }
+                    }
+                    .padding(.horizontal, 12)
+                }
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                PhotosPicker(selection: $picks, maxSelectionCount: 6, matching: .any(of: [.images, .videos])) {
+                    Image(systemName: "plus.circle.fill").font(.system(size: 28)).symbolRenderingMode(.hierarchical)
+                }
+                .accessibilityLabel("Attach photos or videos")
+                TextField(placeholder, text: $text, axis: .vertical)
+                    .lineLimit(1...6)
+                    .focused($focused)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .accessibilityIdentifier("composer")
+                Button(action: onSend) {
+                    if sending || uploading { ProgressView().frame(width: 28, height: 28) } else {
+                        Image(systemName: "arrow.up.circle.fill").font(.system(size: 28))
+                    }
+                }
+                .disabled(!canSend)
+                .accessibilityIdentifier("send")
+                .accessibilityLabel("Send")
+            }
+            .padding(.horizontal, 12)
+        }
+        .padding(.vertical, 8)
+        .background(.bar)
+        .onChange(of: picks) { _, items in
+            guard !items.isEmpty, let api = model.api else { return }
+            picks = []
+            for item in items { Uploader.start(item, api: api, into: $pending) }
+        }
+    }
+
+    private func insert(_ m: Member) {
+        var words = text.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+        if !words.isEmpty { words.removeLast() }
+        words.append("@\(m.handle) ")
+        text = words.joined(separator: " ")
+    }
+}
+
+struct PendingChip: View {
+    let upload: PendingUpload
+    var onRemove: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Group {
+                if let img = upload.preview {
+                    Image(uiImage: img).resizable().scaledToFill()
+                } else {
+                    Rectangle().fill(.quaternary).overlay(Image(systemName: Kind.icon(upload.kind)).foregroundStyle(.secondary))
+                }
+            }
+            .frame(width: 56, height: 56)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay {
+                if upload.error != nil {
+                    RoundedRectangle(cornerRadius: 10).fill(.red.opacity(0.5))
+                        .overlay(Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.white))
+                } else if upload.result == nil {
+                    RoundedRectangle(cornerRadius: 10).fill(.black.opacity(0.4))
+                        .overlay(ProgressView(value: upload.progress).progressViewStyle(.circular).tint(.white))
+                }
+            }
+            Button(action: onRemove) {
+                Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, .black.opacity(0.6))
+            }
+            .offset(x: 6, y: -6)
+        }
+        .padding(.top, 6)
+    }
+}

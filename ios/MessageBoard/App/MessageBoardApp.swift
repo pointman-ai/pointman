@@ -4,7 +4,7 @@ import SwiftUI
 import UserNotifications
 
 @main
-struct DailiesApp: App {
+struct MessageBoardApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model = AppModel()
     @Environment(\.scenePhase) private var phase
@@ -62,10 +62,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
-        let assetId = (info["asset_id"] as? Int) ?? (info["asset_id"] as? NSNumber)?.intValue
+        func int(_ key: String) -> Int? { (info[key] as? Int) ?? (info[key] as? NSNumber)?.intValue }
+        let thread = int("thread_id"), channel = int("channel_id"), asset = int("asset_id")
         await MainActor.run {
-            if let assetId { model?.open(.asset(assetId), in: .feed) }
-            else { model?.tab = .feed }
+            if let thread { model?.open(.thread(thread), in: .board) }
+            else if let channel { model?.open(.channel(channel, focus: int("message_id")), in: .board) }
+            else if let asset { model?.open(.asset(asset), in: .dailies) }
+            else { model?.tab = .inbox }
         }
     }
 }
@@ -85,23 +88,27 @@ enum BackgroundRefresh {
         schedule()
         guard let url = UserDefaults.standard.url(forKey: "serverURL"), let token = Keychain.get("token") else { return }
         let api = API(baseURL: url, token: token)
-        guard let page = try? await api.feed(limit: 20) else { return }
-        let key = "lastNotifiedAt"
-        let since = max(UserDefaults.standard.double(forKey: key), UserDefaults.standard.double(forKey: "lastSeenFeedAt"))
-        let fresh = page.items.filter { $0.version.createdAt > since }
+        guard let page = try? await api.inbox(limit: 20) else { return }
+        let key = "lastNotifiedMessage"
+        let since = UserDefaults.standard.integer(forKey: key)
+        let fresh = page.items.filter { $0.unread && $0.message.id > since }
         guard let newest = fresh.first else { return }
-        UserDefaults.standard.set(newest.version.createdAt, forKey: key)
+        UserDefaults.standard.set(newest.message.id, forKey: key)
         let content = UNMutableNotificationContent()
+        let m = newest.message
         if fresh.count == 1 {
-            content.title = "\(newest.asset.project.name): \(newest.asset.title)"
-            content.body = newest.version.caption ?? "New \(Kind.label(newest.asset.kind).lowercased())"
-            content.userInfo = ["asset_id": newest.asset.id]
+            content.title = m.author?.name ?? "Message Board"
+            content.body = m.body.isEmpty ? "Shared \(m.attachmentCount) file\(m.attachmentCount == 1 ? "" : "s")" : m.body
+            var info: [String: Any] = ["channel_id": m.channelId, "message_id": m.id]
+            if let t = m.threadId { info["thread_id"] = t }
+            content.userInfo = info
         } else {
-            content.title = "\(fresh.count) new in Dailies"
-            content.body = fresh.prefix(4).map(\.asset.title).joined(separator: ", ")
+            content.title = "\(fresh.count) new on the Message Board"
+            content.body = fresh.prefix(3).map { "\($0.message.author?.name ?? ""): \($0.message.body.prefix(60))" }
+                .joined(separator: "\n")
         }
         content.sound = .default
-        content.threadIdentifier = "dailies"
+        content.threadIdentifier = "board"
         try? await UNUserNotificationCenter.current().add(
             UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }

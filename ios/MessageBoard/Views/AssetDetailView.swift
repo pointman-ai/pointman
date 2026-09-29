@@ -24,6 +24,7 @@ struct AssetDetailView: View {
     @State private var confirmDelete = false
     @State private var toast: String?
     @State private var offline = false
+    @State private var postingToChannel = false
 
     private var versions: [Version] { asset?.versions ?? [] }
     private var version: Version? { versions.first { $0.id == versionId } ?? asset?.latest }
@@ -63,6 +64,9 @@ struct AssetDetailView: View {
         .fullScreenCover(item: $fullPage) { url in FullScreenPage(url: url, title: asset?.title ?? "") }
         .fullScreenCover(item: $comparing) { c in
             CompareView(before: c.before, after: c.after, beforeLabel: c.beforeLabel, afterLabel: c.afterLabel)
+        }
+        .sheet(isPresented: $postingToChannel) {
+            if let asset { PostToChannelSheet(asset: asset, versionId: version?.id) }
         }
         .confirmationDialog("Delete this from the review server?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete all versions", role: .destructive) { Task { await deleteAsset() } }
@@ -313,6 +317,7 @@ struct AssetDetailView: View {
                 }
             }
             if let asset {
+                Button { postingToChannel = true } label: { Label("Post to a channel…", systemImage: "bubble.left.and.bubble.right") }
                 if asset.kind == "timeline", let tl = version?.timeline {
                     Button { Task { await request("resolve_render", ["timeline": .string(tl.name)], "Render queued on the Mac") } } label: {
                         Label("Render a fresh preview", systemImage: "arrow.clockwise")

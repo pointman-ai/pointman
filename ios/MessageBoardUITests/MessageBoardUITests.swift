@@ -4,7 +4,7 @@ import XCTest
 ///   TEST_RUNNER_DAILIES_SERVER=http://localhost:8799 TEST_RUNNER_DAILIES_TOKEN=dl_... \
 ///   xcodebuild test -scheme Dailies -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
 /// Optional: TEST_RUNNER_DAILIES_VIDEO / _MODEL / _IMAGE asset ids.
-final class DailiesUITests: XCTestCase {
+final class MessageBoardUITests: XCTestCase {
     private var env: [String: String] { ProcessInfo.processInfo.environment }
 
     private func launch(_ extra: [String] = []) throws -> XCUIApplication {
@@ -25,7 +25,7 @@ final class DailiesUITests: XCTestCase {
     }
 
     func testFeedOpensAsset() throws {
-        let app = try launch()
+        let app = try launch(["-DailiesTab", "dailies"])
         let first = app.scrollViews.firstMatch.buttons.element(boundBy: 0)
         XCTAssertTrue(app.staticTexts["Dailies"].waitForExistence(timeout: 10))
         shot(app, "feed")
@@ -73,6 +73,29 @@ final class DailiesUITests: XCTestCase {
         XCTAssertTrue(app.buttons["reload-3d"].waitForExistence(timeout: 20))
         sleep(2)
         shot(app, "model-scenekit")
+    }
+
+    func testBoardPostAndReact() throws {
+        let app = try launch()
+        XCTAssertTrue(app.staticTexts["general"].waitForExistence(timeout: 10))
+        shot(app, "board")
+        app.staticTexts["general"].tap()
+        let composer = app.textFields["composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        composer.tap()
+        let text = "UI test hello \(Int(Date().timeIntervalSince1970) % 10000)"
+        composer.typeText(text)
+        app.buttons["send"].tap()
+        let posted = app.staticTexts[text]
+        XCTAssertTrue(posted.waitForExistence(timeout: 10))
+        posted.press(forDuration: 1.0)
+        let thumbs = app.buttons["👍"].firstMatch
+        XCTAssertTrue(thumbs.waitForExistence(timeout: 5))
+        sleep(1)   // let the context menu finish animating in
+        thumbs.tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '👍 1'")).firstMatch
+            .waitForExistence(timeout: 10))
+        shot(app, "channel-posted")
     }
 
     func testMacTabQueuesRender() throws {

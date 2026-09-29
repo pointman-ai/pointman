@@ -1,0 +1,129 @@
+import AVFoundation
+import PhotosUI
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// A movie from the photo library, copied somewhere we can read it.
+struct PickedMovie: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { SentTransferredFile($0.url) } importing: { received in
+            let ext = received.file.pathExtension.isEmpty ? "mov" : received.file.pathExtension
+            let dest = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).\(ext)")
+            try FileManager.default.copyItem(at: received.file, to: dest)
+            return PickedMovie(url: dest)
+        }
+    }
+}
+
+enum UploadError: LocalizedError {
+    case unreadable
+    var errorDescription: String? { "Couldn't read that file from the photo library." }
+}
+
+/// Photos and videos picked in the composer become board attachments: resized
+/// or re-encoded on the phone, uploaded, then registered as an asset.
+@MainActor
+enum Uploader {
+    static func start(_ item: PhotosPickerItem, api: API, into pending: Binding<[PendingUpload]>) {
+        let isMovie = item.supportedContentTypes.contains { $0.conforms(to: .movie) }
+        let upload = PendingUpload(name: isMovie ? "video.mp4" : "photo.jpg", kind: isMovie ? "video" : "image")
+        pending.wrappedValue.append(upload)
+        Task {
+            do {
+                if isMovie {
+                    guard let movie = try await item.loadTransferable(type: PickedMovie.self) else { throw UploadError.unreadable }
+                    upload.result = try await video(movie.url, api: api, upload: upload)
+                } else {
+                    guard let data = try await item.loadTransferable(type: Data.self) else { throw UploadError.unreadable }
+                    upload.result = try await image(data, api: api, upload: upload)
+                }
+            } catch {
+                upload.error = error.localizedDescription
+            }
+        }
+    }
+
+    static func image(_ data: Data, api: API, upload: PendingUpload) async throws -> CreatedAttachment {
+        guard let original = UIImage(data: data) else { throw UploadError.unreadable }
+        let big = original.resized(maxPixel: 4096)
+        upload.preview = original.resized(maxPixel: 240)
+        let thumb = original.resized(maxPixel: 640)
+        guard let bigData = big.jpegData(compressionQuality: 0.88), let thumbData = thumb.jpegData(compressionQuality: 0.8)
+        else { throw UploadError.unreadable }
+        let name = "photo-\(Self.stamp()).jpg"
+        let sha = try await api.upload(bigData, mime: "image/jpeg") { upload.progress = $0 * 0.9 }
+        let tsha = try await api.upload(thumbData, mime: "image/jpeg")
+        return try await api.createAttachment(name: name, kind: "image", files: [
+            FileBody(role: "image", sha256: sha, name: name, mime: "image/jpeg", size: bigData.count,
+                     width: Int(big.pixelSize.width), height: Int(big.pixelSize.height), duration: nil),
+            FileBody(role: "thumb", sha256: tsha, name: "thumb.jpg", mime: "image/jpeg", size: thumbData.count,
+                     width: Int(thumb.pixelSize.width), height: Int(thumb.pixelSize.height), duration: nil),
+        ])
+    }
+
+    static func video(_ url: URL, api: API, upload: PendingUpload) async throws -> CreatedAttachment {
+        let asset = AVURLAsset(url: url)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 1600, height: 1600)
+        let duration = try await asset.load(.duration).seconds
+        let (cg, _) = try await generator.image(at: CMTime(seconds: min(1, duration / 2), preferredTimescale: 600))
+        let poster = UIImage(cgImage: cg)
+        upload.preview = poster.resized(maxPixel: 240)
+
+        // 1080p HEVC keeps uploads reasonable on home Wi-Fi
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
+        var videoURL = url
+        if let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHEVC1920x1080) {
+            do {
+                try await export.export(to: out, as: .mp4)
+                videoURL = out
+            } catch {
+                videoURL = url   // upload the original if the export isn't possible
+            }
+        }
+        upload.progress = 0.15
+        let data = try Data(contentsOf: videoURL)
+        let size = try await AVURLAsset(url: videoURL).loadTracks(withMediaType: .video).first?.load(.naturalSize)
+        let name = "video-\(Self.stamp()).\(videoURL.pathExtension.isEmpty ? "mp4" : videoURL.pathExtension)"
+        let mime = videoURL.pathExtension.lowercased() == "mov" ? "video/quicktime" : "video/mp4"
+        let sha = try await api.upload(data, mime: mime) { upload.progress = 0.15 + $0 * 0.8 }
+        guard let posterData = poster.jpegData(compressionQuality: 0.85),
+              let thumbData = poster.resized(maxPixel: 640).jpegData(compressionQuality: 0.8) else { throw UploadError.unreadable }
+        let psha = try await api.upload(posterData, mime: "image/jpeg")
+        let tsha = try await api.upload(thumbData, mime: "image/jpeg")
+        try? FileManager.default.removeItem(at: out)
+        try? FileManager.default.removeItem(at: url)
+        return try await api.createAttachment(name: name, kind: "video", files: [
+            FileBody(role: "video", sha256: sha, name: name, mime: mime, size: data.count,
+                     width: size.map { Int(abs($0.width)) }, height: size.map { Int(abs($0.height)) }, duration: duration),
+            FileBody(role: "poster", sha256: psha, name: "poster.jpg", mime: "image/jpeg", size: posterData.count,
+                     width: Int(poster.pixelSize.width), height: Int(poster.pixelSize.height), duration: nil),
+            FileBody(role: "thumb", sha256: tsha, name: "thumb.jpg", mime: "image/jpeg", size: thumbData.count,
+                     width: nil, height: nil, duration: nil),
+        ])
+    }
+
+    private static func stamp() -> String {
+        let f = DateFormatter()
+        f.dateFormat = "HHmmss"
+        return f.string(from: Date())
+    }
+}
+
+extension UIImage {
+    var pixelSize: CGSize { CGSize(width: size.width * scale, height: size.height * scale) }
+
+    func resized(maxPixel: CGFloat) -> UIImage {
+        let px = pixelSize
+        let factor = min(1, maxPixel / max(px.width, px.height))
+        let target = CGSize(width: (px.width * factor).rounded(), height: (px.height * factor).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: target, format: format).image { _ in
+            draw(in: CGRect(origin: .zero, size: target))
+        }
+    }
+}

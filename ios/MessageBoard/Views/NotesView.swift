@@ -45,7 +45,6 @@ struct NotesView: View {
             }
         }
         .navigationTitle("Notes")
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
         .task(id: showResolved) { await load() }
         .refreshable { await load() }
     }

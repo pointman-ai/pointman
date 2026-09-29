@@ -1,5 +1,5 @@
 # Generate the Xcode project with:  cd ios && xcodegen
-name: Dailies
+name: MessageBoard
 options:
   bundleIdPrefix: ai.aurelio
   deploymentTarget:
@@ -14,23 +14,24 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 targets:
-  Dailies:
+  MessageBoard:
     type: application
     platform: iOS
     sources:
-      - path: Dailies
+      - path: MessageBoard
     settings:
       base:
+        # kept from v1 (Dailies) so the app updates in place and stays paired
         PRODUCT_BUNDLE_IDENTIFIER: ai.aurelio.dailies
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: NO
-        INFOPLIST_FILE: Dailies/Info.plist
+        INFOPLIST_FILE: MessageBoard/Info.plist
     info:
-      path: Dailies/Info.plist
+      path: MessageBoard/Info.plist
       properties:
-        CFBundleDisplayName: Dailies
+        CFBundleDisplayName: Message Board
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen:
@@ -49,32 +50,32 @@ targets:
           # the local phase talks plain HTTP to the Mac; the Hetzner server uses HTTPS
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
-        NSLocalNetworkUsageDescription: Dailies connects to the review server running on your Mac while you're on the same Wi-Fi.
-        NSCameraUsageDescription: Scan the pairing QR code that `dailies pair` shows on your Mac.
+        NSLocalNetworkUsageDescription: Message Board connects to the review server running on your Mac while you're on the same Wi-Fi.
+        NSCameraUsageDescription: Scan the pairing QR code that `mb pair` shows on your Mac.
         CFBundleURLTypes:
           - CFBundleURLName: ai.aurelio.dailies
-            CFBundleURLSchemes: [dailies]
+            CFBundleURLSchemes: [messageboard, dailies]
         UIBackgroundModes: [fetch, audio]
         BGTaskSchedulerPermittedIdentifiers: [ai.aurelio.dailies.refresh]
         ITSAppUsesNonExemptEncryption: false
-  DailiesUITests:
+  MessageBoardUITests:
     type: bundle.ui-testing
     platform: iOS
     sources:
-      - path: DailiesUITests
+      - path: MessageBoardUITests
     dependencies:
-      - target: Dailies
+      - target: MessageBoard
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ai.aurelio.dailies.uitests
         GENERATE_INFOPLIST_FILE: YES
-        TEST_TARGET_NAME: Dailies
+        TEST_TARGET_NAME: MessageBoard
 schemes:
-  Dailies:
+  MessageBoard:
     build:
       targets:
-        Dailies: all
-        DailiesUITests: [test]
+        MessageBoard: all
+        MessageBoardUITests: [test]
     test:
       targets:
-        - DailiesUITests
+        - MessageBoardUITests

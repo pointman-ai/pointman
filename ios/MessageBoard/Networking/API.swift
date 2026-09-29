@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 enum APIError: LocalizedError {
@@ -128,6 +129,98 @@ struct API {
 
     func files(path: String) async throws -> FileListing { try await get("/api/files", query: ["path": path]) }
 
+    // MARK: board
+
+    func whoami() async throws -> WhoAmI { try await get("/api/me") }
+    func members() async throws -> [Member] { try await get("/api/members") }
+    func channels() async throws -> [Channel] { try await get("/api/channels") }
+    func channel(_ id: Int) async throws -> Channel { try await get("/api/channels/\(id)") }
+
+    func createChannel(name: String, topic: String?) async throws -> Channel {
+        try await send("POST", "/api/channels", ChannelBody(name: name, topic: topic))
+    }
+
+    func openDM(with handle: String) async throws -> Channel {
+        try await send("POST", "/api/dms", DMBody(handle: handle))
+    }
+
+    func messages(in channel: Int, before: Int? = nil, after: Int? = nil, limit: Int = 50) async throws -> MessagePage {
+        try await get("/api/channels/\(channel)/messages",
+                      query: ["before": before.map(String.init), "after": after.map(String.init), "limit": String(limit)])
+    }
+
+    func post(in channel: Int, body: String, threadId: Int? = nil, attachments: [(Int, Int?)] = []) async throws -> Message {
+        try await send("POST", "/api/channels/\(channel)/messages",
+                       MessageBody(body: body, threadId: threadId,
+                                   attachments: attachments.map { .init(assetId: $0.0, versionId: $0.1) }))
+    }
+
+    func markRead(channel: Int, upTo message: Int) async throws {
+        let _: Empty = try await send("POST", "/api/channels/\(channel)/read", ReadBody(messageId: message))
+    }
+
+    func message(_ id: Int) async throws -> Message { try await get("/api/messages/\(id)") }
+    func thread(_ id: Int) async throws -> ThreadPayload { try await get("/api/messages/\(id)/thread") }
+
+    func react(to message: Int, emoji: String) async throws -> ReactionResult {
+        try await send("POST", "/api/messages/\(message)/reactions", ReactionBody(emoji: emoji))
+    }
+
+    func edit(message: Int, body: String) async throws -> Message {
+        try await send("PATCH", "/api/messages/\(message)", EditBody(body: body))
+    }
+
+    func deleteMessage(_ id: Int) async throws { try await delete("/api/messages/\(id)") }
+
+    func inbox(limit: Int = 100) async throws -> InboxPage {
+        try await get("/api/inbox", query: ["since": "0", "limit": String(limit), "newest_first": "true"])
+    }
+
+    func inboxSeen(upTo message: Int) async throws {
+        let _: Empty = try await send("POST", "/api/inbox/seen", ReadBody(messageId: message))
+    }
+
+    func unreadInbox() async throws -> Int {
+        let page: InboxPage = try await get("/api/inbox", query: ["limit": "1"])
+        return page.unread
+    }
+
+    func search(_ q: String) async throws -> SearchResults { try await get("/api/search", query: ["q": q]) }
+
+    // MARK: uploads (photos and videos from the phone)
+
+    /// Upload bytes (resumable chunks of 4 MB); returns the sha256.
+    func upload(_ data: Data, mime: String, progress: (Double) -> Void = { _ in }) async throws -> String {
+        let sha = sha256Hex(data)
+        let start: UploadStart = try await send("POST", "/api/uploads",
+                                                UploadStartBody(sha256: sha, size: data.count, mime: mime))
+        if start.exists { return sha }
+        guard let uid = start.id else { throw APIError.http(0, "upload wasn't started") }
+        var offset = start.received ?? 0
+        let chunk = 4 * 1024 * 1024
+        while offset < data.count {
+            let end = min(offset + chunk, data.count)
+            var req = URLRequest(url: url("/api/uploads/\(uid)?offset=\(offset)"))
+            req.httpMethod = "PUT"
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.httpBody = data.subdata(in: offset..<end)
+            let (body, response) = try await API.session.data(for: req)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if code == 409 || (200..<300).contains(code) {
+                offset = try API.decoder.decode(UploadProgress.self, from: body).received
+                progress(Double(offset) / Double(max(data.count, 1)))
+            } else {
+                throw APIError.http(code, String(data: body, encoding: .utf8) ?? "")
+            }
+        }
+        let _: Empty = try await send("POST", "/api/uploads/\(uid)/complete", EmptyBody())
+        return sha
+    }
+
+    func createAttachment(name: String, kind: String, files: [FileBody]) async throws -> CreatedAttachment {
+        try await send("POST", "/api/attachments", AttachmentUploadBody(name: name, kind: kind, files: files))
+    }
+
     func registerPush(token: String, deviceName: String, environment: String) async throws {
         let _: Empty = try await send("POST", "/api/push/register",
                                       PushRegisterBody(token: token, deviceName: deviceName, environment: environment))
@@ -135,3 +228,14 @@ struct API {
 }
 
 struct Empty: Codable {}
+struct EmptyBody: Encodable {}
+
+struct WhoAmI: Codable {
+    let name: String
+    let role: String
+    let member: Member
+}
+
+func sha256Hex(_ data: Data) -> String {
+    SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+}

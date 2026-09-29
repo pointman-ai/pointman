@@ -9,7 +9,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Dailies</string>
+	<string>Message Board</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -29,6 +29,7 @@
 			<string>ai.aurelio.dailies</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
+				<string>messageboard</string>
 				<string>dailies</string>
 			</array>
 		</dict>
@@ -45,9 +46,9 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan the pairing QR code that `dailies pair` shows on your Mac.</string>
+	<string>Scan the pairing QR code that `mb pair` shows on your Mac.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Dailies connects to the review server running on your Mac while you're on the same Wi-Fi.</string>
+	<string>Message Board connects to the review server running on your Mac while you're on the same Wi-Fi.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UIBackgroundModes</key>

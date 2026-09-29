@@ -1,0 +1,172 @@
+import Foundation
+import SwiftUI
+
+// The board half of the server's JSON: members, channels, messages, inbox.
+
+struct Member: Codable, Hashable, Identifiable {
+    let id: Int
+    let handle: String
+    let name: String
+    let kind: String
+    let description: String?
+    let lastSeen: Double?
+
+    var isAgent: Bool { kind == "agent" }
+    var initials: String {
+        let words = name.split(separator: " ")
+        let letters = words.prefix(2).compactMap(\.first)
+        return letters.isEmpty ? String(handle.prefix(1)).uppercased() : String(letters).uppercased()
+    }
+    var color: Color { Member.color(for: handle) }
+
+    static func color(for handle: String) -> Color {
+        let palette: [Color] = [.indigo, .teal, .orange, .pink, .green, .blue, .purple, .brown, .cyan, .mint]
+        let sum = handle.unicodeScalars.reduce(0) { $0 &+ Int($1.value) &* 31 }
+        return palette[abs(sum) % palette.count]
+    }
+}
+
+struct LastMessage: Codable, Hashable {
+    let id: Int
+    let author: String
+    let authorName: String
+    let body: String
+    let createdAt: Double
+    let attachmentCount: Int
+}
+
+struct Channel: Codable, Hashable, Identifiable {
+    let id: Int
+    let name: String?
+    let kind: String
+    let topic: String?
+    let projectSlug: String?
+    let createdAt: Double
+    let lastMessageAt: Double?
+    let unread: Int
+    let lastRead: Int
+    let mentions: Int
+    let members: [Member]?
+    let title: String
+    let lastMessage: LastMessage?
+
+    var isDM: Bool { kind == "dm" }
+    var activity: Double { lastMessageAt ?? createdAt }
+}
+
+struct Attachment: Codable, Hashable {
+    let asset: Asset
+    let version: Version?
+
+    var thumb: FileRef? { version?.thumb }
+}
+
+struct Reaction: Codable, Hashable {
+    let emoji: String
+    let count: Int
+    let handles: [String]
+    let mine: Bool
+}
+
+struct Message: Codable, Hashable, Identifiable {
+    let id: Int
+    let channelId: Int
+    let threadId: Int?
+    let author: Member?
+    let body: String
+    let kind: String
+    let meta: [String: JSONValue]
+    let createdAt: Double
+    let editedAt: Double?
+    let deleted: Bool
+    let replyCount: Int
+    let lastReplyAt: Double?
+    let attachments: [Attachment]
+    let attachmentCount: Int
+    let reactions: [Reaction]
+    let mentions: [String]
+
+    var date: Date { Date(timeIntervalSince1970: createdAt) }
+    var isDailies: Bool { kind == "dailies" }
+}
+
+struct MessagePage: Codable {
+    let messages: [Message]
+    let hasMore: Bool
+}
+
+struct ThreadPayload: Codable {
+    let root: Message
+    let replies: [Message]
+}
+
+struct InboxItem: Codable, Hashable, Identifiable {
+    let why: String
+    let message: Message
+    let unread: Bool
+    var id: Int { message.id }
+}
+
+struct InboxPage: Codable {
+    let items: [InboxItem]
+    let cursor: Int
+    let unread: Int
+}
+
+struct ReactionResult: Codable {
+    let on: Bool
+    let message: Message
+}
+
+struct SearchResults: Codable {
+    let messages: [Message]
+    let assets: [Asset]
+}
+
+struct UploadStart: Codable {
+    let exists: Bool
+    let id: String?
+    let received: Int?
+}
+
+struct UploadProgress: Codable {
+    let received: Int
+}
+
+struct CreatedAttachment: Codable {
+    let id: Int
+    let versionId: Int
+}
+
+// MARK: - request bodies
+
+struct MessageBody: Encodable {
+    struct Ref: Encodable { let assetId: Int; let versionId: Int? }
+    let body: String
+    let threadId: Int?
+    let attachments: [Ref]
+}
+
+struct ReadBody: Encodable { let messageId: Int }
+struct ReactionBody: Encodable { let emoji: String }
+struct DMBody: Encodable { let handle: String }
+struct ChannelBody: Encodable { let name: String; let topic: String? }
+struct EditBody: Encodable { let body: String }
+struct UploadStartBody: Encodable { let sha256: String; let size: Int; let mime: String }
+
+struct FileBody: Encodable {
+    let role: String
+    let sha256: String
+    let name: String
+    let mime: String
+    let size: Int
+    let width: Int?
+    let height: Int?
+    let duration: Double?
+}
+
+struct AttachmentUploadBody: Encodable {
+    let name: String
+    let kind: String
+    let files: [FileBody]
+}

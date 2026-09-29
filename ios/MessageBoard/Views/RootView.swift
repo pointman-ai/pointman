@@ -31,33 +31,43 @@ struct RootView: View {
 
 struct MainTabs: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
     @State private var showSettings = false
 
     var body: some View {
         @Bindable var model = model
         TabView(selection: $model.tab) {
-            stack(.feed) { FeedView() }
-                .tabItem { Label("Feed", systemImage: "square.stack.fill") }
+            stack(.board) { BoardView() }
+                .tabItem { Label("Board", systemImage: "bubble.left.and.bubble.right.fill") }
+                .badge(model.boardBadge)
+                .tag(Tab.board)
+            stack(.inbox) { InboxView() }
+                .tabItem { Label("Inbox", systemImage: "tray.fill") }
+                .badge(model.inboxUnread)
+                .tag(Tab.inbox)
+            stack(.dailies) { FeedView() }
+                .tabItem { Label("Dailies", systemImage: "film.stack.fill") }
                 .badge(model.newCount)
-                .tag(Tab.feed)
-            stack(.projects) { ProjectsView() }
-                .tabItem { Label("Projects", systemImage: "folder.fill") }
-                .tag(Tab.projects)
-            stack(.notes) { NotesView() }
-                .tabItem { Label("Notes", systemImage: "text.bubble.fill") }
-                .badge(model.status?.counts.openNotes ?? 0)
-                .tag(Tab.notes)
+                .tag(Tab.dailies)
             stack(.mac) { MacView() }
                 .tabItem { Label("Mac", systemImage: "desktopcomputer") }
                 .tag(Tab.mac)
         }
         .task {
-            // keep the Mac's status and the unread count fresh while the app is open
+            // keep the board, the Mac's status and the unread counts fresh while the app is open
+            var tick = 0
             while !Task.isCancelled {
-                await model.refreshStatus()
-                await refreshNewCount()
-                try? await Task.sleep(for: .seconds(30))
+                await model.refreshBoard()
+                if tick % 3 == 0 {
+                    await model.refreshStatus()
+                    await refreshNewCount()
+                }
+                tick += 1
+                try? await Task.sleep(for: .seconds(10))
             }
+        }
+        .onChange(of: phase) { _, new in
+            if new == .active { Task { await model.refreshBoard() } }
         }
         .sheet(isPresented: $showSettings) { SettingsView() }
         .environment(\.showSettings, { showSettings = true })
@@ -73,7 +83,7 @@ struct MainTabs: View {
     }
 
     private func refreshNewCount() async {
-        guard model.tab != .feed, let api = model.api, let page = try? await api.feed(limit: 50) else { return }
+        guard model.tab != .dailies, let api = model.api, let page = try? await api.feed(limit: 50) else { return }
         model.newCount = page.items.filter { $0.version.createdAt > model.lastSeenFeedAt }.count
     }
 }
@@ -87,6 +97,11 @@ struct RouteView: View {
         case .assetFolder(let project, let folder): ProjectDetailView(project: project, folder: folder)
         case .folder(let path): FileBrowserView(path: path)
         case .requests: RequestsView()
+        case .channel(let id, let focus): ChannelView(channelId: id, focus: focus)
+        case .thread(let id): ThreadView(messageId: id)
+        case .message(let id): MessageAttachmentsView(messageId: id)
+        case .projects: ProjectsView()
+        case .notes: NotesView()
         }
     }
 }

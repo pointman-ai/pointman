@@ -15,10 +15,10 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "72E5616185A601FCEC6BA0C2"
-               BuildableName = "Dailies.app"
-               BlueprintName = "Dailies"
-               ReferencedContainer = "container:Dailies.xcodeproj">
+               BlueprintIdentifier = "9A3D90628CC99D8DE0A0ECA1"
+               BuildableName = "MessageBoard.app"
+               BlueprintName = "MessageBoard"
+               ReferencedContainer = "container:MessageBoard.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
          <BuildActionEntry
@@ -29,10 +29,10 @@
             buildForAnalyzing = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "4704E070B5423EB192194E88"
-               BuildableName = "DailiesUITests.xctest"
-               BlueprintName = "DailiesUITests"
-               ReferencedContainer = "container:Dailies.xcodeproj">
+               BlueprintIdentifier = "48D9A16B8D2B9961496C78E2"
+               BuildableName = "MessageBoardUITests.xctest"
+               BlueprintName = "MessageBoardUITests"
+               ReferencedContainer = "container:MessageBoard.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -46,10 +46,10 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "72E5616185A601FCEC6BA0C2"
-            BuildableName = "Dailies.app"
-            BlueprintName = "Dailies"
-            ReferencedContainer = "container:Dailies.xcodeproj">
+            BlueprintIdentifier = "9A3D90628CC99D8DE0A0ECA1"
+            BuildableName = "MessageBoard.app"
+            BlueprintName = "MessageBoard"
+            ReferencedContainer = "container:MessageBoard.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
       <Testables>
@@ -58,10 +58,10 @@
             parallelizable = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "4704E070B5423EB192194E88"
-               BuildableName = "DailiesUITests.xctest"
-               BlueprintName = "DailiesUITests"
-               ReferencedContainer = "container:Dailies.xcodeproj">
+               BlueprintIdentifier = "48D9A16B8D2B9961496C78E2"
+               BuildableName = "MessageBoardUITests.xctest"
+               BlueprintName = "MessageBoardUITests"
+               ReferencedContainer = "container:MessageBoard.xcodeproj">
             </BuildableReference>
          </TestableReference>
       </Testables>
@@ -82,10 +82,10 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "72E5616185A601FCEC6BA0C2"
-            BuildableName = "Dailies.app"
-            BlueprintName = "Dailies"
-            ReferencedContainer = "container:Dailies.xcodeproj">
+            BlueprintIdentifier = "9A3D90628CC99D8DE0A0ECA1"
+            BuildableName = "MessageBoard.app"
+            BlueprintName = "MessageBoard"
+            ReferencedContainer = "container:MessageBoard.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -99,10 +99,10 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "72E5616185A601FCEC6BA0C2"
-            BuildableName = "Dailies.app"
-            BlueprintName = "Dailies"
-            ReferencedContainer = "container:Dailies.xcodeproj">
+            BlueprintIdentifier = "9A3D90628CC99D8DE0A0ECA1"
+            BuildableName = "MessageBoard.app"
+            BlueprintName = "MessageBoard"
+            ReferencedContainer = "container:MessageBoard.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

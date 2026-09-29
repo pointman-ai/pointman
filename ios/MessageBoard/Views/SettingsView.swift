@@ -13,6 +13,9 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section("Server") {
+                    if let me = model.me {
+                        LabeledContent("You're", value: "@\(me.handle) (\(me.name))")
+                    }
                     LabeledContent("Address", value: model.api?.baseURL.absoluteString ?? "–")
                     LabeledContent("This phone", value: model.deviceName)
                     if let s = model.status {
@@ -34,7 +37,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Notifications")
                 } footer: {
-                    Text("Dailies checks for new items in the background and tells you when something lands. With a paid developer account and APNs keys on the server, notifications arrive instantly instead.")
+                    Text("Message Board checks for new messages in the background and tells you when something lands. With a paid developer account and APNs keys on the server, notifications arrive instantly instead.")
                 }
                 Section("Storage on this phone") {
                     LabeledContent("Image cache", value: ByteCountFormatter.string(fromByteCount: sizes.images, countStyle: .file))
@@ -47,7 +50,7 @@ struct SettingsView: View {
                 Section {
                     Button("Disconnect this phone", role: .destructive) { confirmUnpair = true }
                 } footer: {
-                    Text("Dailies \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
+                    Text("Message Board \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
                 }
             }
             .navigationTitle("Settings")

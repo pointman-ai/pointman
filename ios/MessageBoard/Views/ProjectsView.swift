@@ -43,7 +43,6 @@ struct ProjectsView: View {
         }
         .refreshable { await load() }
         .task { await load() }
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
     }
 
     private func load() async {

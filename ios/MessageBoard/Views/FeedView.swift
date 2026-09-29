@@ -58,7 +58,15 @@ struct FeedView: View {
         .refreshable { await load() }
         .task(id: kind) { await load() }
         .navigationTitle("Dailies")
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                NavigationLink(value: Route.projects) { Image(systemName: "folder") }
+                    .accessibilityLabel("Projects")
+                NavigationLink(value: Route.notes) { Image(systemName: "text.bubble") }
+                    .accessibilityLabel("Review notes")
+                SettingsButton()
+            }
+        }
     }
 
     private var days: [(String, [FeedItem])] {

@@ -11,3 +11,5 @@ DerivedData/
 # local secrets
 deploy/.env
 *.p8
+ios/MessageBoard.xcodeproj/xcuserdata/
+ios/MessageBoard.xcodeproj/project.xcworkspace/xcuserdata/
