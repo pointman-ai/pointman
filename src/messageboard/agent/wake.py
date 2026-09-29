@@ -217,8 +217,27 @@ class Waker:
         self.runs: dict[str, Running] = {}
         self._noted: dict[str, float] = {}
         self._me: str | None = None
+        self.pending: dict | None = None     # handed over by wait_for_work, used by the next tick
+        self._etag: str | None = None
+        self.long_poll = True
         RUN_LOGS.mkdir(parents=True, exist_ok=True)
         self._adopt()
+
+    def wait_for_work(self, timeout: float) -> bool:
+        """Block until the board's pending wakes change (a long poll), at most `timeout`
+        seconds. False if the server can't do that (then the caller just sleeps)."""
+        if not self.long_poll:
+            return False
+        try:
+            r = self.client._call("GET", "/api/wake/next", params={"after": self._etag, "wait": timeout},
+                                  timeout=timeout + 20, retries=1)
+        except ServerError as e:
+            if "-> 404" in str(e):
+                self.long_poll = False     # an older server
+                return False
+            raise
+        self._etag, self.pending = r["etag"], r["pending"]
+        return True
 
     # ------------------------------------------------------------ config
 
@@ -244,7 +263,8 @@ class Waker:
             return
         if self.runs:
             self.check_cancellations()
-        pending = self.client._call("GET", "/api/wake/pending")
+        pending = self.pending if self.pending is not None else self.client._call("GET", "/api/wake/pending")
+        self.pending = None
         if self._me is None:
             self._me = self.client.me()["member"]["handle"]
         for agent in self.cfg.agents:

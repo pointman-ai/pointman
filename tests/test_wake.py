@@ -210,3 +210,28 @@ def test_thanks_detection():
     for text in ["ok", "yes do it", "thanks, go ahead", "thanks? did it work", "thanks, now make it warmer",
                  "👍", "", "Thanks. Next: render the loft at 4K and post it in #scene when it's done please"]:
         assert not is_thanks(text), text
+
+
+def test_waker_long_polls_so_mentions_start_agents_at_once(world):
+    import threading
+
+    http, james, waker = world["http"], world["james"], world["waker"]
+    ch = general(http, james)
+    assert waker.wait_for_work(0.2)          # first call: returns the current state straight away
+    got = {}
+
+    def wait():
+        t = time.monotonic()
+        got["ok"] = waker.wait_for_work(15)
+        got["s"] = time.monotonic() - t
+
+    th = threading.Thread(target=wait)
+    th.start()
+    time.sleep(0.5)
+    msg = http.post(f"/api/channels/{ch}/messages", json={"body": "@scene quick one"}, headers=james).json()
+    th.join(10)
+    assert got["ok"] and got["s"] < 3, got
+    assert any(i["id"] == msg["id"] for i in waker.pending["scene"])
+    waker.tick()                              # uses what the long poll brought back
+    assert "scene" in waker.runs
+    settle(waker)

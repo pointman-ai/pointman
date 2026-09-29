@@ -1494,6 +1494,22 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def wake_pending(p: Principal = Depends(agent), conn=Depends(get_db)):
         return board.pending_wakes(conn)
 
+    @app.get("/api/wake/next")
+    async def wake_next(after: str | None = None, wait: float = Query(25, ge=0, le=55),
+                        p: Principal = Depends(agent), conn=Depends(get_db)):
+        """Long poll for the Mac's waker: pending wakes as soon as they differ from `after`,
+        so a mention starts its agent in well under a second instead of on the next poll."""
+        deadline = time.monotonic() + wait
+        while True:
+            seen = changes.version
+            pending = board.pending_wakes(conn)
+            etag = hashlib.sha1(json.dumps({h: [i["id"] for i in items] for h, items in pending.items()},
+                                           sort_keys=True).encode()).hexdigest()[:16]
+            left = deadline - time.monotonic()
+            if etag != after or left <= 0:
+                return {"etag": etag, "pending": pending}
+            await changes.wait(seen, min(left, 10))
+
     @app.post("/api/runs")
     def start_run(body: RunIn, p: Principal = Depends(agent), conn=Depends(get_db)):
         m = board.member_by_handle(conn, body.handle)

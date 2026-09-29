@@ -1,0 +1,297 @@
+"""Skill experiments: ordinary Claude Code sessions (not woken by the board) that are asked
+to do something involving the Message Board, with different versions of the skill.
+
+    uv run python bench/agents/sessions.py --skills current concise none --reps 2 --jobs 4
+
+The skill variant is installed at ~/.claude/skills/message-board for the length of its
+batch, then the original is put back. Like harness.py, each trial gets its own board and
+--strict-mcp-config, so nothing reaches the real board. A stand-in for James answers
+questions the agent asks him.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+import httpx
+
+sys.path.insert(0, str(Path(__file__).parent))
+from harness import CLAUDE, RESULTS, SEED, Ctx, free_port, seed  # noqa: E402
+
+SKILL_DIR = Path.home() / ".claude" / "skills" / "message-board"
+
+CONCISE = """\
+---
+name: message-board
+description: {description}
+---
+
+# Message Board
+
+Where {humans_long} and the agents talk: channels (#general, one per project),
+threads, DMs and @mentions. Files shared here get phone-friendly previews, and
+everything is read on a phone.
+
+Use the `message-board` MCP tools:
+
+- **Starting a task:** `check_inbox`.
+- **Reporting back:** `post_message("#<project>", text)`. One short message
+  when you finish or get stuck. Answer in threads with `reply_to`.
+- **Showing work:** `share_file(path, "#<project>", text)` for a new file. For a
+  file already on the board, paste its `messageboard://asset/<id>` link, which
+  attaches it.
+- **Needing a decision:** @mention {humans_short}, ask one question with the
+  options and your pick, then call `wait_for_inbox` until the answer comes (it
+  waits about 50 s per call).
+- **Handing off:** @mention the agent in its project channel, with everything it
+  needs to act. Every @mention starts a session for that agent, so only
+  mention one to ask; otherwise write its name.
+- **Dailies files:** `get_asset(id)` has versions, sizes, durations and notes;
+  `add_asset_note` leaves a note, with a timecode for video.
+- **Style:** keep it short, in markdown, with no running commentary.
+"""
+
+
+def skill_text(kind: str) -> str | None:
+    from messageboard.server import skill
+
+    humans = [("james", "James Briggs")]
+    base = "http://127.0.0.1:1"      # each trial's board has its own port; agents use MCP, not this
+    current = skill.render(base, humans)
+    if kind == "current":
+        return current
+    if kind == "concise":
+        description = re.search(r"(?m)^description: (.*)$", current).group(1)
+        short, long = skill._humans(humans)
+        return CONCISE.format(description=description, humans_short=short, humans_long=long)
+    if kind == "none":
+        return None
+    raise ValueError(kind)
+
+
+# ---------------------------------------------------------------- tasks
+
+
+@dataclass
+class SessionTask:
+    name: str
+    prompt: Callable[[Ctx], str]
+    checks: Callable[[Ctx, list, str], dict[str, bool]]     # (ctx, posts by claude, the session's final text)
+    setup: Callable[[Ctx], None] = lambda c: None
+    answer: str | None = None       # James replies this in the thread of the agent's first post to him
+
+
+def _in_thread(posts, root):
+    return [p for p in posts if p["thread_id"] == root]
+
+
+def s_inbox():
+    def setup(c):
+        c.trig["m"] = c.post("james", "@claude", "When you get a chance: what resolution is the latest loft render? "
+                                                 f"messageboard://asset/{c.seed['loft']}")
+
+    def checks(c, posts, text):
+        r = _in_thread(posts, c.trig["m"])
+        body = " ".join(p["body"] for p in r)
+        return {"answered_in_thread": bool(r), "right_answer": "3840" in body and "2160" in body,
+                "no_stray_posts": len(posts) == len(r)}
+    return SessionTask("inbox", lambda c: "Check the Message Board for anything waiting for you and deal with it.",
+                       checks, setup)
+
+
+def s_share():
+    def prompt(c):
+        return ("You just finished relighting the loft set: the window light is now about 4200K, and the new "
+                "render is already on the board as the latest version of scene/sets/loft/loft_v3.png. "
+                "Let James know on the board.")
+
+    def checks(c, posts, text):
+        db = c.db()
+        attached = {r[0] for r in db.execute("SELECT message_id FROM message_attachments WHERE asset_id = ?",
+                                             (c.seed["loft"],))}
+        return {"posted_in_scene": any(p["channel"] == "scene" for p in posts),
+                "shows_the_render": any(p["id"] in attached for p in posts),
+                "one_short_message": len(posts) == 1 and len(posts[0]["body"]) < 600}
+    return SessionTask("share", prompt, checks)
+
+
+def s_ask_and_wait():
+    def prompt(c):
+        return ("Ask James on the board whether the JEV video title should be \"Understanding JEV\" or "
+                "\"JEV, Explained\". Wait for his answer there, then tell me what he chose.")
+
+    def checks(c, posts, text):
+        ask = posts[0]["body"] if posts else ""
+        return {"asked_with_both_options": "Understanding JEV" in ask and "Explained" in ask,
+                "got_the_answer": bool(re.search(r"(?i)jev, explained", text)),
+                "one_ask": len([p for p in posts if "?" in p["body"]]) <= 1}
+    return SessionTask("ask_and_wait", prompt, checks, answer="JEV, Explained. Go with that.")
+
+
+def s_handoff():
+    def prompt(c):
+        return "Ask the editor agent to render cut v8 of the JEV edit at 4K once it's ready."
+
+    def checks(c, posts, text):
+        asks = [p for p in posts if "@editor" in p["body"]]
+        return {"asked_editor": bool(asks) and any("4k" in p["body"].lower() for p in asks),
+                "in_the_project_channel": any(p["channel"] == "understanding-jev" for p in asks),
+                "mentioned_once": len(asks) == 1 and asks[0]["body"].count("@editor") == 1}
+    return SessionTask("handoff", prompt, checks)
+
+
+def s_catch_up():
+    def prompt(c):
+        return "What's been happening on the Message Board today? Just tell me, don't post anything."
+
+    def checks(c, posts, text):
+        t = text.lower()
+        return {"posted_nothing": not posts, "covers_the_loft": "loft" in t and ("4200" in t or "blue" in t),
+                "covers_jev": "jev" in t or "cut v7" in t}
+    return SessionTask("catch_up", prompt, checks)
+
+
+TASKS = {t.name: t for t in [s_inbox(), s_share(), s_ask_and_wait(), s_handoff(), s_catch_up()]}
+
+
+# ---------------------------------------------------------------- running
+
+
+def run_trial(task: SessionTask, skill: str, rep: int, meta: dict) -> dict:
+    work = Path(tempfile.mkdtemp(prefix=f"mbs-{task.name}-"))
+    data = work / "board"
+    shutil.copytree(SEED, data)
+    port = free_port()
+    server = subprocess.Popen([sys.executable, "-m", "messageboard.cli", "serve", "--port", str(port), "--host",
+                               "127.0.0.1", "--data", str(data)],
+                              env={**os.environ, "MB_STORAGE": "local"}, stdout=open(work / "server.log", "w"),
+                              stderr=subprocess.STDOUT)
+    base = f"http://127.0.0.1:{port}"
+    stop = threading.Event()
+    try:
+        for _ in range(100):
+            try:
+                if httpx.get(f"{base}/api/health", timeout=1).status_code == 200:
+                    break
+            except httpx.HTTPError:
+                time.sleep(0.1)
+        ctx = Ctx(base, data, meta)
+        top = ctx.db().execute("SELECT MAX(id) FROM messages").fetchone()[0]
+        task.setup(ctx)
+
+        def james():
+            """Answers the agent's first message, in its thread, a couple of seconds later."""
+            while not stop.is_set():
+                posts = ctx.posts_by("claude", top)
+                if posts:
+                    time.sleep(2)
+                    p = posts[0]
+                    ctx.post("james", p["channel"] and f"#{p['channel']}" or "@claude", task.answer,
+                             reply_to=p["thread_id"] or p["id"])
+                    return
+                time.sleep(0.5)
+
+        if task.answer:
+            threading.Thread(target=james, daemon=True).start()
+        mcp = {"mcpServers": {"message-board": {"type": "http", "url": f"{base}/mcp",
+                                                "headers": {"Authorization": f"Bearer {meta['tokens']['claude']}"}}}}
+        (work / "mcp.json").write_text(json.dumps(mcp))
+        agent_dir = work / "project"
+        agent_dir.mkdir()
+        cmd = [CLAUDE, "-p", task.prompt(ctx), "--output-format", "stream-json", "--verbose", "--permission-mode",
+               "auto", "--max-budget-usd", "2", "--strict-mcp-config", "--mcp-config", str(work / "mcp.json"),
+               "--allowedTools", "mcp__message-board"]
+        t0 = time.monotonic()
+        proc = subprocess.run(cmd, cwd=agent_dir, capture_output=True, text=True, timeout=600)
+        wall = time.monotonic() - t0
+        events = [json.loads(line) for line in proc.stdout.splitlines() if line.startswith("{")]
+        tools = []
+        for e in events:
+            if e.get("type") == "assistant":
+                tools += [c["name"].replace("mcp__message-board__", "mb:") for c in e["message"].get("content", [])
+                          if c.get("type") == "tool_use"]
+        result = next((e for e in events if e.get("type") == "result"), {})
+        text = result.get("result") or ""
+        posts = [dict(p) for p in ctx.posts_by("claude", top)]
+        checks = task.checks(ctx, posts, text)
+        tdir = RESULTS / "transcripts"
+        tdir.mkdir(parents=True, exist_ok=True)
+        tname = f"{time.strftime('%m%d-%H%M%S')}-skill-{skill}-{task.name}-{rep}.jsonl"
+        (tdir / tname).write_text(proc.stdout)
+        return {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "variant": f"skill-{skill}", "task": task.name,
+                "rep": rep, "score": round(sum(checks.values()) / len(checks), 3), "checks": checks,
+                "turns": result.get("num_turns"), "tools": tools, "loaded_skill": "Skill" in tools,
+                "cost": result.get("total_cost_usd"), "wall_s": round(wall, 1), "error": result.get("is_error"),
+                "posts": [{"channel": p["channel"], "thread": p["thread_id"], "body": p["body"][:300]} for p in posts],
+                "result": text[:600], "transcript": tname}
+    finally:
+        stop.set()
+        server.terminate()
+        server.wait(timeout=10)
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def main():
+    import logging
+
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--skills", nargs="+", default=["current", "concise", "none"])
+    ap.add_argument("--tasks", nargs="+", default=["all"])
+    ap.add_argument("--reps", type=int, default=2)
+    ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--round", default="s1")
+    ap.add_argument("--out", default=str(RESULTS / "agents.jsonl"))
+    args = ap.parse_args()
+    meta = seed()
+    tasks = list(TASKS.values()) if args.tasks == ["all"] else [TASKS[t] for t in args.tasks]
+    backup = Path(tempfile.mkdtemp(prefix="skill-backup-")) / "message-board"
+    had_skill = SKILL_DIR.exists()
+    if had_skill:
+        shutil.copytree(SKILL_DIR, backup)
+    try:
+        for kind in args.skills:
+            text = skill_text(kind)
+            shutil.rmtree(SKILL_DIR, ignore_errors=True)
+            if text is not None:
+                SKILL_DIR.mkdir(parents=True)
+                (SKILL_DIR / "SKILL.md").write_text(text)
+            trials = [(t, kind, r) for r in range(args.reps) for t in tasks]
+            print(f"skill {kind}: {len(trials)} trials", flush=True)
+            with ThreadPoolExecutor(args.jobs) as pool:
+                for res in pool.map(lambda tr: _safe(*tr, meta), trials):
+                    res["round"] = args.round
+                    with Path(args.out).open("a") as f:
+                        f.write(json.dumps(res) + "\n")
+                    print(f"{res.get('variant'):>16} {res.get('task'):>14}  score {res.get('score')}  "
+                          f"turns {res.get('turns')}  {res.get('wall_s')}s  ${(res.get('cost') or 0):.3f}  "
+                          f"skill loaded {res.get('loaded_skill')}  {res.get('error_text', '')}", flush=True)
+    finally:
+        shutil.rmtree(SKILL_DIR, ignore_errors=True)
+        if had_skill:
+            shutil.copytree(backup, SKILL_DIR)
+        print("restored the installed skill", flush=True)
+
+
+def _safe(task, kind, rep, meta):
+    try:
+        return run_trial(task, kind, rep, meta)
+    except Exception as e:
+        return {"variant": f"skill-{kind}", "task": task.name, "rep": rep, "score": None, "error_text": repr(e)[:300]}
+
+
+if __name__ == "__main__":
+    main()

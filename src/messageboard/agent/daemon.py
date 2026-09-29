@@ -633,10 +633,18 @@ class Agent:
             self.last_error = f"{name}: {e}"
 
     def wake_loop(self) -> None:
-        """Start Claude Code sessions for agents that were mentioned (see wake.py)."""
+        """Start Claude Code sessions for agents that were mentioned (see wake.py). Between
+        ticks it long-polls the board, so a mention starts its agent within a second; while
+        sessions run it comes back every few seconds to see if they've finished."""
         while not self.stop.is_set():
             self._step("wake", self.waker.tick)
-            self.stop.wait(5)
+            if not self.waker.cfg.agents:
+                self.stop.wait(5)
+                continue
+            waited = []
+            self._step("wake wait", lambda: waited.append(self.waker.wait_for_work(5 if self.waker.runs else 25)))
+            if not (waited and waited[0]):
+                self.stop.wait(5)
 
     def watch_loop(self) -> None:
         root = str(self.cfg.root)
