@@ -33,14 +33,136 @@ final class MessageBoardUITests: XCTestCase {
         add(a)
     }
 
-    func testFeedOpensAsset() throws {
-        let app = try launch(["-DailiesTab", "dailies"])
-        let first = app.scrollViews.firstMatch.buttons.element(boundBy: 0)
-        XCTAssertTrue(app.staticTexts["Dailies"].waitForExistence(timeout: 10))
-        shot(app, "feed")
-        if first.waitForExistence(timeout: 5) { first.tap() }
+
+    /// POST some JSON to the test server (as DAILIES_TOKEN, or another token); returns the response object.
+    @discardableResult
+    private func api(_ path: String, _ body: [String: Any], token: String? = nil) throws -> [String: Any] {
+        var req = URLRequest(url: URL(string: env["DAILIES_SERVER"]! + path)!)
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(token ?? env["DAILIES_TOKEN"]!)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        var out: [String: Any] = [:]
+        let done = expectation(description: "posted")
+        URLSession.shared.dataTask(with: req) { data, _, _ in
+            out = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? [:]
+            done.fulfill()
+        }.resume()
+        wait(for: [done], timeout: 10)
+        return out
+    }
+
+    private func stamp() -> Int { Int(Date().timeIntervalSince1970 * 10) % 1_000_000 }
+
+    private func openGeneral(_ app: XCUIApplication) {
+        XCTAssertTrue(app.staticTexts["general"].waitForExistence(timeout: 10))
+        app.staticTexts["general"].tap()
+    }
+
+    func testStartThreadThenReply() throws {
+        let app = try launch()
+        openGeneral(app)
+        let new = app.buttons["new-thread"]
+        XCTAssertTrue(new.waitForExistence(timeout: 10))
+        shot(app, "channel-threads")
+        new.tap()
+        let title = "Thread \(stamp())"
+        let titleField = app.textFields["thread-title-field"]
+        XCTAssertTrue(titleField.waitForExistence(timeout: 5))
+        titleField.typeText(title)
+        app.textFields["thread-body-field"].tap()
+        app.textFields["thread-body-field"].typeText("What do we think of the loft lighting?")
+        shot(app, "new-thread")
+        app.buttons["thread-post"].tap()
+        // lands in the new thread
+        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10))
+        let composer = app.textFields["composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        composer.tap()
+        composer.typeText("Replying to myself")
+        app.buttons["send"].tap()
+        let reply = app.staticTexts["Replying to myself"]
+        XCTAssertTrue(reply.waitForExistence(timeout: 10))
+        shot(app, "thread-with-reply")
+        // react to it
+        sleep(2)
+        let thumbs = app.buttons["👍"].firstMatch
+        for _ in 0..<2 where !thumbs.exists {
+            reply.press(forDuration: 1.0)
+            _ = thumbs.waitForExistence(timeout: 4)
+        }
+        XCTAssertTrue(thumbs.exists)
+        sleep(1)
+        thumbs.tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '👍 1'")).firstMatch
+            .waitForExistence(timeout: 10))
+        // back in the channel, the thread is listed with its reply
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10))
+        shot(app, "channel-after-reply")
+    }
+
+    func testAssetLinkInAThreadOpensFile() throws {
+        let asset = env["DAILIES_IMAGE"] ?? "2"
+        let title = "Link \(stamp())"
+        try api("/api/channels/1/threads", ["title": title, "body": "Look at messageboard://asset/\(asset) please"])
+        let app = try launch()
+        openGeneral(app)
+        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10))
+        app.staticTexts[title].tap()
+        let link = app.links.containing(NSPredicate(format: "label CONTAINS '↗'")).firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 10))
+        shot(app, "link-in-thread")
+        link.tap()
         XCTAssertTrue(app.staticTexts["Notes"].waitForExistence(timeout: 10))
-        shot(app, "feed-detail")
+    }
+
+    /// Live updates: a thread someone else starts shows up in the open channel, and their reply
+    /// in the open thread, without waiting for a poll. Needs DAILIES_OTHER_TOKEN.
+    func testNewThreadsAndRepliesAppearLive() throws {
+        guard let other = env["DAILIES_OTHER_TOKEN"] else { throw XCTSkip("set TEST_RUNNER_DAILIES_OTHER_TOKEN") }
+        let app = try launch()
+        openGeneral(app)
+        XCTAssertTrue(app.buttons["new-thread"].waitForExistence(timeout: 10))
+        sleep(2)   // let the first long poll settle
+        let title = "Live \(stamp())"
+        let thread = try api("/api/channels/1/threads", ["title": title, "body": "from the other side"], token: other)
+        var t = Date()
+        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 3), "new thread didn't appear within 3 s")
+        print(String(format: "LIVE-LATENCY thread %.2fs", Date().timeIntervalSince(t)))
+        app.staticTexts[title].tap()
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 10))
+        sleep(2)
+        let id = thread["id"] as? Int ?? 0
+        let text = "live reply \(stamp())"
+        t = Date()
+        try api("/api/threads/\(id)/posts", ["body": text], token: other)
+        XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: 3), "reply didn't appear within 3 s")
+        print(String(format: "LIVE-LATENCY reply %.2fs", Date().timeIntervalSince(t)))
+        shot(app, "live-reply")
+    }
+
+    /// Mac tab › Files on the Mac: auto-sync a folder into a new thread, see it marked, stop it.
+    func testAutoSyncAFolder() throws {
+        let app = try launch(["-DailiesTab", "mac"])
+        let files = app.buttons["Files on the Mac"]
+        for _ in 0..<6 where !(files.exists && files.isHittable) { app.swipeUp() }
+        files.tap()
+        let folder = app.cells.containing(NSPredicate(format: "label CONTAINS 'files ·'")).firstMatch
+        XCTAssertTrue(folder.waitForExistence(timeout: 10))
+        folder.press(forDuration: 1.0)
+        let sync = app.buttons["Auto-sync to a thread…"]
+        XCTAssertTrue(sync.waitForExistence(timeout: 5))
+        sync.tap()
+        XCTAssertTrue(app.buttons["sync-create"].waitForExistence(timeout: 5))
+        shot(app, "sync-sheet")
+        app.buttons["sync-create"].tap()
+        // lands in the new thread, marked as synced
+        XCTAssertTrue(app.staticTexts["Auto-synced from the Mac"].waitForExistence(timeout: 10))
+        shot(app, "synced-thread")
+        app.buttons["Stop"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Stopped auto-syncing'"))
+            .firstMatch.waitForExistence(timeout: 10))
     }
 
     func testAddNoteOnVideo() throws {
@@ -103,28 +225,6 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "link-copied")
     }
 
-    /// Posts a message with a file link to #general, then taps the link.
-    func testAssetLinkInMessageOpensFile() throws {
-        let server = env["DAILIES_SERVER"]!, token = env["DAILIES_TOKEN"]!
-        let asset = env["DAILIES_IMAGE"] ?? "2"
-        var req = URLRequest(url: URL(string: server + "/api/channels/1/messages")!)
-        req.httpMethod = "POST"
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONSerialization.data(withJSONObject: ["body": "Look at messageboard://asset/\(asset) please"])
-        let posted = expectation(description: "posted")
-        URLSession.shared.dataTask(with: req) { _, _, _ in posted.fulfill() }.resume()
-        wait(for: [posted], timeout: 10)
-        let app = try launch()
-        XCTAssertTrue(app.staticTexts["general"].waitForExistence(timeout: 10))
-        app.staticTexts["general"].tap()
-        let link = app.links.containing(NSPredicate(format: "label CONTAINS '↗'")).firstMatch
-        XCTAssertTrue(link.waitForExistence(timeout: 10))
-        shot(app, "link-in-message")
-        link.tap()
-        XCTAssertTrue(app.staticTexts["Notes"].waitForExistence(timeout: 10))
-        shot(app, "link-opened-asset")
-    }
 
     /// DAILIES_MOVED_SERVER is `mb serve --moved-to <DAILIES_SERVER>`: the app should follow with its token.
     func testFollowsTheBoardWhenItMoves() throws {
@@ -140,31 +240,6 @@ final class MessageBoardUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["general"].waitForExistence(timeout: 10))
     }
 
-    /// Live updates: a message posted by someone else shows up without waiting for a poll.
-    /// Needs DAILIES_OTHER_TOKEN (another member's token on the same server).
-    func testNewMessageAppearsLive() throws {
-        guard let other = env["DAILIES_OTHER_TOKEN"], let server = env["DAILIES_SERVER"] else {
-            throw XCTSkip("set TEST_RUNNER_DAILIES_OTHER_TOKEN")
-        }
-        let app = try launch()
-        XCTAssertTrue(app.staticTexts["general"].waitForExistence(timeout: 10))
-        app.staticTexts["general"].tap()
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 10))
-        sleep(2)   // let the first long poll settle
-        let text = "live \(Int(Date().timeIntervalSince1970) % 100000)"
-        var req = URLRequest(url: URL(string: server + "/api/channels/1/messages")!)
-        req.httpMethod = "POST"
-        req.setValue("Bearer \(other)", forHTTPHeaderField: "Authorization")
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONSerialization.data(withJSONObject: ["body": text])
-        let done = expectation(description: "posted")
-        URLSession.shared.dataTask(with: req) { _, _, _ in done.fulfill() }.resume()
-        wait(for: [done], timeout: 10)
-        let posted = Date()
-        XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: 3), "didn't appear within 3 s")
-        print(String(format: "LIVE-LATENCY %.2fs", Date().timeIntervalSince(posted)))
-        shot(app, "live-message")
-    }
 
     /// The saved server can't be reached at all: the app tries MBFallbackServer with the same token.
     /// Needs DAILIES_FALLBACK_TOKEN: a token the fallback server (Info.plist) accepts.
@@ -189,32 +264,6 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "model-scenekit")
     }
 
-    func testBoardPostAndReact() throws {
-        let app = try launch()
-        XCTAssertTrue(app.staticTexts["general"].waitForExistence(timeout: 10))
-        shot(app, "board")
-        app.staticTexts["general"].tap()
-        let composer = app.textFields["composer"]
-        XCTAssertTrue(composer.waitForExistence(timeout: 10))
-        composer.tap()
-        let text = "UI test hello \(Int(Date().timeIntervalSince1970) % 10000)"
-        composer.typeText(text)
-        app.buttons["send"].tap()
-        let posted = app.staticTexts[text]
-        XCTAssertTrue(posted.waitForExistence(timeout: 10))
-        sleep(2)   // let the scroll to the new message and the live refresh settle
-        let thumbs = app.buttons["👍"].firstMatch
-        for _ in 0..<2 where !thumbs.exists {
-            posted.press(forDuration: 1.0)
-            _ = thumbs.waitForExistence(timeout: 4)
-        }
-        XCTAssertTrue(thumbs.exists)
-        sleep(1)   // let the context menu finish animating in
-        thumbs.tap()
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH '👍 1'")).firstMatch
-            .waitForExistence(timeout: 10))
-        shot(app, "channel-posted")
-    }
 
     func testMacTabQueuesRender() throws {
         let app = try launch(["-DailiesTab", "mac"])
