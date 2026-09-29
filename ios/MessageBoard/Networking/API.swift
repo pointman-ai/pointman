@@ -175,6 +175,45 @@ struct API {
                                    attachments: attachments.map { .init(assetId: $0.0, versionId: $0.1) }))
     }
 
+    // MARK: the forum: threads in categories
+
+    func threads(in channel: Int, before: Int? = nil, limit: Int = 40) async throws -> ThreadPage {
+        try await get("/api/channels/\(channel)/threads", query: ["before": before.map(String.init), "limit": String(limit)])
+    }
+
+    func startThread(in channel: Int, title: String, body: String, attachments: [(Int, Int?)] = []) async throws -> ForumThread {
+        try await send("POST", "/api/channels/\(channel)/threads",
+                       NewThreadBody(title: title, body: body,
+                                     attachments: attachments.map { .init(assetId: $0.0, versionId: $0.1) }))
+    }
+
+    func forumThread(_ id: Int) async throws -> ThreadDetail { try await get("/api/threads/\(id)") }
+
+    func reply(in thread: Int, body: String, attachments: [(Int, Int?)] = []) async throws -> Message {
+        try await send("POST", "/api/threads/\(thread)/posts",
+                       MessageBody(body: body, threadId: nil,
+                                   attachments: attachments.map { .init(assetId: $0.0, versionId: $0.1) }))
+    }
+
+    func markThreadRead(_ id: Int, upTo message: Int? = nil) async throws {
+        let _: Empty = try await send("POST", "/api/threads/\(id)/read", ThreadReadBody(messageId: message))
+    }
+
+    func renameThread(_ id: Int, title: String) async throws -> ForumThread {
+        try await send("PATCH", "/api/threads/\(id)", RenameBody(title: title))
+    }
+
+    // MARK: syncs: folders or files on the Mac posted into a thread when they change
+
+    func syncs() async throws -> [Sync] { try await get("/api/syncs") }
+
+    func createSync(path: String, channel: Int?, thread: Int?, title: String?, includeExisting: Bool) async throws -> Sync {
+        try await send("POST", "/api/syncs", SyncBody(path: path, channelId: channel, threadId: thread, title: title,
+                                                      includeExisting: includeExisting))
+    }
+
+    func deleteSync(_ id: Int) async throws { try await delete("/api/syncs/\(id)") }
+
     func markRead(channel: Int, upTo message: Int) async throws {
         let _: Empty = try await send("POST", "/api/channels/\(channel)/read", ReadBody(messageId: message))
     }

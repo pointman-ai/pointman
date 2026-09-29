@@ -276,6 +276,8 @@ struct FileEntry: Codable, Hashable, Identifiable {
     let kind: String?
     let count: Int?
     let assetId: Int?
+    var sync: SyncRef? = nil          // auto-published into a thread (it, or a folder above it)
+    var containsSync: Bool? = nil     // a folder with a synced folder or file somewhere inside
     var id: String { path }
 }
 

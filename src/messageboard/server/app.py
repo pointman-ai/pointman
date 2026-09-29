@@ -1726,8 +1726,15 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         items = board.inbox(conn, p.member_id, since=since, limit=limit, newest_first=newest_first)
         rendered = messages_out(conn, [r for r, _ in items], p.member_id, attachment_limit=4)
         cursor = board.member(conn, p.member_id)["inbox_cursor"]
-        return {"items": [{"why": why, "message": m, "unread": m["id"] > cursor}
-                          for (_, why), m in zip(items, rendered)],
+        titles = {}
+        for r, _ in items:
+            root = r["thread_id"] or r["id"]
+            if root not in titles:
+                titles[root] = r["title"] if not r["thread_id"] else \
+                    conn.execute("SELECT title FROM messages WHERE id = ?", (root,)).fetchone()[0]
+        return {"items": [{"why": why, "message": m, "unread": m["id"] > cursor,
+                           "thread_id": r["thread_id"] or r["id"], "thread_title": titles[r["thread_id"] or r["id"]]}
+                          for (r, why), m in zip(items, rendered)],
                 "cursor": cursor, "unread": board.unread_inbox(conn, p.member_id)}
 
     @app.post("/api/inbox/seen")

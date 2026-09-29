@@ -66,10 +66,6 @@ struct MainTabs: View {
                 .tabItem { Label("Inbox", systemImage: "tray.fill") }
                 .badge(model.inboxUnread)
                 .tag(Tab.inbox)
-            stack(.dailies) { FeedView() }
-                .tabItem { Label("Dailies", systemImage: "film.stack.fill") }
-                .badge(model.newCount)
-                .tag(Tab.dailies)
             stack(.mac) { MacView() }
                 .tabItem { Label("Mac", systemImage: "desktopcomputer") }
                 .tag(Tab.mac)
@@ -88,7 +84,6 @@ struct MainTabs: View {
                 await model.refreshBoard()
                 if tick % 3 == 0 {
                     await model.refreshStatus()
-                    await refreshNewCount()
                 }
                 tick += 1
             }
@@ -109,10 +104,6 @@ struct MainTabs: View {
         }
     }
 
-    private func refreshNewCount() async {
-        guard model.tab != .dailies, let api = model.api, let page = try? await api.feed(limit: 50) else { return }
-        model.newCount = page.items.filter { $0.version.createdAt > model.lastSeenFeedAt }.count
-    }
 }
 
 struct RouteView: View {
@@ -120,15 +111,11 @@ struct RouteView: View {
     var body: some View {
         switch route {
         case .asset(let id, let seek, let version): AssetDetailView(assetId: id, initialSeek: seek, initialVersion: version)
-        case .project(let project): ProjectDetailView(project: project)
-        case .assetFolder(let project, let folder): ProjectDetailView(project: project, folder: folder)
         case .folder(let path): FileBrowserView(path: path)
         case .requests: RequestsView()
-        case .channel(let id, let focus): ChannelView(channelId: id, focus: focus)
-        case .thread(let id): ThreadView(messageId: id)
+        case .channel(let id, let focus): CategoryView(channelId: id, focus: focus)
+        case .thread(let id, let focus): ThreadView(threadId: id, focus: focus)
         case .message(let id): MessageAttachmentsView(messageId: id)
-        case .projects: ProjectsView()
-        case .notes: NotesView()
         }
     }
 }

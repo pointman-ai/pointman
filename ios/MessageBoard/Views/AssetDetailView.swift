@@ -70,7 +70,7 @@ struct AssetDetailView: View {
             CompareView(before: c.before, after: c.after, beforeLabel: c.beforeLabel, afterLabel: c.afterLabel)
         }
         .sheet(isPresented: $postingToChannel) {
-            if let asset { PostToChannelSheet(asset: asset, versionId: version?.id) }
+            if let asset { ShareToThreadSheet(item: .asset(asset, versionId: version?.id)) }
         }
         .confirmationDialog("Delete this from the review server?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete all versions", role: .destructive) { Task { await deleteAsset() } }
@@ -369,7 +369,7 @@ struct AssetDetailView: View {
                 }
             }
             if let asset {
-                Button { postingToChannel = true } label: { Label("Post to a channel…", systemImage: "bubble.left.and.bubble.right") }
+                Button { postingToChannel = true } label: { Label("Share to a thread…", systemImage: "bubble.left.and.bubble.right") }
                 if asset.kind == "timeline", let tl = version?.timeline {
                     Button { Task { await request("resolve_render", ["timeline": .string(tl.name)], "Render queued on the Mac") } } label: {
                         Label("Render a fresh preview", systemImage: "arrow.clockwise")
@@ -555,6 +555,25 @@ struct NoteRow: View {
             Button("Copy text") { UIPasteboard.general.string = note.body }
             Button("Copy link to this moment", action: onCopyLink)
             Button("Delete", role: .destructive, action: onDelete)
+        }
+    }
+}
+
+/// Whether the Mac has picked a note up (review-notes.md, or a marker in Resolve).
+struct SyncBadge: View {
+    let note: Note
+
+    var body: some View {
+        if note.syncedAt != nil {
+            if note.markerFrame != nil {
+                Label("Marker in Resolve", systemImage: "bookmark.fill").font(.caption2).foregroundStyle(.purple)
+            } else if note.syncInfo?["marker"]?.string == "failed" {
+                Label("Marker failed", systemImage: "exclamationmark.triangle").font(.caption2).foregroundStyle(.orange)
+            } else {
+                Label("On the Mac", systemImage: "checkmark.circle").font(.caption2).foregroundStyle(.secondary)
+            }
+        } else {
+            Label("Not synced yet", systemImage: "clock").font(.caption2).foregroundStyle(.tertiary)
         }
     }
 }

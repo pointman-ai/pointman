@@ -67,7 +67,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         await MainActor.run {
             if let thread { model?.open(.thread(thread), in: .board) }
             else if let channel { model?.open(.channel(channel, focus: int("message_id")), in: .board) }
-            else if let asset { model?.open(.asset(asset), in: .dailies) }
+            else if let asset { model?.open(.asset(asset), in: .board) }
             else { model?.tab = .inbox }
         }
     }

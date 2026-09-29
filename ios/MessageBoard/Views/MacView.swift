@@ -276,7 +276,9 @@ struct FileBrowserView: View {
     @State private var listing: FileListing?
     @State private var error: String?
     @State private var query = ""
-    @State private var confirm: FileEntry?
+    @State private var choosing: FileEntry?
+    @State private var sharing: FileEntry?
+    @State private var syncing: FileEntry?
     @State private var toast: String?
 
     var body: some View {
@@ -290,18 +292,19 @@ struct FileBrowserView: View {
                         NavigationLink(value: Route.folder(entry.path)) {
                             row(entry, icon: "folder.fill", detail: "\(entry.count ?? 0) files · \(Fmt.bytes(entry.size))")
                         }
-                        .contextMenu {
-                            Button("Publish everything in here") { confirm = entry }
-                        }
+                        .contextMenu { menu(entry) }
                     } else if let id = entry.assetId {
                         NavigationLink(value: Route.asset(id)) {
-                            row(entry, icon: Kind.icon(entry.kind ?? ""), detail: "\(Fmt.bytes(entry.size)) · published", published: true)
+                            row(entry, icon: Kind.icon(entry.kind ?? ""), detail: "\(Fmt.bytes(entry.size)) · on the board",
+                                published: true)
                         }
+                        .contextMenu { menu(entry) }
                     } else {
-                        Button { confirm = entry } label: {
+                        Button { choosing = entry } label: {
                             row(entry, icon: Kind.icon(entry.kind ?? ""), detail: "\(Fmt.bytes(entry.size)) · \(Fmt.ago(entry.mtime))")
                         }
                         .foregroundStyle(.primary)
+                        .contextMenu { menu(entry) }
                     }
                 }
             } else if let error {
@@ -314,19 +317,42 @@ struct FileBrowserView: View {
         .searchable(text: $query, prompt: "Filter")
         .task { await load() }
         .refreshable { await load() }
-        .confirmationDialog(confirm.map { "Publish \($0.name)?" } ?? "", isPresented: Binding(
-            get: { confirm != nil }, set: { if !$0 { confirm = nil } }), titleVisibility: .visible) {
-            Button(confirm?.dir == true ? "Publish all \(confirm?.count ?? 0) files" : "Publish") {
-                if let entry = confirm { Task { await publish(entry) } }
+        .confirmationDialog(choosing?.name ?? "", isPresented: Binding(
+            get: { choosing != nil }, set: { if !$0 { choosing = nil } }), titleVisibility: .visible) {
+            if let entry = choosing {
+                Button("Share to a thread…") { sharing = entry }
+                Button("Auto-sync to a thread…") { syncing = entry }
             }
         } message: {
-            Text(model.macOnline ? "The Mac makes a phone-sized copy and uploads it."
+            Text(model.macOnline ? "The Mac makes a phone-sized copy and posts it."
                                  : "The Mac is offline; it will do this when it's back.")
+        }
+        .sheet(item: $sharing) { entry in
+            ShareToThreadSheet(item: .macFile(path: entry.path, name: entry.name))
+        }
+        .sheet(item: $syncing, onDismiss: { Task { await load() } }) { entry in
+            SyncSheet(path: entry.path, isFolder: entry.dir)
         }
         .overlay(alignment: .bottom) {
             if let toast {
                 Text(toast).font(.footnote.weight(.medium)).padding(.horizontal, 14).padding(.vertical, 10)
                     .background(.regularMaterial, in: Capsule()).padding(.bottom, 20)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func menu(_ entry: FileEntry) -> some View {
+        Button { sharing = entry } label: {
+            Label(entry.dir ? "Share everything in here…" : "Share to a thread…", systemImage: "bubble.left.and.bubble.right")
+        }
+        if let sync = entry.sync, sync.path == entry.path {
+            Button(role: .destructive) { Task { await stopSync(sync) } } label: {
+                Label("Stop auto-sync", systemImage: "arrow.triangle.2.circlepath")
+            }
+        } else if entry.sync == nil {
+            Button { syncing = entry } label: {
+                Label("Auto-sync to a thread…", systemImage: "arrow.triangle.2.circlepath")
             }
         }
     }
@@ -341,6 +367,16 @@ struct FileBrowserView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(e.name).lineLimit(1)
                 Text(detail).font(.caption).foregroundStyle(.secondary)
+                if let sync = e.sync {
+                    Label(sync.path == e.path ? "Auto-syncs to “\(sync.threadTitle ?? "a thread")”"
+                                              : "Auto-synced (\(sync.path))",
+                          systemImage: "arrow.triangle.2.circlepath")
+                        .font(.caption2.weight(.medium)).foregroundStyle(.tint).lineLimit(1)
+                        .accessibilityIdentifier("synced-file")
+                } else if e.containsSync == true {
+                    Label("Has auto-synced files inside", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
             }
             Spacer()
             if published { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
@@ -355,14 +391,12 @@ struct FileBrowserView: View {
         } catch { self.error = error.localizedDescription }
     }
 
-    private func publish(_ entry: FileEntry) async {
-        guard let api = model.api else { return }
-        do {
-            _ = try await api.createRequest("publish", params: ["path": .string(entry.path)])
-            withAnimation { toast = "Queued for the Mac" }
-            try? await Task.sleep(for: .seconds(2))
-            withAnimation { toast = nil }
-        } catch { self.error = error.localizedDescription }
+    private func stopSync(_ sync: SyncRef) async {
+        try? await model.api?.deleteSync(sync.id)
+        withAnimation { toast = "Stopped auto-syncing \(sync.path)" }
+        await load()
+        try? await Task.sleep(for: .seconds(2))
+        withAnimation { toast = nil }
     }
 }
 

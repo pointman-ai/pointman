@@ -3,20 +3,16 @@ import Observation
 import SwiftUI
 
 enum Tab: String, Hashable {
-    case board, inbox, dailies, mac
+    case board, inbox, mac
 }
 
 enum Route: Hashable {
     case asset(Int, seek: Double? = nil, version: Int? = nil)
-    case project(ProjectRef)
-    case assetFolder(ProjectRef, String)
     case folder(String)
     case requests
-    case channel(Int, focus: Int? = nil)
-    case thread(Int)
-    case message(Int)
-    case projects
-    case notes
+    case channel(Int, focus: Int? = nil)     // a channel's threads
+    case thread(Int, focus: Int? = nil)      // a thread's posts (focus: one of them)
+    case message(Int)                        // every attachment of one post
 }
 
 @MainActor
@@ -26,7 +22,7 @@ final class AppModel {
     var deviceName: String = UserDefaults.standard.string(forKey: "deviceName") ?? "iphone"
 
     var tab: Tab = .board
-    var paths: [Tab: [Route]] = [.board: [], .inbox: [], .dailies: [], .mac: []]
+    var paths: [Tab: [Route]] = [.board: [], .inbox: [], .mac: []]
 
     // the board
     var me: Member?
@@ -49,14 +45,7 @@ final class AppModel {
     var statusError: String?
     var lastStatusAt: Date?
 
-    /// Items published after this are "new" in the feed.
-    var lastSeenFeedAt: Double {
-        didSet { UserDefaults.standard.set(lastSeenFeedAt, forKey: "lastSeenFeedAt") }
-    }
-    var newCount = 0
-
     init() {
-        lastSeenFeedAt = UserDefaults.standard.double(forKey: "lastSeenFeedAt")
         NotificationCenter.default.addObserver(forName: .boardMoved, object: nil, queue: .main) { [weak self] note in
             guard let url = note.userInfo?["url"] as? URL else { return }
             Task { @MainActor in await self?.follow(to: url) }
@@ -182,7 +171,7 @@ final class AppModel {
     func followChanges() async -> Bool {
         guard let api else { return false }
         do {
-            let c = try await api.changes(after: changeEtag, feedSince: lastSeenFeedAt > 0 ? lastSeenFeedAt : nil)
+            let c = try await api.changes(after: changeEtag, feedSince: nil)
             liveUpdates = true
             if c.etag != changeEtag { await apply(c) }
             return true
@@ -198,7 +187,6 @@ final class AppModel {
         changeEtag = c.etag
         channelRevs = Dictionary(c.channels.map { ($0.id, $0.rev) }, uniquingKeysWith: { a, _ in a })
         inboxUnread = c.inboxUnread
-        if tab != .dailies, let n = c.dailiesNew { newCount = n }
         // the list itself (order, previews, names) only when something in it moved
         let list = c.channels.map { [$0.id, $0.unread, $0.mentions, $0.lastMessageId ?? 0] }
         let known = channels.map { [$0.id, $0.unread, $0.mentions, $0.lastMessage?.id ?? 0] }

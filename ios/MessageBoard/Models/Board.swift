@@ -52,9 +52,75 @@ struct Channel: Codable, Hashable, Identifiable {
     let members: [Member]?
     let title: String
     let lastMessage: LastMessage?
+    var threadCount: Int? = nil
+    var latestThread: ThreadRef? = nil
 
     var isDM: Bool { kind == "dm" }
     var activity: Double { lastMessageAt ?? createdAt }
+}
+
+struct ThreadRef: Codable, Hashable {
+    let id: Int
+    let title: String?
+}
+
+/// A folder or file on the Mac that's posted into a thread whenever it changes.
+struct SyncRef: Codable, Hashable {
+    let id: Int
+    let path: String
+    var paused: Bool? = nil
+    var threadId: Int? = nil
+    var threadTitle: String? = nil
+}
+
+struct Sync: Codable, Hashable, Identifiable {
+    let id: Int
+    let path: String
+    let channelId: Int
+    let channelTitle: String
+    let threadId: Int
+    let threadTitle: String?
+    let createdBy: String?
+    let createdAt: Double
+    let paused: Bool
+    let lastSyncedAt: Double?
+}
+
+struct LastPost: Codable, Hashable {
+    let author: String
+    let authorName: String
+    let body: String
+    let createdAt: Double
+}
+
+/// A thread as a category lists it.
+struct ForumThread: Codable, Hashable, Identifiable {
+    let id: Int
+    let channelId: Int
+    let title: String
+    let author: Member?
+    let createdAt: Double
+    let kind: String
+    let lastPostId: Int?
+    let lastPostAt: Double
+    let replyCount: Int
+    let unread: Int
+    let mentions: Int
+    let preview: String
+    let lastPost: LastPost?
+    let attachments: [Attachment]
+    let attachmentCount: Int
+    let sync: SyncRef?
+}
+
+struct ThreadPage: Codable {
+    let threads: [ForumThread]
+    let hasMore: Bool
+}
+
+struct ThreadDetail: Codable {
+    let thread: ForumThread
+    let posts: [Message]
 }
 
 struct Attachment: Codable, Hashable {
@@ -93,6 +159,7 @@ struct Message: Codable, Hashable, Identifiable {
     let attachmentCount: Int
     let reactions: [Reaction]
     let mentions: [String]
+    var title: String? = nil          // a thread's first post: the thread's title
     var channelTitle: String? = nil   // only from /api/assets/{id}/messages
 
     var date: Date { Date(timeIntervalSince1970: createdAt) }
@@ -132,6 +199,8 @@ struct InboxItem: Codable, Hashable, Identifiable {
     let why: String
     let message: Message
     let unread: Bool
+    var threadId: Int? = nil
+    var threadTitle: String? = nil
     var id: Int { message.id }
 }
 
@@ -205,6 +274,20 @@ struct MessageBody: Encodable {
 }
 
 struct ReadBody: Encodable { let messageId: Int }
+struct ThreadReadBody: Encodable { let messageId: Int? }
+struct NewThreadBody: Encodable {
+    let title: String
+    let body: String
+    let attachments: [MessageBody.Ref]
+}
+struct RenameBody: Encodable { let title: String }
+struct SyncBody: Encodable {
+    let path: String
+    let channelId: Int?
+    let threadId: Int?
+    let title: String?
+    let includeExisting: Bool
+}
 struct ReactionBody: Encodable { let emoji: String }
 struct DMBody: Encodable { let handle: String }
 struct ChannelBody: Encodable { let name: String; let topic: String? }
