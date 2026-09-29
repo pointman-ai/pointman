@@ -16,9 +16,10 @@ import re
 import secrets
 import signal
 import sqlite3
+import threading
 import time
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from types import SimpleNamespace
 from pathlib import Path
@@ -36,6 +37,7 @@ from .. import __version__
 from ..env import env
 from . import admin, board, db, mcp_tools, push, skill
 from .admin import hash_token
+from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
 
 log = logging.getLogger("messageboard.server")
@@ -753,6 +755,51 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                        max_blob=int(float(env("CACHE_MAX_BLOB_MB", "16")) * MiB))
              if storage.kind == "s3" else None)
     app.state.blob_cache = cache
+    renditions = Renditions(data_dir / "renditions", max_bytes=int(float(env("RENDITIONS_GB", "4")) * 1e9))
+    app.state.renditions = renditions
+
+    @contextmanager
+    def original_file(sha: str, size: int):
+        """The blob as a file on this server's disk while open: local storage, the small-file
+        cache, or (a big file in the bucket) a temporary download."""
+        if (p := storage.local_path(sha)) is not None:
+            yield p
+            return
+        if cache is not None and size <= cache.max_blob:
+            yield cache.get(sha, storage.iter_bytes)
+            return
+        tmp = data_dir / "tmp" / f"rendition-{uuid.uuid4().hex}"
+        tmp.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with open(tmp, "wb") as f:
+                for chunk in storage.iter_bytes(sha):
+                    f.write(chunk)
+            yield tmp
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    MAX_RESIZE = int(float(env("RESIZE_MAX_MB", "300")) * MiB)
+
+    def rendition(conn, sha: str, width: int) -> Path | None:
+        """A resized WebP of an image blob, or None when the original should be sent."""
+        row = conn.execute("SELECT size, mime FROM blobs WHERE sha256 = ?", (sha,)).fetchone()
+        if not row or row["mime"] not in RESIZABLE or (row["size"] or 0) > MAX_RESIZE:
+            return None
+        return renditions.get(sha, snap(width), lambda: original_file(sha, row["size"] or 0))
+
+    def warm_renditions(shas: list[str]) -> None:
+        """Make the screen-size version of newly published images, so the first look is quick."""
+        def run():
+            conn = db.connect(db_path)
+            try:
+                for sha in shas:
+                    try:
+                        rendition(conn, sha, 1280)
+                    except Exception:
+                        log.exception("couldn't pre-make a rendition of %s", sha[:12])
+            finally:
+                conn.close()
+        threading.Thread(target=run, name="renditions", daemon=True).start()
 
     # Published HTML is untrusted: it runs in a sandbox with an opaque origin, so it
     # can't read the web viewer's token or call the API as the viewer.
@@ -786,8 +833,20 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                                      **safety_headers(mime)})
 
     @app.api_route("/media/{sha}/{name}", methods=["GET", "HEAD"])
-    def media(sha: str, name: str, e: int, s: str, conn=Depends(get_db)):
+    def media(sha: str, name: str, e: int, s: str, w: int | None = Query(None, ge=1, le=10000),
+              conn=Depends(get_db)):
+        """A file by its signed link. w=<pixels>: an image resized to fit that (WebP), for screens."""
         check_sig(f"m:{sha}", e, s)
+        if w:
+            try:
+                small = rendition(conn, sha, w)
+            except Exception:
+                log.exception("couldn't resize %s; sending the original", sha[:12])
+                small = None
+            if small is not None:
+                return FileResponse(small, media_type="image/webp",
+                                    headers={"Cache-Control": "private, max-age=31536000, immutable",
+                                             "X-Content-Type-Options": "nosniff"})
         return serve_blob(conn, sha, name, blob_mime(conn, sha))
 
     @app.api_route("/p/{version_id}/{e}/{s}/{path:path}", methods=["GET", "HEAD"])
@@ -982,6 +1041,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             asset_id, version_id, number, deduped = insert_version(conn, body, p)
         message_id = announce_publish(conn, asset_id, version_id, p, body, deduped=deduped)
         if not deduped:
+            images = [f.sha256 for f in body.files if f.role == "image" and (f.mime or "") in RESIZABLE]
+            if images:
+                warm_renditions(images)
             title = body.asset.get("title") or body.asset["path"].rsplit("/", 1)[-1]
             notifier.send_async(conn_factory=lambda: db.connect(db_path),
                                 title=f"{body.project.get('name') or body.project['slug']}: {title}",

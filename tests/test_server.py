@@ -305,3 +305,42 @@ def test_agent_client_uses_one_shot_for_small_files(tmp_path):
     sha = c.upload(small, "image/jpeg", progress=seen.append)
     assert seen == [1.0] and client.get(f"/api/blobs/{sha}").status_code == 200
     assert c._one_shot is None      # (never needed the fallback)
+
+
+def test_images_come_resized_for_the_screen(tmp_path):
+    import io
+
+    from PIL import Image
+
+    client = TestClient(create_app(tmp_path))
+    agent = make_token(tmp_path, "mac", "agent")
+    viewer = make_token(tmp_path, "iphone", "viewer")
+    buf = io.BytesIO()
+    Image.new("RGBA", (3000, 1500), (200, 80, 40, 255)).save(buf, "PNG")
+    png = buf.getvalue()
+    sha = upload(client, agent, png, "image/png")
+    publish(client, agent, "scene/big.png", [{"role": "image", "sha256": sha, "name": "big.png", "mime": "image/png"}])
+    url = client.get("/api/feed", headers=viewer).json()["items"][0]["version"]["files"][0]["url"]
+    r = client.get(url + "&w=1000")                  # snapped up to 1280
+    assert r.status_code == 200 and r.headers["content-type"] == "image/webp" and len(r.content) < len(png)
+    im = Image.open(io.BytesIO(r.content))
+    assert im.size == (1280, 640)
+    assert "immutable" in r.headers["cache-control"]
+    # made once, then served from disk
+    assert (tmp_path / "renditions" / sha[:2] / f"{sha}-1280.webp").exists()
+    assert client.get(url + "&w=1000").content == r.content
+    # past the largest size: the largest size
+    assert Image.open(io.BytesIO(client.get(url + "&w=4000").content)).size == (2560, 1280)
+    # an image already small enough: the original as it is
+    buf = io.BytesIO()
+    Image.new("RGB", (300, 200), (10, 20, 30)).save(buf, "PNG")
+    small = upload(client, agent, buf.getvalue(), "image/png")
+    publish(client, agent, "scene/small.png", [{"role": "image", "sha256": small, "name": "small.png", "mime": "image/png"}])
+    surl = client.get("/api/feed", headers=viewer).json()["items"][0]["version"]["files"][0]["url"]
+    assert client.get(surl + "&w=640").content == buf.getvalue()
+    # not an image: the file as it is
+    doc = upload(client, agent, b"%PDF-1.4 hello", "application/pdf")
+    publish(client, agent, "scene/brief.pdf", [{"role": "document", "sha256": doc, "name": "brief.pdf",
+                                                "mime": "application/pdf"}], kind="document")
+    durl = client.get("/api/feed", headers=viewer).json()["items"][0]["version"]["files"][0]["url"]
+    assert client.get(durl + "&w=320").content == b"%PDF-1.4 hello"
