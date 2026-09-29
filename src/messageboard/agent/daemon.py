@@ -668,7 +668,7 @@ class Agent:
         self.acquire_lock(takeover)
         me = self.client.me()
         self.client_name = me["name"]
-        if me["role"] not in ("agent", "admin"):
+        if me["role"] not in ("daemon", "agent", "admin"):
             raise SystemExit(f"token {me['name']!r} has role {me['role']!r}; the agent needs an agent token")
         log.info("agent %s -> %s, watching %s (publishing changes since %s)", me["name"], self.cfg.server,
                  self.cfg.root, datetime.fromtimestamp(self.baseline).isoformat(timespec="minutes"))
