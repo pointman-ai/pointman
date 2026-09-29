@@ -480,8 +480,7 @@ def cmd_storage(args) -> None:
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
     local = storage.LocalStorage(data_dir / "blobs")
-    os.environ["MB_STORAGE"] = "s3"
-    remote = storage.from_env(data_dir)
+    remote = storage.from_env(data_dir, kind="s3")
     have = remote.stored()
     absent = [r for r in rows if r["sha256"] not in have]
     todo = [(r, p) for r in absent if (p := local.local_path(r["sha256"])) is not None]

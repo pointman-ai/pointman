@@ -172,11 +172,11 @@ class S3Storage:
         self.client.delete_object(Bucket=self.bucket, Key=self._key(sha))
 
 
-def from_env(data_dir: Path):
+def from_env(data_dir: Path, kind: str | None = None):
     """MB_STORAGE=local (default) keeps blobs in <data>/blobs.
     MB_STORAGE=s3 reads MB_S3_BUCKET, MB_S3_ENDPOINT, MB_S3_REGION,
     MB_S3_ACCESS_KEY, MB_S3_SECRET_KEY (DAILIES_* names still work)."""
-    kind = env("STORAGE", "local")
+    kind = kind or env("STORAGE", "local")
     if kind == "local":
         return LocalStorage(data_dir / "blobs")
     if kind == "s3":
