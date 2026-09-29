@@ -75,7 +75,7 @@ class AgentConfig:
     keep_awake: str = "while_busy"   # while_busy | always | never
     # render a Resolve preview on its own once the timeline has changed and both it
     # and the Mac's keyboard/mouse have been idle this long (0 = only when asked)
-    auto_render_idle_minutes: int = 15
+    auto_render_idle_minutes: int = 0     # 0: Resolve previews only when asked (the forum: nothing posts itself)
     # direct uploads to the bucket: parts in flight at once, and their size in MiB
     upload_parallel: int = 16
     upload_part_mb: int = 8
@@ -97,17 +97,18 @@ class AgentConfig:
         rule = self.rule_for(rel)
         return rule.video if rule and rule.video else self.video
 
-    def auto_publish(self, rel: str) -> bool:
-        """Should a new or changed file here be published without being asked?"""
+    def publishable(self, rel: str) -> bool:
+        """A file the Mac can turn into something reviewable (and isn't ignored or skipped).
+        What's actually published by itself is decided by syncs (see the daemon)."""
         if self.ignored(rel):
             return False
         rule = self.rule_for(rel)
         if rule and rule.skip:
             return False
         kind = kind_of(rel)
-        if kind == "document":
+        if kind == "document":      # PDFs yes; notes, READMEs and the like stay out of threads
             return Path(rel).suffix.lower().lstrip(".") in self.auto_documents
-        return kind in self.auto_kinds
+        return kind is not None
 
 
 def _profile(d: dict | None, base: VideoProfile) -> VideoProfile:
@@ -169,7 +170,7 @@ notes_file = "review-notes.md"
 # DaVinci Resolve: render a preview of the open timeline by itself once the edit
 # has changed and nobody has touched the timeline or the Mac for this many
 # minutes (so it never interrupts you mid-edit). 0 = only when asked from the app.
-auto_render_idle_minutes = 15
+auto_render_idle_minutes = 0
 
 # Video proxies: the short side is scaled down to `height`; HEVC via VideoToolbox.
 [video]

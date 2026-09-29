@@ -131,7 +131,7 @@ class Publisher:
     # ------------------------------------------------------------ image sequences
 
     def publish_sequence(self, key: str, *, caption: str | None = None, by: str | None = None,
-                         report: Report = _quiet) -> dict | None:
+                         report: Report = _quiet, post: dict | None = None) -> dict | None:
         """Publish a numbered frame sequence as one video. None if nothing changed
         since the last time (several frames settling at once all point here)."""
         frames = sequences.frames(self.cfg.root, key)
@@ -150,7 +150,7 @@ class Publisher:
             out = self.upload_and_publish(
                 build, project=self.project_for(key), asset_path=key, title=key.rsplit("/", 1)[-1],
                 caption=caption, by=by, source={"path": key, "frames": count, "mtime": newest, "host": self.cfg.name},
-                report=report)
+                report=report, post=post)
         except Exception as e:
             self.state.mark(key, count, newest, "failed", error=str(e)[:500], bump_attempts=True)
             raise

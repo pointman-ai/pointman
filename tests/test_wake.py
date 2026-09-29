@@ -21,6 +21,15 @@ echo '{"type":"result","is_error":false,"result":"Replied in the thread.","total
 """
 
 
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    """Never touch the real ~/.config/message-board or ~/.claude.json."""
+    monkeypatch.setattr(wake, "MCP_DIR", tmp_path / "wake-mcp")
+    real = wake.board_mcp_config
+    monkeypatch.setattr(wake, "board_mcp_config",
+                        lambda agent, claude_json=None: real(agent, claude_json or tmp_path / "no-claude.json"))
+
+
 @pytest.fixture
 def world(tmp_path, monkeypatch):
     monkeypatch.setenv("MB_STORAGE", "local")
@@ -192,7 +201,7 @@ def test_woken_sessions_get_the_messages_and_the_board_tools(world):
     call = (tmp / "calls.log").read_text().splitlines()[0]
     assert "--allowedTools mcp__message-board" in call
     # the prompt carries the thread so far and says exactly how to reply
-    assert "Loft v3 is up" in call and f"reply_to={root['id']}" in call and "without the @" in call
+    assert "Loft v3 is up" in call and f"post_message(thread_id={root['id']}" in call and "without the @" in call
     # and the waker took the message from the agent's inbox for it
     import sqlite3
     conn = sqlite3.connect(tmp / "server" / "board.db")

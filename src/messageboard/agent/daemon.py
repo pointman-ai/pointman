@@ -52,6 +52,7 @@ class Job:
     by: str | None = None
     request: dict | None = None
     params: dict = field(default_factory=dict)
+    sync_id: int | None = None      # published because this sync covers it: posted in its thread
 
 
 class Agent:
@@ -69,6 +70,9 @@ class Agent:
         self.queued: set[str] = set()
         # set by events_loop when the board has something for us (see there)
         self.kick = threading.Event()
+        # folders/files published into threads when they change (from the board; see refresh_syncs)
+        self.syncs: list[dict] = []
+        self._syncs_lock = threading.Lock()
         self.want_requests = False
         self.want_notes = False
         self.live_events = True
@@ -153,9 +157,48 @@ class Agent:
         except ServerError as e:
             log.warning("couldn't upload the file index: %s", e)
 
+    # ------------------------------------------------------------ syncs
+
+    def refresh_syncs(self) -> None:
+        """Fetch the board's syncs; post what's there now for new ones that ask for it."""
+        syncs = self.client._call("GET", "/api/syncs") or []
+        with self._syncs_lock:
+            self.syncs = [s for s in syncs if not s["paused"]]
+        for s in self.syncs:
+            if s["include_existing"] and not s["backfilled_at"]:
+                self.backfill_sync(s)
+
+    def sync_for(self, rel: str) -> dict | None:
+        """The most specific active sync covering a file (or a frame sequence's key)."""
+        best = None
+        with self._syncs_lock:
+            for s in self.syncs:
+                if rel == s["path"] or rel.startswith(s["path"] + "/"):
+                    if best is None or len(s["path"]) > len(best["path"]):
+                        best = s
+        return best
+
+    def backfill_sync(self, sync: dict) -> None:
+        """A new sync that asked for what's already there: queue those files once."""
+        base = self.cfg.root / sync["path"]
+        files = [base] if base.is_file() else (sorted(p for p in base.rglob("*") if p.is_file()) if base.is_dir() else [])
+        n = 0
+        for f in files:
+            rel = f.relative_to(self.cfg.root).as_posix()
+            if not self.cfg.publishable(rel):
+                continue
+            st = f.stat()
+            self.consider(rel, st.st_size, st.st_mtime, force=True)
+            n += 1
+        try:
+            self.client._call("PATCH", f"/api/syncs/{sync['id']}", json={"backfilled": True})
+        except ServerError as e:
+            log.warning("sync %s: %s", sync["id"], e)
+        log.info("sync %s: queued %d existing files under %s", sync["id"], n, sync["path"])
+
     def consider(self, rel: str, size: int, mtime: float, *, force: bool = False) -> None:
-        """A new or changed file: wait for it to settle, then publish if the rules say so."""
-        if not force and not self.cfg.auto_publish(rel):
+        """A new or changed file: wait for it to settle, then publish it if a sync covers it."""
+        if not force and not (self.cfg.publishable(rel) and self.sync_for(rel)):
             self.state.mark(rel, size, mtime, "skipped")
             return
         with self.lock:
@@ -229,7 +272,8 @@ class Agent:
             if k:
                 frames_by_key.setdefault(k[0], []).append(item)
             else:
-                self.enqueue(Job("file", rel=rel))
+                sync = self.sync_for(rel)
+                self.enqueue(Job("file", rel=rel, sync_id=sync["id"] if sync else None))
         minimum = self.cfg.stable_seconds * SEQUENCE_WAIT
         for key, items in frames_by_key.items():
             folder = self.cfg.root / key.rpartition("/")[0]
@@ -255,7 +299,8 @@ class Agent:
             if is_sequence:
                 for rel, size, mtime, _ in items:
                     self.state.mark(rel, size, mtime, "skipped", error=f"frame of {key}")
-                self.enqueue(Job("sequence", rel=key))
+                sync = self.sync_for(key)
+                self.enqueue(Job("sequence", rel=key, sync_id=sync["id"] if sync else None))
             else:
                 for rel, *_ in items:
                     self.enqueue(Job("file", rel=rel))
@@ -319,15 +364,18 @@ class Agent:
         try:
             if job.kind == "sequence":
                 out = self.publisher.publish_sequence(rel, caption=job.caption, by=job.by,
-                                                      report=self.reporter(name, job.request))
+                                                      report=self.reporter(name, job.request),
+                                                      post={"sync_id": job.sync_id} if job.sync_id else None)
                 self.state.set(f"sequence_published:{rel}", time.time())
                 if out is None:
                     return
             else:
-                share = job.request and (job.request.get("params") or {}).get("channel_id")
+                params = (job.request or {}).get("params") or {}
+                share = job.request and (params.get("channel_id") or params.get("thread_id"))
+                post = ({"request_id": job.request["id"]} if share
+                        else {"sync_id": job.sync_id} if job.sync_id else None)
                 out = self.publisher.publish_file(rel, caption=job.caption, by=job.by,
-                                                  report=self.reporter(name, job.request),
-                                                  post={"request_id": job.request["id"]} if share else None)
+                                                  report=self.reporter(name, job.request), post=post)
         except Exception as e:  # noqa: BLE001 - one bad file mustn't stop the agent
             log.exception("failed: %s", rel)
             self.last_error = f"{rel}: {e}"
@@ -641,7 +689,7 @@ class Agent:
         """Long-polls the board (/api/agent/next) and wakes the main loop the moment there's
         a request to claim or a note changed. Without it (an older server) the main loop
         polls every few seconds as before."""
-        etag = None
+        etag, syncs = None, None
         while not self.stop.is_set():
             try:
                 r = self.client._call("GET", "/api/agent/next", params={"after": etag, "wait": 20},
@@ -657,6 +705,12 @@ class Agent:
                     self.want_requests = bool(r["requests"]) or self.want_requests
                     self.want_notes = True
                     self.kick.set()
+                if r.get("syncs") != syncs:          # a sync was added, changed or stopped
+                    syncs = r.get("syncs")
+                    try:
+                        self.refresh_syncs()
+                    except ServerError as e:
+                        log.warning("syncs: %s", e)
                 etag = r["etag"]
 
     def wake_loop(self) -> None:
@@ -735,6 +789,7 @@ class Agent:
             self.cfg.stable_seconds = 0
             self.live_events = False
         last_requests = last_notes = 0.0
+        self._step("syncs", self.refresh_syncs)     # what to publish by itself, before the first scan
         self._step("scan", self.full_scan)
         try:
             while not self.stop.is_set():

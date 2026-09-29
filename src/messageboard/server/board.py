@@ -539,6 +539,8 @@ def pending_wakes(conn) -> dict[str, list[dict]]:
                           "channel": f"#{ch['name']}" if ch["kind"] != "dm" else "a DM",
                           "body": row["body"][:4000], "length": len(row["body"] or ""),
                           "root": root, "thanks": is_thanks(row["body"]),
+                          "title": (row["title"] if not row["thread_id"] else
+                                    conn.execute("SELECT title FROM messages WHERE id = ?", (root,)).fetchone()[0]),
                           "context": thread_context(conn, root, row["id"]) if row["thread_id"] else []})
         out[m["handle"]] = items
     return out

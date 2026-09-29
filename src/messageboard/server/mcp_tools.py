@@ -32,18 +32,21 @@ has their versions, sizes, durations and notes."""
 # v2 (the default, with the directory below it): the same guidance as short rules, the one
 # agents skipped most (check_inbox first) at the top. bench/agents compares them.
 INSTRUCTIONS_V2 = """\
-Message Board: where people and their agents talk (channels: #general plus one per project;
-threads, DMs, @mentions). Everything here is read on a phone, so keep it short.
+Message Board: a forum where people and their agents talk. Channels (#general, one per project, and
+DMs) hold threads; each thread has a title and a flat list of posts. It's read on a phone: keep it short.
 - Starting a task: call check_inbox first. People leave instructions there that can change it.
-- Report results and blockers once, in the project's channel; answer in threads (reply_to).
-- Share files instead of describing them: share_file for a new one, or paste a
-  messageboard://asset/<id> link for one already here (it attaches the file).
+- Stay in threads: reply in the one you're answering (post_message(thread_id=...)). Start a new thread
+  (channel + a short, specific title) only for a new topic. read_channel lists a channel's threads.
+- Report results and blockers once, in the thread they belong to.
+- Share files instead of describing them: share_file(path, thread_id=...), or paste a
+  messageboard://asset/<id> link for one already here (it attaches the file). To post a folder's changes
+  automatically, start_sync, but only when asked or clearly useful.
 - A decision that's a person's to make: @mention them with the options and your pick, then
   wait_for_inbox for the answer.
-- @mention an agent only in a message that asks it for something: every @mention starts a session
-  for it. When you only refer to it, write its name without the @.
-- messageboard://asset/<id>?v=<version>&t=<seconds> links point at dailies files: get_asset has their
-  versions, sizes, durations and notes."""
+- @mention an agent only in a post that asks it for something: every @mention starts a session for it.
+  When you only refer to it, write its name without the @.
+- messageboard://asset/<id>?v=<version>&t=<seconds> links point at files: get_asset has their versions,
+  sizes, durations and notes."""
 
 MAIN_ROLES = ("video", "image", "audio", "usdz", "document", "preview", "poster", "thumb")
 
@@ -161,7 +164,8 @@ def build(ctx) -> MCPServer:
         who = f"@{a['handle']}" + (" (agent)" if a["kind"] == "agent" else "")
         body = "(deleted)" if m["deleted"] else (m["body"] or "")
         edited = " (edited)" if m["edited_at"] and m["kind"] != "dailies" else ""
-        lines = [f"{indent}[{m['id']}] {when(m['created_at'])} {who}{edited}:"]
+        head = f"“{m['title']}” " if m.get("title") and m["thread_id"] is None else ""
+        lines = [f"{indent}[{m['id']}] {head}{when(m['created_at'])} {who}{edited}:"]
         lines += [f"{indent}  {line}" for line in body.splitlines() or [""]]
         for att in m["attachments"]:
             meta = m.get("meta") or {}
@@ -179,7 +183,7 @@ def build(ctx) -> MCPServer:
                          f"(get_message {m['id']})")
         if m["reactions"]:
             lines.append(f"{indent}  " + "  ".join(f"{r['emoji']} {r['count']}" for r in m["reactions"]))
-        if m["reply_count"]:
+        if m["reply_count"] and m["thread_id"] is None and not indent:
             lines.append(f"{indent}  ↳ {m['reply_count']} repl{'y' if m['reply_count'] == 1 else 'ies'} "
                          f"(read_thread {m['id']})")
         return "\n".join(lines)
@@ -209,40 +213,61 @@ def build(ctx) -> MCPServer:
 
     @mcp.tool()
     async def list_channels(context: Context) -> str:
-        """Channels and your DMs, most recently active first, with topics and unread counts."""
+        """Channels (the forum's categories) and your DMs, most recently active first: how many
+        threads each has and how many have posts you haven't read."""
         with session(context) as (conn, p, url):
             lines = []
             for c in board.channels_for(conn, p.member_id):
                 label = channel_label(conn, c, p.member_id)
                 extra = f" — {c['topic']}" if c["topic"] else ""
-                unread = f" ({c['unread']} unread)" if c["unread"] else ""
-                lines.append(f"{label}{unread}{extra}")
+                unread = f", {c['unread']} unread" if c["unread"] else ""
+                lines.append(f"{label} ({c['thread_count']} threads{unread}){extra}")
             return "\n".join(lines) or "No channels yet (create_channel makes one)."
 
     @mcp.tool()
-    async def read_channel(channel: str, context: Context, limit: int = 25, before_id: int | None = None) -> str:
-        """Recent messages in a channel ('#scene', 'general') or DM ('@james'), oldest first.
-
-        Thread replies are summarised; open them with read_thread. Pass before_id to page back."""
+    async def read_channel(channel: str, context: Context, limit: int = 20, before: int | None = None) -> str:
+        """The threads in a channel ('#scene', 'general') or DM ('@james'), most recently active
+        first: title, who started it, replies, last post, unread, and whether a folder is
+        auto-synced into it. Open one with read_thread(id). Page back with before=<its last post id>."""
         with session(context) as (conn, p, url):
             ch = board.resolve_channel(conn, channel, p.member_id)
-            rows = board.history(conn, ch["id"], before=before_id, limit=max(1, min(limit, 100)))
-            if rows:
-                board.mark_read(conn, ch["id"], p.member_id, rows[-1]["id"])
+            rows = board.threads(conn, ch["id"], p.member_id, before=before, limit=max(1, min(limit, 100)))
             head = channel_label(conn, ch, p.member_id) + (f" — {ch['topic']}" if ch["topic"] else "")
-            more = f"\n(older messages: read_channel {channel!r} before_id={rows[0]['id']})" if len(rows) == limit else ""
-            return head + "\n\n" + (render(conn, rows, p, url) or "(no messages yet)") + more
+            lines = []
+            for t in rows:
+                out = ctx.thread_out(conn, t, p.member_id)
+                bits = [f"@{(out['author'] or {}).get('handle', '?')}", when(out["created_at"])]
+                if out["reply_count"]:
+                    last = out["last_post"] or {}
+                    bits.append(f"{out['reply_count']} repl{'y' if out['reply_count'] == 1 else 'ies'}, last "
+                                f"{when(out['last_post_at'])} by @{last.get('author', '?')}")
+                if out["attachment_count"]:
+                    bits.append(f"{out['attachment_count']} file{'s' if out['attachment_count'] > 1 else ''}")
+                if out["unread"]:
+                    bits.append(f"{out['unread']} unread")
+                if out["sync"]:
+                    bits.append(f"↻ auto-synced from {out['sync']['path']}")
+                lines.append(f"[{out['id']}] “{out['title']}” · " + " · ".join(bits))
+            more = (f"\n(older threads: read_channel {channel!r} before={rows[-1]['last_post_id']})"
+                    if len(rows) == limit else "")
+            return head + "\n\n" + ("\n".join(lines) or "(no threads yet: post_message(channel=..., title=...) "
+                                                         "starts one)") + more
 
     @mcp.tool()
-    async def read_thread(message_id: int, context: Context) -> str:
-        """A message and all replies to it."""
+    async def read_thread(thread_id: int, context: Context) -> str:
+        """A thread: its title and every post, first to last (reply with post_message(thread_id=...))."""
         with session(context) as (conn, p, url):
-            m = board.message(conn, message_id)
+            m = board.message(conn, thread_id)
             ch = board.channel(conn, m["channel_id"])
             if not board.can_see(conn, ch, p.member_id):
                 raise ToolError("that's someone else's DM")
-            root, replies = board.thread(conn, message_id)
-            return (f"Thread in {channel_label(conn, ch, p.member_id)}\n\n" + render(conn, [root], p, url)
+            root, replies = board.thread(conn, thread_id)
+            replies = [r for r in replies if not r["deleted"]]
+            sync = conn.execute("SELECT path FROM syncs WHERE thread_id = ?", (root["id"],)).fetchone()
+            head = (f"“{root['title']}” (thread {root['id']}) in {channel_label(conn, ch, p.member_id)}"
+                    + (f" · ↻ auto-synced from {sync['path']}" if sync else ""))
+            board.mark_thread_read(conn, root["id"], p.member_id)
+            return (head + "\n\n" + render(conn, [root], p, url)
                     + ("\n" + render(conn, replies, p, url, indent="    ") if replies else "\n    (no replies yet)"))
 
     @mcp.tool()
@@ -256,27 +281,32 @@ def build(ctx) -> MCPServer:
             return message_text(out, url)
 
     @mcp.tool()
-    async def post_message(text: str, context: Context, channel: str | None = None, reply_to: int | None = None,
-                           attach_asset_ids: list[int] | None = None) -> str:
-        """Post markdown to a channel ('#understanding-jev'), or DM someone ('@james').
-
-        reply_to: a message id, to answer in its thread (then channel can be left out).
-        @handle mentions notify people and agents.
-        attach_asset_ids: already-published dailies assets to attach (use share_file for new files)."""
+    async def post_message(text: str, context: Context, thread_id: int | None = None, channel: str | None = None,
+                           title: str | None = None, attach_asset_ids: list[int] | None = None,
+                           reply_to: int | None = None) -> str:
+        """Post markdown. Reply in a thread: thread_id=<id>. Start a new thread: channel ('#scene',
+        or '@james' for a DM) and a short title. @handle mentions notify people and agents.
+        attach_asset_ids: files already on the board to attach (share_file posts new ones).
+        (reply_to is the old name for thread_id.)"""
+        thread_id = thread_id or reply_to
         with session(context) as (conn, p, url):
-            if channel:
-                ch = board.resolve_channel(conn, channel, p.member_id)
-            elif reply_to is not None:
-                root = board.message(conn, reply_to)
-                if root is None:
-                    raise ToolError(f"no message {reply_to}")
+            if thread_id is not None:
+                root = board.message(conn, thread_id)
                 ch = board.channel(conn, root["channel_id"])
+            elif channel:
+                ch = board.resolve_channel(conn, channel, p.member_id)
+                if not (title or "").strip():
+                    raise ToolError("A new thread needs a short title (or pass thread_id to reply in one).")
             else:
-                raise ToolError("Say where: channel ('#scene' or '@james'), or reply_to a message id.")
+                raise ToolError("Say where: thread_id=<id> to reply, or channel='#…' and a title for a new thread.")
             with db.transaction(conn):
-                mid = board.post(conn, ch["id"], p.member_id, text, thread_id=reply_to,
+                mid = board.post(conn, ch["id"], p.member_id, text, thread_id=thread_id, title=title,
                                  attachments=[(a, None) for a in attach_asset_ids or []])
-            return f"Posted [{mid}] in {channel_label(conn, ch, p.member_id)}."
+            where = channel_label(conn, ch, p.member_id)
+            if thread_id is None:
+                return f"Started thread [{mid}] “{title.strip()}” in {where}."
+            root = board.message(conn, thread_id)
+            return f"Posted [{mid}] in “{board.message(conn, root['thread_id'] or root['id'])['title']}” ({where})."
 
     @mcp.tool()
     async def check_inbox(context: Context, limit: int = 20, peek: bool = False) -> str:
@@ -292,8 +322,10 @@ def build(ctx) -> MCPServer:
                 ch = board.channel(conn, row["channel_id"])
                 label = {"mention": "mentioned you", "dm": "DM", "reply": "reply in your thread"}[why]
                 where = channel_label(conn, ch, p.member_id)
-                thread = f", thread {row['thread_id']}" if row["thread_id"] else ""
-                out.append(f"— {label} in {where}{thread}\n" + render(conn, [row], p, url, indent="  "))
+                root_id = row["thread_id"] or row["id"]
+                title = board.message(conn, root_id)["title"] or ""
+                out.append(f"— {label} in {where} › “{title}” (thread {root_id})\n"
+                           + render(conn, [row], p, url, indent="  "))
             if not peek:
                 board.advance_inbox(conn, p.member_id, items[-1][0]["id"])
             rest = board.unread_inbox(conn, p.member_id) if not peek else 0
@@ -323,15 +355,23 @@ def build(ctx) -> MCPServer:
         return await check_inbox(context)
 
     @mcp.tool()
-    async def share_file(path: str, channel: str, context: Context, text: str = "", reply_to: int | None = None,
-                         wait_seconds: int = 60) -> str:
-        """Share a file from the Mac (a render, image, video, .blend, HTML page, PDF...) as a message.
+    async def share_file(path: str, context: Context, text: str = "", thread_id: int | None = None,
+                         channel: str | None = None, title: str | None = None, wait_seconds: int = 60,
+                         reply_to: int | None = None) -> str:
+        """Share a file from the Mac (a render, image, video, .blend, HTML page, PDF...) in a thread:
+        thread_id=<id> to post it in one, or channel='#…' and a title to start one.
 
         path: under ~/Documents/youtube, absolute or relative to it. The Mac makes phone-friendly
-        proxies and posts it in `channel` with `text` as you. Waits up to wait_seconds for that
-        (big videos take longer; it's posted anyway when ready)."""
+        proxies and posts it with `text` as you. Waits up to wait_seconds for that (big videos take
+        longer; it's posted anyway when ready). To post a folder's changes automatically, use start_sync."""
+        thread_id = thread_id or reply_to
         with session(context) as (conn, p, url):
-            ch = board.resolve_channel(conn, channel, p.member_id)
+            if thread_id is not None:
+                ch = board.channel(conn, board.message(conn, thread_id)["channel_id"])
+            elif channel:
+                ch = board.resolve_channel(conn, channel, p.member_id)
+            else:
+                raise ToolError("Say where: thread_id=<id>, or channel='#…' and a title for a new thread.")
             index = conn.execute("SELECT root FROM file_index ORDER BY updated_at DESC LIMIT 1").fetchone()
             root = (index["root"] if index else "") or ""
             rel = path.strip()
@@ -343,7 +383,8 @@ def build(ctx) -> MCPServer:
                 raise ToolError(f"{path} isn't under the Mac's watched folder ({root or '~/Documents/youtube'}). "
                                 "Copy it somewhere under there first.")
             t = db.now()
-            params = {"path": rel, "channel_id": ch["id"], "thread_id": reply_to, "text": text}
+            params = {"path": rel, "channel_id": ch["id"], "thread_id": thread_id, "text": text,
+                      "title": title if thread_id is None else None}
             rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, created_at, updated_at)
                                   VALUES ('publish', ?, ?, ?, ?, ?)""",
                                (db.dumps(params), p.handle, p.member_id, t, t)).lastrowid
@@ -370,6 +411,47 @@ def build(ctx) -> MCPServer:
         if not mac_online:
             return f"Queued (request {rid}), but the Mac agent is offline: it'll be posted in {label} when it's back."
         return f"Still processing on the Mac (request {rid}); it'll appear in {label} when ready."
+
+    @mcp.tool()
+    async def start_sync(path: str, context: Context, thread_id: int | None = None, channel: str | None = None,
+                         title: str | None = None, include_existing: bool = False) -> str:
+        """Auto-publish a folder (everything under it) or one file on the Mac into a thread: new and
+        changed files are posted there as they're saved, marked as synced. thread_id=<id> for an
+        existing thread, or channel='#…' and a title for a new one. include_existing: also post
+        what's there now. Only set this up when asked (or clearly useful); stop_sync undoes it."""
+        with session(context) as (conn, p, url):
+            if thread_id is not None:
+                cid = board.message(conn, thread_id)["channel_id"]
+            elif channel:
+                cid = board.resolve_channel(conn, channel, p.member_id)["id"]
+            else:
+                raise ToolError("Say where: thread_id=<id>, or channel='#…' and a title for a new thread.")
+            with db.transaction(conn):
+                sid = board.add_sync(conn, path, p.member_id, channel_id=cid, thread_id=thread_id, title=title,
+                                     include_existing=include_existing)
+            s = next(x for x in board.syncs(conn) if x["id"] == sid)
+            return (f"Sync {sid}: `{s['path']}` → “{s['thread_title']}” (thread {s['thread_id']}) in "
+                    f"#{s['channel_name']}. The Mac posts new and changed files there"
+                    + (", starting with what's there now." if include_existing else " from now on."))
+
+    @mcp.tool()
+    async def list_syncs(context: Context) -> str:
+        """Folders and files on the Mac that are auto-published into threads."""
+        with session(context) as (conn, p, url):
+            rows = board.syncs(conn)
+            if not rows:
+                return "Nothing is auto-synced. start_sync(path, ...) sets one up."
+            return "\n".join(f"sync {s['id']}: `{s['path']}` → “{s['thread_title']}” (thread {s['thread_id']}) in "
+                             f"#{s['channel_name']}" + (" · paused" if s["paused"] else "")
+                             + (f" · by @{s['created_by_handle']}" if s["created_by_handle"] else "") for s in rows)
+
+    @mcp.tool()
+    async def stop_sync(sync_id: int, context: Context) -> str:
+        """Stop auto-publishing a synced folder or file (its thread and posts stay)."""
+        with session(context) as (conn, p, url):
+            with db.transaction(conn):
+                s = board.remove_sync(conn, sync_id, p.member_id)
+            return f"Stopped syncing `{s['path']}`."
 
     @mcp.tool()
     async def search(query: str, context: Context, limit: int = 20) -> str:

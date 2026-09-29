@@ -43,6 +43,14 @@ def world(tmp_path, monkeypatch):
     return app, cfg, root, viewer_headers
 
 
+def sync(app, viewer, path, title):
+    """Opt a folder in to auto-publishing, into a new thread in #general."""
+    client = TestClient(app)
+    general = next(c["id"] for c in client.get("/api/channels", headers=viewer).json() if c["name"] == "general")
+    return client.post("/api/syncs", json={"path": path, "channel_id": general, "title": title},
+                       headers=viewer).json()
+
+
 def make_agent(app, cfg, since=3600):
     from messageboard.agent.daemon import Agent
 
@@ -67,9 +75,15 @@ def test_scan_publish_and_notes(world):
 
     Image.new("RGBA", (800, 600), (120, 80, 255, 128)).save(root / "scene" / "concept.png")
     (root / "scene" / "readme.md").write_text("# not published automatically")
+    (root / "other").mkdir()
+    Image.new("RGB", (64, 64)).save(root / "other" / "not-synced.png")
 
+    # only synced folders publish by themselves, each into its thread
+    jev = sync(app, viewer, "jev", "JEV work")
+    sync(app, viewer, "scene", "Scene")
     agent = make_agent(app, cfg)
     agent.client_name = "mac"
+    agent.refresh_syncs()
     agent.full_scan()
     agent.settle()
     for q in (agent.light, agent.heavy):
@@ -94,6 +108,10 @@ def test_scan_publish_and_notes(world):
     assert client.get(f"{base}/_up/jev/notes.json").text == "{}"
     assert agent.state.file("jev/compare/a.wav")["status"] == "skipped"
     assert agent.state.file("scene/readme.md")["status"] == "skipped"
+    assert agent.state.file("other/not-synced.png")["status"] == "skipped"
+    posts = client.get(f"/api/threads/{jev['thread_id']}", headers=viewer).json()["posts"]
+    assert {a["asset"]["path"] for m in posts for a in m["attachments"]} == {"jev/raw/C0001.MP4",
+                                                                           "jev/compare/page.html"}
 
     # unchanged files aren't republished on the next scan
     agent.full_scan()
@@ -120,8 +138,10 @@ def test_frame_sequence_published_as_one_video(world):
     for i in range(1, 11):
         Image.new("RGBA", (320, 180), (i * 20, 40, 200, 255)).save(seq / f"Set-{i:04d}.png")
     Image.new("RGB", (64, 64)).save(seq / "notes-001.png")   # a lone numbered file isn't a sequence
+    sync(app, viewer, "scene/renders", "Renders")
     agent = make_agent(app, cfg)
     agent.client_name = "mac"
+    agent.refresh_syncs()
     agent.full_scan()
     agent.settle()
     jobs = []
@@ -225,11 +245,36 @@ def test_rules():
     cfg = AgentConfig(server="", token="", root=agent_config.Path("/r"),
                       rules=[Rule(match="assets/*", skip=True),
                              Rule(match="*/raw/*", video=VideoProfile(height=720, bitrate="2M"))])
-    assert cfg.auto_publish("jev/cut.mp4")
-    assert not cfg.auto_publish("assets/broll/x.mp4")
-    assert not cfg.auto_publish("jev/.cache/x.mp4")
-    assert not cfg.auto_publish("jev/notes.md")
-    assert cfg.auto_publish("jev/brief.pdf")
-    assert not cfg.auto_publish("jev/project.cmproj/media/x.mp4")
+    assert cfg.publishable("jev/cut.mp4")
+    assert not cfg.publishable("assets/broll/x.mp4")
+    assert not cfg.publishable("jev/.cache/x.mp4")
+    assert not cfg.publishable("jev/notes.md")
+    assert cfg.publishable("jev/brief.pdf")
+    assert not cfg.publishable("jev/project.cmproj/media/x.mp4")
     assert cfg.video_profile("jev/raw/C0001.MP4").height == 720
     assert cfg.video_profile("jev/cut.mp4").height == 1080
+
+
+def test_new_sync_can_post_whats_already_there(world):
+    """include_existing: the folder's current files are posted once, then only changes."""
+    app, cfg, root, viewer = world
+    from PIL import Image
+
+    for n in range(3):
+        Image.new("RGB", (64, 64), (n * 60, 0, 0)).save(root / "scene" / f"look-{n}.png")
+    agent = make_agent(app, cfg, since=0)      # these files are older than the agent's first run
+    agent.client_name = "mac"
+    client = TestClient(app)
+    general = next(c["id"] for c in client.get("/api/channels", headers=viewer).json() if c["name"] == "general")
+    s = client.post("/api/syncs", json={"path": "scene", "channel_id": general, "title": "Looks",
+                                        "include_existing": True}, headers=viewer).json()
+    agent.refresh_syncs()
+    agent.settle()
+    while not agent.light.empty():
+        agent.run_file_job("test", agent.light.get())
+    posts = client.get(f"/api/threads/{s['thread_id']}", headers=viewer).json()["posts"]
+    assert sum(m["attachment_count"] for m in posts) == 3
+    assert client.get("/api/syncs", headers=viewer).json()[0]["backfilled_at"]
+    agent.refresh_syncs()
+    agent.settle()
+    assert agent.light.empty()                  # done once

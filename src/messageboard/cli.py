@@ -363,8 +363,15 @@ def cmd_push(args) -> None:
     from .agent.state import State
 
     cfg = config.load()
-    pub = Publisher(cfg, Client(cfg.server, cfg.token, parallel=cfg.upload_parallel,
-                                part_size=cfg.upload_part_mb << 20), State(STATE_DIR / "state.db"))
+    client = Client(cfg.server, cfg.token, parallel=cfg.upload_parallel, part_size=cfg.upload_part_mb << 20)
+    pub = Publisher(cfg, client, State(STATE_DIR / "state.db"))
+    post = None
+    if args.thread:
+        post = {"thread_id": args.thread, "text": args.caption}
+    elif args.channel:
+        if not args.title:
+            raise SystemExit("--channel starts a new thread: give it a --title (or use --thread <id>)")
+        post = {"channel_id": channel_id_for(client, args.channel), "title": args.title, "text": args.caption}
     root = cfg.root.resolve()
     targets = []
     for p in args.paths:
@@ -386,9 +393,65 @@ def cmd_push(args) -> None:
                 last[0] = line
                 print(f"\r{rel}: {line.strip():<24}", end="", flush=True)
 
-        out = pub.publish_file(rel, caption=args.caption, by=args.by, report=report)
+        out = pub.publish_file(rel, caption=args.caption, by=args.by, report=report, post=post)
         note = " (unchanged)" if out.get("deduped") else ""
-        print(f"\r{rel}: v{out['number']}{note} -> asset {out['asset_id']}".ljust(60))
+        where = f", posted [{out['message_id']}]" if out.get("message_id") else ""
+        print(f"\r{rel}: v{out['number']}{note} -> asset {out['asset_id']}{where}".ljust(60))
+        if post and post.get("channel_id") and out.get("message_id"):
+            post = {"thread_id": client._call("GET", f"/api/messages/{out['message_id']}")["thread_id"]
+                    or out["message_id"], "text": None}      # the rest of the files go in the same thread
+    if not post:
+        print("(published, not posted: add --thread <id>, or --channel '#…' --title '…', to post them)")
+
+
+def channel_id_for(client, ref: str) -> int:
+    ref = ref.strip()
+    if ref.startswith("@"):
+        return client._call("POST", "/api/dms", json={"handle": ref[1:]})["id"]
+    for c in client._call("GET", "/api/channels"):
+        if c.get("name") == ref.lstrip("#").lower():
+            return c["id"]
+    raise SystemExit(f"no channel {ref}")
+
+
+def cmd_sync(args) -> None:
+    """Folders or files on the Mac published into a thread whenever they change."""
+    from .agent import config
+    from .agent.client import Client, ServerError
+
+    cfg = config.load()
+    client = Client(cfg.server, cfg.token)
+    if args.action == "list":
+        rows = client._call("GET", "/api/syncs")
+        for s in rows:
+            print(f"{s['id']:>3}  {s['path']:<40} → “{s['thread_title']}” (thread {s['thread_id']}) in "
+                  f"{s['channel_title']}" + ("  [paused]" if s["paused"] else ""))
+        if not rows:
+            print("nothing is auto-synced: mb sync add <path> --channel '#scene' --title 'Renders'")
+        return
+    if args.action == "remove":
+        client._call("DELETE", f"/api/syncs/{args.target}")
+        print(f"stopped sync {args.target}")
+        return
+    path = Path(args.target).expanduser()
+    if path.is_absolute():
+        try:
+            path = path.resolve().relative_to(cfg.root.resolve())
+        except ValueError:
+            raise SystemExit(f"{args.target} isn't under {cfg.root}")
+    body = {"path": path.as_posix(), "include_existing": args.existing}
+    if args.thread:
+        body["thread_id"] = args.thread
+    elif args.channel:
+        body["channel_id"] = channel_id_for(client, args.channel)
+        body["title"] = args.title
+    else:
+        raise SystemExit("where to: --thread <id>, or --channel '#…' [--title '…'] for a new thread")
+    try:
+        s = client._call("POST", "/api/syncs", json=body)
+    except ServerError as e:
+        raise SystemExit(str(e))
+    print(f"sync {s['id']}: {s['path']} → “{s['thread_title']}” (thread {s['thread_id']}) in {s['channel_title']}")
 
 
 def cmd_status(args) -> None:
@@ -618,7 +681,19 @@ def main(argv: list[str] | None = None) -> None:
     pu.add_argument("paths", nargs="+")
     pu.add_argument("--caption", "-m", help="what to look at, shown with the item in the app")
     pu.add_argument("--by", help="who published it (e.g. claude)")
+    pu.add_argument("--thread", type=int, help="post it in this thread")
+    pu.add_argument("--channel", help="start a new thread here ('#scene', '@james') ...")
+    pu.add_argument("--title", help="... with this title")
     pu.set_defaults(func=cmd_push)
+
+    sy = sub.add_parser("sync", help="folders or files published into a thread whenever they change")
+    sy.add_argument("action", choices=["add", "list", "remove"])
+    sy.add_argument("target", nargs="?", help="add: a path under the Mac's folder; remove: a sync id")
+    sy.add_argument("--thread", type=int, help="post into this thread")
+    sy.add_argument("--channel", help="or start a new thread here ('#scene')")
+    sy.add_argument("--title", help="the new thread's title")
+    sy.add_argument("--existing", action="store_true", help="also post what's there now")
+    sy.set_defaults(func=cmd_sync)
 
     st = sub.add_parser("status", help="server and agent status")
     st.set_defaults(func=cmd_status)

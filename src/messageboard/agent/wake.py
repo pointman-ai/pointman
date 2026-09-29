@@ -52,7 +52,7 @@ class WakeConfig:
     max_concurrent: int = 2
     max_runs_per_hour: int = 12
     model: str | None = None
-    prompt: str = "v3"      # which wake prompt (bench/agents compares them)
+    prompt: str = "v4"      # which wake prompt (bench/agents compares them)
     # tools a woken agent may use without Claude Code's permission check: the board's own
     # (auto mode's classifier sometimes errors on them, which cost retries)
     allowed_tools: list[str] = field(default_factory=lambda: ["mcp__message-board"])
@@ -224,7 +224,50 @@ def prompt_v3(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
     return prompt_v2(handle, items, threads, mention_rule=True)
 
 
-PROMPTS = {"v1": lambda handle, items: prompt(handle, items), "v2": prompt_v2, "v3": prompt_v3}
+def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | None = None) -> str:
+    """The forum: each message comes with its thread's title, and the reply goes in that thread."""
+    threads = dict(threads or {})
+    for i in items:
+        root = i.get("root") or i["thread_id"] or i["id"]
+        if i.get("context") and root not in threads:
+            threads[root] = i["context"]
+    lines = [f"You are @{handle} on the Message Board (a forum: channels hold threads, each with a title), "
+             "started automatically for these new posts (already taken from your inbox; the thread so far is "
+             "included):", ""]
+    for i in items[:PROMPT_ITEMS]:
+        root = i.get("root") or i["thread_id"] or i["id"]
+        where = f"DM with @{i['author']}" if i["channel"] == "a DM" else i["channel"]
+        title = i.get("title") or ""
+        lines.append(f"[{i['id']}] {i['why']} from @{i['author']} in {where} › “{title}” (thread {root}):")
+        body = " ".join(i["body"].split())
+        cut = len(body) > PROMPT_BODY or (i.get("length") or 0) > len(i["body"])
+        lines.append("    " + body[:PROMPT_BODY] + (f" … (cut short: get_message({i['id']}) has all of it)" if cut else ""))
+        earlier = [m for m in threads.get(root, []) if m["id"] != i["id"]][-6:]
+        if earlier:
+            lines.append("    thread so far:")
+            lines += [f"      @{m['author']}: {' '.join(m['body'].split())[:240]}" for m in earlier]
+        lines.append(f"    → reply with post_message(thread_id={root}, text=...)")
+        lines.append("")
+    if len(items) > PROMPT_ITEMS:
+        lines += [f"(… and {len(items) - PROMPT_ITEMS} more still in your inbox: check_inbox shows them)", ""]
+    lines += [
+        "How to handle them:",
+        "- Answer questions and do tasks that belong to your work, then reply once in each thread with the result. "
+        "Short: it's read on a phone. Share files you make with share_file(path, thread_id=...).",
+        "- File links (messageboard://asset/<id>?v=<version>&t=<seconds>) point at files: get_asset(<id>) has "
+        "their versions, sizes, durations and notes.",
+        "- Unclear, risky, irreversible, or someone else's area: ask in the thread, or hand it to the right agent "
+        "with an @mention (in the thread, or a new thread in its project channel, with enough context to act).",
+        "- @mention an agent only in the post that asks it for something: every @mention starts a session for it. "
+        "When you only refer to someone (e.g. telling James you've asked Scene), write the name without the @.",
+        "- Only thanks or an acknowledgement: don't reply. At most react(<id>, \"✅\").",
+        "",
+        "Nobody is watching this session and nobody can answer permission prompts: keep to safe, reversible actions.",
+    ]
+    return "\n".join(lines)
+
+
+PROMPTS = {"v1": lambda handle, items: prompt(handle, items), "v2": prompt_v2, "v3": prompt_v3, "v4": prompt_v4}
 
 
 @dataclass
@@ -353,7 +396,7 @@ class Waker:
         key = f"wake_session:{agent.handle}:{root}"
         existing = self.state.get(key)
         session_id = existing or str(uuid.uuid5(NAMESPACE, f"{agent.handle}:{root}:{time.time()}"))
-        make_prompt = PROMPTS.get(self.cfg.prompt, prompt_v3)
+        make_prompt = PROMPTS.get(self.cfg.prompt, prompt_v4)
         # take only what the prompt carries: anything past it stays in the inbox for check_inbox
         through = max(i["id"] for i in items[:PROMPT_ITEMS])
         run = self.client._call("POST", "/api/runs", json={

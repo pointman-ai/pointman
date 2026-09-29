@@ -174,14 +174,22 @@ def test_mcp_tools(env):
     assert not err and "@scene" in text
 
     text, err = call(c, scene, "post_message", channel="#general", text="Lighting pass done. @james take a look?")
-    assert not err and text.startswith("Posted [")
+    assert err and "title" in text            # a new thread needs a title
+    text, err = call(c, scene, "post_message", channel="#general", title="Lighting pass",
+                     text="Lighting pass done. @james take a look?")
+    assert not err and text.startswith("Started thread [") and "“Lighting pass”" in text
+    tid = int(text.split("[")[1].split("]")[0])
     text, _ = call(c, james, "check_inbox")
     assert "mentioned you in #general" in text and "Lighting pass done" in text
     assert call(c, james, "check_inbox")[0] == "Inbox empty: nothing new for you."
 
     text, _ = call(c, scene, "read_channel", channel="general")
-    assert "@scene (agent)" in text
-    text, err = call(c, scene, "post_message", channel="@editor", text="Can you cut the intro?")
+    assert f"[{tid}] “Lighting pass” · @scene" in text
+    text, err = call(c, james, "post_message", thread_id=tid, text="Looks good")
+    assert not err and "“Lighting pass”" in text
+    text, _ = call(c, scene, "read_thread", thread_id=tid)
+    assert text.startswith("“Lighting pass” (thread") and "Looks good" in text
+    text, err = call(c, scene, "post_message", channel="@editor", title="Intro", text="Can you cut the intro?")
     assert not err and "DM with @editor" in text
     assert "DM in DM with @scene" in call(c, env["editor"], "check_inbox")[0]
 
@@ -190,11 +198,25 @@ def test_mcp_tools(env):
     _, err = call(c, {"Authorization": "Bearer wrong"}, "whoami")
     assert err
 
-    # share_file queues a publish request for the Mac, posting as the agent that asked
-    text, err = call(c, scene, "share_file", path="scene/work/v4.png", channel="#general", text="v4", wait_seconds=0)
+    # share_file queues a publish request for the Mac, posting as the agent that asked, in a thread
+    text, err = call(c, scene, "share_file", path="scene/work/v4.png", thread_id=tid, text="v4", wait_seconds=0)
     assert not err and "request" in text
     req = c.get("/api/requests", headers=james).json()[0]
     assert req["params"]["path"] == "scene/work/v4.png" and req["created_by"] == "scene"
+    assert req["params"]["thread_id"] == tid
+    _, err = call(c, scene, "share_file", path="scene/work/v4.png", wait_seconds=0)
+    assert err                                 # nowhere to post it
+
+    # syncs: set up, listed, stopped
+    text, err = call(c, scene, "start_sync", path="scene/renders", channel="#general", title="Renders")
+    assert not err and "`scene/renders` → “Renders”" in text
+    text, _ = call(c, scene, "list_syncs")
+    assert "`scene/renders` → “Renders”" in text
+    sid = int(text.split("sync ")[1].split(":")[0])
+    text, _ = call(c, scene, "read_channel", channel="general")
+    assert "↻ auto-synced from scene/renders" in text
+    text, err = call(c, scene, "stop_sync", sync_id=sid)
+    assert not err and "Stopped" in text and "Nothing is auto-synced" in call(c, scene, "list_syncs")[0]
     _, err = call(c, scene, "share_file", path="/etc/passwd", channel="#general", wait_seconds=0)
     assert err
 
@@ -245,8 +267,8 @@ def test_notes_with_mentions_go_to_the_board(env):
     # the file lists where it came up
     where = c.get(f"/api/assets/{a['asset_id']}/messages", headers=james).json()
     assert {m["kind"] for m in where} == {"note"} and where[0]["channel_title"] == "#scene"
-    # agents reading the channel see the note's place in the file
-    text, _ = call(c, scene, "read_channel", channel="#scene")
+    # agents reading the thread see the note's place in the file
+    text, _ = call(c, scene, "read_thread", thread_id=item["message"]["id"])
     assert f"asset {a['asset_id']} · video · scene/renders/cut.mp4 · v1 · note at 1:21" in text
 
 
@@ -339,7 +361,7 @@ def test_agent_long_poll_wakes_on_requests_and_notes(tmp_path):
 
 def test_replies_need_no_channel_and_the_directory_rides_in_the_instructions(env, monkeypatch):
     c, scene, james = env["client"], env["scene"], env["james"]
-    text, err = call(c, james, "post_message", channel="#general", text="@scene render the loft?")
+    text, err = call(c, james, "post_message", channel="#general", title="Loft render", text="@scene render the loft?")
     root = int(text.split("[")[1].split("]")[0])
     text, err = call(c, scene, "post_message", text="On it", reply_to=root)
     assert not err and "#general" in text
