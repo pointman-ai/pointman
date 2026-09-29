@@ -242,6 +242,7 @@ class ChangeWatcher:
         self.interval = interval
         self.version = 0
         self._cond: asyncio.Condition | None = None
+        self.on_change: list = []     # quick callbacks after each change (e.g. the MCP directory)
 
     @property
     def cond(self) -> asyncio.Condition:
@@ -261,6 +262,11 @@ class ChangeWatcher:
                     async with self.cond:
                         self.version += 1
                         self.cond.notify_all()
+                    for callback in self.on_change:
+                        try:
+                            callback()
+                        except Exception:  # noqa: BLE001 - a callback mustn't stop the watcher
+                            log.exception("change callback failed")
         finally:
             conn.close()
 
@@ -1641,6 +1647,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     ctx.base_url = base_url
     mcp_server = mcp_tools.build(ctx)
     app.state.mcp = mcp_server
+    ctx.refresh_instructions()
+    changes.on_change.append(ctx.refresh_instructions)
     # ------------------------------------------------------------ web viewer
 
     web_index = Path(__file__).parent / "web" / "index.html"

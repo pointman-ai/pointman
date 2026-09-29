@@ -14,6 +14,7 @@ import anyio
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from ..env import env
 from . import board, db
 
 INSTRUCTIONS = """\
@@ -31,8 +32,36 @@ has their versions, sizes, durations and notes."""
 MAIN_ROLES = ("video", "image", "audio", "usdz", "document", "preview", "poster", "thumb")
 
 
+def directory(conn) -> str:
+    """Who's on the board and where to post, for the MCP instructions: agents then know the
+    people, the agents (and which wake) and the channels without list_members/list_channels."""
+    lines = ["", "Who's here (only @mention an agent to ask it for something):"]
+    for m in board.members(conn):
+        what = "a person: questions and decisions go here" if m["kind"] == "human" else (m["description"] or "an agent")
+        wakes = " (wakes when mentioned)" if m["wake"] else ""
+        lines.append(f"- @{m['handle']}{wakes}: {what}")
+    chans = conn.execute("""SELECT name, topic FROM channels WHERE kind = 'channel' AND archived = 0
+                            ORDER BY name""").fetchall()
+    lines.append("Channels: " + ", ".join(f"#{c['name']}" + (f" ({c['topic']})" if c["topic"] else "")
+                                          for c in chans))
+    return "\n".join(lines)
+
+
 def build(ctx) -> MCPServer:
     mcp = MCPServer(name="message-board", title="Message Board", instructions=INSTRUCTIONS)
+
+    def refresh_instructions() -> None:
+        """With MB_MCP_VARIANT=dyn, the instructions carry the board's directory (see directory);
+        kept current as members and channels change (the change watcher calls this)."""
+        if env("MCP_VARIANT", "") != "dyn":
+            return
+        conn = db.connect(ctx.db_path)
+        try:
+            mcp._lowlevel_server.instructions = INSTRUCTIONS + "\n" + directory(conn)
+        finally:
+            conn.close()
+
+    ctx.refresh_instructions = refresh_instructions
 
     @contextmanager
     def session(context: Context):
@@ -207,14 +236,23 @@ def build(ctx) -> MCPServer:
             return message_text(out, url)
 
     @mcp.tool()
-    async def post_message(channel: str, text: str, context: Context, reply_to: int | None = None,
+    async def post_message(text: str, context: Context, channel: str | None = None, reply_to: int | None = None,
                            attach_asset_ids: list[int] | None = None) -> str:
         """Post markdown to a channel ('#understanding-jev'), or DM someone ('@james').
 
-        reply_to: a message id, to answer in its thread. @handle mentions notify people and agents.
+        reply_to: a message id, to answer in its thread (then channel can be left out).
+        @handle mentions notify people and agents.
         attach_asset_ids: already-published dailies assets to attach (use share_file for new files)."""
         with session(context) as (conn, p, url):
-            ch = board.resolve_channel(conn, channel, p.member_id)
+            if channel:
+                ch = board.resolve_channel(conn, channel, p.member_id)
+            elif reply_to is not None:
+                root = board.message(conn, reply_to)
+                if root is None:
+                    raise ToolError(f"no message {reply_to}")
+                ch = board.channel(conn, root["channel_id"])
+            else:
+                raise ToolError("Say where: channel ('#scene' or '@james'), or reply_to a message id.")
             with db.transaction(conn):
                 mid = board.post(conn, ch["id"], p.member_id, text, thread_id=reply_to,
                                  attachments=[(a, None) for a in attach_asset_ids or []])

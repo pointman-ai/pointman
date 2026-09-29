@@ -298,3 +298,26 @@ def test_agent_long_poll_wakes_on_requests_and_notes(tmp_path):
         client.post(f"/api/assets/{asset}/notes", json={"body": "too dark"}, headers=phone)
         th.join(10)
         assert got["s"] < 3 and got["r"]["notes"][0] == before["notes"][0] + 1
+
+
+def test_replies_need_no_channel_and_the_directory_rides_in_the_instructions(env, monkeypatch):
+    c, scene, james = env["client"], env["scene"], env["james"]
+    text, err = call(c, james, "post_message", channel="#general", text="@scene render the loft?")
+    root = int(text.split("[")[1].split("]")[0])
+    text, err = call(c, scene, "post_message", text="On it", reply_to=root)
+    assert not err and "#general" in text
+    thread = c.get(f"/api/messages/{root}/thread", headers=james).json()
+    assert [m["body"] for m in thread["replies"]] == ["On it"]
+    _, err = call(c, scene, "post_message", text="where does this go?")
+    assert err
+
+    # MB_MCP_VARIANT=dyn: the instructions list who's here and the channels
+    from messageboard.server import mcp_tools
+    monkeypatch.setenv("MB_MCP_VARIANT", "dyn")
+    c.app.state.mcp  # built
+    import types
+    ctx = types.SimpleNamespace(db_path=c.app.state.data_dir / "board.db")
+    server = mcp_tools.build(ctx)
+    ctx.refresh_instructions()
+    text = server.instructions
+    assert "@scene" in text and "@james" in text and "#general" in text and "Who's here" in text

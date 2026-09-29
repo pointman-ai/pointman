@@ -342,6 +342,7 @@ VARIANTS = {v.name: v for v in [
     Variant("allow-v2-nosearch", prompt=wake_prompt_v2, flags=ALLOW, env={"ENABLE_TOOL_SEARCH": "false"}),
     Variant("v3", prompt=wake_prompt_v3, flags=ALLOW),
     Variant("v3-sonnet", prompt=wake_prompt_v3, flags=ALLOW, model="sonnet"),
+    Variant("v3-dyn", prompt=wake_prompt_v3, flags=ALLOW, mcp_variant="dyn"),
 ]}
 
 
