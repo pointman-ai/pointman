@@ -13,7 +13,6 @@ MENTION = re.compile(r"(?<![\w@/.])@([a-z0-9][a-z0-9_-]{0,31})", re.IGNORECASE)
 # links to a dailies file: messageboard://asset/12?v=34&t=81.5, or the web viewer's #asset-12(-v34)
 ASSET_LINK = re.compile(r"messageboard://asset/(\d+)(?:\?([^\s)\]>]*))?|/#asset-(\d+)(?:-v(\d+))?")
 CHANNEL_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
-BURST_SECONDS = 600
 KIND_LABEL = {"page": "review page", "model": "3D model", "timeline": "Resolve preview", "document": "document"}
 
 
@@ -133,19 +132,77 @@ def dm_members(conn, channel_id: int) -> list[sqlite3.Row]:
                            WHERE cm.channel_id = ? ORDER BY m.handle""", (channel_id,)).fetchall()
 
 
+UNREAD_THREAD = """
+    t.last_post_id > COALESCE((SELECT last_read FROM thread_reads WHERE thread_id = t.id AND member_id = :me), 0)
+    AND EXISTS (SELECT 1 FROM messages r WHERE (r.id = t.id OR r.thread_id = t.id) AND r.deleted = 0
+                AND r.author_id != :me
+                AND r.id > COALESCE((SELECT last_read FROM thread_reads WHERE thread_id = t.id AND member_id = :me), 0))
+"""
+
+
 def channels_for(conn, member_id: int) -> list[dict]:
-    rows = conn.execute("""
+    """Categories (channels and DMs) as the forum shows them: unread = threads with new
+    posts from someone else, mentioned = unread posts that @mention you."""
+    rows = conn.execute(f"""
         SELECT c.*, COALESCE(cm.last_read, 0) AS last_read,
-            (SELECT COUNT(*) FROM messages m WHERE m.channel_id = c.id AND m.thread_id IS NULL AND m.deleted = 0
-                AND m.author_id != :me AND m.id > COALESCE(cm.last_read, 0)) AS unread,
-            (SELECT COUNT(*) FROM mentions x JOIN messages m ON m.id = x.message_id
-                WHERE x.member_id = :me AND m.channel_id = c.id AND m.id > COALESCE(cm.last_read, 0)) AS mentioned,
-            (SELECT MAX(id) FROM messages m WHERE m.channel_id = c.id AND m.thread_id IS NULL AND m.deleted = 0)
-                AS last_message_id
+            (SELECT COUNT(*) FROM messages t WHERE t.channel_id = c.id AND t.thread_id IS NULL AND t.deleted = 0
+                AND {UNREAD_THREAD}) AS unread,
+            (SELECT COUNT(*) FROM mentions x JOIN messages r ON r.id = x.message_id
+                WHERE x.member_id = :me AND r.channel_id = c.id AND r.deleted = 0
+                AND r.id > COALESCE((SELECT last_read FROM thread_reads
+                                     WHERE thread_id = COALESCE(r.thread_id, r.id) AND member_id = :me), 0))
+                AS mentioned,
+            (SELECT COUNT(*) FROM messages t WHERE t.channel_id = c.id AND t.thread_id IS NULL AND t.deleted = 0)
+                AS thread_count,
+            (SELECT t.id FROM messages t WHERE t.channel_id = c.id AND t.thread_id IS NULL AND t.deleted = 0
+                ORDER BY t.last_post_id DESC LIMIT 1) AS latest_thread_id,
+            (SELECT MAX(id) FROM messages m WHERE m.channel_id = c.id AND m.deleted = 0) AS last_message_id
         FROM channels c LEFT JOIN channel_members cm ON cm.channel_id = c.id AND cm.member_id = :me
         WHERE c.archived = 0 AND (c.kind = 'channel' OR cm.member_id IS NOT NULL)
         ORDER BY COALESCE(c.last_message_at, c.created_at) DESC""", {"me": member_id}).fetchall()
     return [dict(r) for r in rows]
+
+
+def threads(conn, channel_id: int, member_id: int, *, before: int | None = None, limit: int = 50) -> list[dict]:
+    """A category's threads, most recently active first (page back with before=<last_post_id>)."""
+    rows = conn.execute(f"""
+        SELECT t.*, COALESCE(tr.last_read, 0) AS read_upto,
+            (SELECT COUNT(*) FROM messages r WHERE (r.id = t.id OR r.thread_id = t.id) AND r.deleted = 0
+                AND r.author_id != :me AND r.id > COALESCE(tr.last_read, 0)) AS unread,
+            (SELECT COUNT(*) FROM mentions x JOIN messages r ON r.id = x.message_id
+                WHERE x.member_id = :me AND (r.id = t.id OR r.thread_id = t.id) AND r.deleted = 0
+                AND r.id > COALESCE(tr.last_read, 0)) AS mentioned
+        FROM messages t LEFT JOIN thread_reads tr ON tr.thread_id = t.id AND tr.member_id = :me
+        WHERE t.channel_id = :cid AND t.thread_id IS NULL AND t.deleted = 0
+              AND (:before IS NULL OR t.last_post_id < :before)
+        ORDER BY t.last_post_id DESC LIMIT :limit""",
+                        {"me": member_id, "cid": channel_id, "before": before, "limit": limit}).fetchall()
+    return [dict(r) for r in rows]
+
+
+def mark_thread_read(conn, thread_id: int, member_id: int, message_id: int | None = None) -> None:
+    """Read up to message_id (default: the whole thread)."""
+    root = message(conn, thread_id)
+    root_id = root["thread_id"] or root["id"]
+    upto = message_id or conn.execute("SELECT last_post_id FROM messages WHERE id = ?", (root_id,)).fetchone()[0]
+    conn.execute("""INSERT INTO thread_reads (member_id, thread_id, last_read) VALUES (?, ?, ?)
+                    ON CONFLICT(member_id, thread_id) DO UPDATE SET last_read = MAX(last_read, excluded.last_read)""",
+                 (member_id, root_id, upto or root_id))
+
+
+_MD = re.compile(r"[*_`#>~|]+|\[([^\]]*)\]\([^)]*\)")
+
+
+def derive_title(body: str | None, attachment_names: list[str] | None = None) -> str:
+    """A title for a thread started without one: the first line of its text, else what's attached."""
+    for line in (body or "").splitlines():
+        text = " ".join(_MD.sub(lambda m: m.group(1) or "", line).split()).strip(" -:")
+        if text:
+            return text if len(text) <= 80 else text[:78].rsplit(" ", 1)[0] + "…"
+    names = [n for n in attachment_names or [] if n]
+    if names:
+        return names[0] if len(names) == 1 else f"{names[0]} and {len(names) - 1} more"
+    return "Untitled"
 
 
 def change_summary(conn, member_id: int, *, feed_since: float | None, online_seconds: float) -> dict:
@@ -187,7 +244,9 @@ def mark_read(conn, channel_id: int, member_id: int, message_id: int) -> None:
 
 def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | None = None,
          attachments: list[tuple[int, int | None]] | None = None, kind: str = "message",
-         meta: dict | None = None) -> int:
+         meta: dict | None = None, title: str | None = None) -> int:
+    """A post: a reply in thread_id, or (without one) the first post of a new thread,
+    titled `title` (or from its first line)."""
     body = (body or "").strip()
     attachments = attachments or []
     if not body and not attachments:
@@ -212,9 +271,18 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
             attachments.append((asset_id, version_id))
             attached.add(asset_id)
     t = db.now()
-    mid = conn.execute("""INSERT INTO messages (channel_id, author_id, thread_id, body, kind, meta, created_at)
-                          VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                       (channel_id, author_id, thread_id, body, kind, db.dumps(meta), t)).lastrowid
+    if thread_id is None:
+        title = " ".join((title or "").split())[:200]
+        if not title:
+            names = [r[0] for r in conn.execute(
+                f"SELECT title FROM assets WHERE id IN ({','.join('?' * len(attachments))})",
+                [a for a, _ in attachments])] if attachments else []
+            title = derive_title(body, names)
+    else:
+        title = None
+    mid = conn.execute("""INSERT INTO messages (channel_id, author_id, thread_id, body, kind, meta, created_at, title)
+                          VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                       (channel_id, author_id, thread_id, body, kind, db.dumps(meta), t, title)).lastrowid
     for i, (asset_id, version_id) in enumerate(attachments):
         conn.execute("INSERT INTO message_attachments (message_id, position, asset_id, version_id) VALUES (?, ?, ?, ?)",
                      (mid, i, asset_id, version_id))
@@ -223,12 +291,27 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
         if m and m["id"] != author_id:
             conn.execute("INSERT OR IGNORE INTO mentions (message_id, member_id) VALUES (?, ?)", (mid, m["id"]))
     if thread_id is not None:
-        conn.execute("UPDATE messages SET reply_count = reply_count + 1, last_reply_at = ? WHERE id = ?",
-                     (t, thread_id))
+        conn.execute("UPDATE messages SET reply_count = reply_count + 1, last_reply_at = ?, last_post_id = ? "
+                     "WHERE id = ?", (t, mid, thread_id))
+    else:
+        conn.execute("UPDATE messages SET last_post_id = ? WHERE id = ?", (mid, mid))
     conn.execute("UPDATE channels SET last_message_at = ? WHERE id = ?", (t, channel_id))
     mark_read(conn, channel_id, author_id, mid)
+    mark_thread_read(conn, thread_id or mid, author_id, mid)
     touch(conn, author_id)
     return mid
+
+
+def rename_thread(conn, thread_id: int, member_id: int, title: str, *, admin: bool = False) -> None:
+    root = message(conn, thread_id)
+    if root["thread_id"] is not None:
+        raise BoardError("only a thread's first post has a title")
+    if root["author_id"] != member_id and not admin:
+        raise BoardError("only whoever started a thread can rename it")
+    title = " ".join((title or "").split())[:200]
+    if not title:
+        raise BoardError("a thread needs a title")
+    conn.execute("UPDATE messages SET title = ? WHERE id = ?", (title, root["id"]))
 
 
 def linked_assets(conn, text: str) -> list[tuple[int, int | None]]:
@@ -359,17 +442,18 @@ def _tc(seconds: float) -> str:
     return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
 
 
-def discussion_channel(conn, asset_id: int) -> int:
-    """Where a file is being talked about: the channel it was last posted in, else its project's."""
-    row = conn.execute("""SELECT m.channel_id FROM message_attachments ma JOIN messages m ON m.id = ma.message_id
-                          JOIN channels c ON c.id = m.channel_id
+def discussion_thread(conn, asset_id: int) -> tuple[int, int | None]:
+    """Where a file is being talked about: (channel, thread) of the thread it was last posted
+    in, else (its project's category, None) for a new thread."""
+    row = conn.execute("""SELECT m.channel_id, COALESCE(m.thread_id, m.id) AS thread FROM message_attachments ma
+                          JOIN messages m ON m.id = ma.message_id JOIN channels c ON c.id = m.channel_id
                           WHERE ma.asset_id = ? AND m.deleted = 0 AND c.kind = 'channel'
                           ORDER BY m.id DESC LIMIT 1""", (asset_id,)).fetchone()
     if row:
-        return row["channel_id"]
+        return row["channel_id"], row["thread"]
     slug = conn.execute("SELECT p.slug FROM assets a JOIN projects p ON p.id = a.project_id WHERE a.id = ?",
                         (asset_id,)).fetchone()["slug"]
-    return channel_for_project(conn, slug)
+    return channel_for_project(conn, slug), None
 
 
 def add_note(conn, asset_id: int, author_id: int, author_handle: str, body: str, *, version_id: int | None = None,
@@ -394,8 +478,9 @@ def add_note(conn, asset_id: int, author_id: int, author_handle: str, body: str,
         if x is not None and y is not None:
             where += f" · pinned at {round(x * 100)}% across, {round(y * 100)}% down"
         context = f"📝 Note on **{a['title']}**" + (f" v{number['number']}" if number else "") + where
-        mid = post(conn, discussion_channel(conn, asset_id), author_id, f"{body}\n\n{context}",
-                   attachments=[(asset_id, version_id)], kind="note",
+        channel_id, thread_id = discussion_thread(conn, asset_id)
+        mid = post(conn, channel_id, author_id, f"{body}\n\n{context}", thread_id=thread_id,
+                   attachments=[(asset_id, version_id)], kind="note", title=f"Notes on {a['title']}",
                    meta={"note_id": nid, "asset_id": asset_id, "version_id": version_id, "timecode": timecode,
                          "x": x, "y": y})
         conn.execute("UPDATE notes SET message_id = ? WHERE id = ?", (mid, nid))
@@ -472,46 +557,102 @@ def active_runs(conn, *, channel_id: int | None = None) -> list[sqlite3.Row]:
 # ---------------------------------------------------------------- dailies -> channels
 
 
-def _describe(assets: list[sqlite3.Row], numbers: dict[int, int], folder: str) -> str:
-    if len(assets) == 1:
-        a = assets[0]
-        n = numbers.get(a["id"], 1)
-        label = KIND_LABEL.get(a["kind"], a["kind"])
-        if a["kind"] == "timeline":
-            return f"Preview render of **{a['title']}**" + (f" (v{n})" if n > 1 else "")
-        if n > 1:
-            return f"**{a['title']}** has a new version (v{n})"
-        return f"New {label}: **{a['title']}**" + (f" in `{folder}`" if folder else "")
-    kinds: dict[str, int] = {}
-    for a in assets:
-        kinds[a["kind"]] = kinds.get(a["kind"], 0) + 1
-    summary = ", ".join(f"{n} {KIND_LABEL.get(k, k)}{'s' if n > 1 and not k.endswith('s') else ''}"
-                        for k, n in sorted(kinds.items(), key=lambda kv: -kv[1]))
-    return f"**{len(assets)} new** in `{folder or 'the project root'}`: {summary}"
+def announce(conn, *, asset_id: int, version_id: int, author_id: int, channel_id: int,
+             thread_id: int | None = None, text: str | None = None, title: str | None = None,
+             caption: str | None = None) -> int:
+    """Post a file someone chose to share: a reply in `thread_id`, or a new thread in the
+    category (titled `title`, or after the file). Nothing is posted on its own any more."""
+    a = conn.execute("SELECT a.* FROM assets a WHERE a.id = ?", (asset_id,)).fetchone()
+    return post(conn, channel_id, author_id, text or caption or "", thread_id=thread_id,
+                attachments=[(asset_id, version_id)], kind="message", meta={"shared": a["path"]},
+                title=title or (None if text else a["title"]))
 
 
-def announce(conn, *, asset_id: int, version_id: int, author_id: int, caption: str | None = None,
-             channel_id: int | None = None, thread_id: int | None = None, text: str | None = None) -> int:
-    """Post a newly published version to the board.
+# ---------------------------------------------------------------- syncs (auto-publishing, opt-in)
 
-    With `channel_id` (a file someone shared on purpose) it's their message, with
-    their text. Otherwise it goes to the project's channel as a dailies update,
-    and files landing in the same folder within a few minutes share one message
-    instead of flooding the channel."""
-    a = conn.execute("SELECT a.*, p.slug FROM assets a JOIN projects p ON p.id = a.project_id WHERE a.id = ?",
-                     (asset_id,)).fetchone()
-    folder = "/".join(a["path"].split("/")[1:-1])
-    if channel_id is not None:
-        return post(conn, channel_id, author_id, text or caption or "", thread_id=thread_id,
-                    attachments=[(asset_id, version_id)], kind="message", meta={"shared": a["path"]})
-    cid = channel_for_project(conn, a["slug"])
+SYNC_BURST = 600   # files from one sync within this many seconds share a post
+
+
+def clean_path(path: str) -> str:
+    p = (path or "").strip().strip("/")
+    if p.startswith("~/Documents/youtube/"):
+        p = p[len("~/Documents/youtube/"):]
+    if not p or p.startswith("~") or ".." in p.split("/"):
+        raise BoardError(f"{path!r}: give a path under the Mac's folder, e.g. scene/renders")
+    return p
+
+
+def syncs(conn, *, active_only: bool = False) -> list[dict]:
+    rows = conn.execute(f"""SELECT s.*, c.name AS channel_name, c.kind AS channel_kind, t.title AS thread_title,
+                                   m.handle AS created_by_handle
+                            FROM syncs s JOIN channels c ON c.id = s.channel_id JOIN messages t ON t.id = s.thread_id
+                            LEFT JOIN members m ON m.id = s.created_by
+                            {'WHERE s.paused = 0' if active_only else ''} ORDER BY s.path""").fetchall()
+    return [dict(r) for r in rows]
+
+
+def sync_for(conn, path: str) -> dict | None:
+    """The active sync that covers a file or folder (the most specific one)."""
+    best = None
+    for s in syncs(conn, active_only=True):
+        if path == s["path"] or path.startswith(s["path"] + "/"):
+            if best is None or len(s["path"]) > len(best["path"]):
+                best = s
+    return best
+
+
+def add_sync(conn, path: str, member_id: int, *, channel_id: int, thread_id: int | None = None,
+             title: str | None = None, include_existing: bool = False) -> int:
+    """Publish a folder or file into a thread whenever it changes. Without a thread, one is
+    started in the category (titled `title`) that says what's synced there."""
+    path = clean_path(path)
+    ch = channel(conn, channel_id)
+    if not can_see(conn, ch, member_id):
+        raise BoardError("that's someone else's DM")
+    if conn.execute("SELECT 1 FROM syncs WHERE path = ?", (path,)).fetchone():
+        raise BoardError(f"{path} is already synced (stop that sync first to move it)")
+    if thread_id is None:
+        thread_id = post(conn, channel_id, member_id,
+                         f"↻ Auto-syncing `{path}` here: new and changed files are posted as they're saved.",
+                         title=title or f"{path.rsplit('/', 1)[-1]} (auto-synced)", kind="sync",
+                         meta={"sync_path": path})
+    else:
+        root = message(conn, thread_id)
+        thread_id = root["thread_id"] or root["id"]
+        if root["channel_id"] != channel_id:
+            channel_id = root["channel_id"]
+        post(conn, channel_id, member_id, f"↻ Auto-syncing `{path}` into this thread from now on.",
+             thread_id=thread_id, kind="sync", meta={"sync_path": path})
+    return conn.execute("""INSERT INTO syncs (path, channel_id, thread_id, created_by, created_at, include_existing)
+                           VALUES (?, ?, ?, ?, ?, ?)""",
+                        (path, channel_id, thread_id, member_id, db.now(), int(include_existing))).lastrowid
+
+
+def remove_sync(conn, sync_id: int, member_id: int) -> dict:
+    row = conn.execute("SELECT * FROM syncs WHERE id = ?", (sync_id,)).fetchone()
+    if row is None:
+        raise BoardError(f"no sync {sync_id}")
+    conn.execute("DELETE FROM syncs WHERE id = ?", (sync_id,))
+    post(conn, row["channel_id"], member_id, f"Stopped auto-syncing `{row['path']}`.", thread_id=row["thread_id"],
+         kind="sync", meta={"sync_path": row["path"], "stopped": True})
+    return dict(row)
+
+
+def sync_post(conn, sync_id: int, asset_id: int, version_id: int, author_id: int) -> int | None:
+    """A synced file changed: post the new version in the sync's thread. Files arriving
+    together (a batch of renders) share one post instead of flooding the thread."""
+    s = conn.execute("SELECT * FROM syncs WHERE id = ?", (sync_id,)).fetchone()
+    if s is None:
+        return None
+    t = db.now()
+    conn.execute("UPDATE syncs SET last_synced_at = ? WHERE id = ?", (t, sync_id))
+    a = conn.execute("SELECT * FROM assets WHERE id = ?", (asset_id,)).fetchone()
     number = conn.execute("SELECT number FROM versions WHERE id = ?", (version_id,)).fetchone()["number"]
-    last = conn.execute("""SELECT * FROM messages WHERE channel_id = ? AND thread_id IS NULL AND deleted = 0
-                           ORDER BY id DESC LIMIT 1""", (cid,)).fetchone()
+    last = conn.execute("""SELECT * FROM messages WHERE thread_id = ? AND deleted = 0 ORDER BY id DESC LIMIT 1""",
+                        (s["thread_id"],)).fetchone()
     meta = db.loads(last["meta"], {}) if last else {}
-    if (last and not caption and last["kind"] == "dailies" and last["author_id"] == author_id
-            and meta.get("folder") == folder and not meta.get("caption")
-            and db.now() - (last["edited_at"] or last["created_at"]) < BURST_SECONDS):
+    if (last and last["kind"] == "sync" and meta.get("sync_id") == sync_id and last["author_id"] == author_id
+            and t - (last["edited_at"] or last["created_at"]) < SYNC_BURST):
         existing = conn.execute("SELECT position FROM message_attachments WHERE message_id = ? AND asset_id = ?",
                                 (last["id"], asset_id)).fetchone()
         if existing:
@@ -520,57 +661,29 @@ def announce(conn, *, asset_id: int, version_id: int, author_id: int, caption: s
         else:
             pos = conn.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM message_attachments WHERE message_id = ?",
                                (last["id"],)).fetchone()[0]
-            conn.execute("INSERT INTO message_attachments (message_id, position, asset_id, version_id) VALUES (?, ?, ?, ?)",
-                         (last["id"], pos, asset_id, version_id))
-        rows = conn.execute("""SELECT a.*, v.number FROM message_attachments ma JOIN assets a ON a.id = ma.asset_id
-                               LEFT JOIN versions v ON v.id = ma.version_id WHERE ma.message_id = ? ORDER BY position""",
-                            (last["id"],)).fetchall()
-        body = _describe(rows, {r["id"]: r["number"] or 1 for r in rows}, folder)
-        t = db.now()
-        conn.execute("UPDATE messages SET body = ?, edited_at = ? WHERE id = ?", (body, t, last["id"]))
-        conn.execute("UPDATE channels SET last_message_at = ? WHERE id = ?", (t, cid))
+            conn.execute("INSERT INTO message_attachments (message_id, position, asset_id, version_id) "
+                         "VALUES (?, ?, ?, ?)", (last["id"], pos, asset_id, version_id))
+        n = conn.execute("SELECT COUNT(*) FROM message_attachments WHERE message_id = ?", (last["id"],)).fetchone()[0]
+        conn.execute("UPDATE messages SET body = ?, edited_at = ? WHERE id = ?",
+                     (f"↻ {n} files updated in `{s['path']}`", t, last["id"]))
+        conn.execute("UPDATE messages SET last_reply_at = ? WHERE id = ?", (t, s["thread_id"]))
+        conn.execute("UPDATE channels SET last_message_at = ? WHERE id = ?", (t, s["channel_id"]))
         return last["id"]
-    body = _describe([a], {a["id"]: number}, folder)
-    if caption:
-        body += f"\n\n{caption}"
-    return post(conn, cid, author_id, body, attachments=[(asset_id, version_id)], kind="dailies",
-                meta={"folder": folder, "project": a["slug"], "caption": bool(caption)})
+    what = f"`{a['path']}`" + (f" (v{number})" if number > 1 else "")
+    return post(conn, s["channel_id"], author_id, f"↻ {'Updated' if number > 1 else 'New'}: {what}",
+                thread_id=s["thread_id"], attachments=[(asset_id, version_id)], kind="sync",
+                meta={"sync_id": sync_id, "sync_path": s["path"]})
 
 
-def backfill(conn) -> int:
-    """One-off, for a board made from a dailies (v1) library: post what's already
-    there into the project channels, one message per folder, in date order, and
-    mark it read. Does nothing once there are any messages."""
-    if conn.execute("SELECT 1 FROM messages LIMIT 1").fetchone():
-        return 0
-    rows = conn.execute("""SELECT a.*, p.slug, v.created_at AS published, v.number FROM assets a
-                           JOIN projects p ON p.id = a.project_id JOIN versions v ON v.id = a.latest_version_id
-                           WHERE p.slug != 'board' ORDER BY v.created_at""").fetchall()
-    if not rows:
-        return 0
-    mac = db.ensure_member(conn, "mac", "Mac", "agent",
-                           "The Mac: publishes new work from ~/Documents/youtube and renders Resolve previews.")
-    groups: dict[tuple[str, str], list] = {}
-    for a in rows:
-        folder = "/".join(a["path"].split("/")[1:-1])
-        groups.setdefault((a["slug"], folder), []).append(a)
-    posted = 0
-    for (slug, folder), assets in sorted(groups.items(), key=lambda kv: kv[1][-1]["published"]):
-        cid = channel_for_project(conn, slug)
-        body = _describe(assets, {a["id"]: a["number"] for a in assets}, folder)
-        t = assets[-1]["published"]
-        mid = conn.execute("""INSERT INTO messages (channel_id, author_id, body, kind, meta, created_at)
-                              VALUES (?, ?, ?, 'dailies', ?, ?)""",
-                           (cid, mac, body, db.dumps({"folder": folder, "project": slug, "backfill": True}), t)
-                           ).lastrowid
-        for i, a in enumerate(assets):
-            conn.execute("INSERT INTO message_attachments (message_id, position, asset_id, version_id) VALUES (?, ?, ?, ?)",
-                         (mid, i, a["id"], a["latest_version_id"]))
-        conn.execute("UPDATE channels SET last_message_at = MAX(COALESCE(last_message_at, 0), ?) WHERE id = ?", (t, cid))
-        posted += 1
-    top = conn.execute("SELECT MAX(id) FROM messages").fetchone()[0]
-    for human in conn.execute("SELECT id FROM members WHERE kind = 'human'").fetchall():
-        for c in conn.execute("SELECT id FROM channels").fetchall():
-            mark_read(conn, c["id"], human["id"], top)
-        advance_inbox(conn, human["id"], top)
-    return posted
+def series_thread(conn, channel_id: int, author_id: int, series: str, title: str) -> int:
+    """The thread a recurring kind of post goes to (e.g. Resolve previews for a project),
+    made the first time."""
+    row = conn.execute("""SELECT id FROM messages WHERE channel_id = ? AND thread_id IS NULL AND deleted = 0
+                          AND json_extract(meta, '$.series') = ? ORDER BY id DESC LIMIT 1""",
+                       (channel_id, series)).fetchone()
+    if row:
+        return row["id"]
+    return post(conn, channel_id, author_id, f"{title}: new versions are posted here.", title=title,
+                meta={"series": series})
+
+

@@ -163,9 +163,31 @@ CREATE TABLE IF NOT EXISTS messages (
     edited_at REAL,
     deleted INTEGER NOT NULL DEFAULT 0,
     reply_count INTEGER NOT NULL DEFAULT 0,
-    last_reply_at REAL
+    last_reply_at REAL,
+    title TEXT,                 -- a thread's first post: the thread's title (forum style)
+    last_post_id INTEGER        -- a thread's first post: its newest post (for ordering and unread)
 );
 CREATE INDEX IF NOT EXISTS messages_channel ON messages(channel_id, id);
+-- folders or files on the Mac that are published into a thread whenever they change
+CREATE TABLE IF NOT EXISTS syncs (
+    id INTEGER PRIMARY KEY,
+    path TEXT NOT NULL,                      -- relative to the Mac's root: a folder (all of it) or one file
+    channel_id INTEGER NOT NULL REFERENCES channels(id),
+    thread_id INTEGER NOT NULL REFERENCES messages(id),
+    created_by INTEGER REFERENCES members(id),
+    created_at REAL NOT NULL,
+    include_existing INTEGER NOT NULL DEFAULT 0,   -- also post what's there now (the Mac does it once)
+    backfilled_at REAL,
+    paused INTEGER NOT NULL DEFAULT 0,
+    last_synced_at REAL
+);
+-- where each member has read up to in each thread
+CREATE TABLE IF NOT EXISTS thread_reads (
+    member_id INTEGER NOT NULL REFERENCES members(id),
+    thread_id INTEGER NOT NULL REFERENCES messages(id),
+    last_read INTEGER NOT NULL,
+    PRIMARY KEY (member_id, thread_id)
+);
 CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id, id);
 CREATE TABLE IF NOT EXISTS message_attachments (
     message_id INTEGER NOT NULL REFERENCES messages(id),
@@ -243,6 +265,24 @@ def migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE notes ADD COLUMN message_id INTEGER REFERENCES messages(id)")
     if "wake" not in _columns(conn, "members"):
         conn.execute("ALTER TABLE members ADD COLUMN wake INTEGER NOT NULL DEFAULT 0")
+    if "title" not in _columns(conn, "messages"):
+        # the board becomes a forum: every top-level message starts a thread with a title,
+        # and everything before the switch counts as read
+        conn.execute("ALTER TABLE messages ADD COLUMN title TEXT")
+        conn.execute("ALTER TABLE messages ADD COLUMN last_post_id INTEGER")
+        from .board import derive_title
+
+        for m in conn.execute("SELECT id, body FROM messages WHERE thread_id IS NULL").fetchall():
+            names = [r[0] for r in conn.execute("""SELECT a.title FROM message_attachments ma
+                                                   JOIN assets a ON a.id = ma.asset_id WHERE ma.message_id = ?
+                                                   ORDER BY ma.position""", (m["id"],))]
+            last = conn.execute("SELECT MAX(id) FROM messages WHERE thread_id = ?", (m["id"],)).fetchone()[0]
+            conn.execute("UPDATE messages SET title = ?, last_post_id = ? WHERE id = ?",
+                         (derive_title(m["body"], names), last or m["id"], m["id"]))
+        conn.execute("""INSERT OR IGNORE INTO thread_reads (member_id, thread_id, last_read)
+                        SELECT mb.id, m.id, m.last_post_id FROM members mb, messages m WHERE m.thread_id IS NULL""")
+    conn.execute("CREATE INDEX IF NOT EXISTS messages_threads ON messages(channel_id, last_post_id) "
+                 "WHERE thread_id IS NULL")
     if "s3_upload_id" not in _columns(conn, "uploads"):
         conn.execute("ALTER TABLE uploads ADD COLUMN s3_upload_id TEXT")
         conn.execute("ALTER TABLE uploads ADD COLUMN part_size INTEGER")

@@ -181,8 +181,37 @@ class AttachmentRef(BaseModel):
 
 class MessageIn(BaseModel):
     body: str = ""
-    thread_id: int | None = None
+    thread_id: int | None = None     # a reply in this thread; without it, the start of a new thread
+    title: str | None = None         # the new thread's title (else from its first line)
     attachments: list[AttachmentRef] = []
+
+
+class ThreadIn(BaseModel):
+    title: str
+    body: str = ""
+    attachments: list[AttachmentRef] = []
+
+
+class RenameIn(BaseModel):
+    title: str
+
+
+class ThreadReadIn(BaseModel):
+    message_id: int | None = None     # read up to here (default: all of it)
+
+
+class SyncIn(BaseModel):
+    path: str
+    channel_id: int | None = None
+    channel: str | None = None       # '#scene' or '@james', instead of channel_id
+    thread_id: int | None = None     # an existing thread; else a new one titled `title`
+    title: str | None = None
+    include_existing: bool = False
+
+
+class SyncPatch(BaseModel):
+    paused: bool | None = None
+    backfilled: bool | None = None
 
 
 class EditIn(BaseModel):
@@ -321,13 +350,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     data_dir.mkdir(parents=True, exist_ok=True)
     db_path = data_dir / "board.db"
     db.init(db_path)
-    conn0 = db.connect(db_path)
-    try:
-        with db.transaction(conn0):
-            if n := board.backfill(conn0):
-                log.info("posted %d folders of existing dailies into their channels", n)
-    finally:
-        conn0.close()
     storage = from_env(data_dir)
     secret = load_secret(data_dir)
     upload_dir = data_dir / "uploads"
@@ -1018,22 +1040,37 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     def announce_publish(conn, asset_id: int, version_id: int, p: Principal, body: PublishIn,
                          deduped: bool) -> int | None:
-        """Put a publish on the board: where the requester asked (a shared file), or
-        as a dailies update in the project's channel."""
-        rid = (body.post or {}).get("request_id")
-        req = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone() if rid else None
-        params = db.loads(req["params"], {}) if req else {}
+        """Put a publish on the board, only where someone asked for it:
+        {"request_id": n}  a file an agent or the app shared (its thread, or a new thread),
+        {"sync_id": n}     a synced folder or file changed (the sync's thread),
+        {"channel_id", "thread_id", "title", "text"}  `mb push` straight to a thread.
+        A Resolve preview someone asked for goes to the project's "Resolve previews" thread.
+        Anything else is just stored: it's on the board once someone shares it."""
+        post = body.post or {}
         try:
             with db.transaction(conn):
-                if req and params.get("channel_id"):
-                    return board.announce(conn, asset_id=asset_id, version_id=version_id,
-                                          author_id=req["member_id"] or p.member_id,
-                                          channel_id=params["channel_id"], thread_id=params.get("thread_id"),
-                                          text=params.get("text"), caption=body.caption)
-                if deduped:
-                    return None
-                return board.announce(conn, asset_id=asset_id, version_id=version_id, author_id=p.member_id,
-                                      caption=body.caption)
+                if post.get("sync_id"):
+                    return None if deduped else board.sync_post(conn, post["sync_id"], asset_id, version_id,
+                                                                  p.member_id)
+                rid = post.get("request_id")
+                req = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone() if rid else None
+                params = db.loads(req["params"], {}) if req else post
+                author = (req["member_id"] if req else None) or p.member_id
+                if params.get("channel_id") or params.get("thread_id"):
+                    cid = params.get("channel_id")
+                    if params.get("thread_id"):
+                        cid = board.message(conn, params["thread_id"])["channel_id"]
+                    return board.announce(conn, asset_id=asset_id, version_id=version_id, author_id=author,
+                                          channel_id=cid, thread_id=params.get("thread_id"),
+                                          text=params.get("text"), title=params.get("title"), caption=body.caption)
+                if req and req["kind"] == "resolve_render" and not deduped:
+                    slug = conn.execute("SELECT p.slug FROM assets a JOIN projects p ON p.id = a.project_id "
+                                        "WHERE a.id = ?", (asset_id,)).fetchone()["slug"]
+                    cid = board.channel_for_project(conn, slug)
+                    tid = board.series_thread(conn, cid, p.member_id, f"resolve:{slug}", "Resolve previews")
+                    return board.announce(conn, asset_id=asset_id, version_id=version_id, author_id=author,
+                                          channel_id=cid, thread_id=tid, caption=body.caption)
+                return None
         except board.BoardError as e:
             log.warning("couldn't post asset %s to the board: %s", asset_id, e)
             return None
@@ -1221,6 +1258,16 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             else:
                 entries.append({"name": rest, "path": fp, "dir": False, "size": f.get("size"),
                                 "mtime": f.get("mtime"), "kind": f.get("kind")})
+        active = board.syncs(conn)
+
+        def synced(path_: str) -> dict | None:
+            best = None
+            for sy in active:
+                if path_ == sy["path"] or path_.startswith(sy["path"] + "/"):
+                    if best is None or len(sy["path"]) > len(best["path"]):
+                        best = sy
+            return {"id": best["id"], "path": best["path"], "thread_id": best["thread_id"],
+                    "thread_title": best["thread_title"], "paused": bool(best["paused"])} if best else None
         published = {}
         if entries:
             paths = [e["path"] for e in entries]
@@ -1231,6 +1278,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     published[a["path"]] = a["id"]
         for e in entries:
             e["asset_id"] = published.get(e["path"])
+            e["sync"] = synced(e["path"])
+        for d in dirs.values():
+            d["sync"] = synced(d["path"])
+            d["contains_sync"] = any(sy["path"].startswith(d["path"] + "/") for sy in active)
         entries.sort(key=lambda e: -(e["mtime"] or 0))
         return {"updated_at": row["updated_at"], "root": row["root"], "path": path.strip("/"),
                 "entries": sorted(dirs.values(), key=lambda d: -d["mtime"]) + entries}
@@ -1312,6 +1363,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 "author": authors.get(r["author_id"]), "body": r["body"], "kind": r["kind"],
                 "meta": db.loads(r["meta"], {}) or {}, "created_at": r["created_at"], "edited_at": r["edited_at"],
                 "deleted": bool(r["deleted"]), "reply_count": r["reply_count"], "last_reply_at": r["last_reply_at"],
+                "title": r["title"],
                 "attachments": attachments, "attachment_count": len(by_msg.get(r["id"], [])),
                 "reactions": reactions.get(r["id"], []), "mentions": mentions.get(r["id"], []),
             })
@@ -1343,9 +1395,47 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                         "body": preview(row["body"]), "created_at": row["created_at"],
                         "attachment_count": row["atts"]}
         out["last_message"] = last
+        out["thread_count"] = c.get("thread_count", 0)
+        latest = None
+        if c.get("latest_thread_id"):
+            t = conn.execute("SELECT id, title FROM messages WHERE id = ?", (c["latest_thread_id"],)).fetchone()
+            if t:
+                latest = {"id": t["id"], "title": t["title"]}
+        out["latest_thread"] = latest
         return out
 
+    def thread_out(conn, t: dict, me: int) -> dict:
+        """A thread as the category list shows it."""
+        root = messages_out(conn, [conn.execute("SELECT * FROM messages WHERE id = ?", (t["id"],)).fetchone()],
+                            me, attachment_limit=4)[0]
+        last = None
+        if t["last_post_id"] and t["last_post_id"] != t["id"]:
+            row = conn.execute("""SELECT m.body, m.created_at, a.handle, a.name FROM messages m
+                                  JOIN members a ON a.id = m.author_id WHERE m.id = ?""",
+                               (t["last_post_id"],)).fetchone()
+            if row:
+                last = {"author": row["handle"], "author_name": row["name"], "body": preview(row["body"]),
+                        "created_at": row["created_at"]}
+        sync = conn.execute("SELECT id, path, paused FROM syncs WHERE thread_id = ? ORDER BY id LIMIT 1",
+                            (t["id"],)).fetchone()
+        return {"id": t["id"], "channel_id": t["channel_id"], "title": t["title"] or "Untitled",
+                "author": root["author"], "created_at": t["created_at"], "kind": t["kind"],
+                "last_post_id": t["last_post_id"], "last_post_at": t["last_reply_at"] or t["created_at"],
+                "reply_count": t["reply_count"], "unread": t.get("unread", 0), "mentions": t.get("mentioned", 0),
+                "preview": preview(root["body"]), "last_post": last, "attachments": root["attachments"],
+                "attachment_count": root["attachment_count"],
+                "sync": {"id": sync["id"], "path": sync["path"], "paused": bool(sync["paused"])} if sync else None}
+
+    def sync_out(s: dict) -> dict:
+        return {"id": s["id"], "path": s["path"], "channel_id": s["channel_id"],
+                "channel_title": f"#{s['channel_name']}" if s["channel_kind"] != "dm" else "a DM",
+                "thread_id": s["thread_id"], "thread_title": s["thread_title"],
+                "created_by": s.get("created_by_handle"), "created_at": s["created_at"],
+                "include_existing": bool(s["include_existing"]), "backfilled_at": s["backfilled_at"],
+                "paused": bool(s["paused"]), "last_synced_at": s["last_synced_at"]}
+
     ctx.member_out, ctx.messages_out, ctx.channel_out, ctx.preview = member_out, messages_out, channel_out, preview
+    ctx.thread_out, ctx.sync_out = thread_out, sync_out
 
     @app.exception_handler(board.BoardError)
     async def board_error(request: Request, exc: board.BoardError):
@@ -1467,13 +1557,130 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.post("/api/channels/{cid}/messages")
     def post_message(cid: int, body: MessageIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
         with db.transaction(conn):
-            mid = board.post(conn, cid, p.member_id, body.body, thread_id=body.thread_id,
+            mid = board.post(conn, cid, p.member_id, body.body, thread_id=body.thread_id, title=body.title,
                              attachments=[(a.asset_id, a.version_id) for a in body.attachments])
         return messages_out(conn, [board.message(conn, mid)], p.member_id, attachment_limit=None)[0]
 
+    # ------------------------------------------------------------ threads (the forum)
+
+    def visible_channel(conn, cid: int, p: Principal):
+        ch = board.channel(conn, cid)
+        if not board.can_see(conn, ch, p.member_id):
+            raise HTTPException(404, "no such channel")
+        return ch
+
+    @app.get("/api/channels/{cid}/threads")
+    def list_threads(cid: int, before: int | None = None, limit: int = Query(40, le=200),
+                     p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """A category's threads, most recently active first; page back with before=<last_post_id>."""
+        visible_channel(conn, cid, p)
+        rows = board.threads(conn, cid, p.member_id, before=before, limit=limit)
+        return {"threads": [thread_out(conn, t, p.member_id) for t in rows], "has_more": len(rows) == limit}
+
+    @app.post("/api/channels/{cid}/threads")
+    def start_thread(cid: int, body: ThreadIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        if not body.title.strip():
+            raise HTTPException(400, "a thread needs a title")
+        with db.transaction(conn):
+            mid = board.post(conn, cid, p.member_id, body.body, title=body.title,
+                             attachments=[(a.asset_id, a.version_id) for a in body.attachments])
+        return one_thread(conn, mid, p)
+
+    def one_thread(conn, tid: int, p: Principal) -> dict:
+        m = visible_message(conn, tid, p)
+        root_id = m["thread_id"] or m["id"]
+        row = next((t for t in board.threads(conn, m["channel_id"], p.member_id, limit=100000) if t["id"] == root_id),
+                   None)
+        if row is None:
+            raise HTTPException(404, "no such thread")
+        return thread_out(conn, row, p.member_id)
+
+    @app.get("/api/threads/{tid}")
+    def get_forum_thread(tid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """A thread: its summary (title, sync) and every post, first to last."""
+        info = one_thread(conn, tid, p)
+        root, replies = board.thread(conn, tid)
+        posts = messages_out(conn, [root, *[r for r in replies if not r["deleted"]]], p.member_id)
+        return {"thread": info, "posts": posts}
+
+    @app.post("/api/threads/{tid}/posts")
+    def reply(tid: int, body: MessageIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        m = visible_message(conn, tid, p)
+        with db.transaction(conn):
+            mid = board.post(conn, m["channel_id"], p.member_id, body.body, thread_id=m["thread_id"] or m["id"],
+                             attachments=[(a.asset_id, a.version_id) for a in body.attachments])
+        return messages_out(conn, [board.message(conn, mid)], p.member_id, attachment_limit=None)[0]
+
+    @app.post("/api/threads/{tid}/read")
+    def read_thread(tid: int, body: ThreadReadIn | None = None, p: Principal = Depends(viewer),
+                    conn=Depends(get_db)):
+        visible_message(conn, tid, p)
+        board.mark_thread_read(conn, tid, p.member_id, body.message_id if body else None)
+        return {"ok": True}
+
+    @app.patch("/api/threads/{tid}")
+    def rename(tid: int, body: RenameIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        visible_message(conn, tid, p)
+        with db.transaction(conn):
+            board.rename_thread(conn, tid, p.member_id, body.title, admin=p.admin)
+        return one_thread(conn, tid, p)
+
+    # ------------------------------------------------------------ syncs (auto-publishing, opt-in)
+
+    def sync_target(conn, body, p: Principal) -> int:
+        if body.thread_id is not None:
+            return visible_message(conn, body.thread_id, p)["channel_id"]
+        if body.channel_id is not None:
+            return visible_channel(conn, body.channel_id, p)["id"]
+        if body.channel:
+            return board.resolve_channel(conn, body.channel, p.member_id)["id"]
+        raise HTTPException(400, "say where: thread_id, or a channel (a new thread there)")
+
+    @app.get("/api/syncs")
+    def list_syncs(p: Principal = Depends(viewer), conn=Depends(get_db)):
+        return [sync_out(s) for s in board.syncs(conn)]
+
+    @app.post("/api/syncs")
+    def new_sync(body: SyncIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """Publish a folder or file on the Mac into a thread whenever it changes."""
+        try:
+            with db.transaction(conn):
+                cid = sync_target(conn, body, p)
+                sid = board.add_sync(conn, body.path, p.member_id, channel_id=cid, thread_id=body.thread_id,
+                                     title=body.title, include_existing=body.include_existing)
+        except board.BoardError as e:
+            raise HTTPException(400, str(e)) from e
+        return next(sync_out(s) for s in board.syncs(conn) if s["id"] == sid)
+
+    @app.delete("/api/syncs/{sid}")
+    def delete_sync(sid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        try:
+            with db.transaction(conn):
+                board.remove_sync(conn, sid, p.member_id)
+        except board.BoardError as e:
+            raise HTTPException(404, str(e)) from e
+        return {"deleted": sid}
+
+    @app.patch("/api/syncs/{sid}")
+    def patch_sync(sid: int, body: SyncPatch, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        if conn.execute("SELECT 1 FROM syncs WHERE id = ?", (sid,)).fetchone() is None:
+            raise HTTPException(404, f"no sync {sid}")
+        if body.paused is not None:
+            conn.execute("UPDATE syncs SET paused = ? WHERE id = ?", (int(body.paused), sid))
+        if body.backfilled:
+            conn.execute("UPDATE syncs SET backfilled_at = ? WHERE id = ?", (db.now(), sid))
+        return next(sync_out(s) for s in board.syncs(conn) if s["id"] == sid)
+
     @app.post("/api/channels/{cid}/read")
     def read_channel(cid: int, body: ReadIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        board.mark_read(conn, cid, p.member_id, body.message_id)
+        """Mark a category read: every thread started up to message_id (older apps send the
+        newest top-level message they've shown)."""
+        visible_channel(conn, cid, p)
+        with db.transaction(conn):
+            board.mark_read(conn, cid, p.member_id, body.message_id)
+            for t in conn.execute("SELECT id, last_post_id FROM messages WHERE channel_id = ? AND thread_id IS NULL "
+                                  "AND id <= ?", (cid, body.message_id)).fetchall():
+                board.mark_thread_read(conn, t["id"], p.member_id, t["last_post_id"])
         return {"ok": True}
 
     def visible_message(conn, mid: int, p: Principal):
@@ -1581,7 +1788,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             def agent_state() -> dict:
                 queued = [r[0] for r in conn.execute("SELECT id FROM requests WHERE status = 'queued' ORDER BY id")]
                 notes = conn.execute("SELECT COUNT(*), MAX(updated_at) FROM notes").fetchone()
-                return {"requests": queued, "notes": [notes[0], notes[1]]}
+                syncs = [list(r) for r in conn.execute("SELECT id, path, paused, include_existing, backfilled_at "
+                                                        "FROM syncs ORDER BY id")]
+                return {"requests": queued, "notes": [notes[0], notes[1]], "syncs": syncs}
 
             state = await asyncio.to_thread(agent_state)
             etag = hashlib.sha1(json.dumps(state).encode()).hexdigest()[:16]

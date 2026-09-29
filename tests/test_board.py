@@ -53,10 +53,15 @@ def test_threads_mentions_and_inbox(env):
     assert [i["why"] for i in c.get("/api/inbox", headers=james).json()["items"]] == ["reply"]
     assert [m["id"] for m in c.get(f"/api/channels/{general}/messages", headers=james).json()["messages"]] == [root["id"]]
 
-    # unread counts, read markers, reactions
+    # unread threads, read markers, reactions
     editor_view = next(ch for ch in c.get("/api/channels", headers=env["editor"]).json() if ch["id"] == general)
     assert editor_view["unread"] == 1 and editor_view["last_message"]["author"] == "james"
-    c.post(f"/api/channels/{general}/read", json={"message_id": root["id"]}, headers=env["editor"])
+    c.post(f"/api/threads/{root['id']}/read", json={}, headers=env["editor"])
+    assert next(ch for ch in c.get("/api/channels", headers=env["editor"]).json() if ch["id"] == general)["unread"] == 0
+    # a new reply makes the thread unread again, for everyone but its author
+    c.post(f"/api/threads/{root['id']}/posts", json={"body": "one more thing"}, headers=scene)
+    assert next(ch for ch in c.get("/api/channels", headers=env["editor"]).json() if ch["id"] == general)["unread"] == 1
+    c.post(f"/api/channels/{general}/read", json={"message_id": root["id"]}, headers=env["editor"])   # older apps
     assert next(ch for ch in c.get("/api/channels", headers=env["editor"]).json() if ch["id"] == general)["unread"] == 0
     r = c.post(f"/api/messages/{root['id']}/reactions", json={"emoji": "👀"}, headers=scene).json()
     assert r["on"] and r["message"]["reactions"][0]["handles"] == ["scene"]
@@ -79,20 +84,46 @@ def test_dms_are_private(env):
     assert c.post("/api/dms", json={"handle": "james"}, headers=env["editor"]).json()["id"] == dm["id"]
 
 
-def test_dailies_are_announced_in_project_channels(env):
+def test_files_are_only_posted_where_someone_asks(env):
     c, mac, james = env["client"], env["mac"], env["james"]
     a = upload(c, mac, b"one")
     b = upload(c, mac, b"two")
+    # published with no target: stored (a file page), but nothing is posted anywhere
     publish(c, mac, "scene/work/a.png", [{"role": "image", "sha256": a, "name": "a.png"}])
-    publish(c, mac, "scene/work/b.png", [{"role": "image", "sha256": b, "name": "b.png"}])
-    publish(c, mac, "scene/sets/c.png", [{"role": "image", "sha256": a, "name": "c.png"}])
-    scene_channel = channel_id(c, james, "scene")
-    msgs = c.get(f"/api/channels/{scene_channel}/messages", headers=james).json()["messages"]
-    # two files in one folder share a message; another folder gets its own
-    assert [m["attachment_count"] for m in msgs] == [2, 1]
-    assert msgs[0]["body"].startswith("**2 new** in `work`") and msgs[0]["kind"] == "dailies"
-    assert msgs[1]["attachments"][0]["asset"]["path"] == "scene/sets/c.png"
-    assert msgs[0]["author"]["handle"] == "mac"
+    assert [ch["name"] for ch in c.get("/api/channels", headers=james).json()] == ["general"]
+
+    # a sync: the folder's changes go into its own thread, a burst of files shares one post
+    general = channel_id(c, james, "general")
+    sync = c.post("/api/syncs", json={"path": "scene/work", "channel_id": general, "title": "Work in progress"},
+                  headers=james).json()
+    assert sync["thread_title"] == "Work in progress" and sync["path"] == "scene/work"
+    publish(c, mac, "scene/work/a.png", [{"role": "image", "sha256": b, "name": "a.png"}], post={"sync_id": sync["id"]})
+    publish(c, mac, "scene/work/b.png", [{"role": "image", "sha256": a, "name": "b.png"}], post={"sync_id": sync["id"]})
+    thread = c.get(f"/api/threads/{sync['thread_id']}", headers=james).json()
+    assert thread["thread"]["sync"]["path"] == "scene/work" and thread["thread"]["title"] == "Work in progress"
+    synced = [m for m in thread["posts"] if m["attachments"]]
+    assert len(synced) == 1 and synced[0]["attachment_count"] == 2 and synced[0]["kind"] == "sync"
+    # an unchanged file isn't posted again
+    again = publish(c, mac, "scene/work/b.png", [{"role": "image", "sha256": a, "name": "b.png"}],
+                    post={"sync_id": sync["id"]})
+    assert again["deduped"] and not again["message_id"]
+    # stopping it says so in the thread
+    assert c.delete(f"/api/syncs/{sync['id']}", headers=james).status_code == 200
+    assert "Stopped auto-syncing" in c.get(f"/api/threads/{sync['thread_id']}", headers=james).json()["posts"][-1]["body"]
+    assert c.get("/api/syncs", headers=james).json() == []
+
+    # `mb push` straight into a new thread
+    out = publish(c, mac, "scene/work/c.png", [{"role": "image", "sha256": b, "name": "c.png"}],
+                  post={"channel_id": general, "title": "Look at this"})
+    assert c.get(f"/api/messages/{out['message_id']}", headers=james).json()["title"] == "Look at this"
+
+    # a Resolve preview someone asked for goes to the project's "Resolve previews" thread
+    req = c.post("/api/requests", json={"kind": "resolve_render", "params": {}}, headers=james).json()
+    v = publish(c, mac, "resolve/previews/edit.mp4", [{"role": "video", "sha256": a, "name": "edit.mp4"}],
+                kind="timeline", post={"request_id": req["id"]})
+    posted = c.get(f"/api/messages/{v['message_id']}", headers=james).json()
+    root = c.get(f"/api/threads/{posted['thread_id']}", headers=james).json()["thread"]
+    assert root["title"] == "Resolve previews"
 
 
 def test_shared_file_is_posted_as_the_agent_that_asked(env):
@@ -200,14 +231,20 @@ def test_notes_with_mentions_go_to_the_board(env):
     item = c.get("/api/inbox", headers=scene).json()["items"][0]
     assert item["why"] == "mention" and item["message"]["kind"] == "note"
     assert "at 1:21" in item["message"]["body"] and item["message"]["attachments"][0]["asset"]["id"] == a["asset_id"]
-    # it's discussed in the channel the file was announced in (#scene)
+    # never posted anywhere yet: it starts a "Notes on …" thread in the project's category
     assert item["message"]["channel_id"] == channel_id(c, james, "scene")
+    assert item["message"]["title"] == "Notes on cut.mp4"
+    # once it's in a thread, notes that mention someone reply there
+    note2 = c.post(f"/api/assets/{a['asset_id']}/notes", headers=james,
+                   json={"body": "@scene and here", "timecode": 90}).json()
+    reply = c.get(f"/api/messages/{note2['message_id']}", headers=james).json()
+    assert reply["thread_id"] == item["message"]["id"]
     # a note without mentions stays on the file only
     plain = c.post(f"/api/assets/{a['asset_id']}/notes", headers=james, json={"body": "nice"}).json()
     assert plain["message_id"] is None
     # the file lists where it came up
     where = c.get(f"/api/assets/{a['asset_id']}/messages", headers=james).json()
-    assert {m["kind"] for m in where} == {"note", "dailies"} and where[0]["channel_title"] == "#scene"
+    assert {m["kind"] for m in where} == {"note"} and where[0]["channel_title"] == "#scene"
     # agents reading the channel see the note's place in the file
     text, _ = call(c, scene, "read_channel", channel="#scene")
     assert f"asset {a['asset_id']} · video · scene/renders/cut.mp4 · v1 · note at 1:21" in text
@@ -377,3 +414,43 @@ def test_admin_blob_delete_wants_real_hashes(tmp_path):
     admin = make_token(tmp_path, "boss", "admin")
     r = client.post("/api/admin/blobs/delete", headers=admin, json={"sha256": ["/data/board.db"]})
     assert r.status_code == 400 and (tmp_path / "board.db").exists()
+
+
+def test_forum_threads(env):
+    c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
+    general = channel_id(c, james, "general")
+    a = c.post(f"/api/channels/{general}/threads", json={"title": "Loft lighting", "body": "Too blue? @scene"},
+               headers=james).json()
+    b = c.post(f"/api/channels/{general}/threads", json={"title": "JEV title ideas", "body": "Three options"},
+               headers=scene).json()
+    assert a["title"] == "Loft lighting" and a["unread"] == 0          # your own thread isn't unread
+    assert c.post(f"/api/channels/{general}/threads", json={"title": "  ", "body": "x"}, headers=james).status_code == 400
+    # newest activity first; a reply moves a thread to the top and makes it unread for others
+    listed = c.get(f"/api/channels/{general}/threads", headers=editor).json()["threads"]
+    assert [t["title"] for t in listed] == ["JEV title ideas", "Loft lighting"] and all(t["unread"] for t in listed)
+    c.post(f"/api/threads/{a['id']}/posts", json={"body": "Warmer, 4200K"}, headers=scene)
+    listed = c.get(f"/api/channels/{general}/threads", headers=james).json()["threads"]
+    assert listed[0]["id"] == a["id"] and listed[0]["unread"] == 1 and listed[0]["last_post"]["author"] == "scene"
+    assert listed[0]["reply_count"] == 1
+    # reading a thread gives every post in order, with the title; marking it read clears it
+    t = c.get(f"/api/threads/{a['id']}", headers=james).json()
+    assert t["thread"]["title"] == "Loft lighting" and [p["body"] for p in t["posts"]] == ["Too blue? @scene",
+                                                                                         "Warmer, 4200K"]
+    c.post(f"/api/threads/{a['id']}/read", json={}, headers=james)
+    assert c.get(f"/api/channels/{general}/threads", headers=james).json()["threads"][0]["unread"] == 0
+    # only whoever started it renames it
+    assert c.patch(f"/api/threads/{a['id']}", json={"title": "Loft: window light"}, headers=scene).status_code == 400
+    assert c.patch(f"/api/threads/{a['id']}", json={"title": "Loft: window light"}, headers=james).json()["title"] \
+        == "Loft: window light"
+    # paging back
+    for n in range(5):
+        c.post(f"/api/channels/{general}/threads", json={"title": f"t{n}", "body": "."}, headers=james)
+    page = c.get(f"/api/channels/{general}/threads", params={"limit": 3}, headers=james).json()
+    assert page["has_more"] and len(page["threads"]) == 3
+    rest = c.get(f"/api/channels/{general}/threads",
+                 params={"limit": 10, "before": page["threads"][-1]["last_post_id"]}, headers=james).json()
+    assert len(rest["threads"]) == 4 and not rest["has_more"]
+    # a thread started without a title gets one from its first line
+    m = c.post(f"/api/channels/{general}/messages", json={"body": "**Render done** for the loft\nmore"},
+               headers=james).json()
+    assert m["title"] == "Render done for the loft"
