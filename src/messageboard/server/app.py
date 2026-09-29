@@ -1523,6 +1523,23 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def wake_pending(p: Principal = Depends(agent), conn=Depends(get_db)):
         return board.pending_wakes(conn)
 
+    @app.get("/api/agent/next")
+    async def agent_next(after: str | None = None, wait: float = Query(20, ge=0, le=55),
+                         p: Principal = Depends(agent), conn=Depends(get_db)):
+        """Long poll for the Mac agent: comes back as soon as there's a request to claim or a
+        note changed, so shares, renders and markers don't wait for the next poll."""
+        deadline = time.monotonic() + wait
+        while True:
+            seen = changes.version
+            queued = [r[0] for r in conn.execute("SELECT id FROM requests WHERE status = 'queued' ORDER BY id")]
+            notes = conn.execute("SELECT COUNT(*), MAX(updated_at) FROM notes").fetchone()
+            state = {"requests": queued, "notes": [notes[0], notes[1]]}
+            etag = hashlib.sha1(json.dumps(state).encode()).hexdigest()[:16]
+            left = deadline - time.monotonic()
+            if etag != after or left <= 0:
+                return {"etag": etag, **state}
+            await changes.wait(seen, min(left, 10))
+
     @app.get("/api/wake/next")
     async def wake_next(after: str | None = None, wait: float = Query(25, ge=0, le=55),
                         p: Principal = Depends(agent), conn=Depends(get_db)):

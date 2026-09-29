@@ -258,3 +258,43 @@ def test_changes_long_poll_wakes_on_new_messages(tmp_path):
         client.post(f"/api/messages/{mid}/reactions", json={"emoji": "👀"}, headers=me)
         again = client.get("/api/changes", params={"after": got["r"]["etag"], "wait": 5}, headers=me).json()
         assert next(c for c in again["channels"] if c["id"] == general["id"])["rev"] != after["rev"]
+
+
+def test_agent_long_poll_wakes_on_requests_and_notes(tmp_path):
+    import threading
+    import time as _time
+
+    from fastapi.testclient import TestClient
+
+    from messageboard.server.app import create_app
+    from tests.test_server import make_token, publish, upload
+
+    app = create_app(tmp_path)
+    with TestClient(app) as client:
+        mac = make_token(tmp_path, "mac", "agent")
+        phone = make_token(tmp_path, "james", "member")
+        first = client.get("/api/agent/next", headers=mac).json()
+        assert first["requests"] == []
+        got = {}
+
+        def wait(after):
+            t = _time.monotonic()
+            got["r"] = client.get("/api/agent/next", params={"after": after, "wait": 15}, headers=mac).json()
+            got["s"] = _time.monotonic() - t
+
+        th = threading.Thread(target=wait, args=(first["etag"],))
+        th.start()
+        _time.sleep(0.4)
+        req = client.post("/api/requests", json={"kind": "rescan"}, headers=phone).json()
+        th.join(10)
+        assert got["s"] < 3 and got["r"]["requests"] == [req["id"]]
+
+        sha = upload(client, mac, b"img" * 100, "image/png")
+        asset = publish(client, mac, "p/a.png", [{"role": "image", "sha256": sha, "name": "a.png"}])["asset_id"]
+        before = client.get("/api/agent/next", headers=mac).json()
+        th = threading.Thread(target=wait, args=(before["etag"],))
+        th.start()
+        _time.sleep(0.4)
+        client.post(f"/api/assets/{asset}/notes", json={"body": "too dark"}, headers=phone)
+        th.join(10)
+        assert got["s"] < 3 and got["r"]["notes"][0] == before["notes"][0] + 1

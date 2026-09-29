@@ -67,6 +67,11 @@ class Agent:
         self.dirty: set[str] = set()
         self.candidates: dict[str, tuple[int, float, float]] = {}
         self.queued: set[str] = set()
+        # set by events_loop when the board has something for us (see there)
+        self.kick = threading.Event()
+        self.want_requests = False
+        self.want_notes = False
+        self.live_events = True
         self.heavy: queue.Queue[Job] = queue.Queue()
         self.light: queue.Queue[Job] = queue.Queue()
         self.resolve_q: queue.Queue[Job] = queue.Queue()
@@ -632,6 +637,28 @@ class Agent:
             log.exception("%s failed", name)
             self.last_error = f"{name}: {e}"
 
+    def events_loop(self) -> None:
+        """Long-polls the board (/api/agent/next) and wakes the main loop the moment there's
+        a request to claim or a note changed. Without it (an older server) the main loop
+        polls every few seconds as before."""
+        etag = None
+        while not self.stop.is_set():
+            try:
+                r = self.client._call("GET", "/api/agent/next", params={"after": etag, "wait": 20},
+                                      timeout=40, retries=1)
+            except ServerError as e:
+                if "-> 404" in str(e):
+                    self.live_events = False
+                    return
+                self.stop.wait(5)
+                continue
+            if r["etag"] != etag:
+                if etag is not None:
+                    self.want_requests = bool(r["requests"]) or self.want_requests
+                    self.want_notes = True
+                    self.kick.set()
+                etag = r["etag"]
+
     def wake_loop(self) -> None:
         """Start Claude Code sessions for agents that were mentioned (see wake.py). Between
         ticks it long-polls the board, so a mention starts its agent within a second; while
@@ -701,10 +728,12 @@ class Agent:
         if not once:
             threads.append(threading.Thread(target=self.watch_loop, daemon=True))
             threads.append(threading.Thread(target=self.wake_loop, daemon=True))
+            threads.append(threading.Thread(target=self.events_loop, daemon=True))
         for t in threads:
             t.start()
         if once:
             self.cfg.stable_seconds = 0
+            self.live_events = False
         last_requests = last_notes = 0.0
         self._step("scan", self.full_scan)
         try:
@@ -714,16 +743,20 @@ class Agent:
                     self._step("scan", self.full_scan)
                     self.last_scan = time.time()
                 self._step("settle", self.settle)
-                if time.time() - last_requests > 4:
+                # with live events, the board says when to look; the timers are a safety net
+                if self.want_requests or time.time() - last_requests > (30 if self.live_events else 4):
+                    self.want_requests = False
                     last_requests = time.time()
                     self._step("requests", self.poll_requests)
-                if time.time() - last_notes > 15:
+                if self.want_notes or time.time() - last_notes > (60 if self.live_events else 15):
+                    self.want_notes = False
                     last_notes = time.time()
                     self._step("notes", self.sync_notes)
                 if once and not self.candidates and not self.active and not self.queued \
                         and self.resolve_q.empty():
                     break
-                self.stop.wait(1)
+                self.kick.wait(1)
+                self.kick.clear()
         except KeyboardInterrupt:
             pass
         finally:
