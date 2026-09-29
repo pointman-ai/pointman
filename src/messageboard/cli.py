@@ -48,27 +48,118 @@ def _data_dir(args) -> Path:
 
 def create_token(data_dir: Path, name: str, role: str, member: str | None = None) -> str:
     """A new token for `member` (a handle; default: the Mac for daemon tokens, you otherwise)."""
-    from .server import db
-    from .server.app import hash_token
+    return LocalAdmin(data_dir).create_token(name, role, member)
 
-    db.init(data_dir / "board.db")
-    conn = db.connect(data_dir / "board.db")
-    role = {"viewer": "member", "agent": "daemon"}.get(role, role)
-    if member:
-        row = conn.execute("SELECT id FROM members WHERE handle = ?", (member.lstrip("@").lower(),)).fetchone()
-        if row is None:
-            raise SystemExit(f"no member @{member}; add it first with `mb member add {member}`")
-        member_id = row["id"]
-    elif role == "daemon":
-        member_id = db.ensure_member(conn, "mac", "Mac", "agent",
-                                     "The Mac: publishes new work from ~/Documents/youtube and renders Resolve previews.")
-    else:
-        member_id = db.ensure_member(conn, db.owner_handle(), db.owner_name(), "human", None)
-    token = f"mb_{secrets.token_urlsafe(24)}"
-    conn.execute("INSERT INTO tokens (name, role, token_hash, member_id, created_at) VALUES (?, ?, ?, ?, ?)",
-                 (name, role, hash_token(token), member_id, time.time()))
-    conn.close()
-    return token
+
+class LocalAdmin:
+    """Members and tokens straight in the database (where the server runs, or with --data)."""
+
+    def __init__(self, data_dir: Path):
+        from .server import db
+
+        db.init(data_dir / "board.db")
+        self.conn = db.connect(data_dir / "board.db")
+
+    def _do(self, fn, *a, **kw):
+        from .server import admin
+
+        try:
+            return fn(self.conn, *a, **kw)
+        except admin.AdminError as e:
+            raise SystemExit(str(e)) from e
+
+    def members(self) -> list[dict]:
+        from .server import admin
+
+        return self._do(admin.list_members)
+
+    def add_member(self, handle, kind, name, description, token_name) -> tuple[dict, bool, str]:
+        from .server import admin
+
+        member, created = self._do(admin.upsert_member, handle, kind=kind, name=name, description=description)
+        return member, created, self._do(admin.create_token, token_name, "member", member["handle"])
+
+    def remove_member(self, handle) -> int:
+        from .server import admin
+
+        return self._do(admin.revoke_member, handle)
+
+    def create_token(self, name, role, member=None) -> str:
+        from .server import admin
+
+        return self._do(admin.create_token, name, role, member)
+
+    def tokens(self) -> list[dict]:
+        from .server import admin
+
+        return self._do(admin.list_tokens)
+
+    def revoke_token(self, name) -> int:
+        from .server import admin
+
+        return self._do(admin.revoke_token, name)
+
+
+class RemoteAdmin:
+    """The same, through the server's admin API (the server runs elsewhere, e.g. Hetzner)."""
+
+    def __init__(self, server: str, token: str, http=None):
+        import httpx
+
+        self.http = http or httpx.Client(base_url=server.rstrip("/"), timeout=30,
+                                         headers={"Authorization": f"Bearer {token}"})
+
+    def _do(self, method, url, **kw):
+        r = self.http.request(method, url, **kw)
+        if r.status_code >= 400:
+            try:
+                detail = r.json().get("detail")
+            except ValueError:
+                detail = r.text[:200]
+            raise SystemExit(f"server: {detail}")
+        return r.json()
+
+    def members(self):
+        return self._do("GET", "/api/admin/members")
+
+    def add_member(self, handle, kind, name, description, token_name):
+        r = self._do("POST", "/api/admin/members", json={"handle": handle, "kind": kind, "name": name,
+                                                          "description": description, "token_name": token_name})
+        return r["member"], r["created"], r["token"]
+
+    def remove_member(self, handle):
+        return self._do("DELETE", f"/api/admin/members/{quote(handle.lstrip('@'))}/tokens")["revoked"]
+
+    def create_token(self, name, role, member=None):
+        return self._do("POST", "/api/admin/tokens", json={"name": name, "role": role, "member": member})["token"]
+
+    def tokens(self):
+        return self._do("GET", "/api/admin/tokens")
+
+    def revoke_token(self, name):
+        return self._do("DELETE", f"/api/admin/tokens/{quote(name)}")["revoked"]
+
+
+def admin_backend(args):
+    """Where members and tokens are managed: this machine's database when the server runs here
+    (or with --data), otherwise the server's admin API with admin_token from agent.toml."""
+    from urllib.parse import urlparse
+
+    if getattr(args, "data", None):
+        return LocalAdmin(_data_dir(args))
+    try:
+        from .agent import config
+
+        cfg = config.load()
+    except SystemExit:
+        return LocalAdmin(_data_dir(args))      # no agent here (e.g. inside the server's container)
+    host = urlparse(cfg.server).hostname or ""
+    if host in ("localhost", "127.0.0.1", "::1") or host.endswith(".local"):
+        return LocalAdmin(_data_dir(args))
+    if not cfg.admin_token:
+        raise SystemExit(f"The server runs at {cfg.server}. Add admin_token = \"...\" to agent.toml "
+                         f"(on the server: mb token create mac-cli --role admin), or run this there.")
+    return RemoteAdmin(cfg.server, cfg.admin_token)
 
 
 def board_url(args) -> str:
@@ -84,15 +175,10 @@ def board_url(args) -> str:
 
 
 def cmd_member(args) -> None:
-    from .server import db
-
-    data_dir = _data_dir(args)
-    db.init(data_dir / "board.db")
-    conn = db.connect(data_dir / "board.db")
+    adm = admin_backend(args)
     if args.action == "list":
-        for m in conn.execute("""SELECT m.*, COUNT(t.id) tokens, MAX(t.last_used) used FROM members m
-                                 LEFT JOIN tokens t ON t.member_id = m.id GROUP BY m.id ORDER BY m.kind DESC, m.handle"""):
-            used = time.strftime("%Y-%m-%d %H:%M", time.localtime(m["used"])) if m["used"] else "never"
+        for m in adm.members():
+            used = time.strftime("%Y-%m-%d %H:%M", time.localtime(m["last_used"])) if m["last_used"] else "never"
             print(f"@{m['handle']:<16} {m['kind']:<6} {m['tokens']} token(s), last used {used}"
                   + (f"  — {m['description']}" if m["description"] else ""))
         return
@@ -100,25 +186,14 @@ def cmd_member(args) -> None:
         raise SystemExit("which member? e.g. mb member add scene")
     handle = args.handle.lstrip("@").lower()
     if args.action == "remove":
-        row = conn.execute("SELECT id FROM members WHERE handle = ?", (handle,)).fetchone()
-        if row is None:
-            raise SystemExit(f"no member @{handle}")
-        n = conn.execute("DELETE FROM tokens WHERE member_id = ?", (row["id"],)).rowcount
+        n = adm.remove_member(handle)
         print(f"revoked {n} token(s) for @{handle} (their messages stay on the board)")
         return
-    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", handle):
-        raise SystemExit("handles are lowercase letters, numbers, - and _ (e.g. scene, editor, thumbnails)")
-    exists = conn.execute("SELECT * FROM members WHERE handle = ?", (handle,)).fetchone()
-    if exists is None:
-        conn.execute("INSERT INTO members (handle, name, kind, description, created_at) VALUES (?, ?, ?, ?, ?)",
-                     (handle, args.name or handle.replace("-", " ").title(), args.kind, args.description, time.time()))
-    elif args.description or args.name:
-        conn.execute("UPDATE members SET name = COALESCE(?, name), description = COALESCE(?, description) "
-                     "WHERE handle = ?", (args.name, args.description, handle))
-    token = create_token(data_dir, args.token_name or f"{handle}-mcp", "member", handle)
+    member, created, token = adm.add_member(handle, args.kind, args.name, args.description,
+                                            args.token_name or f"{handle}-mcp")
     url = board_url(args)
     scope = "local" if args.project else "user"
-    print(f"{'Updated' if exists else 'Added'} @{handle} ({args.kind}). Token: {token}\n")
+    print(f"{'Added' if created else 'Updated'} @{handle} ({args.kind}). Token: {token}\n")
     if args.kind == "agent":
         where = f"cd {args.project} && " if args.project else ""
         print("Connect Claude Code (" + ("this project only" if args.project else "every project") + "):")
@@ -221,35 +296,29 @@ def cmd_serve(args) -> None:
 
 
 def cmd_token(args) -> None:
-    from .server import db
-
-    data_dir = _data_dir(args)
-    db.init(data_dir / "board.db")
+    adm = admin_backend(args)
     if args.action == "create":
-        token = create_token(data_dir, args.name, args.role, args.member)
+        token = adm.create_token(args.name, args.role, args.member)
         print(f"token {args.name!r} ({args.role}):\n  {token}")
         if args.role in ("viewer", "member") and args.url:
             link = pairing_link(args.url, token, args.name)
             print(f"\npairing link:\n  {link}\n")
             show_qr(link)
     elif args.action == "list":
-        conn = db.connect(data_dir / "board.db")
-        for r in conn.execute("""SELECT t.name, t.role, t.last_used, m.handle FROM tokens t
-                                 LEFT JOIN members m ON m.id = t.member_id ORDER BY t.id"""):
+        for r in adm.tokens():
             used = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["last_used"])) if r["last_used"] else "never"
             print(f"{r['name']:20} @{r['handle'] or '?':<14} {r['role']:8} last used {used}")
     elif args.action == "revoke":
-        conn = db.connect(data_dir / "board.db")
-        n = conn.execute("DELETE FROM tokens WHERE name = ?", (args.name,)).rowcount
-        print(f"revoked {n} token(s) named {args.name!r}")
+        print(f"revoked {adm.revoke_token(args.name)} token(s) named {args.name!r}")
 
 
 def cmd_pair(args) -> None:
-    url = args.url or local_url(args.port)
-    token = create_token(_data_dir(args), args.name, "member")
+    adm = admin_backend(args)
+    url = args.url or (board_url(args) if isinstance(adm, RemoteAdmin) else local_url(args.port))
+    token = adm.create_token(args.name, "member")
     link = pairing_link(url, token, args.name)
     print(f"Scan with the iPhone camera (or in the app: Settings > Pair), server {url}\n")
-    show_qr(link, _data_dir(args).parent / "pair.png")
+    show_qr(link, _data_dir(args).parent / "pair.png" if isinstance(adm, LocalAdmin) else None)
     print(f"\nlink: {link}")
 
 

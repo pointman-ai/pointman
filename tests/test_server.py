@@ -225,3 +225,37 @@ def test_moved_server_points_everyone_at_the_new_address():
     assert h.status_code == 200 and h.json()["moved_to"] == "https://board.example.com"
     s = client.get("/skill/install.sh", follow_redirects=False)
     assert s.status_code == 308 and s.headers["location"] == "https://board.example.com/skill/install.sh"
+
+
+def test_admin_api_manages_members_and_tokens(tmp_path, capsys):
+    from messageboard import cli
+
+    client = TestClient(create_app(tmp_path))
+    admin = make_token(tmp_path, "boss", "admin")
+    member = make_token(tmp_path, "phone", "member")
+    assert client.get("/api/admin/members", headers=member).status_code == 403
+    r = client.post("/api/admin/members", headers=admin,
+                    json={"handle": "Thumbs", "description": "makes thumbnails", "token_name": "thumbs-mcp"})
+    assert r.status_code == 200 and r.json()["created"] and r.json()["member"]["handle"] == "thumbs"
+    new = {"Authorization": f"Bearer {r.json()['token']}"}
+    assert client.get("/api/me", headers=new).json()["member"]["handle"] == "thumbs"
+    assert client.post("/api/admin/members", headers=admin, json={"handle": "no spaces"}).status_code == 400
+    assert any(m["handle"] == "thumbs" and m["tokens"] == 1 for m in client.get("/api/admin/members", headers=admin).json())
+
+    # the CLI from another machine goes through the same API
+    remote = cli.RemoteAdmin("http://testserver", "unused", http=client)
+    client.headers.update(admin)
+    tok = remote.create_token("ipad", "member")
+    assert client.get("/api/me", headers={"Authorization": f"Bearer {tok}"}).status_code == 200
+    assert {t["name"] for t in remote.tokens()} >= {"ipad", "thumbs-mcp", "boss"}
+    assert remote.revoke_token("ipad") == 1
+    assert remote.remove_member("@thumbs") == 1
+    assert client.get("/api/me", headers=new).status_code == 401
+    with pytest.raises(SystemExit, match="no member @ghost"):
+        remote.remove_member("ghost")
+
+    # and on the server itself (or with --data) straight on the database
+    cli.main(["member", "add", "scene", "--data", str(tmp_path), "--description", "3D scenes"])
+    assert "Added @scene (agent)" in capsys.readouterr().out
+    cli.main(["member", "list", "--data", str(tmp_path)])
+    assert "@scene" in capsys.readouterr().out
