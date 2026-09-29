@@ -92,6 +92,19 @@ class S3Storage:
         extra = {"ContentType": mime} if mime else {}
         self.client.upload_file(str(src), self.bucket, self._key(sha), ExtraArgs=extra)
 
+    def put_key(self, key: str, src: Path) -> None:
+        """A file outside the blob store (backups), under its own key."""
+        self.client.upload_file(str(src), self.bucket, key)
+
+    def keys(self, prefix: str) -> list[str]:
+        out = []
+        for page in self.client.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=prefix):
+            out.extend(o["Key"] for o in page.get("Contents", []))
+        return sorted(out)
+
+    def delete_key(self, key: str) -> None:
+        self.client.delete_object(Bucket=self.bucket, Key=key)
+
     def stored(self) -> set[str]:
         """Every blob already in the bucket (one listing instead of a HEAD per blob)."""
         found = set()

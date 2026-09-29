@@ -348,6 +348,40 @@ def cmd_status(args) -> None:
             print(f"  Resolve: {r.get('reason', 'not connected')}")
 
 
+def cmd_backup(args) -> None:
+    """Snapshot the database (and the media-link secret) into the bucket under
+    backups/, keeping the newest --keep. Safe while the server runs."""
+    import gzip
+    import shutil
+    import sqlite3
+    import tempfile
+
+    from .server import storage
+
+    data_dir = _data_dir(args)
+    remote = storage.from_env(data_dir)
+    if remote.kind != "s3":
+        sys.exit("mb backup writes to the bucket, so it needs MB_STORAGE=s3")
+    stamp = time.strftime("%Y-%m-%dT%H%M%SZ", time.gmtime())
+    with tempfile.TemporaryDirectory() as tmp:
+        snap, packed = Path(tmp) / "board.db", Path(tmp) / "board.db.gz"
+        src, dst = sqlite3.connect(data_dir / "board.db"), sqlite3.connect(snap)
+        with dst:
+            src.backup(dst)  # a consistent copy, even mid-write
+        src.close()
+        dst.close()
+        with open(snap, "rb") as f, gzip.open(packed, "wb") as g:
+            shutil.copyfileobj(f, g)
+        remote.put_key(f"backups/board-{stamp}.db.gz", packed)
+        if (data_dir / "secret").exists():
+            remote.put_key("backups/secret", data_dir / "secret")
+        size = packed.stat().st_size
+    old = remote.keys("backups/board-")[:-args.keep]
+    for key in old:
+        remote.delete_key(key)
+    print(f"backups/board-{stamp}.db.gz ({size / 1e6:.1f} MB)" + (f"; removed {len(old)} older" if old else ""))
+
+
 def cmd_storage(args) -> None:
     """Copy local blobs into the S3 bucket set in the environment (after moving
     the data folder to the server and switching MB_STORAGE to s3), or
@@ -503,6 +537,11 @@ def main(argv: list[str] | None = None) -> None:
 
     st = sub.add_parser("status", help="server and agent status")
     st.set_defaults(func=cmd_status)
+
+    bk = sub.add_parser("backup", help="snapshot the database into the bucket (run nightly on the server)")
+    bk.add_argument("--data")
+    bk.add_argument("--keep", type=int, default=30, help="how many snapshots to keep")
+    bk.set_defaults(func=cmd_backup)
 
     so = sub.add_parser("storage", help="blob storage: stats, or copy local blobs to S3")
     so.add_argument("action", choices=["stats", "push-s3"])
