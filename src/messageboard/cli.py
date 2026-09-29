@@ -397,6 +397,16 @@ def cmd_storage(args) -> None:
         orphans = conn.execute("SELECT COUNT(*) FROM blobs WHERE sha256 NOT IN (SELECT sha256 FROM files)").fetchone()[0]
         print(f"{len(rows)} blobs, {total / 1e9:.2f} GB, {orphans} unreferenced")
         return
+    if args.action == "verify":
+        store = storage.from_env(data_dir)
+        have = store.stored() if store.kind == "s3" else None
+        missing = [r["sha256"] for r in rows if not (r["sha256"] in have if have is not None else store.has(r["sha256"]))]
+        print(f"{len(rows) - len(missing)} of {len(rows)} blobs present in {store.kind} storage")
+        for sha in missing[:20]:
+            print(f"  missing {sha}")
+        if missing:
+            sys.exit(1)
+        return
     import time
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -404,10 +414,14 @@ def cmd_storage(args) -> None:
     os.environ["MB_STORAGE"] = "s3"
     remote = storage.from_env(data_dir)
     have = remote.stored()
-    todo = [(r, p) for r in rows if r["sha256"] not in have and (p := local.local_path(r["sha256"])) is not None]
+    absent = [r for r in rows if r["sha256"] not in have]
+    todo = [(r, p) for r in absent if (p := local.local_path(r["sha256"])) is not None]
+    lost = len(absent) - len(todo)
     total = sum(p.stat().st_size for _, p in todo)
-    print(f"{len(rows) - len(todo)} of {len(rows)} blobs already in the bucket; uploading {len(todo)} "
+    print(f"{len(rows) - len(absent)} of {len(rows)} blobs already in the bucket; uploading {len(todo)} "
           f"({total / 1e9:.2f} GB) with {args.jobs} at a time")
+    if lost:
+        print(f"warning: {lost} blobs are in neither the bucket nor {local.root}")
     sent, done, failed, start = 0, 0, 0, time.monotonic()
     with ThreadPoolExecutor(args.jobs) as pool:
         jobs = {pool.submit(remote.upload, r["sha256"], p, r["mime"]): p for r, p in todo}
@@ -547,7 +561,7 @@ def main(argv: list[str] | None = None) -> None:
     bk.set_defaults(func=cmd_backup)
 
     so = sub.add_parser("storage", help="blob storage: stats, or copy local blobs to S3")
-    so.add_argument("action", choices=["stats", "push-s3"])
+    so.add_argument("action", choices=["stats", "push-s3", "verify"])
     so.add_argument("--data")
     so.add_argument("--jobs", type=int, default=8, help="parallel uploads for push-s3")
     so.set_defaults(func=cmd_storage)
