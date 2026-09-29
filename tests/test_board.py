@@ -476,3 +476,24 @@ def test_forum_threads(env):
     m = c.post(f"/api/channels/{general}/messages", json={"body": "**Render done** for the loft\nmore"},
                headers=james).json()
     assert m["title"] == "Render done for the loft"
+
+
+def test_every_file_in_a_thread_for_swiping(env):
+    c, james, mac = env["client"], env["james"], env["mac"]
+    general = channel_id(c, james, "general")
+    pubs = []
+    for n in range(15):
+        sha = upload(c, mac, f"frame {n}".encode(), "image/png")
+        pubs.append(publish(c, mac, f"scene/f{n}.png", [{"role": "image", "sha256": sha, "name": f"f{n}.png",
+                                                         "mime": "image/png"}]))
+    atts = [{"asset_id": p["asset_id"], "version_id": p["version_id"]} for p in pubs]
+    t = c.post(f"/api/channels/{general}/threads", json={"title": "Frames", "body": "all of them",
+                                                         "attachments": atts[:13]}, headers=james).json()
+    assert len(c.get(f"/api/threads/{t['id']}", headers=james).json()["posts"][0]["attachments"]) == 12
+    # a reply with one new file and one already posted (listed once)
+    c.post(f"/api/threads/{t['id']}/posts", json={"body": "and these", "attachments": [atts[13], atts[0]]},
+           headers=james)
+    items = c.get(f"/api/threads/{t['id']}/attachments", headers=james).json()["items"]
+    assert [i["asset"]["id"] for i in items] == [p["asset_id"] for p in pubs[:14]]
+    assert items[0]["version"]["files"][0]["role"] == "image" and items[13]["message_id"] != t["id"]
+    assert c.get(f"/api/threads/{t['id']}/attachments", headers=env["scene"]).status_code == 200

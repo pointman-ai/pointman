@@ -1665,6 +1665,38 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         posts = messages_out(conn, [root, *[r for r in replies if not r["deleted"]]], p.member_id)
         return {"thread": info, "posts": posts}
 
+    @app.get("/api/threads/{tid}/attachments")
+    def thread_attachments(tid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """Every file posted in a thread, first to last (one per asset version): what swiping
+        through the thread's media pages over."""
+        visible_message(conn, tid, p)
+        rows = conn.execute("""SELECT x.message_id, x.asset_id, x.version_id, m.kind, m.meta
+                               FROM message_attachments x JOIN messages m ON m.id = x.message_id
+                               WHERE (m.id = ? OR m.thread_id = ?) AND NOT m.deleted
+                               ORDER BY m.id, x.position""", (tid, tid)).fetchall()
+        asset_ids = sorted({r["asset_id"] for r in rows})
+        assets = {a["id"]: a for a in conn.execute(
+            ASSET_SELECT + f" WHERE a.id IN ({','.join('?' * len(asset_ids))})", asset_ids)} if asset_ids else {}
+        version_ids = sorted({r["version_id"] or assets[r["asset_id"]]["latest_version_id"]
+                              for r in rows if r["asset_id"] in assets} - {None})
+        versions = {v["id"]: v for v in versions_out(conn, conn.execute(
+            f"SELECT * FROM versions WHERE id IN ({','.join('?' * len(version_ids))})", version_ids).fetchall())
+        } if version_ids else {}
+        items, seen = [], set()
+        for r in rows:
+            asset = assets.get(r["asset_id"])
+            if asset is None:
+                continue
+            vid = r["version_id"] or asset["latest_version_id"]
+            if (asset["id"], vid) in seen:
+                continue
+            seen.add((asset["id"], vid))
+            meta = db.loads(r["meta"], {}) or {}
+            items.append({"message_id": r["message_id"], "asset": asset_out(asset, None),
+                          "version": versions.get(vid),
+                          "timecode": meta.get("timecode") if r["kind"] == "note" else None})
+        return {"items": items}
+
     @app.post("/api/threads/{tid}/posts")
     def reply(tid: int, body: MessageIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
         m = visible_message(conn, tid, p)
