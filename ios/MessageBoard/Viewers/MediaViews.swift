@@ -307,7 +307,7 @@ struct ModelViewer: View {
 
     private func download(_ file: FileRef) async throws -> URL {
         guard let api = model.api else { throw APIError.notPaired }
-        return try await MediaCache.shared.download(file, from: api.url(file.url))
+        return try await MediaCache.shared.download(file, from: api.media(file))
     }
 
     private func loadScene(_ file: FileRef) async {
@@ -358,7 +358,7 @@ struct DocumentViewer: View {
         .task(id: file.sha256) {
             guard let api = model.api else { return }
             do {
-                let url = try await MediaCache.shared.download(file, from: api.url(file.url))
+                let url = try await MediaCache.shared.download(file, from: api.media(file))
                 if file.fileExtension == "pdf" { pdf = PDFDocument(url: url) } else {
                     text = try String(contentsOf: url, encoding: .utf8)
                 }

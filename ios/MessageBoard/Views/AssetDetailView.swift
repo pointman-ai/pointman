@@ -129,7 +129,7 @@ struct AssetDetailView: View {
     private func loadMedia() {
         guard let v = version, let api = model.api else { return }
         guard let file = v.file("video") ?? v.file("audio") else { return }
-        let url = MediaCache.shared.isOffline(file) ? MediaCache.shared.offlineURL(for: file) : api.url(file.url)
+        let url = MediaCache.shared.isOffline(file) ? MediaCache.shared.offlineURL(for: file) : api.media(file)
         let seek = player.url == nil ? initialSeek : nil
         player.load(url, duration: file.duration ?? v.duration, seek: seek)
         offline = MediaCache.shared.isOffline(file)
@@ -466,7 +466,7 @@ struct AssetDetailView: View {
         guard let api = model.api else { return }
         show("Downloading…")
         do {
-            _ = try await MediaCache.shared.download(file, from: api.url(file.url))
+            _ = try await MediaCache.shared.download(file, from: api.media(file))
             offline = true
             show("Saved for offline viewing")
         } catch { show(error.localizedDescription) }

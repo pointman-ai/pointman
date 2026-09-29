@@ -41,7 +41,7 @@ class LocalStorage:
         path = self._path(sha)
         return path if path.exists() else None
 
-    def presigned_url(self, sha: str, name: str, mime: str | None) -> str | None:
+    def presigned_url(self, sha: str, name: str, mime: str | None, expires: int = 0) -> str | None:
         return None
 
     def iter_bytes(self, sha: str, chunk: int = 1 << 20) -> Iterator[bytes]:
@@ -158,11 +158,11 @@ class S3Storage:
     def local_path(self, sha: str) -> Path | None:
         return None
 
-    def presigned_url(self, sha: str, name: str, mime: str | None) -> str | None:
+    def presigned_url(self, sha: str, name: str, mime: str | None, expires: int = 3 * 3600) -> str | None:
         params = {"Bucket": self.bucket, "Key": self._key(sha)}
         if mime:
             params["ResponseContentType"] = mime
-        return self.client.generate_presigned_url("get_object", Params=params, ExpiresIn=3 * 3600)
+        return self.client.generate_presigned_url("get_object", Params=params, ExpiresIn=expires)
 
     def iter_bytes(self, sha: str, chunk: int = 1 << 20) -> Iterator[bytes]:
         body = self.client.get_object(Bucket=self.bucket, Key=self._key(sha))["Body"]

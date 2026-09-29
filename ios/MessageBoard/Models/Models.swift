@@ -18,6 +18,8 @@ struct FileRef: Codable, Hashable, Identifiable {
     let duration: Double?
     let sha256: String
     let url: String
+    /// Big files in the bucket: a direct presigned link (no redirect through the board per request).
+    var streamUrl: String? = nil
 
     var id: String { role + sha256 }
     var aspect: CGFloat? {

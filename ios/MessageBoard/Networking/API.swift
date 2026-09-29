@@ -51,6 +51,12 @@ struct API {
         URL(string: path, relativeTo: baseURL)?.absoluteURL ?? baseURL
     }
 
+    /// Where to stream or download a file from: straight from the bucket when the server gave a
+    /// direct link (video, 3D, documents), otherwise through the board.
+    func media(_ file: FileRef) -> URL {
+        file.streamUrl.flatMap(URL.init(string:)) ?? url(file.url)
+    }
+
     private func request(_ method: String, _ path: String, query: [String: String?] = [:], body: Data? = nil) -> URLRequest {
         var comps = URLComponents(url: url(path), resolvingAgainstBaseURL: true)!
         let items = query.compactMap { k, v in v.map { URLQueryItem(name: k, value: $0) } }

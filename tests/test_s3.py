@@ -257,3 +257,18 @@ def test_blob_cache_evicts_least_recently_used(tmp_path):
     with pytest.raises(ValueError):
         cache.get(bad, lambda s: iter([b"not x"]))
     assert not (tmp_path / bad[:2] / bad).exists()
+
+
+def test_big_files_come_with_a_direct_stream_url(s3_env):
+    client, agent, viewer, app = s3_env
+    app.state.blob_cache.max_blob = 1024
+    data = b"frame" * 2000
+    sha = upload(client, agent, data, "video/mp4")
+    small = upload(client, agent, b"poster", "image/jpeg")
+    publish(client, agent, "jev/v.mp4", [{"role": "video", "sha256": sha, "name": "v.mp4", "mime": "video/mp4",
+                                          "size": len(data)},
+                                         {"role": "poster", "sha256": small, "name": "p.jpg", "mime": "image/jpeg",
+                                          "size": 6}], kind="video")
+    files = {f["role"]: f for f in client.get("/api/feed", headers=viewer).json()["items"][0]["version"]["files"]}
+    assert "X-Amz-Signature" in files["video"]["stream_url"] and "dailies-test" in files["video"]["stream_url"]
+    assert "stream_url" not in files["poster"]          # small: served by the board itself

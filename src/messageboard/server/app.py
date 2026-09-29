@@ -116,6 +116,7 @@ class UploadIn(BaseModel):
 
 
 MiB = 1 << 20
+STREAM_TTL = 12 * 3600           # direct bucket links in API responses (an asset left open for hours)
 PART_URL_TTL = 12 * 3600          # a slow link can take hours over a big file; resuming gets fresh URLs
 STALE_UPLOAD = 7 * 24 * 3600
 
@@ -407,13 +408,21 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     # ------------------------------------------------------------ serializers
 
+    STREAM_ROLES = ("video", "audio", "usdz", "document")
+
     def file_out(f: sqlite3.Row) -> dict:
-        return {
+        out = {
             "role": f["role"], "name": f["name"], "path": f["path"], "mime": f["mime"],
             "size": f["size"], "width": f["width"], "height": f["height"],
             "duration": f["duration"], "sha256": f["sha256"],
             "url": media_url(f["sha256"], f["name"]),
         }
+        # big files in the bucket: a direct presigned URL, so players skip the redirect through
+        # the board on every range request (from Bali: first byte 2.1 s -> 1.1 s, seeks 0.55 -> 0.34 s)
+        if (storage.kind == "s3" and f["role"] in STREAM_ROLES and f["size"]
+                and (cache is None or f["size"] > cache.max_blob)):
+            out["stream_url"] = storage.presigned_url(f["sha256"], f["name"], f["mime"], expires=STREAM_TTL)
+        return out
 
     def files_for(conn, version_ids: list[int]) -> dict[int, list[sqlite3.Row]]:
         out: dict[int, list] = {v: [] for v in version_ids}
