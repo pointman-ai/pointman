@@ -7,13 +7,13 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from dailies.server import db
-from dailies.server.app import create_app, hash_token
+from messageboard.server import db
+from messageboard.server.app import create_app, hash_token
 
 
 def make_token(data_dir, name, role):
     token = secrets.token_urlsafe(24)
-    conn = db.connect(data_dir / "dailies.db")
+    conn = db.connect(data_dir / "board.db")
     conn.execute("INSERT INTO tokens (name, role, token_hash, created_at) VALUES (?, ?, ?, ?)",
                  (name, role, hash_token(token), time.time()))
     conn.close()
@@ -22,7 +22,7 @@ def make_token(data_dir, name, role):
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    monkeypatch.setenv("DAILIES_STORAGE", "local")
+    monkeypatch.setenv("MB_STORAGE", "local")
     app = create_app(tmp_path)
     client = TestClient(app)
     return client, make_token(tmp_path, "mac", "agent"), make_token(tmp_path, "iphone", "viewer")

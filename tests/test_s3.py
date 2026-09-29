@@ -6,17 +6,17 @@ from fastapi.testclient import TestClient
 
 moto = pytest.importorskip("moto")
 
-from dailies.server.app import create_app  # noqa: E402
+from messageboard.server.app import create_app  # noqa: E402
 from tests.test_server import make_token, publish, upload  # noqa: E402
 
 
 @pytest.fixture
 def s3_env(tmp_path, monkeypatch):
-    monkeypatch.setenv("DAILIES_STORAGE", "s3")
-    monkeypatch.setenv("DAILIES_S3_BUCKET", "dailies-test")
-    monkeypatch.setenv("DAILIES_S3_REGION", "us-east-1")
-    monkeypatch.setenv("DAILIES_S3_ACCESS_KEY", "test")
-    monkeypatch.setenv("DAILIES_S3_SECRET_KEY", "test")
+    monkeypatch.setenv("MB_STORAGE", "s3")
+    monkeypatch.setenv("MB_S3_BUCKET", "dailies-test")
+    monkeypatch.setenv("MB_S3_REGION", "us-east-1")
+    monkeypatch.setenv("MB_S3_ACCESS_KEY", "test")
+    monkeypatch.setenv("MB_S3_SECRET_KEY", "test")
     with moto.mock_aws():
         boto3.client("s3", region_name="us-east-1").create_bucket(Bucket="dailies-test")
         app = create_app(tmp_path)

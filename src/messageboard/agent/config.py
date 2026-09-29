@@ -1,6 +1,6 @@
-"""Agent settings, read from ~/.config/dailies/agent.toml (or $DAILIES_AGENT_CONFIG).
+"""Mac agent settings, read from ~/.config/message-board/agent.toml (or $MB_AGENT_CONFIG).
 
-`dailies agent init` writes a starting file; everything except `server`,
+`mb agent init` writes a starting file; everything except `server`,
 `token` and `root` has a default.
 """
 
@@ -10,10 +10,11 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-CONFIG_PATH = Path(os.environ.get("DAILIES_AGENT_CONFIG", "~/.config/dailies/agent.toml")).expanduser()
-STATE_DIR = Path(os.environ.get("DAILIES_AGENT_STATE",
-                                "~/Library/Application Support/dailies/agent")).expanduser()
-CACHE_DIR = Path(os.environ.get("DAILIES_AGENT_CACHE", "~/Library/Caches/dailies")).expanduser()
+from ..env import env
+
+CONFIG_PATH = Path(env("AGENT_CONFIG", "~/.config/message-board/agent.toml")).expanduser()
+STATE_DIR = Path(env("AGENT_STATE", "~/Library/Application Support/message-board/agent")).expanduser()
+CACHE_DIR = Path(env("AGENT_CACHE", "~/Library/Caches/message-board")).expanduser()
 
 EXTENSIONS = {
     "video": {"mp4", "mov", "m4v", "mkv", "webm", "avi", "mts", "mxf"},
@@ -111,7 +112,7 @@ def _profile(d: dict | None, base: VideoProfile) -> VideoProfile:
 
 def load(path: Path = CONFIG_PATH) -> AgentConfig:
     if not path.exists():
-        raise SystemExit(f"No agent config at {path}. Run `dailies agent init` (or `dailies setup-local`).")
+        raise SystemExit(f"No agent config at {path}. Run `mb agent init` (or `mb setup-local`).")
     d = tomllib.loads(path.read_text(encoding="utf-8"))
     base = _profile(d.get("video"), VideoProfile())
     cfg = AgentConfig(server=d["server"].rstrip("/"), token=d["token"], root=Path(d["root"]).expanduser())
@@ -135,7 +136,7 @@ def load(path: Path = CONFIG_PATH) -> AgentConfig:
 
 
 TEMPLATE = """\
-# dailies agent: publishes new work under `root` to the review server.
+# Message Board Mac agent: publishes new work under `root` to the board (the "dailies").
 server = "{server}"
 token = "{token}"
 root = "{root}"
@@ -148,7 +149,7 @@ scan_interval = 300
 
 # Published without being asked: new or changed files of these kinds.
 # Anything else (and anything older than the first run) can be published with
-# `dailies push <path>` or from the app's Mac tab.
+# `mb push <path>` or from the app's Mac tab.
 auto_kinds = ["video", "image", "audio", "page", "model"]
 auto_documents = ["pdf"]
 

@@ -1,6 +1,6 @@
 """The review server: the Mac agent publishes here, the iPhone app reads from here.
 
-Everything under /api needs `Authorization: Bearer <token>` (see `dailies token`).
+Everything under /api needs `Authorization: Bearer <token>` (see `mb token`).
 Media and pages use signed URLs instead, so AVPlayer, web views and Quick Look
 can load them without headers.
 """
@@ -25,6 +25,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from pydantic import BaseModel, Field
 
 from .. import __version__
+from ..env import env
 from . import db, push
 from .storage import from_env
 
@@ -35,9 +36,9 @@ ONLINE_SECONDS = 90
 
 
 def default_data_dir() -> Path:
-    if env := os.environ.get("DAILIES_DATA"):
-        return Path(env).expanduser()
-    return Path.home() / "Library" / "Application Support" / "dailies" / "server"
+    if data := env("DATA"):
+        return Path(data).expanduser()
+    return Path.home() / "Library" / "Application Support" / "message-board" / "server"
 
 
 def hash_token(token: str) -> str:
@@ -45,8 +46,8 @@ def hash_token(token: str) -> str:
 
 
 def load_secret(data_dir: Path) -> bytes:
-    if env := os.environ.get("DAILIES_SECRET"):
-        return env.encode()
+    if secret := env("SECRET"):
+        return secret.encode()
     path = data_dir / "secret"
     if not path.exists():
         path.write_text(secrets.token_hex(32), encoding="utf-8")
@@ -141,7 +142,7 @@ class PushRegisterIn(BaseModel):
 def create_app(data_dir: Path | None = None) -> FastAPI:
     data_dir = (data_dir or default_data_dir()).expanduser()
     data_dir.mkdir(parents=True, exist_ok=True)
-    db_path = data_dir / "dailies.db"
+    db_path = data_dir / "board.db"
     db.init(db_path)
     storage = from_env(data_dir)
     secret = load_secret(data_dir)
@@ -153,7 +154,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     async def lifespan(app):
         yield
 
-    app = FastAPI(title="dailies", version=__version__, lifespan=lifespan)
+    app = FastAPI(title="Message Board", version=__version__, lifespan=lifespan)
     app.state.data_dir = data_dir
     app.state.storage = storage
 
@@ -837,6 +838,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def web():
         if web_index.exists():
             return HTMLResponse(web_index.read_text(encoding="utf-8"))
-        return HTMLResponse("<p>dailies server</p>")
+        return HTMLResponse("<p>Message Board server</p>")
 
     return app

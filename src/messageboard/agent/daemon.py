@@ -35,7 +35,7 @@ from .publisher import Publisher
 from .resolve import ResolveBridge, ResolveUnavailable, hid_idle_seconds, snapshot_digest
 from .state import State
 
-log = logging.getLogger("dailies.agent")
+log = logging.getLogger("messageboard.agent")
 
 HEAVY = {"video", "model"}
 SEQUENCE_WAIT = 3   # x stable_seconds: a render writing frames must pause at least this long
@@ -717,7 +717,7 @@ def render_notes(project: str, notes: list[dict]) -> str:
     open_ = [n for n in notes if not n["resolved"]]
     done = [n for n in notes if n["resolved"]]
     lines = [f"# Review notes: {project}", "",
-             "Comments left in the dailies app. This file is rewritten by the dailies agent whenever",
+             "Notes left in the Message Board app. This file is rewritten by the Mac agent whenever",
              "a note changes, so don't edit it here; resolve or reply in the app instead.", "",
              f"Open: {len(open_)} · Resolved: {len(done)}", ""]
     for title, group in (("Open", open_), ("Resolved", done)):

@@ -1,13 +1,13 @@
-"""dailies command line.
+"""Message Board command line (`mb`; `dailies` still works).
 
-    dailies setup-local            one-time: local server + agent config + phone pairing code
-    dailies serve                  run the review server
-    dailies agent run              run the Mac agent (watch, publish, Resolve, notes)
-    dailies push <path>...         publish files now (e.g. from a Claude session)
-    dailies pair                   show a QR code to connect the iPhone app
-    dailies token create|list|revoke
-    dailies launchd install|uninstall
-    dailies status
+    mb setup-local            one-time: local server + agent config + phone pairing code
+    mb serve                  run the review server
+    mb agent run              run the Mac agent (watch, publish, Resolve, notes)
+    mb push <path>...         publish files now (e.g. from a Claude session)
+    mb pair                   show a QR code to connect the iPhone app
+    mb token create|list|revoke
+    mb launchd install|uninstall
+    mb status
 """
 
 import argparse
@@ -47,9 +47,9 @@ def create_token(data_dir: Path, name: str, role: str) -> str:
     from .server import db
     from .server.app import hash_token
 
-    db.init(data_dir / "dailies.db")
+    db.init(data_dir / "board.db")
     token = f"dl_{secrets.token_urlsafe(24)}"
-    conn = db.connect(data_dir / "dailies.db")
+    conn = db.connect(data_dir / "board.db")
     conn.execute("INSERT INTO tokens (name, role, token_hash, created_at) VALUES (?, ?, ?, ?)",
                  (name, role, hash_token(token), time.time()))
     conn.close()
@@ -99,7 +99,7 @@ def cmd_token(args) -> None:
     from .server import db
 
     data_dir = _data_dir(args)
-    db.init(data_dir / "dailies.db")
+    db.init(data_dir / "board.db")
     if args.action == "create":
         token = create_token(data_dir, args.name, args.role)
         print(f"token for {args.name} ({args.role}):\n  {token}")
@@ -108,12 +108,12 @@ def cmd_token(args) -> None:
             print(f"\npairing link:\n  {link}\n")
             show_qr(link)
     elif args.action == "list":
-        conn = db.connect(data_dir / "dailies.db")
+        conn = db.connect(data_dir / "board.db")
         for r in conn.execute("SELECT name, role, created_at, last_used FROM tokens ORDER BY id"):
             used = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["last_used"])) if r["last_used"] else "never"
             print(f"{r['name']:20} {r['role']:8} last used {used}")
     elif args.action == "revoke":
-        conn = db.connect(data_dir / "dailies.db")
+        conn = db.connect(data_dir / "board.db")
         n = conn.execute("DELETE FROM tokens WHERE name = ?", (args.name,)).rowcount
         print(f"revoked {n} token(s) named {args.name!r}")
 
@@ -224,12 +224,12 @@ def cmd_status(args) -> None:
 
 def cmd_storage(args) -> None:
     """Copy local blobs into the S3 bucket set in the environment (after moving
-    the data folder to the server and switching DAILIES_STORAGE to s3), or
+    the data folder to the server and switching MB_STORAGE to s3), or
     report what's stored and what isn't referenced any more."""
     from .server import db, storage
 
     data_dir = _data_dir(args)
-    conn = db.connect(data_dir / "dailies.db")
+    conn = db.connect(data_dir / "board.db")
     rows = conn.execute("SELECT sha256, size, mime FROM blobs").fetchall()
     if args.action == "stats":
         total = sum(r["size"] for r in rows)
@@ -237,7 +237,7 @@ def cmd_storage(args) -> None:
         print(f"{len(rows)} blobs, {total / 1e9:.2f} GB, {orphans} unreferenced")
         return
     local = storage.LocalStorage(data_dir / "blobs")
-    os.environ["DAILIES_STORAGE"] = "s3"
+    os.environ["MB_STORAGE"] = "s3"
     remote = storage.from_env(data_dir)
     done = 0
     for i, r in enumerate(rows, 1):
@@ -251,7 +251,7 @@ def cmd_storage(args) -> None:
         remote.put_file(r["sha256"], tmp, r["mime"])
         done += 1
         print(f"\r{i}/{len(rows)} uploaded {done}", end="", flush=True)
-    print(f"\nuploaded {done} blobs; set DAILIES_STORAGE=s3 and restart the server")
+    print(f"\nuploaded {done} blobs; set MB_STORAGE=s3 and restart the server")
 
 
 def cmd_setup_local(args) -> None:
@@ -267,9 +267,9 @@ def cmd_setup_local(args) -> None:
     config.write_template(config.CONFIG_PATH, server=f"http://localhost:{args.port}", token=agent_token,
                           root=Path(args.root).expanduser())
     print(f"server data: {data_dir}\nagent config: {config.CONFIG_PATH}\n")
-    print("Next:\n  uv tool install --python 3.12 --with boto3 ~/Documents/dailies   # a copy launchd may run")
-    print("  ~/.local/bin/dailies launchd install        # server + agent start now and at login")
-    print(f"  dailies pair --url {url}   # QR code for the phone\n")
+    print("Next:\n  uv tool install --python 3.12 --with boto3 ~/Documents/message-board   # a copy launchd may run")
+    print("  ~/.local/bin/mb launchd install        # server + agent start now and at login")
+    print(f"  mb pair --url {url}   # QR code for the phone\n")
 
 
 # ---------------------------------------------------------------- launchd
@@ -293,13 +293,13 @@ def cmd_launchd(args) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(prog="dailies", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(prog="mb", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="command", required=True)
 
     s = sub.add_parser("serve", help="run the review server")
     s.add_argument("--host", default="0.0.0.0")
     s.add_argument("--port", type=int, default=int(os.environ.get("PORT", DEFAULT_PORT)))
-    s.add_argument("--data", help="data folder (default ~/Library/Application Support/dailies/server or $DAILIES_DATA)")
+    s.add_argument("--data", help="data folder (default ~/Library/Application Support/message-board/server or $MB_DATA)")
     s.add_argument("--keep-awake", action="store_true", help="stop the Mac idle-sleeping while on power")
     s.set_defaults(func=cmd_serve)
 

@@ -8,10 +8,10 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from dailies.agent import config as agent_config
-from dailies.agent import pages
-from dailies.agent.config import AgentConfig, Rule, VideoProfile
-from dailies.server.app import create_app
+from messageboard.agent import config as agent_config
+from messageboard.agent import pages
+from messageboard.agent.config import AgentConfig, Rule, VideoProfile
+from messageboard.server.app import create_app
 from tests.test_server import make_token
 
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
@@ -23,9 +23,9 @@ def ffmpeg(*args):
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
-    monkeypatch.setenv("DAILIES_STORAGE", "local")
+    monkeypatch.setenv("MB_STORAGE", "local")
     monkeypatch.setattr(agent_config, "CACHE_DIR", tmp_path / "cache")
-    from dailies.agent import daemon, publisher
+    from messageboard.agent import daemon, publisher
 
     monkeypatch.setattr(publisher, "CACHE_DIR", tmp_path / "cache")
     monkeypatch.setattr(daemon, "CACHE_DIR", tmp_path / "cache")
@@ -44,7 +44,7 @@ def world(tmp_path, monkeypatch):
 
 
 def make_agent(app, cfg, since=3600):
-    from dailies.agent.daemon import Agent
+    from messageboard.agent.daemon import Agent
 
     agent = Agent(cfg, since=since)
     test_client = TestClient(app)
@@ -180,7 +180,7 @@ def test_page_references():
 
 
 def test_page_rewrite_is_exact_and_bundles_dont_collide(tmp_path):
-    from dailies.agent.pages import _rewrite, build_page
+    from messageboard.agent.pages import _rewrite, build_page
 
     html = '<script>a = "mix.wav"; b = "old-mix.wav"; c = "../x/mix.wav"</script>'
     assert _rewrite(html, {"mix.wav": "mix.m4a"}) == '<script>a = "mix.m4a"; b = "old-mix.wav"; c = "../x/mix.wav"</script>'
@@ -198,7 +198,7 @@ def test_page_rewrite_is_exact_and_bundles_dont_collide(tmp_path):
             w.writeframes(bytes([i + 1]) * 16000)
     page = root / "p" / "page.html"
     page.write_text('<script>new Audio("a/mix.wav"); new Audio("b/mix.wav")</script>', encoding="utf-8")
-    import dailies.agent.pages as pages_mod
+    import messageboard.agent.pages as pages_mod
 
     old = pages_mod.HEAVY_AUDIO
     pages_mod.HEAVY_AUDIO = 1000   # force the AAC path for both
@@ -215,7 +215,7 @@ def test_page_rewrite_is_exact_and_bundles_dont_collide(tmp_path):
 
 
 def test_quiet_window_adapts_to_slow_renders():
-    from dailies.agent.sequences import quiet_window
+    from messageboard.agent.sequences import quiet_window
 
     assert quiet_window([0, 1, 2, 3], 60) == 60                  # fast render: the minimum
     assert quiet_window([0, 90, 180, 270, 360], 60) == 270       # 90 s per frame: wait 3 frames

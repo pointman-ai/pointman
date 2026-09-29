@@ -12,6 +12,8 @@ import shutil
 from collections.abc import Iterator
 from pathlib import Path
 
+from ..env import env
+
 
 class LocalStorage:
     kind = "local"
@@ -104,21 +106,21 @@ class S3Storage:
 
 
 def from_env(data_dir: Path):
-    """DAILIES_STORAGE=local (default) keeps blobs in <data>/blobs.
-    DAILIES_STORAGE=s3 reads DAILIES_S3_BUCKET, DAILIES_S3_ENDPOINT,
-    DAILIES_S3_REGION, DAILIES_S3_ACCESS_KEY, DAILIES_S3_SECRET_KEY."""
-    kind = os.environ.get("DAILIES_STORAGE", "local")
+    """MB_STORAGE=local (default) keeps blobs in <data>/blobs.
+    MB_STORAGE=s3 reads MB_S3_BUCKET, MB_S3_ENDPOINT, MB_S3_REGION,
+    MB_S3_ACCESS_KEY, MB_S3_SECRET_KEY (DAILIES_* names still work)."""
+    kind = env("STORAGE", "local")
     if kind == "local":
         return LocalStorage(data_dir / "blobs")
     if kind == "s3":
         return S3Storage(
-            os.environ["DAILIES_S3_BUCKET"],
-            endpoint=os.environ.get("DAILIES_S3_ENDPOINT"),
-            region=os.environ.get("DAILIES_S3_REGION"),
-            access_key=os.environ.get("DAILIES_S3_ACCESS_KEY"),
-            secret_key=os.environ.get("DAILIES_S3_SECRET_KEY"),
+            env("S3_BUCKET"),
+            endpoint=env("S3_ENDPOINT"),
+            region=env("S3_REGION"),
+            access_key=env("S3_ACCESS_KEY"),
+            secret_key=env("S3_SECRET_KEY"),
         )
-    raise ValueError(f"unknown DAILIES_STORAGE {kind!r}")
+    raise ValueError(f"unknown MB_STORAGE {kind!r}")
 
 
 def free_bytes(path: Path) -> int:

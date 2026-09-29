@@ -279,7 +279,7 @@ class ResolveBridge:
         frame = int(round((note.get("timecode") or 0) * fps))
         color = "Green" if note.get("resolved") else "Purple"
         title = ("Resolved: " if note.get("resolved") else "Review: ") + note["body"].splitlines()[0][:60]
-        body = f"{note['body']}\n\n({note.get('author') or 'phone'} via dailies)"
+        body = f"{note['body']}\n\n({note.get('author') or 'phone'} via Message Board)"
         for f in range(frame, frame + 50):
             if tl.AddMarker(f, color, title, body, 1, custom):
                 return {"marker": "added", "frame": f, "timeline": timeline_name, "project": project_name}

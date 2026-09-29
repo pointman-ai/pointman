@@ -1,19 +1,20 @@
 """Push notifications through APNs. Off unless these are set:
 
-    DAILIES_APNS_KEY       path to the .p8 key from developer.apple.com (Keys > APNs)
-    DAILIES_APNS_KEY_ID    the key's 10-character id
-    DAILIES_APNS_TEAM_ID   your team id
-    DAILIES_APNS_TOPIC     the app's bundle id (default ai.aurelio.dailies)
+    MB_APNS_KEY       path to the .p8 key from developer.apple.com (Keys > APNs)
+    MB_APNS_KEY_ID    the key's 10-character id
+    MB_APNS_TEAM_ID   your team id
+    MB_APNS_TOPIC     the app's bundle id (default ai.aurelio.dailies)
 
 APNs needs a paid Apple Developer account. Without one the app still refreshes
 in the background and shows local notifications for new items.
 """
 
 import json
-import os
 import threading
 import time
 from pathlib import Path
+
+from ..env import env
 
 
 class Notifier:
@@ -47,7 +48,7 @@ class Notifier:
         try:
             devices = conn.execute("SELECT token, environment FROM push_devices").fetchall()
             payload = json.dumps({"aps": {"alert": {"title": title, "body": body}, "sound": "default",
-                                          "thread-id": "dailies"}, **data})
+                                          "thread-id": "board"}, **data})
             headers = {"authorization": f"bearer {self._token()}", "apns-topic": self.topic,
                        "apns-push-type": "alert"}
             with httpx.Client(http2=True, timeout=10) as client:
@@ -66,8 +67,8 @@ class Notifier:
 
 def from_env() -> Notifier:
     return Notifier(
-        key=os.environ.get("DAILIES_APNS_KEY"),
-        key_id=os.environ.get("DAILIES_APNS_KEY_ID"),
-        team_id=os.environ.get("DAILIES_APNS_TEAM_ID"),
-        topic=os.environ.get("DAILIES_APNS_TOPIC", "ai.aurelio.dailies"),
+        key=env("APNS_KEY"),
+        key_id=env("APNS_KEY_ID"),
+        team_id=env("APNS_TEAM_ID"),
+        topic=env("APNS_TOPIC", "ai.aurelio.dailies"),
     )

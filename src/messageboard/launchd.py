@@ -2,7 +2,7 @@
 
 macOS doesn't let background jobs read ~/Documents unless the user allows it.
 So:
-- the server runs from a `uv tool install` copy of dailies (outside Documents)
+- the server runs from a `uv tool install` copy of message-board (outside Documents)
   and keeps its data in ~/Library/Application Support: no permission needed;
 - the agent must read ~/Documents/youtube, so it's started by a tiny signed
   helper app, ~/Applications/Dailies Agent.app. macOS asks once whether
@@ -18,14 +18,14 @@ import time
 from pathlib import Path
 
 LAUNCH_AGENTS = Path.home() / "Library" / "LaunchAgents"
-LOG_DIR = Path.home() / "Library" / "Logs" / "dailies"
+LOG_DIR = Path.home() / "Library" / "Logs" / "message-board"
 HELPER_APP = Path.home() / "Applications" / "Dailies Agent.app"
 HELPER_ID = "ai.aurelio.dailies.agent-helper"
 
 LAUNCHER_SWIFT = r'''
 import Foundation
 
-// Runs the dailies agent as a child process, so macOS privacy permissions
+// Runs the Message Board Mac agent as a child process, so macOS privacy permissions
 // (access to ~/Documents) belong to this app rather than to Python.
 let args = Array(CommandLine.arguments.dropFirst())
 guard !args.isEmpty else {
@@ -56,21 +56,21 @@ dispatchMain()
 '''
 
 
-def dailies_executable() -> Path:
-    """The installed `dailies` command. Refuses copies inside ~/Documents,
+def mb_executable() -> Path:
+    """The installed `mb` command. Refuses copies inside ~/Documents,
     which launchd jobs can't read."""
-    candidates = [Path.home() / ".local" / "bin" / "dailies", Path(sys.argv[0]).resolve(),
-                  Path(sys.executable).with_name("dailies")]
+    candidates = [Path.home() / ".local" / "bin" / "mb", Path(sys.argv[0]).resolve(),
+                  Path(sys.executable).with_name("mb")]
     documents = (Path.home() / "Documents").resolve()
     for c in candidates:
         if c.exists() and not c.resolve().is_relative_to(documents):
             return c
     raise SystemExit(
-        "launchd can't run dailies from inside ~/Documents (macOS privacy rules).\n"
+        "launchd can't run mb from inside ~/Documents (macOS privacy rules).\n"
         "Install a copy first, then run this again from it:\n\n"
-        "  uv tool install --python 3.12 --with boto3 ~/Documents/dailies\n"
-        "  ~/.local/bin/dailies launchd install\n\n"
-        "After changing the code: uv tool install --reinstall ~/Documents/dailies")
+        "  uv tool install --python 3.12 --with boto3 ~/Documents/message-board\n"
+        "  ~/.local/bin/mb launchd install\n\n"
+        "After changing the code: uv tool install --reinstall ~/Documents/message-board")
 
 
 def build_helper() -> Path:
@@ -92,7 +92,7 @@ def build_helper() -> Path:
             "CFBundleDisplayName": "Dailies Agent", "CFBundleExecutable": "DailiesAgent",
             "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1",
             "LSUIElement": True, "LSBackgroundOnly": True,
-            "NSDocumentsFolderUsageDescription": "Dailies publishes new work from ~/Documents/youtube for review.",
+            "NSDocumentsFolderUsageDescription": "Message Board publishes new work from ~/Documents/youtube for review.",
         }, f)
     subprocess.run(["codesign", "--force", "--sign", "-", "--identifier", HELPER_ID, str(HELPER_APP)],
                    check=True, capture_output=True)
@@ -116,17 +116,17 @@ def plist(label: str, argv: list[str], log: Path, *, background: bool, env: dict
 
 
 def install(*, server: bool, agent: bool, port: int, root: Path | None) -> None:
-    exe = dailies_executable()
+    exe = mb_executable()
     LAUNCH_AGENTS.mkdir(parents=True, exist_ok=True)
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     jobs = []
     if server:
-        jobs.append(("ai.aurelio.dailies.server", [str(exe), "serve", "--port", str(port), "--keep-awake"],
+        jobs.append(("ai.aurelio.messageboard.server", [str(exe), "serve", "--port", str(port), "--keep-awake"],
                      False, None))
     if agent:
         helper = build_helper()
         env = {"DAILIES_ROOT": str(root)} if root else None
-        jobs.append(("ai.aurelio.dailies.agent", [str(helper), str(exe), "agent", "run", "--takeover"], True, env))
+        jobs.append(("ai.aurelio.messageboard.agent", [str(helper), str(exe), "agent", "run", "--takeover"], True, env))
     for label, argv, background, env in jobs:
         path = LAUNCH_AGENTS / f"{label}.plist"
         _bootout(label)
@@ -143,11 +143,11 @@ def install(*, server: bool, agent: bool, port: int, root: Path | None) -> None:
     if agent:
         print(f"\nThe agent reads ~/Documents, so macOS may ask whether \"Dailies Agent\" can access it: allow it.\n"
               f"If the agent log shows 'Operation not permitted', add {HELPER_APP} under\n"
-              f"System Settings > Privacy & Security > Full Disk Access, then: dailies launchd install --agent")
+              f"System Settings > Privacy & Security > Full Disk Access, then: mb launchd install --agent")
 
 
 def uninstall(*, server: bool, agent: bool) -> None:
-    for label, wanted in (("ai.aurelio.dailies.server", server), ("ai.aurelio.dailies.agent", agent)):
+    for label, wanted in (("ai.aurelio.messageboard.server", server), ("ai.aurelio.messageboard.agent", agent)):
         if wanted:
             _bootout(label)
             (LAUNCH_AGENTS / f"{label}.plist").unlink(missing_ok=True)
