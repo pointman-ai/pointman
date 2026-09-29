@@ -70,12 +70,28 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: ai.aurelio.dailies.uitests
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: MessageBoard
+  MessageBoardTests:
+    # networking against a running server: TEST_RUNNER_DAILIES_SERVER / _TOKEN (skipped otherwise)
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: MessageBoardTests
+    dependencies:
+      - target: MessageBoard
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.aurelio.dailies.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/MessageBoard.app/MessageBoard
+        BUNDLE_LOADER: $(TEST_HOST)
 schemes:
   MessageBoard:
     build:
       targets:
         MessageBoard: all
         MessageBoardUITests: [test]
+        MessageBoardTests: [test]
     test:
       targets:
+        - MessageBoardTests
         - MessageBoardUITests

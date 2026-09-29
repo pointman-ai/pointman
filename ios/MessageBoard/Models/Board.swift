@@ -155,6 +155,16 @@ struct UploadStart: Codable {
     let exists: Bool
     let id: String?
     let received: Int?
+    // direct uploads (S3 storage): PUT each part straight to its presigned URL
+    var mode: String? = nil
+    var partSize: Int? = nil
+    var partCount: Int? = nil
+    var parts: [UploadPart]? = nil
+}
+
+struct UploadPart: Codable {
+    let number: Int
+    let url: String
 }
 
 struct UploadProgress: Codable {
@@ -180,7 +190,13 @@ struct ReactionBody: Encodable { let emoji: String }
 struct DMBody: Encodable { let handle: String }
 struct ChannelBody: Encodable { let name: String; let topic: String? }
 struct EditBody: Encodable { let body: String }
-struct UploadStartBody: Encodable { let sha256: String; let size: Int; let mime: String }
+struct UploadStartBody: Encodable {
+    let sha256: String
+    let size: Int
+    let mime: String
+    var direct = true
+    var partSize: Int? = 8 * 1024 * 1024
+}
 
 struct FileBody: Encodable {
     let role: String

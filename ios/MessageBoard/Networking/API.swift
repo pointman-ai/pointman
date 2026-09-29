@@ -213,12 +213,31 @@ struct API {
 
     // MARK: uploads (photos and videos from the phone)
 
-    /// Upload bytes (resumable chunks of 4 MB); returns the sha256.
-    func upload(_ data: Data, mime: String, progress: (Double) -> Void = { _ in }) async throws -> String {
+    /// The bucket: presigned part URLs carry their own auth, so no token and a few connections side by side.
+    static let bucket: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 120
+        config.httpMaximumConnectionsPerHost = 6
+        config.urlCache = nil
+        return URLSession(configuration: config)
+    }()
+
+    /// Upload bytes; returns the sha256. With S3 storage the parts go straight to the bucket, six at a
+    /// time; otherwise in resumable 4 MB chunks through the server.
+    func upload(_ data: Data, mime: String, progress: @escaping (Double) -> Void = { _ in }) async throws -> String {
         let sha = sha256Hex(data)
-        let start: UploadStart = try await send("POST", "/api/uploads",
-                                                UploadStartBody(sha256: sha, size: data.count, mime: mime))
+        let ask = UploadStartBody(sha256: sha, size: data.count, mime: mime)
+        var start: UploadStart = try await send("POST", "/api/uploads", ask)
         if start.exists { return sha }
+        if start.mode == "s3" {
+            for _ in 0..<5 {
+                if try await uploadParts(data, start, progress: progress) { return sha }
+                try await Task.sleep(for: .seconds(2))
+                start = try await send("POST", "/api/uploads", ask)   // fresh URLs for whatever is missing
+                if start.exists { return sha }
+            }
+            throw APIError.http(0, "the upload kept failing; try again on a better connection")
+        }
         guard let uid = start.id else { throw APIError.http(0, "upload wasn't started") }
         var offset = start.received ?? 0
         let chunk = 4 * 1024 * 1024
@@ -239,6 +258,55 @@ struct API {
         }
         let _: Empty = try await send("POST", "/api/uploads/\(uid)/complete", EmptyBody())
         return sha
+    }
+
+    /// PUT the missing parts in parallel, then have the server stitch and verify them. False: try again.
+    private func uploadParts(_ data: Data, _ start: UploadStart, progress: @escaping (Double) -> Void) async throws -> Bool {
+        guard let uid = start.id, let partSize = start.partSize, let parts = start.parts else { return false }
+        let total = Double(max(data.count, 1))
+        var sent = start.received ?? 0
+        progress(Double(sent) / total)
+        let ok = await withTaskGroup(of: Int?.self) { group -> Bool in
+            var queue = parts[...]
+            func next() {
+                guard let part = queue.popFirst(), let url = URL(string: part.url) else { return }
+                let lower = (part.number - 1) * partSize
+                let body = data.subdata(in: lower..<min(lower + partSize, data.count))
+                group.addTask {
+                    var req = URLRequest(url: url)
+                    req.httpMethod = "PUT"
+                    for attempt in 0..<3 {
+                        if let (_, response) = try? await API.bucket.upload(for: req, from: body) {
+                            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                            if code == 200 { return body.count }
+                            if [400, 403, 404].contains(code) { return nil }   // expired or aborted: ask again
+                        }
+                        try? await Task.sleep(for: .seconds(Double(2 << attempt)))
+                    }
+                    return nil
+                }
+            }
+            for _ in 0..<6 { next() }
+            var allOK = true
+            for await result in group {
+                if let n = result {
+                    sent += n
+                    progress(Double(sent) / total)
+                } else {
+                    allOK = false
+                }
+                next()
+            }
+            return allOK
+        }
+        guard ok else { return false }
+        var req = request("POST", "/api/uploads/\(uid)/complete", body: Data("{}".utf8))
+        req.timeoutInterval = 600
+        let (body, response) = try await API.session.data(for: req)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 409 { return false }   // some parts never arrived
+        guard (200..<300).contains(code) else { throw APIError.http(code, String(data: body, encoding: .utf8) ?? "") }
+        return true
     }
 
     func createAttachment(name: String, kind: String, files: [FileBody]) async throws -> CreatedAttachment {

@@ -29,6 +29,20 @@
             buildForAnalyzing = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
+               BlueprintIdentifier = "5A2428CF6A55DFB7E1A900C3"
+               BuildableName = "MessageBoardTests.xctest"
+               BlueprintName = "MessageBoardTests"
+               ReferencedContainer = "container:MessageBoard.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "NO"
+            buildForProfiling = "NO"
+            buildForArchiving = "NO"
+            buildForAnalyzing = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
                BlueprintIdentifier = "48D9A16B8D2B9961496C78E2"
                BuildableName = "MessageBoardUITests.xctest"
                BlueprintName = "MessageBoardUITests"
@@ -53,6 +67,17 @@
          </BuildableReference>
       </MacroExpansion>
       <Testables>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "5A2428CF6A55DFB7E1A900C3"
+               BuildableName = "MessageBoardTests.xctest"
+               BlueprintName = "MessageBoardTests"
+               ReferencedContainer = "container:MessageBoard.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
          <TestableReference
             skipped = "NO"
             parallelizable = "NO">

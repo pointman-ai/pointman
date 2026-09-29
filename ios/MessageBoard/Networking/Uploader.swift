@@ -85,7 +85,7 @@ enum Uploader {
             }
         }
         upload.progress = 0.15
-        let data = try Data(contentsOf: videoURL)
+        let data = try Data(contentsOf: videoURL, options: .alwaysMapped)   // big clips stay on disk, not in RAM
         let size = try await AVURLAsset(url: videoURL).loadTracks(withMediaType: .video).first?.load(.naturalSize)
         let name = "video-\(Self.stamp()).\(videoURL.pathExtension.isEmpty ? "mp4" : videoURL.pathExtension)"
         let mime = videoURL.pathExtension.lowercased() == "mov" ? "video/quicktime" : "video/mp4"
