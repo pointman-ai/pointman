@@ -328,7 +328,7 @@ class Variant:
     prompt: Callable = wake_prompt_baseline
     flags: list[str] = field(default_factory=list)
     model: str | None = None
-    mcp_variant: str = ""
+    mcp_variant: str = "static"      # the server's MB_MCP_VARIANT
     env: dict = field(default_factory=dict)
 
 
@@ -340,9 +340,10 @@ VARIANTS = {v.name: v for v in [
     Variant("allow-v2-sonnet", prompt=wake_prompt_v2, flags=ALLOW, model="sonnet"),
     Variant("allow-v2-haiku", prompt=wake_prompt_v2, flags=ALLOW, model="haiku"),
     Variant("allow-v2-nosearch", prompt=wake_prompt_v2, flags=ALLOW, env={"ENABLE_TOOL_SEARCH": "false"}),
-    Variant("v3", prompt=wake_prompt_v3, flags=ALLOW),
+    Variant("v3", prompt=wake_prompt_v3, flags=ALLOW, mcp_variant="static"),
     Variant("v3-sonnet", prompt=wake_prompt_v3, flags=ALLOW, model="sonnet"),
-    Variant("v3-dyn", prompt=wake_prompt_v3, flags=ALLOW, mcp_variant="dyn"),
+    Variant("v3-dyn", prompt=wake_prompt_v3, flags=ALLOW, mcp_variant="dyn1"),   # r4: first text + directory
+    Variant("v3-dyn2", prompt=wake_prompt_v3, flags=ALLOW, mcp_variant="dyn"),   # r5: v2 rules + directory
 ]}
 
 

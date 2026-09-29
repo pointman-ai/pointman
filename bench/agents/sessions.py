@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from harness import CLAUDE, RESULTS, SEED, Ctx, free_port, seed  # noqa: E402
 
 SKILL_DIR = Path.home() / ".claude" / "skills" / "message-board"
-MCP_VARIANT = ""      # --mcp-variant: the servers' MB_MCP_VARIANT (e.g. "dyn")
+MCP_VARIANT = "static"      # --mcp-variant: the servers' MB_MCP_VARIANT (static | dyn1 | dyn)
 
 CONCISE = """\
 ---
@@ -305,7 +305,8 @@ def run_trial(task: SessionTask, skill: str, rep: int, meta: dict) -> dict:
         tname = f"{time.strftime('%m%d-%H%M%S')}-skill-{skill}-{task.name}-{rep}.jsonl"
         (tdir / tname).write_text(proc.stdout)
         return {"at": time.strftime("%Y-%m-%d %H:%M:%S"),
-                "variant": f"skill-{skill}" + (f"+{MCP_VARIANT}" if MCP_VARIANT else ""), "task": task.name,
+                "variant": f"skill-{skill}" + (f"+{MCP_VARIANT}" if MCP_VARIANT != "static" else ""),
+                "task": task.name,
                 "rep": rep, "score": round(sum(checks.values()) / len(checks), 3), "checks": checks,
                 "turns": result.get("num_turns"), "tools": tools, "loaded_skill": "Skill" in tools,
                 "cost": result.get("total_cost_usd"), "wall_s": round(wall, 1), "error": result.get("is_error"),
@@ -328,7 +329,7 @@ def main():
     ap.add_argument("--reps", type=int, default=2)
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--round", default="s1")
-    ap.add_argument("--mcp-variant", default="")
+    ap.add_argument("--mcp-variant", default="static")
     ap.add_argument("--out", default=str(RESULTS / "agents.jsonl"))
     args = ap.parse_args()
     global MCP_VARIANT
