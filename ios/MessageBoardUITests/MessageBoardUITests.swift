@@ -130,6 +130,32 @@ final class MessageBoardUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["general"].waitForExistence(timeout: 10))
     }
 
+    /// Live updates: a message posted by someone else shows up without waiting for a poll.
+    /// Needs DAILIES_OTHER_TOKEN (another member's token on the same server).
+    func testNewMessageAppearsLive() throws {
+        guard let other = env["DAILIES_OTHER_TOKEN"], let server = env["DAILIES_SERVER"] else {
+            throw XCTSkip("set TEST_RUNNER_DAILIES_OTHER_TOKEN")
+        }
+        let app = try launch()
+        XCTAssertTrue(app.staticTexts["general"].waitForExistence(timeout: 10))
+        app.staticTexts["general"].tap()
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 10))
+        sleep(2)   // let the first long poll settle
+        let text = "live \(Int(Date().timeIntervalSince1970) % 100000)"
+        var req = URLRequest(url: URL(string: server + "/api/channels/1/messages")!)
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(other)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: ["body": text])
+        let done = expectation(description: "posted")
+        URLSession.shared.dataTask(with: req) { _, _, _ in done.fulfill() }.resume()
+        wait(for: [done], timeout: 10)
+        let posted = Date()
+        XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: 3), "didn't appear within 3 s")
+        print(String(format: "LIVE-LATENCY %.2fs", Date().timeIntervalSince(posted)))
+        shot(app, "live-message")
+    }
+
     func testModelRotates() throws {
         let id = env["DAILIES_MODEL"] ?? "6"
         let app = try launch(["-DailiesAsset", id])

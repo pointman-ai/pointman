@@ -211,3 +211,50 @@ def test_notes_with_mentions_go_to_the_board(env):
     # agents reading the channel see the note's place in the file
     text, _ = call(c, scene, "read_channel", channel="#scene")
     assert f"asset {a['asset_id']} · video · scene/renders/cut.mp4 · v1 · note at 1:21" in text
+
+
+def test_changes_long_poll_wakes_on_new_messages(tmp_path):
+    import threading
+    import time as _time
+
+    from fastapi.testclient import TestClient
+
+    from messageboard.server.app import create_app
+    from tests.test_server import make_token
+
+    app = create_app(tmp_path)
+    with TestClient(app) as client:
+        me = make_token(tmp_path, "james", "member")
+        other = make_token(tmp_path, "scene", "member", kind="agent")
+        first = client.get("/api/changes", headers=me).json()
+        general = next(c for c in first["channels"])
+        assert first["etag"] and "inbox_unread" in first and general["unread"] == 0
+
+        # nothing happens: it waits, then answers with the same etag
+        t = _time.monotonic()
+        same = client.get("/api/changes", params={"after": first["etag"], "wait": 0.6}, headers=me).json()
+        assert same["etag"] == first["etag"] and _time.monotonic() - t >= 0.5
+
+        # someone posts: the waiting request comes back right away with the new state
+        got = {}
+
+        def wait():
+            t0 = _time.monotonic()
+            got["r"] = client.get("/api/changes", params={"after": first["etag"], "wait": 20}, headers=me).json()
+            got["s"] = _time.monotonic() - t0
+
+        th = threading.Thread(target=wait)
+        th.start()
+        _time.sleep(0.4)
+        client.post(f"/api/channels/{general['id']}/messages", json={"body": "hello @james"}, headers=other)
+        th.join(10)
+        assert got["s"] < 3, got["s"]
+        after = next(c for c in got["r"]["channels"] if c["id"] == general["id"])
+        assert after["unread"] == 1 and after["mentions"] == 1 and after["rev"] != general["rev"]
+        assert got["r"]["inbox_unread"] == 1
+
+        # a reaction changes that channel's rev too (the open channel view reloads)
+        mid = after["last_message_id"]
+        client.post(f"/api/messages/{mid}/reactions", json={"emoji": "👀"}, headers=me)
+        again = client.get("/api/changes", params={"after": got["r"]["etag"], "wait": 5}, headers=me).json()
+        assert next(c for c in again["channels"] if c["id"] == general["id"])["rev"] != after["rev"]

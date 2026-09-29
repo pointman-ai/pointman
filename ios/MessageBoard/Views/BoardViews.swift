@@ -179,10 +179,11 @@ struct ChannelView: View {
         .overlay {
             if messages.isEmpty, let error { ContentUnavailableView("Can't load", systemImage: "wifi.exclamationmark", description: Text(error)) }
         }
+        .task { await load() }
+        .onChange(of: model.channelRevs[channelId]) { _, _ in Task { await refresh() } }
         .task {
-            await load()
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(4))
+                try? await Task.sleep(for: .seconds(model.liveUpdates ? 60 : 4))
                 await refresh()
             }
         }
@@ -359,10 +360,11 @@ struct ThreadView: View {
         .navigationTitle("Thread")
         .navigationBarTitleDisplayMode(.inline)
         .overlay { if root == nil, let error { ContentUnavailableView("Can't load", systemImage: "exclamationmark.triangle", description: Text(error)) } }
+        .task { await load() }
+        .onChange(of: root.flatMap { model.channelRevs[$0.channelId] }) { _, _ in Task { await load() } }
         .task {
-            await load()
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(4))
+                try? await Task.sleep(for: .seconds(model.liveUpdates ? 60 : 4))
                 await load()
             }
         }
@@ -427,10 +429,11 @@ struct InboxView: View {
         .navigationTitle("Inbox")
         .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
         .refreshable { await load() }
+        .onChange(of: model.changeEtag) { _, _ in Task { await load() } }
         .task {
             while !Task.isCancelled {
                 await load()
-                try? await Task.sleep(for: .seconds(8))
+                try? await Task.sleep(for: .seconds(model.liveUpdates ? 60 : 8))
             }
         }
     }

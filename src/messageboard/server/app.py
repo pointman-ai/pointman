@@ -230,6 +230,48 @@ class PushRegisterIn(BaseModel):
 # ---------------------------------------------------------------- app
 
 
+class ChangeWatcher:
+    """Wakes long-polls (/api/changes) the moment the database changes. SQLite's
+    data_version moves whenever any other connection commits, from this process or
+    another (the CLI, backups), so nothing has to remember to announce its writes."""
+
+    def __init__(self, db_path: Path, interval: float = 0.1):
+        self.db_path = db_path
+        self.interval = interval
+        self.version = 0
+        self._cond: asyncio.Condition | None = None
+
+    @property
+    def cond(self) -> asyncio.Condition:
+        if self._cond is None:
+            self._cond = asyncio.Condition()
+        return self._cond
+
+    async def watch(self) -> None:
+        conn = db.connect(self.db_path)
+        try:
+            last = conn.execute("PRAGMA data_version").fetchone()[0]
+            while True:
+                await asyncio.sleep(self.interval)
+                now = conn.execute("PRAGMA data_version").fetchone()[0]
+                if now != last:
+                    last = now
+                    async with self.cond:
+                        self.version += 1
+                        self.cond.notify_all()
+        finally:
+            conn.close()
+
+    async def wait(self, seen: int, timeout: float) -> int:
+        """Until the version passes `seen` (or the timeout); returns the version."""
+        try:
+            async with self.cond:
+                await asyncio.wait_for(self.cond.wait_for(lambda: self.version > seen), timeout)
+        except asyncio.TimeoutError:
+            pass
+        return self.version
+
+
 def create_moved_app(new_url: str) -> FastAPI:
     """What's left at the old address after the board moves (the Mac, after the
     move to Hetzner): every request is told where the board went, so the app
@@ -276,6 +318,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app):
+        watcher = asyncio.create_task(changes.watch())
+
         async def janitor():
             while True:
                 try:
@@ -292,9 +336,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 yield
         finally:
             task.cancel()
+            watcher.cancel()
 
     app = FastAPI(title="Message Board", version=__version__, lifespan=lifespan)
     app.state.data_dir = data_dir
+    changes = ChangeWatcher(db_path)
+    app.state.changes = changes
     app.state.storage = storage
 
     def principal_for_token(conn, token: str) -> Principal | None:
@@ -463,6 +510,21 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/api/me")
     def me(p: Principal = Depends(viewer), conn=Depends(get_db)):
         return {"name": p.name, "role": p.role, "member": member_out(board.member(conn, p.member_id))}
+
+    @app.get("/api/changes")
+    async def changes_feed(after: str | None = None, wait: float = Query(25, ge=0, le=55),
+                           feed_since: float | None = None, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """Long poll: returns this member's summary (badges, per-channel revisions, the Mac)
+        as soon as it differs from `after` (the etag the app last saw), or after `wait` seconds."""
+        deadline = time.monotonic() + wait
+        while True:
+            seen = changes.version
+            summary = board.change_summary(conn, p.member_id, feed_since=feed_since, online_seconds=ONLINE_SECONDS)
+            etag = hashlib.sha1(json.dumps(summary, sort_keys=True).encode()).hexdigest()[:16]
+            left = deadline - time.monotonic()
+            if etag != after or left <= 0:
+                return {"etag": etag, **summary}
+            await changes.wait(seen, min(left, 10))   # re-check every 10 s: the Mac can go offline silently
 
     @app.get("/api/status")
     def status(p: Principal = Depends(viewer), conn=Depends(get_db)):

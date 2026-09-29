@@ -151,6 +151,25 @@ struct SearchResults: Codable {
     let assets: [Asset]
 }
 
+/// GET /api/changes: badges, per-channel revisions and the Mac, returned as soon as they change.
+struct Changes: Codable {
+    let etag: String
+    let channels: [ChannelChange]
+    let inboxUnread: Int
+    let dailiesNew: Int?
+    let openRequests: Int
+    let openNotes: Int
+    let macOnline: Bool
+}
+
+struct ChannelChange: Codable, Hashable {
+    let id: Int
+    let unread: Int
+    let mentions: Int
+    let lastMessageId: Int?
+    let rev: String
+}
+
 struct UploadStart: Codable {
     let exists: Bool
     let id: String?

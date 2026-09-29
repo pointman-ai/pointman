@@ -75,16 +75,20 @@ struct MainTabs: View {
                 .tag(Tab.mac)
         }
         .task {
-            // keep the board, the Mac's status and the unread counts fresh while the app is open
+            // keep the board, the Mac's status and the badges fresh while the app is open: a long poll
+            // that answers the moment something changes, or plain polling against an older server
+            await model.refreshBoard()
+            await model.refreshStatus()
             var tick = 0
             while !Task.isCancelled {
+                if await model.followChanges() { continue }
+                try? await Task.sleep(for: .seconds(model.liveUpdates ? 3 : 10))
                 await model.refreshBoard()
                 if tick % 3 == 0 {
                     await model.refreshStatus()
                     await refreshNewCount()
                 }
                 tick += 1
-                try? await Task.sleep(for: .seconds(10))
             }
         }
         .onChange(of: phase) { _, new in

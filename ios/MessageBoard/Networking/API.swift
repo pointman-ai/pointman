@@ -174,6 +174,14 @@ struct API {
     }
 
     func message(_ id: Int) async throws -> Message { try await get("/api/messages/\(id)") }
+
+    /// Long poll: comes back when anything this person can see changes (or after `wait` seconds).
+    func changes(after etag: String?, feedSince: Double?, wait: Int = 25) async throws -> Changes {
+        var req = request("GET", "/api/changes", query: ["after": etag, "wait": String(wait),
+                                                         "feed_since": feedSince.map { String($0) }])
+        req.timeoutInterval = TimeInterval(wait + 20)
+        return try await perform(req)
+    }
     func thread(_ id: Int) async throws -> ThreadPayload { try await get("/api/messages/\(id)/thread") }
 
     func react(to message: Int, emoji: String) async throws -> ReactionResult {

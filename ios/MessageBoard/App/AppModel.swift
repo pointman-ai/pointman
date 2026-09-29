@@ -35,6 +35,12 @@ final class AppModel {
     var inboxUnread = 0
     var boardError: String?
 
+    // live updates (/api/changes): a revision per channel that open views watch
+    var channelRevs: [Int: String] = [:]
+    var changeEtag: String?
+    var liveUpdates = false
+    private var lastChanges: Changes?
+
     /// "Moved to board.aurelio.ai" after following the board to its new address.
     var notice: String?
     private var following: URL?
@@ -137,6 +143,34 @@ final class AppModel {
         } catch {
             boardError = error.localizedDescription
         }
+    }
+
+    /// One long poll. True if it worked (loop straight away); false: fall back to polling for a bit.
+    func followChanges() async -> Bool {
+        guard let api else { return false }
+        do {
+            let c = try await api.changes(after: changeEtag, feedSince: lastSeenFeedAt > 0 ? lastSeenFeedAt : nil)
+            liveUpdates = true
+            if c.etag != changeEtag { await apply(c) }
+            return true
+        } catch {
+            if case APIError.http(404, _) = error { liveUpdates = false }   // an older server: poll instead
+            return false
+        }
+    }
+
+    private func apply(_ c: Changes) async {
+        let before = lastChanges
+        lastChanges = c
+        changeEtag = c.etag
+        channelRevs = Dictionary(c.channels.map { ($0.id, $0.rev) }, uniquingKeysWith: { a, _ in a })
+        inboxUnread = c.inboxUnread
+        if tab != .dailies, let n = c.dailiesNew { newCount = n }
+        // the list itself (order, previews, names) only when something in it moved
+        let list = c.channels.map { [$0.id, $0.unread, $0.mentions, $0.lastMessageId ?? 0] }
+        let known = channels.map { [$0.id, $0.unread, $0.mentions, $0.lastMessage?.id ?? 0] }
+        if before == nil || list != known { await refreshBoard() }
+        if before?.macOnline != c.macOnline || before?.openRequests != c.openRequests { await refreshStatus() }
     }
 
     /// DMs and mentions waiting, like Slack's badge.
