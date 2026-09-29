@@ -452,7 +452,8 @@ def pending_wakes(conn) -> dict[str, list[dict]]:
             items.append({"id": row["id"], "channel_id": row["channel_id"], "thread_id": row["thread_id"],
                           "why": why, "author": author["handle"], "author_kind": author["kind"],
                           "channel": f"#{ch['name']}" if ch["kind"] != "dm" else "a DM",
-                          "body": row["body"][:500], "root": root, "thanks": is_thanks(row["body"]),
+                          "body": row["body"][:4000], "length": len(row["body"] or ""),
+                          "root": root, "thanks": is_thanks(row["body"]),
                           "context": thread_context(conn, root, row["id"]) if row["thread_id"] else []})
         out[m["handle"]] = items
     return out

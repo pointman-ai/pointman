@@ -266,15 +266,17 @@ class ChangeWatcher:
                         self.cond.notify_all()
                     for callback in self.on_change:
                         try:
-                            callback()
+                            await asyncio.to_thread(callback)     # (it reads the database)
                         except Exception:  # noqa: BLE001 - a callback mustn't stop the watcher
                             log.exception("change callback failed")
         finally:
             conn.close()
 
     async def wait(self, seen: int, timeout: float) -> int:
-        """Until the version passes `seen` (or the timeout, or shutdown); returns the version."""
+        """Until the version passes `seen` (or the timeout, or shutdown); returns the version.
+        Once closing it returns straight away, so callers must check `closing` and stop."""
         if self.closing:
+            await asyncio.sleep(0)
             return self.version
         try:
             async with self.cond:
@@ -560,7 +562,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         deadline = time.monotonic() + wait
         while True:
             seen = changes.version
-            summary = board.change_summary(conn, p.member_id, feed_since=feed_since, online_seconds=ONLINE_SECONDS)
+            summary = await asyncio.to_thread(board.change_summary, conn, p.member_id, feed_since=feed_since,
+                                              online_seconds=ONLINE_SECONDS)
             etag = hashlib.sha1(json.dumps(summary, sort_keys=True).encode()).hexdigest()[:16]
             left = deadline - time.monotonic()
             if etag != after or left <= 0 or changes.closing:
@@ -808,7 +811,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     f.write(chunk)
             if h.hexdigest() != sha:
                 raise HTTPException(400, "the bytes don't match that sha256")
-            if not storage.has(sha):
+            if not await asyncio.to_thread(storage.has, sha):      # a bucket request: off the event loop
                 await asyncio.to_thread(storage.put_file, sha, tmp, mime)
             conn.execute("INSERT OR IGNORE INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?)",
                          (sha, size, mime, db.now()))
@@ -1401,13 +1404,16 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.post("/api/admin/blobs/delete")
     def admin_delete_blobs(body: BlobsIn, p: Principal = Depends(admin_only), conn=Depends(get_db)):
         """Remove stored blobs that no file refers to (benchmarks, abandoned uploads)."""
+        if any(not re.fullmatch(r"[0-9a-f]{64}", sha) for sha in body.sha256):
+            raise HTTPException(400, "sha256 values must be 64 hex characters")
         deleted, kept = 0, 0
         for sha in body.sha256:
-            if conn.execute("SELECT 1 FROM files WHERE sha256 = ? LIMIT 1", (sha,)).fetchone():
-                kept += 1
-                continue
+            with db.transaction(conn):     # nothing can start using it between the check and the delete
+                if conn.execute("SELECT 1 FROM files WHERE sha256 = ? LIMIT 1", (sha,)).fetchone():
+                    kept += 1
+                    continue
+                conn.execute("DELETE FROM blobs WHERE sha256 = ?", (sha,))
             storage.delete(sha)
-            conn.execute("DELETE FROM blobs WHERE sha256 = ?", (sha,))
             deleted += 1
         return {"deleted": deleted, "kept_in_use": kept}
 
@@ -1571,9 +1577,13 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         deadline = time.monotonic() + wait
         while True:
             seen = changes.version
-            queued = [r[0] for r in conn.execute("SELECT id FROM requests WHERE status = 'queued' ORDER BY id")]
-            notes = conn.execute("SELECT COUNT(*), MAX(updated_at) FROM notes").fetchone()
-            state = {"requests": queued, "notes": [notes[0], notes[1]]}
+
+            def agent_state() -> dict:
+                queued = [r[0] for r in conn.execute("SELECT id FROM requests WHERE status = 'queued' ORDER BY id")]
+                notes = conn.execute("SELECT COUNT(*), MAX(updated_at) FROM notes").fetchone()
+                return {"requests": queued, "notes": [notes[0], notes[1]]}
+
+            state = await asyncio.to_thread(agent_state)
             etag = hashlib.sha1(json.dumps(state).encode()).hexdigest()[:16]
             left = deadline - time.monotonic()
             if etag != after or left <= 0 or changes.closing:
@@ -1588,7 +1598,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         deadline = time.monotonic() + wait
         while True:
             seen = changes.version
-            pending = board.pending_wakes(conn)
+            pending = await asyncio.to_thread(board.pending_wakes, conn)
             etag = hashlib.sha1(json.dumps({h: [i["id"] for i in items] for h, items in pending.items()},
                                            sort_keys=True).encode()).hexdigest()[:16]
             left = deadline - time.monotonic()

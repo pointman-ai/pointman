@@ -344,3 +344,36 @@ def test_shutdown_releases_long_polls(tmp_path):
         assert await w.wait(w.version, 30) == w.version     # after closing: no waiting at all
 
     asyncio.run(scenario())
+
+
+def test_mcp_waits_end_when_the_server_shuts_down(env):
+    """A deploy mid-wait: wait_for_inbox returns at once instead of spinning the event loop."""
+    import threading
+    import time as _time
+
+    c, scene = env["client"], env["scene"]
+    got = {}
+
+    def wait():
+        t = _time.monotonic()
+        got["text"], _ = call(c, scene, "wait_for_inbox", timeout_seconds=30)
+        got["s"] = _time.monotonic() - t
+
+    th = threading.Thread(target=wait)
+    th.start()
+    _time.sleep(0.5)
+    c.portal.call(c.app.state.changes.close)
+    th.join(10)
+    assert got["s"] < 3 and "restarting" in got["text"]
+
+
+def test_admin_blob_delete_wants_real_hashes(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from messageboard.server.app import create_app
+    from tests.test_server import make_token
+
+    client = TestClient(create_app(tmp_path))
+    admin = make_token(tmp_path, "boss", "admin")
+    r = client.post("/api/admin/blobs/delete", headers=admin, json={"sha256": ["/data/board.db"]})
+    assert r.status_code == 400 and (tmp_path / "board.db").exists()
