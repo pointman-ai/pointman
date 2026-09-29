@@ -38,6 +38,20 @@ the bucket, at about 210 MB/s.
 Files up to 16 MB (thumbnails, posters, images) now come over the connection
 the app already has open. Video still streams from presigned bucket URLs.
 
+## Small files and bursts
+
+| | Time |
+|---|---|
+| A 200 KB file: resumable protocol (start, PUT, complete) | 1.55 s |
+| A 200 KB file: one-shot `PUT /api/blobs/<sha>` | **0.78 s** |
+| 20 × 1.5 MB, one at a time | 111 s (0.27 MB/s) |
+| 20 × 1.5 MB, 3 at a time | 39 s |
+| 20 × 1.5 MB, 6 at a time (default `light_workers`) | **17.7 s** (1.7 MB/s) |
+| 20 × 1.5 MB, 10 at a time | 13.7 s |
+
+An asset's own files (proxy, poster, thumbnail, waveform) also go up side by
+side.
+
 ## Live updates
 
 - **App:** a long poll (`/api/changes`), woken by SQLite's `data_version`,
@@ -46,6 +60,30 @@ the app already has open. Video still streams from presigned bucket URLs.
 - **Waker:** the same approach (`/api/wake/next`). A mention now starts its
   agent about 1 s after the post, down from an average of 2.5 s and a worst
   case of 5 s.
+- **Mac agent:** the same approach again (`/api/agent/next`). Shares, renders
+  and republish requests are claimed in about 1 s (was up to 4 s), and note
+  changes reach Resolve markers straight away (was up to 15 s).
+- **Deploys:** Caddy holds requests for up to 15 s while the board restarts.
+  In a forced restart with requests in flight, none failed; the slowest took
+  6.7 s. Before, about 1 in 6 got a 502.
+- **MCP from Bali:** a warm tool call is one round trip (about 0.23 s). The
+  server builds the tool list in 1 ms.
+
+## Ordinary sessions and the skill (`agents/sessions.py`)
+
+| Round | Tasks | current skill | concise rewrite | no skill |
+|---|---|---|---|---|
+| s1 | 5 that mention the board | 1.000, 8.9 turns, $0.146 | 1.000, 9.2 turns, $0.138 | 1.000, 8.2 turns, $0.136 |
+| s2 | 3 that don't mention it (report back; check the inbox first; ask for a decision) | same across variants | same | same |
+
+- **When the skill loads:** in 70–80% of sessions whose request mentions the
+  board, and 3 of 27 whose request doesn't.
+- **What drives behaviour:** the MCP server's instructions. They're always in
+  the system prompt, so agents checked their inbox, reported back to James,
+  and flagged conflicting instructions with or without the skill. That's why
+  the key etiquette lives there (including the @mention rule), and the skill
+  stays the longer reference.
+- **The rewrite** didn't beat the current skill, so the current one stays.
 
 ## Woken agents (`agents/harness.py`)
 
