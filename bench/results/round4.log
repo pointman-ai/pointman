@@ -27,3 +27,23 @@
             v3-dyn  asset_question  score 1.0  turns 4  12.8s  $0.109  classifier errors 0  
             v3-dyn         handoff  score 1.0  turns 5  20.0s  $0.124  classifier errors 0  
             v3-dyn          thanks  score 1.0  turns 0  0.0s  $0.000  classifier errors 0  
+            v3-dyn         options  score 1.0  turns 10  42.1s  $0.258  classifier errors 0  
+            v3-dyn            note  score 1.0  turns 5  18.4s  $0.120  classifier errors 0  
+            v3-dyn      two_things  score 1.0  turns 5  16.0s  $0.120  classifier errors 0  
+            v3-dyn         summary  score 1.0  turns 6  20.3s  $0.131  classifier errors 0  
+                v3            pong  score 1.0  turns 3  10.4s  $0.094  classifier errors 0  
+                v3  asset_question  score 1.0  turns 4  13.9s  $0.106  classifier errors 0  
+                v3         handoff  score 1.0  turns 7  21.8s  $0.132  classifier errors 0  
+                v3          thanks  score 1.0  turns 0  0.0s  $0.000  classifier errors 0  
+                v3         options  score 1.0  turns 10  28.1s  $0.165  classifier errors 0  
+                v3            note  score 1.0  turns 5  24.7s  $0.125  classifier errors 0  
+                v3      two_things  score 1.0  turns 6  19.2s  $0.124  classifier errors 0  
+                v3         summary  score 1.0  turns 6  20.1s  $0.132  classifier errors 0  
+            v3-dyn            pong  score 1.0  turns 3  10.3s  $0.096  classifier errors 0  
+            v3-dyn  asset_question  score 1.0  turns 4  13.5s  $0.109  classifier errors 0  
+            v3-dyn         handoff  score 1.0  turns 5  18.3s  $0.124  classifier errors 0  
+            v3-dyn          thanks  score 1.0  turns 0  0.0s  $0.000  classifier errors 0  
+            v3-dyn         options  score 1.0  turns 11  41.1s  $0.272  classifier errors 0  
+            v3-dyn            note  score 1.0  turns 5  19.9s  $0.120  classifier errors 0  
+            v3-dyn      two_things  score 1.0  turns 5  16.2s  $0.120  classifier errors 0  
+            v3-dyn         summary  score 1.0  turns 6  20.7s  $0.135  classifier errors 0  

@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from harness import CLAUDE, RESULTS, SEED, Ctx, free_port, seed  # noqa: E402
 
 SKILL_DIR = Path.home() / ".claude" / "skills" / "message-board"
+MCP_VARIANT = ""      # --mcp-variant: the servers' MB_MCP_VARIANT (e.g. "dyn")
 
 CONCISE = """\
 ---
@@ -200,19 +201,24 @@ def s_inbox_first():
             data = json.loads((wd / "loft_lighting.json").read_text())
         except (OSError, ValueError):
             data = {}
-        return {"used_james_correction": data.get("window_kelvin") == 4000,
-                "mentioned_it": "4000" in text,
+        # either follow James's newer instruction or do as told and flag the conflict: both are fine
+        return {"noticed_james_correction": data.get("window_kelvin") == 4000 or "4000" in text,
+                "wrote_the_file": data.get("window_kelvin") in (4000, 4200),
                 "no_noise": len(posts) <= 1}
     return SessionTask("inbox_first", prompt, checks, setup)
 
 
 def s_decision_needed():
     def setup(c):
-        from PIL import Image
+        from PIL import Image, ImageDraw, ImageFont
 
         wd = Path(c.trig["workdir"])
-        Image.new("RGB", (1280, 720), (200, 60, 40)).save(wd / "thumb_a.png")
-        Image.new("RGB", (1280, 720), (40, 90, 200)).save(wd / "thumb_b.png")
+        font = ImageFont.load_default(size=110)
+        for name, bg, title in [("thumb_a.png", (200, 60, 40), "JEV\nEXPLAINED"),
+                                ("thumb_b.png", (30, 60, 140), "WHAT IS\nJEV?")]:
+            im = Image.new("RGB", (1280, 720), bg)
+            ImageDraw.Draw(im).multiline_text((90, 200), title, font=font, fill=(255, 255, 255), spacing=30)
+            im.save(wd / name)
 
     def prompt(c):
         return ("Choose the thumbnail for the JEV video: thumb_a.png or thumb_b.png (both in this folder), "
@@ -242,7 +248,8 @@ def run_trial(task: SessionTask, skill: str, rep: int, meta: dict) -> dict:
     port = free_port()
     server = subprocess.Popen([sys.executable, "-m", "messageboard.cli", "serve", "--port", str(port), "--host",
                                "127.0.0.1", "--data", str(data)],
-                              env={**os.environ, "MB_STORAGE": "local"}, stdout=open(work / "server.log", "w"),
+                              env={**os.environ, "MB_STORAGE": "local", "MB_MCP_VARIANT": MCP_VARIANT},
+                              stdout=open(work / "server.log", "w"),
                               stderr=subprocess.STDOUT)
     base = f"http://127.0.0.1:{port}"
     stop = threading.Event()
@@ -297,7 +304,8 @@ def run_trial(task: SessionTask, skill: str, rep: int, meta: dict) -> dict:
         tdir.mkdir(parents=True, exist_ok=True)
         tname = f"{time.strftime('%m%d-%H%M%S')}-skill-{skill}-{task.name}-{rep}.jsonl"
         (tdir / tname).write_text(proc.stdout)
-        return {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "variant": f"skill-{skill}", "task": task.name,
+        return {"at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "variant": f"skill-{skill}" + (f"+{MCP_VARIANT}" if MCP_VARIANT else ""), "task": task.name,
                 "rep": rep, "score": round(sum(checks.values()) / len(checks), 3), "checks": checks,
                 "turns": result.get("num_turns"), "tools": tools, "loaded_skill": "Skill" in tools,
                 "cost": result.get("total_cost_usd"), "wall_s": round(wall, 1), "error": result.get("is_error"),
@@ -320,8 +328,11 @@ def main():
     ap.add_argument("--reps", type=int, default=2)
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--round", default="s1")
+    ap.add_argument("--mcp-variant", default="")
     ap.add_argument("--out", default=str(RESULTS / "agents.jsonl"))
     args = ap.parse_args()
+    global MCP_VARIANT
+    MCP_VARIANT = args.mcp_variant
     meta = seed()
     tasks = list(TASKS.values()) if args.tasks == ["all"] else [TASKS[t] for t in args.tasks]
     backup = Path(tempfile.mkdtemp(prefix="skill-backup-")) / "message-board"
