@@ -20,7 +20,34 @@ from messageboard.agent import config
 from messageboard.agent.client import Client
 
 
+def run_small(cfg, spec: str) -> dict:
+    """small:<count>:<KB>:<oneshot|classic>: many small files one after another, like a
+    folder of images (each one its own upload)."""
+    _, count, kb, mode = spec.split(":")
+    client = Client(cfg.server, cfg.token)
+    if mode == "classic":
+        client._one_shot = False
+    paths = []
+    for _ in range(int(count)):
+        f = tempfile.NamedTemporaryFile(suffix=".bin", delete=False)
+        f.write(os.urandom(int(kb) * 1024))
+        f.close()
+        paths.append(Path(f.name))
+    try:
+        t = time.monotonic()
+        shas = [client.upload(p, "application/octet-stream") for p in paths]
+        dt = time.monotonic() - t
+    finally:
+        for p in paths:
+            p.unlink()
+    return {"spec": spec, "mb": round(int(count) * int(kb) / 1024, 1), "seconds": round(dt, 1),
+            "MBps": round(int(count) * int(kb) / 1024 / dt, 2), "per_file_s": round(dt / int(count), 2),
+            "sha": shas}
+
+
 def run(cfg, spec: str, mb: int) -> dict:
+    if spec.startswith("small:"):
+        return run_small(cfg, spec)
     data = os.urandom(mb << 20)
     with tempfile.NamedTemporaryFile(suffix=".bin", delete=False) as f:
         f.write(data)
@@ -52,10 +79,11 @@ def main():
     try:
         for spec in args.runs:
             r = run(cfg, spec, args.mb)
-            made.append(r["sha"])
+            made += r["sha"] if isinstance(r["sha"], list) else [r["sha"]]
             r["at"] = time.strftime("%Y-%m-%d %H:%M:%S")
             r["server"] = cfg.server
-            print(f"{spec:>16}  {r['mb']} MB in {r['seconds']:6.1f}s  = {r['MBps']:5.2f} MB/s", flush=True)
+            print(f"{spec:>22}  {r['mb']} MB in {r['seconds']:6.1f}s  = {r['MBps']:5.2f} MB/s"
+                  + (f"  ({r['per_file_s']} s per file)" if "per_file_s" in r else ""), flush=True)
             with out.open("a") as f:
                 f.write(json.dumps(r) + "\n")
     finally:

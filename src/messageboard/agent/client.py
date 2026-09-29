@@ -19,6 +19,7 @@ CHUNK = 8 * 1024 * 1024
 # throughput comes from parts in flight; 16 filled the line (bench/results/upload.jsonl)
 PARALLEL = 16
 PART_SIZE = 8 * 1024 * 1024
+SMALL = 8 * 1024 * 1024    # up to this, one PUT to the server (1 round trip instead of 3)
 
 
 class ServerError(RuntimeError):
@@ -41,6 +42,7 @@ class Client:
                                  headers={"Authorization": f"Bearer {token}"})
         self.parallel = max(1, parallel)
         self.part_size = part_size
+        self._one_shot: bool | None = None
         # the bucket: presigned URLs carry their own auth, so no token header; one connection per part in flight
         self.s3 = httpx.Client(timeout=httpx.Timeout(30, read=300, write=300),
                                limits=httpx.Limits(max_connections=self.parallel * 2,
@@ -72,6 +74,11 @@ class Client:
                direct: bool = True) -> str:
         sha = sha256_file(path)
         size = path.stat().st_size
+        if size <= SMALL and self._one_shot is not False:
+            r = self._put_small(path, sha, mime)
+            if r:
+                progress(1.0)
+                return sha
         ask = {"sha256": sha, "size": size, "mime": mime, "direct": direct, "part_size": self.part_size}
         start = self._call("POST", "/api/uploads", json=ask)
         if start["exists"]:
@@ -101,6 +108,25 @@ class Client:
                 progress(offset / size if size else 1.0)
         self._call("POST", f"/api/uploads/{uid}/complete", timeout=600)
         return sha
+
+    def _put_small(self, path: Path, sha: str, mime: str | None) -> bool:
+        """PUT /api/blobs/<sha>; False if the server doesn't have it (older) or it didn't work."""
+        for attempt in range(3):
+            try:
+                r = self.http.put(f"/api/blobs/{sha}", params={"mime": mime} if mime else None,
+                                  content=path.read_bytes(), timeout=120)
+            except httpx.TransportError:
+                time.sleep(2 * (attempt + 1))
+                continue
+            if r.status_code in (404, 405):
+                self._one_shot = False     # an older server: use the resumable protocol from now on
+                return False
+            if r.status_code < 300:
+                return True
+            if r.status_code < 500:
+                raise ServerError(f"upload {path.name} -> {r.status_code}: {r.text[:200]}")
+            time.sleep(2 * (attempt + 1))
+        return False
 
     def _upload_parts(self, path: Path, ask: dict, start: dict, progress: Callable[[float], None]) -> None:
         """PUT the missing parts to their presigned URLs, `parallel` at a time, then

@@ -694,7 +694,8 @@ class Agent:
                  self.cfg.root, datetime.fromtimestamp(self.baseline).isoformat(timespec="minutes"))
         self.requeue_stale()
         threads = [threading.Thread(target=self.worker, args=("heavy", self.heavy), daemon=True),
-                   threading.Thread(target=self.worker, args=("light", self.light), daemon=True),
+                   *[threading.Thread(target=self.worker, args=(f"light-{i + 1}" if i else "light", self.light),
+                                      daemon=True) for i in range(max(1, self.cfg.light_workers))],
                    threading.Thread(target=self.resolve_loop, daemon=True),
                    threading.Thread(target=self.heartbeat_loop, daemon=True)]
         if not once:

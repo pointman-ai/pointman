@@ -273,3 +273,35 @@ def test_admin_deletes_only_unreferenced_blobs(tmp_path):
     assert client.get(f"/api/blobs/{spare}", headers=agent).status_code == 404
     assert client.get(f"/api/blobs/{used}", headers=agent).status_code == 200
     assert client.post("/api/admin/blobs/delete", headers=agent, json={"sha256": [used]}).status_code == 403
+
+
+def test_small_files_upload_in_one_request(tmp_path):
+    client = TestClient(create_app(tmp_path))
+    agent = make_token(tmp_path, "mac", "agent")
+    data = b"a thumbnail" * 1000
+    sha = hashlib.sha256(data).hexdigest()
+    r = client.put(f"/api/blobs/{sha}", params={"mime": "image/jpeg"}, content=data, headers=agent)
+    assert r.status_code == 200 and r.json()["size"] == len(data)
+    assert client.get(f"/api/blobs/{sha}", headers=agent).json()["mime"] == "image/jpeg"
+    assert client.post("/api/uploads", json={"sha256": sha, "size": len(data)}, headers=agent).json()["exists"]
+    # the wrong bytes for a hash are refused and nothing is kept
+    other = hashlib.sha256(b"something else").hexdigest()
+    assert client.put(f"/api/blobs/{other}", content=data, headers=agent).status_code == 400
+    assert client.get(f"/api/blobs/{other}", headers=agent).status_code == 404
+    assert not list((tmp_path / "uploads").glob("put-*"))
+    assert client.put(f"/api/blobs/{sha}", content=data).status_code == 401
+
+
+def test_agent_client_uses_one_shot_for_small_files(tmp_path):
+    from messageboard.agent.client import Client
+
+    client = TestClient(create_app(tmp_path))
+    client.headers.update(make_token(tmp_path, "mac", "agent"))
+    c = Client("http://testserver", "unused")
+    c.http = client
+    small = tmp_path / "thumb.jpg"
+    small.write_bytes(b"jpeg" * 500)
+    seen = []
+    sha = c.upload(small, "image/jpeg", progress=seen.append)
+    assert seen == [1.0] and client.get(f"/api/blobs/{sha}").status_code == 200
+    assert c._one_shot is None      # (never needed the fallback)
