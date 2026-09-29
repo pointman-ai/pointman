@@ -77,6 +77,8 @@ def build(ctx) -> MCPServer:
             if v["meta"].get("duration"):
                 s = int(v["meta"]["duration"])
                 bits.append(f"{s // 60}:{s % 60:02d}")
+        if att.get("note"):
+            bits.append(att["note"])
         link = (url_base + v["page_url"]) if v and v.get("page_url") else None
         f = main_file(v)
         if not link and f:
@@ -91,6 +93,15 @@ def build(ctx) -> MCPServer:
         lines = [f"{indent}[{m['id']}] {when(m['created_at'])} {who}{edited}:"]
         lines += [f"{indent}  {line}" for line in body.splitlines() or [""]]
         for att in m["attachments"]:
+            meta = m.get("meta") or {}
+            if m["kind"] == "note" and meta.get("asset_id") == att["asset"]["id"]:
+                where = []
+                if meta.get("timecode") is not None:
+                    s = int(meta["timecode"])
+                    where.append(f"at {s // 60}:{s % 60:02d}")
+                if meta.get("x") is not None:
+                    where.append(f"pinned at ({meta['x']:.2f}, {meta['y']:.2f})")
+                att = {**att, "note": "note " + " ".join(where) if where else "note"}
             lines.append(attachment_line(att, url_base, indent))
         if m["attachment_count"] > len(m["attachments"]):
             lines.append(f"{indent}  … and {m['attachment_count'] - len(m['attachments'])} more attachments "
@@ -340,16 +351,13 @@ def build(ctx) -> MCPServer:
     @mcp.tool()
     async def add_asset_note(asset_id: int, text: str, context: Context, timecode_seconds: float | None = None) -> str:
         """Leave a review note on a dailies file (at a timecode for video/audio). Notes on Resolve
-        previews become markers on the timeline."""
+        previews become markers on the timeline. @mention someone in it and it's also posted on the
+        board, with the file attached, for them to answer."""
         with session(context) as (conn, p, url):
-            a = conn.execute("SELECT * FROM assets WHERE id = ?", (asset_id,)).fetchone()
-            if a is None:
-                raise ToolError(f"no asset {asset_id}")
-            t = db.now()
-            nid = conn.execute("""INSERT INTO notes (asset_id, version_id, body, timecode, author, created_at, updated_at)
-                                  VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                               (asset_id, a["latest_version_id"], text.strip(), timecode_seconds, p.handle, t, t)
-                               ).lastrowid
-            return f"Added note {nid} on asset {asset_id}."
+            with db.transaction(conn):
+                nid = board.add_note(conn, asset_id, p.member_id, p.handle, text, timecode=timecode_seconds)
+            m = conn.execute("SELECT message_id FROM notes WHERE id = ?", (nid,)).fetchone()["message_id"]
+            return f"Added note {nid} on asset {asset_id}." + (
+                f" It @mentions someone, so it's also on the board as message [{m}]." if m else "")
 
     return mcp

@@ -40,20 +40,41 @@ struct Avatar: View {
 /// Markdown (inline) with @mentions in bold.
 struct MessageText: View {
     let text: String
+    var attachments: [Attachment] = []
 
     var body: some View {
-        Text(Self.attributed(text))
+        Text(Self.attributed(text, titles: Dictionary(attachments.map { ($0.asset.id, $0.asset.title) },
+                                                      uniquingKeysWith: { a, _ in a })))
             .font(.body)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    static func attributed(_ text: String) -> AttributedString {
-        let bolded = text.replacingOccurrences(of: #"(?<![\w@/.`*])@([A-Za-z0-9][A-Za-z0-9_-]*)"#,
-                                               with: "**@$1**", options: .regularExpression)
+    static func attributed(_ text: String, titles: [Int: String] = [:]) -> AttributedString {
+        let linked = linkify(text, titles: titles)
+        let bolded = linked.replacingOccurrences(of: #"(?<![\w@/.`*\[])@([A-Za-z0-9][A-Za-z0-9_-]*)"#,
+                                                 with: "**@$1**", options: .regularExpression)
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         return (try? AttributedString(markdown: bolded, options: opts)) ?? AttributedString(text)
+    }
+
+    private static let assetLink = try! NSRegularExpression(pattern: #"(?<![(<])messageboard://asset/(\d+)(\?[^\s)\]]*)?"#)
+
+    /// Bare file links become short tappable ones: "↗ city_full.png at 1:21" (the file itself is attached below).
+    static func linkify(_ text: String, titles: [Int: String]) -> String {
+        var out = text
+        let ns = text as NSString
+        for m in assetLink.matches(in: text, range: NSRange(location: 0, length: ns.length)).reversed() {
+            let url = ns.substring(with: m.range)
+            guard let id = Int(ns.substring(with: m.range(at: 1))), let range = Range(m.range, in: out) else { continue }
+            var name = (titles[id] ?? "file \(id)").replacingOccurrences(of: "[", with: "(").replacingOccurrences(of: "]", with: ")")
+            if let t = URLComponents(string: url)?.queryItems?.first(where: { $0.name == "t" })?.value.flatMap(Double.init) {
+                name += " at \(Fmt.timecode(t))"
+            }
+            out.replaceSubrange(range, with: "[↗ \(name)](\(url))")
+        }
+        return out
     }
 }
 
@@ -100,7 +121,7 @@ struct MessageRow: View {
                 if message.deleted {
                     Text("Message deleted").font(.subheadline.italic()).foregroundStyle(.secondary)
                 } else if !message.body.isEmpty {
-                    MessageText(text: message.body)
+                    MessageText(text: message.body, attachments: message.attachments)
                         .font(message.isDailies ? .subheadline : .body)
                 }
                 if !message.attachments.isEmpty {
@@ -204,7 +225,7 @@ struct AttachmentsView: View {
     var body: some View {
         let atts = message.attachments
         if atts.count == 1, let only = atts.first {
-            NavigationLink(value: Route.asset(only.asset.id)) { AttachmentCard(attachment: only) }
+            NavigationLink(value: only.route(in: message)) { AttachmentCard(attachment: only) }
                 .buttonStyle(.plain)
         } else {
             let shown = Array(atts.prefix(6))
@@ -218,7 +239,7 @@ struct AttachmentsView: View {
                                 .overlay { Text("+\(extra + 1)").font(.title3.bold()).foregroundStyle(.white) }
                         }
                     } else {
-                        NavigationLink(value: Route.asset(att.asset.id)) { AttachmentTile(attachment: att) }
+                        NavigationLink(value: att.route(in: message)) { AttachmentTile(attachment: att) }
                     }
                 }
             }
@@ -326,17 +347,6 @@ struct Composer: View {
     @State private var picks: [PhotosPickerItem] = []
     @FocusState private var focused: Bool
 
-    private var mentionQuery: String? {
-        guard let last = text.split(separator: " ", omittingEmptySubsequences: false).last,
-              last.hasPrefix("@") else { return nil }
-        return String(last.dropFirst()).lowercased()
-    }
-
-    private var suggestions: [Member] {
-        guard let q = mentionQuery else { return [] }
-        return model.members.filter { $0.id != model.me?.id && ($0.handle.hasPrefix(q) || $0.name.lowercased().hasPrefix(q)) }
-    }
-
     private var uploading: Bool { pending.contains { $0.result == nil && $0.error == nil } }
     private var canSend: Bool {
         !sending && !uploading && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -345,28 +355,7 @@ struct Composer: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            if !suggestions.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(suggestions) { m in
-                            Button { insert(m) } label: {
-                                HStack(spacing: 6) {
-                                    Avatar(member: m, size: 22)
-                                    Text("@\(m.handle)").font(.subheadline.weight(.medium))
-                                    if m.wakes {
-                                        Image(systemName: "bolt.fill").font(.caption2).foregroundStyle(.tint)
-                                            .accessibilityLabel("starts working when mentioned")
-                                    }
-                                }
-                                .padding(.horizontal, 10).padding(.vertical, 5)
-                                .background(.regularMaterial, in: Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                }
-            }
+            MentionSuggestions(text: $text).padding(.horizontal, 12)
             if !pending.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -406,11 +395,53 @@ struct Composer: View {
         }
     }
 
+}
+
+/// Member chips while the last word being typed starts with @. ⚡ marks agents that start working when mentioned.
+struct MentionSuggestions: View {
+    @Environment(AppModel.self) private var model
+    @Binding var text: String
+
+    private var query: String? {
+        guard let last = text.split(separator: " ", omittingEmptySubsequences: false).last?
+                .split(separator: "\n", omittingEmptySubsequences: false).last,
+              last.hasPrefix("@") else { return nil }
+        return String(last.dropFirst()).lowercased()
+    }
+
+    private var suggestions: [Member] {
+        guard let q = query else { return [] }
+        return model.members.filter { $0.id != model.me?.id && ($0.handle.hasPrefix(q) || $0.name.lowercased().hasPrefix(q)) }
+    }
+
+    var body: some View {
+        if !suggestions.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(suggestions) { m in
+                        Button { insert(m) } label: {
+                            HStack(spacing: 6) {
+                                Avatar(member: m, size: 22)
+                                Text("@\(m.handle)").font(.subheadline.weight(.medium))
+                                if m.wakes {
+                                    Image(systemName: "bolt.fill").font(.caption2).foregroundStyle(.tint)
+                                        .accessibilityLabel("starts working when mentioned")
+                                }
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(.regularMaterial, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("mention-\(m.handle)")
+                    }
+                }
+            }
+        }
+    }
+
     private func insert(_ m: Member) {
-        var words = text.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
-        if !words.isEmpty { words.removeLast() }
-        words.append("@\(m.handle) ")
-        text = words.joined(separator: " ")
+        guard let at = text.lastIndex(of: "@") else { return }
+        text = String(text[..<at]) + "@\(m.handle) "
     }
 }
 

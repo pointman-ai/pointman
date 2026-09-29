@@ -26,6 +26,12 @@ struct RootView: View {
             ConfirmPairingView(request: request)
         }
         .tint(Color("AccentColor"))
+        // links inside messages (messageboard://asset/…) open in the app, in the current tab
+        .environment(\.openURL, OpenURLAction { url in
+            guard let route = AppModel.route(for: url) else { return .systemAction }
+            model.open(route)
+            return .handled
+        })
     }
 }
 
@@ -92,7 +98,7 @@ struct RouteView: View {
     let route: Route
     var body: some View {
         switch route {
-        case .asset(let id, let seek): AssetDetailView(assetId: id, initialSeek: seek)
+        case .asset(let id, let seek, let version): AssetDetailView(assetId: id, initialSeek: seek, initialVersion: version)
         case .project(let project): ProjectDetailView(project: project)
         case .assetFolder(let project, let folder): ProjectDetailView(project: project, folder: folder)
         case .folder(let path): FileBrowserView(path: path)

@@ -113,6 +113,7 @@ struct Note: Codable, Hashable, Identifiable {
     let createdAt: Double
     let updatedAt: Double
     let syncedAt: Double?
+    let messageId: Int?
     let resolved: Bool
     let deleted: Bool
     let syncInfo: [String: JSONValue]?

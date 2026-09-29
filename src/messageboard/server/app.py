@@ -380,6 +380,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def note_out(n: sqlite3.Row) -> dict:
         out = {k: n[k] for k in ("id", "asset_id", "version_id", "body", "timecode", "x", "y",
                                  "author", "created_at", "updated_at", "synced_at")}
+        out["message_id"] = n["message_id"] if "message_id" in n.keys() else None
         out["resolved"] = bool(n["resolved"])
         out["deleted"] = bool(n["deleted"])
         out["sync_info"] = db.loads(n["sync_info"])
@@ -797,13 +798,21 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         a = conn.execute("SELECT * FROM assets WHERE id = ?", (asset_id,)).fetchone()
         if a is None:
             raise HTTPException(404, "no such asset")
-        version_id = body.version_id or a["latest_version_id"]
-        t = db.now()
-        nid = conn.execute("""INSERT INTO notes (asset_id, version_id, body, timecode, x, y, author, created_at, updated_at)
-                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                           (asset_id, version_id, body.body.strip(), body.timecode, body.x, body.y, p.name, t, t)
-                           ).lastrowid
+        with db.transaction(conn):
+            nid = board.add_note(conn, asset_id, p.member_id, p.handle, body.body, version_id=body.version_id,
+                                 timecode=body.timecode, x=body.x, y=body.y)
         return note_out(conn.execute(NOTE_SELECT + " WHERE n.id = ?", (nid,)).fetchone())
+
+    @app.get("/api/assets/{asset_id}/messages")
+    def asset_discussion(asset_id: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """Where this file has come up on the board."""
+        rows = board.asset_messages(conn, asset_id, p.member_id)
+        out = messages_out(conn, rows, p.member_id, attachment_limit=1)
+        titles = {c["id"]: c for c in board.channels_for(conn, p.member_id)}
+        for m in out:
+            c = titles.get(m["channel_id"])
+            m["channel_title"] = (f"#{c['name']}" if c and c["kind"] != "dm" else "a DM") if c else None
+        return out
 
     @app.patch("/api/notes/{note_id}")
     def patch_note(note_id: int, body: NotePatch, p: Principal = Depends(viewer), conn=Depends(get_db)):

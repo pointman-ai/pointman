@@ -98,6 +98,8 @@ struct API {
     }
 
     func asset(_ id: Int) async throws -> Asset { try await get("/api/assets/\(id)") }
+    /// Board messages that attach this file.
+    func assetMessages(_ id: Int) async throws -> [Message] { try await get("/api/assets/\(id)/messages") }
 
     func notes(open: Bool? = nil) async throws -> [Note] {
         try await get("/api/notes", query: ["open": open.map { $0 ? "true" : "false" }])

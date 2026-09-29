@@ -10,6 +10,8 @@ import sqlite3
 from . import db
 
 MENTION = re.compile(r"(?<![\w@/.])@([a-z0-9][a-z0-9_-]{0,31})", re.IGNORECASE)
+# links to a dailies file: messageboard://asset/12?v=34&t=81.5, or the web viewer's #asset-12(-v34)
+ASSET_LINK = re.compile(r"messageboard://asset/(\d+)(?:\?([^\s)\]>]*))?|/#asset-(\d+)(?:-v(\d+))?")
 CHANNEL_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 BURST_SECONDS = 600
 KIND_LABEL = {"page": "review page", "model": "3D model", "timeline": "Resolve preview", "document": "document"}
@@ -176,6 +178,12 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
     for asset_id, _ in attachments:
         if conn.execute("SELECT 1 FROM assets WHERE id = ?", (asset_id,)).fetchone() is None:
             raise BoardError(f"no asset {asset_id}")
+    # a pasted link to a file attaches it, so everyone (agents too) sees exactly what's meant
+    attached = {a for a, _ in attachments}
+    for asset_id, version_id in linked_assets(conn, body):
+        if asset_id not in attached and len(attachments) < 12:
+            attachments.append((asset_id, version_id))
+            attached.add(asset_id)
     t = db.now()
     mid = conn.execute("""INSERT INTO messages (channel_id, author_id, thread_id, body, kind, meta, created_at)
                           VALUES (?, ?, ?, ?, ?, ?, ?)""",
@@ -194,6 +202,27 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
     mark_read(conn, channel_id, author_id, mid)
     touch(conn, author_id)
     return mid
+
+
+def linked_assets(conn, text: str) -> list[tuple[int, int | None]]:
+    """(asset id, version id) for each asset link in a message, if the asset exists."""
+    out = []
+    for m in ASSET_LINK.finditer(text or ""):
+        asset_id = int(m.group(1) or m.group(3))
+        version_id = None
+        if m.group(2):
+            v = re.search(r"(?:^|&)v=(\d+)", m.group(2))
+            version_id = int(v.group(1)) if v else None
+        elif m.group(4):
+            version_id = int(m.group(4))
+        if conn.execute("SELECT 1 FROM assets WHERE id = ?", (asset_id,)).fetchone() is None:
+            continue
+        if version_id and conn.execute("SELECT 1 FROM versions WHERE id = ? AND asset_id = ?",
+                                       (version_id, asset_id)).fetchone() is None:
+            version_id = None
+        if all(a != asset_id for a, _ in out):
+            out.append((asset_id, version_id))
+    return out
 
 
 def message(conn, message_id: int) -> sqlite3.Row:
@@ -293,6 +322,66 @@ def search(conn, member_id: int, query: str, limit: int = 20) -> list[sqlite3.Ro
         WHERE m.deleted = 0 AND m.body LIKE ? AND (c.kind = 'channel'
             OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))
         ORDER BY m.id DESC LIMIT ?""", (like, member_id, limit)).fetchall()
+
+
+# ---------------------------------------------------------------- notes on files
+
+
+def _tc(seconds: float) -> str:
+    s = int(seconds)
+    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
+
+
+def discussion_channel(conn, asset_id: int) -> int:
+    """Where a file is being talked about: the channel it was last posted in, else its project's."""
+    row = conn.execute("""SELECT m.channel_id FROM message_attachments ma JOIN messages m ON m.id = ma.message_id
+                          JOIN channels c ON c.id = m.channel_id
+                          WHERE ma.asset_id = ? AND m.deleted = 0 AND c.kind = 'channel'
+                          ORDER BY m.id DESC LIMIT 1""", (asset_id,)).fetchone()
+    if row:
+        return row["channel_id"]
+    slug = conn.execute("SELECT p.slug FROM assets a JOIN projects p ON p.id = a.project_id WHERE a.id = ?",
+                        (asset_id,)).fetchone()["slug"]
+    return channel_for_project(conn, slug)
+
+
+def add_note(conn, asset_id: int, author_id: int, author_handle: str, body: str, *, version_id: int | None = None,
+             timecode: float | None = None, x: float | None = None, y: float | None = None) -> int:
+    """A review note on a file. If it @mentions anyone, it's also posted on the board (with the
+    file, version and moment attached) so they get it in their inbox and can reply in a thread."""
+    a = conn.execute("SELECT * FROM assets WHERE id = ?", (asset_id,)).fetchone()
+    if a is None:
+        raise BoardError(f"no asset {asset_id}")
+    body = (body or "").strip()
+    if not body:
+        raise BoardError("a note needs some text")
+    version_id = version_id or a["latest_version_id"]
+    t = db.now()
+    nid = conn.execute("""INSERT INTO notes (asset_id, version_id, body, timecode, x, y, author, created_at, updated_at)
+                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                       (asset_id, version_id, body, timecode, x, y, author_handle, t, t)).lastrowid
+    mentioned = [h for h in {h.lower() for h in MENTION.findall(body)} if member_by_handle(conn, h)]
+    if mentioned:
+        number = conn.execute("SELECT number FROM versions WHERE id = ?", (version_id,)).fetchone()
+        where = f" at {_tc(timecode)}" if timecode is not None else ""
+        if x is not None and y is not None:
+            where += f" · pinned at {round(x * 100)}% across, {round(y * 100)}% down"
+        context = f"📝 Note on **{a['title']}**" + (f" v{number['number']}" if number else "") + where
+        mid = post(conn, discussion_channel(conn, asset_id), author_id, f"{body}\n\n{context}",
+                   attachments=[(asset_id, version_id)], kind="note",
+                   meta={"note_id": nid, "asset_id": asset_id, "version_id": version_id, "timecode": timecode,
+                         "x": x, "y": y})
+        conn.execute("UPDATE notes SET message_id = ? WHERE id = ?", (mid, nid))
+    return nid
+
+
+def asset_messages(conn, asset_id: int, member_id: int, limit: int = 20) -> list[sqlite3.Row]:
+    """Messages (that this member can see) which attach a file, newest first."""
+    return conn.execute("""SELECT DISTINCT m.* FROM message_attachments ma JOIN messages m ON m.id = ma.message_id
+                           JOIN channels c ON c.id = m.channel_id
+                           WHERE ma.asset_id = ? AND m.deleted = 0 AND (c.kind = 'channel'
+                               OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))
+                           ORDER BY m.id DESC LIMIT ?""", (asset_id, member_id, limit)).fetchall()
 
 
 # ---------------------------------------------------------------- waking agents

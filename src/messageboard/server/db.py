@@ -237,6 +237,8 @@ def migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE tokens ADD COLUMN member_id INTEGER REFERENCES members(id)")
     if "member_id" not in _columns(conn, "requests"):
         conn.execute("ALTER TABLE requests ADD COLUMN member_id INTEGER REFERENCES members(id)")
+    if "message_id" not in _columns(conn, "notes"):
+        conn.execute("ALTER TABLE notes ADD COLUMN message_id INTEGER REFERENCES messages(id)")
     if "wake" not in _columns(conn, "members"):
         conn.execute("ALTER TABLE members ADD COLUMN wake INTEGER NOT NULL DEFAULT 0")
     if "member_id" not in _columns(conn, "push_devices"):

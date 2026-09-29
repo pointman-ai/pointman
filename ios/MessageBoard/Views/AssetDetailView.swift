@@ -5,6 +5,7 @@ struct AssetDetailView: View {
     @Environment(\.dismiss) private var dismiss
     let assetId: Int
     var initialSeek: Double?
+    var initialVersion: Int?
 
     @State private var asset: Asset?
     @State private var versionId: Int?
@@ -25,6 +26,7 @@ struct AssetDetailView: View {
     @State private var toast: String?
     @State private var offline = false
     @State private var postingToChannel = false
+    @State private var discussions: [Message] = []
 
     private var versions: [Version] { asset?.versions ?? [] }
     private var version: Version? { versions.first { $0.id == versionId } ?? asset?.latest }
@@ -44,6 +46,7 @@ struct AssetDetailView: View {
                             .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
                     }
                     notesSection(asset, version)
+                    if !discussions.isEmpty { discussionsSection }
                     details(asset, version)
                 } else if let error {
                     ContentUnavailableView("Couldn't load", systemImage: "exclamationmark.triangle", description: Text(error))
@@ -57,7 +60,8 @@ struct AssetDetailView: View {
         .navigationTitle(asset?.title ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { menu } }
-        .task { await load() }
+        .task { await load(); await loadDiscussions() }
+        .refreshable { await load(); await loadDiscussions() }
         .task(id: version?.id) { loadMedia() }
         .onDisappear { player.player.pause() }
         .sheet(item: $zoom) { ZoomableImageView(file: $0) }
@@ -205,6 +209,7 @@ struct AssetDetailView: View {
                 NoteRow(note: note, otherVersion: note.versionId != v.id ? note.versionNumber : nil,
                         pinIndex: pinIndex(note, v),
                         onSeek: { t in player.seek(t, play: true) },
+                        onCopyLink: { copyLink(version: note.versionId, time: note.timecode) },
                         onToggle: { Task { await toggle(note) } },
                         onDelete: { Task { await deleteNote(note) } })
             }
@@ -218,7 +223,9 @@ struct AssetDetailView: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField(isTimed ? "Note at \(Fmt.timecode(player.time))…" : "Add a note…", text: $noteText, axis: .vertical)
+            MentionSuggestions(text: $noteText)
+            TextField(isTimed ? "Note at \(Fmt.timecode(player.time))… (@ an agent to ask it)" : "Add a note… (@ an agent to ask it)",
+                      text: $noteText, axis: .vertical)
                 .lineLimit(1...6)
                 .focused($composing)
                 .accessibilityIdentifier("note-field")
@@ -249,6 +256,40 @@ struct AssetDetailView: View {
                 .buttonStyle(.borderedProminent).controlSize(.small)
                 .accessibilityIdentifier("note-add")
                 .disabled(noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
+            }
+        }
+    }
+
+    // MARK: discussions
+
+    /// Messages on the board that attach this file (including notes that mentioned someone).
+    private var discussionsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("On the board").font(.headline)
+            ForEach(discussions) { m in
+                NavigationLink(value: Route.thread(m.threadId ?? m.id)) {
+                    HStack(alignment: .top, spacing: 10) {
+                        Avatar(member: m.author, size: 28)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(m.author?.name ?? "Someone").font(.subheadline.weight(.semibold))
+                                Text(m.channelTitle ?? "").font(.caption).foregroundStyle(.secondary)
+                                Spacer()
+                                Text(Fmt.ago(m.createdAt)).font(.caption2).foregroundStyle(.secondary)
+                            }
+                            Text(MessageText.attributed(m.body.components(separatedBy: "\n\n📝").first ?? m.body))
+                                .font(.callout).lineLimit(3).multilineTextAlignment(.leading)
+                            if m.replyCount > 0 {
+                                Text("\(m.replyCount) \(m.replyCount == 1 ? "reply" : "replies")")
+                                    .font(.caption.weight(.medium)).foregroundStyle(.tint)
+                            }
+                        }
+                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                    }
+                    .padding(10)
+                    .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+                }
+                .buttonStyle(.plain)
             }
         }
     }
@@ -316,6 +357,17 @@ struct AssetDetailView: View {
                     ShareLink(item: api.url(v.pageUrl ?? main.url)) { Label("Share link (24 h)", systemImage: "square.and.arrow.up") }
                 }
             }
+            if asset != nil {
+                Button { copyLink(version: version?.id, time: nil) } label: {
+                    Label("Copy link for agents", systemImage: "link")
+                }
+                .accessibilityIdentifier("copy-link")
+                if isTimed, player.time > 0.5 {
+                    Button { copyLink(version: version?.id, time: player.time) } label: {
+                        Label("Copy link at \(Fmt.timecode(player.time))", systemImage: "link.badge.plus")
+                    }
+                }
+            }
             if let asset {
                 Button { postingToChannel = true } label: { Label("Post to a channel…", systemImage: "bubble.left.and.bubble.right") }
                 if asset.kind == "timeline", let tl = version?.timeline {
@@ -348,6 +400,7 @@ struct AssetDetailView: View {
         do {
             let a = try await api.asset(assetId)
             asset = a
+            if versionId == nil { versionId = initialVersion }
             if versionId == nil || !(a.versions ?? []).contains(where: { $0.id == versionId }) {
                 versionId = a.latest?.id
             }
@@ -363,14 +416,29 @@ struct AssetDetailView: View {
                             timecode: isTimed && stampTime ? player.time : nil,
                             x: pendingPin.map { Double($0.x) }, y: pendingPin.map { Double($0.y) })
         do {
-            _ = try await api.addNote(asset: assetId, body)
+            let note = try await api.addNote(asset: assetId, body)
             noteText = ""
             pendingPin = nil
             pinMode = false
             composing = false
             await load()
             await model.refreshStatus()
+            if note.messageId != nil {
+                show("Posted on the board too")
+                await loadDiscussions()
+            }
         } catch { show(error.localizedDescription) }
+    }
+
+    private func loadDiscussions() async {
+        guard let api = model.api else { return }
+        if let found = try? await api.assetMessages(assetId) { discussions = found }
+    }
+
+    /// messageboard://asset/ID?v=…&t=…: paste it into any message and agents get the file (and moment) attached.
+    private func copyLink(version: Int?, time: Double?) {
+        UIPasteboard.general.string = AppModel.link(asset: assetId, version: version, time: time)
+        show(time.map { "Link at \(Fmt.timecode($0)) copied" } ?? "Link copied: paste it in a message")
     }
 
     private func toggle(_ note: Note) async {
@@ -438,6 +506,7 @@ struct NoteRow: View {
     var otherVersion: Int?
     var pinIndex: Int?
     var onSeek: (Double) -> Void
+    var onCopyLink: () -> Void = {}
     var onToggle: () -> Void
     var onDelete: () -> Void
 
@@ -466,9 +535,17 @@ struct NoteRow: View {
                     Spacer()
                     SyncBadge(note: note)
                 }
-                Text(note.body).strikethrough(note.resolved, color: .secondary)
+                Text(MessageText.attributed(note.body)).strikethrough(note.resolved, color: .secondary)
                     .foregroundStyle(note.resolved ? .secondary : .primary)
-                Text("\(note.author ?? "") · \(Fmt.ago(note.createdAt))").font(.caption2).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Text("\(note.author ?? "") · \(Fmt.ago(note.createdAt))").font(.caption2).foregroundStyle(.secondary)
+                    if let mid = note.messageId {
+                        NavigationLink(value: Route.thread(mid)) {
+                            Label("Discussion", systemImage: "bubble.left.and.bubble.right").font(.caption2.weight(.medium))
+                        }
+                        .buttonStyle(.plain).foregroundStyle(.tint)
+                    }
+                }
             }
         }
         .padding(10)
@@ -476,6 +553,7 @@ struct NoteRow: View {
         .contextMenu {
             Button(note.resolved ? "Reopen" : "Resolve", action: onToggle)
             Button("Copy text") { UIPasteboard.general.string = note.body }
+            Button("Copy link to this moment", action: onCopyLink)
             Button("Delete", role: .destructive, action: onDelete)
         }
     }

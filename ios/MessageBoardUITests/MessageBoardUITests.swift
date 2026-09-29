@@ -64,6 +64,49 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "image-pin-added")
     }
 
+    func testNoteMentionsAgentAndLinks() throws {
+        let id = env["DAILIES_IMAGE"] ?? "2"
+        let app = try launch(["-DailiesAsset", id])
+        let field = app.textFields["note-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("@sc")
+        let chip = app.buttons["mention-scene"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        shot(app, "note-mention-suggestions")
+        chip.tap()
+        field.typeText("is the window light too blue here?")
+        app.buttons["note-add"].tap()
+        let discussion = app.buttons["Discussion"].firstMatch
+        XCTAssertTrue(discussion.waitForExistence(timeout: 10))
+        shot(app, "note-posted-to-board")
+        discussion.tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'window light'")).firstMatch
+            .waitForExistence(timeout: 10))
+        shot(app, "note-thread")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.navigationBars.buttons.element(boundBy: 1).tap()   // ⋯ menu
+        let copy = app.buttons["copy-link"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 5))
+        copy.tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Link copied'")).firstMatch
+            .waitForExistence(timeout: 3))
+        shot(app, "link-copied")
+    }
+
+    /// Needs a message in #general containing messageboard://asset/<id>.
+    func testAssetLinkInMessageOpensFile() throws {
+        let app = try launch()
+        XCTAssertTrue(app.staticTexts["general"].waitForExistence(timeout: 10))
+        app.staticTexts["general"].tap()
+        let link = app.links.containing(NSPredicate(format: "label CONTAINS '↗'")).firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 10))
+        shot(app, "link-in-message")
+        link.tap()
+        XCTAssertTrue(app.staticTexts["Notes"].waitForExistence(timeout: 10))
+        shot(app, "link-opened-asset")
+    }
+
     func testModelRotates() throws {
         let id = env["DAILIES_MODEL"] ?? "6"
         let app = try launch(["-DailiesAsset", id])

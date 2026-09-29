@@ -62,6 +62,11 @@ struct Attachment: Codable, Hashable {
     let version: Version?
 
     var thumb: FileRef? { version?.thumb }
+
+    /// Opens the version that was attached; a note's message also jumps to the note's moment.
+    func route(in message: Message) -> Route {
+        .asset(asset.id, seek: message.kind == "note" ? message.meta["timecode"]?.double : nil, version: version?.id)
+    }
 }
 
 struct Reaction: Codable, Hashable {
@@ -88,6 +93,7 @@ struct Message: Codable, Hashable, Identifiable {
     let attachmentCount: Int
     let reactions: [Reaction]
     let mentions: [String]
+    var channelTitle: String? = nil   // only from /api/assets/{id}/messages
 
     var date: Date { Date(timeIntervalSince1970: createdAt) }
     var isDailies: Bool { kind == "dailies" }

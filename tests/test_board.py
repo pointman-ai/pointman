@@ -173,3 +173,41 @@ def test_skill_is_served(env):
     text = c.get("/skill/SKILL.md").text
     assert text.startswith("---\nname: message-board") and "@james" in text and "/mcp" in text
     assert "claude mcp add" in c.get("/skill/install.sh").text
+
+
+def test_asset_links_attach_the_file(env):
+    c, mac, james = env["client"], env["mac"], env["james"]
+    sha1, sha2 = upload(c, mac, b"v1"), upload(c, mac, b"v2")
+    a = publish(c, mac, "scene/work/loft.png", [{"role": "image", "sha256": sha1, "name": "loft.png"}])
+    b = publish(c, mac, "scene/work/loft.png", [{"role": "image", "sha256": sha2, "name": "loft.png"}])
+    general = channel_id(c, james, "general")
+    m = c.post(f"/api/channels/{general}/messages", headers=james, json={
+        "body": f"@scene the window in messageboard://asset/{a['asset_id']}?v={a['version_id']}&t=12 is too blue"}).json()
+    assert [(x["asset"]["id"], x["version"]["id"]) for x in m["attachments"]] == [(a["asset_id"], a["version_id"])]
+    # the web viewer's link works too, and bad ids are ignored
+    m = c.post(f"/api/channels/{general}/messages", headers=james,
+               json={"body": f"see http://mac.local:8787/#asset-{b['asset_id']} and messageboard://asset/99999"}).json()
+    assert [x["asset"]["id"] for x in m["attachments"]] == [b["asset_id"]]
+
+
+def test_notes_with_mentions_go_to_the_board(env):
+    c, mac, james, scene = env["client"], env["mac"], env["james"], env["scene"]
+    sha = upload(c, mac, b"cut")
+    a = publish(c, mac, "scene/renders/cut.mp4", [{"role": "video", "sha256": sha, "name": "cut.mp4"}], kind="video")
+    note = c.post(f"/api/assets/{a['asset_id']}/notes", headers=james,
+                  json={"body": "@scene the flicker starts here", "timecode": 81.5}).json()
+    assert note["message_id"]
+    item = c.get("/api/inbox", headers=scene).json()["items"][0]
+    assert item["why"] == "mention" and item["message"]["kind"] == "note"
+    assert "at 1:21" in item["message"]["body"] and item["message"]["attachments"][0]["asset"]["id"] == a["asset_id"]
+    # it's discussed in the channel the file was announced in (#scene)
+    assert item["message"]["channel_id"] == channel_id(c, james, "scene")
+    # a note without mentions stays on the file only
+    plain = c.post(f"/api/assets/{a['asset_id']}/notes", headers=james, json={"body": "nice"}).json()
+    assert plain["message_id"] is None
+    # the file lists where it came up
+    where = c.get(f"/api/assets/{a['asset_id']}/messages", headers=james).json()
+    assert {m["kind"] for m in where} == {"note", "dailies"} and where[0]["channel_title"] == "#scene"
+    # agents reading the channel see the note's place in the file
+    text, _ = call(c, scene, "read_channel", channel="#scene")
+    assert f"asset {a['asset_id']} · video · scene/renders/cut.mp4 · v1 · note at 1:21" in text

@@ -7,7 +7,7 @@ enum Tab: String, Hashable {
 }
 
 enum Route: Hashable {
-    case asset(Int, seek: Double? = nil)
+    case asset(Int, seek: Double? = nil, version: Int? = nil)
     case project(ProjectRef)
     case assetFolder(ProjectRef, String)
     case folder(String)
@@ -154,14 +154,32 @@ final class AppModel {
 
     func handle(url: URL) -> (URL, String, String?)? {
         if let pairing = AppModel.parsePairing(url.absoluteString) { return pairing }
-        // messageboard://asset/12, messageboard://channel/3, messageboard://message/40
-        guard url.scheme == "messageboard" || url.scheme == "dailies", let id = Int(url.lastPathComponent) else { return nil }
-        switch url.host {
-        case "asset": open(.asset(id), in: .dailies)
-        case "channel": open(.channel(id), in: .board)
-        case "thread": open(.thread(id), in: .board)
-        default: break
+        if let route = AppModel.route(for: url) {
+            open(route, in: tab == .mac ? .board : tab)
         }
         return nil
+    }
+
+    /// messageboard://asset/12?v=34&t=81.5, messageboard://channel/3, messageboard://thread/40
+    static func route(for url: URL) -> Route? {
+        guard url.scheme == "messageboard" || url.scheme == "dailies", let id = Int(url.lastPathComponent) else { return nil }
+        let q = Dictionary((URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [])
+            .map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
+        switch url.host {
+        case "asset": return .asset(id, seek: q["t"].flatMap(Double.init), version: q["v"].flatMap(Int.init))
+        case "channel": return .channel(id)
+        case "thread", "message": return .thread(id)
+        default: return nil
+        }
+    }
+
+    /// A link to a file (this version, and a moment in it for video/audio).
+    static func link(asset: Int, version: Int?, time: Double? = nil) -> String {
+        var s = "messageboard://asset/\(asset)"
+        var q: [String] = []
+        if let version { q.append("v=\(version)") }
+        if let time, time > 0.5 { q.append("t=\(String(format: "%.1f", time))") }
+        if !q.isEmpty { s += "?" + q.joined(separator: "&") }
+        return s
     }
 }

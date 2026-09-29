@@ -19,7 +19,7 @@ struct NotesView: View {
             ForEach(groups, id: \.0) { title, items in
                 Section(title) {
                     ForEach(items) { note in
-                        NavigationLink(value: Route.asset(note.assetId, seek: note.timecode)) {
+                        NavigationLink(value: Route.asset(note.assetId, seek: note.timecode, version: note.versionId)) {
                             NoteListRow(note: note)
                         }
                         .swipeActions(edge: .trailing) {

@@ -519,10 +519,10 @@ struct MessageAttachmentsView: View {
         ScrollView {
             if let message {
                 VStack(alignment: .leading, spacing: 12) {
-                    if !message.body.isEmpty { MessageText(text: message.body) }
+                    if !message.body.isEmpty { MessageText(text: message.body, attachments: message.attachments) }
                     LazyVGrid(columns: columns, spacing: 8) {
                         ForEach(Array(message.attachments.enumerated()), id: \.offset) { _, att in
-                            NavigationLink(value: Route.asset(att.asset.id)) {
+                            NavigationLink(value: att.route(in: message)) {
                                 VStack(alignment: .leading, spacing: 4) {
                                     AttachmentTile(attachment: att).clipShape(RoundedRectangle(cornerRadius: 8))
                                     Text(att.asset.title).font(.caption2).lineLimit(1)
