@@ -235,3 +235,30 @@ def test_waker_long_polls_so_mentions_start_agents_at_once(world):
     waker.tick()                              # uses what the long poll brought back
     assert "scene" in waker.runs
     settle(waker)
+
+
+def test_woken_sessions_get_only_the_board_and_project_servers(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.setattr(wake, "MCP_DIR", tmp_path / "mcp")
+    project = tmp_path / "scene"
+    project.mkdir()
+    (project / ".mcp.json").write_text(json.dumps({"mcpServers": {"blender": {"command": "blender-mcp"}}}))
+    claude_json = tmp_path / ".claude.json"
+    claude_json.write_text(json.dumps({
+        "mcpServers": {"message-board": {"type": "http", "url": "https://b/mcp", "headers": {"Authorization": "Bearer user"}},
+                       "linear": {"type": "http", "url": "https://linear"}},
+        "projects": {str(project): {"mcpServers": {
+            "message-board": {"type": "http", "url": "https://b/mcp", "headers": {"Authorization": "Bearer scene"}}}}}}))
+    path = wake.board_mcp_config(wake.WakeAgent("scene", project), claude_json)
+    servers = json.loads(path.read_text())["mcpServers"]
+    assert set(servers) == {"message-board", "blender"}                     # not the user's other servers
+    assert servers["message-board"]["headers"]["Authorization"] == "Bearer scene"   # the project's identity wins
+    assert oct(path.stat().st_mode)[-3:] == "600"
+    # an agent without a project identity uses the user-scope board connection
+    other = tmp_path / "other"
+    other.mkdir()
+    servers = json.loads(wake.board_mcp_config(wake.WakeAgent("claude", other), claude_json).read_text())["mcpServers"]
+    assert set(servers) == {"message-board"} and servers["message-board"]["headers"]["Authorization"] == "Bearer user"
+    # no board connection anywhere: leave the session as it was
+    assert wake.board_mcp_config(wake.WakeAgent("x", other), tmp_path / "missing.json") is None

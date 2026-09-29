@@ -38,6 +38,9 @@ class WakeAgent:
     handle: str
     dir: Path
     model: str | None = None
+    # "board": only the board and the project's own MCP servers (faster to start, and the prompt
+    # cache holds: measured 4 s/$0.004 vs 6 s/$0.08 with every claude.ai connector); "all": everything
+    mcp: str = "board"
 
 
 @dataclass
@@ -77,7 +80,8 @@ def load(path: Path = WAKE_PATH) -> WakeConfig:
         if key in d:
             setattr(cfg, key, d[key])
     cfg.model = d.get("model") or None
-    cfg.agents = [WakeAgent(a["handle"].lstrip("@").lower(), Path(a["dir"]).expanduser(), a.get("model") or None)
+    cfg.agents = [WakeAgent(a["handle"].lstrip("@").lower(), Path(a["dir"]).expanduser(), a.get("model") or None,
+                            a.get("mcp", "board"))
                   for a in d.get("agents", [])]
     return cfg
 
@@ -103,6 +107,8 @@ def save(cfg: WakeConfig, path: Path = WAKE_PATH) -> None:
         lines += ["[[agents]]", f"handle = {q(a.handle)}", f"dir = {q(a.dir)}"]
         if a.model:
             lines.append(f"model = {q(a.model)}")
+        if a.mcp != "board":
+            lines.append(f"mcp = {q(a.mcp)}   # all: every MCP server; board: the board + the project's own")
         lines.append("")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines), encoding="utf-8")
@@ -175,6 +181,36 @@ def prompt_v2(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         "Nobody is watching this session and nobody can answer permission prompts: keep to safe, reversible actions.",
     ]
     return "\n".join(lines)
+
+
+MCP_DIR = Path.home() / ".config" / "message-board" / "wake-mcp"
+
+
+def board_mcp_config(agent: WakeAgent, claude_json: Path | None = None) -> Path | None:
+    """An --mcp-config file for a woken session with only the board (as this agent) and the
+    project's own servers (its .mcp.json and local-scope ones), or None if the agent's board
+    connection can't be found (then the session gets everything, as before)."""
+    claude_json = claude_json or Path.home() / ".claude.json"
+    try:
+        d = json.loads(claude_json.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    local = (d.get("projects", {}).get(str(agent.dir)) or {}).get("mcpServers") or {}
+    board = local.get("message-board") or (d.get("mcpServers") or {}).get("message-board")
+    if not board:
+        return None
+    servers = {}
+    try:
+        servers.update(json.loads((agent.dir / ".mcp.json").read_text(encoding="utf-8")).get("mcpServers", {}))
+    except (OSError, ValueError):
+        pass
+    servers.update(local)
+    servers["message-board"] = board
+    MCP_DIR.mkdir(parents=True, exist_ok=True)
+    path = MCP_DIR / f"{agent.handle}.json"
+    path.write_text(json.dumps({"mcpServers": servers}), encoding="utf-8")
+    path.chmod(0o600)    # it holds the agent's token
+    return path
 
 
 def prompt_v3(handle: str, items: list[dict], threads: dict[int, list[dict]] | None = None) -> str:
@@ -324,6 +360,8 @@ class Waker:
                "--name", f"board @{agent.handle} thread {root}"]
         if self.cfg.allowed_tools:
             cmd += ["--allowedTools", *self.cfg.allowed_tools]
+        if agent.mcp != "all" and (mcp := board_mcp_config(agent)):
+            cmd += ["--strict-mcp-config", "--mcp-config", str(mcp)]
         cmd += ["--resume", session_id] if existing else ["--session-id", session_id]
         model = agent.model or self.cfg.model
         if model:
