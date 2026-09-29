@@ -70,7 +70,7 @@ def create_token(conn, name: str, role: str, member: str | None = None) -> str:
         member_id = db.ensure_member(conn, "mac", "Mac", "agent",
                                      "The Mac: publishes new work from ~/Documents/youtube and renders Resolve previews.")
     else:
-        member_id = db.ensure_member(conn, db.owner_handle(), db.owner_name(), "human", None)
+        member_id = db.owner_member(conn)
     token = f"mb_{secrets.token_urlsafe(24)}"
     conn.execute("INSERT INTO tokens (name, role, token_hash, member_id, created_at) VALUES (?, ?, ?, ?, ?)",
                  (name, role, hash_token(token), member_id, time.time()))

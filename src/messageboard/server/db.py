@@ -257,7 +257,7 @@ def migrate(conn: sqlite3.Connection) -> None:
             member = ensure_member(conn, "mac", "Mac", "agent",
                                    "The Mac: publishes new work from ~/Documents/youtube and renders Resolve previews.")
         else:
-            member = ensure_member(conn, owner_handle(), owner_name(), "human", None)
+            member = owner_member(conn)
         conn.execute("UPDATE tokens SET member_id = ? WHERE id = ?", (member, t["id"]))
     if conn.execute("SELECT COUNT(*) FROM channels").fetchone()[0] == 0:
         conn.execute("INSERT INTO channels (name, kind, topic, created_at) VALUES ('general', 'channel', ?, ?)",
@@ -279,6 +279,21 @@ def owner_handle() -> str:
 
     first = owner_name().split()[0].lower() if owner_name() != "Me" else "me"
     return re.sub(r"[^a-z0-9_-]", "", first) or "me"
+
+
+def owner_member(conn) -> int:
+    """The person who runs this board: MB_OWNER (a handle) if set, else the first human member,
+    else one made from this machine's user (first run on the Mac). On a server the OS user is
+    root, so it must not decide who the owner is."""
+    from ..env import env
+
+    if handle := (env("OWNER") or "").lstrip("@").lower():
+        row = conn.execute("SELECT id FROM members WHERE handle = ?", (handle,)).fetchone()
+        return row["id"] if row else ensure_member(conn, handle, handle.title(), "human", None)
+    row = conn.execute("SELECT id FROM members WHERE kind = 'human' ORDER BY id LIMIT 1").fetchone()
+    if row:
+        return row["id"]
+    return ensure_member(conn, owner_handle(), owner_name(), "human", None)
 
 
 def ensure_member(conn, handle: str, name: str, kind: str, description: str | None) -> int:
