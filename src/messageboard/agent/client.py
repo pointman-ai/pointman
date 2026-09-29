@@ -1,16 +1,22 @@
-"""Talks to the review server. Uploads are chunked and resumable, so a big proxy
-survives a flaky connection or the laptop sleeping halfway through."""
+"""Talks to the review server. Uploads are resumable, so a big proxy survives a
+flaky connection or the laptop sleeping halfway through. With S3 storage they go
+straight to the bucket as parallel parts, which is several times faster over a
+long-distance link than one stream through the server."""
 
 import gzip
 import hashlib
 import json
+import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import httpx
 
 CHUNK = 8 * 1024 * 1024
+PARALLEL = 8               # parts in flight at once (direct uploads)
+PART_SIZE = 16 * 1024 * 1024
 
 
 class ServerError(RuntimeError):
@@ -26,10 +32,17 @@ def sha256_file(path: Path) -> str:
 
 
 class Client:
-    def __init__(self, server: str, token: str, *, timeout: float = 60):
+    def __init__(self, server: str, token: str, *, timeout: float = 60, parallel: int = PARALLEL,
+                 part_size: int = PART_SIZE):
         self.server = server.rstrip("/")
         self.http = httpx.Client(base_url=self.server, timeout=timeout,
                                  headers={"Authorization": f"Bearer {token}"})
+        self.parallel = max(1, parallel)
+        self.part_size = part_size
+        # the bucket: presigned URLs carry their own auth, so no token header; one connection per part in flight
+        self.s3 = httpx.Client(timeout=httpx.Timeout(30, read=300, write=300),
+                               limits=httpx.Limits(max_connections=self.parallel * 2,
+                                                   max_keepalive_connections=self.parallel))
 
     def _call(self, method: str, url: str, *, retries: int = 3, **kw):
         delay = 2.0
@@ -56,8 +69,12 @@ class Client:
     def upload(self, path: Path, mime: str | None, progress: Callable[[float], None] = lambda f: None) -> str:
         sha = sha256_file(path)
         size = path.stat().st_size
-        start = self._call("POST", "/api/uploads", json={"sha256": sha, "size": size, "mime": mime})
+        ask = {"sha256": sha, "size": size, "mime": mime, "direct": True, "part_size": self.part_size}
+        start = self._call("POST", "/api/uploads", json=ask)
         if start["exists"]:
+            return sha
+        if start.get("mode") == "s3":
+            self._upload_parts(path, ask, start, progress)
             return sha
         uid, offset = start["id"], start["received"]
         with open(path, "rb") as f:
@@ -81,6 +98,58 @@ class Client:
                 progress(offset / size if size else 1.0)
         self._call("POST", f"/api/uploads/{uid}/complete", timeout=600)
         return sha
+
+    def _upload_parts(self, path: Path, ask: dict, start: dict, progress: Callable[[float], None]) -> None:
+        """PUT the missing parts to their presigned URLs, `parallel` at a time, then
+        have the server stitch and verify them. Failed or expired parts are retried
+        by asking the server again, which hands out fresh URLs for what's missing."""
+        size = ask["size"]
+        for _ in range(6):
+            part_size, sent, lock = start["part_size"], start["received"], threading.Lock()
+            progress(sent / size)
+
+            def put(part: dict) -> int:
+                offset = (part["number"] - 1) * part_size
+                length = min(part_size, size - offset)
+                with open(path, "rb") as f:
+                    f.seek(offset)
+                    data = f.read(length)
+                delay = 2.0
+                for attempt in range(4):
+                    try:
+                        r = self.s3.put(part["url"], content=data)
+                    except httpx.TransportError:
+                        r = None
+                    if r is not None and r.status_code == 200:
+                        return length
+                    if r is not None and r.status_code in (400, 403, 404):
+                        break   # expired URL or aborted upload: the server will sort it out
+                    time.sleep(delay)
+                    delay *= 2
+                raise ServerError(f"part {part['number']} -> {r.status_code if r is not None else 'no connection'}")
+
+            failed = False
+            with ThreadPoolExecutor(self.parallel) as pool:
+                for fut in as_completed([pool.submit(put, part) for part in start["parts"]]):
+                    try:
+                        n = fut.result()
+                    except ServerError:
+                        failed = True
+                        continue
+                    with lock:
+                        sent += n
+                    progress(sent / size)
+            if not failed:
+                r = self.http.post(f"/api/uploads/{start['id']}/complete", timeout=900)
+                if r.status_code < 300:
+                    return
+                if r.status_code != 409:   # 409: some parts never arrived; anything else is final
+                    raise ServerError(f"completing upload -> {r.status_code}: {r.text[:300]}")
+            time.sleep(2)
+            start = self._call("POST", "/api/uploads", json=ask)
+            if start["exists"]:
+                return
+        raise ServerError(f"gave up uploading {path.name}")
 
     # ------------------------------------------------------------ everything else
 

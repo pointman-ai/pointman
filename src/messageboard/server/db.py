@@ -118,7 +118,9 @@ CREATE TABLE IF NOT EXISTS uploads (
     size INTEGER NOT NULL,
     mime TEXT,
     received INTEGER NOT NULL DEFAULT 0,
-    created_at REAL NOT NULL
+    created_at REAL NOT NULL,
+    s3_upload_id TEXT,          -- direct uploads: parts go straight to the bucket
+    part_size INTEGER
 );
 CREATE TABLE IF NOT EXISTS members (
     id INTEGER PRIMARY KEY,
@@ -241,6 +243,9 @@ def migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE notes ADD COLUMN message_id INTEGER REFERENCES messages(id)")
     if "wake" not in _columns(conn, "members"):
         conn.execute("ALTER TABLE members ADD COLUMN wake INTEGER NOT NULL DEFAULT 0")
+    if "s3_upload_id" not in _columns(conn, "uploads"):
+        conn.execute("ALTER TABLE uploads ADD COLUMN s3_upload_id TEXT")
+        conn.execute("ALTER TABLE uploads ADD COLUMN part_size INTEGER")
     if "member_id" not in _columns(conn, "push_devices"):
         conn.execute("ALTER TABLE push_devices ADD COLUMN member_id INTEGER REFERENCES members(id)")
     # v1 roles: viewer (phones) -> member, agent (the Mac) -> daemon

@@ -5,6 +5,7 @@ Media and pages use signed URLs instead, so AVPlayer, web views and Quick Look
 can load them without headers.
 """
 
+import asyncio
 import gzip
 import hashlib
 import hmac
@@ -108,8 +109,22 @@ class PublishIn(BaseModel):
 
 class UploadIn(BaseModel):
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    size: int
+    size: int = Field(ge=0)
     mime: str | None = None
+    # the client can PUT parts straight to the bucket (S3 storage only; otherwise chunks come here)
+    direct: bool = False
+    part_size: int | None = None
+
+
+MiB = 1 << 20
+PART_URL_TTL = 12 * 3600          # a slow link can take hours over a big file; resuming gets fresh URLs
+STALE_UPLOAD = 7 * 24 * 3600
+
+
+def choose_part_size(size: int, wanted: int | None) -> int:
+    """S3 wants parts of 5 MiB or more (except the last) and at most 10,000 of them."""
+    part = min(max(wanted or 16 * MiB, 5 * MiB), 1024 * MiB)
+    return max(part, -(-size // (10_000 * MiB)) * MiB)
 
 
 class NoteIn(BaseModel):
@@ -262,9 +277,22 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app):
+        async def janitor():
+            while True:
+                try:
+                    if n := await asyncio.to_thread(app.state.clean_stale_uploads):
+                        log.info("dropped %d unfinished uploads", n)
+                except Exception:
+                    log.exception("upload cleanup failed")
+                await asyncio.sleep(3600)
+
+        task = asyncio.create_task(janitor())
         # the MCP app is mounted, and mounted apps don't get lifespan events: run its manager here
-        async with app.state.mcp.session_manager.run():
-            yield
+        try:
+            async with app.state.mcp.session_manager.run():
+                yield
+        finally:
+            task.cancel()
 
     app = FastAPI(title="Message Board", version=__version__, lifespan=lifespan)
     app.state.data_dir = data_dir
@@ -645,9 +673,14 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.post("/api/uploads")
     def start_upload(body: UploadIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
         row = conn.execute("SELECT 1 FROM blobs WHERE sha256 = ?", (body.sha256,)).fetchone()
-        if row and storage.has(body.sha256):
+        if storage.has(body.sha256):
+            if row is None:   # stored (e.g. by mb storage push-s3) but not recorded yet
+                conn.execute("INSERT OR IGNORE INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?)",
+                             (body.sha256, body.size, body.mime, db.now()))
             return {"exists": True}
-        up = conn.execute("SELECT * FROM uploads WHERE sha256 = ? AND size = ?",
+        if body.direct and storage.kind == "s3" and body.size > 0:
+            return start_direct_upload(conn, body)
+        up = conn.execute("SELECT * FROM uploads WHERE sha256 = ? AND size = ? AND s3_upload_id IS NULL",
                           (body.sha256, body.size)).fetchone()
         if up:
             part = upload_dir / f"{up['id']}.part"
@@ -666,6 +699,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         up = conn.execute("SELECT * FROM uploads WHERE id = ?", (uid,)).fetchone()
         if up is None:
             raise HTTPException(404, "no such upload")
+        if up["s3_upload_id"]:
+            raise HTTPException(409, "this upload goes straight to the bucket: PUT its parts to their URLs")
         part = upload_dir / f"{uid}.part"
         size = part.stat().st_size if part.exists() else 0
         if offset != size:
@@ -681,11 +716,78 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         conn.execute("UPDATE uploads SET received = ? WHERE id = ?", (size, uid))
         return {"received": size}
 
+    def start_direct_upload(conn, body: UploadIn) -> dict:
+        """Parts go straight from the client to the bucket, in parallel; asking
+        again resumes (only the missing parts get URLs, and fresh ones)."""
+        from botocore.exceptions import ClientError
+
+        up = conn.execute("SELECT * FROM uploads WHERE sha256 = ? AND size = ? AND s3_upload_id IS NOT NULL",
+                          (body.sha256, body.size)).fetchone()
+        done: list[dict] = []
+        if up is not None:
+            try:
+                done = storage.uploaded_parts(up["sha256"], up["s3_upload_id"])
+            except ClientError:   # aborted or expired in the bucket: start over
+                conn.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
+                up = None
+        if up is None:
+            part_size = choose_part_size(body.size, body.part_size)
+            uid = uuid.uuid4().hex
+            conn.execute("""INSERT INTO uploads (id, sha256, size, mime, created_at, s3_upload_id, part_size)
+                            VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                         (uid, body.sha256, body.size, body.mime, db.now(),
+                          storage.start_multipart(body.sha256, body.mime), part_size))
+            up = conn.execute("SELECT * FROM uploads WHERE id = ?", (uid,)).fetchone()
+        count = -(-up["size"] // up["part_size"])
+        have = {d["PartNumber"] for d in done if d["Size"] == min(up["part_size"],
+                                                                 up["size"] - (d["PartNumber"] - 1) * up["part_size"])}
+        missing = [n for n in range(1, count + 1) if n not in have]
+        urls = storage.part_urls(up["sha256"], up["s3_upload_id"], missing, PART_URL_TTL)
+        received = sum(min(up["part_size"], up["size"] - (n - 1) * up["part_size"]) for n in have)
+        conn.execute("UPDATE uploads SET received = ? WHERE id = ?", (received, up["id"]))
+        return {"exists": False, "id": up["id"], "mode": "s3", "part_size": up["part_size"], "part_count": count,
+                "received": received, "parts": [{"number": n, "url": urls[n]} for n in missing]}
+
+    def complete_direct_upload(conn, up) -> dict:
+        parts = storage.uploaded_parts(up["sha256"], up["s3_upload_id"])
+        count = -(-up["size"] // up["part_size"])
+        numbers = {p["PartNumber"] for p in parts}
+        missing = [n for n in range(1, count + 1) if n not in numbers]
+        if missing or sum(p["Size"] for p in parts) != up["size"]:
+            return JSONResponse({"error": "parts missing", "missing": missing}, status_code=409)
+        storage.finish_multipart(up["sha256"], up["s3_upload_id"], parts)
+        if storage.sha256_of(up["sha256"]) != up["sha256"]:
+            storage.delete(up["sha256"])
+            conn.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
+            raise HTTPException(400, "upload doesn't match its sha256; start again")
+        conn.execute("INSERT OR IGNORE INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?)",
+                     (up["sha256"], up["size"], up["mime"], db.now()))
+        conn.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
+        return {"sha256": up["sha256"]}
+
+    def clean_stale_uploads() -> int:
+        """Uploads nobody finished within a week: drop their parts (bucket) or .part files."""
+        conn = db.connect(db_path)
+        try:
+            rows = conn.execute("SELECT * FROM uploads WHERE created_at < ?", (db.now() - STALE_UPLOAD,)).fetchall()
+            for up in rows:
+                if up["s3_upload_id"] and storage.kind == "s3":
+                    storage.abort_multipart(up["sha256"], up["s3_upload_id"])
+                (upload_dir / f"{up['id']}.part").unlink(missing_ok=True)
+                conn.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
+            return len(rows)
+        finally:
+            conn.close()
+
+    app.state.clean_stale_uploads = clean_stale_uploads
+
     @app.post("/api/uploads/{uid}/complete")
     def complete_upload(uid: str, p: Principal = Depends(viewer), conn=Depends(get_db)):
         up = conn.execute("SELECT * FROM uploads WHERE id = ?", (uid,)).fetchone()
         if up is None:
             raise HTTPException(404, "no such upload")
+        if up["s3_upload_id"]:
+            return complete_direct_upload(conn, up)
         part = upload_dir / f"{uid}.part"
         h = hashlib.sha256()
         with open(part, "rb") as f:

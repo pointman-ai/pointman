@@ -7,6 +7,7 @@ twice is stored once.
   through the API server.
 """
 
+import hashlib
 import os
 import shutil
 from collections.abc import Iterator
@@ -56,7 +57,7 @@ class S3Storage:
     kind = "s3"
 
     def __init__(self, bucket: str, *, endpoint: str | None, region: str | None,
-                 access_key: str | None, secret_key: str | None, prefix: str = "blobs/"):
+                 access_key: str | None, secret_key: str | None, prefix: str = "blobs/", path_style: bool = False):
         import boto3
         from botocore.config import Config
 
@@ -68,7 +69,8 @@ class S3Storage:
             region_name=region,
             aws_access_key_id=access_key,
             aws_secret_access_key=secret_key,
-            config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}),
+            config=Config(signature_version="s3v4", s3={"addressing_style": "path" if path_style else "virtual"},
+                          max_pool_connections=32, retries={"max_attempts": 5, "mode": "standard"}),
         )
 
     def _key(self, sha: str) -> str:
@@ -91,6 +93,47 @@ class S3Storage:
         """Copy a file into the bucket, leaving the file where it is."""
         extra = {"ContentType": mime} if mime else {}
         self.client.upload_file(str(src), self.bucket, self._key(sha), ExtraArgs=extra)
+
+    # ---- direct uploads: the client PUTs parts straight to the bucket with presigned URLs
+
+    def start_multipart(self, sha: str, mime: str | None) -> str:
+        extra = {"ContentType": mime} if mime else {}
+        return self.client.create_multipart_upload(Bucket=self.bucket, Key=self._key(sha), **extra)["UploadId"]
+
+    def part_urls(self, sha: str, upload_id: str, numbers: list[int], expires: int) -> dict[int, str]:
+        return {n: self.client.generate_presigned_url(
+                    "upload_part", ExpiresIn=expires,
+                    Params={"Bucket": self.bucket, "Key": self._key(sha), "UploadId": upload_id, "PartNumber": n})
+                for n in numbers}
+
+    def uploaded_parts(self, sha: str, upload_id: str) -> list[dict]:
+        """[{PartNumber, ETag, Size}] received so far; raises if the upload is gone."""
+        parts = []
+        for page in self.client.get_paginator("list_parts").paginate(Bucket=self.bucket, Key=self._key(sha),
+                                                                      UploadId=upload_id):
+            parts.extend(page.get("Parts", []))
+        return parts
+
+    def finish_multipart(self, sha: str, upload_id: str, parts: list[dict]) -> None:
+        self.client.complete_multipart_upload(
+            Bucket=self.bucket, Key=self._key(sha), UploadId=upload_id,
+            MultipartUpload={"Parts": [{"PartNumber": p["PartNumber"], "ETag": p["ETag"]}
+                                       for p in sorted(parts, key=lambda p: p["PartNumber"])]})
+
+    def abort_multipart(self, sha: str, upload_id: str) -> None:
+        from botocore.exceptions import ClientError
+
+        try:
+            self.client.abort_multipart_upload(Bucket=self.bucket, Key=self._key(sha), UploadId=upload_id)
+        except ClientError:
+            pass
+
+    def sha256_of(self, sha: str) -> str:
+        """Hash what's actually stored (fast: the server sits next to the bucket)."""
+        h = hashlib.sha256()
+        for chunk in self.iter_bytes(sha, chunk=8 << 20):
+            h.update(chunk)
+        return h.hexdigest()
 
     def put_key(self, key: str, src: Path) -> None:
         """A file outside the blob store (backups), under its own key."""
@@ -143,6 +186,7 @@ def from_env(data_dir: Path):
             region=env("S3_REGION"),
             access_key=env("S3_ACCESS_KEY"),
             secret_key=env("S3_SECRET_KEY"),
+            path_style=env("S3_PATH_STYLE", "") in ("1", "true", "yes"),   # MinIO, local test servers
         )
     raise ValueError(f"unknown MB_STORAGE {kind!r}")
 

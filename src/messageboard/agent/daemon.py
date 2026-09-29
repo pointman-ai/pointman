@@ -57,7 +57,8 @@ class Job:
 class Agent:
     def __init__(self, cfg: AgentConfig, *, since: float | None = None):
         self.cfg = cfg
-        self.client = Client(cfg.server, cfg.token)
+        self.client = Client(cfg.server, cfg.token, parallel=cfg.upload_parallel,
+                             part_size=cfg.upload_part_mb << 20)
         self.state = State(STATE_DIR / "state.db")
         self.publisher = Publisher(cfg, self.client, self.state)
         self.bridge = ResolveBridge() if cfg.resolve and ResolveBridge.installed() else None

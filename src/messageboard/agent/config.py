@@ -75,6 +75,9 @@ class AgentConfig:
     # render a Resolve preview on its own once the timeline has changed and both it
     # and the Mac's keyboard/mouse have been idle this long (0 = only when asked)
     auto_render_idle_minutes: int = 15
+    # direct uploads to the bucket: parts in flight at once, and their size in MiB
+    upload_parallel: int = 8
+    upload_part_mb: int = 16
 
     # ---------------------------------------------------------------- rules
 
@@ -119,7 +122,7 @@ def load(path: Path = CONFIG_PATH) -> AgentConfig:
     cfg.name = d.get("name", os.uname().nodename.split(".")[0])
     cfg.video = base
     for key in ("stable_seconds", "scan_interval", "notes_file", "min_free_gb", "resolve", "blender", "keep_awake",
-                "auto_render_idle_minutes"):
+                "auto_render_idle_minutes", "upload_parallel", "upload_part_mb"):
         if key in d:
             setattr(cfg, key, d[key])
     if "ignore" in d:

@@ -294,7 +294,8 @@ def cmd_push(args) -> None:
     from .agent.state import State
 
     cfg = config.load()
-    pub = Publisher(cfg, Client(cfg.server, cfg.token), State(STATE_DIR / "state.db"))
+    pub = Publisher(cfg, Client(cfg.server, cfg.token, parallel=cfg.upload_parallel,
+                                part_size=cfg.upload_part_mb << 20), State(STATE_DIR / "state.db"))
     root = cfg.root.resolve()
     targets = []
     for p in args.paths:
