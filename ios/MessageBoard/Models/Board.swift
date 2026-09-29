@@ -130,9 +130,35 @@ struct Attachment: Codable, Hashable {
     var thumb: FileRef? { version?.thumb }
 
     /// Opens the version that was attached; a note's message also jumps to the note's moment.
+    /// Inside the thread, so swiping goes to the thread's other files.
     func route(in message: Message) -> Route {
-        .asset(asset.id, seek: message.kind == "note" ? message.meta["timecode"]?.double : nil, version: version?.id)
+        .asset(asset.id, seek: message.kind == "note" ? message.meta["timecode"]?.double : nil, version: version?.id,
+               thread: message.threadId ?? message.id)
     }
+}
+
+/// One file posted in a thread (GET /api/threads/{id}/attachments): what swiping pages over.
+struct ThreadMedia: Codable, Hashable, Identifiable {
+    let messageId: Int
+    let asset: Asset
+    let version: Version?
+    let timecode: Double?
+
+    var id: String { ThreadMedia.key(asset.id, version?.id) }
+    static func key(_ asset: Int, _ version: Int?) -> String { "\(asset)-\(version ?? 0)" }
+
+    /// what the thread's posts show, before the full list arrives (posts carry up to 12 files each)
+    static func from(_ posts: [Message]) -> [ThreadMedia] {
+        var seen = Set<String>()
+        return posts.flatMap { m in
+            m.attachments.map { ThreadMedia(messageId: m.id, asset: $0.asset, version: $0.version,
+                                            timecode: m.kind == "note" ? m.meta["timecode"]?.double : nil) }
+        }.filter { seen.insert($0.id).inserted }
+    }
+}
+
+struct ThreadMediaPage: Codable {
+    let items: [ThreadMedia]
 }
 
 struct Reaction: Codable, Hashable {

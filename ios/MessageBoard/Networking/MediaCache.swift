@@ -3,15 +3,46 @@ import ImageIO
 import SwiftUI
 import UIKit
 
+/// The sizes the server resizes images to (`/media/...?w=`), matching server/renditions.py.
+/// Asking for the size an image is shown at, instead of the original, makes a big render a
+/// few hundred KB of WebP rather than several MB of PNG: the difference between instant and
+/// seconds from the other side of the world.
+enum Rendition {
+    static let widths = [160, 320, 640, 1280, 1920, 2560]
+    private static let resizable: Set<String> = ["image/png", "image/jpeg", "image/webp", "image/gif",
+                                                 "image/tiff", "image/bmp"]
+    private static let extensions: Set<String> = ["png", "jpg", "jpeg", "webp", "gif", "tif", "tiff", "bmp"]
+
+    static func snap(_ px: CGFloat) -> Int { widths.first { CGFloat($0) >= px } ?? widths[widths.count - 1] }
+
+    /// The width to ask the server for, or nil for the original (already that small, or not
+    /// an image the server resizes).
+    static func width(for file: FileRef, maxPixel: CGFloat?) -> Int? {
+        guard let maxPixel else { return nil }
+        let w = snap(maxPixel)
+        if let fw = file.width, let fh = file.height, max(fw, fh) <= w { return nil }
+        guard file.mime.map(resizable.contains) ?? extensions.contains(file.fileExtension) else { return nil }
+        return w
+    }
+}
+
 /// Media is content-addressed (sha256), so a file downloaded once is valid
-/// forever: images are cached on disk and in memory by hash, and "Save offline"
-/// keeps videos and 3D files for viewing without a connection.
+/// forever: images are cached on disk and in memory by hash (and size), and
+/// "Save offline" keeps videos and 3D files for viewing without a connection.
+///
+/// Downloads and decoding run off the actor, side by side; the actor only keeps
+/// track of what's in flight. Memory lookups are synchronous, so an image that's
+/// already been shown appears without a placeholder flashing first.
 actor MediaCache {
     static let shared = MediaCache()
 
-    private let memory = NSCache<NSString, UIImage>()
+    nonisolated(unsafe) private let memory = NSCache<NSString, UIImage>()
+    /// the biggest image decoded so far for each file: shown while a sharper one loads
+    nonisolated(unsafe) private let best = NSCache<NSString, UIImage>()
     private var inflight: [String: Task<UIImage?, Never>] = [:]
-    let imageDir: URL
+    private var prefetching = 0
+    private var prefetchQueue: [(FileRef, URL, CGFloat?)] = []
+    nonisolated let imageDir: URL
     let offlineDir: URL
 
     init() {
@@ -21,33 +52,106 @@ actor MediaCache {
         offlineDir = support.appendingPathComponent("offline", isDirectory: true)
         try? FileManager.default.createDirectory(at: imageDir, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: offlineDir, withIntermediateDirectories: true)
-        memory.totalCostLimit = 200 * 1024 * 1024
+        memory.totalCostLimit = 250 * 1024 * 1024
+        best.totalCostLimit = 120 * 1024 * 1024
     }
 
-    /// An image, downsampled to `maxPixel` on its long side (nil = full size).
-    func image(sha: String, url: URL, maxPixel: CGFloat?) async -> UIImage? {
-        let key = "\(sha)-\(Int(maxPixel ?? 0))"
+    nonisolated static func key(_ file: FileRef, _ maxPixel: CGFloat?) -> String {
+        "\(file.sha256)-\(Int(maxPixel ?? 0))"
+    }
+
+    /// Already in memory at this size: no waiting.
+    nonisolated func cached(_ file: FileRef, maxPixel: CGFloat?) -> UIImage? {
+        memory.object(forKey: MediaCache.key(file, maxPixel) as NSString)
+    }
+
+    /// The sharpest version of this file already in memory, at any size.
+    nonisolated func anyCached(_ sha: String?) -> UIImage? {
+        sha.flatMap { best.object(forKey: $0 as NSString) }
+    }
+
+    /// An image, downsampled to `maxPixel` on its long side (nil = full size). `url` is the
+    /// file's own link; the right size is asked for here.
+    func image(_ file: FileRef, url: URL, maxPixel: CGFloat?, priority: TaskPriority = .userInitiated) async -> UIImage? {
+        let key = MediaCache.key(file, maxPixel)
         if let hit = memory.object(forKey: key as NSString) { return hit }
         if let task = inflight[key] { return await task.value }
-        let task = Task<UIImage?, Never> {
-            let file = imageDir.appendingPathComponent(sha)
-            if !FileManager.default.fileExists(atPath: file.path) {
-                guard let (tmp, response) = try? await API.session.download(from: url),
-                      (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-                try? FileManager.default.moveItem(at: tmp, to: file)
-            }
-            return MediaCache.decode(file, maxPixel: maxPixel)
+        let dir = imageDir
+        let task = Task.detached(priority: priority) { () -> UIImage? in
+            guard let source = await MediaCache.source(file, url: url, maxPixel: maxPixel, dir: dir) else { return nil }
+            return MediaCache.decode(source, maxPixel: maxPixel)
         }
         inflight[key] = task
         let image = await task.value
         inflight[key] = nil
-        if let image {
-            memory.setObject(image, forKey: key as NSString, cost: Int(image.size.width * image.size.height * 4))
-        }
+        if let image { remember(image, key: key, sha: file.sha256) }
         return image
     }
 
-    private static func decode(_ file: URL, maxPixel: CGFloat?) -> UIImage? {
+    private nonisolated func remember(_ image: UIImage, key: String, sha: String) {
+        let cost = Int(image.size.width * image.scale * image.size.height * image.scale * 4)
+        memory.setObject(image, forKey: key as NSString, cost: cost)
+        let px = max(image.size.width, image.size.height) * image.scale
+        if let old = best.object(forKey: sha as NSString),
+           max(old.size.width, old.size.height) * old.scale >= px { return }
+        best.setObject(image, forKey: sha as NSString, cost: cost)
+    }
+
+    /// A file on disk to decode: this size if it's been downloaded, else the original or a
+    /// bigger size already here (no network), else downloaded now.
+    private static func source(_ file: FileRef, url: URL, maxPixel: CGFloat?, dir: URL) async -> URL? {
+        let fm = FileManager.default
+        let width = Rendition.width(for: file, maxPixel: maxPixel)
+        let name = width.map { "\(file.sha256)-\($0)" } ?? file.sha256
+        let exact = dir.appendingPathComponent(name)
+        if fm.fileExists(atPath: exact.path) { return exact }
+        if let width {
+            let original = dir.appendingPathComponent(file.sha256)
+            if fm.fileExists(atPath: original.path) { return original }
+            for w in Rendition.widths where w > width {
+                let bigger = dir.appendingPathComponent("\(file.sha256)-\(w)")
+                if fm.fileExists(atPath: bigger.path) { return bigger }
+            }
+        }
+        var comps = URLComponents(url: url, resolvingAgainstBaseURL: true)
+        if let width {
+            let items = comps?.queryItems ?? []
+            comps?.queryItems = items + [URLQueryItem(name: "w", value: String(width))]
+        }
+        guard let remote = comps?.url,
+              let (tmp, response) = try? await API.session.download(from: remote),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        try? fm.moveItem(at: tmp, to: exact)
+        return fm.fileExists(atPath: exact.path) ? exact : nil
+    }
+
+    /// Fetch images ahead of being shown (the next pages, the rest of a thread), a few at a
+    /// time and after anything on screen.
+    func prefetch(_ items: [(FileRef, URL, CGFloat?)]) {
+        let wanted = items.filter { cached($0.0, maxPixel: $0.2) == nil && inflight[MediaCache.key($0.0, $0.2)] == nil }
+        prefetchQueue.removeAll { q in wanted.contains { $0.0.sha256 == q.0.sha256 && $0.2 == q.2 } }
+        prefetchQueue.insert(contentsOf: wanted, at: 0)       // the newest wishes first
+        if prefetchQueue.count > 60 { prefetchQueue.removeLast(prefetchQueue.count - 60) }
+        pumpPrefetch()
+    }
+
+    private func pumpPrefetch() {
+        while prefetching < 4, !prefetchQueue.isEmpty {
+            let (file, url, px) = prefetchQueue.removeFirst()
+            prefetching += 1
+            Task {
+                _ = await self.image(file, url: url, maxPixel: px, priority: .utility)
+                await self.prefetchDone()
+            }
+        }
+    }
+
+    private func prefetchDone() {
+        prefetching -= 1
+        pumpPrefetch()
+    }
+
+    private nonisolated static func decode(_ file: URL, maxPixel: CGFloat?) -> UIImage? {
         guard let src = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
         var opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                                      kCGImageSourceCreateThumbnailWithTransform: true,
@@ -96,6 +200,7 @@ actor MediaCache {
 
     func clear(offline: Bool) {
         memory.removeAllObjects()
+        best.removeAllObjects()
         for dir in offline ? [imageDir, offlineDir] : [imageDir] {
             try? FileManager.default.removeItem(at: dir)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -112,19 +217,26 @@ actor MediaCache {
     }
 }
 
-/// An image from the server, cached by content hash.
+/// An image from the server, cached by content hash. It asks for the size it's shown at;
+/// while that loads it shows whatever is already in memory for it (or `placeholder`, say
+/// the thumbnail the list showed), so opening something never starts from a blank box.
 struct RemoteImage: View {
     @Environment(AppModel.self) private var model
     let file: FileRef?
     var maxPixel: CGFloat? = 800
     var contentMode: ContentMode = .fill
-    @State private var image: UIImage?
+    var placeholder: FileRef? = nil
+    @State private var loaded: (key: String, image: UIImage)?
     @State private var failed = false
 
+    private var key: String? { file.map { MediaCache.key($0, maxPixel) } }
+
     var body: some View {
+        let exact = (loaded?.key == key ? loaded?.image : nil) ?? file.flatMap { MediaCache.shared.cached($0, maxPixel: maxPixel) }
+        let shown = exact ?? MediaCache.shared.anyCached(file?.sha256) ?? MediaCache.shared.anyCached(placeholder?.sha256)
         ZStack {
-            if let image {
-                Image(uiImage: image).resizable().aspectRatio(contentMode: contentMode)
+            if let shown {
+                Image(uiImage: shown).resizable().aspectRatio(contentMode: contentMode)
             } else {
                 Rectangle().fill(.quaternary)
                     .overlay {
@@ -133,10 +245,21 @@ struct RemoteImage: View {
                     }
             }
         }
-        .task(id: file?.sha256) {
-            guard let file, let api = model.api else { return }
-            image = await MediaCache.shared.image(sha: file.sha256, url: api.url(file.url), maxPixel: maxPixel)
-            failed = image == nil
+        .task(id: key) {
+            guard let file, let key, let api = model.api else { return }
+            if exact != nil { return }
+            let image = await MediaCache.shared.image(file, url: api.url(file.url), maxPixel: maxPixel)
+            if let image { loaded = (key, image) }
+            failed = image == nil && shown == nil
         }
+    }
+}
+
+extension API {
+    /// Images to fetch ahead: (file, its link, the size it'll be shown at).
+    func prefetchImages(_ files: [(FileRef?, CGFloat?)]) {
+        let items = files.compactMap { f, px in f.map { ($0, url($0.url), px) } }
+        guard !items.isEmpty else { return }
+        Task { await MediaCache.shared.prefetch(items) }
     }
 }

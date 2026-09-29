@@ -7,7 +7,7 @@ enum Tab: String, Hashable {
 }
 
 enum Route: Hashable {
-    case asset(Int, seek: Double? = nil, version: Int? = nil)
+    case asset(Int, seek: Double? = nil, version: Int? = nil, thread: Int? = nil)   // thread: swipe through its files
     case folder(String)
     case requests
     case channel(Int, focus: Int? = nil)     // a channel's threads
@@ -35,6 +35,8 @@ final class AppModel {
     var channelRevs: [Int: String] = [:]
     var changeEtag: String?
     var liveUpdates = false
+    /// each thread's files in order, for swiping between them (kept from the thread's own view)
+    var threadMedia: [Int: [ThreadMedia]] = [:]
     private var lastChanges: Changes?
 
     /// "Moved to board.aurelio.ai" after following the board to its new address.

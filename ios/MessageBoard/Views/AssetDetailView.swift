@@ -6,6 +6,29 @@ struct AssetDetailView: View {
     let assetId: Int
     var initialSeek: Double?
     var initialVersion: Int?
+    /// what the thread already knows about it: shown at once while the full asset loads
+    var preview: ThreadMedia?
+    /// the page on screen (in a pager, neighbours are built ahead but mustn't play)
+    var isCurrent = true
+    /// the thread's files, for swiping in the full-screen view, and how to follow there
+    var gallery: [ThreadMedia] = []
+    var onShow: (String) -> Void = { _ in }
+
+    /// images are asked for at about the screen's width; the full-screen view gets sharper ones
+    static let imagePixels: CGFloat = 1280
+
+    init(assetId: Int, initialSeek: Double? = nil, initialVersion: Int? = nil, preview: ThreadMedia? = nil,
+         isCurrent: Bool = true, gallery: [ThreadMedia] = [], onShow: @escaping (String) -> Void = { _ in }) {
+        self.assetId = assetId
+        self.initialSeek = initialSeek
+        self.initialVersion = initialVersion
+        self.preview = preview
+        self.isCurrent = isCurrent
+        self.gallery = gallery
+        self.onShow = onShow
+        _asset = State(initialValue: preview?.asset)
+        _versionId = State(initialValue: initialVersion ?? preview?.version?.id)
+    }
 
     @State private var asset: Asset?
     @State private var versionId: Int?
@@ -29,7 +52,9 @@ struct AssetDetailView: View {
     @State private var discussions: [Message] = []
 
     private var versions: [Version] { asset?.versions ?? [] }
-    private var version: Version? { versions.first { $0.id == versionId } ?? asset?.latest }
+    private var version: Version? {
+        versions.first { $0.id == versionId } ?? preview?.version.flatMap { $0.id == versionId ? $0 : nil } ?? asset?.latest
+    }
     private var kind: String { asset?.kind ?? "" }
     private var isTimed: Bool { ["video", "audio", "timeline"].contains(kind) }
     private var notes: [Note] { asset?.notes ?? [] }
@@ -59,12 +84,18 @@ struct AssetDetailView: View {
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(asset?.title ?? "")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { menu } }
+        .toolbar { if isCurrent { ToolbarItem(placement: .topBarTrailing) { menu } } }
         .task { await load(); await loadDiscussions() }
         .refreshable { await load(); await loadDiscussions() }
-        .task(id: version?.id) { loadMedia() }
+        .task(id: isCurrent ? version?.id : nil) { if isCurrent { loadMedia() } }
+        .onChange(of: isCurrent) { _, now in if !now { player.player.pause() } }
         .onDisappear { player.player.pause() }
-        .sheet(item: $zoom) { ZoomableImageView(file: $0) }
+        .sheet(item: $zoom) { file in
+            let images = gallery.compactMap { m in m.version?.file("image").map { GalleryImage(id: m.id, file: $0) } }
+            let here = images.first { $0.file.sha256 == file.sha256 }
+            ZoomGallery(images: here == nil ? [GalleryImage(id: "only", file: file)] : images,
+                        start: here?.id ?? "only") { id in if id != here?.id && id != "only" { onShow(id) } }
+        }
         .fullScreenCover(item: $fullPage) { url in FullScreenPage(url: url, title: asset?.title ?? "") }
         .fullScreenCover(item: $comparing) { c in
             CompareView(before: c.before, after: c.after, beforeLabel: c.beforeLabel, afterLabel: c.afterLabel)
@@ -102,7 +133,7 @@ struct AssetDetailView: View {
             AudioScrubber(player: player, waveform: v.file("waveform"),
                           marks: notes.compactMap { $0.versionId == v.id ? $0.timecode : nil })
         case "image":
-            PinnedImage(file: v.file("image"), notes: notes.filter { $0.versionId == v.id }, pinMode: pinMode,
+            PinnedImage(file: v.file("image"), placeholder: v.thumb, notes: notes.filter { $0.versionId == v.id }, pinMode: pinMode,
                         pending: pendingPin, onTap: { pendingPin = $0; composing = true },
                         onOpen: { zoom = v.file("image") })
                 .clipShape(RoundedRectangle(cornerRadius: 14))

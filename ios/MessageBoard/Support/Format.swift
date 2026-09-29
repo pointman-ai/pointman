@@ -101,6 +101,7 @@ extension View {
     /// Fill a box of the given aspect ratio, cropping whatever overflows, without
     /// letting a fill-mode image widen its container.
     func fillBox(_ aspect: CGFloat) -> some View {
-        Color.clear.aspectRatio(aspect, contentMode: .fit).overlay { self }.clipped()
+        // clipped for taps too: a wide picture filling a square mustn't catch its neighbour's taps
+        Color.clear.aspectRatio(aspect, contentMode: .fit).overlay { self }.clipped().contentShape(Rectangle())
     }
 }

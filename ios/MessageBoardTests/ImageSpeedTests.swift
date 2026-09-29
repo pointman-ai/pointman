@@ -24,7 +24,7 @@ final class ImageSpeedTests: XCTestCase {
         var firstDone: TimeInterval?
         await withTaskGroup(of: Void.self) { group in
             for f in files {
-                group.addTask { [api] in _ = await MediaCache.shared.image(sha: f.sha256, url: api!.media(f), maxPixel: maxPixel) }
+                group.addTask { [api] in _ = await MediaCache.shared.image(f, url: api!.url(f.url), maxPixel: maxPixel) }
             }
             for await _ in group { if firstDone == nil { firstDone = Date().timeIntervalSince(start) } }
         }
@@ -37,7 +37,8 @@ final class ImageSpeedTests: XCTestCase {
         let thumbs = try await files(role: "thumb", count: 20, offset: 60)
         let full = try await files(role: "image", count: 6, offset: 60)
         await time("20 list thumbnails (cold)", thumbs, maxPixel: 240)
-        await time("6 full images for file pages (cold)", full, maxPixel: 2400)
+        await time("6 full images for file pages, screen size (cold)", full, maxPixel: 1280)
+        await time("the same 6, sharper for zooming (cold)", full, maxPixel: 2560)
         await time("the same 20 thumbnails again (memory)", thumbs, maxPixel: 240)
         await MediaCache.shared.clear(offline: false)
         let mixed = try await files(role: "thumb", count: 12, offset: 100)

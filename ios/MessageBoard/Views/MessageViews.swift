@@ -227,6 +227,7 @@ struct AttachmentsView: View {
         if atts.count == 1, let only = atts.first {
             NavigationLink(value: only.route(in: message)) { AttachmentCard(attachment: only) }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("attachment-\(only.asset.id)")
         } else {
             let shown = Array(atts.prefix(6))
             let extra = message.attachmentCount - shown.count
@@ -240,6 +241,7 @@ struct AttachmentsView: View {
                         }
                     } else {
                         NavigationLink(value: att.route(in: message)) { AttachmentTile(attachment: att) }
+                            .accessibilityIdentifier("attachment-\(att.asset.id)")
                     }
                 }
             }

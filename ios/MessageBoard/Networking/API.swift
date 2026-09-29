@@ -189,6 +189,11 @@ struct API {
 
     func forumThread(_ id: Int) async throws -> ThreadDetail { try await get("/api/threads/\(id)") }
 
+    func threadMedia(_ id: Int) async throws -> [ThreadMedia] {
+        let page: ThreadMediaPage = try await get("/api/threads/\(id)/attachments")
+        return page.items
+    }
+
     func reply(in thread: Int, body: String, attachments: [(Int, Int?)] = []) async throws -> Message {
         try await send("POST", "/api/threads/\(thread)/posts",
                        MessageBody(body: body, threadId: nil,

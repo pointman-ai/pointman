@@ -52,6 +52,19 @@ final class MessageBoardUITests: XCTestCase {
         return out
     }
 
+    private func get(_ path: String) throws -> [String: Any] {
+        var req = URLRequest(url: URL(string: env["DAILIES_SERVER"]! + path)!)
+        req.setValue("Bearer \(env["DAILIES_TOKEN"]!)", forHTTPHeaderField: "Authorization")
+        var out: [String: Any] = [:]
+        let done = expectation(description: "got")
+        URLSession.shared.dataTask(with: req) { data, _, _ in
+            out = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? [:]
+            done.fulfill()
+        }.resume()
+        wait(for: [done], timeout: 10)
+        return out
+    }
+
     private func stamp() -> Int { Int(Date().timeIntervalSince1970 * 10) % 1_000_000 }
 
     private func openGeneral(_ app: XCUIApplication) {
@@ -115,6 +128,54 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "link-in-thread")
         link.tap()
         XCTAssertTrue(app.staticTexts["Notes"].waitForExistence(timeout: 10))
+    }
+
+    /// Open a file in a thread, swipe to the next and back; the full-screen view swipes too, and
+    /// the page behind follows it.
+    func testSwipeBetweenFilesInAThread() throws {
+        var seen = Set<Int>()
+        let items = ((try get("/api/feed?kind=image&limit=40"))["items"] as? [[String: Any]] ?? []).filter {
+            seen.insert(($0["asset"] as? [String: Any])?["id"] as? Int ?? 0).inserted
+        }.prefix(3)
+        guard items.count == 3 else { throw XCTSkip("needs 3 images on the test server") }
+        let ids = items.map { ($0["asset"] as! [String: Any])["id"] as! Int }
+        let atts = items.map { ["asset_id": ($0["asset"] as! [String: Any])["id"]!,
+                                "version_id": ($0["version"] as! [String: Any])["id"]!] }
+        let title = "Swipe \(stamp())"
+        try api("/api/channels/1/threads", ["title": title, "body": "three frames", "attachments": atts])
+        let app = try launch()
+        openGeneral(app)
+        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10))
+        app.staticTexts[title].tap()
+        let first = app.buttons["attachment-\(ids[0])"]
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        first.tap()
+        let position = app.staticTexts["pager-position"]
+        XCTAssertTrue(position.waitForExistence(timeout: 10))
+        XCTAssertEqual(position.label, "1 of 3")
+        let image = app.images["pinned-image"].firstMatch
+        XCTAssertTrue(image.waitForExistence(timeout: 5))
+        image.swipeLeft()
+        XCTAssertTrue(app.staticTexts["2 of 3"].waitForExistence(timeout: 5))
+        shot(app, "swiped-to-second")
+        app.images["pinned-image"].firstMatch.swipeRight()
+        XCTAssertTrue(app.staticTexts["1 of 3"].waitForExistence(timeout: 5))
+        // full screen: swipe to the third, close, and the page behind is on the third too
+        app.images["pinned-image"].firstMatch.tap()
+        let gallery = app.staticTexts["gallery-position"]
+        XCTAssertTrue(gallery.waitForExistence(timeout: 5))
+        XCTAssertEqual(gallery.label, "1 of 3")
+        app.swipeLeft()
+        XCTAssertTrue(app.staticTexts["2 of 3"].waitForExistence(timeout: 5))
+        app.swipeLeft()
+        XCTAssertTrue(app.staticTexts["3 of 3"].waitForExistence(timeout: 5))
+        shot(app, "gallery-third")
+        app.buttons["gallery-close"].tap()
+        XCTAssertTrue(app.staticTexts["3 of 3"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["pager-position"].label, "3 of 3")
+        // one menu button, the current page's
+        XCTAssertEqual(app.navigationBars.buttons.matching(NSPredicate(format: "label == 'More'")).count, 1)
+        shot(app, "back-on-third")
     }
 
     /// Live updates: a thread someone else starts shows up in the open channel, and their reply

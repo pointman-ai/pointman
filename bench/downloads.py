@@ -20,12 +20,14 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--label", required=True)
     ap.add_argument("--query", default="", help="extra query for image URLs, e.g. w=1280")
+    ap.add_argument("--thumb-query", default="", help="extra query for thumbnail URLs, e.g. w=320")
     args = ap.parse_args()
     c = httpx.Client(base_url=BASE, headers={"Authorization": f"Bearer {os.environ['MB_TOKEN']}"}, timeout=60)
     items = c.get("/api/feed", params={"limit": 200, "kind": "image"}).json()["items"]
     full = [f for it in items[120:200] for f in it["version"]["files"] if f["role"] == "image"][:8]
     thumbs = [f for it in items[:60] for f in it["version"]["files"] if f["role"] == "thumb"][:20]
     q = ("&" + args.query) if args.query else ""
+    tq = ("&" + args.thumb_query) if args.thumb_query else ""
     cold = []
     for f in full:
         out = subprocess.run(["curl", "-s", "-o", "/dev/null", "-w", "%{time_starttransfer} %{time_total} %{size_download}",
@@ -36,7 +38,7 @@ def main():
         t = time.perf_counter()
         import concurrent.futures as cf
         with cf.ThreadPoolExecutor(20) as pool:
-            sizes = list(pool.map(lambda f: len(h.get(BASE + f["url"]).content), thumbs))
+            sizes = list(pool.map(lambda f: len(h.get(BASE + f["url"] + tq).content), thumbs))
         warm_thumbs = time.perf_counter() - t
         t = time.perf_counter()
         with cf.ThreadPoolExecutor(8) as pool:
@@ -46,7 +48,8 @@ def main():
            "cold_full_median_s": sorted(x["total"] for x in cold)[len(cold) // 2],
            "cold_full_mbps": round(sum(x["kb"] for x in cold) / 1e3 / sum(x["total"] - x["ttfb"] for x in cold), 2),
            "cold_full_kb": sum(x["kb"] for x in cold),
-           "warm_20_thumbs_s": round(warm_thumbs, 2), "warm_8_full_s": round(warm_full, 2),
+           "warm_20_thumbs_s": round(warm_thumbs, 2), "warm_20_thumbs_kb": round(sum(sizes) / 1e3),
+           "warm_8_full_s": round(warm_full, 2),
            "warm_8_full_mb": round(sum(fsizes) / 1e6, 1)}
     print(json.dumps(res))
     with Path("bench/results/downloads.jsonl").open("a") as f:

@@ -107,10 +107,16 @@ struct MainTabs: View {
 }
 
 struct RouteView: View {
+    @Environment(AppModel.self) private var model
     let route: Route
     var body: some View {
         switch route {
-        case .asset(let id, let seek, let version): AssetDetailView(assetId: id, initialSeek: seek, initialVersion: version)
+        case .asset(let id, let seek, let version, let thread):
+            if let thread {
+                AssetPager(threadId: thread, assetId: id, version: version, seek: seek,
+                           known: model.threadMedia[thread] ?? [])
+            }
+            else { AssetDetailView(assetId: id, initialSeek: seek, initialVersion: version) }
         case .folder(let path): FileBrowserView(path: path)
         case .requests: RequestsView()
         case .channel(let id, let focus): CategoryView(channelId: id, focus: focus)

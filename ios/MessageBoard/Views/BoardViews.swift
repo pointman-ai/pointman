@@ -448,7 +448,12 @@ struct ThreadView: View {
         do {
             let t = try await api.forumThread(threadId)
             if t.thread != thread { thread = t.thread }
-            if t.posts != posts { posts = t.posts }
+            if t.posts != posts {
+                posts = t.posts
+                let media = ThreadMedia.from(t.posts)
+                if media.count > (model.threadMedia[threadId]?.count ?? -1) { model.threadMedia[threadId] = media }
+                prefetch(t.posts)
+            }
             let active = (try? await api.activeRuns(channel: t.thread.channelId))?.filter { $0.threadId == t.thread.id } ?? []
             if active != runs { runs = active }
             error = nil
@@ -458,6 +463,22 @@ struct ThreadView: View {
                 await model.refreshBoard()
             }
         } catch { self.error = error.localizedDescription }
+    }
+
+    /// Pictures for the posts before they scroll into view, and the latest images at screen size,
+    /// so opening one shows it straight away.
+    private func prefetch(_ posts: [Message]) {
+        guard let api = model.api else { return }
+        var wanted: [(FileRef?, CGFloat?)] = []
+        for m in posts.suffix(30).reversed() {
+            let px: CGFloat = m.attachments.count == 1 ? 900 : 400
+            for a in m.attachments.prefix(6) {
+                wanted.append((a.asset.kind == "audio" ? a.version?.file("waveform") : a.thumb, px))
+            }
+        }
+        let images = ThreadMedia.from(posts).reversed().filter { $0.asset.kind == "image" }.prefix(6)
+        wanted += images.map { ($0.version?.file("image"), AssetDetailView.imagePixels) }
+        api.prefetchImages(wanted)
     }
 
     private func send() async {

@@ -79,6 +79,7 @@ struct AudioScrubber: View {
 
 struct PinnedImage: View {
     let file: FileRef?
+    var placeholder: FileRef? = nil
     var notes: [Note] = []
     var pinMode = false
     var pending: CGPoint?
@@ -87,7 +88,7 @@ struct PinnedImage: View {
 
     var body: some View {
         let aspect = file?.aspect ?? 16 / 9
-        RemoteImage(file: file, maxPixel: 2400, contentMode: .fit)
+        RemoteImage(file: file, maxPixel: AssetDetailView.imagePixels, contentMode: .fit, placeholder: placeholder)
             .aspectRatio(aspect, contentMode: .fit)
             .overlay {
                 GeometryReader { geo in
@@ -131,34 +132,163 @@ struct PinnedImage: View {
     }
 }
 
-/// Full screen, pinch to zoom.
-struct ZoomableImageView: View {
+struct GalleryImage: Identifiable, Hashable {
+    let id: String
     let file: FileRef
+}
+
+/// Full screen: pinch or double-tap to zoom, swipe to the thread's other images. Closing it
+/// reports where you ended up, so the page behind follows.
+struct ZoomGallery: View {
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var scale: CGFloat = 1
-    @State private var lastScale: CGFloat = 1
-    @State private var offset: CGSize = .zero
-    @State private var lastOffset: CGSize = .zero
+    let images: [GalleryImage]
+    @State private var selection: String
+    var onClose: (String) -> Void
+
+    static let pixels: CGFloat = 2560
+
+    init(images: [GalleryImage], start: String, onClose: @escaping (String) -> Void = { _ in }) {
+        self.images = images
+        _selection = State(initialValue: start)
+        self.onClose = onClose
+    }
+
+    private var index: Int { images.firstIndex { $0.id == selection } ?? 0 }
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
+        ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
-            RemoteImage(file: file, maxPixel: nil, contentMode: .fit)
-                .scaleEffect(scale)
-                .offset(offset)
-                .gesture(MagnifyGesture().onChanged { v in scale = max(1, lastScale * v.magnification) }
-                    .onEnded { _ in lastScale = scale; if scale == 1 { offset = .zero; lastOffset = .zero } })
-                .simultaneousGesture(DragGesture().onChanged { v in
-                    guard scale > 1 else { return }
-                    offset = CGSize(width: lastOffset.width + v.translation.width, height: lastOffset.height + v.translation.height)
-                }.onEnded { _ in lastOffset = offset })
-                .onTapGesture(count: 2) {
-                    withAnimation { scale = scale > 1 ? 1 : 2.5; lastScale = scale; offset = .zero; lastOffset = .zero }
+            TabView(selection: $selection) {
+                ForEach(images) { image in
+                    ZoomPage(file: image.file).tag(image.id)
                 }
-            Button { dismiss() } label: {
-                Image(systemName: "xmark.circle.fill").font(.title).symbolRenderingMode(.hierarchical)
             }
-            .foregroundStyle(.white).padding()
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .ignoresSafeArea()
+            .accessibilityIdentifier("zoom-gallery")
+            HStack {
+                if images.count > 1 {
+                    Text("\(index + 1) of \(images.count)")
+                        .font(.footnote.weight(.semibold).monospacedDigit()).foregroundStyle(.white)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(.white.opacity(0.15), in: Capsule())
+                        .accessibilityIdentifier("gallery-position")
+                }
+                Spacer()
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark.circle.fill").font(.title).symbolRenderingMode(.hierarchical)
+                }
+                .foregroundStyle(.white)
+                .accessibilityIdentifier("gallery-close")
+            }
+            .padding()
+        }
+        .task(id: selection) { prefetchNeighbours() }
+        .onDisappear { onClose(selection) }
+    }
+
+    private func prefetchNeighbours() {
+        guard let api = model.api else { return }
+        let near = [index + 1, index - 1, index + 2].filter { images.indices.contains($0) }
+        api.prefetchImages(near.map { (images[$0].file, ZoomGallery.pixels) })
+    }
+}
+
+/// One image, zoomable; shows whatever's already in memory for it while the sharp one loads.
+private struct ZoomPage: View {
+    @Environment(AppModel.self) private var model
+    let file: FileRef
+    @State private var sharp: UIImage?
+
+    var body: some View {
+        let image = sharp ?? MediaCache.shared.cached(file, maxPixel: ZoomGallery.pixels) ?? MediaCache.shared.anyCached(file.sha256)
+        ZoomableScrollView(image: image)
+            .overlay { if image == nil { ProgressView().tint(.white) } }
+            .task(id: file.sha256) {
+                guard let api = model.api, MediaCache.shared.cached(file, maxPixel: ZoomGallery.pixels) == nil else { return }
+                sharp = await MediaCache.shared.image(file, url: api.url(file.url), maxPixel: ZoomGallery.pixels)
+            }
+    }
+}
+
+/// UIScrollView zooming (pinch, double-tap, pan), as in Photos. At normal size it doesn't
+/// scroll, so a horizontal swipe goes to the pager around it; zoomed in, it pans to its edge
+/// first.
+struct ZoomableScrollView: UIViewRepresentable {
+    let image: UIImage?
+
+    func makeUIView(context: Context) -> ZoomingView { ZoomingView() }
+
+    func updateUIView(_ view: ZoomingView, context: Context) { view.show(image) }
+
+    final class ZoomingView: UIScrollView, UIScrollViewDelegate {
+        private let imageView = UIImageView()
+        private var fittedFor: CGSize = .zero
+        private var aspect: CGFloat = 0
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            delegate = self
+            minimumZoomScale = 1
+            maximumZoomScale = 8
+            bouncesZoom = true
+            showsHorizontalScrollIndicator = false
+            showsVerticalScrollIndicator = false
+            contentInsetAdjustmentBehavior = .never
+            decelerationRate = .fast
+            imageView.contentMode = .scaleAspectFit
+            addSubview(imageView)
+            let tap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
+            tap.numberOfTapsRequired = 2
+            addGestureRecognizer(tap)
+        }
+
+        required init?(coder: NSCoder) { fatalError() }
+
+        func show(_ image: UIImage?) {
+            guard imageView.image !== image else { return }
+            imageView.image = image
+            let newAspect = image.map { $0.size.width / max($0.size.height, 1) } ?? 0
+            if abs(newAspect - aspect) > 0.01 {      // a sharper copy of the same picture keeps the zoom
+                aspect = newAspect
+                fittedFor = .zero
+                setNeedsLayout()
+            }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard aspect > 0, bounds.width > 0, bounds.height > 0 else { return }
+            if fittedFor != bounds.size {
+                fittedFor = bounds.size
+                zoomScale = 1
+                let fit = min(bounds.width, bounds.height * aspect)
+                imageView.frame = CGRect(x: 0, y: 0, width: fit, height: fit / aspect)
+                contentSize = imageView.frame.size
+            }
+            center()
+        }
+
+        private func center() {
+            let dx = max(0, (bounds.width - contentSize.width) / 2)
+            let dy = max(0, (bounds.height - contentSize.height) / 2)
+            contentInset = UIEdgeInsets(top: dy, left: dx, bottom: dy, right: dx)
+        }
+
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
+
+        func scrollViewDidZoom(_ scrollView: UIScrollView) { center() }
+
+        @objc private func doubleTapped(_ g: UITapGestureRecognizer) {
+            if zoomScale > 1.01 {
+                setZoomScale(1, animated: true)
+            } else {
+                let p = g.location(in: imageView), scale: CGFloat = 3
+                let size = CGSize(width: bounds.width / scale, height: bounds.height / scale)
+                zoom(to: CGRect(x: p.x - size.width / 2, y: p.y - size.height / 2, width: size.width, height: size.height),
+                     animated: true)
+            }
         }
     }
 }
@@ -176,8 +306,8 @@ struct CompareView: View {
         NavigationStack {
             GeometryReader { geo in
                 ZStack {
-                    RemoteImage(file: before, maxPixel: 2400, contentMode: .fit)
-                    RemoteImage(file: after, maxPixel: 2400, contentMode: .fit)
+                    RemoteImage(file: before, maxPixel: AssetDetailView.imagePixels, contentMode: .fit)
+                    RemoteImage(file: after, maxPixel: AssetDetailView.imagePixels, contentMode: .fit)
                         .mask(alignment: .leading) { Rectangle().frame(width: geo.size.width * split) }
                     Rectangle().fill(.white).frame(width: 2)
                         .position(x: geo.size.width * split, y: geo.size.height / 2)
@@ -260,7 +390,7 @@ struct ModelViewer: View {
                     SceneView(scene: scene, pointOfView: camera, options: [.allowsCameraControl, .autoenablesDefaultLighting])
                         .background(Color(white: 0.12))
                 } else {
-                    RemoteImage(file: preview, maxPixel: 2000, contentMode: .fit).background(Color(white: 0.12))
+                    RemoteImage(file: preview, maxPixel: AssetDetailView.imagePixels, contentMode: .fit).background(Color(white: 0.12))
                 }
                 if loading { ProgressView().tint(.white) }
             }
