@@ -35,7 +35,7 @@ from .. import __version__
 from ..env import env
 from . import admin, board, db, mcp_tools, push, skill
 from .admin import hash_token
-from .storage import from_env
+from .storage import BlobCache, from_env
 
 log = logging.getLogger("messageboard.server")
 
@@ -620,6 +620,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         row = conn.execute("SELECT mime FROM blobs WHERE sha256 = ?", (sha,)).fetchone()
         return row["mime"] if row else None
 
+    # with a bucket, small files are served from a disk cache here (see BlobCache); big ones redirect
+    cache = (BlobCache(data_dir / "cache", max_bytes=int(float(env("CACHE_GB", "8")) * 1e9),
+                       max_blob=int(float(env("CACHE_MAX_BLOB_MB", "16")) * MiB))
+             if storage.kind == "s3" else None)
+    app.state.blob_cache = cache
+
     # Published HTML is untrusted: it runs in a sandbox with an opaque origin, so it
     # can't read the web viewer's token or call the API as the viewer.
     SANDBOX = {"Content-Security-Policy": "sandbox allow-scripts allow-popups allow-forms allow-modals",
@@ -632,6 +638,15 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return {"X-Content-Type-Options": "nosniff", "Access-Control-Allow-Origin": "*"}
 
     def serve_blob(conn, sha: str, name: str, mime: str | None):
+        if cache is not None:
+            row = conn.execute("SELECT size FROM blobs WHERE sha256 = ?", (sha,)).fetchone()
+            if row and row["size"] is not None and row["size"] <= cache.max_blob:
+                try:
+                    return FileResponse(cache.get(sha, storage.iter_bytes), media_type=mime or "application/octet-stream",
+                                        headers={"Cache-Control": "private, max-age=31536000, immutable",
+                                                 **safety_headers(mime)})
+                except Exception:
+                    log.exception("blob cache miss failed for %s; redirecting", sha[:12])
         url = storage.presigned_url(sha, name, mime)
         if url:
             return RedirectResponse(url, status_code=307)

@@ -172,6 +172,66 @@ class S3Storage:
         self.client.delete_object(Bucket=self.bucket, Key=self._key(sha))
 
 
+class BlobCache:
+    """Small blobs kept on the server's disk when media lives in a bucket, so the board
+    can serve thumbnails, posters and images itself. The app then gets them over the
+    connection it already has, instead of a redirect and a new TLS connection to the
+    bucket for each one, which costs about a second from far away. Least recently used
+    files go first once the cache is over its size."""
+
+    def __init__(self, root: Path, max_bytes: int, max_blob: int):
+        self.root = root
+        self.max_bytes = max_bytes
+        self.max_blob = max_blob
+        self.root.mkdir(parents=True, exist_ok=True)
+        self._size: int | None = None
+
+    def _path(self, sha: str) -> Path:
+        return self.root / sha[:2] / sha
+
+    def get(self, sha: str, fetch) -> Path:
+        """The cached file, fetched with fetch(sha) -> Iterator[bytes] on a miss (and checked)."""
+        path = self._path(sha)
+        if path.exists():
+            try:
+                os.utime(path)          # recently used
+            except OSError:
+                pass
+            return path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{sha}.{os.getpid()}.{id(fetch)}.tmp")
+        h = hashlib.sha256()
+        size = 0
+        with open(tmp, "wb") as f:
+            for chunk in fetch(sha):
+                h.update(chunk)
+                size += len(chunk)
+                f.write(chunk)
+        if h.hexdigest() != sha:
+            tmp.unlink(missing_ok=True)
+            raise ValueError(f"blob {sha[:12]} doesn't match its hash")
+        os.replace(tmp, path)
+        self._size = (self._size or self._scan()) + size
+        if self._size > self.max_bytes:
+            self.evict()
+        return path
+
+    def _scan(self) -> int:
+        return sum(p.stat().st_size for p in self.root.glob("*/*") if p.is_file())
+
+    def evict(self) -> None:
+        files = sorted((p for p in self.root.glob("*/*") if p.is_file() and not p.name.endswith(".tmp")),
+                       key=lambda p: p.stat().st_mtime)
+        total = sum(p.stat().st_size for p in files)
+        target = self.max_bytes * 0.8
+        for p in files:
+            if total <= target:
+                break
+            total -= p.stat().st_size
+            p.unlink(missing_ok=True)
+        self._size = total
+
+
 def from_env(data_dir: Path, kind: str | None = None):
     """MB_STORAGE=local (default) keeps blobs in <data>/blobs.
     MB_STORAGE=s3 reads MB_S3_BUCKET, MB_S3_ENDPOINT, MB_S3_REGION,

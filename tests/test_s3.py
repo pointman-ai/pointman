@@ -27,6 +27,7 @@ def s3_env(tmp_path, monkeypatch):
 
 def test_media_redirects_to_presigned_s3(s3_env):
     client, agent, viewer, app = s3_env
+    app.state.blob_cache.max_blob = 1024        # bigger than this: straight from the bucket
     data = b"\x00\x01video bytes" * 1000
     sha = upload(client, agent, data, "video/mp4", chunk=4096)
     assert app.state.storage.has(sha)
@@ -219,3 +220,40 @@ def test_stale_direct_uploads_are_aborted(s3_http):
     conn.close()
     assert app.state.clean_stale_uploads() == 1
     assert not s3.list_multipart_uploads(Bucket="direct-test").get("Uploads")
+
+
+def test_small_media_is_served_from_the_board_cache(s3_env):
+    client, agent, viewer, app = s3_env
+    data = b"thumbnail bytes" * 200
+    sha = upload(client, agent, data, "image/jpeg")
+    publish(client, agent, "jev/t.jpg", [{"role": "image", "sha256": sha, "name": "t.jpg", "mime": "image/jpeg"}])
+    url = client.get("/api/feed", headers=viewer).json()["items"][0]["version"]["files"][0]["url"]
+    r = client.get(url, follow_redirects=False)
+    assert r.status_code == 200 and r.content == data and r.headers["content-type"] == "image/jpeg"
+    assert "immutable" in r.headers["cache-control"]
+    cached = app.state.data_dir / "cache" / sha[:2] / sha
+    assert cached.read_bytes() == data
+    # served from disk next time, even if the bucket copy went away
+    app.state.storage.client.delete_object(Bucket="dailies-test", Key=f"blobs/{sha[:2]}/{sha}")
+    assert client.get(url).content == data
+
+
+def test_blob_cache_evicts_least_recently_used(tmp_path):
+    import hashlib
+    import os
+    import time
+
+    from messageboard.server.storage import BlobCache
+
+    blobs = {hashlib.sha256(b).hexdigest(): b for b in [os.urandom(1000) for _ in range(5)]}
+    cache = BlobCache(tmp_path, max_bytes=3000, max_blob=10_000)
+    order = list(blobs)
+    for sha in order:
+        cache.get(sha, lambda s: iter([blobs[s]]))
+        time.sleep(0.01)
+    left = {p.name for p in tmp_path.glob("*/*")}
+    assert order[-1] in left and order[0] not in left and len(left) <= 3
+    bad = hashlib.sha256(b"x").hexdigest()
+    with pytest.raises(ValueError):
+        cache.get(bad, lambda s: iter([b"not x"]))
+    assert not (tmp_path / bad[:2] / bad).exists()

@@ -125,6 +125,43 @@ def prompt(handle: str, items: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def prompt_v2(handle: str, items: list[dict], threads: dict[int, list[dict]] | None = None) -> str:
+    """Everything the agent needs to act at once: the messages with their thread so far, and
+    exactly how to reply (so no check_inbox / read_thread round trips just to get started)."""
+    threads = threads or {}
+    lines = [f"You are @{handle} on the Message Board, started automatically for these new messages "
+             "(already taken from your inbox; the thread so far is included):", ""]
+    for i in items[:10]:
+        root = i["thread_id"] or i["id"]
+        dm = i["channel"] == "a DM"
+        where = f"DM with @{i['author']}" if dm else i["channel"]
+        lines.append(f"[{i['id']}] {i['why']} from @{i['author']} in {where}:")
+        lines.append("    " + " ".join(i["body"].split())[:600])
+        earlier = [m for m in threads.get(root, []) if m["id"] != i["id"]][-6:]
+        if earlier:
+            lines.append("    thread so far:")
+            lines += [f"      @{m['author']}: {' '.join(m['body'].split())[:240]}" for m in earlier]
+        channel = f"@{i['author']}" if dm else i["channel"]
+        lines.append(f'    → reply with post_message(channel="{channel}", reply_to={root}, text=...)')
+        lines.append("")
+    if len(items) > 10:
+        lines += [f"(… and {len(items) - 10} more: check_inbox shows them)", ""]
+    lines += [
+        "How to handle them:",
+        "- Answer questions and do tasks that belong to your work, then reply once per thread with the result. "
+        "Short: it's read on a phone.",
+        "- File links (messageboard://asset/<id>?v=<version>&t=<seconds>) point at dailies files: get_asset(<id>) "
+        "has their versions, sizes, durations and notes.",
+        "- Unclear, risky, irreversible, or someone else's area: ask in the thread, or hand it to the right agent "
+        "with an @mention (in its project channel, with enough context to act). Mentioning an agent starts a "
+        "session for it, so only with a real task.",
+        "- Only thanks or an acknowledgement: don't reply. At most react(<id>, \"✅\").",
+        "",
+        "Nobody is watching this session and nobody can answer permission prompts: keep to safe, reversible actions.",
+    ]
+    return "\n".join(lines)
+
+
 @dataclass
 class Running:
     run_id: int
