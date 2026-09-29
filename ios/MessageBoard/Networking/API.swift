@@ -217,12 +217,12 @@ struct API {
     static let bucket: URLSession = {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 120
-        config.httpMaximumConnectionsPerHost = 6
+        config.httpMaximumConnectionsPerHost = 12
         config.urlCache = nil
         return URLSession(configuration: config)
     }()
 
-    /// Upload bytes; returns the sha256. With S3 storage the parts go straight to the bucket, six at a
+    /// Upload bytes; returns the sha256. With S3 storage the parts go straight to the bucket, twelve at a
     /// time; otherwise in resumable 4 MB chunks through the server.
     func upload(_ data: Data, mime: String, progress: @escaping (Double) -> Void = { _ in }) async throws -> String {
         let sha = sha256Hex(data)
@@ -286,7 +286,7 @@ struct API {
                     return nil
                 }
             }
-            for _ in 0..<6 { next() }
+            for _ in 0..<12 { next() }
             var allOK = true
             for await result in group {
                 if let n = result {

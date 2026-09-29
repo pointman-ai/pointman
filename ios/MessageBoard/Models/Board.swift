@@ -195,7 +195,7 @@ struct UploadStartBody: Encodable {
     let size: Int
     let mime: String
     var direct = true
-    var partSize: Int? = 8 * 1024 * 1024
+    var partSize: Int? = 5 * 1024 * 1024
 }
 
 struct FileBody: Encodable {

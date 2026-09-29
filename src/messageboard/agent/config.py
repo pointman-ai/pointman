@@ -77,8 +77,8 @@ class AgentConfig:
     # and the Mac's keyboard/mouse have been idle this long (0 = only when asked)
     auto_render_idle_minutes: int = 15
     # direct uploads to the bucket: parts in flight at once, and their size in MiB
-    upload_parallel: int = 8
-    upload_part_mb: int = 16
+    upload_parallel: int = 16
+    upload_part_mb: int = 8
 
     # ---------------------------------------------------------------- rules
 

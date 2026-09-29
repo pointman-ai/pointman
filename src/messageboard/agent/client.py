@@ -15,8 +15,10 @@ from pathlib import Path
 import httpx
 
 CHUNK = 8 * 1024 * 1024
-PARALLEL = 8               # parts in flight at once (direct uploads)
-PART_SIZE = 16 * 1024 * 1024
+# direct uploads: from Bali each connection to Nuremberg tops out near 0.2 MB/s, so
+# throughput comes from parts in flight; 16 filled the line (bench/results/upload.jsonl)
+PARALLEL = 16
+PART_SIZE = 8 * 1024 * 1024
 
 
 class ServerError(RuntimeError):

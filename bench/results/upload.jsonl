@@ -1,0 +1,9 @@
+{"spec": "chunked", "mb": 100, "seconds": 443.1, "MBps": 0.24, "sha": "6bc43e749820cdc79c4338d4cccaa979933f33922db3c72e96c9be6c02bac2ad", "at": "2026-09-29 22:41:29", "server": "https://board.aurelio.ai"}
+{"spec": "direct:4:16", "mb": 100, "seconds": 116.7, "MBps": 0.9, "sha": "bdbee5b3ee0f7f6be9feb3e90f4e6a679e179491c7b8a734c24935defcc4bcc1", "at": "2026-09-29 22:43:26", "server": "https://board.aurelio.ai"}
+{"spec": "direct:8:16", "mb": 100, "seconds": 57.8, "MBps": 1.81, "sha": "644b1556072fef3ed294328399013c7c58f134c26f407de71ee13b5d5f84ce8d", "at": "2026-09-29 22:44:24", "server": "https://board.aurelio.ai"}
+{"spec": "direct:16:16", "mb": 100, "seconds": 64.2, "MBps": 1.63, "sha": "487de445f28e86c3508233b91c7aee3ce3532fa30bfb23ae8da2ffa4952074e0", "at": "2026-09-29 22:45:29", "server": "https://board.aurelio.ai"}
+{"spec": "direct:32:16", "mb": 100, "seconds": 65.4, "MBps": 1.6, "sha": "43f0727f78128333629d321d8f7c568805baf31c4169732b69937427fdf25b71", "at": "2026-09-29 22:46:35", "server": "https://board.aurelio.ai"}
+{"spec": "direct:8:8", "mb": 200, "seconds": 105.4, "MBps": 1.99, "sha": "e393088583d8c3966a3a9457d1cc9fd6ec79dcf7078ee431522ac4edab6e6e8d", "at": "2026-09-29 22:48:40", "server": "https://board.aurelio.ai"}
+{"spec": "direct:16:8", "mb": 200, "seconds": 77.0, "MBps": 2.72, "sha": "66674eb1ca15bccaf5e23e2b17f56482fb3ed8588ba5309641f0953a2c8e45ed", "at": "2026-09-29 22:49:58", "server": "https://board.aurelio.ai"}
+{"spec": "direct:24:8", "mb": 200, "seconds": 79.2, "MBps": 2.65, "sha": "fe87f92f22d74b669ca70acf31ac2148e4e66a188861cd9605374566e78528d6", "at": "2026-09-29 22:51:19", "server": "https://board.aurelio.ai"}
+{"spec": "direct:16:5", "mb": 200, "seconds": 72.8, "MBps": 2.88, "sha": "2722d257c186b993ebf91a9454c70c5ac7ca5b817074a706542d9329a3e1a0a5", "at": "2026-09-29 22:52:32", "server": "https://board.aurelio.ai"}

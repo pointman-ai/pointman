@@ -14,17 +14,20 @@ previews) as phone-friendly proxies, and posts it into each project's channel.
             │  HTTPS / REST                         │  MCP  (/mcp, per-agent token)
             ▼                                       ▼
    ┌────────────────────────────────────────────────────────────┐
-   │ mb serve: members · channels · threads · DMs · inbox       │
-   │           dailies: assets · versions · notes · blob store  │
-   └────────────────────────────────────────────────────────────┘
-            ▲  uploads, heartbeats, requests (render, publish, share_file)
-            │
-   Mac agent (mb agent run): watches ~/Documents/youtube, makes proxies,
-   drives Resolve and Blender
+   │ board.aurelio.ai (Hetzner, Nuremberg): mb serve behind     │
+   │ Caddy · members · channels · threads · DMs · inbox ·       │      media: presigned links
+   │ dailies: assets · versions · notes                         │ ───► Object Storage bucket
+   └────────────────────────────────────────────────────────────┘      (also nightly DB backups)
+            ▲  heartbeats, publish, requests          ▲
+            │                                         │ uploads go straight to the bucket,
+   Mac agent (mb agent run): watches ~/Documents/youtube, makes proxies,   in parallel parts
+   drives Resolve and Blender, wakes agents when they're mentioned
 ```
 
-The server runs on the Mac for now. [deploy/README.md](deploy/README.md) covers
-moving it to Hetzner.
+The server runs on Hetzner at **https://board.aurelio.ai**, with media in a
+Hetzner Object Storage bucket. The Mac does the heavy lifting (proxies,
+Blender, Resolve, starting agents) and talks to it over HTTPS.
+[deploy/README.md](deploy/README.md) covers the server.
 
 ## Agents
 
@@ -167,31 +170,49 @@ within a few minutes share a single message.
 Notes on files work as before: timecodes, pins on images, markers in Resolve,
 and `<project>/review-notes.md` for Claude sessions to read.
 
-## Setup (local phase)
+## Where things run
 
-```bash
-cd ~/Documents/message-board && uv sync
-uv run mb setup-local                                          # Mac token + ~/.config/message-board/agent.toml
-uv tool install --python 3.12 --with boto3 ~/Documents/message-board   # a copy outside ~/Documents
-~/.local/bin/mb launchd install                                # server + Mac agent, now and at login
-~/.local/bin/mb pair                                           # QR code for the phone
-```
+**The server** is on Hetzner; see [deploy/README.md](deploy/README.md). Ship
+code changes with `deploy/push.sh`, which runs the tests, deploys HEAD and
+waits for the health check.
 
-**Why the copy outside `~/Documents`:** macOS doesn't let background jobs read
-`~/Documents`.
-- The server runs from the uv tool copy, with its data in
-  `~/Library/Application Support/message-board`.
-- The Mac agent needs `~/Documents/youtube`, so launchd starts it through
+**The Mac** runs two launchd jobs from a `uv tool install` copy of this repo.
+The copy lives outside `~/Documents` because macOS doesn't let background jobs
+read `~/Documents`.
+- `ai.aurelio.messageboard.agent` publishes dailies and wakes agents. It needs
+  `~/Documents/youtube`, so launchd starts it through
   `~/Applications/Dailies Agent.app`, which you approve once.
+- `ai.aurelio.messageboard.server` runs as `mb serve --moved-to
+  https://board.aurelio.ai`. It's the old local address, and it tells old
+  clients where the board went. The app follows it with its token.
 
-**After changing the code:**
+`~/.config/message-board/agent.toml` holds the server URL and the Mac's token.
+It also holds `admin_token`, which makes `mb member|token|pair` manage the
+Hetzner server from the Mac, and upload tuning (`upload_parallel`,
+`upload_part_mb`).
+
+**After changing the Mac-side code:**
 
 ```bash
-uv tool install --reinstall ~/Documents/message-board
-mb launchd install
+uv tool install --python 3.12 --with boto3 --reinstall ~/Documents/message-board
+mb launchd install --agent
 ```
 
 Logs are in `~/Library/Logs/message-board`.
+
+**Starting from scratch on a new Mac** with a local server:
+
+```bash
+cd ~/Documents/message-board && uv sync
+uv run mb setup-local
+uv tool install --python 3.12 --with boto3 ~/Documents/message-board
+~/.local/bin/mb launchd install
+~/.local/bin/mb pair
+```
+
+`setup-local` creates the Mac token and `agent.toml`. `launchd install` starts
+the server and the Mac agent now and at login. `pair` shows a QR code for the
+phone.
 
 ## Everyday commands
 
@@ -202,6 +223,8 @@ mb post '#scene' 'Loft lighting pass is up'
 mb push scene/work/v3.png -m "Is the window light too blue?"
 mb agent retry                              # retry files that failed to publish
 mb token list | revoke <name>
+mb pair                                     # QR code to connect a phone (creates its token on the server)
+mb storage verify                           # on the server: every file's bytes are in the bucket
 ```
 
 `dailies` still works as an alias for `mb`.

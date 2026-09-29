@@ -122,7 +122,7 @@ STALE_UPLOAD = 7 * 24 * 3600
 
 def choose_part_size(size: int, wanted: int | None) -> int:
     """S3 wants parts of 5 MiB or more (except the last) and at most 10,000 of them."""
-    part = min(max(wanted or 16 * MiB, 5 * MiB), 1024 * MiB)
+    part = min(max(wanted or 8 * MiB, 5 * MiB), 1024 * MiB)
     return max(part, -(-size // (10_000 * MiB)) * MiB)
 
 
