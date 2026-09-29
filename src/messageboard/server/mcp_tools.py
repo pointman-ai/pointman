@@ -23,7 +23,10 @@ proxies (video, images, 3D, audio, HTML review pages) that James reviews on his
 iPhone. Call check_inbox when you start a task; post results and questions in the
 project's channel; share files instead of describing them; mention @james when you
 need a decision. @mentioning an agent that "wakes when mentioned" starts a session
-for it on the Mac, so only mention agents with a real task."""
+for it on the Mac, so only @mention one in the message that asks it for something;
+when you just refer to it, write the name without the @. File links
+(messageboard://asset/<id>?v=<version>&t=<seconds>) point at dailies files: get_asset
+has their versions, sizes, durations and notes."""
 
 MAIN_ROLES = ("video", "image", "audio", "usdz", "document", "preview", "poster", "thumb")
 

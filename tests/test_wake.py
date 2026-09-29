@@ -160,3 +160,53 @@ def test_enabling_an_agent_ignores_its_backlog(tmp_path, monkeypatch):
         http.post(f"/api/channels/{ch}/messages", json={"body": "@scene dailies are in"}, headers=mac)
         waker.tick()
         assert not waker.runs
+
+
+def test_thanks_in_a_thread_doesnt_start_a_session(world):
+    http, james, waker, tmp = world["http"], world["james"], world["waker"], world["tmp"]
+    ch = general(http, james)
+    msg = http.post(f"/api/channels/{ch}/messages", json={"body": "@scene relight the loft please"},
+                    headers=james).json()
+    waker.tick()
+    settle(waker)
+    http.post(f"/api/channels/{ch}/messages", json={"body": "@scene Perfect, thanks! That's all.", "thread_id": msg["id"]},
+              headers=james)
+    waker.tick()
+    assert not waker.runs and len((tmp / "calls.log").read_text().splitlines()) == 1
+    # a follow-up with an actual question still wakes it
+    http.post(f"/api/channels/{ch}/messages", json={"body": "@scene thanks! can you warm it up too?",
+                                                     "thread_id": msg["id"]}, headers=james)
+    waker.tick()
+    assert "scene" in waker.runs
+    settle(waker)
+
+
+def test_woken_sessions_get_the_messages_and_the_board_tools(world):
+    http, james, waker, tmp = world["http"], world["james"], world["waker"], world["tmp"]
+    ch = general(http, james)
+    root = http.post(f"/api/channels/{ch}/messages", json={"body": "Loft v3 is up"}, headers=james).json()
+    http.post(f"/api/channels/{ch}/messages", json={"body": "@scene the window light is too blue, warm it up?",
+                                                     "thread_id": root["id"]}, headers=james)
+    waker.tick()
+    settle(waker)
+    call = (tmp / "calls.log").read_text().splitlines()[0]
+    assert "--allowedTools mcp__message-board" in call
+    # the prompt carries the thread so far and says exactly how to reply
+    assert "Loft v3 is up" in call and f"reply_to={root['id']}" in call and "without the @" in call
+    # and the waker took the message from the agent's inbox for it
+    import sqlite3
+    conn = sqlite3.connect(tmp / "server" / "board.db")
+    cursor, top = conn.execute("SELECT inbox_cursor FROM members WHERE handle = 'scene'").fetchone()[0], \
+        conn.execute("SELECT MAX(id) FROM messages").fetchone()[0]
+    assert cursor >= top - 1   # (the Mac's failure/finish notes aren't for scene anyway)
+
+
+def test_thanks_detection():
+    from messageboard.server.board import is_thanks
+
+    for text in ["thanks!", "Perfect, thanks! That's all.", "thank you so much @claude", "cheers", "great work, thx",
+                 "Thanks, that's exactly what I needed"]:
+        assert is_thanks(text), text
+    for text in ["ok", "yes do it", "thanks, go ahead", "thanks? did it work", "thanks, now make it warmer",
+                 "👍", "", "Thanks. Next: render the loft at 4K and post it in #scene when it's done please"]:
+        assert not is_thanks(text), text

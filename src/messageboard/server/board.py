@@ -414,6 +414,32 @@ def asset_messages(conn, asset_id: int, member_id: int, limit: int = 20) -> list
 # ---------------------------------------------------------------- waking agents
 
 
+_THANKS = {"thanks", "thank", "thx", "ty", "cheers", "appreciated", "appreciate", "ta", "tysm"}
+_FILLER = {"you", "so", "much", "very", "great", "perfect", "nice", "cool", "awesome", "brilliant", "legend",
+           "amazing", "excellent", "fantastic", "lovely", "that's", "thats", "that", "is", "all", "it", "for", "now",
+           "this", "a", "lot", "lots", "again", "good", "job", "work", "done", "well", "mate", "man", "guys", "both",
+           "the", "help", "super", "really", "many", "heaps", "loads", "was", "exactly", "what", "i", "needed", "wanted"}
+
+
+def is_thanks(body: str) -> bool:
+    """A message that only says thanks ("Perfect, thanks! That's all."): nothing for an agent
+    to do, so it shouldn't start a session. Anything with a question, a request or a
+    go-ahead ("ok", "yes, do it") still does."""
+    text = re.sub(r"@[a-z0-9_-]+", " ", (body or "").lower())
+    if "?" in text or len(text) > 100:
+        return False
+    words = re.findall(r"[a-z']+", text)
+    return bool(words) and any(w in _THANKS for w in words) and all(w in _THANKS | _FILLER for w in words)
+
+
+def thread_context(conn, root_id: int, before_id: int, limit: int = 6) -> list[dict]:
+    """The thread up to a message: its root and the last few replies, as {id, author, body}."""
+    rows = conn.execute("""SELECT m.id, a.handle AS author, m.body FROM messages m JOIN members a ON a.id = m.author_id
+                           WHERE (m.id = :root OR m.thread_id = :root) AND m.id < :before AND m.deleted = 0
+                           ORDER BY m.id DESC LIMIT :n""", {"root": root_id, "before": before_id, "n": limit}).fetchall()
+    return [dict(r) for r in reversed(rows)]
+
+
 def pending_wakes(conn) -> dict[str, list[dict]]:
     """For each agent the Mac can wake: what's waiting in its inbox (not yet taken)."""
     out = {}
@@ -422,10 +448,12 @@ def pending_wakes(conn) -> dict[str, list[dict]]:
         for row, why in inbox(conn, m["id"], limit=50):
             author = conn.execute("SELECT handle, kind FROM members WHERE id = ?", (row["author_id"],)).fetchone()
             ch = channel(conn, row["channel_id"])
+            root = row["thread_id"] or row["id"]
             items.append({"id": row["id"], "channel_id": row["channel_id"], "thread_id": row["thread_id"],
                           "why": why, "author": author["handle"], "author_kind": author["kind"],
                           "channel": f"#{ch['name']}" if ch["kind"] != "dm" else "a DM",
-                          "body": row["body"][:500]})
+                          "body": row["body"][:500], "root": root, "thanks": is_thanks(row["body"]),
+                          "context": thread_context(conn, root, row["id"]) if row["thread_id"] else []})
         out[m["handle"]] = items
     return out
 

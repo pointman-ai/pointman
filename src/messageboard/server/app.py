@@ -211,6 +211,7 @@ class RunIn(BaseModel):
     handle: str
     message_id: int
     session_id: str | None = None
+    taken_through: int | None = None   # the waker hands these messages over, so they leave the agent's inbox
 
 
 class RunPatch(BaseModel):
@@ -1508,6 +1509,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             # 👀 from the agent: it's on it
             conn.execute("INSERT OR IGNORE INTO reactions (message_id, member_id, emoji, created_at) VALUES (?, ?, ?, ?)",
                          (trigger["id"], m["id"], "👀", db.now()))
+            if body.taken_through:
+                board.advance_inbox(conn, m["id"], body.taken_through)
         return one_run(conn, rid)
 
     def one_run(conn, rid: int) -> dict:

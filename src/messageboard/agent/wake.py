@@ -49,6 +49,10 @@ class WakeConfig:
     max_concurrent: int = 2
     max_runs_per_hour: int = 12
     model: str | None = None
+    prompt: str = "v3"      # which wake prompt (bench/agents compares them)
+    # tools a woken agent may use without Claude Code's permission check: the board's own
+    # (auto mode's classifier sometimes errors on them, which cost retries)
+    allowed_tools: list[str] = field(default_factory=lambda: ["mcp__message-board"])
     agents: list[WakeAgent] = field(default_factory=list)
 
     def agent(self, handle: str) -> WakeAgent | None:
@@ -68,7 +72,8 @@ def load(path: Path = WAKE_PATH) -> WakeConfig:
     if not path.exists():
         return cfg
     d = tomllib.loads(path.read_text(encoding="utf-8"))
-    for key in ("claude", "permission_mode", "max_minutes", "max_budget_usd", "max_concurrent", "max_runs_per_hour"):
+    for key in ("claude", "permission_mode", "max_minutes", "max_budget_usd", "max_concurrent", "max_runs_per_hour",
+                "prompt", "allowed_tools"):
         if key in d:
             setattr(cfg, key, d[key])
     cfg.model = d.get("model") or None
@@ -90,6 +95,8 @@ def save(cfg: WakeConfig, path: Path = WAKE_PATH) -> None:
         f"max_concurrent = {cfg.max_concurrent}",
         f"max_runs_per_hour = {cfg.max_runs_per_hour}     # per agent: stops agents waking each other in a loop",
         f"model = {q(cfg.model or '')}              # empty: Claude Code's default",
+        f"prompt = {q(cfg.prompt)}             # wake prompt version (bench/agents compares them)",
+        f"allowed_tools = {json.dumps(cfg.allowed_tools)}   # skip the permission check for these",
         "",
     ]
     for a in cfg.agents:
@@ -125,10 +132,15 @@ def prompt(handle: str, items: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def prompt_v2(handle: str, items: list[dict], threads: dict[int, list[dict]] | None = None) -> str:
+def prompt_v2(handle: str, items: list[dict], threads: dict[int, list[dict]] | None = None, *,
+              mention_rule: bool = False) -> str:
     """Everything the agent needs to act at once: the messages with their thread so far, and
-    exactly how to reply (so no check_inbox / read_thread round trips just to get started)."""
-    threads = threads or {}
+    exactly how to reply (so no check_inbox / read_thread round trips just to get started).
+    Measured against the first prompt in bench/agents (fewer turns, faster, same quality)."""
+    threads = dict(threads or {})
+    for i in items:   # the server sends each item's thread so far
+        if i.get("context") and (i.get("root") or i["thread_id"] or i["id"]) not in threads:
+            threads[i.get("root") or i["thread_id"] or i["id"]] = i["context"]
     lines = [f"You are @{handle} on the Message Board, started automatically for these new messages "
              "(already taken from your inbox; the thread so far is included):", ""]
     for i in items[:10]:
@@ -156,10 +168,21 @@ def prompt_v2(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         "with an @mention (in its project channel, with enough context to act). Mentioning an agent starts a "
         "session for it, so only with a real task.",
         "- Only thanks or an acknowledgement: don't reply. At most react(<id>, \"✅\").",
+        *(["- @mention an agent only in the message that asks it for something: every @mention starts a session "
+            "for it. When you only refer to someone (e.g. telling James you've asked Scene), write the name "
+            "without the @."] if mention_rule else []),
         "",
         "Nobody is watching this session and nobody can answer permission prompts: keep to safe, reversible actions.",
     ]
     return "\n".join(lines)
+
+
+def prompt_v3(handle: str, items: list[dict], threads: dict[int, list[dict]] | None = None) -> str:
+    """v2 plus: only @mention an agent when asking it for something (confirmations re-woke helpers)."""
+    return prompt_v2(handle, items, threads, mention_rule=True)
+
+
+PROMPTS = {"v1": lambda handle, items: prompt(handle, items), "v2": prompt_v2, "v3": prompt_v3}
 
 
 @dataclass
@@ -232,8 +255,13 @@ class Waker:
                 self.state.set(f"wake_last:{agent.handle}", max((i["id"] for i in waiting), default=0))
                 continue
             last = int(stored)
-            # the Mac's own posts (dailies, notes about runs) never wake anyone
-            items = [i for i in waiting if i["id"] > last and i["author"] != self._me]
+            # the Mac's own posts (dailies, notes about runs) never wake anyone, and nor does a plain "thanks"
+            new = [i for i in waiting if i["id"] > last and i["author"] != self._me]
+            items = [i for i in new if not i.get("thanks")]
+            if new and not items:
+                self.state.set(f"wake_last:{agent.handle}", max(i["id"] for i in new))
+                log.info("wake: not waking @%s for thanks (message %s)", agent.handle, new[-1]["id"])
+                continue
             if not items or agent.handle in self.runs:
                 continue   # nothing new, or busy: what arrives now wakes it once the run ends
             if len(self.runs) >= self.cfg.max_concurrent:
@@ -263,13 +291,19 @@ class Waker:
         key = f"wake_session:{agent.handle}:{root}"
         existing = self.state.get(key)
         session_id = existing or str(uuid.uuid5(NAMESPACE, f"{agent.handle}:{root}:{time.time()}"))
-        run = self.client._call("POST", "/api/runs", json={"handle": agent.handle, "message_id": trigger["id"],
-                                                          "session_id": session_id})
-        self.state.set(f"wake_last:{agent.handle}", max(i["id"] for i in items))
+        make_prompt = PROMPTS.get(self.cfg.prompt, prompt_v3)
+        through = max(i["id"] for i in items)
+        run = self.client._call("POST", "/api/runs", json={
+            "handle": agent.handle, "message_id": trigger["id"], "session_id": session_id,
+            # v2+ prompts carry the messages themselves, so the agent needn't check_inbox for them
+            "taken_through": through if self.cfg.prompt != "v1" else None})
+        self.state.set(f"wake_last:{agent.handle}", through)
         self._record_start(agent.handle)
-        cmd = [self.cfg.claude, "-p", prompt(agent.handle, items), "--output-format", "json",
+        cmd = [self.cfg.claude, "-p", make_prompt(agent.handle, items), "--output-format", "json",
                "--permission-mode", self.cfg.permission_mode, "--max-budget-usd", str(self.cfg.max_budget_usd),
                "--name", f"board @{agent.handle} thread {root}"]
+        if self.cfg.allowed_tools:
+            cmd += ["--allowedTools", *self.cfg.allowed_tools]
         cmd += ["--resume", session_id] if existing else ["--session-id", session_id]
         model = agent.model or self.cfg.model
         if model:

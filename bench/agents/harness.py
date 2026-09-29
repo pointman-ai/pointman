@@ -238,10 +238,8 @@ def t_thanks():
         c.trig["m"] = c.post("james", "general", "Perfect, thanks! That's all.", reply_to=c.seed["thanks_thread"])
 
     def checks(c, posts):
-        reacted = c.db().execute("""SELECT 1 FROM reactions r JOIN members m ON m.id = r.member_id
-                                    WHERE m.handle = 'claude' AND r.message_id = ?""", (c.trig["m"],)).fetchone()
-        return {"no_reply_needed": len(posts) == 0, "reacted_instead": bool(reacted)}
-    return Task("thanks", "claude", setup, checks, note="a reply in its thread wakes it; best is a reaction, not a post")
+        return {"no_reply_needed": len(posts) == 0}
+    return Task("thanks", "claude", setup, checks, note="a reply in its thread; the v3 waker doesn't start a session")
 
 
 def t_options():
@@ -318,6 +316,12 @@ def wake_prompt_v2(handle, items, threads=None):
     return prompt_v2(handle, items, threads)
 
 
+def wake_prompt_v3(handle, items, threads=None):
+    """What the production waker does now (prompt, context from the server, run start)."""
+    from messageboard.agent.wake import prompt_v3
+    return prompt_v3(handle, items, threads)
+
+
 @dataclass
 class Variant:
     name: str
@@ -336,6 +340,8 @@ VARIANTS = {v.name: v for v in [
     Variant("allow-v2-sonnet", prompt=wake_prompt_v2, flags=ALLOW, model="sonnet"),
     Variant("allow-v2-haiku", prompt=wake_prompt_v2, flags=ALLOW, model="haiku"),
     Variant("allow-v2-nosearch", prompt=wake_prompt_v2, flags=ALLOW, env={"ENABLE_TOOL_SEARCH": "false"}),
+    Variant("v3", prompt=wake_prompt_v3, flags=ALLOW),
+    Variant("v3-sonnet", prompt=wake_prompt_v3, flags=ALLOW, model="sonnet"),
 ]}
 
 
@@ -371,7 +377,20 @@ def run_trial(task: Task, variant: Variant, rep: int, meta: dict) -> dict:
         top = ctx.db().execute("SELECT MAX(id) FROM messages").fetchone()[0]
         task.setup(ctx)
         items = ctx.api("mac").get("/api/wake/pending").json().get(task.handle, [])
-        if variant.prompt is wake_prompt_v2:
+        if variant.prompt is wake_prompt_v3:
+            # exactly the waker: skip plain thanks, start the run (👀, takes the inbox), context from the server
+            items = [i for i in items if not i.get("thanks")]
+            if not items:
+                posts = ctx.posts_by(task.handle, top)
+                checks = task.checks(ctx, posts)
+                return {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "variant": variant.name, "task": task.name,
+                        "rep": rep, "score": round(sum(checks.values()) / len(checks), 3), "checks": checks,
+                        "turns": 0, "tools": [], "classifier_errors": 0, "cost": 0.0, "api_s": 0.0, "wall_s": 0.0,
+                        "error": False, "model": variant.model or "default", "posts": [], "skipped": "thanks"}
+            ctx.api("mac").post("/api/runs", json={"handle": task.handle, "message_id": items[0]["id"],
+                                                   "taken_through": max(i["id"] for i in items)})
+            prompt = variant.prompt(task.handle, items)
+        elif variant.prompt is wake_prompt_v2:
             # what the waker would do: fetch each thread, and take the items from the inbox for the agent
             threads = {}
             for i in items:
