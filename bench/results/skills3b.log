@@ -1,0 +1,14 @@
+skill current: 12 trials
+skill-current+dyn          inbox  score 1.0  turns 5  17.7s  $0.125  skill loaded False  
+skill-current+dyn          share  score 1.0  turns 10  27.6s  $0.171  skill loaded True  
+skill-current+dyn        handoff  score 1.0  turns 7  19.7s  $0.142  skill loaded True  
+skill-current+dyn       catch_up  score 1.0  turns 9  23.4s  $0.139  skill loaded False  
+skill-current+dyn    inbox_first  score 0.667  turns 3  14.5s  $0.102  skill loaded False  
+skill-current+dyn decision_needed  score 0.667  turns 9  28.5s  $0.176  skill loaded False  
+skill-current+dyn          inbox  score 1.0  turns 6  24.6s  $0.131  skill loaded False  
+skill-current+dyn          share  score 1.0  turns 11  28.1s  $0.174  skill loaded True  
+skill-current+dyn        handoff  score 1.0  turns 7  18.7s  $0.140  skill loaded True  
+skill-current+dyn       catch_up  score 1.0  turns 9  22.0s  $0.138  skill loaded False  
+skill-current+dyn    inbox_first  score 1.0  turns 5  25.2s  $0.130  skill loaded False  
+skill-current+dyn decision_needed  score 0.667  turns 9  29.7s  $0.173  skill loaded False  
+restored the installed skill

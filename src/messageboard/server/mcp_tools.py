@@ -29,6 +29,22 @@ when you just refer to it, write the name without the @. File links
 (messageboard://asset/<id>?v=<version>&t=<seconds>) point at dailies files: get_asset
 has their versions, sizes, durations and notes."""
 
+# v2 (the default, with the directory below it): the same guidance as short rules, the one
+# agents skipped most (check_inbox first) at the top. bench/agents compares them.
+INSTRUCTIONS_V2 = """\
+Message Board: where people and their agents talk (channels: #general plus one per project;
+threads, DMs, @mentions). Everything here is read on a phone, so keep it short.
+- Starting a task: call check_inbox first. People leave instructions there that can change it.
+- Report results and blockers once, in the project's channel; answer in threads (reply_to).
+- Share files instead of describing them: share_file for a new one, or paste a
+  messageboard://asset/<id> link for one already here (it attaches the file).
+- A decision that's a person's to make: @mention them with the options and your pick, then
+  wait_for_inbox for the answer.
+- @mention an agent only in a message that asks it for something: every @mention starts a session
+  for it. When you only refer to it, write its name without the @.
+- messageboard://asset/<id>?v=<version>&t=<seconds> links point at dailies files: get_asset has their
+  versions, sizes, durations and notes."""
+
 MAIN_ROLES = ("video", "image", "audio", "usdz", "document", "preview", "poster", "thumb")
 
 
@@ -51,13 +67,17 @@ def build(ctx) -> MCPServer:
     mcp = MCPServer(name="message-board", title="Message Board", instructions=INSTRUCTIONS)
 
     def refresh_instructions() -> None:
-        """With MB_MCP_VARIANT=dyn, the instructions carry the board's directory (see directory);
-        kept current as members and channels change (the change watcher calls this)."""
-        if env("MCP_VARIANT", "") != "dyn":
+        """The instructions carry the board's directory (see directory), kept current as members
+        and channels change (the change watcher calls this). MB_MCP_VARIANT: dyn (default: v2
+        rules + directory), dyn1 (the first text + directory), static (the first text alone)."""
+        variant = env("MCP_VARIANT", "dyn") or "dyn"
+        if variant == "static":
+            mcp._lowlevel_server.instructions = INSTRUCTIONS
             return
         conn = db.connect(ctx.db_path)
         try:
-            mcp._lowlevel_server.instructions = INSTRUCTIONS + "\n" + directory(conn)
+            text = INSTRUCTIONS_V2 if variant == "dyn" else INSTRUCTIONS
+            mcp._lowlevel_server.instructions = text + "\n" + directory(conn)
         finally:
             conn.close()
 
@@ -286,12 +306,17 @@ def build(ctx) -> MCPServer:
         Use it when you've asked a question and can't continue without the answer."""
         deadline = time.monotonic() + max(1, min(timeout_seconds, 55))
         while True:
+            seen = ctx.changes.version if getattr(ctx, "changes", None) else 0
             with session(context) as (conn, p, url):
                 if board.unread_inbox(conn, p.member_id):
                     break
-            if time.monotonic() >= deadline:
+            left = deadline - time.monotonic()
+            if left <= 0:
                 return "Nothing yet. Carry on with other work and check_inbox later."
-            await anyio.sleep(2)
+            if getattr(ctx, "changes", None):      # woken the moment anything is posted
+                await ctx.changes.wait(seen, min(left, 5))
+            else:
+                await anyio.sleep(2)
         return await check_inbox(context)
 
     @mcp.tool()
@@ -324,7 +349,10 @@ def build(ctx) -> MCPServer:
             label = channel_label(conn, ch, p.member_id)
         deadline = time.monotonic() + max(0, min(wait_seconds, 300))
         while mac_online and time.monotonic() < deadline:
-            await anyio.sleep(1.5)
+            if getattr(ctx, "changes", None):      # woken as soon as the Mac updates the request
+                await ctx.changes.wait(ctx.changes.version, min(deadline - time.monotonic(), 5))
+            else:
+                await anyio.sleep(1.5)
             with session(context) as (conn, p, url):
                 r = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
                 if r["status"] == "failed":

@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import secrets
+import signal
 import sqlite3
 import time
 import uuid
@@ -243,6 +244,7 @@ class ChangeWatcher:
         self.version = 0
         self._cond: asyncio.Condition | None = None
         self.on_change: list = []     # quick callbacks after each change (e.g. the MCP directory)
+        self.closing = False
 
     @property
     def cond(self) -> asyncio.Condition:
@@ -271,13 +273,21 @@ class ChangeWatcher:
             conn.close()
 
     async def wait(self, seen: int, timeout: float) -> int:
-        """Until the version passes `seen` (or the timeout); returns the version."""
+        """Until the version passes `seen` (or the timeout, or shutdown); returns the version."""
+        if self.closing:
+            return self.version
         try:
             async with self.cond:
-                await asyncio.wait_for(self.cond.wait_for(lambda: self.version > seen), timeout)
+                await asyncio.wait_for(self.cond.wait_for(lambda: self.version > seen or self.closing), timeout)
         except asyncio.TimeoutError:
             pass
         return self.version
+
+    async def close(self) -> None:
+        """Shutting down: wake every waiter, and don't wait any more."""
+        self.closing = True
+        async with self.cond:
+            self.cond.notify_all()
 
 
 def create_moved_app(new_url: str) -> FastAPI:
@@ -322,11 +332,25 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     upload_dir.mkdir(exist_ok=True)
     notifier = push.from_env()
     # what the MCP tools share with the REST API (filled in as the pieces are defined)
-    ctx = SimpleNamespace(db_path=db_path, data_dir=data_dir, storage=storage)
+    ctx = SimpleNamespace(db_path=db_path, data_dir=data_dir, storage=storage, changes=None)
 
     @asynccontextmanager
     async def lifespan(app):
         watcher = asyncio.create_task(changes.watch())
+        loop = asyncio.get_running_loop()
+        previous = signal.getsignal(signal.SIGTERM)
+
+        def on_term(signum, frame):
+            # a deploy: answer open long polls now so their clients reconnect to the new server
+            # (uvicorn waits for in-flight requests before it stops)
+            loop.call_soon_threadsafe(lambda: asyncio.ensure_future(changes.close()))
+            if callable(previous):
+                previous(signum, frame)
+
+        try:
+            signal.signal(signal.SIGTERM, on_term)
+        except ValueError:      # not the main thread (tests)
+            pass
 
         async def janitor():
             while True:
@@ -350,6 +374,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     app.state.data_dir = data_dir
     changes = ChangeWatcher(db_path)
     app.state.changes = changes
+    ctx.changes = changes
     app.state.storage = storage
 
     def principal_for_token(conn, token: str) -> Principal | None:
@@ -538,7 +563,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             summary = board.change_summary(conn, p.member_id, feed_since=feed_since, online_seconds=ONLINE_SECONDS)
             etag = hashlib.sha1(json.dumps(summary, sort_keys=True).encode()).hexdigest()[:16]
             left = deadline - time.monotonic()
-            if etag != after or left <= 0:
+            if etag != after or left <= 0 or changes.closing:
                 return {"etag": etag, **summary}
             await changes.wait(seen, min(left, 10))   # re-check every 10 s: the Mac can go offline silently
 
@@ -1551,7 +1576,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             state = {"requests": queued, "notes": [notes[0], notes[1]]}
             etag = hashlib.sha1(json.dumps(state).encode()).hexdigest()[:16]
             left = deadline - time.monotonic()
-            if etag != after or left <= 0:
+            if etag != after or left <= 0 or changes.closing:
                 return {"etag": etag, **state}
             await changes.wait(seen, min(left, 10))
 
@@ -1567,7 +1592,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             etag = hashlib.sha1(json.dumps({h: [i["id"] for i in items] for h, items in pending.items()},
                                            sort_keys=True).encode()).hexdigest()[:16]
             left = deadline - time.monotonic()
-            if etag != after or left <= 0:
+            if etag != after or left <= 0 or changes.closing:
                 return {"etag": etag, "pending": pending}
             await changes.wait(seen, min(left, 10))
 

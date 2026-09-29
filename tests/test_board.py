@@ -321,3 +321,26 @@ def test_replies_need_no_channel_and_the_directory_rides_in_the_instructions(env
     ctx.refresh_instructions()
     text = server.instructions
     assert "@scene" in text and "@james" in text and "#general" in text and "Who's here" in text
+
+
+def test_shutdown_releases_long_polls(tmp_path):
+    """On SIGTERM (a deploy) waiters return at once, so clients reconnect to the new server."""
+    import asyncio
+    import time as _time
+
+    from messageboard.server import db
+    from messageboard.server.app import ChangeWatcher
+
+    db.init(tmp_path / "board.db")
+    w = ChangeWatcher(tmp_path / "board.db")
+
+    async def scenario():
+        t = _time.monotonic()
+        waiter = asyncio.create_task(w.wait(w.version, 30))
+        await asyncio.sleep(0.2)
+        await w.close()
+        await waiter
+        assert _time.monotonic() - t < 2
+        assert await w.wait(w.version, 30) == w.version     # after closing: no waiting at all
+
+    asyncio.run(scenario())
