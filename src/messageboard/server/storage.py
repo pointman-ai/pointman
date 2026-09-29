@@ -84,9 +84,20 @@ class S3Storage:
             return False
 
     def put_file(self, sha: str, src: Path, mime: str | None) -> None:
+        self.upload(sha, src, mime)
+        src.unlink(missing_ok=True)
+
+    def upload(self, sha: str, src: Path, mime: str | None) -> None:
+        """Copy a file into the bucket, leaving the file where it is."""
         extra = {"ContentType": mime} if mime else {}
         self.client.upload_file(str(src), self.bucket, self._key(sha), ExtraArgs=extra)
-        src.unlink(missing_ok=True)
+
+    def stored(self) -> set[str]:
+        """Every blob already in the bucket (one listing instead of a HEAD per blob)."""
+        found = set()
+        for page in self.client.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=self.prefix):
+            found.update(o["Key"].rsplit("/", 1)[-1] for o in page.get("Contents", []))
+        return found
 
     def local_path(self, sha: str) -> Path | None:
         return None

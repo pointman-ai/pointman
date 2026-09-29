@@ -47,3 +47,24 @@ def test_page_html_is_proxied_from_s3(s3_env):
     page = client.get("/api/feed", headers=viewer).json()["items"][0]["version"]["page_url"]
     r = client.get(page, follow_redirects=False)
     assert r.status_code == 200 and r.content == html
+
+
+def test_push_s3_copies_local_blobs_once(tmp_path, monkeypatch, capsys):
+    """Moving a local library into the bucket: uploads in parallel, keeps the local files, skips what's there."""
+    from messageboard import cli
+
+    client = TestClient(create_app(tmp_path))
+    agent = make_token(tmp_path, "mac", "agent")
+    shas = [upload(client, agent, f"blob {i}".encode() * 500, "image/png") for i in range(5)]
+    for var, value in {"MB_S3_BUCKET": "dailies-test", "MB_S3_REGION": "us-east-1",
+                       "MB_S3_ACCESS_KEY": "test", "MB_S3_SECRET_KEY": "test"}.items():
+        monkeypatch.setenv(var, value)
+    with moto.mock_aws():
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket="dailies-test")
+        cli.main(["storage", "push-s3", "--data", str(tmp_path), "--jobs", "3"])
+        keys = {o["Key"] for o in s3.list_objects_v2(Bucket="dailies-test")["Contents"]}
+        assert keys == {f"blobs/{s[:2]}/{s}" for s in shas}
+        assert all((tmp_path / "blobs" / s[:2] / s).exists() for s in shas)
+        cli.main(["storage", "push-s3", "--data", str(tmp_path)])
+        assert "5 of 5 blobs already in the bucket; uploading 0" in capsys.readouterr().out

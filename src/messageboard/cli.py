@@ -362,22 +362,34 @@ def cmd_storage(args) -> None:
         orphans = conn.execute("SELECT COUNT(*) FROM blobs WHERE sha256 NOT IN (SELECT sha256 FROM files)").fetchone()[0]
         print(f"{len(rows)} blobs, {total / 1e9:.2f} GB, {orphans} unreferenced")
         return
+    import time
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
     local = storage.LocalStorage(data_dir / "blobs")
     os.environ["MB_STORAGE"] = "s3"
     remote = storage.from_env(data_dir)
-    done = 0
-    for i, r in enumerate(rows, 1):
-        path = local.local_path(r["sha256"])
-        if path is None or remote.has(r["sha256"]):
-            continue
-        tmp = path.with_suffix(".upload")
-        import shutil
-
-        shutil.copy2(path, tmp)
-        remote.put_file(r["sha256"], tmp, r["mime"])
-        done += 1
-        print(f"\r{i}/{len(rows)} uploaded {done}", end="", flush=True)
-    print(f"\nuploaded {done} blobs; set MB_STORAGE=s3 and restart the server")
+    have = remote.stored()
+    todo = [(r, p) for r in rows if r["sha256"] not in have and (p := local.local_path(r["sha256"])) is not None]
+    total = sum(p.stat().st_size for _, p in todo)
+    print(f"{len(rows) - len(todo)} of {len(rows)} blobs already in the bucket; uploading {len(todo)} "
+          f"({total / 1e9:.2f} GB) with {args.jobs} at a time")
+    sent, done, failed, start = 0, 0, 0, time.monotonic()
+    with ThreadPoolExecutor(args.jobs) as pool:
+        jobs = {pool.submit(remote.upload, r["sha256"], p, r["mime"]): p for r, p in todo}
+        for f in as_completed(jobs):
+            try:
+                f.result()
+                done += 1
+                sent += jobs[f].stat().st_size
+            except Exception as e:  # keep going; a rerun picks up whatever failed
+                failed += 1
+                print(f"\n{jobs[f].name}: {e}")
+            rate = sent / max(time.monotonic() - start, 1e-3)
+            left = (total - sent) / rate / 60 if rate else 0
+            print(f"\r{done}/{len(todo)} · {sent / 1e9:.2f}/{total / 1e9:.2f} GB · {rate / 1e6:.2f} MB/s · ~{left:.0f} min left ",
+                  end="", flush=True)
+    print(f"\nuploaded {done} blobs" + (f", {failed} failed (run it again)" if failed else "")
+          + "; set MB_STORAGE=s3 and restart the server")
 
 
 def cmd_setup_local(args) -> None:
@@ -495,6 +507,7 @@ def main(argv: list[str] | None = None) -> None:
     so = sub.add_parser("storage", help="blob storage: stats, or copy local blobs to S3")
     so.add_argument("action", choices=["stats", "push-s3"])
     so.add_argument("--data")
+    so.add_argument("--jobs", type=int, default=8, help="parallel uploads for push-s3")
     so.set_defaults(func=cmd_storage)
 
     sl = sub.add_parser("setup-local", help="one-time setup with the server on this Mac")
