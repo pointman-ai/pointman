@@ -38,6 +38,25 @@ the bucket, at about 210 MB/s.
 Files up to 16 MB (thumbnails, posters, images) now come over the connection
 the app already has open. Video still streams from presigned bucket URLs.
 
+### Images at the size they're shown (`downloads.py`, `ImageSpeedTests`)
+
+`/media/...?w=N` returns a WebP resized to a standard width (160, 320, 640,
+1280, 1920 or 2560). The server makes each one once and keeps it on disk; new
+images get their 1280 px version when they're published. The app asks for the
+size it shows (1280 on a file page, 320 in lists).
+
+| | Originals | Renditions |
+|---|---|---|
+| 8 full images, bytes | 13.9 MB | **0.5 MB** |
+| 8 full images, warm connection | 1.54 s | **0.3 s** |
+| 20 thumbnails, bytes | 785 KB | **197 KB** |
+| In the app, 6 full images cold (first / all) | 7.35 s / 27.4 s | **0.54 s / 0.6–0.9 s** |
+| In the app, 20 list thumbnails cold | 2.22 s | **0.91 s** |
+
+Before that, the server's network tuning (BBR, fq, initial window 32, no slow
+start after idle) removed the long tails: 8 full images on a warm connection
+had taken anywhere from 1.8 to 19 s, and took about 1.6 s afterwards.
+
 ## Small files and bursts
 
 | | Time |
