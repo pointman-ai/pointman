@@ -305,12 +305,15 @@ def build(ctx) -> MCPServer:
 
         Use it when you've asked a question and can't continue without the answer."""
         deadline = time.monotonic() + max(1, min(timeout_seconds, 55))
+        changes = getattr(ctx, "changes", None)
         while True:
-            seen = ctx.changes.version if getattr(ctx, "changes", None) else 0
+            seen = changes.version if changes else 0
             with session(context) as (conn, p, url):
                 if board.unread_inbox(conn, p.member_id):
                     break
             left = deadline - time.monotonic()
+            if changes and changes.closing:
+                return "The board is restarting: call wait_for_inbox again in a few seconds."
             if left <= 0:
                 return "Nothing yet. Carry on with other work and check_inbox later."
             if getattr(ctx, "changes", None):      # woken the moment anything is posted
@@ -348,7 +351,8 @@ def build(ctx) -> MCPServer:
             mac_online = bool(agent and db.now() - agent["last_seen"] < 90)
             label = channel_label(conn, ch, p.member_id)
         deadline = time.monotonic() + max(0, min(wait_seconds, 300))
-        while mac_online and time.monotonic() < deadline:
+        changes = getattr(ctx, "changes", None)
+        while mac_online and time.monotonic() < deadline and not (changes and changes.closing):
             if getattr(ctx, "changes", None):      # woken as soon as the Mac updates the request
                 await ctx.changes.wait(ctx.changes.version, min(deadline - time.monotonic(), 5))
             else:

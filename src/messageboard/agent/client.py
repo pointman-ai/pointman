@@ -20,6 +20,7 @@ CHUNK = 8 * 1024 * 1024
 PARALLEL = 16
 PART_SIZE = 8 * 1024 * 1024
 SMALL = 8 * 1024 * 1024    # up to this, one PUT to the server (1 round trip instead of 3)
+MAX_INFLIGHT = 32          # parts in flight to the bucket across every upload at once
 
 
 class ServerError(RuntimeError):
@@ -43,9 +44,12 @@ class Client:
         self.parallel = max(1, parallel)
         self.part_size = part_size
         self._one_shot: bool | None = None
-        # the bucket: presigned URLs carry their own auth, so no token header; one connection per part in flight
-        self.s3 = httpx.Client(timeout=httpx.Timeout(30, read=300, write=300),
-                               limits=httpx.Limits(max_connections=self.parallel * 2,
+        # the bucket: presigned URLs carry their own auth, so no token header. The daemon shares one
+        # Client between its workers, so parts in flight are capped across all uploads together
+        # (Hetzner refused some past ~100 connections); each waits its turn instead of timing out.
+        self.inflight = threading.BoundedSemaphore(max(self.parallel, MAX_INFLIGHT))
+        self.s3 = httpx.Client(timeout=httpx.Timeout(30, read=300, write=300, pool=None),
+                               limits=httpx.Limits(max_connections=max(self.parallel, MAX_INFLIGHT),
                                                    max_keepalive_connections=self.parallel))
 
     def _call(self, method: str, url: str, *, retries: int = 3, **kw):
@@ -146,7 +150,8 @@ class Client:
                 delay = 2.0
                 for attempt in range(4):
                     try:
-                        r = self.s3.put(part["url"], content=data)
+                        with self.inflight:
+                            r = self.s3.put(part["url"], content=data)
                     except httpx.TransportError:
                         r = None
                     if r is not None and r.status_code == 200:

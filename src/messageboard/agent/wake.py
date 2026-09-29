@@ -138,6 +138,10 @@ def prompt(handle: str, items: list[dict]) -> str:
     return "\n".join(lines)
 
 
+PROMPT_ITEMS = 10      # messages a wake prompt carries; the rest stay in the inbox for check_inbox
+PROMPT_BODY = 1500     # characters of each message in the prompt (longer: get_message has the rest)
+
+
 def prompt_v2(handle: str, items: list[dict], threads: dict[int, list[dict]] | None = None, *,
               mention_rule: bool = False) -> str:
     """Everything the agent needs to act at once: the messages with their thread so far, and
@@ -149,12 +153,14 @@ def prompt_v2(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
             threads[i.get("root") or i["thread_id"] or i["id"]] = i["context"]
     lines = [f"You are @{handle} on the Message Board, started automatically for these new messages "
              "(already taken from your inbox; the thread so far is included):", ""]
-    for i in items[:10]:
+    for i in items[:PROMPT_ITEMS]:
         root = i["thread_id"] or i["id"]
         dm = i["channel"] == "a DM"
         where = f"DM with @{i['author']}" if dm else i["channel"]
         lines.append(f"[{i['id']}] {i['why']} from @{i['author']} in {where}:")
-        lines.append("    " + " ".join(i["body"].split())[:600])
+        body = " ".join(i["body"].split())
+        cut = len(body) > PROMPT_BODY or (i.get("length") or 0) > len(i["body"])
+        lines.append("    " + body[:PROMPT_BODY] + (f" … (cut short: get_message({i['id']}) has all of it)" if cut else ""))
         earlier = [m for m in threads.get(root, []) if m["id"] != i["id"]][-6:]
         if earlier:
             lines.append("    thread so far:")
@@ -162,8 +168,8 @@ def prompt_v2(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         channel = f"@{i['author']}" if dm else i["channel"]
         lines.append(f'    → reply with post_message(channel="{channel}", reply_to={root}, text=...)')
         lines.append("")
-    if len(items) > 10:
-        lines += [f"(… and {len(items) - 10} more: check_inbox shows them)", ""]
+    if len(items) > PROMPT_ITEMS:
+        lines += [f"(… and {len(items) - PROMPT_ITEMS} more still in your inbox: check_inbox shows them)", ""]
     lines += [
         "How to handle them:",
         "- Answer questions and do tasks that belong to your work, then reply once per thread with the result. "
@@ -348,7 +354,8 @@ class Waker:
         existing = self.state.get(key)
         session_id = existing or str(uuid.uuid5(NAMESPACE, f"{agent.handle}:{root}:{time.time()}"))
         make_prompt = PROMPTS.get(self.cfg.prompt, prompt_v3)
-        through = max(i["id"] for i in items)
+        # take only what the prompt carries: anything past it stays in the inbox for check_inbox
+        through = max(i["id"] for i in items[:PROMPT_ITEMS])
         run = self.client._call("POST", "/api/runs", json={
             "handle": agent.handle, "message_id": trigger["id"], "session_id": session_id,
             # v2+ prompts carry the messages themselves, so the agent needn't check_inbox for them

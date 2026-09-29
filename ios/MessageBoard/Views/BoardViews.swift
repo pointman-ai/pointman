@@ -110,6 +110,7 @@ struct ChannelView: View {
 
     @State private var channel: Channel?
     @State private var messages: [Message] = []
+    @State private var onScreen = false
     @State private var hasMore = false
     @State private var loadingOlder = false
     @State private var text = ""
@@ -180,7 +181,10 @@ struct ChannelView: View {
             if messages.isEmpty, let error { ContentUnavailableView("Can't load", systemImage: "wifi.exclamationmark", description: Text(error)) }
         }
         .task { await load() }
-        .onChange(of: model.channelRevs[channelId]) { _, _ in Task { await refresh() } }
+        // only while on screen: refreshing marks it read, which a covered channel mustn't do
+        .onChange(of: model.channelRevs[channelId]) { _, _ in if onScreen { Task { await refresh() } } }
+        .onAppear { if onScreen == false, !messages.isEmpty { Task { await refresh() } }; onScreen = true }
+        .onDisappear { onScreen = false }
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(model.liveUpdates ? 60 : 4))
@@ -314,6 +318,7 @@ struct ThreadView: View {
     let messageId: Int
     @State private var root: Message?
     @State private var replies: [Message] = []
+    @State private var onScreen = false
     @State private var text = ""
     @State private var pending: [PendingUpload] = []
     @State private var sending = false
@@ -361,7 +366,9 @@ struct ThreadView: View {
         .navigationBarTitleDisplayMode(.inline)
         .overlay { if root == nil, let error { ContentUnavailableView("Can't load", systemImage: "exclamationmark.triangle", description: Text(error)) } }
         .task { await load() }
-        .onChange(of: root.flatMap { model.channelRevs[$0.channelId] }) { _, _ in Task { await load() } }
+        .onChange(of: root.flatMap { model.channelRevs[$0.channelId] }) { _, _ in if onScreen { Task { await load() } } }
+        .onAppear { if root != nil { Task { await load() } }; onScreen = true }
+        .onDisappear { onScreen = false }
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(model.liveUpdates ? 60 : 4))
@@ -409,6 +416,7 @@ struct InboxView: View {
     @State private var items: [InboxItem] = []
     @State private var error: String?
     @State private var loaded = false
+    @State private var onScreen = false
 
     var body: some View {
         List {
@@ -429,7 +437,10 @@ struct InboxView: View {
         .navigationTitle("Inbox")
         .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
         .refreshable { await load() }
-        .onChange(of: model.changeEtag) { _, _ in Task { await load() } }
+        // only while on screen: loading marks the inbox seen (a covered inbox would eat new badges)
+        .onChange(of: model.changeEtag) { _, _ in if onScreen { Task { await load() } } }
+        .onAppear { onScreen = true }
+        .onDisappear { onScreen = false }
         .task {
             while !Task.isCancelled {
                 await load()

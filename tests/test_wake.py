@@ -262,3 +262,36 @@ def test_woken_sessions_get_only_the_board_and_project_servers(tmp_path, monkeyp
     assert set(servers) == {"message-board"} and servers["message-board"]["headers"]["Authorization"] == "Bearer user"
     # no board connection anywhere: leave the session as it was
     assert wake.board_mcp_config(wake.WakeAgent("x", other), tmp_path / "missing.json") is None
+
+
+def test_waker_takes_only_what_the_prompt_shows(world):
+    """More than 10 new messages: the prompt carries 10, the rest stay in the agent's inbox."""
+    import sqlite3
+
+    http, james, waker, tmp = world["http"], world["james"], world["waker"], world["tmp"]
+    ch = general(http, james)
+    ids = [http.post(f"/api/channels/{ch}/messages", json={"body": f"@scene item {n}"}, headers=james).json()["id"]
+           for n in range(12)]
+    long = "@scene " + "please check this very carefully " * 80      # ~2,600 characters
+    ids.append(http.post(f"/api/channels/{ch}/messages", json={"body": long}, headers=james).json()["id"])
+    waker.tick()
+    conn = sqlite3.connect(tmp / "server" / "board.db")
+    cursor = conn.execute("SELECT inbox_cursor FROM members WHERE handle = 'scene'").fetchone()[0]
+    assert cursor == ids[9]           # taken through the 10th, not the 13th
+    settle(waker)
+    call = (tmp / "calls.log").read_text().splitlines()[0]
+    assert "item 9" in call and "item 10" not in call and "3 more still in your inbox" in call
+    # the rest wake it again once that run is done (same thread: the session is resumed)
+    waker.tick()
+    settle(waker)
+    calls = (tmp / "calls.log").read_text().splitlines()
+    assert len(calls) == 2 and "item 10" in calls[1] and "cut short" in calls[1]
+
+
+def test_long_messages_are_marked_as_cut_in_the_prompt():
+    item = {"id": 7, "thread_id": None, "why": "mention", "author": "james", "channel": "#general",
+            "body": "x " * 3000, "length": 6000, "root": 7, "context": []}
+    text = wake.prompt_v3("scene", [item])
+    assert "cut short: get_message(7) has all of it" in text
+    short = {**item, "body": "hi", "length": 2}
+    assert "cut short" not in wake.prompt_v3("scene", [short])

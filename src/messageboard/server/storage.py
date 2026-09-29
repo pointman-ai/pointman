@@ -10,6 +10,7 @@ twice is stored once.
 import hashlib
 import os
 import shutil
+import uuid
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -199,7 +200,7 @@ class BlobCache:
                 pass
             return path
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f"{sha}.{os.getpid()}.{id(fetch)}.tmp")
+        tmp = path.with_name(f"{sha}.{uuid.uuid4().hex}.tmp")      # two requests may fill it at once
         h = hashlib.sha256()
         size = 0
         with open(tmp, "wb") as f:
