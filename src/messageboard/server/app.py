@@ -33,7 +33,8 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import board, db, mcp_tools, push, skill
+from . import admin, board, db, mcp_tools, push, skill
+from .admin import hash_token
 from .storage import from_env
 
 log = logging.getLogger("messageboard.server")
@@ -52,8 +53,6 @@ def default_data_dir() -> Path:
     return Path.home() / "Library" / "Application Support" / "message-board" / "server"
 
 
-def hash_token(token: str) -> str:
-    return hashlib.sha256(token.encode()).hexdigest()
 
 
 def load_secret(data_dir: Path) -> bytes:
@@ -334,7 +333,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             return p
         return check
 
-    viewer, agent = require("member"), require("daemon")
+    viewer, agent, admin_only = require("member"), require("daemon"), require("admin")
     ctx.principal_for_token = principal_for_token
 
     # ------------------------------------------------------------ signing
@@ -1203,6 +1202,55 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return JSONResponse({"detail": str(exc)}, status_code=400)
 
     # ------------------------------------------------------------ board: endpoints
+
+    # ------------------------------------------------------------ admin (mb member|token|pair from the Mac)
+
+    class MemberIn(BaseModel):
+        handle: str
+        kind: Literal["agent", "human"] = "agent"
+        name: str | None = None
+        description: str | None = None
+        token_name: str | None = None      # also create a token for it
+
+    class TokenIn(BaseModel):
+        name: str
+        role: str = "member"
+        member: str | None = None
+
+    def admin_call(fn, *a, **kw):
+        try:
+            return fn(*a, **kw)
+        except admin.AdminError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.get("/api/admin/members")
+    def admin_members(p: Principal = Depends(admin_only), conn=Depends(get_db)):
+        return admin.list_members(conn)
+
+    @app.post("/api/admin/members")
+    def admin_add_member(body: MemberIn, p: Principal = Depends(admin_only), conn=Depends(get_db)):
+        with db.transaction(conn):
+            member, created = admin_call(admin.upsert_member, conn, body.handle, kind=body.kind, name=body.name,
+                                         description=body.description)
+            token = (admin_call(admin.create_token, conn, body.token_name, "member", member["handle"])
+                     if body.token_name else None)
+        return {"member": member, "created": created, "token": token}
+
+    @app.delete("/api/admin/members/{handle}/tokens")
+    def admin_revoke_member(handle: str, p: Principal = Depends(admin_only), conn=Depends(get_db)):
+        return {"revoked": admin_call(admin.revoke_member, conn, handle)}
+
+    @app.get("/api/admin/tokens")
+    def admin_tokens(p: Principal = Depends(admin_only), conn=Depends(get_db)):
+        return admin.list_tokens(conn)
+
+    @app.post("/api/admin/tokens")
+    def admin_create_token(body: TokenIn, p: Principal = Depends(admin_only), conn=Depends(get_db)):
+        return {"token": admin_call(admin.create_token, conn, body.name, body.role, body.member)}
+
+    @app.delete("/api/admin/tokens/{name}")
+    def admin_revoke_token(name: str, p: Principal = Depends(admin_only), conn=Depends(get_db)):
+        return {"revoked": admin.revoke_token(conn, name)}
 
     @app.get("/api/members")
     def list_members(p: Principal = Depends(viewer), conn=Depends(get_db)):

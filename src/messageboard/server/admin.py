@@ -1,0 +1,86 @@
+"""Members and tokens: shared by the `mb member|token|pair` commands (straight on
+the database where the server runs) and the admin API they use from another
+machine once the server lives elsewhere (Hetzner)."""
+
+import re
+import secrets
+import sqlite3
+import time
+
+from . import db
+
+HANDLE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
+
+
+class AdminError(ValueError):
+    pass
+
+
+def hash_token(token: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def list_members(conn: sqlite3.Connection) -> list[dict]:
+    rows = conn.execute("""SELECT m.handle, m.name, m.kind, m.description, m.wake, COUNT(t.id) AS tokens,
+                                  MAX(t.last_used) AS last_used
+                           FROM members m LEFT JOIN tokens t ON t.member_id = m.id
+                           GROUP BY m.id ORDER BY m.kind DESC, m.handle""").fetchall()
+    return [dict(r) for r in rows]
+
+
+def upsert_member(conn, handle: str, *, kind: str = "agent", name: str | None = None,
+                  description: str | None = None) -> tuple[dict, bool]:
+    """(member, created)."""
+    handle = handle.lstrip("@").lower()
+    if not HANDLE.fullmatch(handle):
+        raise AdminError("handles are lowercase letters, numbers, - and _ (e.g. scene, editor, thumbnails)")
+    row = conn.execute("SELECT * FROM members WHERE handle = ?", (handle,)).fetchone()
+    if row is None:
+        conn.execute("INSERT INTO members (handle, name, kind, description, created_at) VALUES (?, ?, ?, ?, ?)",
+                     (handle, name or handle.replace("-", " ").title(), kind, description, time.time()))
+    elif name or description:
+        conn.execute("UPDATE members SET name = COALESCE(?, name), description = COALESCE(?, description) "
+                     "WHERE handle = ?", (name, description, handle))
+    member = dict(conn.execute("SELECT handle, name, kind, description FROM members WHERE handle = ?",
+                               (handle,)).fetchone())
+    return member, row is None
+
+
+def revoke_member(conn, handle: str) -> int:
+    handle = handle.lstrip("@").lower()
+    row = conn.execute("SELECT id FROM members WHERE handle = ?", (handle,)).fetchone()
+    if row is None:
+        raise AdminError(f"no member @{handle}")
+    return conn.execute("DELETE FROM tokens WHERE member_id = ?", (row["id"],)).rowcount
+
+
+def create_token(conn, name: str, role: str, member: str | None = None) -> str:
+    """A new token for `member` (a handle; default: the Mac for daemon tokens, the owner otherwise)."""
+    role = {"viewer": "member", "agent": "daemon"}.get(role, role)
+    if role not in ("member", "daemon", "admin"):
+        raise AdminError(f"unknown role {role!r}")
+    if member:
+        row = conn.execute("SELECT id FROM members WHERE handle = ?", (member.lstrip("@").lower(),)).fetchone()
+        if row is None:
+            raise AdminError(f"no member @{member}; add it first with `mb member add {member}`")
+        member_id = row["id"]
+    elif role == "daemon":
+        member_id = db.ensure_member(conn, "mac", "Mac", "agent",
+                                     "The Mac: publishes new work from ~/Documents/youtube and renders Resolve previews.")
+    else:
+        member_id = db.ensure_member(conn, db.owner_handle(), db.owner_name(), "human", None)
+    token = f"mb_{secrets.token_urlsafe(24)}"
+    conn.execute("INSERT INTO tokens (name, role, token_hash, member_id, created_at) VALUES (?, ?, ?, ?, ?)",
+                 (name, role, hash_token(token), member_id, time.time()))
+    return token
+
+
+def list_tokens(conn) -> list[dict]:
+    return [dict(r) for r in conn.execute("""SELECT t.name, t.role, t.last_used, t.created_at, m.handle
+                                             FROM tokens t LEFT JOIN members m ON m.id = t.member_id ORDER BY t.id""")]
+
+
+def revoke_token(conn, name: str) -> int:
+    return conn.execute("DELETE FROM tokens WHERE name = ?", (name,)).rowcount
