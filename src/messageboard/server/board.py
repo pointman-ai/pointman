@@ -10,10 +10,17 @@ import sqlite3
 from . import db, sessions
 
 MENTION = re.compile(r"(?<![\w@/.])@([a-z0-9][a-z0-9_-]{0,31})", re.IGNORECASE)
+# `code` and ``` blocks show a handle without mentioning it: `@scene` doesn't wake Scene
+CODE = re.compile(r"(`+).*?\1", re.DOTALL)
 # links to a dailies file: messageboard://asset/12?v=34&t=81.5, or the web viewer's #asset-12(-v34)
 ASSET_LINK = re.compile(r"messageboard://asset/(\d+)(?:\?([^\s)\]>]*))?|/#asset-(\d+)(?:-v(\d+))?")
 CHANNEL_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 KIND_LABEL = {"page": "review page", "model": "3D model", "timeline": "Resolve preview", "document": "document"}
+
+
+def mentioned_handles(body: str) -> set[str]:
+    """The handles a message @mentions, lowercased (ones inside code don't count)."""
+    return {h.lower() for h in MENTION.findall(CODE.sub(" ", body or ""))}
 
 
 class BoardError(ValueError):
@@ -344,7 +351,7 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
     for i, (asset_id, version_id) in enumerate(attachments):
         conn.execute("INSERT INTO message_attachments (message_id, position, asset_id, version_id) VALUES (?, ?, ?, ?)",
                      (mid, i, asset_id, version_id))
-    for handle in {h.lower() for h in MENTION.findall(body)}:
+    for handle in mentioned_handles(body):
         m = member_by_handle(conn, handle)
         if m and m["id"] != author_id:
             conn.execute("INSERT OR IGNORE INTO mentions (message_id, member_id) VALUES (?, ?)", (mid, m["id"]))
@@ -406,7 +413,7 @@ def edit(conn, message_id: int, member_id: int, body: str, *, admin: bool = Fals
         raise BoardError("you can only edit your own messages")
     conn.execute("UPDATE messages SET body = ?, edited_at = ? WHERE id = ?", (body.strip(), db.now(), message_id))
     conn.execute("DELETE FROM mentions WHERE message_id = ?", (message_id,))
-    for handle in {h.lower() for h in MENTION.findall(body)}:
+    for handle in mentioned_handles(body):
         other = member_by_handle(conn, handle)
         if other and other["id"] != m["author_id"]:
             conn.execute("INSERT OR IGNORE INTO mentions (message_id, member_id) VALUES (?, ?)", (message_id, other["id"]))
@@ -529,7 +536,7 @@ def add_note(conn, asset_id: int, author_id: int, author_handle: str, body: str,
     nid = conn.execute("""INSERT INTO notes (asset_id, version_id, body, timecode, x, y, author, created_at, updated_at)
                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                        (asset_id, version_id, body, timecode, x, y, author_handle, t, t)).lastrowid
-    mentioned = [h for h in {h.lower() for h in MENTION.findall(body)} if member_by_handle(conn, h)]
+    mentioned = [h for h in mentioned_handles(body) if member_by_handle(conn, h)]
     if mentioned:
         number = conn.execute("SELECT number FROM versions WHERE id = ?", (version_id,)).fetchone()
         where = f" at {_tc(timecode)}" if timecode is not None else ""

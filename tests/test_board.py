@@ -72,6 +72,17 @@ def test_threads_mentions_and_inbox(env):
     assert c.patch(f"/api/messages/{root['id']}", json={"body": "Re-light it please"}, headers=james).status_code == 200
 
 
+def test_handles_in_code_are_not_mentions(env):
+    c, james = env["client"], env["james"]
+    general = channel_id(c, james, "general")
+    body = "`@scene` and ``@editor`` still start fresh sessions\n```\n@editor\n```\nbut this asks @scene"
+    msg = c.post(f"/api/channels/{general}/messages", json={"body": body}, headers=james).json()
+    assert msg["mentions"] == ["scene"]
+    c.patch(f"/api/messages/{msg['id']}", json={"body": "`@scene` only"}, headers=james)
+    assert c.get("/api/inbox", headers=env["scene"]).json()["items"] == []
+    assert c.get("/api/inbox", headers=env["editor"]).json()["items"] == []
+
+
 def test_dms_are_private(env):
     c = env["client"]
     dm = c.post("/api/dms", json={"handle": "editor"}, headers=env["james"]).json()
