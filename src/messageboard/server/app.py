@@ -35,7 +35,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, board, db, mcp_tools, push, sessions, skill, vault
+from . import admin, board, db, mcp_tools, push, sessions, skill, usage, vault
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -181,6 +181,11 @@ class HeartbeatIn(BaseModel):
 class SessionsIn(BaseModel):
     machine: str
     sessions: list[dict[str, Any]] = []
+
+
+class UsageIn(BaseModel):
+    machine: str
+    rows: list[dict[str, Any]] = Field(default=[], max_length=20000)   # usage.record's buckets
 
 
 class LookupAnswersIn(BaseModel):
@@ -2029,6 +2034,19 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             await changes.wait(seen, min(left, 10))
 
     # ------------------------------------------------------------ agent sessions (sessions.py)
+
+    @app.post("/api/agent/usage")
+    def report_usage(body: UsageIn, p: Principal = Depends(agent), conn=Depends(get_db)):
+        """A machine's token use and working time per session, hour and model (agent/usage.py)."""
+        return {"recorded": usage.record(conn, body.machine, body.rows)}
+
+    @app.get("/api/usage")
+    def get_usage(days: int = Query(7, ge=1, le=90), tz: int = Query(0, ge=-840, le=840),
+                  p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """The telemetry dashboard: tokens by agent, model, machine and day, time spent working,
+        woken runs, and who wrote to whom, over the last `days` days (in the viewer's time zone:
+        `tz` minutes east of UTC)."""
+        return usage.summary(conn, days=days, tz_minutes=tz)
 
     @app.post("/api/agent/sessions")
     def report_sessions(body: SessionsIn, p: Principal = Depends(agent), conn=Depends(get_db)):

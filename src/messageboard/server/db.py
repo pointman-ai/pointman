@@ -226,6 +226,23 @@ CREATE TABLE IF NOT EXISTS agent_runs (
     summary TEXT
 );
 CREATE INDEX IF NOT EXISTS agent_runs_status ON agent_runs(status);
+CREATE TABLE IF NOT EXISTS usage (    -- tokens and working time per session, hour and model (usage.py)
+    machine TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    hour REAL NOT NULL,                 -- the start of the UTC hour
+    model TEXT NOT NULL,
+    tool TEXT NOT NULL DEFAULT 'claude',   -- the coding agent: claude, codex, gemini
+    cwd TEXT,
+    input INTEGER NOT NULL DEFAULT 0,
+    output INTEGER NOT NULL DEFAULT 0,
+    cache_read INTEGER NOT NULL DEFAULT 0,
+    cache_write INTEGER NOT NULL DEFAULT 0,
+    turns INTEGER NOT NULL DEFAULT 0,  -- model calls
+    active_seconds REAL NOT NULL DEFAULT 0,
+    updated_at REAL NOT NULL,
+    PRIMARY KEY (machine, session_id, hour, model)
+);
+CREATE INDEX IF NOT EXISTS usage_hour ON usage(hour);
 CREATE TABLE IF NOT EXISTS machine_sessions (
     machine TEXT NOT NULL,
     session_id TEXT NOT NULL,

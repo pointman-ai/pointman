@@ -30,6 +30,7 @@ import watchfiles
 from .. import __version__
 from . import pages, sequences, vault
 from . import sessions as agent_sessions
+from . import usage as agent_usage
 from .client import Client, ServerError
 from .config import CACHE_DIR, STATE_DIR, AgentConfig, kind_of
 from .publisher import Publisher
@@ -774,6 +775,31 @@ class Agent:
                     log.warning("sessions: %s", e)
             self.stop.wait(3)
 
+    def usage_loop(self) -> None:
+        """Report this machine's token use and working time (agent/usage.py) every minute: the
+        buckets that changed, as totals, so a report that's sent twice counts once."""
+        scanner, pending = agent_usage.Scanner(), {}
+        while not self.stop.is_set():
+            try:
+                for r in scanner.scan():
+                    pending[(r["session_id"], r["hour"], r["model"])] = r
+            except Exception as e:  # noqa: BLE001 - one unreadable transcript mustn't stop the reports
+                log.warning("usage: %s", e)
+            rows = list(pending.values())
+            for i in range(0, len(rows), 2000):
+                batch = rows[i:i + 2000]
+                try:
+                    self.client._call("POST", "/api/agent/usage", json={"machine": self.cfg.name, "rows": batch},
+                                      retries=1)
+                except ServerError as e:
+                    if "-> 404" in str(e):
+                        return               # a board from before usage tracking
+                    log.warning("usage: %s", e)
+                    break
+                for r in batch:
+                    pending.pop((r["session_id"], r["hour"], r["model"]), None)
+            self.stop.wait(60)
+
     def lookups_loop(self) -> None:
         """Answer the board's "which session made this call?" (a long poll): the call's
         tool-use id is in exactly one session's transcript on this Mac, or none."""
@@ -889,6 +915,7 @@ class Agent:
             threads.append(threading.Thread(target=self.events_loop, daemon=True))
             threads.append(threading.Thread(target=self.sessions_loop, daemon=True))
             threads.append(threading.Thread(target=self.lookups_loop, daemon=True))
+            threads.append(threading.Thread(target=self.usage_loop, daemon=True))
         for t in threads:
             t.start()
         if once:

@@ -19,6 +19,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
 from . import board, charts, db, sessions, vault
+from . import usage as telemetry
 
 INSTRUCTIONS = """\
 Message Board is where James and his agents talk: channels (one per project, plus
@@ -882,6 +883,13 @@ def build(ctx) -> MCPServer:
                            + ", ".join(f"@{m['handle']} (" + (f"active {ago(m['last_active'])}" if m["last_active"]
                                                                else "no activity yet") + ")" for m in away))
             return "\n".join(out)
+
+    @mcp.tool()
+    async def usage(context: Context, days: int = 7) -> str:
+        """Usage over the last `days` days (default 7): tokens by agent, model, machine and day, time
+        spent working, woken runs, and how many messages went between people and agents."""
+        async with session(context) as (conn, p, url):
+            return telemetry.text(telemetry.summary(conn, days=max(1, min(days, 90))))
 
     @mcp.tool()
     async def list_members(context: Context) -> str:
