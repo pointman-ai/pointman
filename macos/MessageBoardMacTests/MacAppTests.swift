@@ -45,6 +45,17 @@ final class MacAppTests: XCTestCase {
         XCTAssertFalse(nav.handle(URL(string: "https://example.com")!))
     }
 
+    func testThreadNumbersInPostsAreLinks() {
+        XCTAssertEqual(ThreadRefs.linkify("See thread 217, and Thread #40."),
+                       "See [thread 217](messageboard://thread/217), and [Thread #40](messageboard://thread/40).")
+        // code, links already made, and words that only end in "thread" stay as they are
+        for text in ["`thread 217`", "[see thread 217](messageboard://thread/217)", "subthread 3", "threads 2 and 3"] {
+            XCTAssertEqual(ThreadRefs.linkify(text), text)
+        }
+        let s = MessageText.attributed("in thread 217 @scene")
+        XCTAssertEqual(s.runs.compactMap(\.link), [URL(string: "messageboard://thread/217")!])
+    }
+
     /// The token lives in the Keychain (the macOS file keychain, from a sandboxed app).
     func testKeychainRoundTrip() {
         let key = "test-\(UUID().uuidString)"

@@ -61,7 +61,7 @@ struct MessageText: View {
     }
 
     static func attributed(_ text: String, titles: [Int: String] = [:]) -> AttributedString {
-        let linked = linkify(text, titles: titles)
+        let linked = ThreadRefs.linkify(linkify(text, titles: titles))
         let bolded = linked.replacingOccurrences(of: #"(?<![\w@/.`*\[])@([A-Za-z0-9][A-Za-z0-9_-]*)"#,
                                                  with: "**@$1**", options: .regularExpression)
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)

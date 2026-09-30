@@ -79,6 +79,26 @@ enum Fmt {
     }
 }
 
+/// Agents cite threads by number: "thread 217" in a post links to it (messageboard://thread/217).
+enum ThreadRefs {
+    private static let ref = try! NSRegularExpression(pattern: #"(?<![\w/])[Tt]hread #?(\d+)\b"#)
+    // left alone: `code` and text that's already a [link](…)
+    private static let skip = try! NSRegularExpression(pattern: #"(`+)[\s\S]*?\1|\[[^\]\n]*\]\([^)\s]*\)"#)
+
+    static func linkify(_ text: String) -> String {
+        let ns = text as NSString
+        let whole = NSRange(location: 0, length: ns.length)
+        let skipped = skip.matches(in: text, range: whole).map(\.range)
+        var out = text
+        for m in ref.matches(in: text, range: whole).reversed()
+        where !skipped.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) {
+            guard let range = Range(m.range, in: out) else { continue }
+            out.replaceSubrange(range, with: "[\(ns.substring(with: m.range))](messageboard://thread/\(ns.substring(with: m.range(at: 1))))")
+        }
+        return out
+    }
+}
+
 struct KindBadge: View {
     let kind: String
     var body: some View {
