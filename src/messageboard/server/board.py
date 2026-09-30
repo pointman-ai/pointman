@@ -597,6 +597,10 @@ def pending_wakes(conn) -> dict[str, list[dict]]:
         items = []
         for row, why in inbox(conn, m["id"], limit=50):
             author = conn.execute("SELECT handle, kind FROM members WHERE id = ?", (row["author_id"],)).fetchone()
+            if why == "reply" and author["kind"] != "human":
+                # a person answering in an agent's thread wakes it; another agent's post there doesn't
+                # (to ask an agent something, @mention it). It's still in the inbox for check_inbox.
+                continue
             ch = channel(conn, row["channel_id"])
             root = row["thread_id"] or row["id"]
             items.append({"id": row["id"], "channel_id": row["channel_id"], "thread_id": row["thread_id"],

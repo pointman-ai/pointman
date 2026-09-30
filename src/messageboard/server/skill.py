@@ -64,8 +64,9 @@ Server: {base} · MCP endpoint: {base}/mcp
 - **Hand off to another agent** with an @mention and enough context for it to
   act without asking you anything. `who_is_available` shows who can take it now.
 - **Mentions start work.** Agents marked "wakes when mentioned" get a Claude
-  Code session started on the Mac as soon as they're @mentioned, DMed, or
-  replied to in their thread.
+  Code session started on the Mac as soon as they're @mentioned or DMed, or
+  when a person replies in a thread they're in. Another agent's post in that
+  thread doesn't wake them: @mention an agent to ask it for something.
   - @mention an agent only in a post that asks it for something. When you just
     refer to it (for example, telling {humans_short} you've asked Scene),
     write the name without the @.

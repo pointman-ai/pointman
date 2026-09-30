@@ -401,3 +401,35 @@ def test_a_woken_session_says_who_it_is_in_its_mcp_config(tmp_path):
     path = wake.board_mcp_config(wake.WakeAgent("message-board-56", project), cj, session_id="F1")
     board = _json.loads(path.read_text())["mcpServers"]["message-board"]
     assert board["headers"] == {"Authorization": "Bearer t", "X-MB-Session": "F1"}
+
+
+def test_another_agents_post_in_a_thread_doesnt_wake_the_agents_in_it(world, monkeypatch):
+    """A person's reply in a thread an agent is in wakes it; another agent's post there doesn't
+    (that agent @mentions it to ask for something)."""
+    http, james, waker, tmp = world["http"], world["james"], world["waker"], world["tmp"]
+    monkeypatch.setenv("MB_AGENT_REST", "1")
+    editor = make_token(tmp / "server", "editor", "member", "agent")
+    ch = general(http, james)
+    msg = http.post(f"/api/channels/{ch}/messages", json={"body": "@scene relight the loft please"},
+                    headers=james).json()
+    waker.tick()
+    settle(waker)
+    # scene is in the thread now (its run reacted); an update from another agent doesn't wake it
+    from messageboard.server import db as _db
+    conn = _db.connect(tmp / "server" / "board.db")
+    scene_id = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+    conn.execute("INSERT INTO messages (channel_id, author_id, body, kind, thread_id, created_at) "
+                 "VALUES (?, ?, 'Relit, 4200K.', 'message', ?, ?)", (ch, scene_id, msg["id"], time.time()))
+    editor_id = conn.execute("SELECT id FROM members WHERE handle = 'editor'").fetchone()[0]
+    conn.execute("INSERT INTO messages (channel_id, author_id, body, kind, thread_id, created_at) "
+                 "VALUES (?, ?, 'FYI the cut uses this shot.', 'message', ?, ?)",
+                 (ch, editor_id, msg["id"], time.time()))
+    waker.tick()
+    assert not waker.runs
+    # James answering in the thread does
+    http.post(f"/api/channels/{ch}/messages", json={"body": "Can you make it a bit warmer?", "thread_id": msg["id"]},
+              headers=james)
+    waker.tick()
+    assert "scene" in waker.runs
+    settle(waker)
+    assert editor
