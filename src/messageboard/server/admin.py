@@ -84,3 +84,21 @@ def list_tokens(conn) -> list[dict]:
 
 def revoke_token(conn, name: str) -> int:
     return conn.execute("DELETE FROM tokens WHERE name = ?", (name,)).rowcount
+
+
+def list_machines(conn) -> list[dict]:
+    """The computers agent sessions run on, and how many sessions each has had."""
+    return [dict(r) for r in conn.execute("""SELECT machine AS name, COUNT(*) AS sessions, MAX(session_seen) AS seen
+                                             FROM members WHERE machine IS NOT NULL
+                                             GROUP BY machine ORDER BY seen DESC""")]
+
+
+def rename_machine(conn, old: str, new: str) -> int:
+    from . import sessions
+
+    if not conn.execute("SELECT 1 FROM members WHERE machine = ?", (old,)).fetchone():
+        raise AdminError(f"no sessions on a machine called {old!r} (mb machine list)")
+    try:
+        return sessions.rename_machine(conn, old, new)
+    except ValueError as e:
+        raise AdminError(str(e)) from e

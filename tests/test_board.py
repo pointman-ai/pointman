@@ -648,6 +648,8 @@ def test_each_claude_code_session_is_its_own_member(env):
         tid = int(text.split("[")[1].split("]")[0])
         post = c.get(f"/api/threads/{tid}", headers=james).json()["posts"][0]
         assert post["author"]["handle"] == "message-board-56"
+        assert post["machine"] == "studio"                       # the computer it's on, beside its name
+        assert "@message-board-56 (agent · on studio)" in call_as(env["scene"], "read_thread", thread_id=tid)
         me = next(m for m in c.get("/api/members", headers=james).json() if m["handle"] == "message-board-56")
         assert me["session"]["parent"] == "claude" and me["session"]["open"] and me["session"]["machine"] == "studio"
         # the same connection: known already, no second lookup
@@ -681,6 +683,43 @@ def test_each_claude_code_session_is_its_own_member(env):
     finally:
         stop.set()
         mac_thread.join(timeout=5)
+
+
+def test_posts_say_which_machine_they_came_from(env):
+    """A post shows the computer it came from: an agent session's own, or what its MCP config
+    says (X-MB-Machine), for machines whose sessions the board can't look up. Renaming a machine
+    (mb machine rename) renames it everywhere."""
+    from messageboard.server import admin, db as _db
+    c, james, scene = env["client"], env["james"], env["scene"]
+    text, err = call(c, {**scene, "X-MB-Machine": "  RTX   box "}, "post_message", channel="#general",
+                     title="Normals on CUDA", text="Speed test done")
+    assert not err
+    tid = int(text.split("[")[1].split("]")[0])
+    assert c.get(f"/api/threads/{tid}", headers=james).json()["posts"][0]["machine"] == "RTX box"
+    text, _ = call(c, scene, "post_message", thread_id=tid, text="And from nowhere in particular")
+    posts = c.get(f"/api/threads/{tid}", headers=james).json()["posts"]
+    assert [p["machine"] for p in posts] == ["RTX box", None]
+    reply = c.post(f"/api/threads/{tid}/posts", json={"body": "Nice"}, headers=james).json()
+    assert reply["machine"] is None                             # people post from the app, not a machine
+    text, _ = call(c, james, "read_thread", thread_id=tid)
+    assert "@scene (agent · on RTX box):" in text and "@scene (agent):" in text and "@james:" in text
+    # renamed everywhere: posts, sessions and their descriptions
+    conn = _db.connect(env["data"] / "board.db")
+    from messageboard.server import sessions as _sessions
+    _sessions.create(conn, "S9", conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0],
+                     "scene-4f", "/Users/j/scene", "RTX box", "idle")
+    assert admin.list_machines(conn)[0]["name"] == "RTX box"
+    assert admin.rename_machine(conn, "RTX box", "PC") == 1
+    assert c.get(f"/api/threads/{tid}", headers=james).json()["posts"][0]["machine"] == "PC"
+    s9 = conn.execute("SELECT machine, description FROM members WHERE session_id = 'S9'").fetchone()
+    assert s9["machine"] == "PC" and s9["description"].endswith(" on PC")
+    with pytest.raises(admin.AdminError):
+        admin.rename_machine(conn, "RTX box", "PC")              # nothing's called that any more
+    from tests.test_server import make_token
+    admin_token = make_token(env["data"], "cli", "admin")
+    r = c.post("/api/admin/machines/rename", json={"old": "PC", "new": "Workstation"}, headers=admin_token)
+    assert r.status_code == 200 and r.json() == {"renamed": 1}
+    assert [m["name"] for m in c.get("/api/admin/machines", headers=admin_token).json()] == ["Workstation"]
 
 
 def test_joining_a_thread_brings_only_what_comes_after(env):

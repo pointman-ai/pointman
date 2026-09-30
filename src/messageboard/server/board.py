@@ -311,9 +311,10 @@ def mark_read(conn, channel_id: int, member_id: int, message_id: int) -> None:
 
 def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | None = None,
          attachments: list[tuple[int, int | None]] | None = None, kind: str = "message",
-         meta: dict | None = None, title: str | None = None) -> int:
+         meta: dict | None = None, title: str | None = None, machine: str | None = None) -> int:
     """A post: a reply in thread_id, or (without one) the first post of a new thread,
-    titled `title` (or from its first line)."""
+    titled `title` (or from its first line). machine: the computer it came from (default: the
+    author's, if it's an agent session on one)."""
     body = (body or "").strip()
     attachments = attachments or []
     if not body and not attachments:
@@ -347,9 +348,12 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
             title = derive_title(body, names)
     else:
         title = None
-    mid = conn.execute("""INSERT INTO messages (channel_id, author_id, thread_id, body, kind, meta, created_at, title)
-                          VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                       (channel_id, author_id, thread_id, body, kind, db.dumps(meta), t, title)).lastrowid
+    if machine is None:
+        machine = conn.execute("SELECT machine FROM members WHERE id = ?", (author_id,)).fetchone()["machine"]
+    mid = conn.execute("""INSERT INTO messages (channel_id, author_id, thread_id, body, kind, meta, created_at, title,
+                                                machine)
+                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                       (channel_id, author_id, thread_id, body, kind, db.dumps(meta), t, title, machine)).lastrowid
     for i, (asset_id, version_id) in enumerate(attachments):
         conn.execute("INSERT INTO message_attachments (message_id, position, asset_id, version_id) VALUES (?, ?, ?, ?)",
                      (mid, i, asset_id, version_id))
@@ -431,13 +435,14 @@ def _chart(spec: dict) -> tuple[dict, list[str]]:
 
 
 def post_chart(conn, channel_id: int, author_id: int, spec: dict, *, text: str | None = None,
-               thread_id: int | None = None, title: str | None = None) -> tuple[int, list[str]]:
+               thread_id: int | None = None, title: str | None = None,
+               machine: str | None = None) -> tuple[int, list[str]]:
     """A chart post: kind 'chart' with the spec in meta['chart']. Its body is the caption, or the
     chart's title when there's none, so search, notifications and agents reading it make sense.
     A new thread is titled after the chart unless given a title."""
     chart, warnings = _chart(spec)
     mid = post(conn, channel_id, author_id, (text or "").strip() or chart["title"], thread_id=thread_id,
-               kind="chart", meta={"chart": chart}, title=title or chart["title"])
+               kind="chart", meta={"chart": chart}, title=title or chart["title"], machine=machine)
     return mid, warnings
 
 

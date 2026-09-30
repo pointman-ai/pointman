@@ -123,6 +123,11 @@ struct MessageRow: View {
                                 .background(Color.accentColor.opacity(0.15), in: Capsule())
                                 .foregroundStyle(.tint)
                         }
+                        if let machine = message.machine {
+                            Label(machine, systemImage: "desktopcomputer")
+                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                .help("Posted from \(machine)")
+                        }
                         Text(Fmt.time(message.date)).font(.caption).foregroundStyle(.secondary)
                             .help(message.date.formatted(date: .complete, time: .shortened))
                         if message.editedAt != nil && !message.isDailies {

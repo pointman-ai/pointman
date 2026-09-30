@@ -20,6 +20,28 @@ OPEN = ("busy", "idle", "shell", "open", "waiting")
 RECENT_CLOSED = 3 * 86400      # closed sessions stay suggested (they resume when mentioned) this long
 
 
+def clean_machine(name: str | None) -> str | None:
+    """A computer's name as a client sends it (X-MB-Machine), fit to show beside a post's author."""
+    name = " ".join((name or "").split())[:32]
+    return name or None
+
+
+def rename_machine(conn, old: str, new: str) -> int:
+    """Call a computer something else everywhere (e.g. "Jamess-MacBook-Pro-7" -> "Mac"): its
+    sessions, their posts and descriptions. Its agent must report under the new name too
+    (agent.toml `name`), or its sessions stop updating and waking. Returns the sessions renamed."""
+    new = clean_machine(new)
+    if not new:
+        raise ValueError("a machine needs a name")
+    with db.transaction(conn):
+        n = conn.execute("UPDATE members SET machine = ?, description = REPLACE(description, ?, ?) WHERE machine = ?",
+                         (new, f" on {old}", f" on {new}", old)).rowcount
+        conn.execute("UPDATE messages SET machine = ? WHERE machine = ?", (new, old))
+        conn.execute("DELETE FROM machine_sessions WHERE machine = ?", (old,))   # its agent reports them again
+        conn.execute("UPDATE session_lookups SET machine = ? WHERE machine = ?", (new, old))
+    return n
+
+
 def handle_for(conn, name: str, session_id: str) -> str:
     """A free handle from the session's own name."""
     base = HANDLE_CHARS.sub("-", (name or "").lower()).strip("-")[:40] or f"session-{session_id[:6]}"

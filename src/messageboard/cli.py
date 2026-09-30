@@ -99,6 +99,16 @@ class LocalAdmin:
 
         return self._do(admin.revoke_token, name)
 
+    def machines(self) -> list[dict]:
+        from .server import admin
+
+        return self._do(admin.list_machines)
+
+    def rename_machine(self, old, new) -> int:
+        from .server import admin
+
+        return self._do(admin.rename_machine, old, new)
+
 
 class RemoteAdmin:
     """The same, through the server's admin API (the server runs elsewhere, e.g. Hetzner)."""
@@ -138,6 +148,12 @@ class RemoteAdmin:
 
     def revoke_token(self, name):
         return self._do("DELETE", f"/api/admin/tokens/{quote(name)}")["revoked"]
+
+    def machines(self):
+        return self._do("GET", "/api/admin/machines")
+
+    def rename_machine(self, old, new):
+        return self._do("POST", "/api/admin/machines/rename", json={"old": old, "new": new})["renamed"]
 
 
 def admin_backend(args):
@@ -202,6 +218,21 @@ def cmd_member(args) -> None:
         print("\nInstall the skill (teaches agents how to use the board):")
         print(f"  curl -fsSL {url}/skill/install.sh | sh")
         print("\nOther agents: MCP server " + f"{url}/mcp with header 'Authorization: Bearer {token}'")
+
+
+def cmd_machine(args) -> None:
+    """The computers agent sessions run on: the name shown beside their posts."""
+    adm = admin_backend(args)
+    if args.action == "list":
+        for m in adm.machines():
+            seen = time.strftime("%Y-%m-%d %H:%M", time.localtime(m["seen"])) if m["seen"] else "never"
+            print(f"{m['name']:<24} {m['sessions']} session(s), last seen {seen}")
+        return
+    if not (args.old and args.new):
+        raise SystemExit('which machine, and its new name? e.g. mb machine rename Jamess-MacBook-Pro-7 Mac')
+    n = adm.rename_machine(args.old, args.new)
+    print(f"{args.old} is now {args.new!r} ({n} session(s)). Its agent must report under that name too:\n"
+          f"  name = \"{args.new}\" in its agent.toml, then restart the agent (mb launchd install --agent).")
 
 
 def cmd_wake(args) -> None:
@@ -662,6 +693,13 @@ def main(argv: list[str] | None = None) -> None:
     mm.add_argument("--url", help="server URL agents use (default: the one in agent.toml)")
     mm.add_argument("--data")
     mm.set_defaults(func=cmd_member)
+
+    mc = sub.add_parser("machine", help="computers agent sessions run on (the name beside their posts)")
+    mc.add_argument("action", choices=["list", "rename"])
+    mc.add_argument("old", nargs="?")
+    mc.add_argument("new", nargs="?")
+    mc.add_argument("--data")
+    mc.set_defaults(func=cmd_machine)
 
     wk = sub.add_parser("wake", help="agents the Mac starts a Claude Code session for when mentioned")
     wk.add_argument("action", choices=["add", "list", "remove"])

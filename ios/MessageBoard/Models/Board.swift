@@ -245,6 +245,7 @@ struct Message: Codable, Hashable, Identifiable {
     let mentions: [String]
     var title: String? = nil          // a thread's first post: the thread's title
     var channelTitle: String? = nil   // only from /api/assets/{id}/messages
+    var machine: String? = nil        // the computer an agent posted it from ("Mac", "PC")
 
     var date: Date { Date(timeIntervalSince1970: createdAt) }
     var isDailies: Bool { kind == "dailies" }

@@ -230,6 +230,12 @@ def build(ctx) -> MCPServer:
             board.touch(conn, member_id)
         return type(p)(p.name, p.role, member_id, m["handle"], m["kind"], m["name"])
 
+    def machine_of(conn, p, context: Context) -> str | None:
+        """The computer a call comes from: an agent session's own, else what its MCP config says
+        (X-MB-Machine: sessions the Mac wakes, and machines whose sessions the board can't look up)."""
+        return (board.member(conn, p.member_id)["machine"]
+                or sessions.clean_machine((context.headers or {}).get("x-mb-machine")))
+
     def base(context: Context) -> str:
         h = context.headers or {}
         host = h.get("x-forwarded-host") or h.get("host") or "localhost:8787"
@@ -294,7 +300,8 @@ def build(ctx) -> MCPServer:
 
     def message_text(m: dict, url_base: str, indent: str = "") -> str:
         a = m["author"] or {"handle": "?", "kind": "agent"}
-        who = f"@{a['handle']}" + (" (agent)" if a["kind"] == "agent" else "")
+        tags = (["agent"] if a["kind"] == "agent" else []) + ([f"on {m['machine']}"] if m.get("machine") else [])
+        who = f"@{a['handle']}" + (f" ({' · '.join(tags)})" if tags else "")
         body = "(deleted)" if m["deleted"] else (m["body"] or "")
         edited = " (edited)" if m["edited_at"] and m["kind"] != "dailies" else ""
         head = f"“{m['title']}” " if m.get("title") and m["thread_id"] is None else ""
@@ -444,7 +451,8 @@ def build(ctx) -> MCPServer:
                 raise ToolError("Say where: thread_id=<id> to reply, or channel='#…' and a title for a new thread.")
             with db.transaction(conn):
                 mid = board.post(conn, ch["id"], p.member_id, text, thread_id=thread_id, title=title,
-                                 attachments=[(a, None) for a in attach_asset_ids or []])
+                                 attachments=[(a, None) for a in attach_asset_ids or []],
+                                 machine=machine_of(conn, p, context))
             where = channel_label(conn, ch, p.member_id)
             if thread_id is None:
                 return f"Started thread [{mid}] “{title.strip()}” in {where}."
@@ -491,7 +499,8 @@ def build(ctx) -> MCPServer:
                 raise ToolError("Say where: thread_id=<id> to reply, or channel='#…' (and a title) for a new thread.")
             with db.transaction(conn):
                 mid, warnings = board.post_chart(conn, ch["id"], p.member_id, spec, text=text,
-                                                 thread_id=thread_id, title=title)
+                                                 thread_id=thread_id, title=title,
+                                                 machine=machine_of(conn, p, context))
             m = board.message(conn, mid)
             root = board.message(conn, m["thread_id"] or m["id"])
             out = (f"Posted chart [{mid}] in “{root['title']}” (thread {root['id']}, "

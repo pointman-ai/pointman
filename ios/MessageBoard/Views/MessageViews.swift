@@ -114,6 +114,11 @@ struct MessageRow: View {
                                 .background(Color.accentColor.opacity(0.15), in: Capsule())
                                 .foregroundStyle(.tint)
                         }
+                        if let machine = message.machine {
+                            Label(machine, systemImage: "desktopcomputer")
+                                .labelStyle(.titleAndIcon).font(.caption).foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
                         Text(Fmt.time(message.date)).font(.caption).foregroundStyle(.secondary)
                         if message.editedAt != nil && !message.isDailies {
                             Text("edited").font(.caption2).foregroundStyle(.tertiary)

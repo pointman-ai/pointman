@@ -1443,9 +1443,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 if asset is not None:
                     attachments.append({"asset": asset_out(asset, None),
                                         "version": versions.get(a["version_id"] or asset["latest_version_id"])})
+            author = authors.get(r["author_id"])
+            machine = (r["machine"] if "machine" in r.keys() else None) \
+                or ((author or {}).get("session") or {}).get("machine")
             out.append({
                 "id": r["id"], "channel_id": r["channel_id"], "thread_id": r["thread_id"],
-                "author": authors.get(r["author_id"]), "body": r["body"], "kind": r["kind"],
+                "author": author, "machine": machine, "body": r["body"], "kind": r["kind"],
                 "meta": db.loads(r["meta"], {}) or {}, "created_at": r["created_at"], "edited_at": r["edited_at"],
                 "deleted": bool(r["deleted"]), "reply_count": r["reply_count"], "last_reply_at": r["last_reply_at"],
                 "title": r["title"],
@@ -1572,6 +1575,18 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.post("/api/admin/tokens")
     def admin_create_token(body: TokenIn, p: Principal = Depends(admin_only), conn=Depends(get_db)):
         return {"token": admin_call(admin.create_token, conn, body.name, body.role, body.member)}
+
+    class MachineRenameIn(BaseModel):
+        old: str
+        new: str
+
+    @app.get("/api/admin/machines")
+    def admin_machines(p: Principal = Depends(admin_only), conn=Depends(get_db)):
+        return admin.list_machines(conn)
+
+    @app.post("/api/admin/machines/rename")
+    def admin_rename_machine(body: MachineRenameIn, p: Principal = Depends(admin_only), conn=Depends(get_db)):
+        return {"renamed": admin_call(admin.rename_machine, conn, body.old, body.new)}
 
     class BlobsIn(BaseModel):
         sha256: list[str]

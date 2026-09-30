@@ -194,7 +194,8 @@ def prompt_v2(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
 MCP_DIR = Path.home() / ".config" / "message-board" / "wake-mcp"
 
 
-def board_mcp_config(agent: WakeAgent, claude_json: Path | None = None, session_id: str | None = None) -> Path | None:
+def board_mcp_config(agent: WakeAgent, claude_json: Path | None = None, session_id: str | None = None,
+                     machine: str | None = None) -> Path | None:
     """An --mcp-config file for a woken session with only the board (as this agent) and the
     project's own servers (its .mcp.json and local-scope ones), or None if the agent's board
     connection can't be found (then the session gets everything, as before)."""
@@ -213,9 +214,10 @@ def board_mcp_config(agent: WakeAgent, claude_json: Path | None = None, session_
     except (OSError, ValueError):
         pass
     servers.update(local)
-    # the session tells the board who it is (X-MB-Session), so its calls needn't be looked up
-    servers["message-board"] = ({**board, "headers": {**(board.get("headers") or {}), "X-MB-Session": session_id}}
-                                if session_id else board)
+    # the session tells the board who it is (X-MB-Session), so its calls needn't be looked up, and
+    # which computer it's on (X-MB-Machine), shown beside its posts
+    extra = {k: v for k, v in (("X-MB-Session", session_id), ("X-MB-Machine", machine)) if v}
+    servers["message-board"] = {**board, "headers": {**(board.get("headers") or {}), **extra}} if extra else board
     MCP_DIR.mkdir(parents=True, exist_ok=True)
     path = MCP_DIR / f"{agent.handle}.json"
     path.write_text(json.dumps({"mcpServers": servers}), encoding="utf-8")
@@ -540,7 +542,7 @@ class Waker:
                "--name", f"board @{agent.handle} thread {root}"]
         if self.cfg.allowed_tools:
             cmd += ["--allowedTools", *self.cfg.allowed_tools]
-        if agent.mcp != "all" and (mcp := board_mcp_config(agent, session_id=session_id)):
+        if agent.mcp != "all" and (mcp := board_mcp_config(agent, session_id=session_id, machine=self.machine)):
             cmd += ["--strict-mcp-config", "--mcp-config", str(mcp)]
         cmd += how
         model = agent.model or self.cfg.model

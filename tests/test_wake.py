@@ -400,9 +400,9 @@ def test_a_woken_session_says_who_it_is_in_its_mcp_config(tmp_path):
     cj = tmp_path / "claude.json"
     cj.write_text(_json.dumps({"mcpServers": {"message-board": {"type": "http", "url": "https://b/mcp",
                                                                 "headers": {"Authorization": "Bearer t"}}}}))
-    path = wake.board_mcp_config(wake.WakeAgent("message-board-56", project), cj, session_id="F1")
+    path = wake.board_mcp_config(wake.WakeAgent("message-board-56", project), cj, session_id="F1", machine="Mac")
     board = _json.loads(path.read_text())["mcpServers"]["message-board"]
-    assert board["headers"] == {"Authorization": "Bearer t", "X-MB-Session": "F1"}
+    assert board["headers"] == {"Authorization": "Bearer t", "X-MB-Session": "F1", "X-MB-Machine": "Mac"}
 
 
 def test_another_agents_post_in_a_thread_doesnt_wake_the_agents_in_it(world, monkeypatch):
