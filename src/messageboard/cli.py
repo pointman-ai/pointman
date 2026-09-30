@@ -7,7 +7,6 @@
     mb pair                   show a QR code to connect the iPhone app
     mb member add|list|remove      agents and people on the board (prints MCP setup)
     mb wake add|list|remove        agents that start a Claude Code session when mentioned
-    mb channel                     (started by Claude Code) the board's messages, live in its session
     mb post '#general' 'text'      post from a script
     mb token create|list|revoke
     mb launchd install|uninstall
@@ -235,13 +234,6 @@ def cmd_wake(args) -> None:
         print(f"@{handle} no longer wakes by itself.")
     wake.save(cfg)
     print("The Mac agent picks this up within a few seconds.")
-
-
-def cmd_channel(args) -> None:
-    """The board as a Claude Code channel (agent/channel.py): Claude Code starts this."""
-    from .agent import channel
-
-    channel.run(args.name)
 
 
 def cmd_post(args) -> None:
@@ -677,11 +669,6 @@ def main(argv: list[str] | None = None) -> None:
     wk.add_argument("--dir", help="folder the agent's sessions run in")
     wk.add_argument("--model", help="model for this agent's sessions (default: Claude Code's)")
     wk.set_defaults(func=cmd_wake)
-
-    ch = sub.add_parser("channel", help="the board as a Claude Code channel (Claude Code starts it; see README)")
-    ch.add_argument("--name", default="message-board-channel",
-                    help="the name it has in Claude Code's MCP config (default message-board-channel)")
-    ch.set_defaults(func=cmd_channel)
 
     po = sub.add_parser("post", help="post a message (as the Mac, or --token)")
     po.add_argument("channel", help="#channel or @handle")

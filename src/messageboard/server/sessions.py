@@ -51,8 +51,6 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
                          (machine, s["session_id"], s.get("name"), s.get("cwd"), s.get("pid"), s.get("status"),
                           s.get("kind"), s.get("version"), s.get("started_at"), t))
         live = {s["session_id"]: s for s in sessions}
-        for sid in live:        # made by its channel (attach) before this Mac reported it
-            conn.execute("UPDATE members SET machine = ? WHERE session_id = ? AND machine IS NULL", (machine, sid))
         for m in conn.execute("SELECT id, session_id FROM members WHERE session_id IS NOT NULL AND machine = ?",
                               (machine,)).fetchall():
             s = live.get(m["session_id"])
@@ -140,38 +138,13 @@ def looked_up(conn, tool_use_id: str) -> tuple[bool, str | None, str | None]:
     return row["misses"] >= max(1, online_machines(conn)), None, None
 
 
-def attach(conn, session_id: str, parent_id: int, name: str | None, cwd: str | None, until: float) -> int | None:
-    """A session with the board's Claude Code channel (mb channel): its member (made the first
-    time, named after the session), marked as getting its messages live until `until`, so the
-    Mac doesn't start a copy of it for them. None if it's another token's session."""
-    row = conn.execute("SELECT id, parent_id FROM members WHERE session_id = ?", (session_id,)).fetchone()
-    if row is None:
-        s = conn.execute("SELECT machine FROM machine_sessions WHERE session_id = ? ORDER BY seen_at DESC LIMIT 1",
-                         (session_id,)).fetchone()
-        mid = create(conn, session_id, parent_id, name, cwd, s["machine"] if s else None, "open")
-    elif row["parent_id"] != parent_id:
-        return None
-    else:
-        mid = row["id"]
-    conn.execute("UPDATE members SET channel_until = ? WHERE id = ?", (until, mid))
-    return mid
-
-
-def detach(conn, session_id: str, parent_id: int) -> None:
-    """The session's channel closed: the Mac wakes it for mentions again."""
-    conn.execute("UPDATE members SET channel_until = NULL WHERE session_id = ? AND parent_id = ?",
-                 (session_id, parent_id))
-
-
 def waking(conn) -> dict[str, dict]:
     """How to wake each session member: its session, folder, and whether it's open now (then
-    the Mac forks it, so the open one isn't disturbed; a closed one is resumed). A session with
-    its channel attached isn't here: it gets its messages itself."""
+    the Mac forks it, so the open one isn't disturbed; a closed one is resumed)."""
     out = {}
     for m in conn.execute("""SELECT m.handle, m.session_id, m.cwd, m.machine, m.session_status, p.handle AS parent
                              FROM members m LEFT JOIN members p ON p.id = m.parent_id
-                             WHERE m.session_id IS NOT NULL AND m.wake = 1
-                               AND (m.channel_until IS NULL OR m.channel_until < ?)""", (db.now(),)).fetchall():
+                             WHERE m.session_id IS NOT NULL AND m.wake = 1""").fetchall():
         out[m["handle"]] = {"session_id": m["session_id"], "cwd": m["cwd"], "machine": m["machine"],
                             "open": m["session_status"] in OPEN, "parent": m["parent"]}
     return out

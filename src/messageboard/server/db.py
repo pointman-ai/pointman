@@ -312,9 +312,6 @@ def migrate(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE members ADD COLUMN {col}")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS members_session ON members(session_id) "
                  "WHERE session_id IS NOT NULL")
-    if "channel_until" not in _columns(conn, "members"):
-        # a session with the board's Claude Code channel attached (mb channel): until when
-        conn.execute("ALTER TABLE members ADD COLUMN channel_until REAL")
     if "s3_upload_id" not in _columns(conn, "uploads"):
         conn.execute("ALTER TABLE uploads ADD COLUMN s3_upload_id TEXT")
         conn.execute("ALTER TABLE uploads ADD COLUMN part_size INTEGER")
