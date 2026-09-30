@@ -94,6 +94,7 @@ struct MessageRow: View {
     static let quickReactions = ["👍", "👀", "✅", "❤️", "😂", "🔥"]
 
     private var mine: Bool { message.author?.id == model.me?.id }
+    @State private var chartOpen = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -121,6 +122,20 @@ struct MessageRow: View {
                 }
                 if message.deleted {
                     Text("Message deleted").font(.subheadline.italic()).foregroundStyle(.secondary)
+                } else if let spec = message.chart {
+                    if let caption = message.chartCaption {
+                        MessageText(text: caption, attachments: message.attachments)
+                    }
+                    ChartCard(spec: spec)
+                        .overlay(alignment: .topTrailing) {
+                            Button { chartOpen = true } label: {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right").font(.caption.weight(.semibold))
+                                    .padding(10).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).foregroundStyle(.secondary)
+                            .accessibilityLabel("Open chart")
+                        }
+                        .sheet(isPresented: $chartOpen) { ChartSheet(message: message) }
                 } else if !message.body.isEmpty {
                     MessageText(text: message.body, attachments: message.attachments)
                         .font(message.isDailies ? .subheadline : .body)
@@ -162,6 +177,30 @@ struct MessageRow: View {
                 Button { onEdit() } label: { Label("Edit", systemImage: "pencil") }
                 Button(role: .destructive) { onDelete() } label: { Label("Delete", systemImage: "trash") }
             }
+        }
+    }
+}
+
+/// A chart full screen: bigger, with every row of its data. Reads the live post, so it redraws as
+/// update_chart adds data.
+struct ChartSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let message: Message
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                if let spec = message.chart {
+                    VStack(alignment: .leading, spacing: 16) {
+                        ChartCard(spec: spec, height: 360)
+                        if spec.type != "table" { ChartTable(spec: spec, limit: 500) }
+                    }
+                    .padding()
+                }
+            }
+            .navigationTitle(message.chart?.title ?? "Chart")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
     }
 }
