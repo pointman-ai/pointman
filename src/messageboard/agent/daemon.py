@@ -28,7 +28,7 @@ from pathlib import Path
 import watchfiles
 
 from .. import __version__
-from . import pages, sequences
+from . import pages, sequences, vault
 from . import sessions as agent_sessions
 from .client import Client, ServerError
 from .config import CACHE_DIR, STATE_DIR, AgentConfig, kind_of
@@ -65,6 +65,7 @@ class Agent:
         self.state = State(STATE_DIR / "state.db")
         self.publisher = Publisher(cfg, self.client, self.state)
         self.bridge = ResolveBridge() if cfg.resolve and ResolveBridge.installed() else None
+        self.secret_key = None          # this machine's key for secrets (setup_secrets)
         self.stop = threading.Event()
         self.lock = threading.Lock()
         self.dirty: set[str] = set()
@@ -529,8 +530,10 @@ class Agent:
         kinds = ["publish", "rescan"]
         if self.bridge and self.resolve_status.get("connected"):
             kinds += ["resolve_render", "resolve_still"]
+        if self.secret_key is not None:
+            kinds += ["secret_read", "secret_save"]
         for _ in range(20):
-            req = self.client.claim(kinds)
+            req = self.client.claim(kinds, machine=self.cfg.name)
             if not req:
                 return
             try:
@@ -575,8 +578,43 @@ class Agent:
         elif kind in ("resolve_render", "resolve_still"):
             self.client.update_request(req["id"], message="waiting for Resolve")
             self.enqueue(Job(kind, request=req, params=params))
+        elif kind in ("secret_read", "secret_save"):
+            self.handle_secret(req)
         else:
             self._finish(req, "failed", f"unknown request {kind}")
+
+    def setup_secrets(self) -> None:
+        """This machine's key for secrets (made on first run), its public half on the board."""
+        try:
+            key = vault.load_key(STATE_DIR / "secret.key")
+            self.client.put_machine_key(self.cfg.name, vault.public_key(key))
+            self.secret_key = key
+        except ServerError as e:
+            log.warning("secrets: %s", e)
+
+    def handle_secret(self, req: dict) -> None:
+        """share_secret: read the file and seal it for each machine that may open it. save_secret:
+        open this machine's seal and write it. Neither says a value, even in an error."""
+        params, sid = req.get("params") or {}, (req.get("params") or {}).get("secret_id")
+        try:
+            path = vault.resolve(str(params.get("path", "")), params.get("cwd"))
+            if req["kind"] == "secret_read":
+                payload, info = vault.read(path, params.get("keys") or None)
+                keys = self.client.machine_keys(params.get("machines") or [self.cfg.name])
+                seals = {m: vault.seal(payload, pub, sid) for m, pub in keys.items()}
+                posted = self.client.put_secret(sid, seals, info)
+                self._finish(req, "done", f"Shared {info['name']}", {"message_id": posted.get("message_id")})
+            else:
+                sealed = self.client.secret_seal(sid, self.cfg.name)
+                payload = vault.unseal(sealed["sealed"], self.secret_key, sid)
+                self._finish(req, "done", vault.write(payload, path, overwrite=bool(params.get("overwrite"))))
+        except vault.SecretError as e:
+            self._finish(req, "failed", str(e))
+        except ServerError as e:
+            self._finish(req, "failed", f"the board: {e}")
+        except Exception:  # noqa: BLE001 - whatever it was, its text could hold part of the secret
+            log.exception("secret request %s failed", req.get("id"))
+            self._finish(req, "failed", "couldn't handle the secret (the Mac's log has why)")
 
     def requeue_stale(self) -> None:
         """Requests this agent claimed before a restart go back in the queue."""
@@ -839,6 +877,7 @@ class Agent:
         log.info("agent %s -> %s, watching %s (publishing changes since %s)", me["name"], self.cfg.server,
                  self.cfg.root, datetime.fromtimestamp(self.baseline).isoformat(timespec="minutes"))
         self.requeue_stale()
+        self.setup_secrets()
         threads = [threading.Thread(target=self.worker, args=("heavy", self.heavy), daemon=True),
                    *[threading.Thread(target=self.worker, args=(f"light-{i + 1}" if i else "light", self.light),
                                       daemon=True) for i in range(max(1, self.cfg.light_workers))],

@@ -148,6 +148,8 @@ struct ReviewRequest: Codable, Hashable, Identifiable {
         case "resolve_still": return "Grab current frame"
         case "publish": return "Publish " + ((params["path"]?.string ?? "").split(separator: "/").last.map(String.init) ?? "")
         case "rescan": return "Rescan the Mac"
+        case "secret_read": return "Seal a secret for sharing"
+        case "secret_save": return "Save a secret"
         default: return kind
         }
     }

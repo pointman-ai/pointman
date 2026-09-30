@@ -248,6 +248,35 @@ CREATE TABLE IF NOT EXISTS session_lookups (
     misses INTEGER NOT NULL DEFAULT 0,
     answered_at REAL
 );
+-- secrets (vault.py): the board keeps only what each machine's key can open
+CREATE TABLE IF NOT EXISTS machine_keys (
+    machine TEXT PRIMARY KEY,
+    public_key TEXT NOT NULL,                -- X25519, base64
+    token_name TEXT NOT NULL,                -- the Mac agent that set it: only it can replace it
+    updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS secrets (
+    id INTEGER PRIMARY KEY,
+    name TEXT,                               -- the file's name or the variables' (never a value)
+    info TEXT,                               -- kind, bytes, keys
+    shared_by INTEGER NOT NULL REFERENCES members(id),
+    machine TEXT NOT NULL,                   -- where it was read
+    recipients TEXT NOT NULL,                -- member ids that may save it
+    channel_id INTEGER NOT NULL REFERENCES channels(id),
+    thread_id INTEGER REFERENCES messages(id),
+    title TEXT,
+    text TEXT,
+    message_id INTEGER REFERENCES messages(id),   -- the post that announced it
+    status TEXT NOT NULL DEFAULT 'reading',  -- reading | ready
+    created_at REAL NOT NULL,
+    expires_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS secret_seals (
+    secret_id INTEGER NOT NULL REFERENCES secrets(id),
+    machine TEXT NOT NULL,
+    sealed TEXT NOT NULL,
+    PRIMARY KEY (secret_id, machine)
+);
 CREATE TABLE IF NOT EXISTS push_devices (
     token TEXT PRIMARY KEY,
     device_name TEXT,
@@ -323,6 +352,9 @@ def migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE uploads ADD COLUMN part_size INTEGER")
     if "member_id" not in _columns(conn, "push_devices"):
         conn.execute("ALTER TABLE push_devices ADD COLUMN member_id INTEGER REFERENCES members(id)")
+    if "machine" not in _columns(conn, "requests"):
+        # requests only one computer can do (secrets: its files, its key)
+        conn.execute("ALTER TABLE requests ADD COLUMN machine TEXT")
     if "activity" not in _columns(conn, "agent_runs"):
         # what a woken session is doing now, from its transcript (wake.py Follower)
         for col in ("activity TEXT", "steps INTEGER", "activity_at REAL"):

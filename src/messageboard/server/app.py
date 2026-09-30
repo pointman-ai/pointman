@@ -35,7 +35,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, board, db, mcp_tools, push, sessions, skill
+from . import admin, board, db, mcp_tools, push, sessions, skill, vault
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -161,6 +161,17 @@ class RequestPatch(BaseModel):
 
 class ClaimIn(BaseModel):
     kinds: list[str] | None = None
+    machine: str | None = None       # the claimer's computer: requests only it can do are its alone
+
+
+class MachineKeyIn(BaseModel):
+    machine: str
+    public_key: str
+
+
+class SecretSealsIn(BaseModel):
+    seals: dict[str, str]
+    info: dict = {}
 
 
 class HeartbeatIn(BaseModel):
@@ -1258,6 +1269,11 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 return None
             where += f" AND kind IN ({','.join('?' * len(body.kinds))})"
             args = list(body.kinds)
+        if body.machine:
+            where += " AND (machine IS NULL OR machine = ?)"
+            args.append(body.machine)
+        else:
+            where += " AND machine IS NULL"
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(f"SELECT * FROM requests WHERE {where} ORDER BY id LIMIT 1", args).fetchone()
         if row is None:
@@ -1301,6 +1317,45 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                         ON CONFLICT(name) DO UPDATE SET last_seen = excluded.last_seen, info = excluded.info""",
                      (p.name, db.now(), db.dumps(body.info)))
         return {"ok": True, "time": db.now()}
+
+    # ------------------------------------------------------------ secrets (vault.py): sealed only
+
+    @app.put("/api/agent/machine-key")
+    def put_machine_key(body: MachineKeyIn, p: Principal = Depends(agent), conn=Depends(get_db)):
+        """A Mac's public key: secrets meant for its sessions are sealed to it."""
+        machine = sessions.clean_machine(body.machine)
+        if not machine or len(body.public_key) > 100:
+            raise HTTPException(400, "a machine name and its X25519 public key")
+        try:
+            vault.set_machine_key(conn, machine, body.public_key, p.name, admin=p.admin)
+        except board.BoardError as e:
+            raise HTTPException(409, str(e)) from e
+        return {"ok": True}
+
+    @app.get("/api/agent/machine-keys")
+    def get_machine_keys(machines: str, p: Principal = Depends(agent), conn=Depends(get_db)):
+        return vault.machine_keys(conn, [m for m in machines.split(",") if m])
+
+    @app.put("/api/agent/secrets/{sid}")
+    def put_secret(sid: int, body: SecretSealsIn, p: Principal = Depends(agent), conn=Depends(get_db)):
+        """The sharer's Mac read it and sealed it for each machine: keep those and announce it."""
+        try:
+            with db.transaction(conn):
+                mid = vault.ready(conn, sid, body.seals, body.info)
+        except board.BoardError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"message_id": mid}
+
+    @app.get("/api/agent/secrets/{sid}/seal")
+    def get_secret_seal(sid: int, machine: str, p: Principal = Depends(agent), conn=Depends(get_db)):
+        """What only that machine's key opens (for a save_secret it was asked to do)."""
+        s = vault.get(conn, sid)
+        if s is None or s["status"] != "ready" or vault.expired(s):
+            raise HTTPException(404, f"secret {sid} isn't available (expired?)")
+        sealed = vault.seal_for(conn, sid, machine)
+        if sealed is None:
+            raise HTTPException(404, f"secret {sid} wasn't sealed for {machine}")
+        return {"sealed": sealed}
 
     @app.put("/api/agent/index")
     async def put_index(request: Request, p: Principal = Depends(agent), conn=Depends(get_db)):

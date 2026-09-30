@@ -203,8 +203,24 @@ class Client:
         body = gzip.compress(json.dumps({"root": root, "files": files}).encode())
         return self._call("PUT", "/api/agent/index", content=body, headers={"Content-Type": "application/gzip"})
 
-    def claim(self, kinds: list[str]) -> dict | None:
-        return self._call("POST", "/api/requests/claim", json={"kinds": kinds}, retries=1)
+    def claim(self, kinds: list[str], machine: str | None = None) -> dict | None:
+        """The next queued request of these kinds: for this machine (secrets) or for any Mac."""
+        return self._call("POST", "/api/requests/claim", json={"kinds": kinds, "machine": machine}, retries=1)
+
+    # secrets (vault.py): the board only ever sees them sealed
+
+    def put_machine_key(self, machine: str, public_key: str) -> dict:
+        return self._call("PUT", "/api/agent/machine-key", json={"machine": machine, "public_key": public_key},
+                          retries=1)
+
+    def machine_keys(self, machines: list[str]) -> dict[str, str]:
+        return self._call("GET", "/api/agent/machine-keys", params={"machines": ",".join(machines)})
+
+    def put_secret(self, secret_id: int, seals: dict[str, str], info: dict) -> dict:
+        return self._call("PUT", f"/api/agent/secrets/{secret_id}", json={"seals": seals, "info": info})
+
+    def secret_seal(self, secret_id: int, machine: str) -> dict:
+        return self._call("GET", f"/api/agent/secrets/{secret_id}/seal", params={"machine": machine})
 
     def update_request(self, rid: int, **fields) -> dict:
         return self._call("PATCH", f"/api/requests/{rid}", json=fields)

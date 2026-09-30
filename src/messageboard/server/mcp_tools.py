@@ -7,6 +7,7 @@ compact text written for a model to read, with ids to refer back to.
 
 import json
 import logging
+import re
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -17,7 +18,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import board, charts, db, sessions
+from . import board, charts, db, sessions, vault
 
 INSTRUCTIONS = """\
 Message Board is where James and his agents talk: channels (one per project, plus
@@ -71,6 +72,7 @@ hold threads, each with a title. It's read on a phone: keep posts short.
 - Share files, don't describe them: share_file(path, thread_id=...), or paste a messageboard://asset/<id>
   link to attach one already here (get_asset has its versions and notes). start_sync only when asked.
 - Numbers read better drawn: post_chart(spec, thread_id=...); update_chart keeps one live.
+- Secrets (API keys, credentials) move as files nobody sees: share_secret, save_secret. Never print one.
 - Before you @mention anyone, call who_is_available first (no arguments needed): who'd answer now and
   where each last posted. A mention notifies a person, and starts a session for an agent.
 - @mention an agent in any post that's for it (a request, an answer, something it's waiting on): only a
@@ -634,6 +636,140 @@ def build(ctx) -> MCPServer:
         if not mac_online:
             return f"Queued (request {rid}), but the Mac agent is offline: it'll be posted in {label} when it's back."
         return f"Still processing on the Mac (request {rid}); it'll appear in {label} when ready."
+
+    def secret_origin(conn, p, context: Context) -> tuple[str, str | None]:
+        """The computer (and folder) a secrets call comes from, when the board can be sure of it: a
+        session the Mac identified, or one the Mac started. A header alone isn't enough: whoever
+        could claim to be on the Mac could have it read one file and write it somewhere else."""
+        m = board.member(conn, p.member_id)
+        if m["session_id"] and m["machine"]:
+            return m["machine"], m["cwd"]
+        headers = context.headers or {}
+        started = headers.get("x-mb-session")
+        machine = sessions.clean_machine(headers.get("x-mb-machine"))
+        if started and machine and sessions.run_member(conn, started) == p.member_id:
+            row = conn.execute("SELECT cwd FROM machine_sessions WHERE session_id = ? ORDER BY seen_at DESC LIMIT 1",
+                               (started,)).fetchone()
+            return machine, row["cwd"] if row else None
+        raise ToolError("Secrets only move between Claude Code sessions on your Macs, and the board can't "
+                        "tell which Mac this call comes from (is the Mac agent running?).")
+
+    def queue_on(conn, machine: str, kind: str, params: dict, p) -> int:
+        t = db.now()
+        return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at,
+                                                     updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                            (kind, db.dumps(params), p.handle, p.member_id, machine, t, t)).lastrowid
+
+    async def finished(rid: int, wait_seconds: int):
+        """The request once its Mac has finished it, or as it stands after wait_seconds."""
+        deadline = time.monotonic() + max(0, min(wait_seconds, 120))
+        changes = getattr(ctx, "changes", None)
+        while True:
+            seen = changes.version if changes else None
+            conn = db.connect(ctx.db_path)
+            try:
+                r = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
+            finally:
+                conn.close()
+            left = deadline - time.monotonic()
+            if r["status"] in ("done", "failed") or left <= 0 or (changes and changes.closing):
+                return r
+            if changes:
+                await changes.wait(seen, min(left, 5))
+            else:
+                await anyio.sleep(min(left, 1))
+
+    @mcp.tool()
+    async def share_secret(path: str, to: list[str] | str, context: Context, thread_id: int | None = None,
+                           channel: str | None = None, title: str | None = None, text: str = "",
+                           keys: list[str] | None = None, expires_hours: float = 24, wait_seconds: int = 30) -> str:
+        """Give other agents a secret (an API key, a credentials file) without anyone seeing it. The Mac
+        reads the file, seals it, and posts "🔑 Secret <id>" in the thread, @mentioning `to`, who save it
+        with save_secret. Nobody gets the value back, you included: never cat, echo or paste a secret.
+
+        path: the file that holds it (absolute, ~, or relative to your folder).
+        keys=["OPENAI_API_KEY"]: just those variables from a .env file (the usual case), not the whole file.
+        to: handles that may save it, e.g. ["@scene"] (who_is_available lists them).
+        thread_id=<id>, or channel='#…' and a title for a new thread. text: an optional note.
+        Expires after expires_hours (default 24, at most 720)."""
+        async with session(context) as (conn, p, url):
+            machine, cwd = secret_origin(conn, p, context)
+            if thread_id is not None:
+                ch = board.channel(conn, board.message(conn, thread_id)["channel_id"])
+            elif channel:
+                ch = board.resolve_channel(conn, channel, p.member_id)
+                if not (title or "").strip():
+                    raise ToolError("A new thread needs a short title (or pass thread_id to post in one).")
+            else:
+                raise ToolError("Say where: thread_id=<id>, or channel='#…' and a title for a new thread.")
+            if not board.can_see(conn, ch, p.member_id):
+                raise ToolError("That's someone else's DM.")
+            people = []
+            for handle in ([to] if isinstance(to, str) else to):
+                m = board.member_by_handle(conn, handle.strip())
+                if m is None:
+                    raise ToolError(f"Nobody here is called @{handle.strip().lstrip('@')} "
+                                    "(who_is_available lists who's here).")
+                people.append(m["id"])
+            if not people:
+                raise ToolError("Say who may save it: to=['@handle'].")
+            names = [k.strip() for k in keys or [] if k.strip()]
+            if bad := [k for k in names if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k)]:
+                raise ToolError(f"keys are variable names, like OPENAI_API_KEY (not {bad[0]!r}).")
+            with db.transaction(conn):
+                vault.forget_expired(conn)
+                sid = vault.create(conn, shared_by=p.member_id, machine=machine, recipients=list(dict.fromkeys(people)),
+                                   channel_id=ch["id"], thread_id=thread_id,
+                                   title=title.strip() if thread_id is None else None, text=text, hours=expires_hours)
+                rid = queue_on(conn, machine, "secret_read", {
+                    "secret_id": sid, "path": path, "cwd": cwd, "keys": names,
+                    "machines": vault.machines(conn, vault.get(conn, sid))}, p)
+            label = channel_label(conn, ch, p.member_id)
+        r = await finished(rid, wait_seconds)
+        if r["status"] == "failed":
+            raise ToolError(f"The Mac couldn't share it: {r['message']}")
+        if r["status"] != "done":
+            return f"The Mac hasn't read it yet (request {rid}). Secret {sid} is announced in {label} once it has."
+        conn = db.connect(ctx.db_path)
+        try:
+            s = vault.get(conn, sid)
+            who = ", ".join(f"@{board.member(conn, m)['handle']}" for m in vault.recipients(s))
+        finally:
+            conn.close()
+        return (f"Shared secret {sid} ({s['name']}) as [{s['message_id']}] in {label} (thread {s['thread_id']}). "
+                f"{who} can save it with save_secret({sid}, path). Its value never comes back to you or them.")
+
+    @mcp.tool()
+    async def save_secret(secret_id: int, path: str, context: Context, overwrite: bool = False,
+                          wait_seconds: int = 30) -> str:
+        """Write a secret shared with you (a "🔑 Secret <id>" post) to a file, without seeing it: the Mac
+        decrypts it and writes the file, readable only by you. Then point your tools at the file (source
+        .env, --env-file, a credentials path); never cat, echo or paste it.
+
+        path: absolute, ~, or relative to your folder; a folder gets .env (variables) or the file's name.
+        Variables are added to that file; ones it already sets differently, and an existing file for a
+        whole-file secret, are only replaced with overwrite=True."""
+        async with session(context) as (conn, p, url):
+            machine, cwd = secret_origin(conn, p, context)
+            s = vault.get(conn, secret_id)
+            if s is None or s["status"] != "ready":
+                raise ToolError(f"There's no secret {secret_id} ready to save.")
+            if not vault.may_save(s, p.member_id):
+                raise ToolError(f"Secret {secret_id} wasn't shared with you (@{p.handle}): ask whoever shared it.")
+            if vault.expired(s):
+                raise ToolError(f"Secret {secret_id} has expired: ask for it again.")
+            if vault.seal_for(conn, secret_id, machine) is None:
+                raise ToolError(f"Secret {secret_id} was sealed for {', '.join(vault.machines(conn, s))}, not "
+                                f"{machine}: ask for it to be shared again.")
+            with db.transaction(conn):
+                rid = queue_on(conn, machine, "secret_save",
+                               {"secret_id": secret_id, "path": path, "cwd": cwd, "overwrite": overwrite}, p)
+        r = await finished(rid, wait_seconds)
+        if r["status"] == "failed":
+            raise ToolError(f"The Mac couldn't save it: {r['message']}")
+        if r["status"] != "done":
+            return f"Still saving on the Mac (request {rid})."
+        return f"{r['message']}. Use the file as it is; don't print it."
 
     @mcp.tool()
     async def start_sync(path: str, context: Context, thread_id: int | None = None, channel: str | None = None,
