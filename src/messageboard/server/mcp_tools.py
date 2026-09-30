@@ -55,7 +55,9 @@ DMs) hold threads; each thread has a title and a flat list of posts. It's read o
   sizes, durations and notes."""
 
 log = logging.getLogger("messageboard.mcp")
-LOOKUP_WAIT = float(env("LOOKUP_WAIT", "2.5"))   # how long a session's first call waits for the Mac to identify it
+# how long a session's first call waits for the Mac to identify it: its quick look (2.2 s) and the
+# round trips to it (the Mac keeps looking after that, and a late answer counts from the next call)
+LOOKUP_WAIT = float(env("LOOKUP_WAIT", "3.5"))
 
 MAIN_ROLES = ("video", "image", "audio", "usdz", "document", "preview", "poster", "thumb")
 
@@ -127,9 +129,10 @@ def build(ctx) -> MCPServer:
         finally:
             conn.close()
 
-    # connection -> (member id, or None for "not a session we know", expiry): a Claude Code
-    # process keeps its connection, so only its first call on one waits for the Mac's answer
-    known: dict[str, tuple[int | None, float]] = {}
+    # connection -> (member id, or None for "not a session we know", expiry, and while it's None the
+    # call the Mac may still answer late): a Claude Code process keeps its connection, so only its
+    # first call on one waits for the Mac's answer
+    known: dict[str, tuple[int | None, float, str | None]] = {}
 
     async def identify(conn, p, context: Context):
         """Which session made this call: Claude Code puts a unique tool-use id in each call's
@@ -151,7 +154,15 @@ def build(ctx) -> MCPServer:
         key = (context.headers or {}).get("x-mb-conn")
         now = time.monotonic()
         if key and key in known and known[key][1] > now:
-            mid = known[key][0]
+            mid, _, late = known[key]
+            if mid is None and late:
+                # the transcript line can land after the board stopped waiting: the Mac keeps
+                # looking, and its late answer counts from this connection's next call
+                _, session_id, machine = sessions.looked_up(conn, late)
+                if session_id:
+                    mid = sessions.member_for(conn, session_id, p.member_id, machine)
+                    known[key] = (mid, now + 1800, None)
+                    log.info("identify: @%s call on %s -> session %s (answered late)", p.handle, key, session_id)
             return as_member(conn, p, mid) if mid else p
         if sessions.online_machines(conn) == 0:
             return p
@@ -170,7 +181,7 @@ def build(ctx) -> MCPServer:
         if key:
             if len(known) > 5000:
                 known.clear()
-            known[key] = (mid, now + (1800 if mid else 300))
+            known[key] = (mid, now + (1800 if mid else 300), None if session_id else tool_use_id)
         return as_member(conn, p, mid) if mid else p
 
     def as_member(conn, p, member_id: int):

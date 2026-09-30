@@ -653,6 +653,55 @@ def test_each_claude_code_session_is_its_own_member(env):
         mac_thread.join(timeout=5)
 
 
+def test_a_late_answer_identifies_the_sessions_next_calls(env, monkeypatch):
+    """A call's transcript line can land after the board stopped waiting for the Mac: that call
+    goes out as the token's member, but the Mac keeps looking, and its late answer identifies
+    the connection's next call (instead of the miss holding for minutes)."""
+    from messageboard.server import db as _db
+    from messageboard.server import mcp_tools
+
+    monkeypatch.setattr(mcp_tools, "LOOKUP_WAIT", 0.3)
+    c, mac = env["client"], env["mac"]
+    claude = make_token(env["data"], "claude", "member", "agent")
+    c.post("/api/agent/heartbeat", json={"info": {}}, headers=mac)
+    c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [
+        {"session_id": "S1", "name": "message-board-56", "cwd": "/Users/j/message-board", "status": "idle"}]})
+
+    def whoami(tool_use_id):
+        out = mcp(c, {**claude, "X-MB-Conn": "1.2.3.4:5000"}, "tools/call", {
+            "name": "whoami", "arguments": {}, "_meta": {"claudecode/toolUseId": tool_use_id}})
+        return out["result"]["content"][0]["text"]
+
+    assert "@claude" in whoami("toolu_1")                    # the Mac hasn't found it (yet)
+    c.post("/api/agent/lookups", headers=mac, json={"machine": "studio", "results": [
+        {"tool_use_id": "toolu_1", "session_id": None}]})     # its quick look: no
+    assert "@claude" in whoami("toolu_2")
+    c.post("/api/agent/lookups", headers=mac, json={"machine": "studio", "results": [
+        {"tool_use_id": "toolu_1", "session_id": "S1"}]})     # found late
+    assert "@message-board-56" in whoami("toolu_3")
+    conn = _db.connect(env["data"] / "board.db")
+    assert conn.execute("SELECT COUNT(*) FROM session_lookups").fetchone()[0] == 1    # no new lookups
+
+
+def test_the_macs_wake_list_leaves_sessions_waking(env):
+    """The Mac sends the agents in its wake.toml when it starts; that mustn't switch off the
+    agent sessions, which wake as themselves."""
+    from messageboard.server.admin import hash_token
+    c, james, mac = env["client"], env["james"], env["mac"]
+    claude = make_token(env["data"], "claude", "member", "agent")
+    c.post("/api/agent/heartbeat", json={"info": {}}, headers=mac)
+    c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [
+        {"session_id": "S1", "name": "message-board-56", "cwd": "/Users/j/message-board", "status": "idle",
+         "token_hash": hash_token(claude["Authorization"].split()[1])}]})
+    woken = c.put("/api/wake/agents", json={"handles": ["scene"]}, headers=mac).json()["wake"]
+    assert sorted(woken) == ["message-board-56", "scene"]
+    general = channel_id(c, james, "general")
+    c.post(f"/api/channels/{general}/threads", json={"title": "Hi", "body": "@message-board-56 hi"}, headers=james)
+    wake = c.get("/api/wake/next", params={"wait": 0}, headers=mac).json()
+    assert [i["body"] for i in wake["pending"]["message-board-56"]] == ["@message-board-56 hi"]
+    assert "message-board-56" in wake["sessions"]
+
+
 def test_agents_can_only_use_mcp(tmp_path, monkeypatch):
     monkeypatch.setenv("MB_STORAGE", "local")
     monkeypatch.delenv("MB_AGENT_REST", raising=False)

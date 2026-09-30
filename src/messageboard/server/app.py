@@ -1903,9 +1903,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.put("/api/wake/agents")
     def set_wake_agents(body: WakeAgentsIn, p: Principal = Depends(agent), conn=Depends(get_db)):
-        """The Mac says which agents it can start a session for (from its wake.toml)."""
+        """The Mac says which agents it can start a session for (from its wake.toml). Agent
+        sessions aren't in it: each one wakes as itself (sessions.py), so theirs stays on."""
         with db.transaction(conn):
-            conn.execute("UPDATE members SET wake = 0")
+            conn.execute("UPDATE members SET wake = 0 WHERE session_id IS NULL")
             for h in body.handles:
                 conn.execute("UPDATE members SET wake = 1 WHERE handle = ? AND kind = 'agent'", (h.lower(),))
         return {"wake": [m["handle"] for m in conn.execute("SELECT handle FROM members WHERE wake = 1")]}

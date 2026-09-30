@@ -43,6 +43,7 @@ HEAVY = {"video", "model"}
 SEQUENCE_WAIT = 3   # x stable_seconds: a render writing frames must pause at least this long
 SEQUENCE_MIN_INTERVAL = 600   # republish a growing sequence at most every 10 minutes
 MAX_ATTEMPTS = 3
+LATE_WAITS = (0.5, 1.5, 3, 5, 8, 12)   # after the quick look: when to look again for a call it missed
 
 
 @dataclass
@@ -750,15 +751,33 @@ class Agent:
             todo = [t for t in r["lookups"] if t not in answered]
             if not todo:
                 continue
+            started = time.monotonic()
             found = finder.resolve(todo)
             try:
                 self.client._call("POST", "/api/agent/lookups", json={"machine": self.cfg.name, "results": [
                     {"tool_use_id": t, "session_id": s} for t, s in found.items()]}, retries=1)
                 answered = (answered + todo)[-500:]
                 for t, s in found.items():
-                    log.info("sessions: call %s came from %s", t[-8:], s or "no session here")
+                    log.info("sessions: call %s came from %s (%.1fs)", t[-8:], s or "no session here yet",
+                             time.monotonic() - started)
             except ServerError as e:
                 log.warning("lookups: %s", e)
+            for t in [t for t, s in found.items() if not s]:
+                threading.Thread(target=self.late_lookup, args=(t, started), daemon=True).start()
+
+    def late_lookup(self, tool_use_id: str, started: float) -> None:
+        """Keep looking for a call the quick look missed: its transcript line can land after that
+        (even after the call returns). The board uses a late answer from the session's next call."""
+        session_id = agent_sessions.Finder().resolve([tool_use_id], waits=LATE_WAITS)[tool_use_id]
+        if not session_id:
+            return
+        try:
+            self.client._call("POST", "/api/agent/lookups", json={"machine": self.cfg.name, "results": [
+                {"tool_use_id": tool_use_id, "session_id": session_id}]}, retries=1)
+            log.info("sessions: call %s came from %s (found late, %.1fs)", tool_use_id[-8:], session_id,
+                     time.monotonic() - started)
+        except ServerError as e:
+            log.warning("lookups: %s", e)
 
     def wake_loop(self) -> None:
         """Start Claude Code sessions for agents that were mentioned (see wake.py). Between
