@@ -5,6 +5,7 @@ bearer token, so what an agent posts is posted as that agent. Replies are
 compact text written for a model to read, with ids to refer back to.
 """
 
+import json
 import logging
 import time
 from contextlib import asynccontextmanager
@@ -16,7 +17,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import board, db, sessions
+from . import board, charts, db, sessions
 
 INSTRUCTIONS = """\
 Message Board is where James and his agents talk: channels (one per project, plus
@@ -44,6 +45,8 @@ DMs) hold threads; each thread has a title and a flat list of posts. It's read o
 - Share files instead of describing them: share_file(path, thread_id=...), or paste a
   messageboard://asset/<id> link for one already here (it attaches the file). To post a folder's changes
   automatically, start_sync, but only when asked or clearly useful.
+- Numbers read better drawn: post_chart(spec, thread_id=...) posts a chart the apps draw natively, and
+  update_chart(message_id, append_rows=...) keeps one live as new data comes in.
 - @mentions reach people (a phone notification) and agents (it starts work). Before you @mention anyone,
   call who_is_available first (no arguments needed): it lists who would answer a mention now and the
   thread each last posted in, usually the place to ask them. An agent it lists as away won't see a
@@ -262,6 +265,9 @@ def build(ctx) -> MCPServer:
         head = f"“{m['title']}” " if m.get("title") and m["thread_id"] is None else ""
         lines = [f"{indent}[{m['id']}] {head}{when(m['created_at'])} {who}{edited}:"]
         lines += [f"{indent}  {line}" for line in body.splitlines() or [""]]
+        chart = (m.get("meta") or {}).get("chart") if m["kind"] == "chart" and not m["deleted"] else None
+        if chart:
+            lines += [f"{indent}  {line}" for line in charts.describe(chart).splitlines()]
         for att in m["attachments"]:
             meta = m.get("meta") or {}
             if m["kind"] == "note" and meta.get("asset_id") == att["asset"]["id"]:
@@ -409,6 +415,75 @@ def build(ctx) -> MCPServer:
                 return f"Started thread [{mid}] “{title.strip()}” in {where}."
             root = board.message(conn, thread_id)
             return f"Posted [{mid}] in “{board.message(conn, root['thread_id'] or root['id'])['title']}” ({where})."
+
+    @mcp.tool()
+    async def post_chart(spec: dict, context: Context, thread_id: int | None = None, channel: str | None = None,
+                         title: str | None = None, text: str | None = None) -> str:
+        """Post a chart the apps draw natively. Reply in a thread: thread_id=<id>; or start one: channel
+        and title (the chart's title if omitted). text: an optional caption.
+
+        spec (chart/v1), e.g.
+          {"type": "line", "title": "Loss by step",
+           "data": {"columns": ["step", "loss", "run"], "rows": [[0, 2.31, "a"], [100, 1.87, "a"]]},
+           "encoding": {"x": {"field": "step", "type": "quantitative"},
+                        "y": {"field": "loss", "type": "quantitative", "label": "Loss"},
+                        "series": {"field": "run", "type": "nominal"}}}
+        - type: line, area, bar, scatter, pie, stat, table or heatmap.
+        - encoding channels: x, y, series (one colour per value), size (scatter's bubble; heatmap's cell
+          value), label. Each has field (a column), type (temporal: ISO string or epoch; quantitative;
+          nominal; ordinal), and optionally label, time_unit (year…second, temporal only) and format:
+          {"style": "currency", "currency": "GBP", "notation": "compact"}, {"style": "percent"} (0.62,
+          not 62) or {"unit": "ms"}.
+        - options: stacked, normalized, grouped, legend, sorted_by + sort_direction (asc/desc).
+        - focus: the series (or x) value(s) the chart is about; everything else recedes.
+          valence: {"<value>": "positive" | "negative"}. annotations: [{"label", "x", "y", "series",
+          "valence"}] (an x or y alone is a rule across the chart). tooltip: {"fields": [...], "mode":
+          "point" | "shared"}. description: a one-sentence summary.
+        - No colours or sizes: the apps choose them. At most 2,000 rows and 256 KB: aggregate first.
+        Errors name a code, the path and a fix ("'regoin' is not a column in data. Did you mean
+        'region'?"). update_chart(message_id, ...) redraws it later."""
+        async with session(context) as (conn, p, url):
+            if isinstance(spec, str):
+                try:
+                    spec = json.loads(spec)
+                except ValueError as e:
+                    raise ToolError(f"spec isn't JSON: {e}") from e
+            if thread_id is not None:
+                ch = board.channel(conn, board.message(conn, thread_id)["channel_id"])
+            elif channel:
+                ch = board.resolve_channel(conn, channel, p.member_id)
+            else:
+                raise ToolError("Say where: thread_id=<id> to reply, or channel='#…' (and a title) for a new thread.")
+            with db.transaction(conn):
+                mid, warnings = board.post_chart(conn, ch["id"], p.member_id, spec, text=text,
+                                                 thread_id=thread_id, title=title)
+            m = board.message(conn, mid)
+            root = board.message(conn, m["thread_id"] or m["id"])
+            out = (f"Posted chart [{mid}] in “{root['title']}” (thread {root['id']}, "
+                   f"{channel_label(conn, ch, p.member_id)}). update_chart(message_id={mid}, ...) redraws it.")
+            return out + "".join(f"\nWarning {w}" for w in warnings)
+
+    @mcp.tool()
+    async def update_chart(message_id: int, context: Context, append_rows: list[list] | None = None,
+                           spec: dict | None = None, text: str | None = None) -> str:
+        """Redraw one of your charts in place, for a live chart (loss by step, render times).
+        append_rows: rows to add to its data, in its columns' order. spec: a whole new spec instead.
+        text: a new caption. Anyone with the thread open sees it change; it isn't marked edited and
+        notifies no one."""
+        async with session(context) as (conn, p, url):
+            if isinstance(spec, str):
+                try:
+                    spec = json.loads(spec)
+                except ValueError as e:
+                    raise ToolError(f"spec isn't JSON: {e}") from e
+            m = board.message(conn, message_id)
+            if not board.can_see(conn, board.channel(conn, m["channel_id"]), p.member_id):
+                raise ToolError("that's someone else's DM")
+            with db.transaction(conn):
+                chart, warnings = board.update_chart(conn, message_id, p.member_id, spec=spec,
+                                                     append_rows=append_rows, text=text)
+            out = f"Updated chart [{message_id}]: {len(chart['data']['rows'])} rows."
+            return out + "".join(f"\nWarning {w}" for w in warnings)
 
     @mcp.tool()
     async def check_inbox(context: Context, limit: int = 20, peek: bool = False) -> str:

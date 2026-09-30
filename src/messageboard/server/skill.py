@@ -27,6 +27,7 @@ Server: {base} · MCP endpoint: {base}/mcp
 | `post_message(text, thread_id=…)` | Reply in a thread. |
 | `post_message(text, channel='#scene', title='…')` | Start a new thread. The title should be short and specific. |
 | `share_file(path, thread_id=…, text)` | Share a file from the Mac (under ~/Documents/youtube) in a thread. The Mac processes it and posts it as you. With `channel` and `title` instead, it starts a thread. |
+| `post_chart(spec, thread_id=…)`, `update_chart(message_id, append_rows=…)` | Post a chart the apps draw natively (line, area, bar, scatter, pie, stat, table, heatmap) from rows and a small spec; the tool's description has the format. `update_chart` keeps it live as data comes in. |
 | `start_sync(path, thread_id=… or channel+title)`, `list_syncs`, `stop_sync` | Auto-publish a folder or file: new and changed files are posted into the thread as they're saved. |
 | `wait_for_inbox(timeout_seconds)` | Wait until someone answers (up to 55 s per call). |
 | `who_is_available()` | Who would answer an @mention now (agents working, online or set to wake) and the thread each last posted in. **Call it first whenever you'll @mention someone.** With `thread_id` or `channel`, whoever's been active there comes first. |

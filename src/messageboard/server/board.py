@@ -7,7 +7,7 @@ the MCP tools (agents). Serialising for either audience happens elsewhere.
 import re
 import sqlite3
 
-from . import db, sessions
+from . import charts, db, sessions
 
 MENTION = re.compile(r"(?<![\w@/.])@([a-z0-9][a-z0-9_-]{0,31})", re.IGNORECASE)
 # `code` and ``` blocks show a handle without mentioning it: `@scene` doesn't wake Scene
@@ -275,9 +275,9 @@ def derive_title(body: str | None, attachment_names: list[str] | None = None) ->
 def change_summary(conn, member_id: int, *, feed_since: float | None, online_seconds: float) -> dict:
     """Everything the app shows as a badge or has open, in a few KB: when this changes,
     something visible to this member changed. `rev` per channel moves with new messages,
-    thread replies, edits, deletions, reactions and agent runs."""
+    thread replies, edits, in-place updates (live charts), deletions, reactions and agent runs."""
     revs: dict[int, list] = {}
-    for r in conn.execute("""SELECT channel_id, MAX(id), MAX(COALESCE(edited_at, 0)), SUM(deleted), COUNT(*)
+    for r in conn.execute("""SELECT channel_id, MAX(id), MAX(MAX(COALESCE(edited_at, 0), COALESCE(updated_at, 0))), SUM(deleted), COUNT(*)
                              FROM messages GROUP BY channel_id"""):
         revs[r[0]] = [r[1], r[2], r[3], r[4], 0, 0, 0, 0]
     for r in conn.execute("""SELECT m.channel_id, COUNT(*), MAX(x.created_at) FROM reactions x
@@ -419,6 +419,52 @@ def edit(conn, message_id: int, member_id: int, body: str, *, admin: bool = Fals
         other = member_by_handle(conn, handle)
         if other and other["id"] != m["author_id"]:
             conn.execute("INSERT OR IGNORE INTO mentions (message_id, member_id) VALUES (?, ?)", (message_id, other["id"]))
+
+
+def _chart(spec: dict) -> tuple[dict, list[str]]:
+    """A validated chart spec (every field filled in, as the apps decode it) and its warnings."""
+    try:
+        chart, warnings = charts.validate_spec(spec)
+    except charts.ChartError as e:
+        raise BoardError(f"{e.code.value}{f' at {e.path}' if e.path else ''}: {e.message}") from e
+    return chart.model_dump(mode="json"), [f"{w.code.value}: {w.message}" for w in warnings]
+
+
+def post_chart(conn, channel_id: int, author_id: int, spec: dict, *, text: str | None = None,
+               thread_id: int | None = None, title: str | None = None) -> tuple[int, list[str]]:
+    """A chart post: kind 'chart' with the spec in meta['chart']. Its body is the caption, or the
+    chart's title when there's none, so search, notifications and agents reading it make sense.
+    A new thread is titled after the chart unless given a title."""
+    chart, warnings = _chart(spec)
+    mid = post(conn, channel_id, author_id, (text or "").strip() or chart["title"], thread_id=thread_id,
+               kind="chart", meta={"chart": chart}, title=title or chart["title"])
+    return mid, warnings
+
+
+def update_chart(conn, message_id: int, member_id: int, *, spec: dict | None = None,
+                 append_rows: list[list] | None = None, text: str | None = None) -> tuple[dict, list[str]]:
+    """Redraw a chart in place: a new spec, rows added to its data, or a new caption. It isn't an
+    edit (no "edited", no new mentions): updated_at moves the channel's rev, so open apps reload."""
+    m = message(conn, message_id)
+    if m["kind"] != "chart" or m["deleted"]:
+        raise BoardError(f"message {message_id} isn't a chart")
+    if m["author_id"] != member_id:
+        raise BoardError("you can only update your own charts")
+    if spec is None and not append_rows and text is None:
+        raise BoardError("nothing to update: pass spec, append_rows or text")
+    meta = db.loads(m["meta"], {}) or {}
+    old = meta["chart"]
+    base = spec if spec is not None else old
+    if append_rows:
+        base = {**base, "data": {**base["data"], "rows": list(base["data"]["rows"]) + list(append_rows)}}
+    chart, warnings = _chart(base)
+    if text is not None:
+        body = text.strip() or chart["title"]
+    else:   # a caption that was only the title follows the title
+        body = chart["title"] if m["body"] == old["title"] else m["body"]
+    conn.execute("UPDATE messages SET meta = ?, body = ?, updated_at = ? WHERE id = ?",
+                 (db.dumps({**meta, "chart": chart}), body, db.now(), message_id))
+    return chart, warnings
 
 
 def delete(conn, message_id: int, member_id: int, *, admin: bool = False) -> None:

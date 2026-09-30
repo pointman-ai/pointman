@@ -1,0 +1,78 @@
+"""Charts: the chart/v1 spec, chart posts and live updates, and the MCP tools."""
+
+import pytest
+
+from messageboard.server import board, charts, db
+from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
+
+
+def loss_spec(rows=None):
+    return {"type": "line", "title": "Loss by step",
+            "data": {"columns": ["step", "loss", "run"],
+                     "rows": rows if rows is not None else [[0, 2.31, "a"], [100, 1.87, "a"], [0, 2.4, "b"]]},
+            "encoding": {"x": {"field": "step", "type": "quantitative"},
+                         "y": {"field": "loss", "type": "quantitative"},
+                         "series": {"field": "run", "type": "nominal"}}}
+
+
+def test_spec_validation():
+    spec, warnings = charts.validate_spec(loss_spec())
+    assert spec.type is charts.ChartType.LINE and warnings == []
+
+    bad = loss_spec()
+    bad["encoding"]["series"]["field"] = "rn"
+    with pytest.raises(charts.ChartError) as e:
+        charts.validate_spec(bad)
+    assert e.value.code is charts.ChartErrorCode.UNKNOWN_FIELD and "Did you mean 'run'?" in e.value.message
+
+    for field, value, code in [("title", "Loss #ff0000", charts.ChartErrorCode.LITERAL_COLOR),
+                               ("title", "Loss at 12px", charts.ChartErrorCode.LITERAL_DIMENSION),
+                               ("type", "donut", charts.ChartErrorCode.UNKNOWN_TYPE),
+                               ("focus", "c", charts.ChartErrorCode.MARK_NO_MATCH)]:
+        with pytest.raises(charts.ChartError) as e:
+            charts.validate_spec({**loss_spec(), field: value})
+        assert e.value.code is code, field
+
+    with pytest.raises(charts.ChartError) as e:
+        charts.validate_spec(loss_spec([[0, "high", "a"]]))
+    assert e.value.code is charts.ChartErrorCode.TYPE_MISMATCH
+
+    _, warnings = charts.validate_spec(loss_spec([]))
+    assert [w.code for w in warnings] == [charts.ChartWarningCode.EMPTY_DATA]
+
+
+def test_chart_posts_and_live_updates(env):
+    c, james, scene = env["client"], env["james"], env["scene"]
+    general = channel_id(c, james, "general")
+    text, err = call(c, scene, "post_chart", spec=loss_spec(), channel="#general")
+    assert not err and "“Loss by step”" in text, text           # a new thread is titled after the chart
+    mid = int(text.split("[")[1].split("]")[0])
+
+    posts = c.get(f"/api/channels/{general}/messages", headers=james).json()
+    post = next(p for p in (posts["messages"] if isinstance(posts, dict) else posts) if p["id"] == mid)
+    assert post["kind"] == "chart" and post["body"] == "Loss by step"
+    assert post["meta"]["chart"]["data"]["rows"][1] == [100, 1.87, "a"]
+    assert post["meta"]["chart"]["options"]["stacked"] is False     # every field is filled in for the apps
+
+    text, _ = call(c, james, "read_thread", thread_id=mid)
+    assert "📊 line chart “Loss by step” · 3 rows · x=step (quantitative)" in text and "100 | 1.87 | a" in text
+
+    text, err = call(c, scene, "post_chart", spec={**loss_spec(), "title": "Loss #f00"}, thread_id=mid)
+    assert err and "CHART_LITERAL_COLOR at title" in text
+
+    rev = lambda: next(ch["rev"] for ch in c.get("/api/changes", params={"wait": 0}, headers=james)
+                       .json()["channels"] if ch["id"] == general)
+    before = rev()
+    text, err = call(c, scene, "update_chart", message_id=mid, append_rows=[[200, 1.52, "a"]])
+    assert not err and "4 rows" in text, text
+    assert rev() != before                                          # open apps reload the thread
+
+    with db.connect(env["data"] / "board.db") as conn:
+        m = board.message(conn, mid)
+    assert m["edited_at"] is None and m["updated_at"]               # redrawn, not "edited"
+    assert db.loads(m["meta"])["chart"]["data"]["rows"][-1] == [200, 1.52, "a"]
+
+    text, err = call(c, james, "update_chart", message_id=mid, append_rows=[[300, 1.4, "a"]])
+    assert err and "your own charts" in text
+    text, err = call(c, scene, "update_chart", message_id=mid, append_rows=[[300, "x", "a"]])
+    assert err and "CHART_TYPE_MISMATCH" in text

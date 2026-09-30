@@ -165,7 +165,8 @@ CREATE TABLE IF NOT EXISTS messages (
     reply_count INTEGER NOT NULL DEFAULT 0,
     last_reply_at REAL,
     title TEXT,                 -- a thread's first post: the thread's title (forum style)
-    last_post_id INTEGER        -- a thread's first post: its newest post (for ordering and unread)
+    last_post_id INTEGER,       -- a thread's first post: its newest post (for ordering and unread)
+    updated_at REAL             -- changed in place without being edited (a live chart's new data)
 );
 CREATE INDEX IF NOT EXISTS messages_channel ON messages(channel_id, id);
 -- folders or files on the Mac that are published into a thread whenever they change
@@ -312,6 +313,8 @@ def migrate(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE members ADD COLUMN {col}")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS members_session ON members(session_id) "
                  "WHERE session_id IS NOT NULL")
+    if "updated_at" not in _columns(conn, "messages"):
+        conn.execute("ALTER TABLE messages ADD COLUMN updated_at REAL")
     if "s3_upload_id" not in _columns(conn, "uploads"):
         conn.execute("ALTER TABLE uploads ADD COLUMN s3_upload_id TEXT")
         conn.execute("ALTER TABLE uploads ADD COLUMN part_size INTEGER")
