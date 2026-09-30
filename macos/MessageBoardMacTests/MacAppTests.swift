@@ -1,0 +1,165 @@
+import AppKit
+import AVFoundation
+import XCTest
+@testable import Message_Board
+
+/// Link routing runs anywhere; the rest needs a board to talk to:
+///   TEST_RUNNER_MB_SERVER=http://127.0.0.1:8797 TEST_RUNNER_MB_TOKEN=mb_... \
+///   xcodebuild test -project macos/MessageBoardMac.xcodeproj -scheme MessageBoardMac
+@MainActor
+final class MacAppTests: XCTestCase {
+    private func api() throws -> API {
+        let env = ProcessInfo.processInfo.environment
+        guard let server = env["MB_SERVER"].flatMap(URL.init(string:)), let token = env["MB_TOKEN"] else {
+            throw XCTSkip("set TEST_RUNNER_MB_SERVER and TEST_RUNNER_MB_TOKEN")
+        }
+        return API(baseURL: server, token: token)
+    }
+
+    /// A 3000×2000 PNG with a gradient (big enough to be resized on the way up).
+    private func makeImage() throws -> URL {
+        let w = 3000, h = 2000
+        let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let gradient = CGGradient(colorsSpace: nil, colors: [NSColor.systemPurple.cgColor, NSColor.systemOrange.cgColor] as CFArray,
+                                  locations: [0, 1])!
+        ctx.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: w, y: h), options: [])
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("test-\(UUID().uuidString).png")
+        let rep = NSBitmapImageRep(cgImage: ctx.makeImage()!)
+        try rep.representation(using: .png, properties: [:])!.write(to: url)
+        return url
+    }
+
+    // MARK: links
+
+    func testLinksRoute() {
+        let nav = Navigator()
+        XCTAssertTrue(nav.handle(URL(string: "messageboard://thread/40")!))
+        XCTAssertEqual(nav.thread, 40)
+        XCTAssertTrue(nav.handle(URL(string: "messageboard://asset/12?v=3&t=81.5&thread=40")!))
+        XCTAssertEqual(nav.detailPath.last, .asset(12, seek: 81.5, version: 3, thread: 40))
+        XCTAssertTrue(nav.handle(URL(string: "messageboard://channel/3")!))
+        XCTAssertEqual(nav.sidebar, .channel(3))
+        XCTAssertNil(nav.thread)
+        XCTAssertTrue(nav.detailPath.isEmpty)
+        XCTAssertFalse(nav.handle(URL(string: "https://example.com")!))
+    }
+
+    /// The token lives in the Keychain (the macOS file keychain, from a sandboxed app).
+    func testKeychainRoundTrip() {
+        let key = "test-\(UUID().uuidString)"
+        Keychain.set("mb_secret", for: key)
+        XCTAssertEqual(Keychain.get(key), "mb_secret")
+        Keychain.set("mb_other", for: key)
+        XCTAssertEqual(Keychain.get(key), "mb_other")
+        Keychain.delete(key)
+        XCTAssertNil(Keychain.get(key))
+    }
+
+    /// A chart's data copied as CSV: header, rows, whole numbers without ".0", quoting where needed.
+    func testChartCSV() throws {
+        let json = #"{"spec_version":"1.0","type":"table","title":"Top videos","description":null,"data":{"columns":["video","views","ctr"],"rows":[["Agents, part 1",120400,0.071],["Say \"hi\"",98100,null]]},"encoding":{"x":null,"y":{"field":"views","type":"quantitative","label":null,"format":{"style":"decimal","currency":null,"notation":"compact","minimum_fraction_digits":null,"maximum_fraction_digits":null,"unit":null},"timezone":null,"time_unit":null},"series":null,"size":null,"label":null,"x2":null,"z":null},"tooltip":{"enabled":true,"mode":null,"fields":[{"field":"ctr","label":null,"format":{"style":"percent","currency":null,"notation":"standard","minimum_fraction_digits":null,"maximum_fraction_digits":null,"unit":null}}],"title":null},"palette":"categorical","options":{"stacked":false,"normalized":false,"grouped":false,"legend":true,"sorted_by":null,"sort_direction":"asc"},"focus":null,"valence":null,"annotations":[]}"#
+        let spec = try JSONDecoder().decode(ChartSpec.self, from: Data(json.utf8))
+        XCTAssertEqual(spec.csv, #"""
+            video,views,ctr
+            "Agents, part 1",120400,0.071
+            "Say ""hi""",98100,
+
+            """#)
+    }
+
+    func testFileKinds() {
+        XCTAssertEqual(Uploader.kind(for: .png), "image")
+        XCTAssertEqual(Uploader.kind(for: .heic), "image")
+        XCTAssertEqual(Uploader.kind(for: .quickTimeMovie), "video")
+        XCTAssertEqual(Uploader.kind(for: .mpeg4Movie), "video")
+        XCTAssertEqual(Uploader.kind(for: .pdf), "document")
+        XCTAssertEqual(Uploader.kind(for: .plainText), "document")
+        XCTAssertEqual(Uploader.kind(for: .usdz), "model")
+        XCTAssertEqual(Uploader.kind(for: .zip), "other")
+    }
+
+    // MARK: uploads against a board
+
+    func testImageUploadIsResizedWithThumbnail() async throws {
+        let api = try api()
+        let file = try makeImage()
+        let upload = PendingUpload(name: file.lastPathComponent, kind: "image")
+        let created = try await Uploader.image(file, api: api, upload: upload)
+        XCTAssertNotNil(upload.preview)
+        let asset = try await api.asset(created.id)
+        XCTAssertEqual(asset.kind, "image")
+        let image = try XCTUnwrap(asset.latest?.file("image"))
+        XCTAssertEqual(image.mime, "image/jpeg")
+        XCTAssertEqual(image.width, 3000)          // under the 4096 cap: kept at full size
+        XCTAssertEqual(image.height, 2000)
+        let thumb = try XCTUnwrap(asset.latest?.file("thumb"))
+        XCTAssertEqual(max(thumb.width ?? 0, thumb.height ?? 0), 640)
+    }
+
+    func testDocumentUploadKeepsTheFile() async throws {
+        let api = try api()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("notes-\(UUID().uuidString).md")
+        try "# Shot list\n\n- loft, wide\n- loft, close\n".write(to: url, atomically: true, encoding: .utf8)
+        let upload = PendingUpload(name: url.lastPathComponent, kind: "document")
+        let created = try await Uploader.file(url, kind: "document", type: .init(filenameExtension: "md")!, api: api, upload: upload)
+        let asset = try await api.asset(created.id)
+        XCTAssertEqual(asset.kind, "document")
+        let doc = try XCTUnwrap(asset.latest?.file("document"))
+        XCTAssertEqual(doc.name, url.lastPathComponent)
+        XCTAssertEqual(doc.size, try Data(contentsOf: url).count)
+    }
+
+    func testVideoUploadHasPosterAndThumb() async throws {
+        let api = try api()
+        let url = try await makeMovie()
+        let upload = PendingUpload(name: url.lastPathComponent, kind: "video")
+        let created = try await Uploader.video(url, api: api, upload: upload)
+        let asset = try await api.asset(created.id)
+        XCTAssertEqual(asset.kind, "video")
+        let v = try XCTUnwrap(asset.latest)
+        XCTAssertNotNil(v.file("video"))
+        XCTAssertNotNil(v.file("poster"))
+        XCTAssertNotNil(v.file("thumb"))
+        XCTAssertEqual(v.file("video")?.duration ?? 0, 2, accuracy: 0.2)
+    }
+
+    /// Images come back at the size asked for (the server's WebP renditions), then from memory.
+    func testRemoteImagesAreSizedAndCached() async throws {
+        let api = try api()
+        let file = try makeImage()
+        let upload = PendingUpload(name: file.lastPathComponent, kind: "image")
+        let created = try await Uploader.image(file, api: api, upload: upload)
+        let asset = try await api.asset(created.id)
+        let ref = try XCTUnwrap(asset.latest?.file("image"))
+        let image = await MediaCache.shared.image(ref, url: api.url(ref.url), maxPixel: 640)
+        XCTAssertEqual(try XCTUnwrap(image).longSidePixels, 640)
+        XCTAssertNotNil(MediaCache.shared.cached(ref, maxPixel: 640))
+    }
+
+    /// Two seconds of solid colour, written with AVAssetWriter.
+    private func makeMovie() async throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("clip-\(UUID().uuidString).mov")
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 640, AVVideoHeightKey: 360])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB, kCVPixelBufferWidthKey as String: 640,
+            kCVPixelBufferHeightKey as String: 360])
+        writer.add(input)
+        writer.startWriting()
+        writer.startSession(atSourceTime: .zero)
+        for frame in 0..<60 {
+            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
+            var buffer: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &buffer)
+            CVPixelBufferLockBaseAddress(buffer!, [])
+            memset(CVPixelBufferGetBaseAddress(buffer!), Int32(frame * 4), CVPixelBufferGetDataSize(buffer!))
+            CVPixelBufferUnlockBaseAddress(buffer!, [])
+            adaptor.append(buffer!, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 30))
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        return url
+    }
+}

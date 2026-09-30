@@ -1,0 +1,252 @@
+import SwiftUI
+
+struct PairingRequest: Identifiable {
+    let url: URL
+    let token: String
+    let name: String?
+    var id: String { url.absoluteString + token }
+}
+
+struct MainWindow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav
+    @State private var pairing: PairingRequest?
+
+    var body: some View {
+        Group {
+            if model.isPaired {
+                BoardSplitView()
+            } else {
+                PairingView()
+            }
+        }
+        .frame(minWidth: 900, minHeight: 560)
+        .onOpenURL { url in
+            if let (u, t, n) = AppModel.parsePairing(url.absoluteString) {
+                pairing = PairingRequest(url: u, token: t, name: n)
+            } else {
+                _ = nav.handle(url)
+            }
+        }
+        .sheet(item: $pairing) { request in ConfirmPairingView(request: request) }
+        .overlay(alignment: .top) {
+            if let notice = model.notice {
+                Text(notice).font(.callout.weight(.medium))
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .task {
+                        try? await Task.sleep(for: .seconds(5))
+                        withAnimation { if model.notice == notice { model.notice = nil } }
+                    }
+                    .onTapGesture { withAnimation { model.notice = nil } }
+            }
+        }
+        .animation(.default, value: model.notice)
+        // links inside posts (messageboard://asset/…) open here rather than in another app
+        .environment(\.openURL, OpenURLAction { url in nav.handle(url) ? .handled : .systemAction })
+    }
+}
+
+/// Sidebar (inbox, channels, DMs) · a channel's threads or the inbox · the open thread.
+struct BoardSplitView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.controlActiveState) private var active
+    @State private var newThread = false
+    @State private var newChannel = false
+    @State private var newDM = false
+    @FocusState private var searchFocused: Bool
+
+    var body: some View {
+        @Bindable var nav = nav
+        NavigationSplitView {
+            Sidebar()
+                .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 320)
+        } content: {
+            Group {
+                if !nav.search.trimmingCharacters(in: .whitespaces).isEmpty {
+                    SearchResultsView(query: nav.search)
+                } else {
+                    switch nav.sidebar {
+                    case .channel(let id): ThreadListView(channelId: id).id(id)
+                    case .inbox, nil: InboxListView()
+                    }
+                }
+            }
+            .navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 480)
+        } detail: {
+            NavigationStack(path: $nav.detailPath) {
+                Group {
+                    if let thread = nav.thread {
+                        ThreadView(threadId: thread, focus: nav.focus).id(thread)
+                    } else {
+                        ContentUnavailableView("No thread selected", systemImage: "bubble.left.and.bubble.right",
+                                               description: Text("Pick a thread, or start one with ⌘N."))
+                    }
+                }
+                .navigationDestination(for: Route.self) { route in RouteView(route: route) }
+            }
+        }
+        .searchable(text: $nav.search, placement: .sidebar, prompt: "Search the board")
+        .searchFocused($searchFocused)
+        .onReceive(NotificationCenter.default.publisher(for: .focusSearch)) { _ in searchFocused = true }
+        .task { await live() }
+        .task { await Notifier.requestPermission() }
+        .onChange(of: model.inboxUnread) { old, new in
+            Notifier.badge(new)
+            if new > old, let api = model.api { Task { await Notifier.check(api, openThread: nav.thread) } }
+        }
+        .onChange(of: active) { _, now in if now == .key { Task { await model.refreshBoard() } } }
+        .onReceive(NotificationCenter.default.publisher(for: .newThread)) { _ in newThread = true }
+        .onReceive(NotificationCenter.default.publisher(for: .newChannel)) { _ in newChannel = true }
+        .onReceive(NotificationCenter.default.publisher(for: .newDM)) { _ in newDM = true }
+        .sheet(isPresented: $newThread) { NewThreadSheet(channelId: currentChannel) }
+        .sheet(isPresented: $newChannel) { NewChannelSheet() }
+        .sheet(isPresented: $newDM) { NewDMSheet() }
+    }
+
+    private var currentChannel: Int? {
+        if case .channel(let id) = nav.sidebar { return id }
+        return model.channels.first { !$0.isDM }?.id
+    }
+
+    /// Keep the board, the badges and the Mac's status fresh while the app runs: a long poll that
+    /// answers the moment something changes, or plain polling against an older server.
+    private func live() async {
+        await model.preferFallback()
+        async let board: Void = model.refreshBoard()
+        async let status: Void = model.refreshStatus()
+        _ = await (board, status)
+        Notifier.badge(model.inboxUnread)
+        if let api = model.api { await Notifier.check(api, openThread: nil) }
+        var tick = 0
+        while !Task.isCancelled {
+            if await model.followChanges() { continue }
+            try? await Task.sleep(for: .seconds(model.liveUpdates ? 3 : 10))
+            await model.refreshBoard()
+            if tick % 3 == 0 { await model.refreshStatus() }
+            tick += 1
+        }
+    }
+}
+
+struct RouteView: View {
+    @Environment(AppModel.self) private var model
+    let route: Route
+
+    var body: some View {
+        switch route {
+        case .asset(let id, let seek, let version, let thread):
+            if let thread {
+                AssetPager(threadId: thread, assetId: id, version: version, seek: seek,
+                           known: model.threadMedia[thread] ?? [])
+            } else {
+                AssetDetailView(assetId: id, initialSeek: seek, initialVersion: version)
+            }
+        case .message(let id): MessageAttachmentsView(messageId: id)
+        case .thread(let id, let focus): ThreadView(threadId: id, focus: focus)
+        case .channel, .folder, .requests: EmptyView()
+        }
+    }
+}
+
+// MARK: - sidebar
+
+struct Sidebar: View {
+    @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav
+
+    private var channels: [Channel] { model.channels.filter { !$0.isDM } }
+    private var dms: [Channel] { model.channels.filter(\.isDM) }
+
+    var body: some View {
+        @Bindable var nav = nav
+        List(selection: $nav.sidebar) {
+            Label("Inbox", systemImage: "tray")
+                .badge(model.inboxUnread)
+                .tag(SidebarItem.inbox)
+            Section("Channels") {
+                ForEach(channels) { c in
+                    SidebarChannelRow(channel: c).tag(SidebarItem.channel(c.id))
+                }
+            }
+            Section("Direct messages") {
+                ForEach(dms) { c in
+                    SidebarChannelRow(channel: c).tag(SidebarItem.channel(c.id))
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        .onChange(of: nav.sidebar) { _, _ in nav.search = "" }
+        .safeAreaInset(edge: .bottom) { MacStatusFooter() }
+        .toolbar {
+            ToolbarItem {
+                Menu {
+                    Button("New Thread") { NotificationCenter.default.post(name: .newThread, object: nil) }
+                    Button("New Channel…") { NotificationCenter.default.post(name: .newChannel, object: nil) }
+                    Button("New Direct Message…") { NotificationCenter.default.post(name: .newDM, object: nil) }
+                } label: { Label("New", systemImage: "square.and.pencil") }
+                .help("New thread, channel or direct message")
+            }
+        }
+        .overlay {
+            if let error = model.boardError, model.channels.isEmpty {
+                ContentUnavailableView("Can't reach the board", systemImage: "wifi.exclamationmark", description: Text(error))
+            }
+        }
+    }
+}
+
+struct SidebarChannelRow: View {
+    @Environment(AppModel.self) private var model
+    let channel: Channel
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if channel.isDM {
+                let other = channel.members?.first { $0.id != model.me?.id } ?? channel.members?.first
+                Avatar(member: other, size: 18)
+            } else {
+                Image(systemName: "number").foregroundStyle(.secondary).frame(width: 18)
+            }
+            Text(channel.isDM ? channel.title : (channel.name ?? channel.title))
+                .fontWeight(channel.unread > 0 ? .semibold : .regular)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            if channel.mentions > 0 {
+                Text("@\(channel.mentions)").font(.caption2.weight(.bold)).foregroundStyle(.white)
+                    .padding(.horizontal, 6).padding(.vertical, 1).background(Color.red, in: Capsule())
+            } else if channel.unread > 0 {
+                Text("\(channel.unread)").font(.caption2.weight(.bold))
+                    .foregroundStyle(channel.isDM ? .white : .secondary)
+                    .padding(.horizontal, 6).padding(.vertical, 1)
+                    .background(channel.isDM ? Color.accentColor : Color.secondary.opacity(0.18), in: Capsule())
+            }
+        }
+        .help(channel.topic ?? channel.title)
+    }
+}
+
+/// Whether the Mac agent (proxies, Resolve, waking agents) is online, and live updates.
+struct MacStatusFooter: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: 6) {
+            StatusDot(online: model.macOnline)
+            Text(model.macOnline ? "Mac online" : "Mac offline").font(.caption).foregroundStyle(.secondary)
+            Spacer()
+            if !model.liveUpdates {
+                Image(systemName: "bolt.slash").font(.caption).foregroundStyle(.secondary)
+                    .help("Live updates unavailable: refreshing every few seconds")
+            }
+            if let me = model.me {
+                Avatar(member: me, size: 18).help("Signed in as \(me.name) (@\(me.handle))")
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+    }
+}

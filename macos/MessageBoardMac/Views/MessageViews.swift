@@ -1,0 +1,598 @@
+import AppKit
+import SwiftUI
+
+// Posts, attachments, reactions and the composer: the Mac's versions of the phone's
+// ios/MessageBoard/Views/MessageViews.swift (hover actions, drag and drop, Return to send).
+
+enum Pasteboard {
+    static func copy(_ string: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(string, forType: .string)
+    }
+}
+
+// MARK: - avatar
+
+struct Avatar: View {
+    let member: Member?
+    var size: CGFloat = 36
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            Circle()
+                .fill((member?.color ?? .gray).gradient)
+                .frame(width: size, height: size)
+                .overlay {
+                    if member?.handle == "mac" {
+                        Image(systemName: "desktopcomputer").font(.system(size: size * 0.42, weight: .semibold))
+                            .foregroundStyle(.white)
+                    } else {
+                        Text(member?.initials ?? "?").font(.system(size: size * 0.38, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                }
+            if member?.isAgent == true && member?.handle != "mac" && size >= 24 {
+                Image(systemName: "sparkles")
+                    .font(.system(size: size * 0.28, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(size * 0.07)
+                    .background(Color.accentColor, in: Circle())
+                    .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))
+                    .offset(x: size * 0.08, y: size * 0.08)
+            }
+        }
+        .accessibilityLabel(member.map { "\($0.name)\($0.isAgent ? ", agent" : "")" } ?? "unknown")
+    }
+}
+
+// MARK: - text
+
+/// Markdown (inline) with @mentions in bold.
+struct MessageText: View {
+    let text: String
+    var attachments: [Attachment] = []
+
+    var body: some View {
+        Text(Self.attributed(text, titles: Dictionary(attachments.map { ($0.asset.id, $0.asset.title) },
+                                                      uniquingKeysWith: { a, _ in a })))
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    static func attributed(_ text: String, titles: [Int: String] = [:]) -> AttributedString {
+        let linked = linkify(text, titles: titles)
+        let bolded = linked.replacingOccurrences(of: #"(?<![\w@/.`*\[])@([A-Za-z0-9][A-Za-z0-9_-]*)"#,
+                                                 with: "**@$1**", options: .regularExpression)
+        let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        return (try? AttributedString(markdown: bolded, options: opts)) ?? AttributedString(text)
+    }
+
+    private static let assetLink = try! NSRegularExpression(pattern: #"(?<![(<])messageboard://asset/(\d+)(\?[^\s)\]]*)?"#)
+
+    /// Bare file links become short clickable ones: "↗ city_full.png at 1:21".
+    static func linkify(_ text: String, titles: [Int: String]) -> String {
+        var out = text
+        let ns = text as NSString
+        for m in assetLink.matches(in: text, range: NSRange(location: 0, length: ns.length)).reversed() {
+            let url = ns.substring(with: m.range)
+            guard let id = Int(ns.substring(with: m.range(at: 1))), let range = Range(m.range, in: out) else { continue }
+            var name = (titles[id] ?? "file \(id)").replacingOccurrences(of: "[", with: "(").replacingOccurrences(of: "]", with: ")")
+            if let t = URLComponents(string: url)?.queryItems?.first(where: { $0.name == "t" })?.value.flatMap(Double.init) {
+                name += " at \(Fmt.timecode(t))"
+            }
+            out.replaceSubrange(range, with: "[↗ \(name)](\(url))")
+        }
+        return out
+    }
+}
+
+// MARK: - one post
+
+struct MessageRow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+    let message: Message
+    var showHeader = true
+    var highlighted = false
+    var onReact: (String) -> Void = { _ in }
+    var onEdit: () -> Void = {}
+    var onDelete: () -> Void = {}
+    @State private var hovering = false
+
+    static let quickReactions = ["👍", "👀", "✅", "❤️", "😂", "🔥"]
+
+    private var mine: Bool { message.author?.id == model.me?.id }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            if showHeader {
+                Avatar(member: message.author, size: 34)
+            } else {
+                Text(Fmt.time(message.date)).font(.system(size: 9).monospacedDigit()).foregroundStyle(.tertiary)
+                    .frame(width: 34).padding(.top, 3)
+                    .opacity(hovering ? 1 : 0)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                if showHeader {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(message.author?.name ?? "Someone").fontWeight(.semibold)
+                        if message.author?.isAgent == true {
+                            Text("AGENT").font(.system(size: 9, weight: .heavy)).tracking(0.5)
+                                .padding(.horizontal, 5).padding(.vertical, 1)
+                                .background(Color.accentColor.opacity(0.15), in: Capsule())
+                                .foregroundStyle(.tint)
+                        }
+                        Text(Fmt.time(message.date)).font(.caption).foregroundStyle(.secondary)
+                            .help(message.date.formatted(date: .complete, time: .shortened))
+                        if message.editedAt != nil && !message.isDailies {
+                            Text("edited").font(.caption2).foregroundStyle(.tertiary)
+                        }
+                    }
+                }
+                if message.deleted {
+                    Text("Message deleted").italic().foregroundStyle(.secondary)
+                } else if let spec = message.chart {
+                    if let caption = message.chartCaption {
+                        MessageText(text: caption, attachments: message.attachments)
+                    }
+                    ChartCard(spec: spec, height: 260)
+                        .frame(maxWidth: 640, alignment: .leading)
+                        .overlay(alignment: .topTrailing) {
+                            Button {
+                                openWindow(id: "chart", value: ChartWindowRef(message: message.id, channel: message.channelId))
+                            } label: {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right").font(.caption.weight(.semibold))
+                                    .padding(10).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).foregroundStyle(.secondary)
+                            .help("Open the chart and its data in a window")
+                        }
+                } else if !message.body.isEmpty {
+                    MessageText(text: message.body, attachments: message.attachments)
+                        .font(message.isDailies ? .callout : .body)
+                }
+                if !message.attachments.isEmpty {
+                    AttachmentsView(message: message)
+                }
+                if !message.reactions.isEmpty {
+                    ReactionsRow(reactions: message.reactions, onReact: onReact)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, showHeader ? 8 : 2)
+        .background(highlighted ? Color.accentColor.opacity(0.10) : hovering ? Color.primary.opacity(0.04) : .clear)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .overlay(alignment: .topTrailing) {
+            if hovering && !message.deleted { actions.padding(.trailing, 16).offset(y: -10) }
+        }
+        .contextMenu {
+            Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } }
+            Button("Copy Text") { Pasteboard.copy(message.body) }
+            Button("Copy Link for Agents") { Pasteboard.copy("messageboard://thread/\(message.threadId ?? message.id)") }
+            if let spec = message.chart {
+                Button("Copy Data as CSV") { Pasteboard.copy(spec.csv) }
+            }
+            if mine && !message.deleted && !message.isDailies {
+                Divider()
+                Button("Edit…") { onEdit() }
+                Button("Delete", role: .destructive) { onDelete() }
+            }
+        }
+    }
+
+    /// Slack-style: quick reactions and a menu, floating over the post's corner on hover.
+    private var actions: some View {
+        HStack(spacing: 0) {
+            ForEach(Self.quickReactions.prefix(4), id: \.self) { e in
+                Button { onReact(e) } label: { Text(e).frame(width: 26, height: 22) }
+                    .buttonStyle(.plain).help("React \(e)")
+            }
+            Divider().frame(height: 16).padding(.horizontal, 2)
+            Menu {
+                Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } }
+                Button("Copy Text") { Pasteboard.copy(message.body) }
+                Button("Copy Link for Agents") { Pasteboard.copy("messageboard://thread/\(message.threadId ?? message.id)") }
+                if let spec = message.chart {
+                    Button("Copy Data as CSV") { Pasteboard.copy(spec.csv) }
+                }
+                if mine && !message.deleted && !message.isDailies {
+                    Divider()
+                    Button("Edit…") { onEdit() }
+                    Button("Delete", role: .destructive) { onDelete() }
+                }
+            } label: { Image(systemName: "ellipsis") }
+                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
+                .frame(width: 26, height: 22)
+        }
+        .padding(.horizontal, 4).padding(.vertical, 2)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(.quaternary))
+        .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
+    }
+}
+
+struct ReactionsRow: View {
+    let reactions: [Reaction]
+    var onReact: (String) -> Void
+
+    var body: some View {
+        FlowRow(spacing: 6) {
+            ForEach(reactions, id: \.emoji) { r in
+                Button { onReact(r.emoji) } label: {
+                    HStack(spacing: 4) {
+                        Text(r.emoji)
+                        Text("\(r.count)").font(.caption.monospacedDigit().weight(.semibold))
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 2)
+                    .background(r.mine ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12), in: Capsule())
+                    .overlay(Capsule().stroke(r.mine ? Color.accentColor.opacity(0.6) : .clear, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .help(r.handles.map { "@\($0)" }.joined(separator: ", "))
+            }
+        }
+    }
+}
+
+/// Wraps children onto new lines.
+struct FlowRow: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0, maxX: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > 0 && x + s.width > width { x = 0; y += rowH + spacing; rowH = 0 }
+            x += s.width + spacing
+            maxX = max(maxX, x - spacing)
+            rowH = max(rowH, s.height)
+        }
+        return CGSize(width: min(maxX, width), height: y + rowH)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, rowH: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + s.width > bounds.maxX { x = bounds.minX; y += rowH + spacing; rowH = 0 }
+            v.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s))
+            x += s.width + spacing
+            rowH = max(rowH, s.height)
+        }
+    }
+}
+
+// MARK: - attachments
+
+/// Click opens the file in the thread's column (← → to page through the thread's files);
+/// the context menu opens it in a window of its own.
+struct AttachmentLink<Label: View>: View {
+    @Environment(\.openWindow) private var openWindow
+    let attachment: Attachment
+    let message: Message
+    @ViewBuilder var label: Label
+
+    var body: some View {
+        NavigationLink(value: attachment.route(in: message)) { label }
+            .buttonStyle(.plain)
+            .contextMenu {
+                Button("Open in New Window") {
+                    openWindow(id: "file", value: FileWindow(asset: attachment.asset.id, version: attachment.version?.id,
+                                                             thread: message.threadId ?? message.id))
+                }
+                Button("Copy Link for Agents") {
+                    Pasteboard.copy(AppModel.link(asset: attachment.asset.id, version: attachment.version?.id))
+                }
+            }
+            .help(attachment.asset.title)
+    }
+}
+
+struct AttachmentsView: View {
+    let message: Message
+
+    var body: some View {
+        let atts = message.attachments
+        if atts.count == 1, let only = atts.first {
+            AttachmentLink(attachment: only, message: message) { AttachmentCard(attachment: only) }
+        } else {
+            let shown = Array(atts.prefix(8))
+            let extra = message.attachmentCount - shown.count
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(118), spacing: 4), count: 4), alignment: .leading, spacing: 4) {
+                ForEach(Array(shown.enumerated()), id: \.offset) { i, att in
+                    if i == shown.count - 1 && extra > 0 {
+                        NavigationLink(value: Route.message(message.id)) {
+                            AttachmentTile(attachment: att)
+                                .overlay { Color.black.opacity(0.55) }
+                                .overlay { Text("+\(extra + 1)").font(.title3.bold()).foregroundStyle(.white) }
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        AttachmentLink(attachment: att, message: message) { AttachmentTile(attachment: att) }
+                    }
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+    }
+}
+
+struct AttachmentTile: View {
+    let attachment: Attachment
+
+    var body: some View {
+        ZStack {
+            if attachment.asset.kind == "audio" {
+                RemoteImage(file: attachment.version?.file("waveform"), maxPixel: 320, contentMode: .fit)
+                    .padding(4).background(Color(white: 0.1))
+            } else {
+                RemoteImage(file: attachment.thumb, maxPixel: 320)
+            }
+        }
+        .fillBox(1)
+        .overlay(alignment: .bottomLeading) {
+            if attachment.asset.kind != "image" {
+                Image(systemName: Kind.icon(attachment.asset.kind)).font(.caption2.weight(.bold))
+                    .foregroundStyle(.white).padding(4)
+                    .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 4)).padding(4)
+            }
+        }
+    }
+}
+
+struct AttachmentCard: View {
+    let attachment: Attachment
+
+    var body: some View {
+        let a = attachment.asset, v = attachment.version
+        let aspect = min(max((v?.thumb?.aspect ?? 16 / 9), 0.75), 2.2)
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack {
+                if a.kind == "audio" {
+                    RemoteImage(file: v?.file("waveform"), maxPixel: 900, contentMode: .fit)
+                        .padding(.horizontal, 10).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(white: 0.1))
+                } else {
+                    RemoteImage(file: attachment.thumb, maxPixel: 900)
+                }
+            }
+            .fillBox(a.kind == "audio" ? 3 : aspect)
+            .overlay {
+                if ["video", "timeline", "audio"].contains(a.kind) {
+                    Image(systemName: "play.fill").font(.title2).foregroundStyle(.white)
+                        .padding(14).background(.black.opacity(0.45), in: Circle())
+                }
+            }
+            .overlay(alignment: .topLeading) { KindBadge(kind: a.kind).padding(8) }
+            .overlay(alignment: .bottomTrailing) {
+                if let d = v?.duration, a.kind != "image" {
+                    Text(Fmt.timecode(d)).font(.caption2.monospacedDigit().weight(.semibold))
+                        .padding(.horizontal, 6).padding(.vertical, 3)
+                        .background(.black.opacity(0.6), in: Capsule()).foregroundStyle(.white).padding(8)
+                }
+            }
+            HStack {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(a.title).font(.callout.weight(.semibold)).lineLimit(1)
+                    Text(a.path).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+                if let v, v.number > 1 { Text("v\(v.number)").font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(.quaternary.opacity(0.5))
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(.quaternary))
+        .frame(maxWidth: 420, alignment: .leading)
+    }
+}
+
+// MARK: - composer
+
+/// Return sends, ⌥Return or ⇧Return for a new line. Files come from the paperclip, a drop
+/// anywhere on the thread, or ⌘V.
+struct Composer: View {
+    @Environment(AppModel.self) private var model
+    @Binding var text: String
+    @Binding var pending: [PendingUpload]
+    var placeholder: String
+    var sending: Bool
+    var onSend: () -> Void
+    @State private var importing = false
+    @FocusState private var focused: Bool
+
+    private var uploading: Bool { pending.contains { $0.result == nil && $0.error == nil } }
+    private var canSend: Bool {
+        !sending && !uploading && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                   || pending.contains { $0.result != nil })
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            MentionSuggestions(text: $text)
+            if !pending.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(pending) { p in PendingChip(upload: p) { pending.removeAll { $0.id == p.id } } }
+                    }
+                }
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                Button { importing = true } label: {
+                    Image(systemName: "paperclip").font(.system(size: 15, weight: .medium)).frame(width: 26, height: 26)
+                }
+                .buttonStyle(.plain).foregroundStyle(.secondary)
+                .help("Attach files (or drop them on the thread)")
+                TextField(placeholder, text: $text, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .lineLimit(1...10)
+                    .focused($focused)
+                    .onSubmit { if canSend { onSend() } }
+                    .onKeyPress(.return, phases: .down) { press in
+                        guard press.modifiers.contains(.shift) || press.modifiers.contains(.option) else { return .ignored }
+                        text += "\n"
+                        return .handled
+                    }
+                    .onPasteCommand(of: [.fileURL, .png, .tiff]) { providers in paste(providers) }
+                    .padding(.vertical, 5)
+                Button(action: onSend) {
+                    if sending || uploading { ProgressView().controlSize(.small).frame(width: 26, height: 26) } else {
+                        Image(systemName: "arrow.up.circle.fill").font(.system(size: 22))
+                            .foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.5))
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSend)
+                .help("Send (Return)")
+            }
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(focused ? Color.accentColor.opacity(0.6) : Color.secondary.opacity(0.25)))
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .background(.bar)
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            guard let api = model.api, let urls = try? result.get() else { return }
+            for url in urls { Uploader.start(url, api: api, into: $pending) }
+        }
+        .onAppear { focused = true }
+    }
+
+    private func paste(_ providers: [NSItemProvider]) {
+        guard let api = model.api else { return }
+        for p in providers {
+            if p.hasItemConformingToTypeIdentifier("public.file-url") {
+                _ = p.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url else { return }
+                    Task { @MainActor in Uploader.start(url, api: api, into: $pending) }
+                }
+            } else if p.canLoadObject(ofClass: NSImage.self) {
+                _ = p.loadObject(ofClass: NSImage.self) { image, _ in
+                    guard let image = image as? NSImage else { return }
+                    Task { @MainActor in Uploader.start(image: image, api: api, into: $pending) }
+                }
+            }
+        }
+    }
+}
+
+/// Member chips while the last word being typed starts with @. ⚡ marks agents that start
+/// working when mentioned.
+struct MentionSuggestions: View {
+    @Environment(AppModel.self) private var model
+    @Binding var text: String
+
+    private var query: String? {
+        guard let last = text.split(separator: " ", omittingEmptySubsequences: false).last?
+                .split(separator: "\n", omittingEmptySubsequences: false).last,
+              last.hasPrefix("@") else { return nil }
+        return String(last.dropFirst()).lowercased()
+    }
+
+    private var suggestions: [Member] {
+        guard let q = query else { return [] }
+        return model.members.filter { $0.id != model.me?.id && ($0.handle.hasPrefix(q) || $0.name.lowercased().hasPrefix(q)) }
+    }
+
+    var body: some View {
+        if !suggestions.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(suggestions) { m in
+                        Button { insert(m) } label: {
+                            HStack(spacing: 5) {
+                                Avatar(member: m, size: 18)
+                                Text("@\(m.handle)").font(.callout.weight(.medium))
+                                if m.wakes {
+                                    Image(systemName: "bolt.fill").font(.caption2).foregroundStyle(.tint)
+                                }
+                            }
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(.regularMaterial, in: Capsule())
+                            .overlay(Capsule().stroke(.quaternary))
+                        }
+                        .buttonStyle(.plain)
+                        .help(m.wakes ? "\(m.name) starts working when mentioned" : m.description ?? m.name)
+                    }
+                }
+            }
+        }
+    }
+
+    private func insert(_ m: Member) {
+        guard let at = text.lastIndex(of: "@") else { return }
+        text = String(text[..<at]) + "@\(m.handle) "
+    }
+}
+
+struct PendingChip: View {
+    let upload: PendingUpload
+    var onRemove: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Group {
+                if let img = upload.preview {
+                    Image(nsImage: img).resizable().scaledToFill()
+                } else {
+                    Rectangle().fill(.quaternary).overlay(Image(systemName: Kind.icon(upload.kind)).foregroundStyle(.secondary))
+                }
+            }
+            .frame(width: 52, height: 52)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay {
+                if upload.error != nil {
+                    RoundedRectangle(cornerRadius: 8).fill(.red.opacity(0.5))
+                        .overlay(Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.white))
+                } else if upload.result == nil {
+                    RoundedRectangle(cornerRadius: 8).fill(.black.opacity(0.4))
+                        .overlay(ProgressView(value: upload.progress).progressViewStyle(.circular).controlSize(.small).tint(.white))
+                }
+            }
+            .help(upload.error ?? upload.name)
+            Button(action: onRemove) {
+                Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, .black.opacity(0.6))
+            }
+            .buttonStyle(.plain)
+            .offset(x: 5, y: -5)
+        }
+        .padding(.top, 5)
+    }
+}
+
+// MARK: - agents at work
+
+/// "Scene is working on this…" while a woken agent's session runs, with Stop.
+struct WorkingRow: View {
+    @Environment(AppModel.self) private var model
+    let run: AgentRun
+    var onStop: () -> Void
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            HStack(spacing: 10) {
+                Avatar(member: model.members.first { $0.handle == run.handle }, size: 26)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(run.status == "cancelling" ? "Stopping \(run.name)…" : "\(run.name) is working on this…")
+                        .font(.callout.weight(.medium))
+                    Text(Fmt.timecode(run.elapsed)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if run.status == "running" {
+                    Button("Stop", role: .destructive, action: onStop).controlSize(.small)
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            .padding(.horizontal, 16)
+        }
+    }
+}

@@ -1,0 +1,368 @@
+import SwiftUI
+
+// The middle column: a channel's threads, the inbox, or search results.
+
+// MARK: - a channel's threads
+
+struct ThreadListView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav
+    let channelId: Int
+
+    @State private var channel: Channel?
+    @State private var threads: [ForumThread] = []
+    @State private var hasMore = false
+    @State private var loaded = false
+    @State private var error: String?
+
+    var body: some View {
+        List(selection: Binding(get: { nav.thread }, set: { if let id = $0 { nav.show(thread: id) } })) {
+            if let channel, channel.topic != nil || channel.isDM {
+                ChannelHeader(channel: channel)
+            }
+            ForEach(threads) { t in
+                ThreadRow(thread: t).tag(t.id)
+                    .contextMenu {
+                        Button("Copy Link for Agents") { Pasteboard.copy("messageboard://thread/\(t.id)") }
+                    }
+            }
+            if hasMore {
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity).task { await loadMore() }
+            }
+        }
+        .listStyle(.inset)
+        .navigationTitle(channel?.title ?? "")
+        .navigationSubtitle(channel.map { "\($0.threadCount ?? threads.count) threads" } ?? "")
+        .toolbar {
+            ToolbarItem {
+                Button { NotificationCenter.default.post(name: .newThread, object: nil) } label: {
+                    Label("New Thread", systemImage: "square.and.pencil")
+                }
+                .help("New thread (⌘N)")
+            }
+            ToolbarItem {
+                Button { Task { await markAllRead() } } label: { Label("Mark All Read", systemImage: "checkmark.circle") }
+                    .help("Mark all read")
+            }
+        }
+        .overlay {
+            if loaded && threads.isEmpty {
+                ContentUnavailableView {
+                    Label("No threads yet", systemImage: "text.bubble")
+                } description: {
+                    Text("Start one: give it a title, say what it's about, drop in files.")
+                } actions: {
+                    Button("Start a Thread") { NotificationCenter.default.post(name: .newThread, object: nil) }
+                        .buttonStyle(.borderedProminent)
+                }
+            } else if let error, threads.isEmpty {
+                ContentUnavailableView("Can't load", systemImage: "wifi.exclamationmark", description: Text(error))
+            }
+        }
+        .task { await load() }
+        .onChange(of: model.channelRevs[channelId]) { _, _ in Task { await load() } }
+        .onReceive(NotificationCenter.default.publisher(for: .refresh)) { _ in Task { await load() } }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(model.liveUpdates ? 60 : 8))
+                await load()
+            }
+        }
+    }
+
+    /// The first page again, keeping any older pages already loaded.
+    private func load() async {
+        guard let api = model.api else { return }
+        do {
+            async let ch = api.channel(channelId)
+            async let page = api.threads(in: channelId)
+            channel = try await ch
+            let p = try await page
+            let fresh = Set(p.threads.map(\.id))
+            let older = threads.filter { !fresh.contains($0.id) && ($0.lastPostId ?? 0) < (p.threads.last?.lastPostId ?? 0) }
+            let merged = p.threads + older
+            if merged != threads { threads = merged }
+            if !loaded { hasMore = p.hasMore }
+            loaded = true
+            error = nil
+            api.prefetchImages(threads.prefix(30).map { ($0.attachments.first?.thumb, 240) })
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func loadMore() async {
+        guard let api = model.api, let last = threads.last?.lastPostId else { return }
+        if let page = try? await api.threads(in: channelId, before: last) {
+            threads += page.threads.filter { t in !threads.contains { $0.id == t.id } }
+            hasMore = page.hasMore
+        } else {
+            hasMore = false
+        }
+    }
+
+    private func markAllRead() async {
+        guard let api = model.api, let newest = threads.compactMap(\.lastPostId).max() else { return }
+        try? await api.markRead(channel: channelId, upTo: newest)
+        await load()
+        await model.refreshBoard()
+    }
+}
+
+struct ChannelHeader: View {
+    let channel: Channel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let topic = channel.topic { Text(topic) }
+            if channel.isDM, let members = channel.members {
+                Text("Just \(members.map(\.name).joined(separator: " and ")).")
+            }
+        }
+        .font(.callout).foregroundStyle(.secondary)
+        .padding(.vertical, 4)
+        .selectionDisabled()
+    }
+}
+
+struct ThreadRow: View {
+    @Environment(AppModel.self) private var model
+    let thread: ForumThread
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Avatar(member: thread.author, size: 28)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(thread.title)
+                        .fontWeight(thread.unread > 0 ? .semibold : .regular)
+                        .lineLimit(2)
+                    Spacer(minLength: 6)
+                    Text(Fmt.ago(thread.lastPostAt)).font(.caption).foregroundStyle(.secondary)
+                }
+                if let sync = thread.sync {
+                    Label("Auto-synced from \(sync.path)", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.caption2.weight(.medium)).foregroundStyle(.tint).lineLimit(1)
+                }
+                if !line.isEmpty {
+                    Text(line).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                }
+                HStack(spacing: 10) {
+                    if thread.replyCount > 0 { Label("\(thread.replyCount)", systemImage: "bubble.left") }
+                    if thread.attachmentCount > 0 { Label("\(thread.attachmentCount)", systemImage: "paperclip") }
+                    Spacer(minLength: 0)
+                    if thread.mentions > 0 {
+                        Text("@\(thread.mentions)").font(.caption2.weight(.bold)).foregroundStyle(.white)
+                            .padding(.horizontal, 6).padding(.vertical, 1).background(Color.red, in: Capsule())
+                    } else if thread.unread > 0 {
+                        Text("\(thread.unread) new").font(.caption2.weight(.bold)).foregroundStyle(.white)
+                            .padding(.horizontal, 6).padding(.vertical, 1).background(Color.accentColor, in: Capsule())
+                    }
+                }
+                .font(.caption).foregroundStyle(.secondary)
+            }
+            if let thumb = thread.attachments.first?.thumb {
+                RemoteImage(file: thumb, maxPixel: 240)
+                    .frame(width: 44, height: 44)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    /// The latest post ("James: looks good"), else how the thread starts.
+    private var line: String {
+        if let last = thread.lastPost {
+            let who = last.author == model.me?.handle ? "You" : last.authorName
+            return "\(who): \(last.body)"
+        }
+        return thread.preview
+    }
+}
+
+// MARK: - inbox
+
+struct InboxListView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav
+    @Environment(\.controlActiveState) private var active
+    @State private var items: [InboxItem] = []
+    @State private var selection: Int?
+    @State private var error: String?
+    @State private var loaded = false
+
+    var body: some View {
+        List(selection: $selection) {
+            ForEach(items) { item in
+                InboxRow(item: item, channel: model.channels.first { $0.id == item.message.channelId }?.title ?? "")
+                    .tag(item.id)
+            }
+        }
+        .listStyle(.inset)
+        .navigationTitle("Inbox")
+        .navigationSubtitle(model.inboxUnread > 0 ? "\(model.inboxUnread) new" : "")
+        .onChange(of: selection) { _, id in
+            guard let item = items.first(where: { $0.id == id }) else { return }
+            nav.show(thread: item.threadId ?? item.message.threadId ?? item.message.id, focus: item.message.id)
+        }
+        .overlay {
+            if loaded && items.isEmpty {
+                ContentUnavailableView("Nothing for you yet", systemImage: "tray",
+                                       description: Text("Mentions, direct messages and replies in your threads show up here."))
+            } else if let error, items.isEmpty {
+                ContentUnavailableView("Can't load", systemImage: "wifi.exclamationmark", description: Text(error))
+            }
+        }
+        .onChange(of: model.changeEtag) { _, _ in Task { await load() } }
+        .onChange(of: active) { _, now in if now == .key { Task { await load() } } }
+        .onReceive(NotificationCenter.default.publisher(for: .refresh)) { _ in Task { await load() } }
+        .task {
+            while !Task.isCancelled {
+                await load()
+                try? await Task.sleep(for: .seconds(model.liveUpdates ? 60 : 8))
+            }
+        }
+    }
+
+    private func load() async {
+        guard let api = model.api else { return }
+        do {
+            let page = try await api.inbox()
+            if page.items != items { items = page.items }
+            error = nil
+            loaded = true
+            // seen while the window is in front; the unread dots stay until the next load
+            if active == .key, let newest = page.items.first?.message.id, page.unread > 0 {
+                try? await api.inboxSeen(upTo: newest)
+                await model.refreshBoard()
+            }
+        } catch { self.error = error.localizedDescription }
+    }
+}
+
+struct InboxRow: View {
+    let item: InboxItem
+    let channel: String
+
+    var body: some View {
+        let m = item.message
+        HStack(alignment: .top, spacing: 10) {
+            Avatar(member: m.author, size: 28)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 5) {
+                    Image(systemName: icon).font(.caption2).foregroundStyle(.tint)
+                    Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
+                    Spacer()
+                    Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary)
+                    if item.unread { Circle().fill(Color.accentColor).frame(width: 7, height: 7) }
+                }
+                if let title = item.threadTitle {
+                    Text(title).fontWeight(.semibold).lineLimit(1)
+                }
+                (Text(m.author?.name ?? "Someone").fontWeight(.medium).foregroundStyle(.primary)
+                 + Text(m.body.isEmpty ? "" : "  ") + Text(MessageText.attributed(m.body)).foregroundStyle(.secondary))
+                    .font(.callout).lineLimit(2)
+                if m.attachmentCount > 0 {
+                    Label("\(m.attachmentCount) attachment\(m.attachmentCount == 1 ? "" : "s")", systemImage: "paperclip")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var icon: String {
+        switch item.why {
+        case "mention": return "at"
+        case "dm": return "bubble.left.fill"
+        default: return "arrowshape.turn.up.left.fill"
+        }
+    }
+
+    private var label: String {
+        switch item.why {
+        case "mention": return "Mentioned you in \(channel)"
+        case "dm": return "Direct message"
+        default: return "New in your thread in \(channel)"
+        }
+    }
+}
+
+// MARK: - search
+
+struct SearchResultsView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav
+    let query: String
+    @State private var results: SearchResults?
+    @State private var error: String?
+
+    var body: some View {
+        List {
+            if let results {
+                if !results.messages.isEmpty {
+                    Section("Posts") {
+                        ForEach(results.messages) { m in
+                            Button { nav.show(thread: m.threadId ?? m.id, focus: m.id) } label: {
+                                HStack(alignment: .top, spacing: 10) {
+                                    Avatar(member: m.author, size: 24)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack {
+                                            Text(m.author?.name ?? "Someone").font(.callout.weight(.semibold))
+                                            Text(model.channels.first { $0.id == m.channelId }?.title ?? "")
+                                                .font(.caption).foregroundStyle(.secondary)
+                                            Spacer()
+                                            Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                        if let title = m.title { Text(title).font(.callout.weight(.medium)) }
+                                        Text(MessageText.attributed(m.body)).font(.callout).foregroundStyle(.secondary)
+                                            .lineLimit(3)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                if !results.assets.isEmpty {
+                    Section("Files") {
+                        ForEach(results.assets) { a in
+                            Button { nav.detailPath.append(.asset(a.id)) } label: {
+                                HStack(spacing: 10) {
+                                    RemoteImage(file: a.latest?.thumb, maxPixel: 160)
+                                        .frame(width: 36, height: 36).clipShape(RoundedRectangle(cornerRadius: 5))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(a.title).font(.callout.weight(.medium)).lineLimit(1)
+                                        Text(a.path).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    }
+                                    Spacer()
+                                    KindBadge(kind: a.kind)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.inset)
+        .navigationTitle("Search")
+        .overlay {
+            if let results, results.messages.isEmpty && results.assets.isEmpty {
+                ContentUnavailableView.search(text: query)
+            } else if results == nil && error == nil {
+                ProgressView()
+            } else if let error {
+                ContentUnavailableView("Can't search", systemImage: "wifi.exclamationmark", description: Text(error))
+            }
+        }
+        .task(id: query) {
+            try? await Task.sleep(for: .milliseconds(250))   // wait for typing to pause
+            guard !Task.isCancelled, let api = model.api else { return }
+            do {
+                results = try await api.search(query)
+                error = nil
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+}

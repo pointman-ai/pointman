@@ -1,0 +1,104 @@
+# Generate the Xcode project with:  cd macos && xcodegen
+# The Mac app compiles the iOS app's platform-neutral files in place (models, API client,
+# app model, formatting, player); everything that needs AppKit lives in MessageBoardMac/.
+name: MessageBoardMac
+options:
+  bundleIdPrefix: ai.aurelio
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: false
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: 73UM3JNDJ3
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    ENABLE_HARDENED_RUNTIME: YES
+targets:
+  MessageBoardMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: MessageBoardMac
+      - path: ../ios/MessageBoard/Models
+        group: Shared
+      - path: ../ios/MessageBoard/Networking/API.swift
+        group: Shared
+      - path: ../ios/MessageBoard/App/AppModel.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Support/Keychain.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Support/Format.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Viewers/PlayerModel.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Viewers/TimelineStrip.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Charts
+        group: Shared
+    settings:
+      base:
+        PRODUCT_NAME: Message Board
+        PRODUCT_BUNDLE_IDENTIFIER: ai.aurelio.messageboard.mac
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: MessageBoardMac/Info.plist
+        CODE_SIGN_ENTITLEMENTS: MessageBoardMac/MessageBoardMac.entitlements
+        COMBINE_HIDPI_IMAGES: YES
+    info:
+      path: MessageBoardMac/Info.plist
+      properties:
+        CFBundleName: Message Board
+        CFBundleDisplayName: Message Board
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.social-networking
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        NSHumanReadableCopyright: Aurelio AI
+        NSAppTransportSecurity:
+          # a local board talks plain HTTP to the Mac; the Hetzner server uses HTTPS
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: Message Board connects to a board running on this Mac or your local network.
+        CFBundleURLTypes:
+          - CFBundleURLName: ai.aurelio.messageboard.mac
+            CFBundleURLSchemes: [messageboard, dailies]
+        # where the board lives if the saved server can't be reached (it moved there from the Mac)
+        MBFallbackServer: https://board.aurelio.ai
+    entitlements:
+      path: MessageBoardMac/MessageBoardMac.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+        com.apple.security.files.user-selected.read-write: true
+        com.apple.security.files.downloads.read-write: true
+  MessageBoardMacTests:
+    # talks to a running board: TEST_RUNNER_MB_SERVER / TEST_RUNNER_MB_TOKEN (skipped otherwise)
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: MessageBoardMacTests
+    dependencies:
+      - target: MessageBoardMac
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.aurelio.messageboard.mac.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Message Board.app/Contents/MacOS/Message Board
+        BUNDLE_LOADER: $(TEST_HOST)
+schemes:
+  MessageBoardMac:
+    build:
+      targets:
+        MessageBoardMac: all
+        MessageBoardMacTests: [test]
+    test:
+      targets:
+        - MessageBoardMacTests
+    run:
+      config: Debug
+    archive:
+      config: Release

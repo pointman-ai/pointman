@@ -1,0 +1,65 @@
+import Foundation
+import Observation
+import SwiftUI
+
+/// What the sidebar shows as selected.
+enum SidebarItem: Hashable {
+    case inbox
+    case channel(Int)
+}
+
+/// A file opened in a window of its own.
+struct FileWindow: Codable, Hashable {
+    let asset: Int
+    var version: Int? = nil
+    var thread: Int? = nil
+    var seek: Double? = nil
+}
+
+/// Where the main window is: the sidebar's selection, the thread open in the middle column's
+/// place, and anything pushed on top of that thread (a file, every file of a post).
+/// The phone keeps a stack per tab in AppModel.paths; the Mac's three columns live here.
+@MainActor
+@Observable
+final class Navigator {
+    var sidebar: SidebarItem? = .inbox
+    var thread: Int?
+    /// a post to scroll to and highlight in the open thread
+    var focus: Int?
+    var detailPath: [Route] = []
+    var search = ""
+
+    /// Something from outside (a link, a notification, a search result): go there.
+    func open(_ route: Route) {
+        switch route {
+        case .channel(let id, let focus):
+            sidebar = .channel(id)
+            if let focus { show(thread: focus) } else { thread = nil; detailPath = [] }
+        case .thread(let id, let focus):
+            show(thread: id, focus: focus)
+        case .asset, .message:
+            detailPath.append(route)
+        case .folder, .requests:
+            break
+        }
+    }
+
+    func show(thread id: Int, focus: Int? = nil) {
+        if thread != id { detailPath = [] }
+        thread = id
+        self.focus = focus
+    }
+
+    /// messageboard://… links: files, threads and channels open here; anything else isn't ours.
+    func handle(_ url: URL) -> Bool {
+        guard var route = AppModel.route(for: url) else { return false }
+        // messageboard://asset/12?thread=40: step through the thread's files from there
+        if case .asset(let id, let seek, let version, nil) = route,
+           let thread = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+               .first(where: { $0.name == "thread" })?.value.flatMap(Int.init) {
+            route = .asset(id, seek: seek, version: version, thread: thread)
+        }
+        open(route)
+        return true
+    }
+}
