@@ -226,6 +226,24 @@ def prompt_v3(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
     return prompt_v2(handle, items, threads, mention_rule=True)
 
 
+def item_lines(i: dict, thread: list[dict]) -> list[str]:
+    """One new post as a wake prompt (or a session's channel) shows it: where it is and the
+    thread's title, what it says, the thread so far, and how to reply."""
+    root = i.get("root") or i["thread_id"] or i["id"]
+    where = f"DM with @{i['author']}" if i["channel"] == "a DM" else i["channel"]
+    title = i.get("title") or ""
+    lines = [f"[{i['id']}] {i['why']} from @{i['author']} in {where} › “{title}” (thread {root}):"]
+    body = " ".join(i["body"].split())
+    cut = len(body) > PROMPT_BODY or (i.get("length") or 0) > len(i["body"])
+    lines.append("    " + body[:PROMPT_BODY] + (f" … (cut short: get_message({i['id']}) has all of it)" if cut else ""))
+    earlier = [m for m in thread if m["id"] != i["id"]][-6:]
+    if earlier:
+        lines.append("    thread so far:")
+        lines += [f"      @{m['author']}: {' '.join(m['body'].split())[:240]}" for m in earlier]
+    lines.append(f"    → reply with post_message(thread_id={root}, text=...)")
+    return lines
+
+
 def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | None = None) -> str:
     """The forum: each message comes with its thread's title, and the reply goes in that thread."""
     threads = dict(threads or {})
@@ -237,18 +255,7 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
              "started automatically for these new posts (already taken from your inbox; the thread so far is "
              "included):", ""]
     for i in items[:PROMPT_ITEMS]:
-        root = i.get("root") or i["thread_id"] or i["id"]
-        where = f"DM with @{i['author']}" if i["channel"] == "a DM" else i["channel"]
-        title = i.get("title") or ""
-        lines.append(f"[{i['id']}] {i['why']} from @{i['author']} in {where} › “{title}” (thread {root}):")
-        body = " ".join(i["body"].split())
-        cut = len(body) > PROMPT_BODY or (i.get("length") or 0) > len(i["body"])
-        lines.append("    " + body[:PROMPT_BODY] + (f" … (cut short: get_message({i['id']}) has all of it)" if cut else ""))
-        earlier = [m for m in threads.get(root, []) if m["id"] != i["id"]][-6:]
-        if earlier:
-            lines.append("    thread so far:")
-            lines += [f"      @{m['author']}: {' '.join(m['body'].split())[:240]}" for m in earlier]
-        lines.append(f"    → reply with post_message(thread_id={root}, text=...)")
+        lines += item_lines(i, threads.get(i.get("root") or i["thread_id"] or i["id"], []))
         lines.append("")
     if len(items) > PROMPT_ITEMS:
         lines += [f"(… and {len(items) - PROMPT_ITEMS} more still in your inbox: check_inbox shows them)", ""]

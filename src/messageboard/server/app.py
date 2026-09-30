@@ -433,14 +433,18 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         finally:
             conn.close()
 
-    def principal(authorization: str | None = Header(default=None),
-                  conn: sqlite3.Connection = Depends(get_db)) -> Principal:
+    def token_principal(authorization: str | None = Header(default=None),
+                        conn: sqlite3.Connection = Depends(get_db)) -> Principal:
+        """Whoever's token it is, agents included (only a session's channel uses this alone)."""
         if not authorization or not authorization.lower().startswith("bearer "):
             raise HTTPException(401, "missing bearer token")
         token = authorization.split(" ", 1)[1].strip()
         p = principal_for_token(conn, token)
         if p is None:
             raise HTTPException(401, "unknown token")
+        return p
+
+    def principal(p: Principal = Depends(token_principal)) -> Principal:
         if p.kind == "agent" and p.role not in ("daemon", "admin") and not AGENT_REST:
             # agents use the board through MCP (where each session is identified), never the REST API
             raise HTTPException(403, "agents use the Message Board through its MCP server (/mcp), not the REST API")
@@ -1984,6 +1988,40 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return {"ok": True}
 
     ctx.sessions_waking = sessions.waking
+
+    # ------------------------------------------------------------ Claude Code channels (agent/channel.py)
+
+    @app.get("/api/channel/next")
+    async def channel_next(session_id: str, after: int | None = None, name: str | None = None,
+                           cwd: str | None = None, wait: float = Query(50, ge=0, le=55),
+                           p: Principal = Depends(token_principal), conn=Depends(get_db)):
+        """Long poll for a session's channel (`mb channel`, with the session's own board token):
+        its new mentions, DMs and people's replies in its threads, taken from its inbox as
+        they're handed over. While it polls, the Mac doesn't start a copy of the session for
+        them. The first call (no `after`) only returns where to start: what was already waiting
+        stays for check_inbox."""
+        until = db.now() + wait + 30        # attached until then, unless it polls again
+        mid = await asyncio.to_thread(sessions.attach, conn, session_id, p.member_id, name, cwd, until)
+        if mid is None:
+            raise HTTPException(403, "that session uses another member's token")
+        handle = board.member(conn, mid)["handle"]
+        if after is None:
+            return {"handle": handle, "items": [],
+                    "cursor": conn.execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()[0]}
+        deadline = time.monotonic() + wait
+        while True:
+            seen = changes.version
+            after, items = await asyncio.to_thread(board.channel_take, conn, mid, after)
+            left = deadline - time.monotonic()
+            if items or left <= 0 or changes.closing:
+                return {"handle": handle, "items": items, "cursor": after}
+            await changes.wait(seen, min(left, 10))
+
+    @app.delete("/api/channel/{session_id}")
+    def channel_closed(session_id: str, p: Principal = Depends(token_principal), conn=Depends(get_db)):
+        """The session's channel stopped: the Mac wakes it for mentions again."""
+        sessions.detach(conn, session_id, p.member_id)
+        return {"ok": True}
 
     @app.post("/api/runs")
     def start_run(body: RunIn, p: Principal = Depends(agent), conn=Depends(get_db)):
