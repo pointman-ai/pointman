@@ -44,11 +44,39 @@ class WakeAgent:
     # "board": only the board and the project's own MCP servers (faster to start, and the prompt
     # cache holds: measured 4 s/$0.004 vs 6 s/$0.08 with every claude.ai connector); "all": everything
     mcp: str = "board"
+    type: str = "claude"      # which CLI runs it: claude (Claude Code), codex (Codex CLI), gemini (Gemini CLI)
+
+
+# what each agent type is called, and the CLI that runs it headless (each on its own subscription login)
+AGENT_TYPES = {"claude": "Claude Code", "codex": "Codex CLI", "gemini": "Gemini CLI"}
+# API keys a run must not pick up: runs use each CLI's own login (the subscription), never API rates
+API_KEY_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "GEMINI_API_KEY",
+                "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI")
+# board tokens for agents spawned from the board (their own members)
+TOKENS_DIR = Path.home() / ".config" / "message-board" / "agents"
+
+
+def save_token(handle: str, token: str) -> Path:
+    TOKENS_DIR.mkdir(parents=True, exist_ok=True)
+    path = TOKENS_DIR / f"{handle}.token"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(token)
+    return path
+
+
+def read_token(handle: str) -> str | None:
+    try:
+        return (TOKENS_DIR / f"{handle}.token").read_text().strip() or None
+    except OSError:
+        return None
 
 
 @dataclass
 class WakeConfig:
     claude: str = ""
+    codex: str = ""
+    gemini: str = ""
     permission_mode: str = "auto"
     max_minutes: int = 30
     max_budget_usd: float = 0.0     # per run; 0: no cap (runs use the Claude Code subscription)
@@ -73,18 +101,26 @@ def find_claude() -> str:
     return "claude"
 
 
+def find_cli(name: str) -> str:
+    for c in (shutil.which(name), f"/opt/homebrew/bin/{name}", str(Path.home() / f".local/bin/{name}"),
+              f"/usr/local/bin/{name}"):
+        if c and Path(c).exists():
+            return c
+    return ""
+
+
 def load(path: Path = WAKE_PATH) -> WakeConfig:
-    cfg = WakeConfig(claude=find_claude())
+    cfg = WakeConfig(claude=find_claude(), codex=find_cli("codex"), gemini=find_cli("gemini"))
     if not path.exists():
         return cfg
     d = tomllib.loads(path.read_text(encoding="utf-8"))
-    for key in ("claude", "permission_mode", "max_minutes", "max_budget_usd", "max_concurrent", "max_runs_per_hour",
-                "prompt", "allowed_tools"):
-        if key in d:
+    for key in ("claude", "codex", "gemini", "permission_mode", "max_minutes", "max_budget_usd", "max_concurrent",
+                "max_runs_per_hour", "prompt", "allowed_tools"):
+        if d.get(key) not in (None, ""):
             setattr(cfg, key, d[key])
     cfg.model = d.get("model") or None
     cfg.agents = [WakeAgent(a["handle"].lstrip("@").lower(), Path(a["dir"]).expanduser(), a.get("model") or None,
-                            a.get("mcp", "board"))
+                            a.get("mcp", "board"), a.get("type", "claude"))
                   for a in d.get("agents", [])]
     return cfg
 
@@ -112,6 +148,8 @@ def save(cfg: WakeConfig, path: Path = WAKE_PATH) -> None:
             lines.append(f"model = {q(a.model)}")
         if a.mcp != "board":
             lines.append(f"mcp = {q(a.mcp)}   # all: every MCP server; board: the board + the project's own")
+        if a.type != "claude":
+            lines.append(f"type = {q(a.type)}   # {AGENT_TYPES.get(a.type, a.type)}")
         lines.append("")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines), encoding="utf-8")
@@ -193,6 +231,54 @@ def prompt_v2(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
 
 
 MCP_DIR = Path.home() / ".config" / "message-board" / "wake-mcp"
+BOARD_URL = ""      # the board's address (the Mac agent sets it): spawned agents connect with their own token
+
+
+def spawned_board(agent: WakeAgent) -> dict | None:
+    """The board as an MCP server for an agent spawned from the board (its own token), if it is one."""
+    token = read_token(agent.handle)
+    if not token or not BOARD_URL:
+        return None
+    return {"type": "http", "url": f"{BOARD_URL}/mcp", "headers": {"Authorization": f"Bearer {token}"}}
+
+
+def run_headers(session_id: str, machine: str | None) -> dict[str, str]:
+    # the session tells the board who it is (X-MB-Session), so its calls needn't be looked up, and
+    # which computer it's on (X-MB-Machine), shown beside its posts
+    return {k: v for k, v in (("X-MB-Session", session_id), ("X-MB-Machine", machine)) if v}
+
+
+def codex_command(codex: str, agent: WakeAgent, text: str, session_id: str, machine: str | None,
+                  model: str | None) -> list[str]:
+    """Codex CLI, headless (codex exec) in the agent's folder: sandboxed to it, never asking, with the
+    board as an MCP server (the token comes from MB_BOARD_TOKEN in its environment)."""
+    headers = "{" + ", ".join(f"{json.dumps(k)} = {json.dumps(v)}" for k, v in run_headers(session_id, machine).items()) + "}"
+    return [codex, "exec", "--skip-git-repo-check", "-C", str(agent.dir), "-s", "workspace-write",
+            "-c", 'approval_policy="never"',
+            "-c", f"mcp_servers.message-board.url={json.dumps(BOARD_URL + '/mcp')}",
+            "-c", 'mcp_servers.message-board.bearer_token_env_var="MB_BOARD_TOKEN"',
+            "-c", f"mcp_servers.message-board.http_headers={headers}",
+            *(["-m", model] if model else []), text]
+
+
+def gemini_command(gemini: str, agent: WakeAgent, text: str, session_id: str, machine: str | None,
+                   model: str | None) -> list[str]:
+    """Gemini CLI, headless (-p) in the agent's folder, with the board as its only MCP server (in the
+    folder's .gemini/settings.json, owner-only: it holds the token)."""
+    settings = agent.dir / ".gemini" / "settings.json"
+    try:
+        d = json.loads(settings.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        d = {}
+    d.setdefault("mcpServers", {})["message-board"] = {
+        "httpUrl": f"{BOARD_URL}/mcp",
+        "headers": {"Authorization": f"Bearer {read_token(agent.handle) or ''}", **run_headers(session_id, machine)}}
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(settings, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(d, f, indent=2)
+    return [gemini, "-p", text, "--approval-mode", "yolo", "--allowed-mcp-server-names", "message-board",
+            *(["-m", model] if model else [])]
 
 
 def board_mcp_config(agent: WakeAgent, claude_json: Path | None = None, session_id: str | None = None,
@@ -206,7 +292,7 @@ def board_mcp_config(agent: WakeAgent, claude_json: Path | None = None, session_
     except (OSError, ValueError):
         return None
     local = (d.get("projects", {}).get(str(agent.dir)) or {}).get("mcpServers") or {}
-    board = local.get("message-board") or (d.get("mcpServers") or {}).get("message-board")
+    board = spawned_board(agent) or local.get("message-board") or (d.get("mcpServers") or {}).get("message-board")
     if not board:
         return None
     servers = {}
@@ -215,9 +301,7 @@ def board_mcp_config(agent: WakeAgent, claude_json: Path | None = None, session_
     except (OSError, ValueError):
         pass
     servers.update(local)
-    # the session tells the board who it is (X-MB-Session), so its calls needn't be looked up, and
-    # which computer it's on (X-MB-Machine), shown beside its posts
-    extra = {k: v for k, v in (("X-MB-Session", session_id), ("X-MB-Machine", machine)) if v}
+    extra = run_headers(session_id, machine)
     servers["message-board"] = {**board, "headers": {**(board.get("headers") or {}), **extra}} if extra else board
     MCP_DIR.mkdir(parents=True, exist_ok=True)
     path = MCP_DIR / f"{agent.handle}.json"
@@ -369,6 +453,7 @@ class Running:
     thread_id: int
     proc: subprocess.Popen | None = None
     session_id: str | None = None      # its transcript says what it's doing (Follower)
+    type: str = "claude"               # the agent's CLI: only Claude Code's output is JSON with a cost
 
     def alive(self) -> bool:
         if self.proc is not None:
@@ -538,33 +623,40 @@ class Waker:
             "taken_through": through if self.cfg.prompt != "v1" else None})
         self.state.set(f"wake_last:{agent.handle}", through)
         self._record_start(agent.handle)
-        cmd = [self.cfg.claude, "-p", make_prompt(agent.handle, items), "--output-format", "json",
-               "--permission-mode", self.cfg.permission_mode, "--name", f"board @{agent.handle} thread {root}"]
-        if self.cfg.max_budget_usd > 0:
-            cmd += ["--max-budget-usd", str(self.cfg.max_budget_usd)]
-        if self.cfg.allowed_tools:
-            cmd += ["--allowedTools", *self.cfg.allowed_tools]
-        if agent.mcp != "all" and (mcp := board_mcp_config(agent, session_id=session_id, machine=self.machine)):
-            cmd += ["--strict-mcp-config", "--mcp-config", str(mcp)]
-        cmd += how
-        model = agent.model or self.cfg.model
-        if model:
-            cmd += ["--model", model]
-        out = RUN_LOGS / f"run-{run['id']}.json"
-        err = RUN_LOGS / f"run-{run['id']}.log"
+        model = agent.model or (self.cfg.model if agent.type == "claude" else None)
         environ = dict(os.environ)
         environ["PATH"] = f"{Path.home() / '.local/bin'}:{environ.get('PATH', '/usr/bin:/bin')}"
         environ["MB_RUN_ID"] = str(run["id"])
-        # runs are on the Claude Code login (the subscription), never an API key that happens to be set
-        for var in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
+        # runs are on each CLI's own login (the subscription), never an API key that happens to be set
+        for var in API_KEY_VARS:
             environ.pop(var, None)
+        text = make_prompt(agent.handle, items)
+        if agent.type == "codex":
+            cmd = codex_command(self.cfg.codex or "codex", agent, text, session_id, self.machine, model)
+            environ["MB_BOARD_TOKEN"] = read_token(agent.handle) or ""
+        elif agent.type == "gemini":
+            cmd = gemini_command(self.cfg.gemini or "gemini", agent, text, session_id, self.machine, model)
+        else:
+            cmd = [self.cfg.claude, "-p", text, "--output-format", "json",
+                   "--permission-mode", self.cfg.permission_mode, "--name", f"board @{agent.handle} thread {root}"]
+            if self.cfg.max_budget_usd > 0:
+                cmd += ["--max-budget-usd", str(self.cfg.max_budget_usd)]
+            if self.cfg.allowed_tools:
+                cmd += ["--allowedTools", *self.cfg.allowed_tools]
+            if agent.mcp != "all" and (mcp := board_mcp_config(agent, session_id=session_id, machine=self.machine)):
+                cmd += ["--strict-mcp-config", "--mcp-config", str(mcp)]
+            cmd += how
+            if model:
+                cmd += ["--model", model]
+        out = RUN_LOGS / f"run-{run['id']}.json"
+        err = RUN_LOGS / f"run-{run['id']}.log"
         with open(out, "wb") as o, open(err, "wb") as e:
             proc = subprocess.Popen(cmd, cwd=agent.dir, stdout=o, stderr=e, stdin=subprocess.DEVNULL,
                                     env=environ, start_new_session=True)
         if not session:
             self.state.set(key, session_id)
         r = Running(run["id"], agent.handle, proc.pid, time.time(), str(out), str(err), trigger["channel_id"], root,
-                    proc, session_id)
+                    proc, session_id, agent.type)
         self.runs[agent.handle] = r
         self._persist()
         kind = ("forked" if session.get("open") else "resumed") if session else ("resumed" if existing else "new")
@@ -600,6 +692,9 @@ class Waker:
                     self._kill(r)
                     self._finish(r, "failed", error=f"stopped after {self.cfg.max_minutes} minutes")
                 continue
+            if r.type != "claude":
+                self._finish_plain(r)
+                continue
             try:
                 result = json.loads(Path(r.out).read_text(encoding="utf-8") or "{}")
             except (OSError, json.JSONDecodeError):
@@ -613,6 +708,17 @@ class Waker:
                     or " | ".join(tail) or "the session ended without a result"
             self._finish(r, "failed" if failed else "done", cost=result.get("total_cost_usd"),
                          summary=(result.get("result") or "")[:2000] if not failed else None, error=error)
+
+    def _finish_plain(self, r: Running) -> None:
+        """A Codex or Gemini run: its exit code says how it went, and its output's end is the summary."""
+        code = r.proc.poll() if r.proc is not None else None
+        out = Path(r.out).read_text(encoding="utf-8", errors="replace").strip() if Path(r.out).exists() else ""
+        if code == 0 or (code is None and out):
+            self._finish(r, "done", summary=out[-2000:] or None)
+        else:
+            tail = Path(r.err).read_text(encoding="utf-8", errors="replace").strip().splitlines()[-3:] \
+                if Path(r.err).exists() else []
+            self._finish(r, "failed", error=" | ".join(tail) or f"exited with {code}")
 
     def check_cancellations(self) -> None:
         try:
@@ -667,7 +773,7 @@ class Waker:
     def _persist(self) -> None:
         self.state.set("wake_runs", json.dumps([
             {k: getattr(r, k) for k in ("run_id", "handle", "pid", "started", "out", "err", "channel_id", "thread_id",
-                                        "session_id")}
+                                        "session_id", "type")}
             for r in self.runs.values()]))
 
     def _adopt(self) -> None:

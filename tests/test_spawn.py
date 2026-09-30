@@ -1,0 +1,133 @@
+"""Spawning agents from the board (/spawn, spawn_agent, mb spawn): the member, then the Mac sets it
+up (folder, token, wake.toml), then a mention of it in the thread starts its first session."""
+
+import json
+import stat
+
+import pytest
+from fastapi.testclient import TestClient
+
+from messageboard.agent import config as agent_config
+from messageboard.agent import wake
+from messageboard.agent.config import AgentConfig
+from messageboard.server import spawning
+from messageboard.server.app import create_app
+from tests.test_board import call, channel_id
+from tests.test_server import make_token
+
+
+def test_parse():
+    assert spawning.parse("/spawn thumbs codex studio") == ("thumbs", "codex", "studio")
+    assert spawning.parse("/spawn thumbs gemini M4 Max MacBook") == ("thumbs", "gemini", "M4 Max MacBook")
+    assert spawning.parse("/spawn thumbs claude") == ("thumbs", "claude", None)
+    assert spawning.parse("hello /spawn x y") is None and spawning.parse("/spawner x y") is None
+    with pytest.raises(spawning.SpawnError, match="usage"):
+        spawning.parse("/spawn thumbs")
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    monkeypatch.setenv("MB_STORAGE", "local")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    from messageboard.agent import daemon
+
+    monkeypatch.setattr(daemon, "STATE_DIR", tmp_path / "state")
+    monkeypatch.setattr(daemon, "CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(agent_config, "CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(wake, "TOKENS_DIR", tmp_path / "tokens")
+    monkeypatch.setattr(wake, "MCP_DIR", tmp_path / "wake-mcp")
+    (tmp_path / "home").mkdir()
+    data = tmp_path / "server"
+    app = create_app(data)
+    c = TestClient(app)
+    c.__enter__()
+    mac = make_token(data, "mac", "agent")
+    james = make_token(data, "james", "member", "human")
+    c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [
+        {"session_id": "S1", "name": "x", "cwd": "/tmp", "status": "idle", "pid": 1}]})
+    general = channel_id(c, james, "general")
+    tid = c.post(f"/api/channels/{general}/threads", json={"title": "Agents", "body": "More hands"},
+                 headers=james).json()["id"]
+    fake = tmp_path / "bin" / "codex"
+    fake.parent.mkdir()
+    fake.write_text("#!/bin/sh\necho done\n")
+    fake.chmod(0o755)
+    wake_toml = tmp_path / "wake.toml"
+    wake_toml.write_text(f'codex = "{fake}"\ngemini = "{fake}"\n')
+
+    def agent():
+        cfg = AgentConfig(server="http://test", token=mac["Authorization"].split()[1], root=tmp_path / "youtube",
+                          name="studio", stable_seconds=0, resolve=False, min_free_gb=0)
+        (tmp_path / "youtube").mkdir(exist_ok=True)
+        a = daemon.Agent(cfg, since=0)
+        tc = TestClient(app)
+        tc.headers.update(a.client.http.headers)
+        a.client.http = tc
+        a.client_name = "mac"
+        a.waker.path = wake_toml
+        return a
+
+    yield {"c": c, "mac": mac, "james": james, "tid": tid, "agent": agent, "home": tmp_path / "home",
+           "wake": wake_toml, "tmp": tmp_path}
+    c.__exit__(None, None, None)
+
+
+def test_slash_spawn_in_a_thread_makes_an_agent_that_wakes(world):
+    c, james, mac, tid, home = world["c"], world["james"], world["mac"], world["tid"], world["home"]
+    post = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex studio"}, headers=james).json()
+    assert post["body"] == "⏳ Spawning **thumbs**: Codex CLI on studio, working in `~/agents/thumbs`."
+    member = next(m for m in c.get("/api/members", headers=james).json() if m["handle"] == "thumbs")
+    assert member["kind"] == "agent"
+    # mistakes are errors, not posts
+    for bad, why in (("/spawn thumbs codex", "already exists"), ("/spawn other vim", "one of claude"),
+                     ("/spawn other codex laptop", "no machine called 'laptop'"), ("/spawn Bad!Name codex", "handle")):
+        r = c.post(f"/api/threads/{tid}/posts", json={"body": bad}, headers=james)
+        assert r.status_code == 400 and why in r.json()["detail"], bad
+    # the request is for studio's Mac alone, and holds no token
+    req = c.get("/api/requests", headers=mac).json()[0]
+    assert req["kind"] == "spawn" and "token" not in json.dumps(req)
+    world["agent"]().poll_requests()
+    assert (home / "agents" / "thumbs").is_dir()
+    token = (world["tmp"] / "tokens" / "thumbs.token")
+    assert stat.S_IMODE(token.stat().st_mode) == 0o600
+    cfg = wake.load(world["wake"])
+    assert [(a.handle, a.type, a.dir) for a in cfg.agents] == [("thumbs", "codex", home / "agents" / "thumbs")]
+    # its token speaks as @thumbs
+    assert "You are @thumbs" in call(c, {"Authorization": f"Bearer {token.read_text()}"}, "whoami")[0]
+    # the hello mention is waiting for the Mac to wake it (it was registered first)
+    posts = c.get(f"/api/threads/{tid}", headers=james).json()["posts"]
+    assert posts[-1]["body"].startswith("@thumbs you've just been spawned: Codex CLI on studio")
+    pending = c.get("/api/wake/next", params={"wait": 0}, headers=mac).json()["pending"]
+    assert [i["id"] for i in pending["thumbs"]] == [posts[-1]["id"]]
+
+
+def test_spawn_over_mcp_and_the_launch_commands(world, monkeypatch):
+    c, james, tid = world["c"], world["james"], world["tid"]
+    text, err = call(c, james, "spawn_agent", name="gem", type="gemini-cli", thread_id=tid)
+    assert not err and text.startswith("Spawning @gem (Gemini CLI on studio, in ~/agents/gem)")
+    world["agent"]().poll_requests()
+    agent = wake.load(world["wake"]).agent("gem")
+    monkeypatch.setattr(wake, "BOARD_URL", "https://board.test")
+    cmd = wake.gemini_command("gemini", agent, "hi", "S9", "studio", None)
+    assert cmd == ["gemini", "-p", "hi", "--approval-mode", "yolo", "--allowed-mcp-server-names", "message-board"]
+    settings = agent.dir / ".gemini" / "settings.json"
+    board = json.loads(settings.read_text())["mcpServers"]["message-board"]
+    assert board["httpUrl"] == "https://board.test/mcp" and board["headers"]["X-MB-Session"] == "S9"
+    assert board["headers"]["Authorization"].startswith("Bearer mb_")
+    assert stat.S_IMODE(settings.stat().st_mode) == 0o600
+    cmd = wake.codex_command("codex", agent, "hi", "S9", "studio", "gpt-5")
+    assert cmd[:3] == ["codex", "exec", "--skip-git-repo-check"] and cmd[-3:] == ["-m", "gpt-5", "hi"]
+    assert 'mcp_servers.message-board.http_headers={"X-MB-Session" = "S9", "X-MB-Machine" = "studio"}' in cmd
+    assert 'mcp_servers.message-board.bearer_token_env_var="MB_BOARD_TOKEN"' in cmd
+    # a Claude Code agent spawned from the board connects with its own token too
+    c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn cc claude"}, headers=james)
+    world["agent"]().poll_requests()
+    path = wake.board_mcp_config(wake.load(world["wake"]).agent("cc"), claude_json=world["tmp"] / "none.json",
+                                 session_id="S1")
+    assert path is None     # no ~/.claude.json at all: nothing to go on (as before)
+    (world["tmp"] / "claude.json").write_text("{}")
+    path = wake.board_mcp_config(wake.load(world["wake"]).agent("cc"), claude_json=world["tmp"] / "claude.json",
+                                 session_id="S1")
+    board = json.loads(path.read_text())["mcpServers"]["message-board"]
+    assert board["url"] == "http://test/mcp" and board["headers"]["X-MB-Session"] == "S1"   # the Mac's server
+    assert board["headers"]["Authorization"] == f"Bearer {wake.read_token('cc')}"

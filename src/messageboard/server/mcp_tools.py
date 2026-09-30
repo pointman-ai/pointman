@@ -18,7 +18,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import board, charts, db, sessions, vault
+from . import board, charts, db, sessions, spawning, vault
 from . import usage as telemetry
 
 INSTRUCTIONS = """\
@@ -771,6 +771,22 @@ def build(ctx) -> MCPServer:
         if r["status"] != "done":
             return f"Still saving on the Mac (request {rid})."
         return f"{r['message']}. Use the file as it is; don't print it."
+
+    @mcp.tool()
+    async def spawn_agent(name: str, type: str, context: Context, machine: str | None = None,
+                          thread_id: int | None = None, channel: str | None = None, dir: str | None = None) -> str:
+        """Spawn a new agent: a member @name whose sessions run on a Mac and wake when mentioned, like
+        @scene. type: claude (Claude Code), codex (Codex CLI) or gemini (Gemini CLI), each on its own
+        subscription login. machine: which Mac (default: the one seen last). dir: its folder (default
+        ~/agents/<name>). Its first session says hello in thread_id (or a new thread in channel,
+        default #general). Only when asked: people usually do this with /spawn in the app."""
+        async with session(context) as (conn, p, url):
+            cid = board.resolve_channel(conn, channel, p.member_id)["id"] if channel and thread_id is None else None
+            with db.transaction(conn):
+                s = spawning.spawn(conn, p.member_id, name, type, machine=machine, folder=dir, thread_id=thread_id,
+                                   channel_id=cid)
+            return (f"Spawning @{s['handle']} ({s['label']} on {s['machine']}, in {s['dir']}): the Mac sets it up, "
+                    f"then it says hello in thread {s['thread_id']}.")
 
     @mcp.tool()
     async def start_sync(path: str, context: Context, thread_id: int | None = None, channel: str | None = None,

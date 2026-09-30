@@ -36,6 +36,7 @@ from .config import CACHE_DIR, STATE_DIR, AgentConfig, kind_of
 from .publisher import Publisher
 from .resolve import ResolveBridge, ResolveUnavailable, hid_idle_seconds, snapshot_digest
 from .state import State
+from . import wake
 from .wake import Waker
 
 log = logging.getLogger("messageboard.agent")
@@ -99,6 +100,7 @@ class Agent:
         self.pending_markers = {int(k): v for k, v in json.loads(self.state.get("pending_markers", "{}")).items()}
         self.waker = Waker(self.client, self.state)
         self.waker.machine = self.cfg.name
+        wake.BOARD_URL = self.client.server       # agents spawned from the board connect here
 
     # ------------------------------------------------------------ scanning
 
@@ -533,6 +535,7 @@ class Agent:
             kinds += ["resolve_render", "resolve_still"]
         if self.secret_key is not None:
             kinds += ["secret_read", "secret_save"]
+        kinds.append("spawn")
         for _ in range(20):
             req = self.client.claim(kinds, machine=self.cfg.name)
             if not req:
@@ -581,8 +584,34 @@ class Agent:
             self.enqueue(Job(kind, request=req, params=params))
         elif kind in ("secret_read", "secret_save"):
             self.handle_secret(req)
+        elif kind == "spawn":
+            self.handle_spawn(req)
         else:
             self._finish(req, "failed", f"unknown request {kind}")
+
+    def handle_spawn(self, req: dict) -> None:
+        """A new agent from the board (/spawn, spawn_agent, mb spawn): its folder, its own board token,
+        and a place in wake.toml, so a mention starts its CLI here. Then the board says hello to it."""
+        params = req.get("params") or {}
+        handle, kind = params["handle"], params.get("type", "claude")
+        cfg = wake.load(self.waker.path)
+        cli = {"claude": cfg.claude, "codex": cfg.codex, "gemini": cfg.gemini}.get(kind)
+        if not cli or not Path(cli).exists():
+            self._finish(req, "failed", f"{wake.AGENT_TYPES.get(kind, kind)} isn't installed on this Mac")
+            return
+        folder = Path(params["dir"]).expanduser()
+        if not folder.resolve().is_relative_to(Path.home().resolve()):
+            self._finish(req, "failed", f"{folder} isn't under the home folder")
+            return
+        folder.mkdir(parents=True, exist_ok=True)
+        token = self.client._call("POST", f"/api/agent/spawns/{req['id']}/token")["token"]
+        wake.save_token(handle, token)
+        if cfg.agent(handle) is None:
+            cfg.agents.append(wake.WakeAgent(handle, folder, type=kind))
+            wake.save(cfg, self.waker.path)
+        self.waker.reload()          # the board knows it wakes before anyone mentions it
+        self.client._call("POST", f"/api/agent/spawns/{req['id']}/ready")
+        log.info("spawn: @%s, %s in %s", handle, wake.AGENT_TYPES.get(kind, kind), folder)
 
     def setup_secrets(self) -> None:
         """This machine's key for secrets (made on first run), its public half on the board."""

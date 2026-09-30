@@ -35,7 +35,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, board, db, mcp_tools, push, sessions, skill, usage, vault
+from . import admin, board, db, mcp_tools, push, sessions, skill, spawning, usage, vault
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -162,6 +162,14 @@ class RequestPatch(BaseModel):
 class ClaimIn(BaseModel):
     kinds: list[str] | None = None
     machine: str | None = None       # the claimer's computer: requests only it can do are its alone
+
+
+class SpawnIn(BaseModel):
+    name: str
+    type: str = "claude"
+    machine: str | None = None
+    dir: str | None = None
+    thread_id: int | None = None
 
 
 class MachineKeyIn(BaseModel):
@@ -1733,10 +1741,56 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.post("/api/channels/{cid}/messages")
     def post_message(cid: int, body: MessageIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        with db.transaction(conn):
-            mid = board.post(conn, cid, p.member_id, body.body, thread_id=body.thread_id, title=body.title,
-                             attachments=[(a.asset_id, a.version_id) for a in body.attachments])
+        if (mid := slash_spawn(conn, p, body.body, body.thread_id, cid)) is None:
+            with db.transaction(conn):
+                mid = board.post(conn, cid, p.member_id, body.body, thread_id=body.thread_id, title=body.title,
+                                 attachments=[(a.asset_id, a.version_id) for a in body.attachments])
         return messages_out(conn, [board.message(conn, mid)], p.member_id, attachment_limit=None)[0]
+
+    # ------------------------------------------------------------ spawning agents (spawning.py)
+
+    def slash_spawn(conn, p: Principal, text: str, thread_id: int | None, channel_id: int | None = None) -> int | None:
+        """A post that's `/spawn <name> <type> [machine]` spawns instead (in any app, no update
+        needed): returns the "Spawning…" post, or None if it isn't one."""
+        try:
+            parsed = spawning.parse(text or "")
+            if parsed is None:
+                return None
+            with db.transaction(conn):
+                return spawning.spawn(conn, p.member_id, parsed[0], parsed[1], machine=parsed[2],
+                                      thread_id=thread_id, channel_id=channel_id)["message_id"]
+        except board.BoardError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.post("/api/spawn")
+    def spawn_agent(body: SpawnIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """A new agent: its member now, then its folder, token and wake entry on that machine's Mac."""
+        try:
+            with db.transaction(conn):
+                return spawning.spawn(conn, p.member_id, body.name, body.type, machine=body.machine,
+                                      folder=body.dir, thread_id=body.thread_id)
+        except board.BoardError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.post("/api/agent/spawns/{rid}/token")
+    def spawn_token(rid: int, p: Principal = Depends(agent), conn=Depends(get_db)):
+        """The new agent's own board token, handed once to the Mac setting it up (never stored in the
+        request, which the apps can list)."""
+        try:
+            r = spawning.spawn_request(conn, rid)
+        except board.BoardError as e:
+            raise HTTPException(400, str(e)) from e
+        handle = db.loads(r["params"], {})["handle"]
+        with db.transaction(conn):
+            return {"token": admin.create_token(conn, f"spawn-{handle}-{rid}", "member", handle)}
+
+    @app.post("/api/agent/spawns/{rid}/ready")
+    def spawn_ready(rid: int, p: Principal = Depends(agent), conn=Depends(get_db)):
+        try:
+            with db.transaction(conn):
+                return {"message_id": spawning.ready(conn, rid)}
+        except board.BoardError as e:
+            raise HTTPException(400, str(e)) from e
 
     # ------------------------------------------------------------ threads (the forum)
 
@@ -1815,9 +1869,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.post("/api/threads/{tid}/posts")
     def reply(tid: int, body: MessageIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
         m = visible_message(conn, tid, p)
-        with db.transaction(conn):
-            mid = board.post(conn, m["channel_id"], p.member_id, body.body, thread_id=m["thread_id"] or m["id"],
-                             attachments=[(a.asset_id, a.version_id) for a in body.attachments])
+        if (mid := slash_spawn(conn, p, body.body, m["thread_id"] or m["id"])) is None:
+            with db.transaction(conn):
+                mid = board.post(conn, m["channel_id"], p.member_id, body.body, thread_id=m["thread_id"] or m["id"],
+                                 attachments=[(a.asset_id, a.version_id) for a in body.attachments])
         return messages_out(conn, [board.message(conn, mid)], p.member_id, attachment_limit=None)[0]
 
     @app.post("/api/threads/{tid}/read")
