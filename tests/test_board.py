@@ -653,6 +653,26 @@ def test_each_claude_code_session_is_its_own_member(env):
         mac_thread.join(timeout=5)
 
 
+def test_joining_a_thread_brings_only_what_comes_after(env):
+    """Replies in a thread count for a member from when they joined it: posting in a thread
+    doesn't make its earlier posts (a message asking someone else) wake them."""
+    c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
+    c.put("/api/wake/agents", json={"handles": ["scene"]}, headers=mac)
+    general = channel_id(c, james, "general")
+    t = c.post(f"/api/channels/{general}/threads", json={"title": "Visualizations", "body": "Planning charts"},
+               headers=james).json()
+    c.post(f"/api/threads/{t['id']}/posts", json={"body": "@editor what do you think?"}, headers=james)
+    c.post(f"/api/threads/{t['id']}/posts", json={"body": "Here's a plan"}, headers=scene)      # scene joins
+    assert c.get("/api/inbox", params={"since": 0}, headers=scene).json()["items"] == []
+    assert c.get("/api/wake/pending", headers=mac).json()["scene"] == []
+    later = c.post(f"/api/threads/{t['id']}/posts", json={"body": "Go ahead"}, headers=james).json()
+    items = c.get("/api/inbox", params={"since": 0}, headers=scene).json()["items"]
+    assert [(i["why"], i["message"]["id"]) for i in items] == [("reply", later["id"])]
+    assert [i["id"] for i in c.get("/api/wake/pending", headers=mac).json()["scene"]] == [later["id"]]
+    # whoever started the thread gets every reply
+    assert len(c.get("/api/inbox", params={"since": 0}, headers=james).json()["items"]) == 1     # scene's
+
+
 def test_a_late_answer_identifies_the_sessions_next_calls(env, monkeypatch):
     """A call's transcript line can land after the board stopped waiting for the Mac: that call
     goes out as the token's member, but the Mac keeps looking, and its late answer identifies

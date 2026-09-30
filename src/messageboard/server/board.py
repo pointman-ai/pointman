@@ -464,20 +464,22 @@ def thread(conn, message_id: int) -> tuple[sqlite3.Row, list[sqlite3.Row]]:
 def inbox(conn, member_id: int, *, since: int | None = None, limit: int = 50, newest_first: bool = False
           ) -> list[tuple[sqlite3.Row, str]]:
     """What needs this member's attention: mentions, DMs, and replies in threads
-    they started or joined. Each row comes with why it's here."""
+    they started or joined, from when they joined (a thread's earlier posts weren't
+    replies to them). Each row comes with why it's here."""
     cursor = since if since is not None else member(conn, member_id)["inbox_cursor"]
     order = "DESC" if newest_first else "ASC"
     rows = conn.execute(f"""
+        WITH joined AS (SELECT COALESCE(thread_id, id) AS thread, MIN(id) AS since FROM messages
+                        WHERE author_id = :me GROUP BY COALESCE(thread_id, id))
         SELECT m.*,
             CASE WHEN m.id IN (SELECT message_id FROM mentions WHERE member_id = :me) THEN 'mention'
                  WHEN c.kind = 'dm' THEN 'dm' ELSE 'reply' END AS why
         FROM messages m JOIN channels c ON c.id = m.channel_id
+        LEFT JOIN joined j ON j.thread = m.thread_id
         WHERE m.id > :cursor AND m.author_id != :me AND m.deleted = 0 AND (
             m.id IN (SELECT message_id FROM mentions WHERE member_id = :me)
             OR (c.kind = 'dm' AND c.id IN (SELECT channel_id FROM channel_members WHERE member_id = :me))
-            OR (m.thread_id IS NOT NULL AND m.thread_id IN (
-                SELECT id FROM messages WHERE author_id = :me AND thread_id IS NULL
-                UNION SELECT thread_id FROM messages WHERE author_id = :me AND thread_id IS NOT NULL)))
+            OR (m.thread_id IS NOT NULL AND m.id > j.since))
         ORDER BY m.id {order} LIMIT :limit""", {"me": member_id, "cursor": cursor, "limit": limit}).fetchall()
     return [(r, r["why"]) for r in rows]
 
