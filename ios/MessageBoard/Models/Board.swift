@@ -157,6 +157,45 @@ struct ThreadMedia: Codable, Hashable, Identifiable {
     }
 }
 
+/// Someone to suggest after "@" (GET /api/mention-candidates): whether they'd answer now, and
+/// when they were last active in this thread, this board, or anywhere.
+struct MentionCandidate: Codable, Hashable, Identifiable {
+    let id: Int
+    let handle: String
+    let name: String
+    let kind: String
+    let description: String?
+    let lastSeen: Double?
+    let wake: Bool?
+    let status: String?          // "working", "live", "wakes", or nil (wouldn't answer now)
+    let active: Bool
+    let lastInThread: Double?
+    let lastInChannel: Double?
+    let lastActive: Double?
+
+    var member: Member {
+        Member(id: id, handle: handle, name: name, kind: kind, description: description, lastSeen: lastSeen, wake: wake)
+    }
+
+    /// before the server's answer arrives: everyone, agents that wake counted as active
+    init(_ m: Member) {
+        self.init(id: m.id, handle: m.handle, name: m.name, kind: m.kind, description: m.description, lastSeen: m.lastSeen,
+                  wake: m.wake, status: m.wakes ? "wakes" : nil, active: m.isAgent && m.wakes, lastInThread: nil,
+                  lastInChannel: nil, lastActive: m.lastSeen)
+    }
+
+    init(id: Int, handle: String, name: String, kind: String, description: String?, lastSeen: Double?, wake: Bool?,
+         status: String?, active: Bool, lastInThread: Double?, lastInChannel: Double?, lastActive: Double?) {
+        self.id = id; self.handle = handle; self.name = name; self.kind = kind; self.description = description
+        self.lastSeen = lastSeen; self.wake = wake; self.status = status; self.active = active
+        self.lastInThread = lastInThread; self.lastInChannel = lastInChannel; self.lastActive = lastActive
+    }
+}
+
+struct MentionCandidatePage: Codable {
+    let members: [MentionCandidate]
+}
+
 struct ThreadMediaPage: Codable {
     let items: [ThreadMedia]
 }

@@ -254,7 +254,7 @@ struct AssetDetailView: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
-            MentionSuggestions(text: $noteText)
+            MentionSuggestions(text: $noteText, context: MentionContext(asset: assetId))
             TextField(isTimed ? "Note at \(Fmt.timecode(player.time))… (@ an agent to ask it)" : "Add a note… (@ an agent to ask it)",
                       text: $noteText, axis: .vertical)
                 .lineLimit(1...6)

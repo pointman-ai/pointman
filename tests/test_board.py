@@ -15,7 +15,7 @@ def env(tmp_path, monkeypatch):
     app = create_app(tmp_path)
     with TestClient(app) as client:
         yield {
-            "client": client, "app": app,
+            "client": client, "app": app, "data": tmp_path,
             "mac": make_token(tmp_path, "mac", "daemon", "agent"),
             "james": make_token(tmp_path, "james", "member", "human"),
             "scene": make_token(tmp_path, "scene", "member", "agent"),
@@ -497,3 +497,41 @@ def test_every_file_in_a_thread_for_swiping(env):
     assert [i["asset"]["id"] for i in items] == [p["asset_id"] for p in pubs[:14]]
     assert items[0]["version"]["files"][0]["role"] == "image" and items[13]["message_id"] != t["id"]
     assert c.get(f"/api/threads/{t['id']}/attachments", headers=env["scene"]).status_code == 200
+
+
+def test_mention_candidates_put_active_agents_from_here_first(env):
+    import time as _t
+
+    from messageboard.server import db as _db
+    c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
+    conn = _db.connect(env["data"] / "board.db")
+    general = channel_id(c, james, "general")
+    t = c.post(f"/api/channels/{general}/threads", json={"title": "Lighting", "body": "thoughts?"},
+               headers=james).json()
+    c.post(f"/api/threads/{t['id']}/posts", json={"body": "warmer"}, headers=editor)
+    other = c.post(f"/api/channels/{general}/threads", json={"title": "Other", "body": "hm"}, headers=scene).json()
+    ids = {h: conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0]
+           for h in ("scene", "editor", "mac", "james")}
+    # @scene and @editor have used the board just now (their requests above); make a third, idle agent
+    _db.ensure_member(conn, "sleepy", "Sleepy", "agent", None)
+    got = c.get("/api/mention-candidates", params={"thread_id": t["id"]}, headers=james).json()["members"]
+    handles = [m["handle"] for m in got]
+    assert "james" not in handles and "mac" not in handles          # not yourself, not the Mac daemon
+    active = [m["handle"] for m in got if m["active"]]
+    assert active[:2] == ["editor", "scene"]                        # posted in this thread, then in this board
+    assert got[0]["last_in_thread"] and got[1]["last_in_thread"] is None and got[1]["last_in_channel"]
+    assert got[0]["status"] == "live"
+    sleepy = next(m for m in got if m["handle"] == "sleepy")
+    assert not sleepy["active"] and sleepy["status"] is None and handles.index("sleepy") > 1
+    # an agent that wakes counts as active while the Mac is online, not when it's gone
+    conn.execute("UPDATE members SET wake = 1 WHERE handle = 'sleepy'")
+    c.post("/api/agent/heartbeat", json={"info": {}}, headers=env["mac"])
+    assert next(m for m in c.get("/api/mention-candidates", headers=james).json()["members"]
+                if m["handle"] == "sleepy")["status"] == "wakes"
+    conn.execute("UPDATE agents SET last_seen = ?", (_t.time() - 3600,))
+    assert next(m for m in c.get("/api/mention-candidates", headers=james).json()["members"]
+                if m["handle"] == "sleepy")["active"] is False
+    # a board's view: the other thread's author comes first there
+    got = c.get("/api/mention-candidates", params={"channel_id": general}, headers=james).json()["members"]
+    assert [m["handle"] for m in got if m["active"]][:2] == ["scene", "editor"]
+    assert other["id"]

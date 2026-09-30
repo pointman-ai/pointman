@@ -361,7 +361,8 @@ struct ThreadView: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                Composer(text: $text, pending: $pending, placeholder: "Reply", sending: sending) {
+                Composer(text: $text, pending: $pending, placeholder: "Reply",
+                         mentions: MentionContext(thread: threadId, channel: thread?.channelId), sending: sending) {
                     Task { await send(); proxy.scrollTo("bottom") }
                 }
             }
@@ -552,7 +553,7 @@ struct NewThreadSheet: View {
                         .focused($titleFocused)
                         .accessibilityIdentifier("thread-title-field")
                     VStack(alignment: .leading, spacing: 6) {
-                        MentionSuggestions(text: $text)
+                        MentionSuggestions(text: $text, context: MentionContext(channel: channelId))
                         TextField("What's it about? @mention people or agents", text: $text, axis: .vertical)
                             .lineLimit(4...12)
                             .accessibilityIdentifier("thread-body-field")

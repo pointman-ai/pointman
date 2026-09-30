@@ -189,6 +189,13 @@ struct API {
 
     func forumThread(_ id: Int) async throws -> ThreadDetail { try await get("/api/threads/\(id)") }
 
+    /// Who to suggest after "@" here: active agents, most recently active in this thread, then this board.
+    func mentionCandidates(thread: Int? = nil, channel: Int? = nil, asset: Int? = nil) async throws -> [MentionCandidate] {
+        let page: MentionCandidatePage = try await get("/api/mention-candidates", query: [
+            "thread_id": thread.map(String.init), "channel_id": channel.map(String.init), "asset_id": asset.map(String.init)])
+        return page.members
+    }
+
     func threadMedia(_ id: Int) async throws -> [ThreadMedia] {
         let page: ThreadMediaPage = try await get("/api/threads/\(id)/attachments")
         return page.items

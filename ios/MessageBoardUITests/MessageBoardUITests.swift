@@ -178,6 +178,30 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "back-on-third")
     }
 
+    /// Typing "@" in a thread suggests the agents active there first, with where they posted.
+    /// Needs DAILIES_OTHER_TOKEN (an agent's token, e.g. @scene's).
+    func testMentionSuggestsWhoIsActiveHere() throws {
+        guard let other = env["DAILIES_OTHER_TOKEN"] else { throw XCTSkip("set TEST_RUNNER_DAILIES_OTHER_TOKEN") }
+        let title = "Who \(stamp())"
+        let thread = try api("/api/channels/1/threads", ["title": title, "body": "anyone around?"])
+        try api("/api/threads/\(thread["id"] as? Int ?? 0)/posts", ["body": "here"], token: other)
+        let app = try launch()
+        openGeneral(app)
+        XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10))
+        app.staticTexts[title].tap()
+        let composer = app.textFields["composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        composer.tap()
+        composer.typeText("@")
+        let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'mention-'")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertEqual(first.identifier, "mention-scene")
+        XCTAssertTrue(first.label.contains("Posted in this thread"), first.label)
+        shot(app, "mention-active-here")
+        first.tap()
+        XCTAssertEqual(composer.value as? String, "@scene ")
+    }
+
     /// Live updates: a thread someone else starts shows up in the open channel, and their reply
     /// in the open thread, without waiting for a poll. Needs DAILIES_OTHER_TOKEN.
     func testNewThreadsAndRepliesAppearLive() throws {

@@ -344,6 +344,7 @@ struct Composer: View {
     @Binding var text: String
     @Binding var pending: [PendingUpload]
     var placeholder: String
+    var mentions = MentionContext()
     var sending: Bool
     var onSend: () -> Void
     @State private var picks: [PhotosPickerItem] = []
@@ -357,7 +358,7 @@ struct Composer: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            MentionSuggestions(text: $text).padding(.horizontal, 12)
+            MentionSuggestions(text: $text, context: mentions).padding(.horizontal, 12)
             if !pending.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -399,10 +400,22 @@ struct Composer: View {
 
 }
 
-/// Member chips while the last word being typed starts with @. ⚡ marks agents that start working when mentioned.
+/// Where a composer is, so "@" can suggest who's been active there.
+struct MentionContext: Hashable {
+    var thread: Int? = nil
+    var channel: Int? = nil
+    var asset: Int? = nil
+}
+
+/// While the word being typed starts with @: the agents that would answer now, the ones most
+/// recently active in this thread first, then in this board, then anywhere. Typing narrows it;
+/// people who aren't active only show up once what you type matches them (dimmed).
 struct MentionSuggestions: View {
     @Environment(AppModel.self) private var model
     @Binding var text: String
+    var context = MentionContext()
+    @State private var candidates: [MentionCandidate]?
+    @State private var loadedAt = Date.distantPast
 
     private var query: String? {
         guard let last = text.split(separator: " ", omittingEmptySubsequences: false).last?
@@ -411,39 +424,115 @@ struct MentionSuggestions: View {
         return String(last.dropFirst()).lowercased()
     }
 
-    private var suggestions: [Member] {
+    private var suggestions: [MentionCandidate] {
         guard let q = query else { return [] }
-        return model.members.filter { $0.id != model.me?.id && ($0.handle.hasPrefix(q) || $0.name.lowercased().hasPrefix(q)) }
+        let all = candidates ?? model.members.filter { $0.id != model.me?.id }.map(MentionCandidate.init)
+        func matches(_ c: MentionCandidate) -> Bool {
+            q.isEmpty || c.handle.hasPrefix(q) || c.name.lowercased().hasPrefix(q) || c.handle.contains("-" + q)
+        }
+        let active = all.filter { $0.active && matches($0) }
+        let others = q.isEmpty ? [] : all.filter { !$0.active && matches($0) }
+        return Array((active + others).prefix(8))
     }
 
     var body: some View {
-        if !suggestions.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(suggestions) { m in
-                        Button { insert(m) } label: {
-                            HStack(spacing: 6) {
-                                Avatar(member: m, size: 22)
-                                Text("@\(m.handle)").font(.subheadline.weight(.medium))
-                                if m.wakes {
-                                    Image(systemName: "bolt.fill").font(.caption2).foregroundStyle(.tint)
-                                        .accessibilityLabel("starts working when mentioned")
-                                }
-                            }
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(.regularMaterial, in: Capsule())
+        let shown = suggestions
+        VStack(spacing: 0) {
+            Color.clear.frame(height: 0)      // always there, so the loading below runs before "@"
+            if !shown.isEmpty {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(shown) { c in
+                            row(c)
+                            if c.id != shown.last?.id { Divider().padding(.leading, 46) }
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("mention-\(m.handle)")
                     }
                 }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: min(CGFloat(shown.count) * 49, 5 * 49))
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .accessibilityIdentifier("mention-suggestions")
             }
+        }
+        .task(id: context) {                 // when the composer appears (or moves to another board)
+            candidates = nil
+            await load()
+        }
+        .task(id: query != nil) {            // and again on "@" if it's gone stale
+            if query == nil || Date().timeIntervalSince(loadedAt) < 30 { return }
+            await load()
         }
     }
 
-    private func insert(_ m: Member) {
+    private func row(_ c: MentionCandidate) -> some View {
+        Button { insert(c) } label: {
+            HStack(spacing: 10) {
+                Avatar(member: c.member, size: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 5) {
+                        Text("@\(c.handle)").font(.subheadline.weight(.semibold))
+                        statusBadge(c)
+                    }
+                    Text(detail(c)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
+            .opacity(c.active ? 1 : 0.5)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("mention-\(c.handle)")
+    }
+
+    @ViewBuilder
+    private func statusBadge(_ c: MentionCandidate) -> some View {
+        switch c.status {
+        case "working":
+            Label("working", systemImage: "circle.fill").labelStyle(StatusLabel(color: .orange))
+        case "live":
+            Label("online", systemImage: "circle.fill").labelStyle(StatusLabel(color: .green))
+        case "wakes":
+            Image(systemName: "bolt.fill").font(.caption2).foregroundStyle(.tint)
+                .accessibilityLabel("starts working when mentioned")
+        default:
+            EmptyView()
+        }
+    }
+
+    private func detail(_ c: MentionCandidate) -> String {
+        if let t = c.lastInThread { return "Posted in this thread \(Fmt.ago(t))" }
+        if let t = c.lastInChannel {
+            let board = model.channels.first { $0.id == context.channel }?.title ?? "this board"
+            return "Posted in \(board) \(Fmt.ago(t))"
+        }
+        if c.status == "wakes" { return "Starts working when mentioned" }
+        if let t = c.lastActive { return "Active \(Fmt.ago(t))" }
+        return c.description ?? c.name
+    }
+
+    private func load() async {
+        guard let api = model.api,
+              let got = try? await api.mentionCandidates(thread: context.thread, channel: context.channel,
+                                                         asset: context.asset) else { return }
+        candidates = got
+        loadedAt = Date()
+    }
+
+    private func insert(_ c: MentionCandidate) {
         guard let at = text.lastIndex(of: "@") else { return }
-        text = String(text[..<at]) + "@\(m.handle) "
+        text = String(text[..<at]) + "@\(c.handle) "
+    }
+}
+
+private struct StatusLabel: LabelStyle {
+    let color: Color
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 3) {
+            configuration.icon.font(.system(size: 6)).foregroundStyle(color)
+            configuration.title.font(.caption2).foregroundStyle(.secondary)
+        }
     }
 }
 
