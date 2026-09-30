@@ -102,7 +102,10 @@ Then, with the current skill, the MCP instructions themselves (6 tasks):
 | s3 | first text (static) | 12 | 0.945 | 9.2 | 30.9 s | $0.155 | |
 | s3 | first text + directory | 12 | 0.917 | 7.5 | 23.3 s | $0.145 | |
 | s4 | first text + directory | 18 | 1.000 | 8.2 | 21.4 s | $0.146 | 12 of 18 |
-| **s4** | **v2 rules + directory (live)** | 18 | **1.000** | **7.3** | **20.5 s** | **$0.137** | 5 of 18 |
+| s4 | v2 rules + directory | 18 | 1.000 | 7.3 | 20.5 s | $0.137 | 5 of 18 |
+| s8 | v2 rules, directory cut to fit (what agents got) | 18 | 1.000 | 8.3 | 36.0 s | $0.154 | 5 of 18 |
+| s8 | v3 rules + directory that fits | 18 | 1.000 | 8.3 | 35.6 s | $0.155 | 7 of 18 |
+| **s9** | **v3 rules, report rule restored (live)** | 18 | **1.000** | **8.1** | **33.9 s** | **$0.154** | 7 of 18 |
 
 The **directory** lists who's here, with what each agent does and whether it
 wakes, plus the channels, all inside the MCP instructions. It's kept current
@@ -121,6 +124,19 @@ answer what they used to load it for.
   the key etiquette lives there (including the @mention rule), and the skill
   stays the longer reference.
 - **The rewrite** didn't beat the current skill, so the current one stays.
+
+**v3 (s8, s9).** Claude Code keeps only the first 2048 characters of a server's
+instructions. The v2 rules had grown to about 2,000, so agents on the live board got
+the rules, @james, @claude and "@e", and none of the other agents or channels. v3
+says the same rules in 1,384 characters, and the directory is built to fit what's
+left. Channel topics go first, then the open sessions (`who_is_available` lists
+them), then long descriptions. On the six tasks it scores the same as v2, in about
+as many turns. The two tasks from s2 found a regression from that day's "reply
+first when it'll take a while" rule, which had replaced "report results once, in
+their thread". Agents doing short work then stopped reporting back (0 of 3 on
+`work_then_report`). With the report rule back (s9), all 8 tasks score 0.958. The
+one miss is `decision_needed`, where agents still pick the thumbnail themselves
+instead of asking James, as in s2 and s3.
 
 ### Checking who's available before a mention (s5–s7)
 

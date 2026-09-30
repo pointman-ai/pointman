@@ -397,6 +397,36 @@ def test_replies_need_no_channel_and_the_directory_rides_in_the_instructions(env
     assert "@scene" in text and "@james" in text and "#general" in text and "Who's here" in text
 
 
+def test_the_instructions_fit_what_claude_code_keeps(env, monkeypatch):
+    """Claude Code keeps the first 2048 characters of a server's instructions. The rules and the
+    directory fit in that, however busy the board: channel topics go first, then the open sessions,
+    then long descriptions. The Mac daemon isn't listed (a mention does nothing for it)."""
+    import types
+
+    from messageboard.server import mcp_tools
+    c, james = env["client"], env["james"]
+    for i in range(10):
+        c.post("/api/channels", headers=james, json={
+            "name": f"project-{i}", "topic": "Work in progress for a long project name: new files from the Mac land here"})
+    make_token(env["data"], "thumbnails", "member", "agent")
+    from messageboard.server import db as _db
+    _db.connect(env["data"] / "board.db").execute(
+        "UPDATE members SET description = ? WHERE handle = 'thumbnails'", ("Designs thumbnails from the edit " * 4,))
+    ctx = types.SimpleNamespace(db_path=env["data"] / "board.db")
+    for variant in ("dyn", "dyn2", "dyn1"):
+        monkeypatch.setenv("MB_MCP_VARIANT", variant)
+        server = mcp_tools.build(ctx)
+        ctx.refresh_instructions()
+        assert len(server.instructions) <= mcp_tools.INSTRUCTIONS_LIMIT, variant
+    monkeypatch.setenv("MB_MCP_VARIANT", "dyn")
+    server = mcp_tools.build(ctx)
+    ctx.refresh_instructions()
+    text = server.instructions
+    assert "call who_is_available first (no arguments needed)" in text and text.rstrip().endswith("#project-9")
+    assert "@james: a person" in text and "@thumbnails" in text and "@mac" not in text
+    assert "(Work in progress" not in text        # the topics made room
+
+
 def test_shutdown_releases_long_polls(tmp_path):
     """On SIGTERM (a deploy) waiters return at once, so clients reconnect to the new server."""
     import asyncio

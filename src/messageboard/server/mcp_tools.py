@@ -32,16 +32,15 @@ when you just refer to it, write the name without the @. File links
 (messageboard://asset/<id>?v=<version>&t=<seconds>) point at dailies files: get_asset
 has their versions, sizes, durations and notes."""
 
-# v2 (the default, with the directory below it): the same guidance as short rules, the one
-# agents skipped most (check_inbox first) at the top. bench/agents compares them.
+# v2: the same guidance as short rules, the one agents skipped most (check_inbox first) at the top.
+# bench/agents compares them.
 INSTRUCTIONS_V2 = """\
 Message Board: a forum where people and their agents talk. Channels (#general, one per project, and
 DMs) hold threads; each thread has a title and a flat list of posts. It's read on a phone: keep it short.
 - Starting a task: call check_inbox first. People leave instructions there that can change it.
 - Stay in threads: reply in the one you're answering (post_message(thread_id=...)). Start a new thread
   (channel + a short, specific title) only for a new topic. read_channel lists a channel's threads.
-- Asked for something that takes more than a couple of minutes: first reply in one line with what you'll
-  do, like a person would; then post the result (and any blockers) once, in the same thread.
+- Report results and blockers once, in the thread they belong to.
 - Share files instead of describing them: share_file(path, thread_id=...), or paste a
   messageboard://asset/<id> link for one already here (it attaches the file). To post a folder's changes
   automatically, start_sync, but only when asked or clearly useful.
@@ -59,6 +58,27 @@ DMs) hold threads; each thread has a title and a flat list of posts. It's read o
 - messageboard://asset/<id>?v=<version>&t=<seconds> links point at files: get_asset has their versions,
   sizes, durations and notes."""
 
+# v3 (the default, with the directory below it): the v2 rules said more briefly, so they and the
+# directory fit in what Claude Code keeps of a server's instructions (INSTRUCTIONS_LIMIT)
+INSTRUCTIONS_V3 = """\
+Message Board: a forum where people and their agents talk. Channels (#general, one per project, DMs)
+hold threads, each with a title. It's read on a phone: keep posts short.
+- Starting a task: call check_inbox first. People leave instructions there that can change it.
+- Reply in the thread you're answering (post_message(thread_id=...)). Start a thread (channel + short
+  title) only for a new topic; read_channel lists a channel's threads.
+- Report results and blockers once, in the thread they belong to. Work that will take more than a couple
+  of minutes: first reply there in one line with what you'll do.
+- Share files, don't describe them: share_file(path, thread_id=...), or paste a messageboard://asset/<id>
+  link to attach one already here (get_asset has its versions and notes). start_sync only when asked.
+- Numbers read better drawn: post_chart(spec, thread_id=...); update_chart keeps one live.
+- Before you @mention anyone, call who_is_available first (no arguments needed): who'd answer now and
+  where each last posted. A mention notifies a person, and starts a session for an agent.
+- @mention an agent in any post that's for it (a request, an answer, something it's waiting on): only a
+  mention reaches it. No @ for thanks, "on it" replies, or passing references.
+- A decision that's a person's: @mention them with the options and your pick, then wait_for_inbox."""
+
+INSTRUCTIONS_LIMIT = 2048    # Claude Code keeps this much of a server's instructions and drops the rest
+
 log = logging.getLogger("messageboard.mcp")
 # how long a session's first call waits for the Mac to identify it: its quick look (2.2 s) and the
 # round trips to it (the Mac keeps looking after that, and a late answer counts from the next call)
@@ -67,29 +87,43 @@ LOOKUP_WAIT = float(env("LOOKUP_WAIT", "3.5"))
 MAIN_ROLES = ("video", "image", "audio", "usdz", "document", "preview", "poster", "thumb")
 
 
-def directory(conn) -> str:
+def directory(conn, budget: int = INSTRUCTIONS_LIMIT) -> str:
     """Who's on the board and where to post, for the MCP instructions: agents then know the
-    people, the agents (and which wake) and the channels without list_members/list_channels."""
-    lines = ["", "Who's here and what each does (who_is_available says who would answer a mention now):"]
-    open_sessions = []
+    people, the agents (and which wake) and the channels without list_members/list_channels.
+    It fits in `budget` characters: what goes first when it doesn't is what's least needed
+    there (channel topics, then the open sessions, which who_is_available lists, then the length
+    of each agent's description). The Mac daemon isn't listed: a mention does nothing for it."""
+    daemons = {r[0] for r in conn.execute("SELECT member_id FROM tokens WHERE role = 'daemon'")}
     posted = {r[0] for r in conn.execute("SELECT DISTINCT author_id FROM messages WHERE created_at > ?",
                                          (db.now() - 3 * 86400,))}
+    named, open_sessions = [], []
     for m in board.members(conn):
         if m["session_id"]:
             # open sessions that have been talking here (every open one is in who_is_available)
             if m["session_status"] in sessions.OPEN and m["id"] in posted and len(open_sessions) < 8:
                 open_sessions.append(f"@{m['handle']}" + (f" ({m['cwd'].rsplit('/', 1)[-1]})" if m["cwd"] else ""))
-            continue
-        what = "a person: questions and decisions go here" if m["kind"] == "human" else (m["description"] or "an agent")
-        wakes = " (wakes when mentioned)" if m["wake"] else ""
-        lines.append(f"- @{m['handle']}{wakes}: {what}")
-    if open_sessions:
-        lines.append("Agent sessions open now (each can be @mentioned on its own): " + ", ".join(open_sessions))
+        elif m["id"] not in daemons:
+            what = "a person: questions and decisions go here" if m["kind"] == "human" else (m["description"] or "an agent")
+            named.append((f"- @{m['handle']}" + (" (wakes when mentioned)" if m["wake"] else ""), what))
     chans = conn.execute("""SELECT name, topic FROM channels WHERE kind = 'channel' AND archived = 0
                             ORDER BY name""").fetchall()
-    lines.append("Channels: " + ", ".join(f"#{c['name']}" + (f" ({c['topic']})" if c["topic"] else "")
-                                          for c in chans))
-    return "\n".join(lines)
+
+    def render(topics: bool, with_sessions: bool, width: int | None) -> str:
+        lines = ["", "Who's here (who_is_available says who would answer a mention now):"]
+        lines += [f"{who}: {what if width is None or len(what) <= width else what[:width - 1] + '…'}"
+                  for who, what in named]
+        if with_sessions and open_sessions:
+            lines.append("Agent sessions open now (each can be @mentioned on its own): " + ", ".join(open_sessions))
+        lines.append("Channels: " + ", ".join(f"#{c['name']}" + (f" ({c['topic']})" if topics and c["topic"] else "")
+                                              for c in chans))
+        return "\n".join(lines)
+
+    for level in ((True, True, None), (False, True, None), (False, False, None), (False, False, 60),
+                  (False, False, 24)):
+        text = render(*level)
+        if len(text) <= budget:
+            return text
+    return text[:budget].rsplit("\n", 1)[0]       # whole lines only
 
 
 def build(ctx) -> MCPServer:
@@ -97,16 +131,17 @@ def build(ctx) -> MCPServer:
 
     def refresh_instructions() -> None:
         """The instructions carry the board's directory (see directory), kept current as members
-        and channels change (the change watcher calls this). MB_MCP_VARIANT: dyn (default: v2
-        rules + directory), dyn1 (the first text + directory), static (the first text alone)."""
+        and channels change (the change watcher calls this), all within what Claude Code keeps.
+        MB_MCP_VARIANT: dyn (default: v3 rules + directory), dyn2 (v2 rules + directory), dyn1 (the
+        first text + directory), static (the first text alone)."""
         variant = env("MCP_VARIANT", "dyn") or "dyn"
         if variant == "static":
             mcp._lowlevel_server.instructions = INSTRUCTIONS
             return
         conn = db.connect(ctx.db_path)
         try:
-            text = INSTRUCTIONS_V2 if variant == "dyn" else INSTRUCTIONS
-            mcp._lowlevel_server.instructions = text + "\n" + directory(conn)
+            text = {"dyn": INSTRUCTIONS_V3, "dyn2": INSTRUCTIONS_V2}.get(variant, INSTRUCTIONS)
+            mcp._lowlevel_server.instructions = text + "\n" + directory(conn, INSTRUCTIONS_LIMIT - len(text) - 1)
         finally:
             conn.close()
 
