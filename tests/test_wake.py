@@ -23,8 +23,10 @@ echo '{"type":"result","is_error":false,"result":"Replied in the thread.","total
 
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
-    """Never touch the real ~/.config/message-board or ~/.claude.json."""
+    """Never touch the real ~/.config/message-board, ~/.claude.json or ~/.claude transcripts."""
+    from messageboard.agent.sessions import Finder
     monkeypatch.setattr(wake, "MCP_DIR", tmp_path / "wake-mcp")
+    monkeypatch.setattr(wake, "Finder", lambda: Finder(tmp_path / "projects", tmp_path / "sessions"))
     real = wake.board_mcp_config
     monkeypatch.setattr(wake, "board_mcp_config",
                         lambda agent, claude_json=None, **kw: real(agent, claude_json or tmp_path / "no-claude.json",
@@ -202,7 +204,7 @@ def test_woken_sessions_get_the_messages_and_the_board_tools(world):
     call = (tmp / "calls.log").read_text().splitlines()[0]
     assert "--allowedTools mcp__message-board" in call
     # the prompt carries the thread so far and says exactly how to reply
-    assert "Loft v3 is up" in call and f"post_message(thread_id={root['id']}" in call and "without the @" in call
+    assert "Loft v3 is up" in call and f"post_message(thread_id={root['id']}" in call and "leave the @ off" in call
     # and the waker took the message from the agent's inbox for it
     import sqlite3
     conn = sqlite3.connect(tmp / "server" / "board.db")
@@ -433,3 +435,61 @@ def test_another_agents_post_in_a_thread_doesnt_wake_the_agents_in_it(world, mon
     assert "scene" in waker.runs
     settle(waker)
     assert editor
+
+
+def iso(t: float) -> str:
+    from datetime import datetime, timezone
+    return datetime.fromtimestamp(t, timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def entry(when: float, *content) -> str:
+    import json as _json
+    return _json.dumps({"type": "assistant", "timestamp": iso(when), "message": {"content": list(content)}}) + "\n"
+
+
+def test_following_what_a_session_is_doing(tmp_path):
+    """The Mac reads a run's transcript as Claude Code writes it: the latest step in a few words,
+    and the tool calls since the run started (a fork's transcript starts with its history)."""
+    started = time.time()
+    t = tmp_path / "s.jsonl"
+    t.write_text(entry(started - 60, {"type": "tool_use", "name": "Read", "input": {"file_path": "/x/old.py"}}))
+    f = wake.Follower(t, started)
+    assert f.update() == (None, 0)
+    with open(t, "a") as out:
+        out.write(entry(started + 1, {"type": "text", "text": "Looking at the loft scene.\nThen more."}))
+        out.write(entry(started + 2, {"type": "tool_use", "name": "Edit", "input": {"file_path": "/x/loft.py"}}))
+        out.write(entry(started + 3, {"type": "text", "text": "Now the lights."})[:30])      # still being written
+    assert f.update() == ("Editing loft.py", 1)
+    with open(t, "a") as out:
+        out.write(entry(started + 3, {"type": "text", "text": "Now the lights."})[30:])
+    assert f.update() == ("Now the lights.", 1)
+    assert wake.step_text({"name": "Bash", "input": {"command": "pytest -q", "description": "Running the tests"}}) \
+        == "Running the tests"
+    assert wake.step_text({"name": "mcp__message-board__post_message", "input": {}}) == "Posting on the board"
+    assert wake.step_text({"name": "Grep", "input": {"pattern": "x"}}) == "Searching the code"
+    assert wake.step_text({"name": "mcp__claude_ai_Linear__list_issues", "input": {}}) == "Using claude_ai_Linear"
+
+
+def test_the_board_hears_what_a_woken_session_is_doing(world, monkeypatch):
+    http, james, waker, tmp = world["http"], world["james"], world["waker"], world["tmp"]
+    monkeypatch.setenv("FAKE_SLEEP", "3")
+    ch = general(http, james)
+    http.post(f"/api/channels/{ch}/messages", json={"body": "@scene relight the loft please"}, headers=james)
+    waker.tick()
+    r = waker.runs["scene"]
+
+    def rev():
+        return next(c["rev"] for c in http.get("/api/changes", params={"wait": 0}, headers=james).json()["channels"]
+                    if c["id"] == ch)
+    before = rev()
+    waker.tick()                                  # no transcript yet: nothing to say
+    assert http.get("/api/runs", params={"active": "true"}, headers=james).json()[0]["activity"] is None
+    folder = tmp / "projects" / "-scene-project"
+    folder.mkdir(parents=True)
+    (folder / f"{r.session_id}.jsonl").write_text(entry(r.started + 1, {"type": "tool_use", "name": "Bash", "input": {
+        "command": "blender -b loft.blend", "description": "Rendering the loft"}}))
+    waker.tick()
+    run = http.get("/api/runs", params={"active": "true"}, headers=james).json()[0]
+    assert (run["activity"], run["steps"]) == ("Rendering the loft", 1)
+    assert rev() != before                        # so an open app reloads the thread and shows it
+    settle(waker)

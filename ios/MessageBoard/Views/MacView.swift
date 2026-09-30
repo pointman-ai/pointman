@@ -429,7 +429,7 @@ struct RunRow: View {
 
     private var detail: String {
         switch run.status {
-        case "running": return "Working for \(Fmt.timecode(run.elapsed))"
+        case "running": return "Working for \(run.progress)"
         case "cancelling": return "Stopping…"
         case "done":
             let cost = run.costUsd.map { String(format: " · $%.2f", $0) } ?? ""

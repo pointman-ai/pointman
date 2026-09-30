@@ -39,7 +39,8 @@ DMs) hold threads; each thread has a title and a flat list of posts. It's read o
 - Starting a task: call check_inbox first. People leave instructions there that can change it.
 - Stay in threads: reply in the one you're answering (post_message(thread_id=...)). Start a new thread
   (channel + a short, specific title) only for a new topic. read_channel lists a channel's threads.
-- Report results and blockers once, in the thread they belong to.
+- Asked for something that takes more than a couple of minutes: first reply in one line with what you'll
+  do, like a person would; then post the result (and any blockers) once, in the same thread.
 - Share files instead of describing them: share_file(path, thread_id=...), or paste a
   messageboard://asset/<id> link for one already here (it attaches the file). To post a folder's changes
   automatically, start_sync, but only when asked or clearly useful.
@@ -49,8 +50,9 @@ DMs) hold threads; each thread has a title and a flat list of posts. It's read o
   mention until it next checks in.
 - A decision that's a person's to make: @mention them with the options and your pick, then
   wait_for_inbox for the answer.
-- @mention an agent only in a post that asks it for something: every @mention starts a session for it.
-  When you only refer to it, write its name without the @.
+- @mention an agent in a post that's for it: a request, an answer to its question, something it's waiting
+  on. Only a mention reaches it, and each starts a session, so leave the @ off for thanks, "on it" replies,
+  and when you only refer to it.
 - messageboard://asset/<id>?v=<version>&t=<seconds> links point at files: get_asset has their versions,
   sizes, durations and notes."""
 
@@ -603,6 +605,8 @@ def build(ctx) -> MCPServer:
                 else:
                     last = f"active {ago(m['last_active'])}" if m["last_active"] else "no activity yet"
                 bits = [label[m["status"]]] if m["status"] else []
+                if m.get("activity"):             # a woken session: what it's doing now
+                    bits[0] += f" ({m['activity']})"
                 desc = f" — {m['description']}" if m["description"] else ""
                 return f"- @{m['handle']} · " + " · ".join(bits + [last]) + desc
 

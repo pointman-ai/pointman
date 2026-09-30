@@ -263,6 +263,8 @@ class RunPatch(BaseModel):
     cost_usd: float | None = None
     error: str | None = None
     summary: str | None = None
+    activity: str | None = Field(None, max_length=300)   # what it's doing now, from its transcript (wake.py)
+    steps: int | None = None
 
 
 class PushRegisterIn(BaseModel):
@@ -1390,7 +1392,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return {"id": r["id"], "handle": r["handle"], "name": r["name"], "channel_id": r["channel_id"],
                 "thread_id": r["thread_id"], "trigger_message_id": r["trigger_message_id"], "status": r["status"],
                 "session_id": r["session_id"], "started_at": r["started_at"], "finished_at": r["finished_at"],
-                "cost_usd": r["cost_usd"], "error": r["error"], "summary": r["summary"]}
+                "cost_usd": r["cost_usd"], "error": r["error"], "summary": r["summary"],
+                "activity": r["activity"], "steps": r["steps"]}
 
     def messages_out(conn, rows, viewer_id: int, *, attachment_limit: int | None = 12) -> list[dict]:
         rows = list(rows)
@@ -2020,6 +2023,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         fields = body.model_dump(exclude_none=True)
         if fields.get("status") in ("done", "failed", "cancelled"):
             fields["finished_at"] = db.now()
+        if "activity" in fields or "steps" in fields:
+            fields["activity_at"] = db.now()      # moves the channel's rev, so open apps show it
         if fields:
             sets = ", ".join(f"{k} = ?" for k in fields)
             conn.execute(f"UPDATE agent_runs SET {sets} WHERE id = ?", [*fields.values(), rid])

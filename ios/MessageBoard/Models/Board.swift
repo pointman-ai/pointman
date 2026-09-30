@@ -262,9 +262,18 @@ struct AgentRun: Codable, Hashable, Identifiable {
     let costUsd: Double?
     let error: String?
     let summary: String?
+    let activity: String?      // what it's doing now, from its transcript (the Mac follows it)
+    let steps: Int?
 
     var isActive: Bool { status == "running" || status == "cancelling" }
     var elapsed: Double { (finishedAt ?? Date().timeIntervalSince1970) - startedAt }
+    /// "7:12 · Running the tests · 29 steps" while it works.
+    var progress: String {
+        var bits = [Fmt.timecode(elapsed)]
+        if let activity, !activity.isEmpty { bits.append(activity) }
+        if let steps, steps > 0 { bits.append(steps == 1 ? "1 step" : "\(steps) steps") }
+        return bits.joined(separator: " · ")
+    }
 }
 
 struct MessagePage: Codable {

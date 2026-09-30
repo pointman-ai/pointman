@@ -590,7 +590,7 @@ struct WorkingRow: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(run.status == "cancelling" ? "Stopping \(run.name)…" : "\(run.name) is working on this…")
                         .font(.subheadline.weight(.medium))
-                    Text(Fmt.timecode(run.elapsed)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Text(run.progress).font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(2)
                 }
                 Spacer()
                 if run.status == "running" {

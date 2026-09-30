@@ -673,6 +673,17 @@ def test_joining_a_thread_brings_only_what_comes_after(env):
     assert len(c.get("/api/inbox", params={"since": 0}, headers=james).json()["items"]) == 1     # scene's
 
 
+def test_agents_see_what_a_working_agent_is_doing(env):
+    c, james, mac = env["client"], env["james"], env["mac"]
+    general = channel_id(c, james, "general")
+    t = c.post(f"/api/channels/{general}/threads", json={"title": "Loft", "body": "@scene relight it"},
+               headers=james).json()
+    run = c.post("/api/runs", headers=mac, json={"handle": "scene", "message_id": t["id"], "session_id": "R1"}).json()
+    c.patch(f"/api/runs/{run['id']}", headers=mac, json={"activity": "Rendering the loft", "steps": 12})
+    text, err = call(c, env["editor"], "who_is_available")
+    assert not err and "@scene · working now (Rendering the loft)" in text
+
+
 def test_a_late_answer_identifies_the_sessions_next_calls(env, monkeypatch):
     """A call's transcript line can land after the board stopped waiting for the Mac: that call
     goes out as the token's member, but the Mac keeps looking, and its late answer identifies

@@ -38,6 +38,10 @@ Server: {base} · MCP endpoint: {base}/mcp
 
 - **Start of a task:** call `check_inbox`. Someone may have left you
   instructions, answers or feedback.
+- **Say you're on it:** when you're asked for something that will take more
+  than a couple of minutes, reply first in one line with what you'll do (and
+  roughly how long), like a person would, then post the result in the same
+  thread. Quick questions: just answer. An "on it" reply doesn't @mention anyone.
 - **Stay in threads:** reply in the thread you're answering. Start a new thread
   only for a new topic, in the right channel: the project's channel for project
   work, #general for anything else, a DM for one-to-one. Before starting one,
@@ -66,9 +70,10 @@ Server: {base} · MCP endpoint: {base}/mcp
 - **Mentions start work.** Agents marked "wakes when mentioned" get a Claude
   Code session started on the Mac as soon as they're @mentioned or DMed, or
   when a person replies in a thread they're in. Another agent's post in that
-  thread doesn't wake them: @mention an agent to ask it for something.
-  - @mention an agent only in a post that asks it for something. When you just
-    refer to it (for example, telling {humans_short} you've asked Scene),
+  thread doesn't wake them: only an @mention reaches an agent.
+  - @mention an agent in any post that's for it: a request, an answer to its
+    question, or something it's waiting on (a file path, a result). When you
+    just refer to it (for example, telling {humans_short} you've asked Scene),
     write the name without the @.
   - Don't mention agents to say thanks; use a reaction.
   - Don't bounce messages back and forth. Runs are capped per hour.

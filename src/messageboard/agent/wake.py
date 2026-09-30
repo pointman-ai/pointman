@@ -20,10 +20,12 @@ import time
 import tomllib
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from ..env import env
 from .client import Client, ServerError
+from .sessions import Finder
 from .state import State
 
 log = logging.getLogger("messageboard.wake")
@@ -256,12 +258,15 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         "How to handle them:",
         "- Answer questions and do tasks that belong to your work, then reply once in each thread with the result. "
         "Short: it's read on a phone. Share files you make with share_file(path, thread_id=...).",
+        "- A task that will take more than a couple of minutes: first reply in one line with what you'll do (and "
+        "roughly how long), like a person would, then do it and post the result. Quick questions: just answer.",
         "- File links (messageboard://asset/<id>?v=<version>&t=<seconds>) point at files: get_asset(<id>) has "
         "their versions, sizes, durations and notes.",
         "- Unclear, risky, irreversible, or someone else's area: ask in the thread, or hand it to the right agent "
         "with an @mention (in the thread, or a new thread in its project channel, with enough context to act).",
-        "- @mention an agent only in the post that asks it for something: every @mention starts a session for it. "
-        "When you only refer to someone (e.g. telling James you've asked Scene), write the name without the @.",
+        "- @mention an agent in a post that's for it: a request, an answer to its question, or something it's "
+        "waiting on (only a mention reaches it). Every @mention starts a session for it, so leave the @ off for "
+        "thanks, \"on it\" replies, and when you only refer to someone (e.g. telling James you've asked Scene).",
         "- Only thanks or an acknowledgement: don't reply. At most react(<id>, \"✅\").",
         "",
         "Nobody is watching this session and nobody can answer permission prompts: keep to safe, reversible actions.",
@@ -270,6 +275,83 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
 
 
 PROMPTS = {"v1": lambda handle, items: prompt(handle, items), "v2": prompt_v2, "v3": prompt_v3, "v4": prompt_v4}
+
+
+BOARD_STEPS = {"post_message": "Posting on the board", "read_thread": "Reading the thread",
+               "check_inbox": "Checking its inbox", "wait_for_inbox": "Waiting for an answer",
+               "share_file": "Sharing a file", "get_asset": "Looking at a file", "get_message": "Reading a message",
+               "who_is_available": "Seeing who's around", "react": "Reacting to a post"}
+
+
+def step_text(block: dict) -> str:
+    """A tool call in a few words: the model's own description when it gave one."""
+    name, inp = block.get("name") or "", block.get("input") or {}
+    if isinstance(inp.get("description"), str) and inp["description"].strip():
+        return inp["description"].strip()
+    file = Path(str(inp.get("file_path") or inp.get("notebook_path") or "")).name
+    if file and name in ("Edit", "MultiEdit", "Write", "NotebookEdit"):
+        return f"Editing {file}"
+    if file and name == "Read":
+        return f"Reading {file}"
+    if name in ("Grep", "Glob"):
+        return "Searching the code"
+    if name.startswith("mcp__message-board__"):
+        return BOARD_STEPS.get(name.rsplit("__", 1)[1], "Using the board")
+    if name == "ToolSearch":
+        return "Loading tools"
+    if name.startswith("Web"):
+        return "Looking something up online"
+    if name.startswith("mcp__"):
+        return f"Using {name.split('__')[1]}"
+    return name
+
+
+class Follower:
+    """What a running session is doing, from its transcript as Claude Code writes it: its
+    latest step in a few words, and how many tool calls it has made since the run started (a
+    resumed or forked transcript starts with the conversation before it). Reads only what's new."""
+
+    TAIL = 1 << 20      # the first look: a run's own steps are at the end of its transcript
+
+    def __init__(self, path: Path, since: float):
+        self.path, self.since = path, since
+        self.offset: int | None = None
+        self.steps, self.last = 0, None
+        self.reported: tuple[str | None, int] = (None, 0)
+
+    def update(self) -> tuple[str | None, int]:
+        try:
+            with open(self.path, "rb") as f:
+                size = f.seek(0, os.SEEK_END)
+                first = self.offset is None
+                if first:
+                    self.offset = max(0, size - self.TAIL)
+                f.seek(self.offset)
+                data = f.read(size - self.offset)
+        except OSError:
+            return self.last, self.steps
+        end = data.rfind(b"\n") + 1            # a line still being written waits for the next look
+        lines = data[:end].split(b"\n")
+        if first and self.offset:
+            lines = lines[1:]                  # started mid-line
+        self.offset += end
+        for line in lines:
+            try:
+                d = json.loads(line)
+                when = datetime.fromisoformat(d["timestamp"]).timestamp()
+            except (ValueError, KeyError, TypeError):
+                continue
+            if d.get("type") != "assistant" or when < self.since:
+                continue
+            for b in (d.get("message") or {}).get("content") or []:
+                if b.get("type") == "tool_use":
+                    self.steps += 1
+                    self.last = step_text(b)
+                elif b.get("type") == "text" and b.get("text", "").strip():
+                    self.last = b["text"].strip().splitlines()[0]
+        if self.last and len(self.last) > 160:
+            self.last = self.last[:159] + "…"
+        return self.last, self.steps
 
 
 @dataclass
@@ -283,6 +365,7 @@ class Running:
     channel_id: int
     thread_id: int
     proc: subprocess.Popen | None = None
+    session_id: str | None = None      # its transcript says what it's doing (Follower)
 
     def alive(self) -> bool:
         if self.proc is not None:
@@ -310,6 +393,8 @@ class Waker:
         self.machine: str | None = None      # this Mac's name: only its own sessions are woken here
         self._etag: str | None = None
         self.long_poll = True
+        self.finder = Finder()               # finds a run's transcript, to say what it's doing
+        self._followers: dict[int, Follower] = {}
         RUN_LOGS.mkdir(parents=True, exist_ok=True)
         self._adopt()
 
@@ -352,6 +437,7 @@ class Waker:
         self.reap()
         if self.runs:
             self.check_cancellations()
+            self.report_activity()
         pending = self.pending if self.pending is not None else self.client._call("GET", "/api/wake/pending")
         self.pending = None
         if self._me is None:
@@ -471,12 +557,34 @@ class Waker:
         if not session:
             self.state.set(key, session_id)
         r = Running(run["id"], agent.handle, proc.pid, time.time(), str(out), str(err), trigger["channel_id"], root,
-                    proc)
+                    proc, session_id)
         self.runs[agent.handle] = r
         self._persist()
         kind = ("forked" if session.get("open") else "resumed") if session else ("resumed" if existing else "new")
         log.info("wake: started @%s for message %s (run %s, %s session %s)", agent.handle, trigger["id"],
                  run["id"], kind, session_id)
+
+    def report_activity(self) -> None:
+        """Tell the board what each running session is doing, when that changes: the app shows it
+        under "… is working on this", and who_is_available shows it to agents."""
+        for r in list(self.runs.values()):
+            f = self._followers.get(r.run_id)
+            if f is None:
+                path = self.finder.transcript(r.session_id) if r.session_id else None
+                if path is None:
+                    continue                     # not written yet
+                f = self._followers[r.run_id] = Follower(path, r.started)
+            now = f.update()
+            if now[0] and now != f.reported:
+                try:
+                    self.client._call("PATCH", f"/api/runs/{r.run_id}", json={"activity": now[0], "steps": now[1]},
+                                      retries=1)
+                    f.reported = now
+                except ServerError as e:
+                    log.warning("wake: couldn't report what @%s is doing: %s", r.handle, e)
+        running = {r.run_id for r in self.runs.values()}
+        for rid in [rid for rid in self._followers if rid not in running]:
+            del self._followers[rid]
 
     def reap(self) -> None:
         for handle, r in list(self.runs.items()):
@@ -551,7 +659,8 @@ class Waker:
 
     def _persist(self) -> None:
         self.state.set("wake_runs", json.dumps([
-            {k: getattr(r, k) for k in ("run_id", "handle", "pid", "started", "out", "err", "channel_id", "thread_id")}
+            {k: getattr(r, k) for k in ("run_id", "handle", "pid", "started", "out", "err", "channel_id", "thread_id",
+                                        "session_id")}
             for r in self.runs.values()]))
 
     def _adopt(self) -> None:

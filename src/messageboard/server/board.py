@@ -55,11 +55,12 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
     answer now come first ("working": a woken session is on something; "live": used the board
     in the last few minutes; "wakes": the Mac starts it when mentioned and the Mac is online),
     ordered by their last post in this thread, then this channel, then anywhere. Each row is
-    the member plus status, active, last_in_thread, last_in_channel and last_active."""
+    the member plus status, active, last_in_thread, last_in_channel and last_active, and for a
+    working one what it's doing now (activity)."""
     now = db.now()
     mac_online = (conn.execute("SELECT MAX(last_seen) FROM agents").fetchone()[0] or 0) > now - 120
     daemons = {r[0] for r in conn.execute("SELECT member_id FROM tokens WHERE role = 'daemon'")}
-    working = {r[0] for r in conn.execute("SELECT member_id FROM agent_runs WHERE status = 'running'")}
+    working = {r[0]: r[1] for r in conn.execute("SELECT member_id, activity FROM agent_runs WHERE status = 'running'")}
 
     def last_posts(where: str, args: tuple) -> dict[int, float]:
         return dict(conn.execute(f"SELECT author_id, MAX(created_at) FROM messages WHERE deleted = 0 AND {where} "
@@ -94,6 +95,7 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
             status = None
         seen = [t for t in (m["last_seen"], anywhere.get(m["id"])) if t]
         out.append({**dict(m), "status": status, "active": m["kind"] == "agent" and status is not None,
+                    "activity": working.get(m["id"]),
                     "last_in_thread": in_thread.get(m["id"]), "last_in_channel": in_channel.get(m["id"]),
                     "last_active": max(seen) if seen else None, "last_post": last_public.get(m["id"])})
     out.sort(key=lambda c: (not c["active"],
@@ -281,9 +283,9 @@ def change_summary(conn, member_id: int, *, feed_since: float | None, online_sec
     for r in conn.execute("""SELECT m.channel_id, COUNT(*), MAX(x.created_at) FROM reactions x
                              JOIN messages m ON m.id = x.message_id GROUP BY m.channel_id"""):
         revs.setdefault(r[0], [0] * 8)[4:6] = [r[1], r[2]]
-    for r in conn.execute("""SELECT channel_id, MAX(id), SUM(status = 'running') FROM agent_runs
-                             WHERE channel_id IS NOT NULL GROUP BY channel_id"""):
-        revs.setdefault(r[0], [0] * 8)[6:8] = [r[1], r[2]]
+    for r in conn.execute("""SELECT channel_id, MAX(id), SUM(status = 'running'), MAX(COALESCE(activity_at, 0))
+                             FROM agent_runs WHERE channel_id IS NOT NULL GROUP BY channel_id"""):
+        revs.setdefault(r[0], [0] * 8)[6:8] = [r[1], f"{r[2]}-{r[3]}"]     # runs, and what they're doing
     channels = [{"id": c["id"], "unread": c["unread"], "mentions": c["mentioned"],
                  "last_message_id": c["last_message_id"], "rev": ".".join(str(x) for x in revs.get(c["id"], []))}
                 for c in channels_for(conn, member_id)]

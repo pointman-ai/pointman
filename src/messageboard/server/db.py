@@ -317,6 +317,10 @@ def migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE uploads ADD COLUMN part_size INTEGER")
     if "member_id" not in _columns(conn, "push_devices"):
         conn.execute("ALTER TABLE push_devices ADD COLUMN member_id INTEGER REFERENCES members(id)")
+    if "activity" not in _columns(conn, "agent_runs"):
+        # what a woken session is doing now, from its transcript (wake.py Follower)
+        for col in ("activity TEXT", "steps INTEGER", "activity_at REAL"):
+            conn.execute(f"ALTER TABLE agent_runs ADD COLUMN {col}")
     # v1 roles: viewer (phones) -> member, agent (the Mac) -> daemon
     conn.execute("UPDATE tokens SET role = 'member' WHERE role = 'viewer'")
     conn.execute("UPDATE tokens SET role = 'daemon' WHERE role = 'agent'")
