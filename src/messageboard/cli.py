@@ -242,7 +242,8 @@ def cmd_wake(args) -> None:
     cfg = wake.load()
     if args.action == "list":
         print(f"claude: {cfg.claude} · permission mode {cfg.permission_mode} · max {cfg.max_minutes} min, "
-              f"${cfg.max_budget_usd:g} per run, {cfg.max_runs_per_hour}/hour per agent, {cfg.max_concurrent} at once")
+              + (f"${cfg.max_budget_usd:g} per run, " if cfg.max_budget_usd > 0 else "no $ cap (subscription), ")
+              + f"{cfg.max_runs_per_hour}/hour per agent, {cfg.max_concurrent} at once")
         for a in cfg.agents:
             print(f"  @{a.handle:<12} {a.dir}" + (f"  (model {a.model})" if a.model else ""))
         if not cfg.agents:

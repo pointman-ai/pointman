@@ -6,8 +6,9 @@ replies in the thread.
 Configured in ~/.config/message-board/wake.toml (`mb wake add <handle> --dir ...`).
 Each thread gets one Claude session, resumed when the conversation continues,
 so the agent remembers what it did. Guard rails: one run per agent at a time,
-a cap on concurrent runs and on runs per hour, a time limit, a budget per run,
-and a message is never woken for twice.
+a cap on concurrent runs and on runs per hour, a time limit, a budget per run if
+one is set (none by default: runs use the Claude Code subscription), and a message
+is never woken for twice.
 """
 
 import json
@@ -50,7 +51,7 @@ class WakeConfig:
     claude: str = ""
     permission_mode: str = "auto"
     max_minutes: int = 30
-    max_budget_usd: float = 5.0
+    max_budget_usd: float = 0.0     # per run; 0: no cap (runs use the Claude Code subscription)
     max_concurrent: int = 2
     max_runs_per_hour: int = 12
     model: str | None = None
@@ -97,7 +98,7 @@ def save(cfg: WakeConfig, path: Path = WAKE_PATH) -> None:
         f"claude = {q(cfg.claude)}",
         f"permission_mode = {q(cfg.permission_mode)}   # auto: Claude Code's safety checks, no prompts",
         f"max_minutes = {cfg.max_minutes}             # stop a run after this long",
-        f"max_budget_usd = {cfg.max_budget_usd}         # per run",
+        f"max_budget_usd = {cfg.max_budget_usd:g}         # per run; 0: no cap (the Claude Code subscription)",
         f"max_concurrent = {cfg.max_concurrent}",
         f"max_runs_per_hour = {cfg.max_runs_per_hour}     # per agent: stops agents waking each other in a loop",
         f"model = {q(cfg.model or '')}              # empty: Claude Code's default",
@@ -538,8 +539,9 @@ class Waker:
         self.state.set(f"wake_last:{agent.handle}", through)
         self._record_start(agent.handle)
         cmd = [self.cfg.claude, "-p", make_prompt(agent.handle, items), "--output-format", "json",
-               "--permission-mode", self.cfg.permission_mode, "--max-budget-usd", str(self.cfg.max_budget_usd),
-               "--name", f"board @{agent.handle} thread {root}"]
+               "--permission-mode", self.cfg.permission_mode, "--name", f"board @{agent.handle} thread {root}"]
+        if self.cfg.max_budget_usd > 0:
+            cmd += ["--max-budget-usd", str(self.cfg.max_budget_usd)]
         if self.cfg.allowed_tools:
             cmd += ["--allowedTools", *self.cfg.allowed_tools]
         if agent.mcp != "all" and (mcp := board_mcp_config(agent, session_id=session_id, machine=self.machine)):
@@ -553,6 +555,9 @@ class Waker:
         environ = dict(os.environ)
         environ["PATH"] = f"{Path.home() / '.local/bin'}:{environ.get('PATH', '/usr/bin:/bin')}"
         environ["MB_RUN_ID"] = str(run["id"])
+        # runs are on the Claude Code login (the subscription), never an API key that happens to be set
+        for var in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
+            environ.pop(var, None)
         with open(out, "wb") as o, open(err, "wb") as e:
             proc = subprocess.Popen(cmd, cwd=agent.dir, stdout=o, stderr=e, stdin=subprocess.DEVNULL,
                                     env=environ, start_new_session=True)
