@@ -6,7 +6,7 @@ compact text written for a model to read, with ids to refer back to.
 """
 
 import time
-from contextlib import contextmanager
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import PurePosixPath
 
@@ -15,7 +15,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import board, db
+from . import board, db, sessions
 
 INSTRUCTIONS = """\
 Message Board is where James and his agents talk: channels (one per project, plus
@@ -53,6 +53,8 @@ DMs) hold threads; each thread has a title and a flat list of posts. It's read o
 - messageboard://asset/<id>?v=<version>&t=<seconds> links point at files: get_asset has their versions,
   sizes, durations and notes."""
 
+LOOKUP_WAIT = float(env("LOOKUP_WAIT", "2.5"))   # how long a session's first call waits for the Mac to identify it
+
 MAIN_ROLES = ("video", "image", "audio", "usdz", "document", "preview", "poster", "thumb")
 
 
@@ -60,10 +62,17 @@ def directory(conn) -> str:
     """Who's on the board and where to post, for the MCP instructions: agents then know the
     people, the agents (and which wake) and the channels without list_members/list_channels."""
     lines = ["", "Who's here and what each does (who_is_available says who would answer a mention now):"]
+    open_sessions = []
     for m in board.members(conn):
+        if m["session_id"]:
+            if m["session_status"] in sessions.OPEN:
+                open_sessions.append(f"@{m['handle']}" + (f" ({m['cwd'].rsplit('/', 1)[-1]})" if m["cwd"] else ""))
+            continue
         what = "a person: questions and decisions go here" if m["kind"] == "human" else (m["description"] or "an agent")
         wakes = " (wakes when mentioned)" if m["wake"] else ""
         lines.append(f"- @{m['handle']}{wakes}: {what}")
+    if open_sessions:
+        lines.append("Agent sessions open now (each can be @mentioned on its own): " + ", ".join(open_sessions))
     chans = conn.execute("""SELECT name, topic FROM channels WHERE kind = 'channel' AND archived = 0
                             ORDER BY name""").fetchall()
     lines.append("Channels: " + ", ".join(f"#{c['name']}" + (f" ({c['topic']})" if c["topic"] else "")
@@ -91,9 +100,10 @@ def build(ctx) -> MCPServer:
 
     ctx.refresh_instructions = refresh_instructions
 
-    @contextmanager
-    def session(context: Context):
-        """The caller's member and a DB connection."""
+    @asynccontextmanager
+    async def session(context: Context):
+        """The caller's member and a DB connection. A Claude Code session speaks as its own
+        member (see identify), anyone else as their token's member."""
         headers = context.headers or {}
         auth = headers.get("authorization") or headers.get("Authorization") or ""
         if not auth.lower().startswith("bearer "):
@@ -104,12 +114,57 @@ def build(ctx) -> MCPServer:
             p = ctx.principal_for_token(conn, auth.split(" ", 1)[1].strip())
             if p is None:
                 raise ToolError("That Message Board token isn't recognised (revoked?).")
+            p = await identify(conn, p, context)
             try:
                 yield conn, p, base(context)
             except board.BoardError as e:
                 raise ToolError(str(e)) from e
         finally:
             conn.close()
+
+    # connection -> (member id, or None for "not a session we know", expiry): a Claude Code
+    # process keeps its connection, so only its first call on one waits for the Mac's answer
+    known: dict[str, tuple[int | None, float]] = {}
+
+    async def identify(conn, p, context: Context):
+        """Which session made this call: Claude Code puts a unique tool-use id in each call's
+        _meta, the same id lands in that session's transcript, and the Mac agent (asked through
+        /api/agent/lookups) says whose transcript it is. Then the call speaks as that session's
+        member (made the first time), so a mention of it reaches that session alone."""
+        if p.kind != "agent" or p.role == "daemon":
+            return p
+        params = context.request_context.params or {}
+        tool_use_id = (params.get("_meta") or {}).get("claudecode/toolUseId")
+        if not tool_use_id:
+            return p                              # not Claude Code: the token's member
+        key = (context.headers or {}).get("x-mb-conn")
+        now = time.monotonic()
+        if key and key in known and known[key][1] > now:
+            mid = known[key][0]
+            return as_member(conn, p, mid) if mid else p
+        if sessions.online_machines(conn) == 0:
+            return p
+        sessions.ask(conn, tool_use_id, p.member_id)
+        deadline = now + LOOKUP_WAIT
+        while True:
+            seen = ctx.changes.version
+            settled, session_id, machine = sessions.looked_up(conn, tool_use_id)
+            left = deadline - time.monotonic()
+            if settled or left <= 0 or ctx.changes.closing:
+                break
+            await ctx.changes.wait(seen, min(left, 0.5))
+        mid = sessions.member_for(conn, session_id, p.member_id, machine) if session_id else None
+        if key:
+            if len(known) > 5000:
+                known.clear()
+            known[key] = (mid, now + (1800 if mid else 300))
+        return as_member(conn, p, mid) if mid else p
+
+    def as_member(conn, p, member_id: int):
+        m = board.member(conn, member_id)
+        if m["last_seen"] is None or db.now() - m["last_seen"] > 60:
+            board.touch(conn, member_id)
+        return type(p)(p.name, p.role, member_id, m["handle"], m["kind"], m["name"])
 
     def base(context: Context) -> str:
         h = context.headers or {}
@@ -217,19 +272,26 @@ def build(ctx) -> MCPServer:
     @mcp.tool()
     async def whoami(context: Context) -> str:
         """Who you are on the Message Board, which channels exist, and how much is waiting in your inbox."""
-        with session(context) as (conn, p, url):
+        async with session(context) as (conn, p, url):
             me = board.member(conn, p.member_id)
             chans = board.channels_for(conn, p.member_id)
             waiting = board.unread_inbox(conn, p.member_id)
             names = ", ".join(channel_label(conn, c, p.member_id) for c in chans[:20])
-            return (f"You are @{me['handle']} ({me['name']}, {me['kind']}) on the Message Board at {url}.\n"
-                    f"{waiting} item(s) waiting in your inbox (check_inbox).\nChannels: {names}")
+            if me["session_id"]:
+                parent = board.member(conn, me["parent_id"]) if me["parent_id"] else None
+                where = f" in {me['cwd']}" if me["cwd"] else ""
+                who = (f"You are @{me['handle']}: this Claude Code session{where}, on the Message Board at {url}. "
+                       f"People can @mention you directly"
+                       + (f"; @{parent['handle']} starts a new session instead." if parent else "."))
+            else:
+                who = f"You are @{me['handle']} ({me['name']}, {me['kind']}) on the Message Board at {url}."
+            return (f"{who}\n{waiting} item(s) waiting in your inbox (check_inbox).\nChannels: {names}")
 
     @mcp.tool()
     async def list_channels(context: Context) -> str:
         """Channels (the forum's categories) and your DMs, most recently active first: how many
         threads each has and how many have posts you haven't read."""
-        with session(context) as (conn, p, url):
+        async with session(context) as (conn, p, url):
             lines = []
             for c in board.channels_for(conn, p.member_id):
                 label = channel_label(conn, c, p.member_id)
@@ -243,7 +305,7 @@ def build(ctx) -> MCPServer:
         """The threads in a channel ('#scene', 'general') or DM ('@james'), most recently active
         first: title, who started it, replies, last post, unread, and whether a folder is
         auto-synced into it. Open one with read_thread(id). Page back with before=<its last post id>."""
-        with session(context) as (conn, p, url):
+        async with session(context) as (conn, p, url):
             ch = board.resolve_channel(conn, channel, p.member_id)
             rows = board.threads(conn, ch["id"], p.member_id, before=before, limit=max(1, min(limit, 100)))
             head = channel_label(conn, ch, p.member_id) + (f" — {ch['topic']}" if ch["topic"] else "")
@@ -270,7 +332,7 @@ def build(ctx) -> MCPServer:
     @mcp.tool()
     async def read_thread(thread_id: int, context: Context) -> str:
         """A thread: its title and every post, first to last (reply with post_message(thread_id=...))."""
-        with session(context) as (conn, p, url):
+        async with session(context) as (conn, p, url):
             m = board.message(conn, thread_id)
             ch = board.channel(conn, m["channel_id"])
             if not board.can_see(conn, ch, p.member_id):
@@ -287,7 +349,7 @@ def build(ctx) -> MCPServer:
     @mcp.tool()
     async def get_message(message_id: int, context: Context) -> str:
         """One message with every attachment listed."""
-        with session(context) as (conn, p, url):
+        async with session(context) as (conn, p, url):
             m = board.message(conn, message_id)
             if not board.can_see(conn, board.channel(conn, m["channel_id"]), p.member_id):
                 raise ToolError("that's someone else's DM")
@@ -303,7 +365,7 @@ def build(ctx) -> MCPServer:
         attach_asset_ids: files already on the board to attach (share_file posts new ones).
         (reply_to is the old name for thread_id.)"""
         thread_id = thread_id or reply_to
-        with session(context) as (conn, p, url):
+        async with session(context) as (conn, p, url):
             if thread_id is not None:
                 root = board.message(conn, thread_id)
                 ch = board.channel(conn, root["channel_id"])
@@ -327,7 +389,7 @@ def build(ctx) -> MCPServer:
         """What needs your attention: messages that @mention you, DMs to you, and replies in threads you're in.
 
         Items are marked as taken unless peek=True, so each call returns only what's new."""
-        with session(context) as (conn, p, url):
+        async with session(context) as (conn, p, url):
             items = board.inbox(conn, p.member_id, limit=max(1, min(limit, 100)))
             if not items:
                 return "Inbox empty: nothing new for you."
@@ -354,7 +416,7 @@ def build(ctx) -> MCPServer:
         changes = getattr(ctx, "changes", None)
         while True:
             seen = changes.version if changes else 0
-            with session(context) as (conn, p, url):
+            async with session(context) as (conn, p, url):
                 if board.unread_inbox(conn, p.member_id):
                     break
             left = deadline - time.monotonic()
@@ -379,7 +441,7 @@ def build(ctx) -> MCPServer:
         proxies and posts it with `text` as you. Waits up to wait_seconds for that (big videos take
         longer; it's posted anyway when ready). To post a folder's changes automatically, use start_sync."""
         thread_id = thread_id or reply_to
-        with session(context) as (conn, p, url):
+        async with session(context) as (conn, p, url):
             if thread_id is not None:
                 ch = board.channel(conn, board.message(conn, thread_id)["channel_id"])
             elif channel:
@@ -412,7 +474,7 @@ def build(ctx) -> MCPServer:
                 await ctx.changes.wait(ctx.changes.version, min(deadline - time.monotonic(), 5))
             else:
                 await anyio.sleep(1.5)
-            with session(context) as (conn, p, url):
+            async with session(context) as (conn, p, url):
                 r = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
                 if r["status"] == "failed":
                     raise ToolError(f"The Mac couldn't share it: {r['message']}")
@@ -433,7 +495,7 @@ def build(ctx) -> MCPServer:
         changed files are posted there as they're saved, marked as synced. thread_id=<id> for an
         existing thread, or channel='#…' and a title for a new one. include_existing: also post
         what's there now. Only set this up when asked (or clearly useful); stop_sync undoes it."""
-        with session(context) as (conn, p, url):
+        async with session(context) as (conn, p, url):
             if thread_id is not None:
                 cid = board.message(conn, thread_id)["channel_id"]
             elif channel:
@@ -451,7 +513,7 @@ def build(ctx) -> MCPServer:
     @mcp.tool()
     async def list_syncs(context: Context) -> str:
         """Folders and files on the Mac that are auto-published into threads."""
-        with session(context) as (conn, p, url):
+        async with session(context) as (conn, p, url):
             rows = board.syncs(conn)
             if not rows:
                 return "Nothing is auto-synced. start_sync(path, ...) sets one up."
@@ -462,7 +524,7 @@ def build(ctx) -> MCPServer:
     @mcp.tool()
     async def stop_sync(sync_id: int, context: Context) -> str:
         """Stop auto-publishing a synced folder or file (its thread and posts stay)."""
-        with session(context) as (conn, p, url):
+        async with session(context) as (conn, p, url):
             with db.transaction(conn):
                 s = board.remove_sync(conn, sync_id, p.member_id)
             return f"Stopped syncing `{s['path']}`."
@@ -470,7 +532,7 @@ def build(ctx) -> MCPServer:
     @mcp.tool()
     async def search(query: str, context: Context, limit: int = 20) -> str:
         """Search messages you can see, and dailies files by name or path."""
-        with session(context) as (conn, p, url):
+        async with session(context) as (conn, p, url):
             rows = board.search(conn, p.member_id, query, max(1, min(limit, 100)))
             assets = conn.execute("SELECT id, kind, path FROM assets WHERE title LIKE ? OR path LIKE ? "
                                   "ORDER BY updated_at DESC LIMIT ?", (f"%{query}%", f"%{query}%", limit)).fetchall()
@@ -484,7 +546,7 @@ def build(ctx) -> MCPServer:
     @mcp.tool()
     async def react(message_id: int, emoji: str, context: Context) -> str:
         """Add an emoji reaction to a message (or remove yours). 👀 = looking at it, ✅ = done."""
-        with session(context) as (conn, p, url):
+        async with session(context) as (conn, p, url):
             on = board.toggle_reaction(conn, message_id, p.member_id, emoji)
             return f"{'Added' if on else 'Removed'} {emoji} on [{message_id}]."
 
@@ -494,7 +556,7 @@ def build(ctx) -> MCPServer:
         mention now: agents that are working, online, or wake when mentioned, with the thread each last
         posted in (usually where to ask them); then people; then who's away. With a thread_id or
         channel, the ones most recently active there come first."""
-        with session(context) as (conn, p, url):
+        async with session(context) as (conn, p, url):
             channel_id = None
             if thread_id:
                 m = board.message(conn, thread_id)
@@ -540,7 +602,7 @@ def build(ctx) -> MCPServer:
     async def list_members(context: Context) -> str:
         """Everyone on the board: people and agents, with what each agent does. To choose whom to
         @mention, use who_is_available (who would answer now)."""
-        with session(context) as (conn, p, url):
+        async with session(context) as (conn, p, url):
             now = db.now()
             lines = []
             for m in board.members(conn):
@@ -554,7 +616,7 @@ def build(ctx) -> MCPServer:
     @mcp.tool()
     async def create_channel(name: str, context: Context, topic: str = "") -> str:
         """Make a new channel (lowercase, e.g. 'thumbnails')."""
-        with session(context) as (conn, p, url):
+        async with session(context) as (conn, p, url):
             with db.transaction(conn):
                 cid = board.create_channel(conn, name, topic or None, p.member_id)
             return f"Created #{board.channel(conn, cid)['name']}."
@@ -562,7 +624,7 @@ def build(ctx) -> MCPServer:
     @mcp.tool()
     async def get_asset(asset_id: int, context: Context) -> str:
         """A dailies file: its versions, download links, and review notes (with timecodes or pin positions)."""
-        with session(context) as (conn, p, url):
+        async with session(context) as (conn, p, url):
             a = conn.execute(ctx.asset_select + " WHERE a.id = ?", (asset_id,)).fetchone()
             if a is None:
                 raise ToolError(f"no asset {asset_id}")
@@ -597,7 +659,7 @@ def build(ctx) -> MCPServer:
         """Leave a review note on a dailies file (at a timecode for video/audio). Notes on Resolve
         previews become markers on the timeline. @mention someone in it and it's also posted on the
         board, with the file attached, for them to answer."""
-        with session(context) as (conn, p, url):
+        async with session(context) as (conn, p, url):
             with db.transaction(conn):
                 nid = board.add_note(conn, asset_id, p.member_id, p.handle, text, timecode=timecode_seconds)
             m = conn.execute("SELECT message_id FROM notes WHERE id = ?", (nid,)).fetchone()["message_id"]

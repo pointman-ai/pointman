@@ -1,0 +1,138 @@
+"""Agent sessions as board members, with no setup.
+
+Every Claude Code session already has a name (its folder and a short suffix, e.g.
+message-board-56) in its machine's session registry (~/.claude/sessions), and every MCP call
+it makes carries a unique tool-use id (_meta "claudecode/toolUseId") that also lands in its
+transcript within ~150 ms. The Mac agent reports the registry and answers "which session
+made this call?"; a session that uses the board becomes a member named after it, so people
+can @mention that session and nobody else. Its parent is the member whose token it uses
+(@claude, @scene, ...), and a plain @claude still starts a fresh session.
+"""
+
+from __future__ import annotations
+
+import re
+
+from . import db
+
+HANDLE_CHARS = re.compile(r"[^a-z0-9_-]+")
+OPEN = ("busy", "idle", "shell", "open", "waiting")
+RECENT_CLOSED = 3 * 86400      # closed sessions stay suggested (they resume when mentioned) this long
+
+
+def handle_for(conn, name: str, session_id: str) -> str:
+    """A free handle from the session's own name."""
+    base = HANDLE_CHARS.sub("-", (name or "").lower()).strip("-")[:40] or f"session-{session_id[:6]}"
+    handle, n = base, 2
+    while (row := conn.execute("SELECT session_id FROM members WHERE handle = ?", (handle,)).fetchone()) \
+            and row["session_id"] != session_id:
+        handle, n = f"{base}-{n}", n + 1
+    return handle
+
+
+def report(conn, machine: str, sessions: list[dict]) -> None:
+    """A machine's live sessions (from its registry): kept for lookups and the dashboard, and
+    session members' open/closed status follows."""
+    t = db.now()
+    with db.transaction(conn):
+        conn.execute("DELETE FROM machine_sessions WHERE machine = ?", (machine,))
+        for s in sessions:
+            conn.execute("""INSERT OR REPLACE INTO machine_sessions
+                            (machine, session_id, name, cwd, pid, status, kind, version, started_at, seen_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                         (machine, s["session_id"], s.get("name"), s.get("cwd"), s.get("pid"), s.get("status"),
+                          s.get("kind"), s.get("version"), s.get("started_at"), t))
+        live = {s["session_id"]: s for s in sessions}
+        for m in conn.execute("SELECT id, session_id FROM members WHERE session_id IS NOT NULL AND machine = ?",
+                              (machine,)).fetchall():
+            s = live.get(m["session_id"])
+            if s:
+                conn.execute("UPDATE members SET session_status = ?, session_seen = ? WHERE id = ?",
+                             (s.get("status") or "open", t, m["id"]))
+            else:      # gone from the registry: closed (session_seen keeps when it was last open)
+                conn.execute("UPDATE members SET session_status = 'closed' WHERE id = ?", (m["id"],))
+
+
+def run_member(conn, session_id: str) -> int | None:
+    """A session the Mac started for someone (a woken run) speaks as that member."""
+    row = conn.execute("""SELECT member_id FROM agent_runs WHERE session_id = ?
+                          ORDER BY id DESC LIMIT 1""", (session_id,)).fetchone()
+    return row["member_id"] if row else None
+
+
+def member_for(conn, session_id: str, parent_id: int, machine: str | None) -> int | None:
+    """The member a session speaks as: the one it was woken for, or its own (made the first
+    time it uses the board). None if it belongs to someone else's token."""
+    if (mid := run_member(conn, session_id)) is not None:
+        return mid
+    row = conn.execute("SELECT id, parent_id FROM members WHERE session_id = ?", (session_id,)).fetchone()
+    if row:
+        return row["id"] if row["parent_id"] == parent_id else None
+    s = conn.execute("SELECT * FROM machine_sessions WHERE session_id = ? ORDER BY seen_at DESC LIMIT 1",
+                     (session_id,)).fetchone()
+    parent = conn.execute("SELECT handle, name FROM members WHERE id = ?", (parent_id,)).fetchone()
+    name = (s["name"] if s else None) or f"{parent['handle']}-{session_id[:4]}"
+    cwd = s["cwd"] if s else None
+    machine = (s["machine"] if s else None) or machine
+    with db.transaction(conn):
+        again = conn.execute("SELECT id FROM members WHERE session_id = ?", (session_id,)).fetchone()
+        if again:
+            return again["id"]
+        handle = handle_for(conn, name, session_id)
+        where = f" in {cwd}" if cwd else ""
+        on = f" on {machine}" if machine else ""
+        return conn.execute(
+            """INSERT INTO members (handle, name, kind, description, created_at, wake, session_id, parent_id, cwd,
+                                    machine, session_status, session_seen)
+               VALUES (?, ?, 'agent', ?, ?, 1, ?, ?, ?, ?, ?, ?)""",
+            (handle, name, f"A {parent['name']} session{where}{on}", db.now(), session_id, parent_id, cwd, machine,
+             (s["status"] if s else None) or "open", db.now())).lastrowid
+
+
+def ask(conn, tool_use_id: str, member_id: int) -> None:
+    """Queue the question "which session made this call?" for the Macs."""
+    t = db.now()
+    conn.execute("DELETE FROM session_lookups WHERE created_at < ?", (t - 3600,))
+    conn.execute("INSERT OR IGNORE INTO session_lookups (tool_use_id, member_id, created_at) VALUES (?, ?, ?)",
+                 (tool_use_id, member_id, t))
+
+
+def answer(conn, machine: str, tool_use_id: str, session_id: str | None) -> None:
+    if session_id:
+        conn.execute("""UPDATE session_lookups SET session_id = ?, machine = ?, answered_at = ?
+                        WHERE tool_use_id = ? AND session_id IS NULL""", (session_id, machine, db.now(), tool_use_id))
+    else:
+        conn.execute("UPDATE session_lookups SET misses = misses + 1 WHERE tool_use_id = ? AND session_id IS NULL",
+                     (tool_use_id,))
+
+
+def online_machines(conn) -> int:
+    return conn.execute("SELECT COUNT(*) FROM agents WHERE last_seen > ?", (db.now() - 120,)).fetchone()[0]
+
+
+def pending_lookups(conn) -> list[str]:
+    return [r[0] for r in conn.execute("""SELECT tool_use_id FROM session_lookups WHERE session_id IS NULL
+                                          AND created_at > ? ORDER BY created_at""", (db.now() - 30,))]
+
+
+def looked_up(conn, tool_use_id: str) -> tuple[bool, str | None, str | None]:
+    """(settled, session id, machine): settled once found, or every online Mac said no."""
+    row = conn.execute("SELECT session_id, machine, misses FROM session_lookups WHERE tool_use_id = ?",
+                       (tool_use_id,)).fetchone()
+    if row is None:
+        return True, None, None
+    if row["session_id"]:
+        return True, row["session_id"], row["machine"]
+    return row["misses"] >= max(1, online_machines(conn)), None, None
+
+
+def waking(conn) -> dict[str, dict]:
+    """How to wake each session member: its session, folder, and whether it's open now (then
+    the Mac forks it, so the open one isn't disturbed; a closed one is resumed)."""
+    out = {}
+    for m in conn.execute("""SELECT m.handle, m.session_id, m.cwd, m.machine, m.session_status, p.handle AS parent
+                             FROM members m LEFT JOIN members p ON p.id = m.parent_id
+                             WHERE m.session_id IS NOT NULL AND m.wake = 1""").fetchall():
+        out[m["handle"]] = {"session_id": m["session_id"], "cwd": m["cwd"], "machine": m["machine"],
+                            "open": m["session_status"] in OPEN, "parent": m["parent"]}
+    return out

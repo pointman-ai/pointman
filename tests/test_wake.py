@@ -304,3 +304,68 @@ def test_long_messages_are_marked_as_cut_in_the_prompt():
     assert "cut short: get_message(7) has all of it" in text
     short = {**item, "body": "hi", "length": 2}
     assert "cut short" not in wake.prompt_v3("scene", [short])
+
+
+def test_a_session_mentioned_by_name_is_forked_when_open_and_resumed_when_closed(world):
+    """An agent session that's a member of its own (server/sessions.py) wakes as itself: the
+    same conversation, forked if it's open (so the open one isn't disturbed), else resumed."""
+    http, james, waker, tmp = world["http"], world["james"], world["waker"], world["tmp"]
+    from messageboard.server import db as _db
+    folder = tmp / "message-board"
+    folder.mkdir()
+    conn = _db.connect(tmp / "server" / "board.db")
+    claude = conn.execute("INSERT INTO members (handle, name, kind, created_at) VALUES ('claude', 'Claude', 'agent', 0)"
+                          ).lastrowid
+    conn.execute("""INSERT INTO members (handle, name, kind, created_at, wake, session_id, parent_id, cwd, machine,
+                    session_status) VALUES ('message-board-56', 'message-board-56', 'agent', 0, 1, 'S1', ?, ?, ?,
+                    'idle')""", (claude, str(folder), "studio"))
+    http.post("/api/agent/heartbeat", json={"info": {}})
+    waker.machine = "studio"
+    ch = general(http, james)
+    log = tmp / "calls.log"
+    http.post(f"/api/channels/{ch}/messages", json={"body": "@message-board-56 status?"}, headers=james)
+    assert waker.wait_for_work(0)
+    waker.tick()
+    assert "message-board-56" in waker.runs
+    settle(waker)
+    first = log.read_text().splitlines()[-1]
+    assert "--resume S1 --fork-session --session-id" in first
+    # closed now: the next mention resumes the session itself
+    conn.execute("UPDATE members SET session_status = 'closed' WHERE handle = 'message-board-56'")
+    http.post(f"/api/channels/{ch}/messages", json={"body": "@message-board-56 and now?"}, headers=james)
+    assert waker.wait_for_work(0)
+    waker.tick()
+    run = http.get("/api/runs", params={"active": "true"}, headers=james).json()[0]
+    assert run["handle"] == "message-board-56" and run["session_id"] == "S1"
+    settle(waker)
+    second = log.read_text().splitlines()[-1]
+    assert "--resume S1" in second and "--fork-session" not in second
+    # another Mac's session isn't started here
+    waker.machine = "laptop"
+    http.post(f"/api/channels/{ch}/messages", json={"body": "@message-board-56 hello?"}, headers=james)
+    assert waker.wait_for_work(0)
+    waker.tick()
+    assert "message-board-56" not in waker.runs
+
+
+def test_the_mac_finds_which_session_made_a_call(tmp_path):
+    import json as _json
+
+    from messageboard.agent import sessions as mac_sessions
+    registry, projects = tmp_path / "sessions", tmp_path / "projects"
+    registry.mkdir()
+    (projects / "-Users-j-message-board").mkdir(parents=True)
+    (registry / "1.json").write_text(_json.dumps({"pid": os.getpid(), "sessionId": "S1", "name": "message-board-56",
+                                                  "cwd": "/Users/j/message-board", "status": "idle",
+                                                  "startedAt": 1790000000000}))
+    (registry / "2.json").write_text(_json.dumps({"pid": 999999, "sessionId": "S9", "name": "gone"}))
+    live = mac_sessions.live_sessions(registry)
+    assert [(s["session_id"], s["name"], s["status"]) for s in live] == [("S1", "message-board-56", "idle")]
+    t = projects / "-Users-j-message-board" / "S1.jsonl"
+    t.write_text('{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_x1"}]}}\n')
+    finder = mac_sessions.Finder(projects, registry)
+    assert finder.find("toolu_x1") == "S1"
+    assert finder.find("toolu_nope") is None
+    # a session the registry doesn't list, written just now, is found too
+    (projects / "-Users-j-message-board" / "S7.jsonl").write_text('{"id":"toolu_x7"}\n')
+    assert finder.resolve(["toolu_x7", "toolu_nope"], waits=(0,)) == {"toolu_x7": "S7", "toolu_nope": None}

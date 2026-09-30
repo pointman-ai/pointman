@@ -7,7 +7,7 @@ the MCP tools (agents). Serialising for either audience happens elsewhere.
 import re
 import sqlite3
 
-from . import db
+from . import db, sessions
 
 MENTION = re.compile(r"(?<![\w@/.])@([a-z0-9][a-z0-9_-]{0,31})", re.IGNORECASE)
 # links to a dailies file: messageboard://asset/12?v=34&t=81.5, or the web viewer's #asset-12(-v34)
@@ -35,7 +35,8 @@ def member_by_handle(conn, handle: str) -> sqlite3.Row | None:
 
 
 def members(conn) -> list[sqlite3.Row]:
-    return conn.execute("SELECT * FROM members ORDER BY kind DESC, handle").fetchall()
+    return conn.execute("""SELECT m.*, p.handle AS parent_handle FROM members m
+                           LEFT JOIN members p ON p.id = m.parent_id ORDER BY m.kind DESC, m.handle""").fetchall()
 
 
 LIVE_SECONDS = 600       # seen this recently: a session is using the board now
@@ -71,6 +72,13 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
             continue
         if m["id"] in working:
             status = "working"
+        elif m["session_id"]:                    # one agent session (sessions.py)
+            if m["session_status"] in sessions.OPEN:
+                status = "working" if m["session_status"] == "busy" else "live"
+            elif mac_online and (m["session_seen"] or 0) > now - sessions.RECENT_CLOSED:
+                status = "wakes"                 # closed: the Mac resumes it when mentioned
+            else:
+                status = None
         elif (m["last_seen"] or 0) > now - LIVE_SECONDS:
             status = "live"
         elif m["wake"] and mac_online:

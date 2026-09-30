@@ -559,3 +559,80 @@ def test_mcp_who_is_available_before_mentioning(env):
                                         "clientInfo": {"name": "test", "version": "0"}})
     assert "who_is_available" in init["result"]["instructions"]
     assert "who_is_available" in c.get("/skill/SKILL.md").text
+
+
+def test_each_claude_code_session_is_its_own_member(env):
+    """A session that uses the board speaks as its own name (from the Mac's registry), found
+    through the tool-use id Claude Code puts in each call; mentions of it wake that session."""
+    import threading
+
+    from tests.test_server import make_token
+    c, james, mac = env["client"], env["james"], env["mac"]
+    claude = make_token(env["data"], "claude", "member", "agent")
+    transcripts = {"toolu_a1": "S1", "toolu_a2": "S1", "toolu_b1": "S2"}      # what the Mac's files say
+    stop = threading.Event()
+
+    def the_mac():
+        etag = None
+        while not stop.is_set():
+            r = c.get("/api/agent/lookups", params={"after": etag, "wait": 1}, headers=mac).json()
+            etag = r["etag"]
+            if r["lookups"]:
+                c.post("/api/agent/lookups", headers=mac, json={"machine": "studio", "results": [
+                    {"tool_use_id": t, "session_id": transcripts.get(t)} for t in r["lookups"]]})
+
+    def call_as(headers, tool, tool_use_id=None, conn_key=None, **args):
+        params = {"name": tool, "arguments": args}
+        if tool_use_id:
+            params["_meta"] = {"claudecode/toolUseId": tool_use_id}
+        h = {**headers, **({"X-MB-Conn": conn_key} if conn_key else {})}
+        out = mcp(c, h, "tools/call", params)["result"]
+        return "\n".join(x.get("text", "") for x in out["content"])
+
+    # no Mac online: nobody to ask, so it's plain @claude (and no waiting)
+    text = call_as(claude, "whoami", "toolu_zz")
+    assert "@claude" in text
+    c.post("/api/agent/heartbeat", json={"info": {}}, headers=mac)
+    c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [
+        {"session_id": "S1", "name": "message-board-56", "cwd": "/Users/j/message-board", "status": "idle", "pid": 11}]})
+    mac_thread = threading.Thread(target=the_mac, daemon=True)
+    mac_thread.start()
+    try:
+        text = call_as(claude, "post_message", "toolu_a1", "1.2.3.4:5000", channel="#general", title="macOS app",
+                       text="Starting on the Mac app")
+        tid = int(text.split("[")[1].split("]")[0])
+        post = c.get(f"/api/threads/{tid}", headers=james).json()["posts"][0]
+        assert post["author"]["handle"] == "message-board-56"
+        me = next(m for m in c.get("/api/members", headers=james).json() if m["handle"] == "message-board-56")
+        assert me["session"]["parent"] == "claude" and me["session"]["open"] and me["session"]["machine"] == "studio"
+        # the same connection: known already, no second lookup
+        call_as(claude, "whoami", "toolu_a2", "1.2.3.4:5000")
+        from messageboard.server import db as _db
+        conn = _db.connect(env["data"] / "board.db")
+        assert conn.execute("SELECT COUNT(*) FROM session_lookups WHERE tool_use_id = 'toolu_a2'").fetchone()[0] == 0
+        assert "@message-board-56" in call_as(claude, "whoami", "toolu_a2", "1.2.3.4:5000")
+        # not Claude Code (no tool-use id): the token's member
+        assert "@claude" in call_as(claude, "whoami")
+        # people see it as available, and a mention wakes that session alone
+        assert "@message-board-56 · online" in call_as(env["scene"], "who_is_available", thread_id=tid)
+        c.post(f"/api/threads/{tid}/posts", json={"body": "@message-board-56 how's it going?"}, headers=james)
+        wake = c.get("/api/wake/next", params={"wait": 0}, headers=mac).json()
+        assert [i["body"] for i in wake["pending"]["message-board-56"]] == ["@message-board-56 how's it going?"]
+        assert wake["sessions"]["message-board-56"] == {"session_id": "S1", "cwd": "/Users/j/message-board",
+                                                        "machine": "studio", "open": True, "parent": "claude"}
+        assert not wake["pending"].get("claude")          # @claude itself isn't woken
+        # closed (gone from the registry): resumed rather than forked
+        c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": []})
+        assert c.get("/api/wake/next", params={"wait": 0}, headers=mac).json()["sessions"]["message-board-56"]["open"] \
+            is False
+        # a session the Mac started for @scene (a woken run) speaks as @scene
+        c.post("/api/runs", headers=mac, json={"handle": "scene", "message_id": tid, "session_id": "S2"})
+        scene_token = env["scene"]
+        text = call_as(scene_token, "post_message", "toolu_b1", "1.2.3.4:6000", thread_id=tid, text="On it")
+        assert c.get(f"/api/threads/{tid}", headers=james).json()["posts"][-1]["author"]["handle"] == "scene"
+        # someone else's token can't take over a session that isn't theirs
+        transcripts["toolu_c1"] = "S1"
+        assert "@editor" in call_as(env["editor"], "whoami", "toolu_c1", "1.2.3.4:7000")
+    finally:
+        stop.set()
+        mac_thread.join(timeout=5)

@@ -29,6 +29,7 @@ import watchfiles
 
 from .. import __version__
 from . import pages, sequences
+from . import sessions as agent_sessions
 from .client import Client, ServerError
 from .config import CACHE_DIR, STATE_DIR, AgentConfig, kind_of
 from .publisher import Publisher
@@ -94,6 +95,7 @@ class Agent:
         self.baseline = float(self.state.get("baseline"))
         self.pending_markers = {int(k): v for k, v in json.loads(self.state.get("pending_markers", "{}")).items()}
         self.waker = Waker(self.client, self.state)
+        self.waker.machine = self.cfg.name
 
     # ------------------------------------------------------------ scanning
 
@@ -713,15 +715,57 @@ class Agent:
                         log.warning("syncs: %s", e)
                 etag = r["etag"]
 
+    def sessions_loop(self) -> None:
+        """Tell the board which Claude Code sessions are open on this Mac (agent/sessions.py):
+        within a few seconds of one opening, closing or going busy/idle."""
+        last, sent = None, 0.0
+        while not self.stop.is_set():
+            live = agent_sessions.live_sessions()
+            key = json.dumps([(s["session_id"], s["status"], s["name"]) for s in live])
+            if key != last or time.time() - sent > 60:
+                try:
+                    self.client._call("POST", "/api/agent/sessions", json={"machine": self.cfg.name, "sessions": live},
+                                      retries=1)
+                    last, sent = key, time.time()
+                except ServerError as e:
+                    if "-> 404" in str(e):
+                        return               # an older server
+                    log.warning("sessions: %s", e)
+            self.stop.wait(3)
+
+    def lookups_loop(self) -> None:
+        """Answer the board's "which session made this call?" (a long poll): the call's
+        tool-use id is in exactly one session's transcript on this Mac, or none."""
+        finder, etag, answered = agent_sessions.Finder(), None, []
+        while not self.stop.is_set():
+            try:
+                r = self.client._call("GET", "/api/agent/lookups", params={"after": etag, "wait": 25},
+                                      timeout=45, retries=1)
+            except ServerError as e:
+                if "-> 404" in str(e):
+                    return
+                self.stop.wait(3)
+                continue
+            etag = r["etag"]
+            todo = [t for t in r["lookups"] if t not in answered]
+            if not todo:
+                continue
+            found = finder.resolve(todo)
+            try:
+                self.client._call("POST", "/api/agent/lookups", json={"machine": self.cfg.name, "results": [
+                    {"tool_use_id": t, "session_id": s} for t, s in found.items()]}, retries=1)
+                answered = (answered + todo)[-500:]
+                for t, s in found.items():
+                    log.info("sessions: call %s came from %s", t[-8:], s or "no session here")
+            except ServerError as e:
+                log.warning("lookups: %s", e)
+
     def wake_loop(self) -> None:
         """Start Claude Code sessions for agents that were mentioned (see wake.py). Between
         ticks it long-polls the board, so a mention starts its agent within a second; while
         sessions run it comes back every few seconds to see if they've finished."""
         while not self.stop.is_set():
             self._step("wake", self.waker.tick)
-            if not self.waker.cfg.agents:
-                self.stop.wait(5)
-                continue
             waited = []
             self._step("wake wait", lambda: waited.append(self.waker.wait_for_work(5 if self.waker.runs else 20)))
             if not (waited and waited[0]):
@@ -783,6 +827,8 @@ class Agent:
             threads.append(threading.Thread(target=self.watch_loop, daemon=True))
             threads.append(threading.Thread(target=self.wake_loop, daemon=True))
             threads.append(threading.Thread(target=self.events_loop, daemon=True))
+            threads.append(threading.Thread(target=self.sessions_loop, daemon=True))
+            threads.append(threading.Thread(target=self.lookups_loop, daemon=True))
         for t in threads:
             t.start()
         if once:

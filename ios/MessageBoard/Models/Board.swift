@@ -11,8 +11,11 @@ struct Member: Codable, Hashable, Identifiable {
     let description: String?
     let lastSeen: Double?
     let wake: Bool?
+    /// one agent session (a Claude Code session on a Mac), a member of its own
+    var session: MemberSession? = nil
 
     var isAgent: Bool { kind == "agent" }
+    var isSession: Bool { session != nil }
     /// the Mac starts a Claude Code session for it when it's mentioned
     var wakes: Bool { wake ?? false }
     var initials: String {
@@ -157,6 +160,17 @@ struct ThreadMedia: Codable, Hashable, Identifiable {
     }
 }
 
+struct MemberSession: Codable, Hashable {
+    let status: String?
+    let open: Bool
+    let cwd: String?
+    let machine: String?
+    let seen: Double?
+    let parent: String?
+
+    var folder: String { cwd.map { ($0 as NSString).lastPathComponent } ?? "?" }
+}
+
 /// Someone to suggest after "@" (GET /api/mention-candidates): whether they'd answer now, and
 /// when they were last active in this thread, this board, or anywhere.
 struct MentionCandidate: Codable, Hashable, Identifiable {
@@ -172,9 +186,11 @@ struct MentionCandidate: Codable, Hashable, Identifiable {
     let lastInThread: Double?
     let lastInChannel: Double?
     let lastActive: Double?
+    var session: MemberSession? = nil
 
     var member: Member {
-        Member(id: id, handle: handle, name: name, kind: kind, description: description, lastSeen: lastSeen, wake: wake)
+        Member(id: id, handle: handle, name: name, kind: kind, description: description, lastSeen: lastSeen, wake: wake,
+               session: session)
     }
 
     /// before the server's answer arrives: everyone, agents that wake counted as active
@@ -182,6 +198,7 @@ struct MentionCandidate: Codable, Hashable, Identifiable {
         self.init(id: m.id, handle: m.handle, name: m.name, kind: m.kind, description: m.description, lastSeen: m.lastSeen,
                   wake: m.wake, status: m.wakes ? "wakes" : nil, active: m.isAgent && m.wakes, lastInThread: nil,
                   lastInChannel: nil, lastActive: m.lastSeen)
+        session = m.session
     }
 
     init(id: Int, handle: String, name: String, kind: String, description: String?, lastSeen: Double?, wake: Bool?,

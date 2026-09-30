@@ -35,7 +35,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, board, db, mcp_tools, push, skill
+from . import admin, board, db, mcp_tools, push, sessions, skill
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -165,6 +165,16 @@ class ClaimIn(BaseModel):
 
 class HeartbeatIn(BaseModel):
     info: dict[str, Any] = {}
+
+
+class SessionsIn(BaseModel):
+    machine: str
+    sessions: list[dict[str, Any]] = []
+
+
+class LookupAnswersIn(BaseModel):
+    machine: str
+    results: list[dict[str, Any]] = []
 
 
 class ChannelIn(BaseModel):
@@ -1362,9 +1372,15 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     # ------------------------------------------------------------ board: serialising
 
     def member_out(m) -> dict:
-        return {"id": m["id"], "handle": m["handle"], "name": m["name"], "kind": m["kind"],
-                "description": m["description"], "last_seen": m["last_seen"],
-                "wake": bool(m["wake"]) if "wake" in m.keys() else False}
+        keys = m.keys()
+        out = {"id": m["id"], "handle": m["handle"], "name": m["name"], "kind": m["kind"],
+               "description": m["description"], "last_seen": m["last_seen"],
+               "wake": bool(m["wake"]) if "wake" in keys else False}
+        if "session_id" in keys and m["session_id"]:
+            out["session"] = {"status": m["session_status"], "open": m["session_status"] in sessions.OPEN,
+                              "cwd": m["cwd"], "machine": m["machine"], "seen": m["session_seen"],
+                              "parent": m["parent_handle"] if "parent_handle" in keys else None}
+        return out
 
     def run_out(r) -> dict:
         return {"id": r["id"], "handle": r["handle"], "name": r["name"], "channel_id": r["channel_id"],
@@ -1930,8 +1946,40 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                                            sort_keys=True).encode()).hexdigest()[:16]
             left = deadline - time.monotonic()
             if etag != after or left <= 0 or changes.closing:
-                return {"etag": etag, "pending": pending}
+                return {"etag": etag, "pending": pending,
+                        "sessions": await asyncio.to_thread(sessions.waking, conn)}
             await changes.wait(seen, min(left, 10))
+
+    # ------------------------------------------------------------ agent sessions (sessions.py)
+
+    @app.post("/api/agent/sessions")
+    def report_sessions(body: SessionsIn, p: Principal = Depends(agent), conn=Depends(get_db)):
+        """A Mac's live Claude Code sessions, from its registry."""
+        sessions.report(conn, body.machine, [s for s in body.sessions if s.get("session_id")])
+        return {"ok": True}
+
+    @app.get("/api/agent/lookups")
+    async def agent_lookups(after: str | None = None, wait: float = Query(20, ge=0, le=55),
+                            p: Principal = Depends(agent), conn=Depends(get_db)):
+        """Long poll for the Mac: board calls whose session it should identify (by tool-use id)."""
+        deadline = time.monotonic() + wait
+        while True:
+            seen = changes.version
+            pending = await asyncio.to_thread(sessions.pending_lookups, conn)
+            etag = hashlib.sha1(json.dumps(pending).encode()).hexdigest()[:16]
+            left = deadline - time.monotonic()
+            if etag != after or left <= 0 or changes.closing:
+                return {"etag": etag, "lookups": pending}
+            await changes.wait(seen, min(left, 10))
+
+    @app.post("/api/agent/lookups")
+    def answer_lookups(body: LookupAnswersIn, p: Principal = Depends(agent), conn=Depends(get_db)):
+        for r in body.results:
+            if r.get("tool_use_id"):
+                sessions.answer(conn, body.machine, r["tool_use_id"], r.get("session_id") or None)
+        return {"ok": True}
+
+    ctx.sessions_waking = sessions.waking
 
     @app.post("/api/runs")
     def start_run(body: RunIn, p: Principal = Depends(agent), conn=Depends(get_db)):

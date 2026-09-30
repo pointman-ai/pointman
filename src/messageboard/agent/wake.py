@@ -303,6 +303,9 @@ class Waker:
         self._noted: dict[str, float] = {}
         self._me: str | None = None
         self.pending: dict | None = None     # handed over by wait_for_work, used by the next tick
+        # agent sessions that are members of their own (server/sessions.py): how to wake each
+        self.sessions: dict[str, dict] = {}
+        self.machine: str | None = None      # this Mac's name: only its own sessions are woken here
         self._etag: str | None = None
         self.long_poll = True
         RUN_LOGS.mkdir(parents=True, exist_ok=True)
@@ -322,6 +325,7 @@ class Waker:
                 return False
             raise
         self._etag, self.pending = r["etag"], r["pending"]
+        self.sessions = r.get("sessions") or {}
         return True
 
     # ------------------------------------------------------------ config
@@ -344,8 +348,6 @@ class Waker:
     def tick(self) -> None:
         self.reload()
         self.reap()
-        if not self.cfg.agents:
-            return
         if self.runs:
             self.check_cancellations()
         pending = self.pending if self.pending is not None else self.client._call("GET", "/api/wake/pending")
@@ -381,6 +383,36 @@ class Waker:
                 self.state.set(f"wake_last:{agent.handle}", max(i["id"] for i in items))
                 continue
             self.start(agent, items)
+        self.wake_sessions(pending)
+
+    def wake_sessions(self, pending: dict) -> None:
+        """Sessions @mentioned by name: a closed one is resumed (same conversation, same
+        session), an open one is forked, so whoever's typing in it isn't disturbed and the
+        copy still knows everything it did."""
+        for handle, info in self.sessions.items():
+            if info.get("machine") and self.machine and info["machine"] != self.machine:
+                continue                   # another Mac's session
+            last = int(self.state.get(f"wake_last:{handle}", "0"))
+            new = [i for i in pending.get(handle, []) if i["id"] > last and i["author"] != self._me]
+            items = [i for i in new if not i.get("thanks")]
+            if new and not items:
+                self.state.set(f"wake_last:{handle}", max(i["id"] for i in new))
+                continue
+            if not items or handle in self.runs:
+                continue
+            if len(self.runs) >= self.cfg.max_concurrent:
+                return
+            cwd = Path(info.get("cwd") or "")
+            if not info.get("cwd") or not cwd.is_dir():
+                self._note(handle, items[0], f"{handle} can't be resumed: its folder {info.get('cwd')} isn't here.")
+                self.state.set(f"wake_last:{handle}", max(i["id"] for i in items))
+                continue
+            if self._runs_last_hour(handle) >= self.cfg.max_runs_per_hour:
+                self._note(handle, items[0], f"Paused {handle}: it has already run "
+                           f"{self.cfg.max_runs_per_hour} times in the last hour. Mention it again later.")
+                self.state.set(f"wake_last:{handle}", max(i["id"] for i in items))
+                continue
+            self.start(WakeAgent(handle, cwd), items, session=info)
 
     def _runs_last_hour(self, handle: str) -> int:
         starts = json.loads(self.state.get(f"wake_starts:{handle}", "[]"))
@@ -390,12 +422,22 @@ class Waker:
         starts = [t for t in json.loads(self.state.get(f"wake_starts:{handle}", "[]")) if time.time() - t < 3600]
         self.state.set(f"wake_starts:{handle}", json.dumps(starts + [time.time()]))
 
-    def start(self, agent: WakeAgent, items: list[dict]) -> None:
+    def start(self, agent: WakeAgent, items: list[dict], session: dict | None = None) -> None:
         trigger = items[0]
         root = trigger["thread_id"] or trigger["id"]
         key = f"wake_session:{agent.handle}:{root}"
-        existing = self.state.get(key)
-        session_id = existing or str(uuid.uuid5(NAMESPACE, f"{agent.handle}:{root}:{time.time()}"))
+        if session:                     # one agent session, mentioned by name
+            if session.get("open"):
+                session_id = str(uuid.uuid4())
+                how = ["--resume", session["session_id"], "--fork-session", "--session-id", session_id]
+            else:
+                session_id = session["session_id"]
+                how = ["--resume", session_id]
+            existing = session["session_id"]
+        else:
+            existing = self.state.get(key)
+            session_id = existing or str(uuid.uuid5(NAMESPACE, f"{agent.handle}:{root}:{time.time()}"))
+            how = ["--resume", session_id] if existing else ["--session-id", session_id]
         make_prompt = PROMPTS.get(self.cfg.prompt, prompt_v4)
         # take only what the prompt carries: anything past it stays in the inbox for check_inbox
         through = max(i["id"] for i in items[:PROMPT_ITEMS])
@@ -412,7 +454,7 @@ class Waker:
             cmd += ["--allowedTools", *self.cfg.allowed_tools]
         if agent.mcp != "all" and (mcp := board_mcp_config(agent)):
             cmd += ["--strict-mcp-config", "--mcp-config", str(mcp)]
-        cmd += ["--resume", session_id] if existing else ["--session-id", session_id]
+        cmd += how
         model = agent.model or self.cfg.model
         if model:
             cmd += ["--model", model]
@@ -424,13 +466,15 @@ class Waker:
         with open(out, "wb") as o, open(err, "wb") as e:
             proc = subprocess.Popen(cmd, cwd=agent.dir, stdout=o, stderr=e, stdin=subprocess.DEVNULL,
                                     env=environ, start_new_session=True)
-        self.state.set(key, session_id)
+        if not session:
+            self.state.set(key, session_id)
         r = Running(run["id"], agent.handle, proc.pid, time.time(), str(out), str(err), trigger["channel_id"], root,
                     proc)
         self.runs[agent.handle] = r
         self._persist()
+        kind = ("forked" if session.get("open") else "resumed") if session else ("resumed" if existing else "new")
         log.info("wake: started @%s for message %s (run %s, %s session %s)", agent.handle, trigger["id"],
-                 run["id"], "resumed" if existing else "new", session_id)
+                 run["id"], kind, session_id)
 
     def reap(self) -> None:
         for handle, r in list(self.runs.items()):

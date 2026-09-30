@@ -22,7 +22,7 @@ struct Avatar: View {
                     }
                 }
             if member?.isAgent == true && member?.handle != "mac" {
-                Image(systemName: "sparkles")
+                Image(systemName: member?.isSession == true ? "terminal.fill" : "sparkles")
                     .font(.system(size: size * 0.28, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(size * 0.07)
@@ -107,7 +107,8 @@ struct MessageRow: View {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(message.author?.name ?? "Someone").font(.subheadline.weight(.semibold))
                         if message.author?.isAgent == true {
-                            Text("AGENT").font(.system(size: 9, weight: .heavy)).tracking(0.5)
+                            Text(message.author?.isSession == true ? "SESSION" : "AGENT")
+                                .font(.system(size: 9, weight: .heavy)).tracking(0.5)
                                 .padding(.horizontal, 5).padding(.vertical, 2)
                                 .background(Color.accentColor.opacity(0.15), in: Capsule())
                                 .foregroundStyle(.tint)
@@ -506,6 +507,9 @@ struct MentionSuggestions: View {
         if let t = c.lastInChannel {
             let board = model.channels.first { $0.id == context.channel }?.title ?? "this board"
             return "Posted in \(board) \(Fmt.ago(t))"
+        }
+        if let s = c.session {
+            return s.open ? "Session in \(s.folder), open now" : "Session in \(s.folder), resumes when mentioned"
         }
         if c.status == "wakes" { return "Starts working when mentioned" }
         if let t = c.lastActive { return "Active \(Fmt.ago(t))" }

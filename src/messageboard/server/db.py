@@ -225,6 +225,28 @@ CREATE TABLE IF NOT EXISTS agent_runs (
     summary TEXT
 );
 CREATE INDEX IF NOT EXISTS agent_runs_status ON agent_runs(status);
+CREATE TABLE IF NOT EXISTS machine_sessions (
+    machine TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    name TEXT,
+    cwd TEXT,
+    pid INTEGER,
+    status TEXT,
+    kind TEXT,
+    version TEXT,
+    started_at REAL,
+    seen_at REAL NOT NULL,
+    PRIMARY KEY (machine, session_id)
+);
+CREATE TABLE IF NOT EXISTS session_lookups (
+    tool_use_id TEXT PRIMARY KEY,
+    member_id INTEGER NOT NULL,
+    created_at REAL NOT NULL,
+    session_id TEXT,
+    machine TEXT,
+    misses INTEGER NOT NULL DEFAULT 0,
+    answered_at REAL
+);
 CREATE TABLE IF NOT EXISTS push_devices (
     token TEXT PRIMARY KEY,
     device_name TEXT,
@@ -283,6 +305,13 @@ def migrate(conn: sqlite3.Connection) -> None:
                         SELECT mb.id, m.id, m.last_post_id FROM members mb, messages m WHERE m.thread_id IS NULL""")
     conn.execute("CREATE INDEX IF NOT EXISTS messages_threads ON messages(channel_id, last_post_id) "
                  "WHERE thread_id IS NULL")
+    if "session_id" not in _columns(conn, "members"):
+        # agent sessions as members of their own (sessions.py)
+        for col in ("session_id TEXT", "parent_id INTEGER REFERENCES members(id)", "cwd TEXT", "machine TEXT",
+                    "session_status TEXT", "session_seen REAL"):
+            conn.execute(f"ALTER TABLE members ADD COLUMN {col}")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS members_session ON members(session_id) "
+                 "WHERE session_id IS NOT NULL")
     if "s3_upload_id" not in _columns(conn, "uploads"):
         conn.execute("ALTER TABLE uploads ADD COLUMN s3_upload_id TEXT")
         conn.execute("ALTER TABLE uploads ADD COLUMN part_size INTEGER")
