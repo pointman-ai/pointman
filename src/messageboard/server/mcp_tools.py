@@ -5,6 +5,7 @@ bearer token, so what an agent posts is posted as that agent. Replies are
 compact text written for a model to read, with ids to refer back to.
 """
 
+import logging
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -53,6 +54,7 @@ DMs) hold threads; each thread has a title and a flat list of posts. It's read o
 - messageboard://asset/<id>?v=<version>&t=<seconds> links point at files: get_asset has their versions,
   sizes, durations and notes."""
 
+log = logging.getLogger("messageboard.mcp")
 LOOKUP_WAIT = float(env("LOOKUP_WAIT", "2.5"))   # how long a session's first call waits for the Mac to identify it
 
 MAIN_ROLES = ("video", "image", "audio", "usdz", "document", "preview", "poster", "thumb")
@@ -154,6 +156,8 @@ def build(ctx) -> MCPServer:
                 break
             await ctx.changes.wait(seen, min(left, 0.5))
         mid = sessions.member_for(conn, session_id, p.member_id, machine) if session_id else None
+        log.info("identify: @%s call on %s -> session %s (%.2fs)", p.handle, key, session_id,
+                 time.monotonic() - now)
         if key:
             if len(known) > 5000:
                 known.clear()
