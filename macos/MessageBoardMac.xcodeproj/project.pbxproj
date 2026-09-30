@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0D118AAB9BC7D1FF35196878 /* chart-specs.json in Resources */ = {isa = PBXBuildFile; fileRef = 7CFF90CE3F92AF96AEE77E7D /* chart-specs.json */; };
 		1D85CA5CDF8B3140615C1BD4 /* Uploader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3434A0D3F7DD23C24FF9A15F /* Uploader.swift */; };
 		208D9D3884CEA5A4F8E92AF9 /* MacAppTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A055C72C216CF7414F2FFAB /* MacAppTests.swift */; };
 		24A477EF2537862F08A73E77 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 0D09E8237E661F1C04BC4292 /* Assets.xcassets */; };
@@ -14,6 +15,7 @@
 		386F4B34FB3A8B390ACAB071 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F134BCC7642ADDA541638C9 /* AppModel.swift */; };
 		38E29BA356861BD99DBD55FD /* MessageBoardMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DA77E03DC6C0FF88F256588 /* MessageBoardMacApp.swift */; };
 		3B7A95FF73C5842FC3E1AE60 /* ChartSpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82CD7247D6834DF952F5C93C /* ChartSpec.swift */; };
+		5F73E71228A3C130278837EB /* ChartGalleryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74177D024BF849E2C3EEB322 /* ChartGalleryTests.swift */; };
 		6AFC8E757AD099DD30762C38 /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B88628D1B7870E1EC79C137 /* Keychain.swift */; };
 		700622E10CCB850C98CE2D9F /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4193E3324916943FAA73B9E /* Models.swift */; };
 		72A6137DE3E25FFAACE32F9C /* Sheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = A850E9C2236D26398BD83CBC /* Sheets.swift */; };
@@ -62,6 +64,8 @@
 		6E1E1C3A27559AA9038163CA /* PairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingView.swift; sourceTree = "<group>"; };
 		712EEBDF6BE95AA5FF427530 /* MainWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWindow.swift; sourceTree = "<group>"; };
 		729AC205DAF2F2D312877EED /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		74177D024BF849E2C3EEB322 /* ChartGalleryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChartGalleryTests.swift; sourceTree = "<group>"; };
+		7CFF90CE3F92AF96AEE77E7D /* chart-specs.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "chart-specs.json"; sourceTree = "<group>"; };
 		7D100FA34FC80A180A6BB037 /* MediaViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaViews.swift; sourceTree = "<group>"; };
 		7D46A3F7C2F1DF846FF9F9DA /* Notifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notifier.swift; sourceTree = "<group>"; };
 		7DA77E03DC6C0FF88F256588 /* MessageBoardMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageBoardMacApp.swift; sourceTree = "<group>"; };
@@ -106,6 +110,15 @@
 				D9496E2E78AE9C69B83CF01A /* ThreadView.swift */,
 			);
 			path = Views;
+			sourceTree = "<group>";
+		};
+		3F4C81104714AC234975B6F8 /* MessageBoardTests */ = {
+			isa = PBXGroup;
+			children = (
+				7CFF90CE3F92AF96AEE77E7D /* chart-specs.json */,
+			);
+			name = MessageBoardTests;
+			path = ../ios/MessageBoardTests;
 			sourceTree = "<group>";
 		};
 		4EDD8B0B48888B829AFB8C97 /* Shared */ = {
@@ -164,6 +177,7 @@
 		B947B04E17EE33F990033AA6 /* MessageBoardMacTests */ = {
 			isa = PBXGroup;
 			children = (
+				74177D024BF849E2C3EEB322 /* ChartGalleryTests.swift */,
 				9A055C72C216CF7414F2FFAB /* MacAppTests.swift */,
 			);
 			path = MessageBoardMacTests;
@@ -174,6 +188,7 @@
 			children = (
 				E613CD9CB4E785AA66F7E039 /* MessageBoardMac */,
 				B947B04E17EE33F990033AA6 /* MessageBoardMacTests */,
+				3F4C81104714AC234975B6F8 /* MessageBoardTests */,
 				4EDD8B0B48888B829AFB8C97 /* Shared */,
 				331A1AB11C7E5630AD549E7A /* Products */,
 			);
@@ -229,6 +244,7 @@
 			buildConfigurationList = 61AD67391BE16DC656F06A4B /* Build configuration list for PBXNativeTarget "MessageBoardMacTests" */;
 			buildPhases = (
 				6D859104C65C3888617F5C43 /* Sources */,
+				FC9B88E402441C23B06E2002 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -282,6 +298,14 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		FC9B88E402441C23B06E2002 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0D118AAB9BC7D1FF35196878 /* chart-specs.json in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		FE42493254768E1AE3E62E9B /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -297,6 +321,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				5F73E71228A3C130278837EB /* ChartGalleryTests.swift in Sources */,
 				208D9D3884CEA5A4F8E92AF9 /* MacAppTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
