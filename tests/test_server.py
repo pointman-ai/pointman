@@ -238,7 +238,9 @@ def test_admin_api_manages_members_and_tokens(tmp_path, capsys):
                     json={"handle": "Thumbs", "description": "makes thumbnails", "token_name": "thumbs-mcp"})
     assert r.status_code == 200 and r.json()["created"] and r.json()["member"]["handle"] == "thumbs"
     new = {"Authorization": f"Bearer {r.json()['token']}"}
-    assert client.get("/api/me", headers=new).json()["member"]["handle"] == "thumbs"
+    # an agent's token works over MCP only, not the REST API
+    denied = client.get("/api/me", headers=new)
+    assert denied.status_code == 403 and "MCP" in denied.json()["detail"]
     assert client.post("/api/admin/members", headers=admin, json={"handle": "no spaces"}).status_code == 400
     assert any(m["handle"] == "thumbs" and m["tokens"] == 1 for m in client.get("/api/admin/members", headers=admin).json())
 

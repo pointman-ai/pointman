@@ -82,7 +82,7 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
         elif m["session_id"]:                    # one agent session (sessions.py)
             if m["session_status"] in sessions.OPEN:
                 status = "working" if m["session_status"] == "busy" else "live"
-            elif mac_online and (m["session_seen"] or 0) > now - sessions.RECENT_CLOSED:
+            elif m["wake"] and mac_online and (m["session_seen"] or 0) > now - sessions.RECENT_CLOSED:
                 status = "wakes"                 # closed: the Mac resumes it when mentioned
             else:
                 status = None

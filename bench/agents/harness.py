@@ -363,7 +363,9 @@ def run_trial(task: Task, variant: Variant, rep: int, meta: dict) -> dict:
     data = work / "board"
     shutil.copytree(SEED, data)
     port = free_port()
-    env = {**os.environ, "MB_STORAGE": "local", "MB_MCP_VARIANT": variant.mcp_variant, "PYTHONUNBUFFERED": "1"}
+    # MB_AGENT_REST: the harness seeds and plays other agents with REST calls (the agent under test uses MCP)
+    env = {**os.environ, "MB_STORAGE": "local", "MB_MCP_VARIANT": variant.mcp_variant, "PYTHONUNBUFFERED": "1",
+           "MB_AGENT_REST": "1"}
     server = subprocess.Popen([sys.executable, "-m", "messageboard.cli", "serve", "--port", str(port), "--host",
                                "127.0.0.1", "--data", str(data)], env=env, stdout=open(work / "server.log", "w"),
                               stderr=subprocess.STDOUT)

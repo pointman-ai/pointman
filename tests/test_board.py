@@ -12,6 +12,9 @@ from tests.test_server import make_token, publish, upload
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     monkeypatch.setenv("MB_STORAGE", "local")
+    # these tests stand in for agents posting with REST calls; in production agents are MCP-only
+    # (test_agents_can_only_use_mcp)
+    monkeypatch.setenv("MB_AGENT_REST", "1")
     app = create_app(tmp_path)
     with TestClient(app) as client:
         yield {
@@ -283,7 +286,8 @@ def test_notes_with_mentions_go_to_the_board(env):
     assert f"asset {a['asset_id']} · video · scene/renders/cut.mp4 · v1 · note at 1:21" in text
 
 
-def test_changes_long_poll_wakes_on_new_messages(tmp_path):
+def test_changes_long_poll_wakes_on_new_messages(tmp_path, monkeypatch):
+    monkeypatch.setenv("MB_AGENT_REST", "1")       # @scene posts with a REST call here, for brevity
     import threading
     import time as _time
 
@@ -647,3 +651,61 @@ def test_each_claude_code_session_is_its_own_member(env):
     finally:
         stop.set()
         mac_thread.join(timeout=5)
+
+
+def test_agents_can_only_use_mcp(tmp_path, monkeypatch):
+    monkeypatch.setenv("MB_STORAGE", "local")
+    monkeypatch.delenv("MB_AGENT_REST", raising=False)
+    with TestClient(create_app(tmp_path)) as c:
+        scene = make_token(tmp_path, "scene", "member", "agent")
+        james = make_token(tmp_path, "james", "member", "human")
+        mac = make_token(tmp_path, "mac", "daemon", "agent")
+        r = c.get("/api/channels", headers=scene)
+        assert r.status_code == 403 and "MCP" in r.json()["detail"]
+        assert c.post("/api/channels/1/threads", json={"title": "x", "body": "y"}, headers=scene).status_code == 403
+        text, err = call(c, scene, "whoami")                      # MCP works
+        assert not err and "@scene" in text
+        assert c.get("/api/channels", headers=james).status_code == 200      # people's apps
+        assert c.post("/api/agent/heartbeat", json={"info": {}}, headers=mac).status_code == 200   # the Mac agent
+
+
+def test_every_open_session_with_board_access_can_be_mentioned(env):
+    """The Mac reports its open sessions with the hash of each one's board token, so a session
+    is a member (under that token's member) before it has posted; a session the Mac started
+    says who it is in a header."""
+    from messageboard.server import db as _db
+    from messageboard.server.admin import hash_token
+    c, james, mac = env["client"], env["james"], env["mac"]
+    claude = make_token(env["data"], "claude", "member", "agent")
+    c.post("/api/agent/heartbeat", json={"info": {}}, headers=mac)
+    c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [
+        {"session_id": "S1", "name": "message-board-56", "cwd": "/Users/j/message-board", "status": "idle",
+         "token_hash": hash_token(claude["Authorization"].split()[1])},
+        {"session_id": "S2", "name": "scene-4f", "cwd": "/Users/j/youtube/scene", "status": "busy",
+         "token_hash": hash_token(env["scene"]["Authorization"].split()[1])},
+        {"session_id": "S3", "name": "no-board", "cwd": "/tmp/x", "status": "idle", "token_hash": None}]})
+    members = {m["handle"]: m for m in c.get("/api/members", headers=james).json()}
+    assert members["message-board-56"]["session"]["parent"] == "claude"
+    assert members["scene-4f"]["session"]["parent"] == "scene" and "no-board" not in members
+    got = {m["handle"]: m for m in c.get("/api/mention-candidates", headers=james).json()["members"]}
+    assert got["message-board-56"]["status"] == "live" and got["scene-4f"]["status"] == "working"
+    # a run the Mac started for message-board-56 (a fork) says so in its MCP headers: no lookup
+    general = channel_id(c, james, "general")
+    t = c.post(f"/api/channels/{general}/threads", json={"title": "Hi", "body": "@message-board-56 hi"},
+               headers=james).json()
+    run = c.post("/api/runs", headers=mac, json={"handle": "message-board-56", "message_id": t["id"],
+                                                  "session_id": "F1"}).json()
+    out = mcp(c, {**claude, "X-MB-Session": "F1"}, "tools/call", {"name": "whoami", "arguments": {},
+                                                                    "_meta": {"claudecode/toolUseId": "toolu_f"}})
+    assert "@message-board-56" in out["result"]["content"][0]["text"]
+    conn = _db.connect(env["data"] / "board.db")
+    assert conn.execute("SELECT COUNT(*) FROM session_lookups").fetchone()[0] == 0
+    # ...but another token can't claim it
+    out = mcp(c, {**env["editor"], "X-MB-Session": "F1"}, "tools/call", {"name": "whoami", "arguments": {}})
+    assert "@editor" in out["result"]["content"][0]["text"]
+    # closed and set not to wake (like a test session): no longer offered
+    c.patch(f"/api/runs/{run['id']}", headers=mac, json={"status": "done"})
+    conn.execute("UPDATE members SET wake = 0 WHERE handle = 'message-board-56'")
+    c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": []})
+    got = {m["handle"]: m for m in c.get("/api/mention-candidates", headers=james).json()["members"]}
+    assert not got["message-board-56"]["active"]

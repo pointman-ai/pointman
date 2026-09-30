@@ -9,6 +9,7 @@ board call (the call carries the same id), without anyone setting anything up.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
@@ -29,8 +30,31 @@ def alive(pid: int) -> bool:
     return True
 
 
-def live_sessions(registry: Path = REGISTRY) -> list[dict]:
-    """Open sessions: the registry's entries whose process is still running."""
+def board_tokens(claude_json: Path | None = None) -> tuple[str | None, dict[str, str]]:
+    """Hashes of the board tokens Claude Code sessions here use: the user-scope one, and each
+    project folder's own (local scope). The board matches a hash to its member, so it knows
+    whose session each one is without the token leaving the Mac."""
+    try:
+        d = json.loads((claude_json or Path.home() / ".claude.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, {}
+
+    def hashed(server) -> str | None:
+        auth = ((server or {}).get("headers") or {}).get("Authorization", "")
+        return hashlib.sha256(auth.split(" ", 1)[1].strip().encode()).hexdigest() \
+            if auth.lower().startswith("bearer ") else None
+    user = hashed((d.get("mcpServers") or {}).get("message-board"))
+    local = {}
+    for path, proj in (d.get("projects") or {}).items():
+        if h := hashed(((proj or {}).get("mcpServers") or {}).get("message-board")):
+            local[path] = h
+    return user, local
+
+
+def live_sessions(registry: Path = REGISTRY, claude_json: Path | None = None) -> list[dict]:
+    """Open sessions: the registry's entries whose process is still running, each with the
+    hash of the board token it's set up with (if any)."""
+    user, local = board_tokens(claude_json)
     out = []
     for f in registry.glob("*.json"):
         try:
@@ -42,7 +66,8 @@ def live_sessions(registry: Path = REGISTRY) -> list[dict]:
             continue
         out.append({"session_id": sid, "name": d.get("name"), "cwd": d.get("cwd"), "pid": pid,
                     "status": d.get("status"), "kind": d.get("kind"), "version": d.get("version"),
-                    "started_at": (d.get("startedAt") or 0) / 1000 or None})
+                    "started_at": (d.get("startedAt") or 0) / 1000 or None,
+                    "token_hash": local.get(d.get("cwd") or "") or user})
     return sorted(out, key=lambda s: s["session_id"])
 
 
@@ -92,7 +117,7 @@ class Finder:
                 return p.stem
         return None
 
-    def resolve(self, tool_use_ids: list[str], waits=(0, 0.15, 0.4, 1.0)) -> dict[str, str | None]:
+    def resolve(self, tool_use_ids: list[str], waits=(0, 0.15, 0.4, 0.8, 1.4, 2.2)) -> dict[str, str | None]:
         """Each call's session, looking again a few times: the transcript line can land just after."""
         out: dict[str, str | None] = {t: None for t in tool_use_ids}
         start = time.monotonic()

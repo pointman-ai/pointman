@@ -27,7 +27,8 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(wake, "MCP_DIR", tmp_path / "wake-mcp")
     real = wake.board_mcp_config
     monkeypatch.setattr(wake, "board_mcp_config",
-                        lambda agent, claude_json=None: real(agent, claude_json or tmp_path / "no-claude.json"))
+                        lambda agent, claude_json=None, **kw: real(agent, claude_json or tmp_path / "no-claude.json",
+                                                                    **kw))
 
 
 @pytest.fixture
@@ -369,3 +370,34 @@ def test_the_mac_finds_which_session_made_a_call(tmp_path):
     # a session the registry doesn't list, written just now, is found too
     (projects / "-Users-j-message-board" / "S7.jsonl").write_text('{"id":"toolu_x7"}\n')
     assert finder.resolve(["toolu_x7", "toolu_nope"], waits=(0,)) == {"toolu_x7": "S7", "toolu_nope": None}
+
+
+def test_the_mac_reports_each_sessions_board_token_hash(tmp_path):
+    import hashlib
+    import json as _json
+
+    from messageboard.agent import sessions as mac_sessions
+    registry = tmp_path / "sessions"
+    registry.mkdir()
+    for pid, sid, cwd in ((os.getpid(), "S1", "/Users/j/youtube"), (os.getppid(), "S2", "/Users/j/youtube/scene")):
+        (registry / f"{sid}.json").write_text(_json.dumps({"pid": pid, "sessionId": sid, "name": sid, "cwd": cwd}))
+    claude_json = tmp_path / "claude.json"
+    claude_json.write_text(_json.dumps({
+        "mcpServers": {"message-board": {"headers": {"Authorization": "Bearer user-token"}}},
+        "projects": {"/Users/j/youtube/scene": {"mcpServers": {"message-board": {
+            "headers": {"Authorization": "Bearer scene-token"}}}}}}))
+    got = {s["session_id"]: s["token_hash"] for s in mac_sessions.live_sessions(registry, claude_json)}
+    h = lambda t: hashlib.sha256(t.encode()).hexdigest()   # noqa: E731
+    assert got == {"S1": h("user-token"), "S2": h("scene-token")}
+
+
+def test_a_woken_session_says_who_it_is_in_its_mcp_config(tmp_path):
+    import json as _json
+    project = tmp_path / "proj"
+    project.mkdir()
+    cj = tmp_path / "claude.json"
+    cj.write_text(_json.dumps({"mcpServers": {"message-board": {"type": "http", "url": "https://b/mcp",
+                                                                "headers": {"Authorization": "Bearer t"}}}}))
+    path = wake.board_mcp_config(wake.WakeAgent("message-board-56", project), cj, session_id="F1")
+    board = _json.loads(path.read_text())["mcpServers"]["message-board"]
+    assert board["headers"] == {"Authorization": "Bearer t", "X-MB-Session": "F1"}

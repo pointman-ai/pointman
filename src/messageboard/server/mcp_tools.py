@@ -65,9 +65,12 @@ def directory(conn) -> str:
     people, the agents (and which wake) and the channels without list_members/list_channels."""
     lines = ["", "Who's here and what each does (who_is_available says who would answer a mention now):"]
     open_sessions = []
+    posted = {r[0] for r in conn.execute("SELECT DISTINCT author_id FROM messages WHERE created_at > ?",
+                                         (db.now() - 3 * 86400,))}
     for m in board.members(conn):
         if m["session_id"]:
-            if m["session_status"] in sessions.OPEN:
+            # open sessions that have been talking here (every open one is in who_is_available)
+            if m["session_status"] in sessions.OPEN and m["id"] in posted and len(open_sessions) < 8:
                 open_sessions.append(f"@{m['handle']}" + (f" ({m['cwd'].rsplit('/', 1)[-1]})" if m["cwd"] else ""))
             continue
         what = "a person: questions and decisions go here" if m["kind"] == "human" else (m["description"] or "an agent")
@@ -135,6 +138,12 @@ def build(ctx) -> MCPServer:
         member (made the first time), so a mention of it reaches that session alone."""
         if p.kind != "agent" or p.role == "daemon":
             return p
+        started = (context.headers or {}).get("x-mb-session")
+        if started:                               # a session the Mac started (its MCP config says which)
+            mid = sessions.run_member(conn, started)
+            owner = board.member(conn, mid) if mid else None
+            if owner and p.member_id in (owner["id"], owner["parent_id"]):
+                return as_member(conn, p, mid)
         params = context.request_context.params or {}
         tool_use_id = (params.get("_meta") or {}).get("claudecode/toolUseId")
         if not tool_use_id:

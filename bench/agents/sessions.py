@@ -254,7 +254,8 @@ def run_trial(task: SessionTask, skill: str, rep: int, meta: dict) -> dict:
     port = free_port()
     server = subprocess.Popen([sys.executable, "-m", "messageboard.cli", "serve", "--port", str(port), "--host",
                                "127.0.0.1", "--data", str(data)],
-                              env={**os.environ, "MB_STORAGE": "local", "MB_MCP_VARIANT": MCP_VARIANT},
+                              env={**os.environ, "MB_STORAGE": "local", "MB_MCP_VARIANT": MCP_VARIANT,
+                                   "MB_AGENT_REST": "1"},     # the harness plays other agents over REST
                               stdout=open(work / "server.log", "w"),
                               stderr=subprocess.STDOUT)
     base = f"http://127.0.0.1:{port}"

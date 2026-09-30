@@ -31,9 +31,17 @@ def handle_for(conn, name: str, session_id: str) -> str:
 
 
 def report(conn, machine: str, sessions: list[dict]) -> None:
-    """A machine's live sessions (from its registry): kept for lookups and the dashboard, and
-    session members' open/closed status follows."""
+    """A machine's live sessions (from its registry): kept for lookups and the dashboard. Each
+    one that can reach the board (the Mac sends the hash of the board token it's set up with)
+    is a member, so it can be @mentioned before it has posted; the others' status follows."""
     t = db.now()
+    for s in sessions:
+        if s.get("token_hash") and not conn.execute("SELECT 1 FROM members WHERE session_id = ?",
+                                                    (s["session_id"],)).fetchone():
+            owner = conn.execute("SELECT member_id FROM tokens WHERE token_hash = ?", (s["token_hash"],)).fetchone()
+            if owner and owner["member_id"]:
+                create(conn, s["session_id"], owner["member_id"], s.get("name"), s.get("cwd"), machine,
+                       s.get("status") or "open")
     with db.transaction(conn):
         conn.execute("DELETE FROM machine_sessions WHERE machine = ?", (machine,))
         for s in sessions:
@@ -70,23 +78,27 @@ def member_for(conn, session_id: str, parent_id: int, machine: str | None) -> in
         return row["id"] if row["parent_id"] == parent_id else None
     s = conn.execute("SELECT * FROM machine_sessions WHERE session_id = ? ORDER BY seen_at DESC LIMIT 1",
                      (session_id,)).fetchone()
+    return create(conn, session_id, parent_id, s["name"] if s else None, s["cwd"] if s else None,
+                  (s["machine"] if s else None) or machine, (s["status"] if s else None) or "open")
+
+
+def create(conn, session_id: str, parent_id: int, name: str | None, cwd: str | None, machine: str | None,
+           status: str) -> int:
+    """The member for a session (made once): named after the session, under its token's member."""
     parent = conn.execute("SELECT handle, name FROM members WHERE id = ?", (parent_id,)).fetchone()
-    name = (s["name"] if s else None) or f"{parent['handle']}-{session_id[:4]}"
-    cwd = s["cwd"] if s else None
-    machine = (s["machine"] if s else None) or machine
     with db.transaction(conn):
         again = conn.execute("SELECT id FROM members WHERE session_id = ?", (session_id,)).fetchone()
         if again:
             return again["id"]
-        handle = handle_for(conn, name, session_id)
+        handle = handle_for(conn, name or f"{parent['handle']}-{session_id[:4]}", session_id)
         where = f" in {cwd}" if cwd else ""
         on = f" on {machine}" if machine else ""
         return conn.execute(
             """INSERT INTO members (handle, name, kind, description, created_at, wake, session_id, parent_id, cwd,
                                     machine, session_status, session_seen)
                VALUES (?, ?, 'agent', ?, ?, 1, ?, ?, ?, ?, ?, ?)""",
-            (handle, name, f"A {parent['name']} session{where}{on}", db.now(), session_id, parent_id, cwd, machine,
-             (s["status"] if s else None) or "open", db.now())).lastrowid
+            (handle, name or handle, f"A {parent['name']} session{where}{on}", db.now(), session_id, parent_id, cwd,
+             machine, status, db.now())).lastrowid
 
 
 def ask(conn, tool_use_id: str, member_id: int) -> None:

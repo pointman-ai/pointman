@@ -721,7 +721,7 @@ class Agent:
         last, sent = None, 0.0
         while not self.stop.is_set():
             live = agent_sessions.live_sessions()
-            key = json.dumps([(s["session_id"], s["status"], s["name"]) for s in live])
+            key = json.dumps([(s["session_id"], s["status"], s["name"], s["token_hash"]) for s in live])
             if key != last or time.time() - sent > 60:
                 try:
                     self.client._call("POST", "/api/agent/sessions", json={"machine": self.cfg.name, "sessions": live},

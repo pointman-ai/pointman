@@ -361,6 +361,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     data_dir = (data_dir or default_data_dir()).expanduser()
     data_dir.mkdir(parents=True, exist_ok=True)
     db_path = data_dir / "board.db"
+    AGENT_REST = env("AGENT_REST", "0") == "1"     # agent tokens on the REST API (off: MCP only)
     db.init(db_path)
     storage = from_env(data_dir)
     secret = load_secret(data_dir)
@@ -440,6 +441,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         p = principal_for_token(conn, token)
         if p is None:
             raise HTTPException(401, "unknown token")
+        if p.kind == "agent" and p.role not in ("daemon", "admin") and not AGENT_REST:
+            # agents use the board through MCP (where each session is identified), never the REST API
+            raise HTTPException(403, "agents use the Message Board through its MCP server (/mcp), not the REST API")
         return p
 
     def require(role: str):
