@@ -106,7 +106,7 @@ class Publisher:
     # ------------------------------------------------------------ files under root
 
     def publish_file(self, rel: str, *, caption: str | None = None, by: str | None = None,
-                     report: Report = _quiet, post: dict | None = None) -> dict:
+                     report: Report = _quiet, post: dict | None = None, as_is: bool = False) -> dict:
         """post: {"request_id": n} for a file someone shared on the board, so the server posts
         it where they asked, as them."""
         src = self.cfg.root / rel
@@ -114,7 +114,7 @@ class Publisher:
         self.state.mark(rel, st.st_size, st.st_mtime, "processing")
         work = self.workdir()
         try:
-            build = self.build(src, rel, work, report)
+            build = media.build_file(src, report) if as_is else self.build(src, rel, work, report)
             out = self.upload_and_publish(
                 build, project=self.project_for(rel), asset_path=rel, title=src.name, caption=caption, by=by,
                 source={"path": rel, "size": st.st_size, "mtime": st.st_mtime, "host": self.cfg.name},

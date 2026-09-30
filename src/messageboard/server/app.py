@@ -481,7 +481,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     # ------------------------------------------------------------ serializers
 
-    STREAM_ROLES = ("video", "audio", "usdz", "document")
+    STREAM_ROLES = ("video", "audio", "usdz", "document", "file")
 
     def file_out(f: sqlite3.Row) -> dict:
         out = {

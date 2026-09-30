@@ -293,6 +293,15 @@ def build_document(src: Path, work: Path, progress: Progress) -> Build:
     return Build("document", files, meta)
 
 
+def build_file(src: Path, progress: Progress) -> Build:
+    """Any file exactly as it is (share_file as_is): the original bytes and no proxy, e.g. camera
+    footage or an archive for another machine. Big ones go to the bucket in parallel parts and
+    come back as a presigned link that takes parallel range requests."""
+    progress("file", None)
+    return Build("other", [OutFile("file", src, src.name, mime_of(src))],
+                 {"bytes": src.stat().st_size, "format": src.suffix.lower().lstrip(".")})
+
+
 def copy_into(src: Path, work: Path) -> Path:
     dest = work / src.name
     shutil.copy2(src, dest)

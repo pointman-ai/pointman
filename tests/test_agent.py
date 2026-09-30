@@ -278,3 +278,13 @@ def test_new_sync_can_post_whats_already_there(world):
     agent.refresh_syncs()
     agent.settle()
     assert agent.light.empty()                  # done once
+
+
+def test_a_file_shared_as_is_goes_up_untouched(tmp_path):
+    """share_file as_is: the original bytes, whatever the type, with no proxy."""
+    from messageboard.agent import media
+    src = tmp_path / "C0001.MP4"
+    src.write_bytes(b"not really a video" * 1000)
+    build = media.build_file(src, lambda *a: None)
+    assert build.kind == "other" and [(f.role, f.path, f.name) for f in build.files] == [("file", src, "C0001.MP4")]
+    assert build.meta == {"bytes": 18000, "format": "mp4"}

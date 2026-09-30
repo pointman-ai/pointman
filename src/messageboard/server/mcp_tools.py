@@ -578,13 +578,15 @@ def build(ctx) -> MCPServer:
     @mcp.tool()
     async def share_file(path: str, context: Context, text: str = "", thread_id: int | None = None,
                          channel: str | None = None, title: str | None = None, wait_seconds: int = 60,
-                         reply_to: int | None = None) -> str:
+                         reply_to: int | None = None, as_is: bool = False) -> str:
         """Share a file from the Mac (a render, image, video, .blend, HTML page, PDF...) in a thread:
         thread_id=<id> to post it in one, or channel='#…' and a title to start one.
 
         path: under ~/Documents/youtube, absolute or relative to it. The Mac makes phone-friendly
         proxies and posts it with `text` as you. Waits up to wait_seconds for that (big videos take
-        longer; it's posted anyway when ready). To post a folder's changes automatically, use start_sync."""
+        longer; it's posted anyway when ready). To post a folder's changes automatically, use start_sync.
+        as_is=True: any file (archive, camera footage, any size) exactly as it is, with no proxy:
+        get_asset then gives a direct link that takes parallel range requests (aria2c -x16)."""
         thread_id = thread_id or reply_to
         async with session(context) as (conn, p, url):
             if thread_id is not None:
@@ -605,7 +607,7 @@ def build(ctx) -> MCPServer:
                                 "Copy it somewhere under there first.")
             t = db.now()
             params = {"path": rel, "channel_id": ch["id"], "thread_id": thread_id, "text": text,
-                      "title": title if thread_id is None else None}
+                      "title": title if thread_id is None else None, **({"as_is": True} if as_is else {})}
             rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, created_at, updated_at)
                                   VALUES ('publish', ?, ?, ?, ?, ?)""",
                                (db.dumps(params), p.handle, p.member_id, t, t)).lastrowid

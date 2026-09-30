@@ -378,7 +378,8 @@ class Agent:
                 post = ({"request_id": job.request["id"]} if share
                         else {"sync_id": job.sync_id} if job.sync_id else None)
                 out = self.publisher.publish_file(rel, caption=job.caption, by=job.by,
-                                                  report=self.reporter(name, job.request), post=post)
+                                                  report=self.reporter(name, job.request), post=post,
+                                                  as_is=bool(params.get("as_is")))
         except Exception as e:  # noqa: BLE001 - one bad file mustn't stop the agent
             log.exception("failed: %s", rel)
             self.last_error = f"{rel}: {e}"
@@ -563,8 +564,9 @@ class Agent:
                         self.consider(r, size, mtime, force=True)
                         count += 1
                 self._finish(req, "done", f"Queued {count} files")
-            elif kind_of(rel) is None:
-                self._finish(req, "failed", f"can't publish {target.suffix} files")
+            elif kind_of(rel) is None and not params.get("as_is"):
+                self._finish(req, "failed", f"can't publish {target.suffix} files (share_file as_is=True sends "
+                                            "any file as it is)")
             elif self.enqueue(Job("file", rel=rel, caption=params.get("caption"), by=req.get("created_by"),
                                   request=req)):
                 self.client.update_request(req["id"], message="queued on the Mac")
