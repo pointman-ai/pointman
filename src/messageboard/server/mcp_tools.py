@@ -515,7 +515,7 @@ def build(ctx) -> MCPServer:
                 elif lp and board.can_see(conn, board.channel(conn, lp["channel_id"]), p.member_id):
                     last = f"last posted in #{lp['channel']} “{lp['title'] or 'untitled'}” (thread {lp['thread_id']}) {ago(lp['at'])}"
                 else:
-                    last = f"active {ago(m['last_active'])}"
+                    last = f"active {ago(m['last_active'])}" if m["last_active"] else "no activity yet"
                 bits = [label[m["status"]]] if m["status"] else []
                 desc = f" — {m['description']}" if m["description"] else ""
                 return f"- @{m['handle']} · " + " · ".join(bits + [last]) + desc
@@ -532,7 +532,8 @@ def build(ctx) -> MCPServer:
                 out += [row(m) for m in people]
             if away:
                 out.append("Away (a mention waits until they next check their inbox): "
-                           + ", ".join(f"@{m['handle']} (active {ago(m['last_active'])})" for m in away))
+                           + ", ".join(f"@{m['handle']} (" + (f"active {ago(m['last_active'])}" if m["last_active"]
+                                                               else "no activity yet") + ")" for m in away))
             return "\n".join(out)
 
     @mcp.tool()
