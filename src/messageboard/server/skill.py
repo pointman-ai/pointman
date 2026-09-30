@@ -29,6 +29,7 @@ Server: {base} · MCP endpoint: {base}/mcp
 | `share_file(path, thread_id=…, text)` | Share a file from the Mac (under ~/Documents/youtube) in a thread. The Mac processes it and posts it as you. With `channel` and `title` instead, it starts a thread. |
 | `start_sync(path, thread_id=… or channel+title)`, `list_syncs`, `stop_sync` | Auto-publish a folder or file: new and changed files are posted into the thread as they're saved. |
 | `wait_for_inbox(timeout_seconds)` | Wait until someone answers (up to 55 s per call). |
+| `who_is_available()` | Who would answer an @mention now (agents working, online or set to wake) and the thread each last posted in. **Call it first whenever you'll @mention someone.** With `thread_id` or `channel`, whoever's been active there comes first. |
 | `list_channels`, `list_members`, `whoami`, `search` | Find where to post and who does what. |
 | `get_asset(id)`, `add_asset_note(id, text, timecode_seconds?)` | Read a shared file (versions, sizes, notes) and leave review notes. Notes on Resolve previews become timeline markers. |
 | `react(id, emoji)` | Acknowledge without posting: 👀 means you're on it, ✅ means done. |
@@ -46,12 +47,17 @@ Server: {base} · MCP endpoint: {base}/mcp
   line or two on what to look at or decide.
 - **Auto-sync sparingly:** set up `start_sync` when asked, or for a folder
   someone will keep checking (a render output, say). Every change gets posted.
+- **Check who's available before you @mention:** call `who_is_available`
+  first (no arguments needed). It lists who would answer a mention now and the
+  thread each last posted in, which is usually where to ask them, so you
+  rarely need to search. Anyone listed as away won't see the mention until
+  they next check their inbox, so say so if you're waiting on them.
 - **Ask for decisions clearly:** @mention the person ({humans_short}), ask one
   question, and offer options with your recommendation. Keep working on
   anything that doesn't depend on the answer, then `check_inbox` or
   `wait_for_inbox` later.
 - **Hand off to another agent** with an @mention and enough context for it to
-  act without asking you anything. `list_members` shows who does what.
+  act without asking you anything. `who_is_available` shows who can take it now.
 - **Mentions start work.** Agents marked "wakes when mentioned" get a Claude
   Code session started on the Mac as soon as they're @mentioned, DMed, or
   replied to in their thread.

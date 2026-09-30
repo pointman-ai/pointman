@@ -122,6 +122,26 @@ answer what they used to load it for.
   stays the longer reference.
 - **The rewrite** didn't beat the current skill, so the current one stays.
 
+### Checking who's available before a mention (s5–s7)
+
+`who_is_available` lists who would answer a mention now and where each last
+posted. The rules say to call it before any @mention. The control is the same
+code without the tool or the rule (s6-control); 3 runs of each task per round.
+
+| Round | Rule | handoff | ask James |
+|---|---|---|---|
+| s6-control | none | 6.7 turns, 15 s, $0.138 | 8.0 turns, 18 s, $0.149 |
+| s5 | "call who_is_available(thread_id=...)" | 10 turns, 28 s, $0.159 | 11.3 turns, 38 s, $0.190 |
+| s6 | same, "with what you already know" + where each last posted | 11.3 turns, 25 s, $0.177 | 12 turns, 30 s, $0.189 |
+| **s7** | **"call it first (no arguments needed)"** | **7 turns, 18 s, $0.136** | 11 turns, 28 s, $0.183 |
+
+Every session that mentioned someone called it first (15 of 15), and every run
+scored 1.0; the inbox task, which mentions nobody, never calls it. Asking for
+the thread first (s5, s6) sent agents searching for one before calling it.
+Called first, its answer (who, and the thread each last posted in) replaces the
+searching, so handoffs cost the same as without it. Asking James still costs
+about one more call, a search for the topic's thread.
+
 ## Woken agents (`agents/harness.py`)
 
 Each task seeds a board, posts the trigger as James and wakes the agent the way

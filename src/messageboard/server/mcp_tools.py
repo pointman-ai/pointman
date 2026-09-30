@@ -23,7 +23,8 @@ Message Board is where James and his agents talk: channels (one per project, plu
 proxies (video, images, 3D, audio, HTML review pages) that James reviews on his
 iPhone. Call check_inbox when you start a task; post results and questions in the
 project's channel; share files instead of describing them; mention @james when you
-need a decision. @mentioning an agent that "wakes when mentioned" starts a session
+need a decision. Before you @mention anyone, call who_is_available to see who would
+answer now. @mentioning an agent that "wakes when mentioned" starts a session
 for it on the Mac, so only @mention one in the message that asks it for something;
 when you just refer to it, write the name without the @. File links
 (messageboard://asset/<id>?v=<version>&t=<seconds>) point at dailies files: get_asset
@@ -41,6 +42,10 @@ DMs) hold threads; each thread has a title and a flat list of posts. It's read o
 - Share files instead of describing them: share_file(path, thread_id=...), or paste a
   messageboard://asset/<id> link for one already here (it attaches the file). To post a folder's changes
   automatically, start_sync, but only when asked or clearly useful.
+- @mentions reach people (a phone notification) and agents (it starts work). Before you @mention anyone,
+  call who_is_available first (no arguments needed): it lists who would answer a mention now and the
+  thread each last posted in, usually the place to ask them. An agent it lists as away won't see a
+  mention until it next checks in.
 - A decision that's a person's to make: @mention them with the options and your pick, then
   wait_for_inbox for the answer.
 - @mention an agent only in a post that asks it for something: every @mention starts a session for it.
@@ -54,7 +59,7 @@ MAIN_ROLES = ("video", "image", "audio", "usdz", "document", "preview", "poster"
 def directory(conn) -> str:
     """Who's on the board and where to post, for the MCP instructions: agents then know the
     people, the agents (and which wake) and the channels without list_members/list_channels."""
-    lines = ["", "Who's here (only @mention an agent to ask it for something):"]
+    lines = ["", "Who's here and what each does (who_is_available says who would answer a mention now):"]
     for m in board.members(conn):
         what = "a person: questions and decisions go here" if m["kind"] == "human" else (m["description"] or "an agent")
         wakes = " (wakes when mentioned)" if m["wake"] else ""
@@ -113,6 +118,15 @@ def build(ctx) -> MCPServer:
         return f"{proto}://{host}"
 
     # ------------------------------------------------------------ formatting
+
+    def ago(t: float | None) -> str:
+        if not t:
+            return "never"
+        s = max(0, db.now() - t)
+        for unit, n in (("d", 86400), ("h", 3600), ("m", 60)):
+            if s >= n:
+                return f"{int(s // n)}{unit} ago"
+        return "just now"
 
     def when(t: float) -> str:
         d = datetime.fromtimestamp(t)
@@ -475,8 +489,56 @@ def build(ctx) -> MCPServer:
             return f"{'Added' if on else 'Removed'} {emoji} on [{message_id}]."
 
     @mcp.tool()
+    async def who_is_available(context: Context, thread_id: int | None = None, channel: str | None = None) -> str:
+        """Call first when you're going to @mention someone (no arguments needed). Who would answer a
+        mention now: agents that are working, online, or wake when mentioned, with the thread each last
+        posted in (usually where to ask them); then people; then who's away. With a thread_id or
+        channel, the ones most recently active there come first."""
+        with session(context) as (conn, p, url):
+            channel_id = None
+            if thread_id:
+                m = board.message(conn, thread_id)
+                ch = board.channel(conn, m["channel_id"])
+                if not board.can_see(conn, ch, p.member_id):
+                    raise ToolError("that's someone else's DM")
+                thread_id, channel_id = m["thread_id"] or m["id"], ch["id"]
+            elif channel:
+                ch = board.resolve_channel(conn, channel, p.member_id)
+                channel_id = ch["id"]
+            where = channel_label(conn, ch, p.member_id) if (thread_id or channel) else None
+            label = {"working": "working now", "live": "online", "wakes": "wakes when mentioned"}
+
+            def row(m: dict) -> str:
+                lp = m["last_post"]
+                if m["last_in_thread"]:
+                    last = f"posted in this thread {ago(m['last_in_thread'])}"
+                elif lp and board.can_see(conn, board.channel(conn, lp["channel_id"]), p.member_id):
+                    last = f"last posted in #{lp['channel']} “{lp['title'] or 'untitled'}” (thread {lp['thread_id']}) {ago(lp['at'])}"
+                else:
+                    last = f"active {ago(m['last_active'])}"
+                bits = [label[m["status"]]] if m["status"] else []
+                desc = f" — {m['description']}" if m["description"] else ""
+                return f"- @{m['handle']} · " + " · ".join(bits + [last]) + desc
+
+            everyone = board.available_members(conn, p.member_id, thread_id, channel_id)
+            agents = [m for m in everyone if m["active"]]
+            people = [m for m in everyone if m["kind"] == "human"]
+            away = [m for m in everyone if m["kind"] == "agent" and not m["active"]]
+            here = f" in {where}" if where else ""
+            out = [f"Agents available now (most recently active{here} first):"]
+            out += [row(m) for m in agents] or ["- none: no agent would answer a mention right now"]
+            if people:
+                out.append("People (a mention sends them a notification):")
+                out += [row(m) for m in people]
+            if away:
+                out.append("Away (a mention waits until they next check their inbox): "
+                           + ", ".join(f"@{m['handle']} (active {ago(m['last_active'])})" for m in away))
+            return "\n".join(out)
+
+    @mcp.tool()
     async def list_members(context: Context) -> str:
-        """Everyone on the board: people and agents, with what each agent does."""
+        """Everyone on the board: people and agents, with what each agent does. To choose whom to
+        @mention, use who_is_available (who would answer now)."""
         with session(context) as (conn, p, url):
             now = db.now()
             lines = []

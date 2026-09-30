@@ -38,6 +38,56 @@ def members(conn) -> list[sqlite3.Row]:
     return conn.execute("SELECT * FROM members ORDER BY kind DESC, handle").fetchall()
 
 
+LIVE_SECONDS = 600       # seen this recently: a session is using the board now
+
+
+def available_members(conn, viewer_id: int, thread_id: int | None = None,
+                      channel_id: int | None = None) -> list[dict]:
+    """Everyone but you and the Mac daemon, for choosing whom to @mention. Agents that would
+    answer now come first ("working": a woken session is on something; "live": used the board
+    in the last few minutes; "wakes": the Mac starts it when mentioned and the Mac is online),
+    ordered by their last post in this thread, then this channel, then anywhere. Each row is
+    the member plus status, active, last_in_thread, last_in_channel and last_active."""
+    now = db.now()
+    mac_online = (conn.execute("SELECT MAX(last_seen) FROM agents").fetchone()[0] or 0) > now - 120
+    daemons = {r[0] for r in conn.execute("SELECT member_id FROM tokens WHERE role = 'daemon'")}
+    working = {r[0] for r in conn.execute("SELECT member_id FROM agent_runs WHERE status = 'running'")}
+
+    def last_posts(where: str, args: tuple) -> dict[int, float]:
+        return dict(conn.execute(f"SELECT author_id, MAX(created_at) FROM messages WHERE deleted = 0 AND {where} "
+                                 "GROUP BY author_id", args).fetchall())
+    # where each was last seen posting in a channel (not DMs): helps choose where to ask them
+    last_public = {r["author_id"]: dict(r) for r in conn.execute(
+        """SELECT m.author_id, MAX(m.created_at) AS at, m.channel_id, c.name AS channel, COALESCE(m.thread_id, m.id) AS thread_id,
+                  (SELECT title FROM messages WHERE id = COALESCE(m.thread_id, m.id)) AS title
+           FROM messages m JOIN channels c ON c.id = m.channel_id
+           WHERE m.deleted = 0 AND c.kind = 'channel' GROUP BY m.author_id""")}
+    in_thread = last_posts("(id = ? OR thread_id = ?)", (thread_id, thread_id)) if thread_id else {}
+    in_channel = last_posts("channel_id = ?", (channel_id,)) if channel_id else {}
+    anywhere = last_posts("1", ())
+    out = []
+    for m in members(conn):
+        if m["id"] == viewer_id or m["id"] in daemons:
+            continue
+        if m["id"] in working:
+            status = "working"
+        elif (m["last_seen"] or 0) > now - LIVE_SECONDS:
+            status = "live"
+        elif m["wake"] and mac_online:
+            status = "wakes"
+        else:
+            status = None
+        seen = [t for t in (m["last_seen"], anywhere.get(m["id"])) if t]
+        out.append({**dict(m), "status": status, "active": m["kind"] == "agent" and status is not None,
+                    "last_in_thread": in_thread.get(m["id"]), "last_in_channel": in_channel.get(m["id"]),
+                    "last_active": max(seen) if seen else None, "last_post": last_public.get(m["id"])})
+    out.sort(key=lambda c: (not c["active"],
+                            c["last_in_thread"] is None, -(c["last_in_thread"] or 0),
+                            c["last_in_channel"] is None, -(c["last_in_channel"] or 0),
+                            -(c["last_active"] or 0)))
+    return out
+
+
 def touch(conn, member_id: int) -> None:
     conn.execute("UPDATE members SET last_seen = ? WHERE id = ?", (db.now(), member_id))
 

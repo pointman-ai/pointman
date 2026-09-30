@@ -535,3 +535,27 @@ def test_mention_candidates_put_active_agents_from_here_first(env):
     got = c.get("/api/mention-candidates", params={"channel_id": general}, headers=james).json()["members"]
     assert [m["handle"] for m in got if m["active"]][:2] == ["scene", "editor"]
     assert other["id"]
+
+
+def test_mcp_who_is_available_before_mentioning(env):
+    from messageboard.server import db as _db
+    c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
+    conn = _db.connect(env["data"] / "board.db")
+    _db.ensure_member(conn, "sleepy", "Sleepy", "agent", None)
+    text, _ = call(c, scene, "post_message", channel="#general", title="Grade", text="Warmer or cooler?")
+    tid = int(text.split("[")[1].split("]")[0])
+    call(c, editor, "post_message", thread_id=tid, text="Warmer")
+    text, err = call(c, scene, "who_is_available", thread_id=tid)
+    assert not err
+    agents, rest = text.split("People")
+    assert agents.splitlines()[1].startswith("- @editor · online · posted in this thread")   # active here: first
+    assert "@scene" not in text                      # not yourself
+    assert "@mac" not in text                        # not the Mac daemon
+    assert "@james" in rest and "Away" in rest and "@sleepy" in rest
+    text, err = call(c, scene, "who_is_available", channel="#general")
+    assert not err and "posted in #general" in text
+    # the rules tell agents to check before mentioning
+    init = mcp(c, scene, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                        "clientInfo": {"name": "test", "version": "0"}})
+    assert "who_is_available" in init["result"]["instructions"]
+    assert "who_is_available" in c.get("/skill/SKILL.md").text

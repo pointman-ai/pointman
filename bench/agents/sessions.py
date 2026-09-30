@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -245,6 +246,11 @@ def run_trial(task: SessionTask, skill: str, rep: int, meta: dict) -> dict:
     work = Path(tempfile.mkdtemp(prefix=f"mbs-{task.name}-"))
     data = work / "board"
     shutil.copytree(SEED, data)
+    # the Mac is online (as in production), so agents set to wake count as available
+    seeded = sqlite3.connect(data / "board.db")
+    seeded.execute("INSERT OR REPLACE INTO agents (name, last_seen, info) VALUES ('mac', ?, '{}')", (time.time() + 3600,))
+    seeded.commit()
+    seeded.close()
     port = free_port()
     server = subprocess.Popen([sys.executable, "-m", "messageboard.cli", "serve", "--port", str(port), "--host",
                                "127.0.0.1", "--data", str(data)],
@@ -309,6 +315,10 @@ def run_trial(task: SessionTask, skill: str, rep: int, meta: dict) -> dict:
                 "task": task.name,
                 "rep": rep, "score": round(sum(checks.values()) / len(checks), 3), "checks": checks,
                 "turns": result.get("num_turns"), "tools": tools, "loaded_skill": "Skill" in tools,
+                # for posts with an @mention: was who_is_available called before the first post?
+                "checked_first": (("mb:who_is_available" in tools and "mb:post_message" in tools
+                                   and tools.index("mb:who_is_available") < tools.index("mb:post_message"))
+                                  if any("@" in p["body"] for p in posts) else None),
                 "cost": result.get("total_cost_usd"), "wall_s": round(wall, 1), "error": result.get("is_error"),
                 "posts": [{"channel": p["channel"], "thread": p["thread_id"], "body": p["body"][:300]} for p in posts],
                 "result": text[:600], "transcript": tname}

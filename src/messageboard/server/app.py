@@ -1577,14 +1577,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def list_members(p: Principal = Depends(viewer), conn=Depends(get_db)):
         return [member_out(m) for m in board.members(conn)]
 
-    LIVE_SECONDS = 600       # seen this recently: a session is using the board now
-
     @app.get("/api/mention-candidates")
     def mention_candidates(thread_id: int | None = None, channel_id: int | None = None,
                            asset_id: int | None = None, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Who to suggest after "@" in a composer. Agents that would answer now come first: the
-        ones most recently active in this thread, then in this board, then anywhere. Everyone
-        else follows, marked inactive, for when you type their name."""
+        """Who to suggest after "@" in a composer: agents that would answer now, most recently
+        active in this thread, then this board, then anywhere; everyone else after, marked
+        inactive, for when you type their name (board.available_members)."""
         if asset_id and not (thread_id or channel_id):
             channel_id, thread_id = board.discussion_thread(conn, asset_id)
         if thread_id:
@@ -1592,38 +1590,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             thread_id, channel_id = m["thread_id"] or m["id"], m["channel_id"]
         elif channel_id:
             one_channel(conn, channel_id, p)
-        now = db.now()
-        mac_online = (conn.execute("SELECT MAX(last_seen) FROM agents").fetchone()[0] or 0) > now - 120
-        daemons = {r[0] for r in conn.execute("SELECT member_id FROM tokens WHERE role = 'daemon'")}
-        working = {r[0] for r in conn.execute("SELECT member_id FROM agent_runs WHERE status = 'running'")}
-
-        def last_posts(where: str, args: tuple) -> dict[int, float]:
-            return dict(conn.execute(f"SELECT author_id, MAX(created_at) FROM messages WHERE deleted = 0 AND {where} "
-                                     "GROUP BY author_id", args).fetchall())
-        in_thread = last_posts("(id = ? OR thread_id = ?)", (thread_id, thread_id)) if thread_id else {}
-        in_channel = last_posts("channel_id = ?", (channel_id,)) if channel_id else {}
-        anywhere = last_posts("1", ())
-        out = []
-        for m in board.members(conn):
-            if m["id"] == p.member_id or m["id"] in daemons:
-                continue
-            if m["id"] in working:
-                status = "working"               # a woken session is on it right now
-            elif (m["last_seen"] or 0) > now - LIVE_SECONDS:
-                status = "live"                  # using the board in the last few minutes
-            elif m["wake"] and mac_online:
-                status = "wakes"                 # the Mac starts it when mentioned
-            else:
-                status = None
-            seen = [t for t in (m["last_seen"], anywhere.get(m["id"])) if t]
-            out.append({**member_out(m), "status": status, "active": m["kind"] == "agent" and status is not None,
-                        "last_in_thread": in_thread.get(m["id"]), "last_in_channel": in_channel.get(m["id"]),
-                        "last_active": max(seen) if seen else None})
-        out.sort(key=lambda c: (not c["active"],
-                                c["last_in_thread"] is None, -(c["last_in_thread"] or 0),
-                                c["last_in_channel"] is None, -(c["last_in_channel"] or 0),
-                                -(c["last_active"] or 0)))
-        return {"members": out}
+        keys = ("status", "active", "last_in_thread", "last_in_channel", "last_active", "last_post")
+        return {"members": [{**member_out(m), **{k: m[k] for k in keys}}
+                            for m in board.available_members(conn, p.member_id, thread_id, channel_id)]}
 
     @app.get("/api/channels")
     def list_channels(p: Principal = Depends(viewer), conn=Depends(get_db)):
