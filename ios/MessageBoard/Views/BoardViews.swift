@@ -239,6 +239,7 @@ struct ThreadRow: View {
                     Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
                 HStack(spacing: 10) {
+                    Text("#\(thread.id)").monospacedDigit().accessibilityIdentifier("thread-number")
                     if thread.replyCount > 0 {
                         Label("\(thread.replyCount)", systemImage: "bubble.left").labelStyle(.titleAndIcon)
                     }
@@ -422,6 +423,8 @@ struct ThreadView: View {
                 .accessibilityIdentifier("thread-title")
             HStack(spacing: 6) {
                 Text(model.channels.first { $0.id == t.channelId }?.title ?? "")
+                Text("·")
+                Text("Thread \(t.id)").monospacedDigit().accessibilityIdentifier("thread-number")
                 Text("·")
                 Text("\(t.replyCount) repl\(t.replyCount == 1 ? "y" : "ies")")
             }
@@ -693,7 +696,8 @@ struct InboxRow: View {
                     if item.unread { Circle().fill(Color.accentColor).frame(width: 8, height: 8) }
                 }
                 if let title = item.threadTitle {
-                    Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    (Text(title) + Text("  #\(item.threadId ?? m.threadId ?? m.id)").foregroundStyle(.secondary).monospacedDigit())
+                        .font(.subheadline.weight(.semibold)).lineLimit(1)
                 }
                 HStack(spacing: 4) {
                     Text(m.author?.name ?? "Someone").font(.subheadline.weight(.medium))
@@ -877,7 +881,7 @@ struct ThreadPicker: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(t.title).lineLimit(1)
-                            Text(Fmt.ago(t.lastPostAt)).font(.caption2).foregroundStyle(.secondary)
+                            Text("#\(t.id) · \(Fmt.ago(t.lastPostAt))").font(.caption2).foregroundStyle(.secondary)
                         }
                         Spacer()
                         if threadId == t.id { Image(systemName: "checkmark").foregroundStyle(.tint) }

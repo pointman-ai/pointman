@@ -15,6 +15,8 @@ CODE = re.compile(r"(`+).*?\1", re.DOTALL)
 # links to a dailies file: messageboard://asset/12?v=34&t=81.5, or the web viewer's #asset-12(-v34)
 ASSET_LINK = re.compile(r"messageboard://asset/(\d+)(?:\?([^\s)\]>]*))?|/#asset-(\d+)(?:-v(\d+))?")
 CHANNEL_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+# a search for a thread or post by number: 217, #217, [217], thread 217, post 217
+NUMBER_QUERY = re.compile(r"^\s*(?:(?:thread|post)\s*)?[#\[]?(\d+)\]?\s*$", re.IGNORECASE)
 KIND_LABEL = {"page": "review page", "model": "3D model", "timeline": "Resolve preview", "document": "document"}
 
 
@@ -546,12 +548,16 @@ def unread_inbox(conn, member_id: int) -> int:
 
 
 def search(conn, member_id: int, query: str, limit: int = 20) -> list[sqlite3.Row]:
+    """Posts containing the query. A number ("217", "#217", "thread 217") also finds that post
+    itself, first: agents name threads and posts by number."""
     like = f"%{query.strip()}%"
+    number = NUMBER_QUERY.match(query)
     return conn.execute("""
         SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id
-        WHERE m.deleted = 0 AND m.body LIKE ? AND (c.kind = 'channel'
+        WHERE m.deleted = 0 AND (m.body LIKE ? OR m.id = ?) AND (c.kind = 'channel'
             OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))
-        ORDER BY m.id DESC LIMIT ?""", (like, member_id, limit)).fetchall()
+        ORDER BY m.id = ? DESC, m.id DESC LIMIT ?""",
+        (like, number and int(number[1]), member_id, number and int(number[1]), limit)).fetchall()
 
 
 # ---------------------------------------------------------------- notes on files

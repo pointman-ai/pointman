@@ -523,6 +523,28 @@ def test_forum_threads(env):
     assert m["title"] == "Render done for the loft"
 
 
+def test_search_finds_a_thread_or_post_by_number(env):
+    c, james, scene = env["client"], env["james"], env["scene"]
+    general = channel_id(c, james, "general")
+    t = c.post(f"/api/channels/{general}/threads", json={"title": "Loft lighting", "body": "Too blue?"},
+               headers=james).json()
+    reply = c.post(f"/api/threads/{t['id']}/posts", json={"body": f"See thread {t['id']}"}, headers=scene).json()
+    for q in (str(t["id"]), f"#{t['id']}", f"thread {t['id']}", f"Thread {t['id']}"):
+        found = c.get("/api/search", params={"q": q}, headers=james).json()["messages"]
+        assert found[0]["id"] == t["id"] and found[0]["title"] == "Loft lighting", q
+    found = c.get("/api/search", params={"q": f"[{reply['id']}]"}, headers=james).json()["messages"]
+    assert found[0]["id"] == reply["id"] and found[0]["thread_id"] == t["id"]
+    # a number that's also in a post's text finds both, the numbered post first
+    assert [m["id"] for m in c.get("/api/search", params={"q": f"thread {t['id']}"}, headers=james).json()["messages"]] \
+        == [t["id"], reply["id"]]
+    # DMs stay private
+    dm = c.post("/api/dms", json={"handle": "scene"}, headers=james).json()
+    d = c.post(f"/api/channels/{dm['id']}/messages", json={"body": "private"}, headers=james).json()
+    assert c.get("/api/search", params={"q": str(d["id"])}, headers=env["editor"]).json()["messages"] == []
+    # agents too
+    assert "Loft lighting" in call(c, scene, "search", query=f"thread {t['id']}")[0]
+
+
 def test_every_file_in_a_thread_for_swiping(env):
     c, james, mac = env["client"], env["james"], env["mac"]
     general = channel_id(c, james, "general")

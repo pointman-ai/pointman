@@ -146,6 +146,7 @@ struct ThreadRow: View {
                     Text(line).font(.callout).foregroundStyle(.secondary).lineLimit(2)
                 }
                 HStack(spacing: 10) {
+                    Text("#\(thread.id)").monospacedDigit()
                     if thread.replyCount > 0 { Label("\(thread.replyCount)", systemImage: "bubble.left") }
                     if thread.attachmentCount > 0 { Label("\(thread.attachmentCount)", systemImage: "paperclip") }
                     Spacer(minLength: 0)
@@ -255,7 +256,8 @@ struct InboxRow: View {
                     if item.unread { Circle().fill(Color.accentColor).frame(width: 7, height: 7) }
                 }
                 if let title = item.threadTitle {
-                    Text(title).fontWeight(.semibold).lineLimit(1)
+                    (Text(title) + Text("  #\(item.threadId ?? m.threadId ?? m.id)").foregroundStyle(.secondary).monospacedDigit())
+                        .fontWeight(.semibold).lineLimit(1)
                 }
                 (Text(m.author?.name ?? "Someone").fontWeight(.medium).foregroundStyle(.primary)
                  + Text(m.body.isEmpty ? "" : "  ") + Text(MessageText.attributed(m.body)).foregroundStyle(.secondary))
@@ -309,6 +311,8 @@ struct SearchResultsView: View {
                                             Text(m.author?.name ?? "Someone").font(.callout.weight(.semibold))
                                             Text(model.channels.first { $0.id == m.channelId }?.title ?? "")
                                                 .font(.caption).foregroundStyle(.secondary)
+                                            Text("thread \(m.threadId ?? m.id)").font(.caption).foregroundStyle(.secondary)
+                                                .monospacedDigit()
                                             Spacer()
                                             Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary)
                                         }
