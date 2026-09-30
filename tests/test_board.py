@@ -673,6 +673,31 @@ def test_joining_a_thread_brings_only_what_comes_after(env):
     assert len(c.get("/api/inbox", params={"since": 0}, headers=james).json()["items"]) == 1     # scene's
 
 
+def test_mention_suggestions_start_with_whos_here(env):
+    """A composer's "@" starts with who's in this thread, then this channel; then the agents that
+    would answer, named ones before the sessions open elsewhere on the Mac."""
+    from messageboard.server.admin import hash_token
+    c, james, mac, editor = env["client"], env["james"], env["mac"], env["editor"]
+    claude = make_token(env["data"], "claude", "member", "agent")
+    c.post("/api/agent/heartbeat", json={"info": {}}, headers=mac)
+    c.put("/api/wake/agents", json={"handles": ["editor", "claude"]}, headers=mac)
+    c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [      # online, unrelated
+        {"session_id": "S9", "name": "notes-eb", "cwd": "/Users/j/notes", "status": "idle",
+         "token_hash": hash_token(claude["Authorization"].split()[1])}]})
+    import time as _time
+    from messageboard.server import db as _db
+    _db.connect(env["data"] / "board.db").execute("UPDATE members SET last_seen = ? WHERE handle = 'notes-eb'",
+                                                  (_time.time(),))       # busier than any of them
+    anna = make_token(env["data"], "anna", "member", "human")
+    general = channel_id(c, james, "general")
+    c.post(f"/api/channels/{general}/threads", json={"title": "Earlier", "body": "Hi all"}, headers=editor)
+    t = c.post(f"/api/channels/{general}/threads", json={"title": "Charts", "body": "Plan"}, headers=james).json()
+    c.post(f"/api/threads/{t['id']}/posts", json={"body": "Looks good"}, headers=anna)
+    got = [m["handle"] for m in c.get("/api/mention-candidates", params={"thread_id": t["id"]},
+                                      headers=james).json()["members"]]
+    assert got[:4] == ["anna", "editor", "claude", "notes-eb"], got
+
+
 def test_agents_see_what_a_working_agent_is_doing(env):
     c, james, mac = env["client"], env["james"], env["mac"]
     general = channel_id(c, james, "general")

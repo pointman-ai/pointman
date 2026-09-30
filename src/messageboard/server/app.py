@@ -1603,9 +1603,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/api/mention-candidates")
     def mention_candidates(thread_id: int | None = None, channel_id: int | None = None,
                            asset_id: int | None = None, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Who to suggest after "@" in a composer: agents that would answer now, most recently
-        active in this thread, then this board, then anywhere; everyone else after, marked
-        inactive, for when you type their name (board.available_members)."""
+        """Who to suggest after "@" in a composer: who's posted in this thread, then this board,
+        then the agents that would answer now; everyone else after, for when you type their name
+        (board.available_members)."""
         if asset_id and not (thread_id or channel_id):
             channel_id, thread_id = board.discussion_thread(conn, asset_id)
         if thread_id:

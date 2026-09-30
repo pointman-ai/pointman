@@ -192,6 +192,8 @@ struct MentionCandidate: Codable, Hashable, Identifiable {
         Member(id: id, handle: handle, name: name, kind: kind, description: description, lastSeen: lastSeen, wake: wake,
                session: session)
     }
+    /// posted in this thread or this board
+    var isHere: Bool { lastInThread != nil || lastInChannel != nil }
 
     /// before the server's answer arrives: everyone, agents that wake counted as active
     init(_ m: Member) {

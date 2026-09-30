@@ -408,9 +408,9 @@ struct MentionContext: Hashable {
     var asset: Int? = nil
 }
 
-/// While the word being typed starts with @: the agents that would answer now, the ones most
-/// recently active in this thread first, then in this board, then anywhere. Typing narrows it;
-/// people who aren't active only show up once what you type matches them (dimmed).
+/// While the word being typed starts with @: who's in this thread, then this board, then the
+/// agents that would answer now. Sessions working elsewhere, and people who aren't here, only show
+/// up once what you type matches them (dimmed if they wouldn't answer now).
 struct MentionSuggestions: View {
     @Environment(AppModel.self) private var model
     @Binding var text: String
@@ -431,9 +431,11 @@ struct MentionSuggestions: View {
         func matches(_ c: MentionCandidate) -> Bool {
             q.isEmpty || c.handle.hasPrefix(q) || c.name.lowercased().hasPrefix(q) || c.handle.contains("-" + q)
         }
-        let active = all.filter { $0.active && matches($0) }
-        let others = q.isEmpty ? [] : all.filter { !$0.active && matches($0) }
-        return Array((active + others).prefix(8))
+        if q.isEmpty {                      // just "@": not every session open on the Mac
+            return Array(all.filter { $0.isHere || ($0.active && $0.session == nil) }.prefix(8))
+        }
+        let hits = all.filter(matches)
+        return Array((hits.filter { $0.isHere || $0.active } + hits.filter { !($0.isHere || $0.active) }).prefix(8))
     }
 
     var body: some View {

@@ -51,10 +51,11 @@ LIVE_SECONDS = 600       # seen this recently: a session is using the board now
 
 def available_members(conn, viewer_id: int, thread_id: int | None = None,
                       channel_id: int | None = None) -> list[dict]:
-    """Everyone but you and the Mac daemon, for choosing whom to @mention. Agents that would
-    answer now come first ("working": a woken session is on something; "live": used the board
-    in the last few minutes; "wakes": the Mac starts it when mentioned and the Mac is online),
-    ordered by their last post in this thread, then this channel, then anywhere. Each row is
+    """Everyone but you and the Mac daemon, for choosing whom to @mention. Whoever posted in
+    this thread comes first, then this channel (most recent first); then agents that would answer
+    now ("working": a woken session is on something; "live": used the board in the last few
+    minutes; "wakes": the Mac starts it when mentioned and the Mac is online), the named agents
+    before sessions working elsewhere, then everyone else. Each row is
     the member plus status, active, last_in_thread, last_in_channel and last_active, and for a
     working one what it's doing now (activity)."""
     now = db.now()
@@ -98,10 +99,9 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
                     "activity": working.get(m["id"]),
                     "last_in_thread": in_thread.get(m["id"]), "last_in_channel": in_channel.get(m["id"]),
                     "last_active": max(seen) if seen else None, "last_post": last_public.get(m["id"])})
-    out.sort(key=lambda c: (not c["active"],
-                            c["last_in_thread"] is None, -(c["last_in_thread"] or 0),
+    out.sort(key=lambda c: (c["last_in_thread"] is None, -(c["last_in_thread"] or 0),
                             c["last_in_channel"] is None, -(c["last_in_channel"] or 0),
-                            -(c["last_active"] or 0)))
+                            not c["active"], c["session_id"] is not None, -(c["last_active"] or 0)))
     return out
 
 
