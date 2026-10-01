@@ -318,6 +318,7 @@ def cmd_wake(args) -> None:
     if not args.handle:
         raise SystemExit("which agent? e.g. mb wake add scene --dir ~/Documents/youtube/scene")
     handle = args.handle.lstrip("@").lower()
+    old = cfg.agent(handle)
     cfg.agents = [a for a in cfg.agents if a.handle != handle]
     if args.action == "add":
         if not args.dir:
@@ -325,7 +326,10 @@ def cmd_wake(args) -> None:
         folder = Path(args.dir).expanduser().resolve()
         if not folder.is_dir():
             raise SystemExit(f"{folder} isn't a folder")
-        cfg.agents.append(wake.WakeAgent(handle, folder, args.model))
+        agent = wake.WakeAgent(handle, folder, args.model)
+        if old:     # adding it again moves its folder (or model); it keeps its CLI and MCP servers
+            agent.model, agent.mcp, agent.type = args.model or old.model, old.mcp, old.type
+        cfg.agents.append(agent)
         print(f"@{handle} now wakes in {folder} when it's mentioned, DMed or replied to.")
     else:
         print(f"@{handle} no longer wakes by itself.")

@@ -272,7 +272,7 @@ mb machine rename Jamess-MacBook-Pro-7 Mac
 `~/.config/message-board/wake.toml`, and the running agent picks the change up within a few seconds.
 
 - **`add`:** the folder must exist, and the agent's MCP identity must be set up there. Adding an existing handle
-  replaces its entry with defaults (`mcp = "board"`, `type = "claude"`), so edit `wake.toml` directly to keep those.
+  moves its folder (and model, with `--model`); it keeps its `mcp` and `type`.
 - **`list`:**
   - the first line has the Claude binary, permission mode, time limit, $ cap, runs per hour and runs at once;
   - then one line per agent, with its folder and model;

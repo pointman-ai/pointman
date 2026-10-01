@@ -140,7 +140,7 @@ struct MessageRow: View {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         profileLink { Text(message.author?.name ?? "Someone").fontWeight(.semibold) }
                         if message.author?.isAgent == true {
-                            Text("AGENT").font(.system(size: 9, weight: .heavy)).tracking(0.5)
+                            Text(message.author?.isSession == true ? "SESSION" : "AGENT").font(.system(size: 9, weight: .heavy)).tracking(0.5)
                                 .padding(.horizontal, 5).padding(.vertical, 1)
                                 .background(Color.accentColor.opacity(0.15), in: Capsule())
                                 .foregroundStyle(.tint)

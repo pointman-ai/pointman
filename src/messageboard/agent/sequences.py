@@ -66,12 +66,15 @@ def build_sequence(root: Path, key: str, work: Path, progress: Progress, *, fps:
     scale = f"scale='if(gt(iw,ih),-2,min({height},iw))':'if(gt(iw,ih),min({height},ih),-2)',format=yuv420p"
     vcodec = (["-c:v", "hevc_videotoolbox", "-b:v", bitrate, "-tag:v", "hvc1", "-allow_sw", "1"]
               if "hevc_videotoolbox" in media.encoders() else ["-c:v", "libx264", "-crf", "20"])
-    media.ffmpeg_with_progress(["-f", "concat", "-safe", "0", "-i", str(listing), "-vf", scale, "-r", str(fps),
-                                *vcodec, "-movflags", "+faststart", str(out)], duration, progress, "sequence")
+    # EXR frames are linear light (Blender's passes): shown through the sRGB curve, like any viewer does
+    linear = ["-apply_trc", "iec61966_2_1"] if files[0].suffix.lower() == ".exr" else []
+    media.ffmpeg_with_progress(["-f", "concat", "-safe", "0", *linear, "-i", str(listing), "-vf", scale,
+                                "-r", str(fps), *vcodec, "-movflags", "+faststart", str(out)],
+                               duration, progress, "sequence")
     mid = files[len(files) // 2]
     from PIL import Image
 
-    with Image.open(mid) as im:
+    with Image.open(media.rasterize(mid, work)) as im:
         width, h = im.size
         flat = media._flatten(im)
         flat.thumbnail((media.POSTER, media.POSTER), Image.LANCZOS)

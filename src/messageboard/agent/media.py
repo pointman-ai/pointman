@@ -131,9 +131,9 @@ def save_thumb(img: Image.Image, dest: Path, size: int = THUMB) -> OutFile:
 
 
 def rasterize(src: Path, work: Path) -> Path:
-    """Formats Pillow can't open (PSD, HEIC, AI, SVG) go through macOS's own converters."""
+    """Formats Pillow can't open (PSD, HEIC, EXR, AI, SVG) go through macOS's own converters."""
     ext = src.suffix.lower()
-    if ext in (".psd", ".heic", ".heif", ".tif", ".tiff", ".bmp"):
+    if ext in (".psd", ".heic", ".heif", ".tif", ".tiff", ".bmp", ".exr"):
         out = work / (src.stem + "-flat.png")
         run(["sips", "-s", "format", "png", str(src), "--out", str(out)], timeout=300)
         return out

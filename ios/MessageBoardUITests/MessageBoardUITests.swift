@@ -1,8 +1,8 @@
 import XCTest
 
-/// Drives the app against a running dailies server. Run with
+/// Drives the app against a running Message Board server. Run with
 ///   TEST_RUNNER_DAILIES_SERVER=http://localhost:8799 TEST_RUNNER_DAILIES_TOKEN=dl_... \
-///   xcodebuild test -scheme Dailies -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
+///   xcodebuild test -scheme MessageBoard -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
 /// Optional: TEST_RUNNER_DAILIES_VIDEO / _MODEL / _IMAGE asset ids.
 final class MessageBoardUITests: XCTestCase {
     private var env: [String: String] { ProcessInfo.processInfo.environment }

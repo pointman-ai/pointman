@@ -23,7 +23,7 @@ LOG_DIR = Path("~/Library/Logs/message-board" if MAC else "~/.local/state/messag
 
 EXTENSIONS = {
     "video": {"mp4", "mov", "m4v", "mkv", "webm", "avi", "mts", "mxf"},
-    "image": {"png", "jpg", "jpeg", "heic", "heif", "webp", "gif", "tif", "tiff", "psd", "bmp", "svg", "ai"},
+    "image": {"png", "jpg", "jpeg", "heic", "heif", "webp", "gif", "tif", "tiff", "psd", "bmp", "svg", "ai", "exr"},
     "audio": {"wav", "mp3", "m4a", "aac", "flac", "aif", "aiff", "ogg", "opus"},
     "model": {"blend", "glb", "gltf", "usdz", "usd", "usda", "usdc", "fbx", "obj"},
     "page": {"html", "htm"},
@@ -69,7 +69,6 @@ class AgentConfig:
     stable_seconds: int = 20
     scan_interval: int = 300
     ignore: list[str] = field(default_factory=lambda: list(DEFAULT_IGNORE))
-    auto_kinds: set[str] = field(default_factory=lambda: {"video", "image", "audio", "page", "model"})
     auto_documents: set[str] = field(default_factory=lambda: {"pdf"})
     video: VideoProfile = field(default_factory=VideoProfile)
     rules: list[Rule] = field(default_factory=list)
@@ -140,8 +139,6 @@ def load(path: Path = CONFIG_PATH) -> AgentConfig:
     if "ignore" in d:
         cfg.ignore = list(d["ignore"])
     cfg.ignore += d.get("extra_ignore", [])
-    if "auto_kinds" in d:
-        cfg.auto_kinds = set(d["auto_kinds"])
     if "auto_documents" in d:
         cfg.auto_documents = set(d["auto_documents"])
     cfg.rules = [Rule(match=r["match"], skip=bool(r.get("skip", False)),
@@ -162,10 +159,9 @@ stable_seconds = 20
 # Full rescan interval in seconds. File system events catch most changes sooner.
 scan_interval = 300
 
-# Published without being asked: new or changed files of these kinds.
-# Anything else (and anything older than the first run) can be published with
-# `mb push <path>` or from the app's Mac tab.
-auto_kinds = ["video", "image", "audio", "page", "model"]
+# Nothing publishes by itself: a folder or file someone syncs from the board posts
+# when it changes, and `mb push <path>` or share_file publishes one now. Video, images,
+# audio, pages and 3D models can be published; of documents, only these extensions.
 auto_documents = ["pdf"]
 
 # Folder or file names to skip anywhere in the tree (shell-style patterns).
@@ -190,7 +186,7 @@ bitrate = "4M"
 match = "*/raw/*"
 video = {{ height = 720, bitrate = "2500k" }}
 
-# Stock library: uncomment to stop auto-publishing it.
+# Stock library: uncomment so it never publishes, even in a synced folder.
 # [[rules]]
 # match = "assets/*"
 # skip = true

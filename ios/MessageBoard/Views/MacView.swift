@@ -119,7 +119,7 @@ struct MacView: View {
             } else if let error = model.statusError {
                 Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary)
             } else {
-                Text("The Mac agent hasn't checked in yet. Run `dailies agent run` on the Mac.")
+                Text("The Mac agent hasn't checked in yet. On the Mac, run `mb launchd install --agent`.")
                     .foregroundStyle(.secondary)
             }
         }

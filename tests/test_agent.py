@@ -175,6 +175,35 @@ def test_frame_sequence_published_as_one_video(world):
     assert agent.state.file("scene/renders/Set-0003.png")["status"] == "skipped"
 
 
+@needs_ffmpeg
+@pytest.mark.skipif(shutil.which("sips") is None, reason="needs macOS's sips for EXR")
+def test_exr_sequence_published_as_one_video(world):
+    """Blender's EXR passes form a sequence like PNGs do, and a lone EXR is an image."""
+    app, cfg, root, viewer = world
+    seq = root / "scene" / "passes"
+    seq.mkdir()
+    ffmpeg("-f", "lavfi", "-i", "testsrc=size=320x180:rate=24", "-frames:v", "10", "-c:v", "exr",
+           "-start_number", "1", str(seq / "Normal-%04d.exr"))
+    ffmpeg("-f", "lavfi", "-i", "testsrc=size=64x64", "-frames:v", "1", "-c:v", "exr", str(seq / "plate.exr"))
+    sync(app, viewer, "scene/passes", "Passes")
+    agent = make_agent(app, cfg)
+    agent.refresh_syncs()
+    agent.full_scan()
+    agent.settle()
+    jobs = []
+    for q in (agent.light, agent.heavy):
+        while not q.empty():
+            jobs.append(q.get())
+    assert sorted((j.kind, j.rel) for j in jobs) == [("file", "scene/passes/plate.exr"),
+                                                     ("sequence", "scene/passes/Normal-####.exr")]
+    for j in jobs:
+        agent.run_file_job("test", j)
+    items = {i["asset"]["path"]: i for i in TestClient(app).get("/api/feed", headers=viewer).json()["items"]}
+    assert items["scene/passes/Normal-####.exr"]["asset"]["kind"] == "video"
+    assert items["scene/passes/Normal-####.exr"]["version"]["meta"]["frames"] == 10
+    assert items["scene/passes/plate.exr"]["asset"]["kind"] == "image"
+
+
 def test_baseline_skips_old_files(world):
     app, cfg, root, viewer = world
     old = root / "scene" / "old.png"
@@ -333,3 +362,28 @@ def test_a_stalled_lookup_doesnt_stop_the_mac_answering(monkeypatch):
                                      [{"tool_use_id": "toolu_fast", "session_id": "S1"}],     # not stuck behind it
                                      [{"tool_use_id": "toolu_slow", "session_id": "S1"}]]     # and late, when found
     assert posts[1][0] - start < 2
+
+
+@needs_ffmpeg
+def test_a_requested_resolve_render_posts_in_the_resolve_previews_thread(world, tmp_path):
+    app, cfg, root, viewer = world
+    clip = tmp_path / "render.mp4"
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=1", "-pix_fmt", "yuv420p", str(clip))
+
+    class Bridge:      # Resolve, rendering the open timeline
+        def render(self, work, **_):
+            return clip, {"project": "jev", "name": "Cut 3"}
+
+    client = TestClient(app)
+    req = client.post("/api/requests", json={"kind": "resolve_render", "params": {}}, headers=viewer).json()
+    agent = make_agent(app, cfg)
+    agent.bridge = Bridge()
+    claimed = agent.client.claim(["resolve_render"], machine="mac")
+    from messageboard.agent.daemon import Job
+
+    agent.run_resolve_job(Job("resolve_render", request=claimed, params=claimed["params"] or {}))
+    assert client.get("/api/requests", params={"status": "open"}, headers=viewer).json() == []
+    channels = client.get("/api/channels", headers=viewer).json()
+    jev = next(c for c in channels if c["name"] == "jev")
+    threads = client.get(f"/api/channels/{jev['id']}/threads", headers=viewer).json()["threads"]
+    assert [t["title"] for t in threads] == ["Resolve previews"], (req, threads)

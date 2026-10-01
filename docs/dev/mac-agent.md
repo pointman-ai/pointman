@@ -125,7 +125,6 @@ The timers in the main loop are only a safety net. A share from the app gets cla
 | `scan_interval` | 300 | Seconds between full rescans |
 | `ignore` / `extra_ignore` | `DEFAULT_IGNORE` / `[]` | `fnmatch` patterns matched against each path segment |
 | `auto_documents` | `["pdf"]` | Document extensions that are publishable (md/txt stay out of threads) |
-| `auto_kinds` | video, image, audio, page, model | Parsed but not used by the code (see Unverified) |
 | `[video]` `height`, `bitrate`, `audio_bitrate` | 1080, `4M`, `160k` | Proxy profile: `height` is the short side |
 | `[[rules]]` `match`, `skip`, `video` | — | First `fnmatch` match on the relative path wins: `skip = true` or a video profile |
 | `notes_file` | `review-notes.md` | Written into each project folder; `""` turns it off |
@@ -228,6 +227,7 @@ published inside the page's bundle, not on its own.
 | Finished when | no new frame for `max(3 × stable_seconds, 3 × the median gap between the last 21 frames)` (`quiet_window`) |
 | Republished at most | every 600 s while it grows (`SEQUENCE_MIN_INTERVAL`; kv `sequence_published:<key>`) |
 | Fewer than 8 frames | each frame is published as an image |
+| EXR frames | linear light: ffmpeg shows them through the sRGB curve (`-apply_trc iec61966_2_1`), and the poster goes through `sips` |
 
 Once a sequence publishes, `publish_sequence()` deletes the assets of any frames that were published one by one
 before the sequence formed (`DELETE /api/assets/{id}`), and marks them `skipped`.
@@ -240,7 +240,7 @@ which is deleted after the upload.
 | Kind | Extensions | Builder | Uploaded files (roles) | How |
 |---|---|---|---|---|
 | video | mp4 mov m4v mkv webm avi mts mxf | `media.build_video` | `video` (mp4), `poster` (≤1600 px), `thumb` (≤640 px) | **Remux** (`-c copy`, faststart) if it's already h264/hevc yuv420p, ≤1.25× the target bitrate, short side ≤2160, with AAC/MP3 audio. Otherwise **HEVC** via `hevc_videotoolbox` at the profile's height and bitrate (libx264 fallback), audio `aac_at`, fps capped at 60. The poster is taken at 10% of the way in, at most 30 s. `check_disk()` first. |
-| image | png jpg jpeg heic heif webp gif tif tiff psd bmp svg ai | `media.build_image` | `image`, `thumb` | png/jpg/webp/gif up to 15 MB and 4096 px pass through. Otherwise a 4096 px `display.jpg` (q90), or `display.png` if it has alpha. PSD/HEIC/TIFF/BMP are flattened with `sips`, AI/SVG with `qlmanage`. |
+| image | png jpg jpeg heic heif webp gif tif tiff psd bmp svg ai exr | `media.build_image` | `image`, `thumb` | png/jpg/webp/gif up to 15 MB and 4096 px pass through. Otherwise a 4096 px `display.jpg` (q90), or `display.png` if it has alpha. PSD/HEIC/TIFF/BMP/EXR are flattened with `sips`, AI/SVG with `qlmanage`. |
 | audio | wav mp3 m4a aac flac aif aiff ogg opus | `media.build_audio` | `audio`, `waveform` (1600×240 png), `thumb` (the waveform) | AAC/MP3 under 60 MB pass through; anything else becomes a 192k AAC `.m4a`. |
 | model | blend glb gltf usdz usd usda usdc fbx obj | `blender.build_model` | `usdz`, `preview` (1280×720 jpg), `thumb` | Headless Blender (§5), 900 s timeout. A `.usdz` source is uploaded as it is. |
 | page | html htm | `pages.build_page` | `page`, a `page_file` per referenced file, `thumb` | Bundles local files the HTML references (quoted strings, CSS `url()`). WAV/AIFF/FLAC over 20 MB become m4a, and video over 50 MB a 720p proxy. Files outside the page's folder go under `_up/`, and the HTML is rewritten to match. The thumbnail is a `qlmanage` render cropped to 16:10. |
@@ -706,12 +706,5 @@ time (`always`), or never. It's forced to `never` off a Mac or without dailies.
 
 - **Documented from the source.** Paths, `wake.toml` and log names were checked on the Mac; the behaviour was read
   from the code, not run.
-- **`auto_kinds`** is parsed from `agent.toml` but nothing reads it. The template's comment that it decides what
-  publishes "without being asked" is stale.
-- **EXR sequences:** `sequences.FRAME` accepts `.exr`, but `config.EXTENSIONS` has no `exr`. The watcher and scanner
-  skip those files, so an EXR sequence never forms.
-- **Requested Resolve renders:** `publish_render()` sends no `post.request_id`, so the server's "Resolve previews"
-  thread branch in `announce_publish` doesn't fire for renders from the daemon.
-- **`mb wake add` on an existing handle** rebuilds its entry with defaults, losing `mcp` and `type`.
 - **Server-side behaviour** (the heartbeat's "online" window, run states, how `taken_through` advances the inbox) is
   in [Server](server.md) and [Agents & MCP](agents-mcp.md).

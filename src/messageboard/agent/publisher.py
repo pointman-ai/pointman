@@ -173,7 +173,7 @@ class Publisher:
     # ------------------------------------------------------------ Resolve
 
     def publish_render(self, rendered: Path, snapshot: dict, work: Path, report: Report,
-                       caption: str | None = None) -> dict:
+                       caption: str | None = None, post: dict | None = None) -> dict:
         build = media.build_video(rendered, work, report, height=720, bitrate="2500k",
                                   name=f"{snapshot['name']}.mp4")
         build.meta["timeline"] = snapshot
@@ -182,12 +182,12 @@ class Publisher:
         return self.upload_and_publish(
             build, project=self.project_for_resolve(snapshot["project"]), kind="timeline",
             asset_path=f"resolve/{snapshot['project']}/{snapshot['name']}", title=snapshot["name"],
-            caption=caption or f"Preview render of {snapshot['name']}", by="resolve", report=report)
+            caption=caption or f"Preview render of {snapshot['name']}", by="resolve", report=report, post=post)
 
-    def publish_still(self, png: Path, info: dict, work: Path, report: Report) -> dict:
+    def publish_still(self, png: Path, info: dict, work: Path, report: Report, post: dict | None = None) -> dict:
         build = media.build_image(png, work, report)
         build.meta.update(info)
         return self.upload_and_publish(
             build, project=self.project_for_resolve(info["project"]),
             asset_path=f"resolve/{info['project']}/{info['timeline']}/frame", title=f"{info['timeline']} frame",
-            caption=f"Frame at {info['timecode']}", by="resolve", report=report)
+            caption=f"Frame at {info['timecode']}", by="resolve", report=report, post=post)

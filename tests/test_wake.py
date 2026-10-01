@@ -493,3 +493,25 @@ def test_the_board_hears_what_a_woken_session_is_doing(world, monkeypatch):
     assert (run["activity"], run["steps"]) == ("Rendering the loft", 1)
     assert rev() != before                        # so an open app reloads the thread and shows it
     settle(waker)
+
+
+def test_adding_an_agent_again_keeps_its_cli_and_mcp_servers(tmp_path, monkeypatch):
+    import argparse
+
+    from messageboard import cli
+
+    path = tmp_path / "wake.toml"
+    real_load, real_save = wake.load, wake.save
+    monkeypatch.setattr(wake, "load", lambda p=path: real_load(p))
+    monkeypatch.setattr(wake, "save", lambda cfg, p=path: real_save(cfg, p))
+    old, new = tmp_path / "old", tmp_path / "new"
+    old.mkdir(), new.mkdir()
+    cfg = wake.load()
+    cfg.agents = [wake.WakeAgent("thumbs", old, "opus", mcp="all", type="codex")]
+    wake.save(cfg)
+    cli.cmd_wake(argparse.Namespace(action="add", handle="@thumbs", dir=str(new), model=None))
+    a = wake.load().agent("thumbs")
+    assert (a.dir, a.model, a.mcp, a.type) == (new.resolve(), "opus", "all", "codex")
+    cli.cmd_wake(argparse.Namespace(action="add", handle="scene", dir=str(new), model=None))
+    a = wake.load().agent("scene")
+    assert (a.mcp, a.type) == ("board", "claude")

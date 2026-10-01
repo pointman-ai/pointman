@@ -485,6 +485,8 @@ class Agent:
         self.update_awake()
         report = self.reporter(name, req)
         work = self.publisher.workdir()
+        # asked for: the board posts it where it was asked (a render: the project's "Resolve previews" thread)
+        post = {"request_id": req["id"]} if req else None
         try:
             if self.bridge is None:
                 raise ResolveUnavailable("Resolve support is off or Resolve isn't installed")
@@ -494,12 +496,13 @@ class Agent:
                 rendered, snap = self.bridge.render(
                     work, timeline=job.params.get("timeline"), height=int(job.params.get("height", 720)),
                     progress=lambda f: report("render", f), cancelled=cancelled)
-                out = self.publisher.publish_render(rendered, snap, work, report, caption=job.params.get("caption"))
+                out = self.publisher.publish_render(rendered, snap, work, report, caption=job.params.get("caption"),
+                                                    post=post)
                 self.state.set(f"rendered:{snap['project']}/{snap['name']}", snapshot_digest(snap))
                 message = f"Rendered {snap['name']}"
             else:
                 png, info = self.bridge.still(work)
-                out = self.publisher.publish_still(png, info, work, report)
+                out = self.publisher.publish_still(png, info, work, report, post=post)
                 message = f"Frame at {info['timecode']}"
             if req:
                 self._finish(req, "done", message, out)

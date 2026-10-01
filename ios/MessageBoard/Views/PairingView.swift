@@ -17,7 +17,7 @@ struct PairingView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Image(systemName: "film.stack").font(.system(size: 44)).foregroundStyle(.tint)
                         Text("Review what the Mac makes").font(.title2.bold())
-                        Text("On the Mac, run `dailies pair`. It shows a QR code: scan it here, or with the Camera app.")
+                        Text("On the Mac, run `mb pair`. It shows a QR code: scan it here, or with the Camera app.")
                             .foregroundStyle(.secondary)
                     }
                     .padding(.vertical, 8)
@@ -52,7 +52,7 @@ struct PairingView: View {
                     Section { Text(error).foregroundStyle(.red) }
                 }
             }
-            .navigationTitle("Dailies")
+            .navigationTitle("Message Board")
             .sheet(isPresented: $scanning) {
                 QRScannerSheet { link in
                     scanning = false
@@ -64,7 +64,7 @@ struct PairingView: View {
 
     private func use(link: String) {
         guard let (url, t, name) = AppModel.parsePairing(link) else {
-            error = "That isn't a dailies pairing link."
+            error = "That isn't a Message Board pairing link."
             return
         }
         server = url.absoluteString
