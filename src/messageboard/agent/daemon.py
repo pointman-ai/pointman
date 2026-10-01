@@ -545,7 +545,7 @@ class Agent:
             kinds += ["resolve_render", "resolve_still"]
         if self.secret_key is not None:
             kinds += ["secret_read", "secret_save", "secret_reseal"]
-        kinds.append("spawn")
+        kinds += ["spawn", "despawn"]
         for _ in range(20):
             req = self.client.claim(kinds, machine=self.cfg.name)
             if not req:
@@ -596,6 +596,8 @@ class Agent:
             self.handle_secret(req)
         elif kind == "spawn":
             self.handle_spawn(req)
+        elif kind == "despawn":
+            self.handle_despawn(req)
         else:
             self._finish(req, "failed", f"unknown request {kind}")
 
@@ -622,6 +624,19 @@ class Agent:
         self.waker.reload()          # the board knows it wakes before anyone mentions it
         self.client._call("POST", f"/api/agent/spawns/{req['id']}/ready")
         log.info("spawn: @%s, %s in %s", handle, wake.AGENT_TYPES.get(kind, kind), folder)
+
+    def handle_despawn(self, req: dict) -> None:
+        """An agent taken away on the board (/despawn, despawn_agent, mb despawn): out of wake.toml, so
+        no session starts for it, and its token file gone (the board has revoked it). Its folder stays."""
+        handle = (req.get("params") or {}).get("handle", "")
+        cfg = wake.load(self.waker.path)
+        if (gone := cfg.agent(handle)) is not None:
+            cfg.agents.remove(gone)
+            wake.save(cfg, self.waker.path)
+        (wake.TOKENS_DIR / f"{handle}.token").unlink(missing_ok=True)
+        self.waker.reload()
+        self._finish(req, "done", f"@{handle} despawned" + (f"; its folder {gone.dir} stays" if gone else ""))
+        log.info("despawn: @%s", handle)
 
     def setup_secrets(self) -> None:
         """This machine's key for secrets (made on first run), its public half on the board."""

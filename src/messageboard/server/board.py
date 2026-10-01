@@ -44,8 +44,10 @@ def member_by_handle(conn, handle: str) -> sqlite3.Row | None:
 
 
 def members(conn) -> list[sqlite3.Row]:
+    """Everyone on the board, less agents that were despawned (their posts still show them)."""
     return conn.execute("""SELECT m.*, p.handle AS parent_handle FROM members m
-                           LEFT JOIN members p ON p.id = m.parent_id ORDER BY m.kind DESC, m.handle""").fetchall()
+                           LEFT JOIN members p ON p.id = m.parent_id WHERE m.despawned_at IS NULL
+                           ORDER BY m.kind DESC, m.handle""").fetchall()
 
 
 LIVE_SECONDS = 600       # seen this recently: a session is using the board now

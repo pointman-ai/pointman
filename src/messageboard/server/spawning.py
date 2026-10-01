@@ -1,10 +1,16 @@
-"""New agents from the board: /spawn <name> <type> [machine] in the apps, spawn_agent over MCP and
-`mb spawn` all come here (POST /api/spawn).
+"""New agents from the board: /spawn <name> <type> [machine] in a post (people's and agents'),
+spawn_agent over MCP and `mb spawn` all come here (POST /api/spawn); /despawn <name>, despawn_agent
+and `mb despawn` take one away.
 
 The board makes the member and asks that machine's Mac agent to set it up (a folder, its own board
 token, a place in wake.toml: the 'spawn' request). When the Mac says it's ready, the board mentions
 the new agent in the thread, which starts its first session: it says hello there. Every session
 runs on its CLI's own login (the subscription), never an API key.
+
+Each spawn and despawn is a card in the thread (a post of kind 'spawn', meta['spawn']: the agent,
+its type and machine, and its state: spawning, ready, failed or despawned), which the apps draw.
+Who may despawn: a person, any spawned agent; an agent, only those it spawned itself (so agents a
+person spawned are theirs to remove). Its posts stay; its token and wake entry go.
 """
 
 import re
@@ -27,14 +33,39 @@ def machines(conn) -> list[str]:
                                        "ORDER BY MAX(seen_at) DESC")]
 
 
-def parse(text: str) -> tuple[str, str, str | None] | None:
-    """'/spawn thumbs codex studio' -> ('thumbs', 'codex', 'studio'); None if it isn't a /spawn."""
+def parse(text: str) -> tuple[str, ...] | None:
+    """'/spawn thumbs codex studio' -> ('spawn', 'thumbs', 'codex', 'studio'); '/despawn thumbs' ->
+    ('despawn', 'thumbs'); None if the post is neither."""
     parts = text.strip().split()
-    if not parts or parts[0] != "/spawn":
+    if not parts or parts[0] not in ("/spawn", "/despawn"):
         return None
+    if parts[0] == "/despawn":
+        if len(parts) != 2:
+            raise SpawnError("usage: /despawn <name>")
+        return "despawn", parts[1]
     if len(parts) < 3:
         raise SpawnError("usage: /spawn <name> <claude|codex|gemini> [machine]")
-    return parts[1], parts[2], " ".join(parts[3:]) or None
+    return "spawn", parts[1], parts[2], " ".join(parts[3:]) or None
+
+
+def parse_quietly(text: str | None) -> tuple[str, ...] | None:
+    """parse, but a malformed /spawn counts as one (so it errors rather than being posted)."""
+    try:
+        return parse(text or "")
+    except SpawnError:
+        return ("error",)
+
+
+def run(conn, actor_id: int, text: str, *, thread_id: int | None, channel_id: int | None = None) -> int | None:
+    """A post that's a /spawn or /despawn does that instead of being posted: returns its card's id,
+    or None if the text is an ordinary post."""
+    parsed = parse(text or "")
+    if parsed is None:
+        return None
+    if parsed[0] == "despawn":
+        return despawn(conn, actor_id, parsed[1], thread_id=thread_id, channel_id=channel_id)["message_id"]
+    return spawn(conn, actor_id, parsed[1], parsed[2], machine=parsed[3], thread_id=thread_id,
+                 channel_id=channel_id)["message_id"]
 
 
 def spawn(conn, spawner_id: int, name: str, kind: str, *, machine: str | None = None, folder: str | None = None,
@@ -66,18 +97,23 @@ def spawn(conn, spawner_id: int, name: str, kind: str, *, machine: str | None = 
     else:
         channel_id = channel_id or board.resolve_channel(conn, "#general", spawner_id)["id"]
     label = TYPES[kind]
+    spawner = board.member(conn, spawner_id)
     db.ensure_member(conn, handle, handle.replace("-", " ").replace("_", " ").title(), "agent",
-                     f"{label} on {machine}, in {folder} (spawned from the board)")
+                     f"{label} on {machine}, in {folder} (spawned by @{spawner['handle']})")
+    conn.execute("UPDATE members SET spawned_by = ?, spawned_machine = ? WHERE handle = ?",
+                 (spawner_id, machine, handle))
     status = f"⏳ Spawning **{handle}**: {label} on {machine}, working in `{folder}`."
-    mid = board.post(conn, channel_id, spawner_id, status, thread_id=thread_id,
+    card = {"handle": handle, "type": kind, "label": label, "machine": machine, "dir": folder,
+            "status": "spawning", "by": spawner["handle"]}
+    mid = board.post(conn, channel_id, spawner_id, status, thread_id=thread_id, kind="spawn", meta={"spawn": card},
                      title=None if thread_id else f"New agent: {handle}")
     thread_id = thread_id or mid
     t = db.now()
     rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at, updated_at)
                           VALUES ('spawn', ?, ?, ?, ?, ?, ?)""",
                        (db.dumps({"handle": handle, "type": kind, "dir": folder, "thread_id": thread_id,
-                                  "channel_id": channel_id, "spawned_by": spawner_id}),
-                        board.member(conn, spawner_id)["handle"], spawner_id, machine, t, t)).lastrowid
+                                  "channel_id": channel_id, "spawned_by": spawner_id, "card_id": mid}),
+                        spawner["handle"], spawner_id, machine, t, t)).lastrowid
     return {"handle": handle, "type": kind, "label": label, "machine": machine, "dir": folder,
             "thread_id": thread_id, "message_id": mid, "request_id": rid}
 
@@ -98,4 +134,59 @@ def ready(conn, rid: int) -> int:
     mid = board.post(conn, p["channel_id"], p["spawned_by"], hello, thread_id=p["thread_id"])
     conn.execute("UPDATE requests SET status = 'done', message = ?, result = ?, updated_at = ? WHERE id = ?",
                  (f"@{p['handle']} is ready", db.dumps({"message_id": mid}), db.now(), rid))
+    _card(conn, p.get("card_id"), status="ready")
     return mid
+
+
+def failed(conn, req, message: str | None) -> None:
+    """The Mac couldn't set it up: the card says why."""
+    _card(conn, (db.loads(req["params"], {}) or {}).get("card_id"), status="failed", note=(message or "")[:200])
+
+
+def _card(conn, message_id: int | None, **changes) -> None:
+    """Update a spawn card's state (the apps redraw it)."""
+    row = conn.execute("SELECT meta FROM messages WHERE id = ? AND kind = 'spawn'", (message_id or 0,)).fetchone()
+    if row is None:
+        return
+    meta = db.loads(row["meta"], {}) or {}
+    meta["spawn"] = {**(meta.get("spawn") or {}), **changes}
+    conn.execute("UPDATE messages SET meta = ?, updated_at = ? WHERE id = ?", (db.dumps(meta), db.now(), message_id))
+
+
+def despawn(conn, actor_id: int, name: str, *, thread_id: int | None = None, channel_id: int | None = None) -> dict:
+    """Take a spawned agent away: no more sessions (its machine drops it from wake.toml), its token
+    revoked, its posts kept. A person can despawn any spawned agent; an agent only those it spawned."""
+    handle = name.strip().lstrip("@").lower()
+    m = board.member_by_handle(conn, handle)
+    if m is None or m["spawned_by"] is None:
+        raise SpawnError(f"@{handle} wasn't spawned from the board, so it can't be despawned")
+    if m["despawned_at"] is not None:
+        raise SpawnError(f"@{handle} has already been despawned")
+    actor, spawner = board.member(conn, actor_id), board.member(conn, m["spawned_by"])
+    if actor["kind"] != "human" and m["spawned_by"] != actor_id:
+        raise SpawnError(f"@{handle} was spawned by @{spawner['handle']}: only "
+                         + ("a person can despawn it" if spawner["kind"] == "human"
+                            else f"@{spawner['handle']} or a person can despawn it"))
+    if thread_id is not None:
+        root = board.message(conn, thread_id)
+        thread_id, channel_id = root["thread_id"] or root["id"], root["channel_id"]
+    else:
+        spawned = conn.execute("SELECT params FROM requests WHERE kind = 'spawn' AND json_extract(params, '$.handle') = ? "
+                               "ORDER BY id DESC LIMIT 1", (handle,)).fetchone()
+        p = db.loads(spawned["params"], {}) if spawned else {}
+        thread_id, channel_id = p.get("thread_id"), p.get("channel_id")
+        channel_id = channel_id or board.resolve_channel(conn, "#general", actor_id)["id"]
+    if not board.can_see(conn, board.channel(conn, channel_id), actor_id):
+        raise SpawnError("that's someone else's DM")
+    t = db.now()
+    conn.execute("UPDATE members SET despawned_at = ?, wake = 0 WHERE id = ?", (t, m["id"]))
+    conn.execute("DELETE FROM tokens WHERE member_id = ?", (m["id"],))
+    card = {"handle": handle, "machine": m["spawned_machine"], "status": "despawned", "by": actor["handle"]}
+    mid = board.post(conn, channel_id, actor_id, f"🛑 Despawned **{handle}**: no more sessions; its posts stay.",
+                     thread_id=thread_id, kind="spawn", meta={"spawn": card},
+                     title=None if thread_id else f"Despawned: {handle}")
+    rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at, updated_at)
+                          VALUES ('despawn', ?, ?, ?, ?, ?, ?)""",
+                       (db.dumps({"handle": handle}), actor["handle"], actor_id, m["spawned_machine"], t, t)).lastrowid
+    return {"handle": handle, "machine": m["spawned_machine"], "message_id": mid, "request_id": rid,
+            "thread_id": thread_id or mid}

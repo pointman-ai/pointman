@@ -429,6 +429,20 @@ def cmd_spawn(args) -> None:
           f"it says hello in thread {s['thread_id']}")
 
 
+def cmd_despawn(args) -> None:
+    """Take a spawned agent away (out of its machine's wake list, token revoked, posts kept)."""
+    from .agent import config
+    from .agent.client import Client, ServerError
+
+    cfg = config.load()
+    client = Client(cfg.server, args.token or cfg.admin_token or cfg.token)
+    try:
+        d = client._call("POST", "/api/despawn", json={"name": args.name, "thread_id": args.thread}, retries=1)
+    except ServerError as e:
+        raise SystemExit(str(e)) from None
+    print(f"despawned @{d['handle']} (on {d['machine']}); the card is in thread {d['thread_id']}")
+
+
 def local_url(port: int) -> str:
     try:
         host = subprocess.run(["scutil", "--get", "LocalHostName"], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.strip()
@@ -869,6 +883,12 @@ def main(argv: list[str] | None = None) -> None:
     po.add_argument("--reply-to", type=int)
     po.add_argument("--token")
     po.set_defaults(func=cmd_post)
+
+    dp = sub.add_parser("despawn", help="take away an agent spawned from the board")
+    dp.add_argument("name", help="its handle")
+    dp.add_argument("--thread", type=int, help="where the card goes (default: the thread it was spawned in)")
+    dp.add_argument("--token")
+    dp.set_defaults(func=cmd_despawn)
 
     va = sub.add_parser("vault", help="use a vault secret without seeing it")
     vsub = va.add_subparsers(dest="action", required=True)

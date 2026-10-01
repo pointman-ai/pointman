@@ -448,6 +448,17 @@ def migrate(conn: sqlite3.Connection) -> None:
     if "machine" not in _columns(conn, "requests"):
         # requests only one computer can do (secrets: its files, its key)
         conn.execute("ALTER TABLE requests ADD COLUMN machine TEXT")
+    if "spawned_by" not in _columns(conn, "members"):
+        # agents spawned from the board: who spawned them (who may despawn them), and where they run
+        for col in ("spawned_by INTEGER REFERENCES members(id)", "spawned_machine TEXT", "despawned_at REAL"):
+            conn.execute(f"ALTER TABLE members ADD COLUMN {col}")
+        conn.execute("""UPDATE members SET
+                          spawned_by = (SELECT json_extract(r.params, '$.spawned_by') FROM requests r WHERE r.kind = 'spawn'
+                                        AND json_extract(r.params, '$.handle') = members.handle ORDER BY r.id DESC LIMIT 1),
+                          spawned_machine = (SELECT r.machine FROM requests r WHERE r.kind = 'spawn'
+                                             AND json_extract(r.params, '$.handle') = members.handle ORDER BY r.id DESC LIMIT 1)
+                        WHERE EXISTS (SELECT 1 FROM requests r WHERE r.kind = 'spawn'
+                                      AND json_extract(r.params, '$.handle') = members.handle)""")
     if "approved_key" not in _columns(conn, "machine_keys"):
         # machines need a person's approval before anything is sealed to their key; the keys
         # already in use (the first Mac's) are grandfathered in

@@ -168,6 +168,11 @@ class ClaimIn(BaseModel):
     machine: str | None = None       # the claimer's computer: requests only it can do are its alone
 
 
+class DespawnIn(BaseModel):
+    name: str
+    thread_id: int | None = None
+
+
 class SpawnIn(BaseModel):
     name: str
     type: str = "claude"
@@ -1382,6 +1387,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                       body.message if body.message is not None else r["message"],
                       db.dumps(body.result) if body.result is not None else r["result"], db.now(), rid))
         row = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
+        if r["kind"] == "spawn" and body.status == "failed" and r["status"] != "failed":
+            spawning.failed(conn, row, body.message)
         if r["kind"].startswith("secret_"):
             # the agent that asked hears back through its tool; the vault logs what was done
             if body.status == "done" and r["status"] != "done":
@@ -1952,15 +1959,13 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     # ------------------------------------------------------------ spawning agents (spawning.py)
 
     def slash_spawn(conn, p: Principal, text: str, thread_id: int | None, channel_id: int | None = None) -> int | None:
-        """A post that's `/spawn <name> <type> [machine]` spawns instead (in any app, no update
-        needed): returns the "Spawning…" post, or None if it isn't one."""
+        """A post that's `/spawn <name> <type> [machine]` or `/despawn <name>` does that instead (in
+        any app, no update needed): returns its card, or None if it's an ordinary post."""
+        if spawning.parse_quietly(text) is None:
+            return None
         try:
-            parsed = spawning.parse(text or "")
-            if parsed is None:
-                return None
             with db.transaction(conn):
-                return spawning.spawn(conn, p.member_id, parsed[0], parsed[1], machine=parsed[2],
-                                      thread_id=thread_id, channel_id=channel_id)["message_id"]
+                return spawning.run(conn, p.member_id, text, thread_id=thread_id, channel_id=channel_id)
         except board.BoardError as e:
             raise HTTPException(400, str(e)) from e
 
@@ -1971,6 +1976,15 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             with db.transaction(conn):
                 return spawning.spawn(conn, p.member_id, body.name, body.type, machine=body.machine,
                                       folder=body.dir, thread_id=body.thread_id)
+        except board.BoardError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.post("/api/despawn")
+    def despawn_agent(body: DespawnIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """Take a spawned agent away (a person: any; an agent: only those it spawned)."""
+        try:
+            with db.transaction(conn):
+                return spawning.despawn(conn, p.member_id, body.name, thread_id=body.thread_id)
         except board.BoardError as e:
             raise HTTPException(400, str(e)) from e
 
