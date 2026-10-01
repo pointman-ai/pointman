@@ -590,6 +590,11 @@ in Bali; the server is in Germany.
 - **A cold start costs about 4 s** (the CLI starting, then a slower first step: 8.4 s against
   5.2 s in a live session). Resident sessions skip it, and a session resumed after its idle stop
   pays it once.
+- **A step before herdr, if wanted (not built):** keep a finished run's session open for 5 minutes,
+  marked done on the board and outside the run cap, so a follow-up goes straight in. 44% of
+  follow-ups come within 5 minutes (open question 3), so nearly half of today's cold starts would
+  go. The cost is about 0.55 GB a waiting session, and it's resident sessions in miniature, so it
+  only makes sense if step 3 is weeks away.
 - **Most of the rest is the model,** not the board: 5 s from a post to a live session's first step.
 - **Distance costs on every call.** From Bali, one request on an open connection takes 214 ms, and
   a new connection 0.8 s. Hetzner's Singapore region answers in about 40 ms. Moving core there would
