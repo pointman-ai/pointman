@@ -28,7 +28,7 @@ PANELS: dict[str, tuple[str, str]] = {
     "cpu": ("CPU", "CPU in use on each machine over the period"),
     "memory": ("Memory", "Memory in use on each machine over the period"),
     "gpu": ("GPU", "GPU in use on each machine over the period"),
-    "temperature": ("Temperature", "Each machine's battery temperature over the period"),
+    "temperature": ("Temperature", "Each machine's temperature over the period: a Mac's battery sensor, a Linux machine's GPU"),
     "tokens_by_day": ("Output tokens by day", "Output tokens per day"),
     "time_by_agent": ("Working time by agent", "Hours each agent spent working"),
     "tokens_by_agent": ("Output tokens by agent", "Output tokens per agent"),
@@ -88,8 +88,8 @@ def _machine_panels(conn, since: float, days: int, tz: timezone) -> dict[str, di
 
     out = {"machines": {
         "type": "table", "title": "Machines now",
-        "description": "Battery temperature: the chip's own sensors need root to read",
-        "data": {"columns": ["machine", "CPU %", "memory GB", "GPU %", "battery °C", "thermal", "seen"],
+        "description": "°C: a Mac's battery sensor (its chip's need root to read), a Linux machine's GPU",
+        "data": {"columns": ["machine", "CPU %", "memory GB", "GPU %", "°C", "thermal", "seen"],
                  "rows": [[r["machine"], r["cpu"], (f"{r['mem_used']:.0f} of {r['mem_total']:.0f}"
                                                     if r["mem_used"] is not None and r["mem_total"] else None),
                            r["gpu"], r["temp"], r["thermal"], ago(r["t"])] for r in latest]}}}
@@ -116,9 +116,10 @@ def _machine_panels(conn, since: float, days: int, tz: timezone) -> dict[str, di
     for key, spec in (("cpu", line("CPU", "cpu", "CPU", {"maximum_fraction_digits": 0, "unit": "%"})),
                       ("memory", line("Memory in use", "mem", "memory", {"maximum_fraction_digits": 1, "unit": "GB"})),
                       ("gpu", line("GPU", "gpu", "GPU", {"maximum_fraction_digits": 0, "unit": "%"})),
-                      ("temperature", line("Battery temperature", "temp", "temperature",
+                      ("temperature", line("Temperature", "temp", "temperature",
                                            {"maximum_fraction_digits": 1, "unit": "°C"},
-                                           "The battery's sensor: the chip's own need root to read"))):
+                                           "A Mac's battery sensor (its chip's need root to read); "
+                                           "a Linux machine's GPU"))):
         if spec:
             out[key] = spec
     return out

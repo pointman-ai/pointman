@@ -251,7 +251,7 @@ CREATE TABLE IF NOT EXISTS machine_metrics (    -- each machine's vital signs, a
     mem_used REAL,              -- GB
     mem_total REAL,
     gpu REAL,                   -- %
-    temp REAL,                  -- °C, the battery's sensor
+    temp REAL,                  -- °C: a Mac's battery sensor, a Linux machine's GPU
     thermal TEXT,               -- nominal, or the warning level macOS recorded
     load REAL                   -- 1-minute load average
 );

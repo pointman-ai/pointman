@@ -1,15 +1,17 @@
 """This machine's vital signs for the board's telemetry: CPU, memory, GPU, temperature and
-thermal pressure, read without root from the tools macOS ships (top, vm_stat, sysctl, ioreg,
-pmset). Each reading is optional: a source that's missing or fails leaves its value None.
+thermal pressure, read without root. On a Mac from the tools macOS ships (top, vm_stat, sysctl,
+ioreg, pmset); on Linux from /proc and, for an NVIDIA GPU, nvidia-smi. Each reading is optional:
+a source that's missing or fails leaves its value None.
 
-Temperature is the battery's sensor (ioreg AppleSmartBattery): the chip's own sensors need root
-(powermetrics) or private APIs, so the board labels it as the battery temperature.
+Temperature on a Mac is the battery's sensor (ioreg AppleSmartBattery): the chip's own sensors
+need root (powermetrics) or private APIs. On Linux it's the GPU's (nvidia-smi).
 """
 
 from __future__ import annotations
 
 import re
 import subprocess
+import sys
 import time
 
 
@@ -17,6 +19,14 @@ def _run(*cmd: str, timeout: float = 10) -> str:
     try:
         return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout
     except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _read(path: str) -> str:
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
         return ""
 
 
@@ -66,8 +76,66 @@ def load_average() -> float | None:
     return float(m[1]) if m else None
 
 
+# ---------------------------------------------------------------- Linux
+
+def _cpu_times() -> tuple[int, int] | None:
+    """(busy, total) jiffies since boot, from /proc/stat's first line (idle and iowait aren't busy)."""
+    line = _read("/proc/stat").split("\n", 1)[0].split()
+    if len(line) < 5 or line[0] != "cpu":
+        return None
+    ticks = [int(x) for x in line[1:9] if x.isdigit()]       # user nice system idle iowait irq softirq steal
+    total = sum(ticks)
+    return total - ticks[3] - (ticks[4] if len(ticks) > 4 else 0), total
+
+
+def linux_cpu_percent() -> float | None:
+    """CPU in use over a one-second sample."""
+    first = _cpu_times()
+    time.sleep(1)
+    second = _cpu_times()
+    if not first or not second or second[1] <= first[1]:
+        return None
+    return round(100 * (second[0] - first[0]) / (second[1] - first[1]), 1)
+
+
+def linux_memory() -> tuple[float | None, float | None]:
+    """(GB in use, GB installed): installed less what the kernel says is available (MemAvailable)."""
+    kb = {k: int(v) for k, v in re.findall(r"^(MemTotal|MemAvailable):\s+(\d+) kB", _read("/proc/meminfo"), re.M)}
+    if "MemTotal" not in kb:
+        return None, None
+    gb = 1024 ** 2                                            # /proc/meminfo counts in kB
+    used = round((kb["MemTotal"] - kb["MemAvailable"]) / gb, 2) if "MemAvailable" in kb else None
+    return used, round(kb["MemTotal"] / gb, 1)
+
+
+def nvidia() -> tuple[float | None, float | None]:
+    """(GPU % in use, °C) from nvidia-smi: the average use and the hottest, over every GPU."""
+    rows = [[x.strip() for x in line.split(",")] for line in _run(
+        "nvidia-smi", "--query-gpu=utilization.gpu,temperature.gpu", "--format=csv,noheader,nounits").splitlines()]
+    use = [float(r[0]) for r in rows if len(r) == 2 and r[0].replace(".", "", 1).isdigit()]
+    temp = [float(r[1]) for r in rows if len(r) == 2 and r[1].replace(".", "", 1).isdigit()]
+    return (round(sum(use) / len(use), 1) if use else None), (max(temp) if temp else None)
+
+
+def linux_load_average() -> float | None:
+    parts = _read("/proc/loadavg").split()
+    try:
+        return float(parts[0]) if parts else None
+    except ValueError:
+        return None
+
+
+def linux_sample() -> dict:
+    used, total = linux_memory()
+    gpu, temp = nvidia()
+    return {"t": time.time(), "cpu": linux_cpu_percent(), "mem_used": used, "mem_total": total, "gpu": gpu,
+            "temp": temp, "thermal": None, "load": linux_load_average()}
+
+
 def sample() -> dict:
     """One reading of everything (takes about a second, for the CPU)."""
+    if sys.platform.startswith("linux"):
+        return linux_sample()
     used, total = memory()
     return {"t": time.time(), "cpu": cpu_percent(), "mem_used": used, "mem_total": total, "gpu": gpu_percent(),
             "temp": battery_temperature(), "thermal": thermal_pressure(), "load": load_average()}

@@ -64,3 +64,22 @@ def test_a_machine_sample_reads_what_macos_reports(monkeypatch):
     monkeypatch.setattr(machine, "_run", lambda *a, **k: "")            # nothing readable: nothing made up
     assert {k: v for k, v in machine.sample().items() if k != "t"} == dict.fromkeys(
         ("cpu", "mem_used", "mem_total", "gpu", "temp", "thermal", "load"))
+
+
+def test_a_machine_sample_reads_what_linux_reports(monkeypatch):
+    """/proc for CPU, memory and load; nvidia-smi for the GPU (average use, hottest card)."""
+    stats = iter(["cpu  1000 0 500 8000 500 0 0 0 0 0\ncpu0 1 2 3 4\n",
+                  "cpu  1300 0 600 8500 600 0 0 0 0 0\ncpu0 1 2 3 4\n"])
+    files = {"/proc/meminfo": "MemTotal:       65842852 kB\nMemFree:  1000 kB\nMemAvailable:   40000000 kB\n",
+             "/proc/loadavg": "1.52 1.20 0.98 2/1234 5678\n"}
+    monkeypatch.setattr(machine.sys, "platform", "linux")
+    monkeypatch.setattr(machine.time, "sleep", lambda s: None)
+    monkeypatch.setattr(machine, "_read", lambda path: next(stats) if path == "/proc/stat" else files.get(path, ""))
+    monkeypatch.setattr(machine, "_run", lambda *cmd, **k: "35, 61\n15, 70\n" if cmd[0] == "nvidia-smi" else "")
+    s = machine.sample()
+    assert s["cpu"] == 40.0 and s["mem_total"] == 62.8 and s["mem_used"] == round(25842852 / 1024 ** 2, 2)
+    assert s["gpu"] == 25.0 and s["temp"] == 70.0 and s["load"] == 1.52 and s["thermal"] is None
+    monkeypatch.setattr(machine, "_read", lambda path: "")                # no /proc, no NVIDIA card
+    monkeypatch.setattr(machine, "_run", lambda *a, **k: "")
+    assert {k: v for k, v in machine.sample().items() if k != "t"} == dict.fromkeys(
+        ("cpu", "mem_used", "mem_total", "gpu", "temp", "thermal", "load"))
