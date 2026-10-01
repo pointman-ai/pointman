@@ -353,9 +353,39 @@ struct Message: Codable, Hashable, Identifiable {
     var title: String? = nil          // a thread's first post: the thread's title
     var channelTitle: String? = nil   // only from /api/assets/{id}/messages
     var machine: String? = nil        // the computer an agent posted it from ("Mac", "PC")
+    /// an agent's question with options, answered with a tap (Support/DecisionCard.swift)
+    var decision: Decision? = nil
 
     var date: Date { Date(timeIntervalSince1970: createdAt) }
     var isDailies: Bool { kind == "dailies" }
+}
+
+/// A decision an agent asked for: 2–4 short options numbered from 1, its pick, and who decides
+/// (member ids). Once answered, `answer` says who chose what (`choice` nil for their own words).
+struct Decision: Codable, Hashable {
+    let options: [String]
+    let pick: Int?
+    let `for`: [Int]?
+    let asker: String?
+    let status: String               // open | answered
+    var answer: DecisionAnswer? = nil
+
+    var isOpen: Bool { status == "open" }
+}
+
+struct DecisionAnswer: Codable, Hashable {
+    let memberId: Int?
+    let handle: String?
+    let choice: Int?
+    let text: String?
+    let at: Double?
+    let messageId: Int?
+}
+
+/// POST /api/messages/{id}/answer: your reply in the thread, and the decision as it is now.
+struct AnswerResult: Codable {
+    let reply: Message
+    let decision: Decision?
 }
 
 struct AgentRun: Codable, Hashable, Identifiable {
@@ -451,6 +481,11 @@ struct InboxPage: Codable {
     let items: [InboxItem]
     let cursor: Int
     let unread: Int
+}
+
+struct AnswerBody: Encodable {
+    let choice: Int?
+    let text: String?
 }
 
 struct ReactionResult: Codable {

@@ -53,6 +53,8 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Estimate.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/DecisionCard.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/Pins.swift
         group: Shared
       - path: ../ios/MessageBoard/Viewers/PlayerModel.swift

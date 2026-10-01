@@ -303,6 +303,11 @@ struct API {
         try await send("POST", "/api/messages/\(message)/reactions", ReactionBody(emoji: emoji))
     }
 
+    /// Answer a decision with an option (from 1), or in your own words.
+    func answer(_ message: Int, choice: Int? = nil, text: String? = nil) async throws -> AnswerResult {
+        try await send("POST", "/api/messages/\(message)/answer", AnswerBody(choice: choice, text: text))
+    }
+
     func edit(message: Int, body: String) async throws -> Message {
         try await send("PATCH", "/api/messages/\(message)", EditBody(body: body))
     }

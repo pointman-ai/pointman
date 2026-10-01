@@ -698,6 +698,61 @@ final class EstimateTests: XCTestCase {
     }
 }
 
+/// Decisions as buttons (DecisionCard, shared with iOS): what the board sends, and how it looks.
+final class DecisionTests: XCTestCase {
+    private func message(_ decision: [String: Any]?) throws -> Message {
+        var json: [String: Any] = ["id": 1200, "channel_id": 3, "thread_id": 1115,
+                                   "author": ["id": 4, "handle": "boardsmith", "name": "Boardsmith", "kind": "agent"],
+                                   "body": "Which image generator for avatars? @james", "kind": "message", "meta": [:],
+                                   "created_at": 1_790_000_000, "deleted": false, "reply_count": 0, "attachments": [],
+                                   "attachment_count": 0, "reactions": [], "mentions": ["james"]]
+        json["decision"] = decision ?? NSNull()
+        return try API.decoder.decode(Message.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    private let open: [String: Any] = ["options": ["FLUX on this Mac", "OpenAI gpt-image-1", "Gemini image"], "pick": 1,
+                                       "for": [9], "asker": "boardsmith", "status": "open"]
+
+    func testDecodesOpenAndAnsweredDecisions() throws {
+        XCTAssertNil(try message(nil).decision)
+        let d = try XCTUnwrap(try message(open).decision)
+        XCTAssertEqual(d.options.count, 3)
+        XCTAssertEqual(d.pick, 1)
+        XCTAssertEqual(d.for, [9])
+        XCTAssertTrue(d.isOpen)
+        var answered = open
+        answered["status"] = "answered"
+        answered["answer"] = ["member_id": 9, "handle": "james", "choice": 1, "text": "FLUX on this Mac",
+                              "at": 1_790_000_100, "message_id": 1201]
+        let a = try XCTUnwrap(try message(answered).decision?.answer)
+        XCTAssertEqual(a.choice, 1)
+        XCTAssertEqual(a.messageId, 1201)
+    }
+
+    /// Yours to answer, someone else's, and answered (the PNG goes to the log as base64 too).
+    @MainActor func testRenderDecisionCards() throws {
+        let model = AppModel()
+        model.me = Member(id: 9, handle: "james", name: "James", kind: "human", description: nil, lastSeen: nil, wake: nil)
+        model.members = [model.me!]
+        var others = open
+        others["for"] = [7]
+        var answered = open
+        answered["status"] = "answered"
+        answered["answer"] = ["member_id": 9, "handle": "james", "choice": 1, "text": "FLUX on this Mac",
+                              "at": 1_790_000_100, "message_id": 1201]
+        let cards = try [open, others, answered].map { try message($0) }
+        let view = VStack(alignment: .leading, spacing: 12) {
+            ForEach(cards, id: \.decision) { m in DecisionCard(message: m, decision: m.decision!) }
+        }
+        .padding(16).frame(width: 560).environment(model).background(Color.white).environment(\.colorScheme, .light)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
+        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        print("render-png-base64 decision-cards:", png.base64EncodedString())
+    }
+}
+
 @MainActor private enum UploadState {
     static func failed() -> PendingUpload {
         let p = PendingUpload(name: "photo.jpg", kind: "image")
