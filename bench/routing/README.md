@@ -73,9 +73,23 @@ their previous posts run long. Two ways to make it faster, measured on the 74 po
 | ORT int8 (dynamic, weights 640 MB) | 303 ms | 55 | 72/74 |
 
 - **On ARM, ORT is slower than PyTorch,** in fp32 and int8 alike.
-- **ORT's int8 keeps the picks** (72/74), where PyTorch's changed 30. int8 usually pays off on x86,
-  and 3.4 s a decision is worth cutting, so it's worth one run on the server's EPYC before ruling it out. That run means pausing the router
-  for a few minutes.
+- **ORT's int8 keeps the picks on the Mac** (72/74), where PyTorch's changed 30.
+
+**On the server** (2026-10-02, approved by James; `ortserver.sh` pauses the router, runs `ortserver.py` in
+a container from the router's image on one EPYC-Rome vCPU, and starts the router again):
+
+| Variant | p50 | p95 | Right (of 74) | Same pick as PyTorch |
+|---|---|---|---|---|
+| PyTorch fp32 (as deployed) | 3,241 ms | 4,637 ms | 57 | |
+| ORT int8 (the same file as on the Mac) | **1,461 ms** | 2,065 ms | 50 | 46/74 |
+
+- **int8 is 2.2× faster on the server, but loses accuracy there:** 28 picks change and 7 fewer are
+  right. The same model kept 72 of 74 picks on the Mac. EPYC-Rome has AVX2 but no VNNI, where
+  ORT's u8×s8 products can saturate; quantizing with `reduce_range=True` is ORT's remedy for that,
+  and the next thing to try. Until then the router stays fp32.
+- **A GPU isn't worth it yet:** Hetzner Cloud has none, and the cheapest dedicated one (GEX44,
+  RTX 4000 Ada) is about €184 a month. Live, the model only decides posts the rules can't place, a
+  handful a day.
 
 ## Waking a second agent (open question 5, 2026-10-02)
 

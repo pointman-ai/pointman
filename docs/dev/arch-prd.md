@@ -510,9 +510,10 @@ model in core decides which agent should answer it first. That agent can hand it
   takes over once it beats the rule on the test set. If it isn't good enough at first, fine-tune it
   on posts from our own conversations, labelled by an LLM.
 - **Cost on the server:** its own container, 1 core and 1.8 GB, 2.4–4.3 s a decision on live posts
-  (mean 3.4 s), called in the background, never while posting. ONNX Runtime's int8 keeps 72 of 74 picks and may be quicker
-  on the server's x86 (shipwright, [815c50c](https://github.com/jamescalam/message-board/commit/815c50c));
-  that test pauses the router, so it waits for James.
+  (mean 3.4 s), called in the background, never while posting. ONNX Runtime's int8 takes 1.5 s
+  on the server but changes 28 of 74 picks there (the CPU lacks VNNI), so the router stays fp32 until
+  `reduce_range` is tried ([bench/routing](https://github.com/jamescalam/message-board/tree/main/bench/routing)).
+  A GPU (about €184 a month, the cheapest at Hetzner) isn't worth it for a handful of decisions a day.
 - **Multi-user:** it only ever routes to agents the poster may wake (step 7's rule).
 
 ## 7. More than one person
