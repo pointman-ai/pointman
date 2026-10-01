@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		00027AEBB87688A27CA2E026 /* SpawnCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 393F93D9CC190162219ABF57 /* SpawnCard.swift */; };
 		086A1B877B44B2C1E9221977 /* Vault.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BA5885BD97156483DE9680F /* Vault.swift */; };
 		0D118AAB9BC7D1FF35196878 /* chart-specs.json in Resources */ = {isa = PBXBuildFile; fileRef = 7CFF90CE3F92AF96AEE77E7D /* chart-specs.json */; };
 		1D85CA5CDF8B3140615C1BD4 /* Uploader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3434A0D3F7DD23C24FF9A15F /* Uploader.swift */; };
@@ -64,6 +65,7 @@
 		23440450EA7E43567B67A33F /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		2ABFEC635762DB01074F27B7 /* Board.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Board.swift; sourceTree = "<group>"; };
 		3434A0D3F7DD23C24FF9A15F /* Uploader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Uploader.swift; sourceTree = "<group>"; };
+		393F93D9CC190162219ABF57 /* SpawnCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SpawnCard.swift; path = ../ios/MessageBoard/Support/SpawnCard.swift; sourceTree = "<group>"; };
 		3B0E80514F987B9878CF5B03 /* Presence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Presence.swift; path = ../ios/MessageBoard/Support/Presence.swift; sourceTree = "<group>"; };
 		446B8C3253883F52F101C6D6 /* API.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = API.swift; path = ../ios/MessageBoard/Networking/API.swift; sourceTree = "<group>"; };
 		49C8C2A11B3940148A25F91B /* DebugSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugSnapshot.swift; sourceTree = "<group>"; };
@@ -144,6 +146,7 @@
 				C5AB8EBAD191E69BB0DB9876 /* PlayerModel.swift */,
 				3B0E80514F987B9878CF5B03 /* Presence.swift */,
 				108AFF9AAEFCA5EF5B7272D1 /* ProfilePicture.swift */,
+				393F93D9CC190162219ABF57 /* SpawnCard.swift */,
 				9DA9D856BF67F6E17623F16B /* TimelineStrip.swift */,
 				1BA5885BD97156483DE9680F /* Vault.swift */,
 				9EF5DE04DEF970079229B965 /* Charts */,
@@ -383,6 +386,7 @@
 				5F0A65C41694CA932EB9D9E8 /* ProfileView.swift in Sources */,
 				E1178B7E1607ED0A9B5281DB /* SettingsView.swift in Sources */,
 				72A6137DE3E25FFAACE32F9C /* Sheets.swift in Sources */,
+				00027AEBB87688A27CA2E026 /* SpawnCard.swift in Sources */,
 				2891575A74F05E4FDB24BC75 /* TelemetryView.swift in Sources */,
 				86244939393D4A4AA12E1567 /* ThreadListView.swift in Sources */,
 				C81496EDFF7698124917053D /* ThreadView.swift in Sources */,

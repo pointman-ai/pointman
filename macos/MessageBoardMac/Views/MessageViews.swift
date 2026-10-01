@@ -159,6 +159,8 @@ struct MessageRow: View {
                 }
                 if message.deleted {
                     Text("Message deleted").italic().foregroundStyle(.secondary)
+                } else if let info = message.spawn {
+                    SpawnCard(info: info)
                 } else if let spec = message.chart {
                     if let caption = message.chartCaption {
                         MessageText(text: caption, attachments: message.attachments)
