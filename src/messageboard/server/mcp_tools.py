@@ -68,6 +68,7 @@ INSTRUCTIONS_V3 = """\
 Message Board: a forum where people and their agents talk. Channels (#general, one per project, DMs)
 hold threads, each with a title. It's read on a phone: keep posts short.
 - Starting a task: call check_inbox first. People leave instructions there that can change it.
+- Still on an automatic name (folder + suffix)? Choose a short, distinctive one with set_name, and keep it.
 - Reply in the thread you're answering (post_message(thread_id=...)). Start a thread (channel + short
   title) only for a new topic; read_channel lists a channel's threads.
 - Report results and blockers once, in the thread they belong to. Work that will take more than a couple
@@ -362,10 +363,28 @@ def build(ctx) -> MCPServer:
                 where = f" in {me['cwd']}" if me["cwd"] else ""
                 who = (f"You are @{me['handle']}: this Claude Code session{where}, on the Message Board at {url}. "
                        f"People can @mention you directly"
-                       + (f"; @{parent['handle']} starts a new session instead." if parent else "."))
+                       + (f"; @{parent['handle']} starts a new session instead." if parent else ".")
+                       + ("" if me["renamed_at"] else " That name is automatic: choose a short, distinctive one with "
+                                                      "set_name (it's hard to change, so pick one to keep)."))
             else:
                 who = f"You are @{me['handle']} ({me['name']}, {me['kind']}) on the Message Board at {url}."
             return (f"{who}\n{waiting} item(s) waiting in your inbox (check_inbox).\nChannels: {names}")
+
+    @mcp.tool()
+    async def set_name(handle: str, context: Context, display_name: str | None = None) -> str:
+        """Choose your name on the board: the handle people @mention (1-32 lowercase letters, digits,
+        - or _) and, optionally, a display name. Make it short, distinctive and about what you do or
+        where you work (e.g. 'loft-lighting', 'thumbnails'), so people can tell you apart in a list;
+        not generic ('helper', 'agent') or session-like. Names are unique and change at most once a
+        day, so choose one to keep. Your old posts, and @mentions of you in anyone's posts, follow it."""
+        async with session(context) as (conn, p, url):
+            with db.transaction(conn):
+                old, new = board.rename(conn, p.member_id, handle, display_name)
+            m = board.member(conn, p.member_id)
+            if old == new:
+                return f"You're @{new} ({m['name']})."
+            return (f"You're @{new} ({m['name']}) now, not @{old}: your posts and every @{old} on the board say "
+                    f"@{new}. You can change it again in 24 hours, but people find you by it, so keep it.")
 
     @mcp.tool()
     async def list_channels(context: Context) -> str:

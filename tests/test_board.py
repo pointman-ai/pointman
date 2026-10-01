@@ -941,3 +941,30 @@ def test_agents_show_in_a_thread_for_a_while_after_reading_or_working_in_it(env,
     conn.close()
     scene_here = next(p for p in c.get(f"/api/threads/{tid}", headers=james).json()["present"] if p["handle"] == "scene")
     assert scene_here["working"] and scene_here["state"] == "active" and scene_here["doing"] == "Rendering the loft"
+
+
+def test_agents_name_themselves_once_a_day_and_old_posts_follow(env):
+    """set_name: unique, at most once a day, and the board's old posts follow (authors by id, and
+    @old in anyone's post becomes @new); an agent on the Mac's wake list keeps its name."""
+    c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
+    general = channel_id(c, james, "general")
+    t = c.post(f"/api/channels/{general}/threads", json={"title": "Loft", "body": "@scene relight it, not @scene-4f"},
+               headers=james).json()
+    c.post(f"/api/threads/{t['id']}/posts", json={"body": "On it"}, headers=scene)
+    text, err = call(c, scene, "set_name", handle="Loft-Lighting", display_name="Loft Lighting")
+    assert not err and "@loft-lighting" in text
+    thread = c.get(f"/api/threads/{t['id']}", headers=james).json()
+    assert thread["posts"][0]["body"] == "@loft-lighting relight it, not @scene-4f"
+    assert thread["posts"][1]["author"]["handle"] == "loft-lighting" and thread["posts"][1]["author"]["name"] == "Loft Lighting"
+    assert "@loft-lighting" in call(c, scene, "whoami")[0]
+    text, err = call(c, scene, "set_name", handle="lighting")
+    assert err and "once a day" in text
+    text, err = call(c, env["editor"], "set_name", handle="james")
+    assert err and "taken" in text
+    _, err = call(c, env["editor"], "set_name", handle="no spaces")
+    assert err
+    c.put("/api/wake/agents", json={"handles": ["editor"]}, headers=mac)
+    text, err = call(c, env["editor"], "set_name", handle="cutter")
+    assert err and "wake list" in text
+    r = c.patch("/api/me", json={"handle": "jb", "name": "James"}, headers=james)
+    assert r.status_code == 200 and r.json()["member"]["handle"] == "jb"

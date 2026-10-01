@@ -437,6 +437,42 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
     return mid
 
 
+RENAME_EVERY = 86400       # a member's name can change once a day (and ideally never)
+
+
+def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[str, str]:
+    """A member's new handle (and display name): unique, and changed at most once a day. Old posts
+    follow it: they're linked to their author by id, and @old in anyone's post becomes @new.
+    Returns (old, new)."""
+    new = handle.strip().lstrip("@").lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", new):
+        raise BoardError("a name is 1-32 lowercase letters, digits, - or _, starting with a letter or digit")
+    m = member(conn, member_id)
+    old = m["handle"]
+    display = (name or "").strip()[:64] or (new if m["name"] in (old, None, "") else m["name"])
+    if new != old:
+        if m["wake"] and not m["session_id"]:
+            raise BoardError(f"@{old} wakes from the Mac's wake list, which knows it by name: ask James to rename it")
+        if m["renamed_at"] and db.now() - m["renamed_at"] < RENAME_EVERY:
+            hours = (RENAME_EVERY - (db.now() - m["renamed_at"])) / 3600
+            raise BoardError(f"names change at most once a day: @{old} can change again in {hours:.0f} h")
+        if conn.execute("SELECT 1 FROM members WHERE handle = ? AND id != ?", (new, member_id)).fetchone():
+            raise BoardError(f"@{new} is taken")
+        conn.execute("UPDATE members SET handle = ?, name = ?, renamed_at = ? WHERE id = ?",
+                     (new, display, db.now(), member_id))
+        mention = re.compile(rf"(?<![\w@/.])@{re.escape(old)}(?![a-z0-9_-])", re.IGNORECASE)
+        for r in conn.execute("SELECT id, body, title FROM messages WHERE body LIKE ? OR title LIKE ?",
+                              (f"%@{old}%", f"%@{old}%")).fetchall():
+            body = mention.sub(f"@{new}", r["body"] or "")
+            title = mention.sub(f"@{new}", r["title"]) if r["title"] else r["title"]
+            if body != (r["body"] or "") or title != r["title"]:
+                conn.execute("UPDATE messages SET body = ?, title = ? WHERE id = ?", (body, title, r["id"]))
+        conn.execute("UPDATE notes SET author = ? WHERE author = ?", (new, old))
+    elif display != m["name"]:
+        conn.execute("UPDATE members SET name = ? WHERE id = ?", (display, member_id))
+    return old, new
+
+
 def rename_thread(conn, thread_id: int, member_id: int, title: str, *, admin: bool = False) -> None:
     root = message(conn, thread_id)
     if root["thread_id"] is not None:

@@ -435,6 +435,8 @@ def migrate(conn: sqlite3.Connection) -> None:
     if "s3_upload_id" not in _columns(conn, "uploads"):
         conn.execute("ALTER TABLE uploads ADD COLUMN s3_upload_id TEXT")
         conn.execute("ALTER TABLE uploads ADD COLUMN part_size INTEGER")
+    if "renamed_at" not in _columns(conn, "members"):
+        conn.execute("ALTER TABLE members ADD COLUMN renamed_at REAL")      # board.rename: once a day at most
     if "member_id" not in _columns(conn, "push_devices"):
         conn.execute("ALTER TABLE push_devices ADD COLUMN member_id INTEGER REFERENCES members(id)")
     if "machine" not in _columns(conn, "requests"):

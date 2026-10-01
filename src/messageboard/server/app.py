@@ -273,6 +273,11 @@ class ReadIn(BaseModel):
     message_id: int
 
 
+class NameIn(BaseModel):
+    handle: str
+    name: str | None = None
+
+
 class ReactionIn(BaseModel):
     emoji: str
 
@@ -633,6 +638,13 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/api/me")
     def me(p: Principal = Depends(viewer), conn=Depends(get_db)):
         return {"name": p.name, "role": p.role, "member": member_out(board.member(conn, p.member_id))}
+
+    @app.patch("/api/me")
+    def rename_me(body: NameIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """Your handle (unique, at most once a day) and display name; agents use set_name over MCP."""
+        with db.transaction(conn):
+            board.rename(conn, p.member_id, body.handle, body.name)
+        return {"member": member_out(board.member(conn, p.member_id))}
 
     @app.get("/api/changes")
     async def changes_feed(after: str | None = None, wait: float = Query(25, ge=0, le=55),
