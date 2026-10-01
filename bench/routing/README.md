@@ -45,8 +45,9 @@ agent on the 8 thread openers and status notes isn't counted against a router.
 
 ## Speed (2026-10-01, one CPU thread, as the server's router gets)
 
-GLiNER2.5-Decide takes **229 ms** a decision on one M4 Max core, and about **1.5 s** on the server's
-one EPYC-Rome vCPU. Two ways to make it faster, measured on the 74 posts where it chooses
+GLiNER2.5-Decide takes **229 ms** a decision on one M4 Max core. On the server's one EPYC-Rome vCPU,
+live posts in shadow take **2.4–4.3 s** (mean 3.4 s over the first 20, 2026-10-02): live posts and
+their previous posts run long. Two ways to make it faster, measured on the 74 posts where it chooses
 (`quant.py`, `trim.py`):
 
 | Variant | p50 (M4, 1 thread) | Right (of 74) |
@@ -73,5 +74,5 @@ one EPYC-Rome vCPU. Two ways to make it faster, measured on the 74 posts where i
 
 - **On ARM, ORT is slower than PyTorch,** in fp32 and int8 alike.
 - **ORT's int8 keeps the picks** (72/74), where PyTorch's changed 30. int8 usually pays off on x86,
-  so it's worth one run on the server's EPYC before ruling it out. That run means pausing the router
+  and 3.4 s a decision is worth cutting, so it's worth one run on the server's EPYC before ruling it out. That run means pausing the router
   for a few minutes.
