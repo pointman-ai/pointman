@@ -51,6 +51,14 @@ struct ThreadListView: View {
         .onReceive(NotificationCenter.default.publisher(for: .nextUnread)) { note in
             openUnread((note.object as? Int) ?? 1)
         }
+        .onKeyPress(characters: CharacterSet(charactersIn: "jk?")) { press in   // Gmail's J/K, and the key map
+            switch press.characters {
+            case "j": step(1)
+            case "k": step(-1)
+            default: NotificationCenter.default.post(name: .keyMap, object: nil)
+            }
+            return .handled
+        }
         .navigationTitle(channel?.title ?? "")
         .navigationSubtitle(channel.map { "\($0.threadCount ?? threads.count) threads" } ?? "")
         .toolbar {
@@ -124,6 +132,13 @@ struct ThreadListView: View {
         try? await api.markRead(channel: channelId, upTo: newest)
         await load()
         await model.refreshBoard()
+    }
+
+    /// J / K: the next thread down the list, or up it.
+    private func step(_ by: Int) {
+        let here = threads.firstIndex { $0.id == nav.thread }
+        let next = here.map { $0 + by } ?? (by > 0 ? 0 : threads.count - 1)
+        if threads.indices.contains(next) { nav.show(thread: threads[next].id) }
     }
 
     /// ⌥↓ / ⌥↑: the next thread down (or up) the list with something new; past the last one, the
@@ -251,6 +266,16 @@ struct InboxListView: View {
             guard back else { return }
             nav.listFocus = false
             listFocused = true
+        }
+        .onKeyPress(characters: CharacterSet(charactersIn: "jk?")) { press in
+            if press.characters == "?" {
+                NotificationCenter.default.post(name: .keyMap, object: nil)
+            } else {
+                let here = items.firstIndex { $0.id == selection }
+                let next = here.map { $0 + (press.characters == "j" ? 1 : -1) } ?? 0
+                if items.indices.contains(next) { selection = items[next].id }
+            }
+            return .handled
         }
         .navigationTitle("Inbox")
         .navigationSubtitle(model.inboxUnread > 0 ? "\(model.inboxUnread) new" : "")

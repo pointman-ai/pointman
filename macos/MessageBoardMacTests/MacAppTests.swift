@@ -573,6 +573,72 @@ final class PostShapeTests: XCTestCase {
     }
 }
 
+/// ⌘K: what matches what's typed, best first (Jump, in JumpSheet.swift).
+final class JumpTests: XCTestCase {
+    private func member(_ id: Int, _ handle: String, _ name: String, kind: String = "agent") -> Member {
+        Member(id: id, handle: handle, name: name, kind: kind, description: nil, lastSeen: nil, wake: nil)
+    }
+
+    private func channel(_ id: Int, _ name: String, unread: Int = 0, at: Double = 0, dm: [Member]? = nil) -> Channel {
+        Channel(id: id, name: dm == nil ? name : nil, kind: dm == nil ? "channel" : "dm", topic: nil, projectSlug: nil,
+                createdAt: at, lastMessageAt: at, unread: unread, lastRead: 0, mentions: 0, members: dm,
+                title: dm == nil ? "#\(name)" : name, lastMessage: nil)
+    }
+
+    func testScoresPreferTheStartThenAWord() {
+        XCTAssertEqual(Jump.score("board-eng", "board"), 3)
+        XCTAssertEqual(Jump.score("UI/UX review", "ux"), 2)
+        XCTAssertEqual(Jump.score("shipwright", "wright"), 1)
+        XCTAssertNil(Jump.score("scene", "board"))
+    }
+
+    func testNothingTypedListsInboxThenChannelsWithNews() {
+        let items = Jump.local("", channels: [channel(1, "general", at: 5), channel(2, "board-eng", unread: 3, at: 1)],
+                               members: [], me: 9)
+        XCTAssertEqual(items.map(\.title), ["Inbox", "board-eng", "general"])
+    }
+
+    func testThreadNumbersChannelsPeopleAndActions() {
+        let james = member(9, "james", "James", kind: "human")
+        let ship = member(3, "shipwright", "Shipwright"), board = member(4, "boardsmith", "Boardsmith")
+        let channels = [channel(1, "board-eng"), channel(2, "Boardsmith", dm: [james, board])]
+        XCTAssertEqual(Jump.local("#217", channels: channels, members: [], me: 9).first?.target,
+                       .thread(217, channel: nil, focus: nil))
+        let board_ = Jump.local("board", channels: channels, members: [james, ship, board], me: 9)
+        // the channel and the DM with boardsmith first (not its profile too), then "Search the Board"
+        XCTAssertEqual(board_.map(\.target), [.channel(1), .channel(2), .action(.search)])
+        XCTAssertEqual(Jump.local("ship", channels: channels, members: [james, ship, board], me: 9).first?.target,
+                       .profile("shipwright"))
+        XCTAssertEqual(Jump.local("new thr", channels: channels, members: [], me: 9).first?.target, .action(.newThread))
+    }
+
+    /// The switcher with nothing typed, and the key map (the PNG paths are printed).
+    @MainActor func testRenderJumpAndKeys() throws {
+        let model = AppModel()
+        let james = member(9, "james", "James", kind: "human")
+        model.me = james
+        model.channels = [channel(1, "general", at: 5), channel(2, "board-eng", unread: 3, at: 4),
+                          channel(3, "scene", at: 3), channel(4, "Boardsmith", at: 2, dm: [james, member(4, "boardsmith", "Boardsmith")])]
+        let items = Jump.local("bo", channels: model.channels, members: [member(4, "boardsmith", "Boardsmith")], me: 9)
+            + [JumpItem(id: "t", title: "UI/UX", detail: "#board-eng · thread 649", icon: "text.bubble",
+                        target: .thread(649, channel: 2, focus: nil))]
+        let rows = VStack(spacing: 2) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { i, item in JumpRow(item: item, on: i == 0) }
+        }.padding(6).frame(width: 620)
+        let views: [(String, AnyView)] = [("jump", AnyView(rows)), ("keys", AnyView(KeyMapSheet()))]
+        for (name, view) in views {
+            let content = view.environment(model).environment(Navigator()).background(Color.white)
+                .environment(\.colorScheme, .light)
+            let renderer = ImageRenderer(content: content)
+            renderer.scale = 2
+            let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(name).png")
+            try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
+            print("render:", url.path)
+        }
+    }
+}
+
 @MainActor private enum UploadState {
     static func failed() -> PendingUpload {
         let p = PendingUpload(name: "photo.jpg", kind: "image")

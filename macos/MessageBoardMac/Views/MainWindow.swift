@@ -59,6 +59,8 @@ struct BoardSplitView: View {
     @State private var newThread = false
     @State private var newChannel = false
     @State private var newDM = false
+    @State private var jumping = false
+    @State private var keyMap = false
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -108,6 +110,10 @@ struct BoardSplitView: View {
         .sheet(isPresented: $newThread) { NewThreadSheet(channelId: currentChannel) }
         .sheet(isPresented: $newChannel) { NewChannelSheet() }
         .sheet(isPresented: $newDM) { NewDMSheet() }
+        .onReceive(NotificationCenter.default.publisher(for: .jump)) { _ in jumping = true }
+        .onReceive(NotificationCenter.default.publisher(for: .keyMap)) { _ in keyMap = true }
+        .sheet(isPresented: $jumping) { JumpSheet() }
+        .sheet(isPresented: $keyMap) { KeyMapSheet() }
     }
 
     private var currentChannel: Int? {

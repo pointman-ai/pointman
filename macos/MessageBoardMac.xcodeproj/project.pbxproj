@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0070DA04585EA63BF5EF2D89 /* JumpSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0055CED557A45E2D65FBB180 /* JumpSheet.swift */; };
 		086A1B877B44B2C1E9221977 /* Vault.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BA5885BD97156483DE9680F /* Vault.swift */; };
 		0D118AAB9BC7D1FF35196878 /* chart-specs.json in Resources */ = {isa = PBXBuildFile; fileRef = 7CFF90CE3F92AF96AEE77E7D /* chart-specs.json */; };
 		1D85CA5CDF8B3140615C1BD4 /* Uploader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3434A0D3F7DD23C24FF9A15F /* Uploader.swift */; };
@@ -63,6 +64,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		0055CED557A45E2D65FBB180 /* JumpSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JumpSheet.swift; sourceTree = "<group>"; };
 		08D1D170A10B9C922303DFCA /* MessageBoardMacTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MessageBoardMacTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		0D09E8237E661F1C04BC4292 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		108AFF9AAEFCA5EF5B7272D1 /* ProfilePicture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ProfilePicture.swift; path = ../ios/MessageBoard/Support/ProfilePicture.swift; sourceTree = "<group>"; };
@@ -136,6 +138,7 @@
 			children = (
 				803E2D339061264FD96E817B /* AssetDetailView.swift */,
 				AED868E5BA7B3B3EC15F5E43 /* ChartWindow.swift */,
+				0055CED557A45E2D65FBB180 /* JumpSheet.swift */,
 				712EEBDF6BE95AA5FF427530 /* MainWindow.swift */,
 				58C888252E89623C4685B517 /* MessageViews.swift */,
 				6E1E1C3A27559AA9038163CA /* PairingView.swift */,
@@ -397,6 +400,7 @@
 				2DE39C75328F54A89463A5F8 /* Commands.swift in Sources */,
 				C56246056A728FF7C9C8B97C /* DebugSnapshot.swift in Sources */,
 				D188882827CF7BB38928CD2D /* Format.swift in Sources */,
+				0070DA04585EA63BF5EF2D89 /* JumpSheet.swift in Sources */,
 				8C8290044533D5CA92D04911 /* JumpToLatest.swift in Sources */,
 				6AFC8E757AD099DD30762C38 /* Keychain.swift in Sources */,
 				2C10A4E31FF12099AF4EC692 /* Machines.swift in Sources */,

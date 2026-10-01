@@ -82,6 +82,10 @@ struct BoardCommands: Commands {
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(!model.isPaired)
         }
+        CommandGroup(replacing: .help) {
+            Button("Keyboard Shortcuts") { NotificationCenter.default.post(name: .keyMap, object: nil) }
+                .keyboardShortcut("/")
+        }
         CommandGroup(before: .toolbar) {
             Button("Refresh") {
                 Task { await model.refreshBoard(); NotificationCenter.default.post(name: .refresh, object: nil) }
@@ -90,6 +94,10 @@ struct BoardCommands: Commands {
             Divider()
         }
         CommandMenu("Go") {
+            Button("Jump To…") { NotificationCenter.default.post(name: .jump, object: nil) }
+                .keyboardShortcut("k")
+                .disabled(!model.isPaired)
+            Divider()
             Button("Inbox") { nav.sidebar = .inbox }.keyboardShortcut("0")
             let channels = model.channels.filter { !$0.isDM }
             ForEach(Array(channels.prefix(9).enumerated()), id: \.element.id) { i, c in
@@ -127,4 +135,6 @@ extension Notification.Name {
     static let focusSearch = Notification.Name("mb.focusSearch")
     /// object: 1 for the next unread thread, -1 for the previous one
     static let nextUnread = Notification.Name("mb.nextUnread")
+    static let jump = Notification.Name("mb.jump")
+    static let keyMap = Notification.Name("mb.keyMap")
 }
