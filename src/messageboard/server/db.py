@@ -523,6 +523,12 @@ def migrate(conn: sqlite3.Connection) -> None:
         # what a woken session is doing now, from its transcript (wake.py Follower)
         for col in ("activity TEXT", "steps INTEGER", "activity_at REAL"):
             conn.execute(f"ALTER TABLE agent_runs ADD COLUMN {col}")
+    # every app's long poll runs board.change_summary on every change: these keep it, and Needs you,
+    # from reading every message's row (at 12k messages: 17 -> 12 ms, and Needs you 9 -> 0.4 ms)
+    conn.execute("CREATE INDEX IF NOT EXISTS messages_revs ON messages(channel_id, id, edited_at, updated_at, deleted)")
+    conn.execute("CREATE INDEX IF NOT EXISTS messages_author ON messages(author_id, thread_id, id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS messages_open_decisions ON messages(id) "
+                 "WHERE json_extract(meta, '$.decision.status') = 'open'")
     # v1 roles: viewer (phones) -> member, agent (the Mac) -> daemon
     conn.execute("UPDATE tokens SET role = 'member' WHERE role = 'viewer'")
     conn.execute("UPDATE tokens SET role = 'daemon' WHERE role = 'agent'")
