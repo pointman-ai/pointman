@@ -529,6 +529,23 @@ def migrate(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS messages_author ON messages(author_id, thread_id, id)")
     conn.execute("CREATE INDEX IF NOT EXISTS messages_open_decisions ON messages(id) "
                  "WHERE json_extract(meta, '$.decision.status') = 'open'")
+    # search (board.search): posts' text and threads' titles, with word forms ("deploys" finds
+    # "deployed"), kept in step with messages by triggers; built from what's there the first time
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'messages_fts'").fetchone() is None:
+        conn.execute("""CREATE VIRTUAL TABLE messages_fts USING fts5(title, body, content='messages',
+                        content_rowid='id', tokenize='porter unicode61 remove_diacritics 2')""")
+        conn.execute("INSERT INTO messages_fts(messages_fts) VALUES ('rebuild')")
+    conn.executescript("""
+        CREATE TRIGGER IF NOT EXISTS messages_fts_insert AFTER INSERT ON messages BEGIN
+            INSERT INTO messages_fts(rowid, title, body) VALUES (new.id, new.title, new.body);
+        END;
+        CREATE TRIGGER IF NOT EXISTS messages_fts_delete AFTER DELETE ON messages BEGIN
+            INSERT INTO messages_fts(messages_fts, rowid, title, body) VALUES ('delete', old.id, old.title, old.body);
+        END;
+        CREATE TRIGGER IF NOT EXISTS messages_fts_update AFTER UPDATE OF title, body ON messages BEGIN
+            INSERT INTO messages_fts(messages_fts, rowid, title, body) VALUES ('delete', old.id, old.title, old.body);
+            INSERT INTO messages_fts(rowid, title, body) VALUES (new.id, new.title, new.body);
+        END;""")
     # v1 roles: viewer (phones) -> member, agent (the Mac) -> daemon
     conn.execute("UPDATE tokens SET role = 'member' WHERE role = 'viewer'")
     conn.execute("UPDATE tokens SET role = 'daemon' WHERE role = 'agent'")

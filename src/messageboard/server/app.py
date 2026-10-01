@@ -2376,11 +2376,24 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.get("/api/search")
     def search_all(q: str, limit: int = Query(30, le=200), p: Principal = Depends(viewer), conn=Depends(get_db)):
-        rows = board.search(conn, p.member_id, q, limit)
+        """Posts that match, best first (board.search: ranked, with filters like from:@x in:#y), the
+        threads they're in, in the same order (each with its matching posts' ids), and files by name."""
+        try:
+            rows = board.search(conn, p.member_id, q, limit)
+        except board.BoardError as e:
+            raise HTTPException(400, str(e))
+        threads: dict[int, dict] = {}
+        for r in rows:
+            tid = r["thread_id"] or r["id"]
+            if tid not in threads:
+                root = board.message(conn, tid)
+                threads[tid] = {"id": tid, "title": root["title"], "channel_id": root["channel_id"], "post_ids": []}
+            threads[tid]["post_ids"].append(r["id"])
+        text, _ = board.search_filters(q)
         found = conn.execute(ASSET_SELECT + " WHERE a.title LIKE ? OR a.path LIKE ? ORDER BY a.updated_at DESC LIMIT ?",
-                             (f"%{q}%", f"%{q}%", limit)).fetchall()
+                             (f"%{text.strip()}%", f"%{text.strip()}%", limit)).fetchall() if text.strip() else []
         return {"messages": messages_out(conn, rows, p.member_id, attachment_limit=4),
-                "assets": assets_out(conn, found)}
+                "threads": list(threads.values()), "assets": assets_out(conn, found)}
 
     @app.post("/api/attachments")
     def new_attachment(body: AttachmentIn, p: Principal = Depends(viewer), conn=Depends(get_db)):

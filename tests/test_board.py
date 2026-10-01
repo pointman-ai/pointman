@@ -558,8 +558,12 @@ def test_search_finds_a_thread_or_post_by_number(env):
     for q in (str(t["id"]), f"#{t['id']}", f"thread {t['id']}", f"Thread {t['id']}"):
         found = c.get("/api/search", params={"q": q}, headers=james).json()["messages"]
         assert found[0]["id"] == t["id"] and found[0]["title"] == "Loft lighting", q
-    found = c.get("/api/search", params={"q": f"[{reply['id']}]"}, headers=james).json()["messages"]
+    res = c.get("/api/search", params={"q": f"[{reply['id']}]"}, headers=james).json()
+    found = res["messages"]
     assert found[0]["id"] == reply["id"] and found[0]["thread_id"] == t["id"]
+    # the threads the posts are in, best first, each with its matching posts
+    assert res["threads"][0] == {"id": t["id"], "title": "Loft lighting", "channel_id": general,
+                                 "post_ids": [reply["id"]]}
     # a number that's also in a post's text finds both, the numbered post first
     assert [m["id"] for m in c.get("/api/search", params={"q": f"thread {t['id']}"}, headers=james).json()["messages"]] \
         == [t["id"], reply["id"]]

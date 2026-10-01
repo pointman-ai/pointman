@@ -6,6 +6,7 @@ the MCP tools (agents). Serialising for either audience happens elsewhere.
 
 import re
 import sqlite3
+import time
 
 from . import charts, db, sessions
 
@@ -699,17 +700,105 @@ def unread_inbox(conn, member_id: int) -> int:
     return len(inbox(conn, member_id, limit=1000))
 
 
-def search(conn, member_id: int, query: str, limit: int = 20) -> list[sqlite3.Row]:
-    """Posts containing the query. A number ("217", "#217", "thread 217") also finds that post
-    itself, first: agents name threads and posts by number."""
-    like = f"%{query.strip()}%"
-    number = NUMBER_QUERY.match(query)
-    return conn.execute("""
-        SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id
-        WHERE m.deleted = 0 AND (m.body LIKE ? OR m.id = ?) AND (c.kind = 'channel'
-            OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))
-        ORDER BY m.id = ? DESC, m.id DESC LIMIT ?""",
-        (like, number and int(number[1]), member_id, number and int(number[1]), limit)).fetchall()
+SEARCH_FILTER = re.compile(r'(?<!\S)(from|in|has|is|before|after):("[^"]*"|\S+)', re.IGNORECASE)
+SEARCH_WORD = re.compile(r'"([^"]+)"|([\w][\w.\'-]*)', re.UNICODE)
+STOPWORDS = frozenset("""a an and are as at be been but by can could did do does for from had has have how i if in
+    into is it its me my no not of on or our so than that the their them then there these they this to was we
+    were what when where which who why will with would you your""".split())
+RECENT_DAYS = 14          # a post this many days old gets half the recency boost of one posted now
+
+
+def search_filters(query: str) -> tuple[str, dict[str, str]]:
+    """'deploy from:@boardsmith in:#board-eng' -> ('deploy', {'from': 'boardsmith', 'in': 'board-eng'})."""
+    filters = {k.lower(): v.strip('"').lstrip("@#") for k, v in SEARCH_FILTER.findall(query)}
+    return SEARCH_FILTER.sub(" ", query), filters
+
+
+def _fts_query(text: str, any_word: bool) -> str | None:
+    """The words as an FTS5 query: every word (each a prefix, for typing as you go), or any of the
+    words that aren't stopwords (for a question asked in a sentence). "Phrases" stay whole."""
+    terms = []
+    for phrase, word in SEARCH_WORD.findall(text):
+        if phrase:
+            terms.append('"' + phrase.replace('"', "") + '"')
+        elif not (any_word and word.lower() in STOPWORDS):
+            terms.append('"' + word.replace('"', "") + '"*')
+    return (" OR " if any_word else " ").join(terms) or None
+
+
+def search(conn, member_id: int, query: str, limit: int = 20, per_thread: int | None = None) -> list[sqlite3.Row]:
+    """Posts that match the query, best first: ranked by relevance (word forms count, a thread's title
+    counts double), with a boost for recent posts (at most `per_thread` from one thread, if given). Every word
+    must match; if that finds too little, any of them. Filters: from:@handle, in:#channel, has:file,
+    is:decision, before:/after:YYYY-MM-DD. A number ("217", "#217", "thread 217") also finds that
+    post itself, first: agents name threads and posts by number. Text the index can't take (a path, a
+    token's prefix) is matched as it's written."""
+    text, filters = search_filters(query)
+    where, args = ["m.deleted = 0", "(c.kind = 'channel' OR c.id IN "
+                   "(SELECT channel_id FROM channel_members WHERE member_id = ?))"], [member_id]
+    if "from" in filters:
+        where.append("m.author_id = (SELECT id FROM members WHERE handle = ?)")
+        args.append(filters["from"].lower())
+    if "in" in filters:
+        where.append("c.name = ?")
+        args.append(filters["in"].lower())
+    if filters.get("has", "").lower() in ("file", "files", "attachment"):
+        where.append("EXISTS (SELECT 1 FROM message_attachments a WHERE a.message_id = m.id)")
+    if filters.get("is", "").lower() == "decision":
+        where.append("json_extract(m.meta, '$.decision') IS NOT NULL")
+    for key, op in (("before", "<"), ("after", ">=")):
+        if key in filters:
+            try:
+                t = time.mktime(time.strptime(filters[key], "%Y-%m-%d"))
+            except ValueError:
+                raise BoardError(f"{key}: a date as YYYY-MM-DD") from None
+            where.append(f"m.created_at {op} ?")
+            args.append(t)
+    cond = " AND ".join(where)
+
+    found: dict[int, tuple[float, sqlite3.Row]] = {}
+    now = db.now()
+    number = NUMBER_QUERY.match(text)
+    if number:
+        for r in conn.execute(f"SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id "
+                              f"WHERE m.id = ? AND {cond}", (int(number[1]), *args)):
+            found[r["id"]] = (float("inf"), r)
+    for any_word in (False, True):
+        fts = _fts_query(text, any_word)
+        if fts is None or len(found) >= limit * 3:
+            break
+        try:
+            rows = conn.execute(f"""SELECT m.*, -bm25(messages_fts, 2.0, 1.0) AS relevance
+                                    FROM messages_fts f JOIN messages m ON m.id = f.rowid
+                                    JOIN channels c ON c.id = m.channel_id
+                                    WHERE messages_fts MATCH ? AND {cond}
+                                    ORDER BY bm25(messages_fts, 2.0, 1.0) LIMIT ?""",
+                                (fts, *args, limit * 10)).fetchall()
+        except sqlite3.OperationalError:          # something FTS5 can't parse: match it as written below
+            rows = []
+        for r in rows:
+            if r["id"] not in found:
+                age = max(0.0, now - r["created_at"]) / 86400
+                found[r["id"]] = (r["relevance"] * (1 + 0.5 * 0.5 ** (age / RECENT_DAYS)), r)
+    if not found and text.strip():
+        for r in conn.execute(f"""SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id
+                                  WHERE m.body LIKE ? AND {cond} ORDER BY m.id DESC LIMIT ?""",
+                              (f"%{text.strip()}%", *args, limit)):
+            found[r["id"]] = (0.0, r)
+    elif not text.strip() and filters:          # filters alone: the newest that match
+        for r in conn.execute(f"SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id "
+                              f"WHERE {cond} ORDER BY m.id DESC LIMIT ?", (*args, limit)):
+            found[r["id"]] = (r["id"], r)
+    out, per = [], {}
+    for _, r in sorted(found.values(), key=lambda x: -x[0]):
+        thread = r["thread_id"] or r["id"]
+        if per_thread and per.get(thread, 0) >= per_thread:
+            continue
+        per[thread] = per.get(thread, 0) + 1
+        out.append(r)
+        if len(out) >= limit:
+            break
+    return out
 
 
 # ---------------------------------------------------------------- notes on files

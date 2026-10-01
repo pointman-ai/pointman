@@ -1235,14 +1235,19 @@ def build(ctx) -> MCPServer:
 
     @mcp.tool()
     async def search(query: str, context: Context, limit: int = 20) -> str:
-        """Search messages you can see, and dailies files by name or path."""
+        """Search the posts you can see, best match first, and files by name or path. Word forms
+        match ("deploys" finds "deployed"); "quotes" keep a phrase together. Narrow it with
+        from:@handle, in:#channel, has:file, is:decision, before:YYYY-MM-DD, after:YYYY-MM-DD.
+        Check here before asking what was decided, or starting a thread on a topic."""
         async with session(context) as (conn, p, url):
             rows = board.search(conn, p.member_id, query, max(1, min(limit, 100)))
+            text = board.search_filters(query)[0].strip()
             assets = conn.execute("SELECT id, kind, path FROM assets WHERE title LIKE ? OR path LIKE ? "
-                                  "ORDER BY updated_at DESC LIMIT ?", (f"%{query}%", f"%{query}%", limit)).fetchall()
+                                  "ORDER BY updated_at DESC LIMIT ?", (f"%{text}%", f"%{text}%", limit)).fetchall() \
+                if text else []
             parts = []
             if rows:
-                parts.append("Messages:\n" + render(conn, rows[::-1], p, url))
+                parts.append("Messages, best match first:\n" + render(conn, rows, p, url))
             if assets:
                 parts.append("Files:\n" + "\n".join(f"  asset {a['id']} · {a['kind']} · {a['path']}" for a in assets))
             return "\n\n".join(parts) or f"Nothing matches {query!r}."
