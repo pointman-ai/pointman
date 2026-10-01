@@ -843,7 +843,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         conn.execute("BEGIN IMMEDIATE")
         try:
             for sha in shas:
-                if conn.execute("SELECT 1 FROM files WHERE sha256 = ? LIMIT 1", (sha,)).fetchone():
+                if db.blob_in_use(conn, sha):
                     continue
                 row = conn.execute("SELECT size FROM blobs WHERE sha256 = ?", (sha,)).fetchone()
                 conn.execute("DELETE FROM blobs WHERE sha256 = ?", (sha,))
@@ -1852,13 +1852,13 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.post("/api/admin/blobs/delete")
     def admin_delete_blobs(body: BlobsIn, p: Principal = Depends(admin_only), conn=Depends(get_db)):
-        """Remove stored blobs that no file refers to (benchmarks, abandoned uploads)."""
+        """Remove stored blobs that nothing refers to (benchmarks, abandoned uploads): no file, no profile picture."""
         if any(not re.fullmatch(r"[0-9a-f]{64}", sha) for sha in body.sha256):
             raise HTTPException(400, "sha256 values must be 64 hex characters")
         deleted, kept = 0, 0
         for sha in body.sha256:
             with db.transaction(conn):     # nothing can start using it between the check and the delete
-                if conn.execute("SELECT 1 FROM files WHERE sha256 = ? LIMIT 1", (sha,)).fetchone():
+                if db.blob_in_use(conn, sha):
                     kept += 1
                     continue
                 conn.execute("DELETE FROM blobs WHERE sha256 = ?", (sha,))

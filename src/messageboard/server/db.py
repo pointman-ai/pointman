@@ -526,6 +526,12 @@ def owner_handle() -> str:
     return re.sub(r"[^a-z0-9_-]", "", first) or "me"
 
 
+def blob_in_use(conn, sha: str) -> bool:
+    """Whether anything still points at a stored blob: a published file or someone's profile picture."""
+    return conn.execute("SELECT 1 FROM files WHERE sha256 = ? UNION ALL SELECT 1 FROM members WHERE avatar_sha = ? "
+                        "LIMIT 1", (sha, sha)).fetchone() is not None
+
+
 def owner_member(conn) -> int:
     """The person who runs this board: MB_OWNER (a handle) if set, else the first human member,
     else one made from this machine's user (first run on the Mac). On a server the OS user is

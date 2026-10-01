@@ -281,6 +281,22 @@ def test_admin_deletes_only_unreferenced_blobs(tmp_path):
     assert client.post("/api/admin/blobs/delete", headers=agent, json={"sha256": [used]}).status_code == 403
 
 
+def test_a_profile_picture_is_never_collected_as_unreferenced(tmp_path, capsys):
+    from messageboard import cli
+
+    client = TestClient(create_app(tmp_path))
+    admin = make_token(tmp_path, "boss", "admin")
+    agent = make_token(tmp_path, "mac", "agent")
+    face = upload(client, agent, b"a face" * 100, "image/webp")
+    conn = db.connect(tmp_path / "board.db")
+    conn.execute("UPDATE members SET avatar_sha = ? WHERE id = (SELECT MIN(id) FROM members)", (face,))
+    cli.main(["storage", "stats", "--data", str(tmp_path)])
+    assert "0 unreferenced" in capsys.readouterr().out
+    r = client.post("/api/admin/blobs/delete", headers=admin, json={"sha256": [face]})
+    assert r.json() == {"deleted": 0, "kept_in_use": 1}
+    assert client.get(f"/api/blobs/{face}", headers=agent).status_code == 200
+
+
 def test_small_files_upload_in_one_request(tmp_path):
     client = TestClient(create_app(tmp_path))
     agent = make_token(tmp_path, "mac", "agent")

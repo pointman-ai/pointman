@@ -720,7 +720,8 @@ def cmd_storage(args) -> None:
     rows = conn.execute("SELECT sha256, size, mime FROM blobs").fetchall()
     if args.action == "stats":
         total = sum(r["size"] for r in rows)
-        orphans = conn.execute("SELECT COUNT(*) FROM blobs WHERE sha256 NOT IN (SELECT sha256 FROM files)").fetchone()[0]
+        orphans = conn.execute("SELECT COUNT(*) FROM blobs WHERE sha256 NOT IN (SELECT sha256 FROM files) AND sha256 NOT IN "
+                               "(SELECT avatar_sha FROM members WHERE avatar_sha IS NOT NULL)").fetchone()[0]
         print(f"{len(rows)} blobs, {total / 1e9:.2f} GB, {orphans} unreferenced")
         return
     if args.action == "verify":
