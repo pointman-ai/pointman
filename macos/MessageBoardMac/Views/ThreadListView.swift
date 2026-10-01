@@ -46,6 +46,11 @@ struct ThreadListView: View {
             nav.replyFocus = true
             return .handled
         }
+        .onKeyPress(.rightArrow) {            // → selects the thread's newest post (PostKeys.swift)
+            guard nav.thread != nil else { return .ignored }
+            nav.postsFocus = true
+            return .handled
+        }
         .onChange(of: nav.listFocus, initial: true) { _, back in   // Esc in the reply box
             guard back else { return }
             nav.listFocus = false

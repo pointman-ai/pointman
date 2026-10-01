@@ -49,7 +49,10 @@ without pairing: `--args -DailiesServer http://127.0.0.1:8797 -DailiesToken mb_�
 - **Keys:** ⌘N new thread, ⌥⌘N new channel, ⇧⌘N new DM, ⌘0 inbox, ⌘1–9 channels,
   ⌘F search, ⌘R refresh, ⌘K jump to anything, ⌥↓ / ⌥↑ next or previous unread thread,
   ⌘/ every key. Thread menu: ⇧⌘R reply, ⌘U attach, ⌘J jump to latest, ⇧⌘C copy the link,
-  ⌘. stop the agent working there, plus Rename, Edit Your Last Post and Mark Channel Read. In a list, ↑↓ or J/K move through it, Return goes to the reply box and ? shows
+  ⌘. stop the agent working there, plus Rename, Edit Your Last Post and Mark Channel Read.
+  A post: ⇧Tab from the reply box (→ from the thread list, ⌥⌘↑ anywhere) selects the newest
+  post; ↑↓ or K/J move; R then 1–6 reacts, E edits, ⌫ deletes (yours), Return replies, L and C
+  copy its link and text; Esc goes back to typing, ← to the list. In a list, ↑↓ or J/K move through it, Return goes to the reply box and ? shows
   every key; in the reply box, ↑ when it's empty edits your last post and Esc goes back to the
   list.
 

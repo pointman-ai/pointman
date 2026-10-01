@@ -36,6 +36,9 @@ final class Navigator {
     var replyFocus = false
     /// The list beside the thread should take the keys back (Esc in the reply box).
     var listFocus = false
+    /// The open thread's posts should take the keys, the newest selected (⇧Tab in the reply box,
+    /// → in the list, ⌥⌘↑): PostKeys.swift.
+    var postsFocus = false
 
     /// Something from outside (a link, a notification, a search result): go there.
     func open(_ route: Route) {

@@ -24,6 +24,11 @@ struct ThreadView: View {
     @State private var firstUnread: Int?
     @State private var newCount = 0
     @State private var dropping = false
+    /// the post picked with the keyboard, while the posts have the keys (PostKeys.swift)
+    @State private var selected: Int?
+    @FocusState private var postsFocused: Bool
+    @State private var reacting = false
+    @State private var deleting: Message?
 
     private var mine: Bool { thread?.author?.id == model.me?.id }
 
@@ -43,9 +48,13 @@ struct ThreadView: View {
                                    showHeader: i == 0 || m.id == firstUnread || posts[i - 1].author?.id != m.author?.id
                                        || m.createdAt - posts[i - 1].createdAt > 300,
                                    highlighted: m.id == focus,
+                                   selected: postsFocused && m.id == selected,
                                    onReact: { e in Task { await react(m, e) } },
                                    onEdit: { editing = m },
                                    onDelete: { Task { await remove(m) } })
+                            .overlay(alignment: .bottomTrailing) {
+                                if reacting && postsFocused && m.id == selected { ReactKeysHint().padding(.trailing, 16) }
+                            }
                             .id(m.id)
                     }
                     ForEach(model.outbox[threadId] ?? []) { post in
@@ -72,6 +81,23 @@ struct ThreadView: View {
                 }
             }
             .jumpToLatest(posts: posts, proxy: proxy)
+            .background {                              // takes the keys only when you move to the posts
+                Color.clear.frame(width: 1, height: 1)
+                    .focusable()
+                    .focusEffectDisabled()
+                    .focused($postsFocused)
+                    .onKeyPress(phases: .down) { press in postKey(press, proxy) }
+                    .accessibilityHidden(true)
+            }
+            .onChange(of: nav?.postsFocus) { _, now in
+                guard now == true, let nav, nav.thread == threadId else { return }
+                nav.postsFocus = false
+                guard !posts.isEmpty else { return }
+                if selected == nil || !posts.contains(where: { $0.id == selected }) { selected = posts.last?.id }
+                postsFocused = true
+                if let selected { withAnimation(.snappy) { proxy.scrollTo(selected) } }
+            }
+            .onChange(of: postsFocused) { _, now in if !now { reacting = false } }
             .onReceive(NotificationCenter.default.publisher(for: .threadCommand)) { note in   // ⌘J
                 if note.object as? ThreadCommand == .jumpToLatest, nav?.thread == threadId {
                     withAnimation(.snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
@@ -153,6 +179,12 @@ struct ThreadView: View {
             TextField("Title", text: $newTitle)
             Button("Save") { Task { await rename() } }
             Button("Cancel", role: .cancel) {}
+        }
+        .alert("Delete this post?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+            Button("Delete", role: .destructive) { if let m = deleting { Task { await remove(m) } } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("It can't be undone.")
         }
         .sheet(item: $editing) { m in
             EditPostSheet(original: m.body) { body in Task { await save(m, body) } }
@@ -255,6 +287,65 @@ struct ThreadView: View {
                 await model.refreshBoard()
             }
         } catch { failure = LoadFailure(error) }
+    }
+
+    /// The keys while a post is selected (Slack's): move, react, edit, delete, reply, copy, leave.
+    private func postKey(_ press: KeyPress, _ proxy: ScrollViewProxy) -> KeyPress.Result {
+        if press.modifiers.contains(.command) { return .ignored }       // menu shortcuts go through
+        let ids = posts.map(\.id)
+        guard let m = posts.first(where: { $0.id == selected }) ?? posts.last else { return .ignored }
+        func move(_ by: Int) -> KeyPress.Result {
+            reacting = false
+            selected = PostKeys.step(ids, from: selected, by: by)
+            if let selected { withAnimation(.snappy(duration: 0.15)) { proxy.scrollTo(selected) } }
+            return .handled
+        }
+        if reacting, let n = Int(press.characters), (1...MessageRow.quickReactions.count).contains(n) {
+            reacting = false
+            Task { await react(m, MessageRow.quickReactions[n - 1]) }
+            return .handled
+        }
+        switch press.key {
+        case .upArrow: return move(-1)
+        case .downArrow: return move(1)
+        case .escape:
+            if reacting { reacting = false } else { postsFocused = false; nav?.replyFocus = true }
+            return .handled
+        case .leftArrow:
+            postsFocused = false
+            nav?.listFocus = true
+            return .handled
+        case .return:
+            text = PostKeys.reply(to: m, me: model.me?.id, draft: text)
+            postsFocused = false
+            nav?.replyFocus = true
+            return .handled
+        case .delete, .deleteForward:
+            if m.author?.id == model.me?.id && !m.deleted && !m.isDailies { deleting = m }
+            else { model.notice = "You can only delete your own posts" }
+            return .handled
+        default:
+            break
+        }
+        switch press.characters.lowercased() {
+        case "k": return move(-1)
+        case "j": return move(1)
+        case "r": reacting = true
+        case "e":
+            if m.author?.id == model.me?.id && !m.deleted && !m.isDailies { editing = m }
+            else { model.notice = "You can only edit your own posts" }
+        case "l":
+            Pasteboard.copy(PostKeys.link(m))
+            model.notice = "Copied the post's link"
+        case "c":
+            Pasteboard.copy(m.body)
+            model.notice = "Copied the post"
+        case "?":
+            NotificationCenter.default.post(name: .keyMap, object: nil)
+        default:
+            return .ignored
+        }
+        return .handled
     }
 
     /// Pictures for the posts before they scroll into view, and the latest images at viewer size.

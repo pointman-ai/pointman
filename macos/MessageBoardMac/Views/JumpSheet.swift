@@ -271,6 +271,10 @@ struct KeyMapSheet: View {
                 ("⌘0", "Inbox"), ("⌘1–9", "Channels"), ("⌘F", "Search the board")]),
         ("In a list", [("↑↓  or  J K", "Move through the threads"),
                        ("↵", "Reply to the open thread"), ("E", "Needs you: Done"), ("?", "This list")]),
+        ("A post", [("⇧Tab", "Select the newest post (→ from the list, ⌥⌘↑ anywhere)"),
+                    ("↑↓  or  K J", "The post above or below"), ("R  then 1–6", "React"),
+                    ("E", "Edit (yours)"), ("⌫", "Delete (yours)"), ("↵", "Reply"),
+                    ("L  C", "Copy its link, its text"), ("Esc  ←", "Back to typing, to the list")]),
         ("Writing", [("↵", "Send"), ("⌥↵  ⇧↵", "New line"),
                      ("@", "Mention someone: ↑↓ to pick, Tab or ↵ to take"),
                      ("↑", "In an empty box: edit your last post"), ("Esc", "Back to the list; the draft stays")]),
@@ -288,8 +292,8 @@ struct KeyMapSheet: View {
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             HStack(alignment: .top, spacing: 28) {
-                column(Array(Self.groups.prefix(2)))
-                column(Array(Self.groups.dropFirst(2)))
+                column(Array(Self.groups.prefix(3)))
+                column(Array(Self.groups.dropFirst(3)))
             }
         }
         .padding(22)

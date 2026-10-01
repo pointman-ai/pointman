@@ -89,6 +89,9 @@ struct BoardCommands: Commands {
             Button("Attach Files…") { NotificationCenter.default.post(name: .threadCommand, object: ThreadCommand.attach) }
                 .keyboardShortcut("u")
                 .disabled(nav.thread == nil)
+            Button("Select a Post") { nav.postsFocus = true }
+                .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+                .disabled(nav.thread == nil)
             Button("Edit Your Last Post…") { NotificationCenter.default.post(name: .threadCommand, object: ThreadCommand.editLast) }
                 .disabled(nav.thread == nil)
             Button("Jump to Latest") { NotificationCenter.default.post(name: .threadCommand, object: ThreadCommand.jumpToLatest) }

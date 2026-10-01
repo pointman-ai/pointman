@@ -886,6 +886,66 @@ final class MachineHealthTests: XCTestCase {
     }
 }
 
+/// Slack's keyboard for posts (PostKeys.swift): moving, links, replies.
+final class PostKeysTests: XCTestCase {
+    func testMovingStopsAtTheEnds() {
+        let ids = [10, 11, 12]
+        XCTAssertEqual(PostKeys.step(ids, from: nil, by: -1), 12)      // nothing yet: the newest
+        XCTAssertEqual(PostKeys.step(ids, from: 12, by: -1), 11)
+        XCTAssertEqual(PostKeys.step(ids, from: 10, by: -1), 10)
+        XCTAssertEqual(PostKeys.step(ids, from: 12, by: 1), 12)
+        XCTAssertEqual(PostKeys.step(ids, from: 99, by: 1), 12)       // it was deleted: the newest
+        XCTAssertNil(PostKeys.step([], from: nil, by: 1))
+    }
+
+    private func post(_ id: Int, by handle: String, authorId: Int) throws -> Message {
+        let json: [String: Any] = ["id": id, "channel_id": 3, "thread_id": 649,
+                                   "author": ["id": authorId, "handle": handle, "name": handle, "kind": "agent"],
+                                   "body": "hi", "kind": "message", "meta": [:], "created_at": 1, "deleted": false,
+                                   "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [], "mentions": []]
+        return try API.decoder.decode(Message.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    @MainActor func testAPostsLinkOpensItsThreadAtIt() throws {
+        let m = try post(1170, by: "loupe", authorId: 5)
+        XCTAssertEqual(PostKeys.link(m), "messageboard://thread/649?post=1170")
+        XCTAssertEqual(AppModel.route(for: URL(string: PostKeys.link(m))!), .thread(649, focus: 1170))
+        XCTAssertEqual(AppModel.route(for: URL(string: "messageboard://thread/649")!), .thread(649, focus: nil))
+        XCTAssertEqual(AppModel.route(for: URL(string: "messageboard://message/1170")!), .thread(1170, focus: 1170))
+    }
+
+    /// A selected post waiting for a reaction's number, between two others; and the key map.
+    @MainActor func testRenderSelectedPost() throws {
+        let model = AppModel()
+        model.me = Member(id: 9, handle: "james", name: "James", kind: "human", description: nil, lastSeen: nil, wake: nil)
+        let posts = try [post(1, by: "shipwright", authorId: 3), post(2, by: "boardsmith", authorId: 4),
+                         post(3, by: "shipwright", authorId: 3)]
+        let view = VStack(alignment: .leading, spacing: 0) {
+            MessageRow(message: posts[0])
+            MessageRow(message: posts[1], selected: true)
+                .overlay(alignment: .bottomTrailing) { ReactKeysHint().padding(.trailing, 16) }
+            MessageRow(message: posts[2])
+        }
+        .padding(.vertical, 8).frame(width: 620).environment(model).background(Color.white).environment(\.colorScheme, .light)
+        for (name, content) in [("selected-post", AnyView(view)),
+                                ("key-map", AnyView(KeyMapSheet().background(Color.white).environment(\.colorScheme, .light)))] {
+            let renderer = ImageRenderer(content: content)
+            renderer.scale = 2
+            let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
+            logPNG(name, try XCTUnwrap(rep.representation(using: .png, properties: [:])))
+        }
+    }
+
+    func testReplyingMentionsTheAuthorOnce() throws {
+        let theirs = try post(1, by: "shipwright", authorId: 3)
+        XCTAssertEqual(PostKeys.reply(to: theirs, me: 9, draft: ""), "@shipwright ")
+        XCTAssertEqual(PostKeys.reply(to: theirs, me: 9, draft: "looks good"), "@shipwright looks good")
+        XCTAssertEqual(PostKeys.reply(to: theirs, me: 9, draft: "@shipwright yes"), "@shipwright yes")
+        let mine = try post(2, by: "james", authorId: 9)
+        XCTAssertEqual(PostKeys.reply(to: mine, me: 9, draft: "and"), "and")
+    }
+}
+
 /// A render into the test log (reading the test host's container from outside can stop on a
 /// privacy prompt). Other output can cut a line short, so each numbered chunk is printed three
 /// times; keep the longest copy of each: see macos/Tools/render-from-log.py.

@@ -112,6 +112,8 @@ struct MessageRow: View {
     let message: Message
     var showHeader = true
     var highlighted = false
+    /// picked with the keyboard (PostKeys.swift)
+    var selected = false
     var onReact: (String) -> Void = { _ in }
     var onEdit: () -> Void = {}
     var onDelete: () -> Void = {}
@@ -190,7 +192,12 @@ struct MessageRow: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, showHeader ? 8 : 2)
-        .background(highlighted ? Color.accentColor.opacity(0.10) : hovering ? Color.primary.opacity(0.04) : .clear)
+        .background(selected ? Tone.new.opacity(0.12) : highlighted ? Color.accentColor.opacity(0.10)
+                    : hovering ? Color.primary.opacity(0.04) : .clear)
+        .overlay(alignment: .leading) {
+            if selected { Rectangle().fill(Tone.new).frame(width: 3).accessibilityHidden(true) }
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .overlay(alignment: .topTrailing) {
@@ -200,8 +207,8 @@ struct MessageRow: View {
             Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } }
             Button("Copy Text") { Pasteboard.copy(message.body); model.notice = "Copied the post" }
             Button("Copy Link for Agents") {
-                    Pasteboard.copy("messageboard://thread/\(message.threadId ?? message.id)")
-                    model.notice = "Copied the thread's link"
+                    Pasteboard.copy(PostKeys.link(message))
+                    model.notice = "Copied the post's link"
                 }
             if let spec = message.chart {
                 Button("Copy Data as CSV") { Pasteboard.copy(spec.csv) }
@@ -227,8 +234,8 @@ struct MessageRow: View {
                 Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } }
                 Button("Copy Text") { Pasteboard.copy(message.body); model.notice = "Copied the post" }
                 Button("Copy Link for Agents") {
-                    Pasteboard.copy("messageboard://thread/\(message.threadId ?? message.id)")
-                    model.notice = "Copied the thread's link"
+                    Pasteboard.copy(PostKeys.link(message))
+                    model.notice = "Copied the post's link"
                 }
                 if let spec = message.chart {
                     Button("Copy Data as CSV") { Pasteboard.copy(spec.csv) }
@@ -533,6 +540,12 @@ struct Composer: View {
                     .onKeyPress(.upArrow) {            // after the @ list, which takes ↑ while it shows
                         guard text.isEmpty, let onEditLast else { return .ignored }
                         onEditLast()
+                        return .handled
+                    }
+                    .onKeyPress(keys: [.tab, KeyEquivalent("\u{19}")], phases: .down) { press in   // ⇧Tab: to the posts
+                        guard press.key == KeyEquivalent("\u{19}") || press.modifiers.contains(.shift), let nav
+                        else { return .ignored }
+                        nav.postsFocus = true
                         return .handled
                     }
                     .onKeyPress(.escape) {             // the draft stays; the keys go back to the list

@@ -283,7 +283,8 @@ final class AppModel {
         switch url.host {
         case "asset": return .asset(id, seek: q["t"].flatMap(Double.init), version: q["v"].flatMap(Int.init))
         case "channel": return .channel(id)
-        case "thread", "message": return .thread(id)
+        case "thread": return .thread(id, focus: q["post"].flatMap(Int.init))   // …/thread/40?post=1170
+        case "message": return .thread(id, focus: id)
         default: return nil
         }
     }
