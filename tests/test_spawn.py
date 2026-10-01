@@ -248,6 +248,31 @@ def test_typing_slash_lists_the_commands_with_their_choices_now(world):
         assert str(e.value) == "usage: " + usage
 
 
+def test_spawn_suggests_the_folders_each_machine_has_worked_in(world):
+    c, mac, james = world["c"], world["mac"], world["james"]
+
+    def report(machine, cwds):
+        c.post("/api/agent/sessions", headers=mac, json={"machine": machine, "sessions": [
+            {"session_id": f"{machine}-{i}", "name": "x", "cwd": cwd, "status": "idle", "pid": 10 + i}
+            for i, cwd in enumerate(cwds)]})
+
+    report("studio", ["/Users/j/Documents/youtube", "/Users/j/Documents/youtube/", "/Users/j/Documents/board",
+                      "/private/tmp/mb-spike", "/private/var/folders/0d/T/x", "/Users/j/.cache/vault",
+                      "/Users/j", "/private/tmp/claude-501/p/7a3f/scratchpad/ka"])
+    report("nixos", ["/home/j/Documents/board", "/home/j/Documents/board", "/home/j/render"])
+    args = {a["name"]: a for a in {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()
+                                   ["commands"]}["spawn"]["args"]}
+    folder = args["folder"]
+    # each machine's own, most used first, as ~ paths, with temporary, hidden and home left out
+    assert folder["choices_by"] == {"arg": "machine", "values": {
+        "studio": ["~/Documents/youtube", "~/Documents/board"],
+        "nixos": ["~/Documents/board", "~/render"]}}
+    # and all machines together, for apps that don't read choices_by
+    assert folder["choices"][:1] == ["~/Documents/board"] and set(folder["choices"]) == {
+        "~/Documents/youtube", "~/Documents/board", "~/render"}
+    assert folder["optional"] and folder["prefixes"] == ["~", "/"]
+
+
 def test_a_spawned_agent_renames_itself_and_its_machine_follows(world):
     """set_name for an agent on a wake list: the board renames it, and its machine renames its
     wake.toml entry and token file, so a mention of the new name wakes it."""

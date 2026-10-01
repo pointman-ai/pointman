@@ -33,6 +33,38 @@ def machines(conn) -> list[str]:
                                        "ORDER BY MAX(seen_at) DESC")]
 
 
+HOME = re.compile(r"^/(?:Users|home)/[^/]+(?=/|$)")
+NOT_A_PROJECT = re.compile(r"^(?:/private)?/(?:tmp|var/folders)(?:/|$)|/scratchpad(?:/|$)|^~(?:/\.|$)")
+
+
+def folders(conn, limit: int = 20) -> tuple[list[str], dict[str, list[str]]]:
+    """What /spawn's folder suggests: the folders sessions have worked in, as ~ paths, most used first
+    (all machines together, then each known machine's own), leaving out temporary and hidden ones and
+    the home folder itself."""
+    used: dict[str, dict[str, list[float]]] = {}
+    sessions: set[str] = set()                    # each session once, though it's a member and reported too
+    for machine, cwd, t, session in conn.execute(
+            """SELECT machine, cwd, COALESCE(session_seen, last_seen, created_at), session_id FROM members
+               WHERE cwd IS NOT NULL AND machine IS NOT NULL
+               UNION ALL SELECT machine, cwd, seen_at, session_id FROM machine_sessions WHERE cwd IS NOT NULL"""):
+        if session is not None:
+            if session in sessions:
+                continue
+            sessions.add(session)
+        path = HOME.sub("~", cwd.rstrip("/") or "/")
+        if not NOT_A_PROJECT.search(path):
+            used.setdefault(machine, {}).setdefault(path, []).append(t or 0)
+
+    def ranked(paths: dict[str, list[float]]) -> list[str]:
+        return sorted(paths, key=lambda p: (-len(paths[p]), -max(paths[p])))[:limit]
+
+    everywhere: dict[str, list[float]] = {}
+    for paths in used.values():
+        for p, seen in paths.items():
+            everywhere.setdefault(p, []).extend(seen)
+    return ranked(everywhere), {m: ranked(used[m]) for m in machines(conn) if m in used}
+
+
 def parse(text: str) -> tuple[str, ...] | None:
     """'/spawn thumbs codex studio' -> ('spawn', 'thumbs', 'codex', 'studio', None); a last part that
     starts with ~ or / is its folder ('/spawn thumbs claude ~/work/x' -> (…, None, '~/work/x'));
