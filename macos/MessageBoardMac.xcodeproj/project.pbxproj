@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		086A1B877B44B2C1E9221977 /* Vault.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BA5885BD97156483DE9680F /* Vault.swift */; };
 		0D118AAB9BC7D1FF35196878 /* chart-specs.json in Resources */ = {isa = PBXBuildFile; fileRef = 7CFF90CE3F92AF96AEE77E7D /* chart-specs.json */; };
 		1D85CA5CDF8B3140615C1BD4 /* Uploader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3434A0D3F7DD23C24FF9A15F /* Uploader.swift */; };
 		208D9D3884CEA5A4F8E92AF9 /* MacAppTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A055C72C216CF7414F2FFAB /* MacAppTests.swift */; };
@@ -55,6 +56,7 @@
 		08D1D170A10B9C922303DFCA /* MessageBoardMacTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MessageBoardMacTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		0D09E8237E661F1C04BC4292 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		11B2949541CC7B4C98882B84 /* ThreadListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadListView.swift; sourceTree = "<group>"; };
+		1BA5885BD97156483DE9680F /* Vault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Vault.swift; path = ../ios/MessageBoard/Support/Vault.swift; sourceTree = "<group>"; };
 		23440450EA7E43567B67A33F /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		2ABFEC635762DB01074F27B7 /* Board.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Board.swift; sourceTree = "<group>"; };
 		3434A0D3F7DD23C24FF9A15F /* Uploader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Uploader.swift; sourceTree = "<group>"; };
@@ -135,6 +137,7 @@
 				C39513EFB0CEFAED3EF5240A /* Machines.swift */,
 				C5AB8EBAD191E69BB0DB9876 /* PlayerModel.swift */,
 				9DA9D856BF67F6E17623F16B /* TimelineStrip.swift */,
+				1BA5885BD97156483DE9680F /* Vault.swift */,
 				9EF5DE04DEF970079229B965 /* Charts */,
 				C2823E6CACC28CE2F4FD7628 /* Models */,
 			);
@@ -364,6 +367,7 @@
 				C81496EDFF7698124917053D /* ThreadView.swift in Sources */,
 				A96ABC435384ED053555263F /* TimelineStrip.swift in Sources */,
 				1D85CA5CDF8B3140615C1BD4 /* Uploader.swift in Sources */,
+				086A1B877B44B2C1E9221977 /* Vault.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -544,7 +544,7 @@ class Agent:
         if self.bridge and self.resolve_status.get("connected"):
             kinds += ["resolve_render", "resolve_still"]
         if self.secret_key is not None:
-            kinds += ["secret_read", "secret_save"]
+            kinds += ["secret_read", "secret_save", "secret_reseal"]
         kinds.append("spawn")
         for _ in range(20):
             req = self.client.claim(kinds, machine=self.cfg.name)
@@ -592,7 +592,7 @@ class Agent:
         elif kind in ("resolve_render", "resolve_still"):
             self.client.update_request(req["id"], message="waiting for Resolve")
             self.enqueue(Job(kind, request=req, params=params))
-        elif kind in ("secret_read", "secret_save"):
+        elif kind in ("secret_read", "secret_save", "secret_reseal"):
             self.handle_secret(req)
         elif kind == "spawn":
             self.handle_spawn(req)
@@ -640,21 +640,31 @@ class Agent:
                         "or `mb machine approve \"%s\" --fingerprint %s`", fp, self.cfg.name, fp)
 
     def handle_secret(self, req: dict) -> None:
-        """share_secret: read the file and seal it for each machine that may open it. save_secret:
-        open this machine's seal and write it. Neither says a value, even in an error."""
+        """share_secret / store_secret: read the file and seal it for each machine that may open it.
+        save_secret: open this machine's seal and write it. reseal: open this machine's seal and seal
+        it for other machines that may now have it. None of them says a value, even in an error."""
         params, sid = req.get("params") or {}, (req.get("params") or {}).get("secret_id")
         try:
-            path = vault.resolve(str(params.get("path", "")), params.get("cwd"))
             if req["kind"] == "secret_read":
+                path = vault.resolve(str(params.get("path", "")), params.get("cwd"))
                 payload, info = vault.read(path, params.get("keys") or None)
                 keys = self.client.machine_keys(params.get("machines") or [self.cfg.name])
                 seals = {m: vault.seal(payload, pub, sid) for m, pub in keys.items()}
                 posted = self.client.put_secret(sid, seals, info)
                 self._finish(req, "done", f"Shared {info['name']}", {"message_id": posted.get("message_id")})
+            elif req["kind"] == "secret_reseal":
+                payload = vault.unseal(self.client.secret_seal(sid, self.cfg.name)["sealed"], self.secret_key, sid)
+                keys = self.client.machine_keys([m for m in params.get("machines") or [] if m != self.cfg.name])
+                if not keys:
+                    raise vault.SecretError("none of those machines is approved for secrets")
+                kept = self.client.add_seals(sid, {m: vault.seal(payload, pub, sid) for m, pub in keys.items()})
+                self._finish(req, "done", "Sealed for " + ", ".join(kept.get("machines") or []))
             else:
-                sealed = self.client.secret_seal(sid, self.cfg.name)
-                payload = vault.unseal(sealed["sealed"], self.secret_key, sid)
-                self._finish(req, "done", vault.write(payload, path, overwrite=bool(params.get("overwrite"))))
+                path = vault.resolve(str(params.get("path", "")), params.get("cwd"))
+                payload = vault.unseal(self.client.secret_seal(sid, self.cfg.name)["sealed"], self.secret_key, sid)
+                where = vault.destination(payload, path)
+                self._finish(req, "done", vault.write(payload, path, overwrite=bool(params.get("overwrite"))),
+                             {"path": str(where)})
         except vault.SecretError as e:
             self._finish(req, "failed", str(e))
         except ServerError as e:

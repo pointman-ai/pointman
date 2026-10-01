@@ -301,20 +301,58 @@ CREATE TABLE IF NOT EXISTS secrets (
     shared_by INTEGER NOT NULL REFERENCES members(id),
     machine TEXT NOT NULL,                   -- where it was read
     recipients TEXT NOT NULL,                -- member ids that may save it
-    channel_id INTEGER NOT NULL REFERENCES channels(id),
+    channel_id INTEGER REFERENCES channels(id),   -- where it's announced (a vault item may not be)
     thread_id INTEGER REFERENCES messages(id),
     title TEXT,
     text TEXT,
     message_id INTEGER REFERENCES messages(id),   -- the post that announced it
     status TEXT NOT NULL DEFAULT 'reading',  -- reading | ready
     created_at REAL NOT NULL,
-    expires_at REAL                          -- NULL: kept until revoked
+    expires_at REAL,                         -- NULL: kept until revoked
+    item TEXT,                               -- a named secret in the vault (vault_items); NULL: a one-off share
+    version INTEGER                          -- which version of that item
 );
 CREATE TABLE IF NOT EXISTS secret_seals (
     secret_id INTEGER NOT NULL REFERENCES secrets(id),
     machine TEXT NOT NULL,
     sealed TEXT NOT NULL,
     PRIMARY KEY (secret_id, machine)
+);
+-- the vault: named secrets that last, who may use each, and every use (never a value)
+CREATE TABLE IF NOT EXISTS vault_items (
+    name TEXT PRIMARY KEY,                   -- e.g. OPENAI_API_KEY, hetzner-ssh
+    created_by INTEGER NOT NULL REFERENCES members(id),
+    created_at REAL NOT NULL,
+    note TEXT,
+    revoked_at REAL,                         -- set: nothing can be used, and the seals are gone
+    revoked_by TEXT
+);
+CREATE TABLE IF NOT EXISTS vault_access (
+    item TEXT NOT NULL REFERENCES vault_items(name),
+    member_id INTEGER NOT NULL REFERENCES members(id),
+    granted_by INTEGER REFERENCES members(id),
+    granted_at REAL NOT NULL,
+    PRIMARY KEY (item, member_id)
+);
+CREATE TABLE IF NOT EXISTS vault_log (
+    id INTEGER PRIMARY KEY,
+    secret_id INTEGER REFERENCES secrets(id),
+    item TEXT,
+    action TEXT NOT NULL,                    -- stored | saved | run | resealed | granted | ungranted | revoked
+    member_id INTEGER REFERENCES members(id),
+    machine TEXT,
+    detail TEXT,                             -- a path, a command, who for: never a value
+    at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS vault_log_item ON vault_log(item, id);
+CREATE TABLE IF NOT EXISTS vault_tickets (
+    ticket_hash TEXT PRIMARY KEY,            -- one use by `mb vault run`, for a few minutes
+    secret_id INTEGER NOT NULL REFERENCES secrets(id),
+    member_id INTEGER NOT NULL REFERENCES members(id),
+    machine TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    expires_at REAL NOT NULL,
+    used_at REAL
 );
 CREATE TABLE IF NOT EXISTS push_devices (
     token TEXT PRIMARY KEY,
@@ -401,8 +439,10 @@ def migrate(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE machine_keys ADD COLUMN {col}")
         conn.execute("UPDATE machine_keys SET approved_key = public_key, approved_at = updated_at, "
                      "approved_by = 'in use before approvals'")
-    if any(r["name"] == "expires_at" and r["notnull"] for r in conn.execute("PRAGMA table_info(secrets)")):
-        # a secret lasts until revoked unless it was stored with an expiry
+    if any(r["name"] in ("expires_at", "channel_id") and r["notnull"]
+           for r in conn.execute("PRAGMA table_info(secrets)")):
+        # a secret lasts until revoked unless it was stored with an expiry, and a vault item needn't
+        # be announced in a channel
         # (SQLite's way to change a column: a new table, copied, swapped in, with foreign keys off
         # so secret_seals keeps pointing at "secrets")
         cols = ", ".join(r["name"] for r in conn.execute("PRAGMA table_info(secrets)"))
@@ -413,6 +453,9 @@ def migrate(conn: sqlite3.Connection) -> None:
         conn.execute("DROP TABLE secrets")
         conn.execute("ALTER TABLE secrets_new RENAME TO secrets")
         conn.execute("PRAGMA foreign_keys=ON")
+    if "item" not in _columns(conn, "secrets"):
+        for col in ("item TEXT", "version INTEGER"):     # named secrets in the vault
+            conn.execute(f"ALTER TABLE secrets ADD COLUMN {col}")
     if "wake_machine" not in _columns(conn, "members"):
         # each machine says which agents it wakes, without switching off another machine's:
         # those on before belong to the machine whose sessions were seen last

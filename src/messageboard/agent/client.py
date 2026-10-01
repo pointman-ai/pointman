@@ -226,6 +226,13 @@ class Client:
     def put_secret(self, secret_id: int, seals: dict[str, str], info: dict) -> dict:
         return self._call("PUT", f"/api/agent/secrets/{secret_id}", json={"seals": seals, "info": info})
 
+    def add_seals(self, secret_id: int, seals: dict[str, str]) -> dict:
+        return self._call("PUT", f"/api/agent/secrets/{secret_id}/seals", json={"seals": seals, "info": {}})
+
+    def redeem(self, ticket: str, machine: str, command: str) -> dict:
+        return self._call("POST", "/api/agent/vault/redeem", json={"ticket": ticket, "machine": machine,
+                                                                    "command": command}, retries=1)
+
     def secret_seal(self, secret_id: int, machine: str) -> dict:
         return self._call("GET", f"/api/agent/secrets/{secret_id}/seal", params={"machine": machine})
 

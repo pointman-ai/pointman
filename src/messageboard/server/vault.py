@@ -8,22 +8,34 @@ It lasts until revoked, unless it was stored with an expiry (a quick share: an h
 
 Machines: each sends its public key, but nothing is sealed to a key until a person approves it,
 comparing its fingerprint with the one the machine shows (the app, or `mb machine approve`).
+
+The vault: a secret can also be a named item (store_secret), each store a new version, with a
+list of who may use it. A machine that has no seal yet for someone allowed is sealed for by one
+that does (reseal), so nothing is ever opened on the board. Every store, save, run, reseal,
+grant and revoke is logged, with where and by whom, never what.
 """
 
+import hashlib
+import re
+import secrets as tokens
 import sqlite3
 
 from ..agent.vault import fingerprint
 from . import board, db
 
+ITEM_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+TICKET_SECONDS = 300
 
-def create(conn, *, shared_by: int, machine: str, recipients: list[int], channel_id: int,
-           thread_id: int | None, title: str | None, text: str, hours: float | None) -> int:
+
+def create(conn, *, shared_by: int, machine: str, recipients: list[int], channel_id: int | None,
+           thread_id: int | None, title: str | None, text: str, hours: float | None,
+           item: str | None = None, version: int | None = None) -> int:
     t = db.now()
     return conn.execute("""INSERT INTO secrets (shared_by, machine, recipients, channel_id, thread_id, title,
-                                                text, created_at, expires_at)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                                text, created_at, expires_at, item, version)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                         (shared_by, machine, db.dumps(recipients), channel_id, thread_id, title, text, t,
-                         t + max(0.05, hours) * 3600 if hours else None)).lastrowid
+                         t + max(0.05, hours) * 3600 if hours else None, item, version)).lastrowid
 
 
 def get(conn, secret_id: int) -> sqlite3.Row | None:
@@ -38,13 +50,22 @@ def may_save(secret, member_id: int) -> bool:
     return member_id == secret["shared_by"] or member_id in recipients(secret)
 
 
+def may_use(conn, secret, member_id: int) -> bool:
+    """A one-off share: its sharer and recipients. A vault item's version: whoever the item's
+    access list has now (so granting reaches old versions, and revoking ends them)."""
+    if secret["item"]:
+        return may_use_item(conn, secret["item"], member_id)
+    return may_save(secret, member_id)
+
+
 def expired(secret) -> bool:
     return secret["expires_at"] is not None and secret["expires_at"] < db.now()
 
 
 def machines(conn, secret) -> list[str]:
-    """The machines to seal it for: where it was read, and where each recipient's session runs."""
-    ids = recipients(secret)
+    """The machines to seal it for: where it was read, and where each recipient's session runs
+    (for a vault item, everyone on its access list now)."""
+    ids = access(conn, secret["item"]) if secret["item"] else recipients(secret)
     rows = conn.execute(f"SELECT machine FROM members WHERE id IN ({','.join('?' * len(ids))})", ids) if ids else []
     return sorted({secret["machine"], *(r["machine"] for r in rows if r["machine"])})
 
@@ -129,23 +150,33 @@ def ready(conn, secret_id: int, seals: dict[str, str], info: dict) -> int:
     kept = {m: v for m, v in seals.items() if m in allowed}
     if not kept:
         raise board.BoardError(f"no seal for {', '.join(sorted(allowed))}")
-    name = str(info.get("name") or "secret")[:200]
+    name = s["item"] or str(info.get("name") or "secret")[:200]
     for machine, sealed in kept.items():
         conn.execute("INSERT OR REPLACE INTO secret_seals (secret_id, machine, sealed) VALUES (?, ?, ?)",
                      (secret_id, machine, sealed))
-    info = {k: info[k] for k in ("kind", "bytes", "keys") if k in info}
-    mid = board.post(conn, s["channel_id"], s["shared_by"], announcement(conn, s, name), thread_id=s["thread_id"],
-                     title=s["title"], meta={"secret": secret_id}, machine=s["machine"])
+    info = {k: info[k] for k in ("kind", "bytes", "keys", "name") if k in info}
+    conn.execute("UPDATE secrets SET status = 'ready', name = ?, info = ? WHERE id = ?",
+                 (name, db.dumps(info), secret_id))
+    if s["channel_id"] is None:               # a vault item stored without announcing it
+        return None
+    mid = board.post(conn, s["channel_id"], s["shared_by"], announcement(conn, get(conn, secret_id), name),
+                     thread_id=s["thread_id"], title=s["title"], meta={"secret": secret_id}, machine=s["machine"])
     root = board.message(conn, mid)
-    conn.execute("""UPDATE secrets SET status = 'ready', name = ?, info = ?, message_id = ?, thread_id = ?
-                    WHERE id = ?""", (name, db.dumps(info), mid, root["thread_id"] or mid, secret_id))
+    conn.execute("UPDATE secrets SET message_id = ?, thread_id = ? WHERE id = ?",
+                 (mid, root["thread_id"] or mid, secret_id))
     return mid
 
 
 def announcement(conn, s, name: str) -> str:
-    who = ", ".join(f"@{board.member(conn, r)['handle']}" for r in recipients(s))
-    line = (f"🔑 Secret {s['id']}: **{name}**, for {who}. `save_secret({s['id']}, path)` writes it to a file "
-            f"on your machine without showing it to you.")
+    if s["item"]:
+        who = ", ".join(f"@{board.member(conn, r)['handle']}" for r in access(conn, s["item"]))
+        line = (f"🔑 **{name}** v{s['version']} is in the vault, for {who}. `save_secret(\"{name}\", path)` "
+                f"writes it to a file on your machine, or `use_secret(\"{name}\")` hands it to one command, "
+                "without showing it to you.")
+    else:
+        who = ", ".join(f"@{board.member(conn, r)['handle']}" for r in recipients(s))
+        line = (f"🔑 Secret {s['id']}: **{name}**, for {who}. `save_secret({s['id']}, path)` writes it to a file "
+                f"on your machine without showing it to you.")
     if s["expires_at"] is not None:
         minutes = round((s["expires_at"] - s["created_at"]) / 60)
         line += " Expires in " + (f"{minutes} min" if minutes < 120 else f"{round(minutes / 60)} h" if minutes < 2880
@@ -163,3 +194,233 @@ def seal_for(conn, secret_id: int, machine: str) -> str | None:
 def forget_expired(conn) -> None:
     conn.execute("DELETE FROM secret_seals WHERE secret_id IN (SELECT id FROM secrets WHERE expires_at IS NOT NULL "
                  "AND expires_at < ?)", (db.now(),))
+
+
+# ---------------------------------------------------------------- the vault: named secrets
+
+
+def item(conn, name: str) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM vault_items WHERE name = ?", (name,)).fetchone()
+
+
+def access(conn, name: str) -> list[int]:
+    """Who may use an item: whoever stored it first, and everyone granted it."""
+    it = item(conn, name)
+    if it is None or it["revoked_at"] is not None:
+        return []
+    rows = conn.execute("SELECT member_id FROM vault_access WHERE item = ? ORDER BY granted_at", (name,))
+    return list(dict.fromkeys([it["created_by"], *(r["member_id"] for r in rows)]))
+
+
+def may_use_item(conn, name: str, member_id: int) -> bool:
+    return member_id in access(conn, name)
+
+
+def current(conn, name: str) -> sqlite3.Row | None:
+    """An item's newest version that's ready (whether or not it has expired)."""
+    return conn.execute("SELECT * FROM secrets WHERE item = ? AND status = 'ready' ORDER BY version DESC LIMIT 1",
+                        (name,)).fetchone()
+
+
+def store(conn, *, name: str, member_id: int, machine: str, grant: list[int], hours: float | None, note: str,
+          channel_id: int | None, thread_id: int | None, title: str | None, text: str) -> int:
+    """A new version of a named item (made on first store, by whoever stores it: they're on its
+    access list from then on). Only someone on the list can store a new version or grant it.
+    Returns the new version's secret id, still to be read by `machine`."""
+    if not ITEM_NAME.match(name):
+        raise board.BoardError(f"{name!r}: a name is letters, digits, _ . and - (like OPENAI_API_KEY)")
+    it = item(conn, name)
+    t = db.now()
+    if it is not None and it["revoked_at"] is None and not may_use_item(conn, name, member_id):
+        owner = board.member(conn, it["created_by"])["handle"]
+        raise board.BoardError(f"{name} is someone else's: ask @{owner} (or anyone it's shared with) to give "
+                               "you access")
+    if it is None or it["revoked_at"] is not None:
+        conn.execute("""INSERT INTO vault_items (name, created_by, created_at, note) VALUES (?, ?, ?, ?)
+                        ON CONFLICT (name) DO UPDATE SET created_by = excluded.created_by,
+                        created_at = excluded.created_at, note = excluded.note, revoked_at = NULL,
+                        revoked_by = NULL""", (name, member_id, t, note or None))
+    elif note:
+        conn.execute("UPDATE vault_items SET note = ? WHERE name = ?", (note, name))
+    for m in grant:
+        give(conn, name, m, member_id)
+    version = (conn.execute("SELECT MAX(version) FROM secrets WHERE item = ?", (name,)).fetchone()[0] or 0) + 1
+    return create(conn, shared_by=member_id, machine=machine, recipients=access(conn, name), channel_id=channel_id,
+                  thread_id=thread_id, title=title, text=text, hours=hours, item=name, version=version)
+
+
+def give(conn, name: str, member_id: int, by: int) -> bool:
+    """Put someone on an item's access list. True if they weren't on it."""
+    if member_id in access(conn, name):
+        return False
+    conn.execute("INSERT OR IGNORE INTO vault_access (item, member_id, granted_by, granted_at) VALUES (?, ?, ?, ?)",
+                 (name, member_id, by, db.now()))
+    log(conn, "granted", item=name, member_id=by, detail="@" + board.member(conn, member_id)["handle"])
+    return True
+
+
+def take_away(conn, name: str, member_id: int, by: int | None, by_label: str) -> None:
+    """Take someone off an item's access list (its first storer stays: revoke the item instead)."""
+    it = item(conn, name)
+    if it is None or it["revoked_at"] is not None:
+        raise board.BoardError(f"there's no {name} in the vault")
+    if member_id == it["created_by"]:
+        raise board.BoardError(f"@{board.member(conn, member_id)['handle']} stored {name}: revoke it instead")
+    conn.execute("DELETE FROM vault_access WHERE item = ? AND member_id = ?", (name, member_id))
+    log(conn, "ungranted", item=name, member_id=by,
+        detail=f"@{board.member(conn, member_id)['handle']} (by {by_label})")
+
+
+def revoke(conn, name: str, by: int | None, by_label: str) -> list[str]:
+    """Nothing can use the item any more: every version's seals are deleted and the access list
+    emptied. Returns where its versions were saved, so those files can be dealt with too."""
+    it = item(conn, name)
+    if it is None or it["revoked_at"] is not None:
+        raise board.BoardError(f"there's no {name} in the vault")
+    conn.execute("DELETE FROM secret_seals WHERE secret_id IN (SELECT id FROM secrets WHERE item = ?)", (name,))
+    conn.execute("DELETE FROM vault_access WHERE item = ?", (name,))
+    conn.execute("UPDATE vault_items SET revoked_at = ?, revoked_by = ? WHERE name = ?", (db.now(), by_label, name))
+    log(conn, "revoked", item=name, member_id=by, detail=f"by {by_label}")
+    return saved_at(conn, item_name=name)
+
+
+def saved_at(conn, *, item_name: str | None = None, secret_id: int | None = None) -> list[str]:
+    """Where an item (or one version) was written: "path on machine (vN)", newest first."""
+    where, args = ("l.item = ?", [item_name]) if item_name else ("l.secret_id = ?", [secret_id])
+    rows = conn.execute(f"""SELECT l.detail, l.machine, s.version FROM vault_log l
+                            LEFT JOIN secrets s ON s.id = l.secret_id
+                            WHERE {where} AND l.action = 'saved' ORDER BY l.id DESC""", args)
+    out = []
+    for r in rows:
+        line = f"{r['detail']} on {r['machine']}" + (f" (v{r['version']})" if r["version"] else "")
+        if line not in out:
+            out.append(line)
+    return out
+
+
+# ---------------------------------------------------------------- resealing, tickets, the log
+
+
+def holders(conn, secret_id: int) -> list[str]:
+    return [r["machine"] for r in conn.execute("SELECT machine FROM secret_seals WHERE secret_id = ? ORDER BY machine",
+                                               (secret_id,))]
+
+
+def online(conn, machine: str) -> bool:
+    return conn.execute("SELECT 1 FROM agents WHERE last_seen > ? AND json_extract(info, '$.hostname') = ?",
+                        (db.now() - 120, machine)).fetchone() is not None
+
+
+def reseal_source(conn, secret_id: int) -> str | None:
+    """A machine that can seal a secret for another: it holds a seal, is approved, and is online."""
+    approved = machine_keys(conn, holders(conn, secret_id))
+    return next((m for m in approved if online(conn, m)), None)
+
+
+def add_seals(conn, secret_id: int, seals: dict[str, str]) -> list[str]:
+    """Seals a holder made for other machines: kept only for approved machines it may go to, which
+    are those of the people who may use it, and any the board asked for (a reseal request, made
+    only once someone allowed was shown to be working on that machine)."""
+    s = get(conn, secret_id)
+    if s is None or s["status"] != "ready":
+        raise board.BoardError(f"secret {secret_id} isn't ready")
+    asked = {m for r in conn.execute("SELECT params FROM requests WHERE kind = 'secret_reseal' AND status = 'running' "
+                                     "AND json_extract(params, '$.secret_id') = ?", (secret_id,))
+             for m in (db.loads(r["params"], {}) or {}).get("machines") or []}
+    allowed = (set(machines(conn, s)) | asked) & set(machine_keys(conn, list(seals)))
+    for machine in allowed & set(seals):
+        conn.execute("INSERT OR REPLACE INTO secret_seals (secret_id, machine, sealed) VALUES (?, ?, ?)",
+                     (secret_id, machine, seals[machine]))
+    return sorted(allowed & set(seals))
+
+
+def ticket(conn, secret_id: int, member_id: int, machine: str) -> str:
+    """A one-use pass for `mb vault run` on that machine, good for a few minutes: the session
+    that asked for it is who gets logged, and access lists still apply."""
+    t = tokens.token_urlsafe(18)
+    now = db.now()
+    conn.execute("""INSERT INTO vault_tickets (ticket_hash, secret_id, member_id, machine, created_at, expires_at)
+                    VALUES (?, ?, ?, ?, ?, ?)""", (_hash(t), secret_id, member_id, machine, now, now + TICKET_SECONDS))
+    return t
+
+
+def redeem(conn, ticket_: str, machine: str, command: str) -> sqlite3.Row:
+    """Use a ticket (once, on its machine): the secret it opens, if it still may be."""
+    row = conn.execute("SELECT * FROM vault_tickets WHERE ticket_hash = ?", (_hash(ticket_),)).fetchone()
+    if row is None or row["used_at"] is not None or row["expires_at"] < db.now():
+        raise board.BoardError("that ticket isn't valid (used, expired, or never issued): ask for another "
+                               "with use_secret")
+    if row["machine"] != machine:
+        raise board.BoardError(f"that ticket is for {row['machine']}, not {machine}")
+    s = get(conn, row["secret_id"])
+    if s is None or expired(s) or not may_use(conn, s, row["member_id"]):
+        raise board.BoardError("that secret can't be used any more (revoked or expired)")
+    conn.execute("UPDATE vault_tickets SET used_at = ? WHERE ticket_hash = ?", (db.now(), _hash(ticket_)))
+    log(conn, "run", secret=s, member_id=row["member_id"], machine=machine, detail=command[:200] or None)
+    return s
+
+
+def _hash(t: str) -> str:
+    return hashlib.sha256(t.encode()).hexdigest()
+
+
+def log(conn, action: str, *, secret=None, item: str | None = None, member_id: int | None = None,
+        machine: str | None = None, detail: str | None = None) -> None:
+    conn.execute("INSERT INTO vault_log (secret_id, item, action, member_id, machine, detail, at) "
+                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                 (secret["id"] if secret is not None else None, item or (secret["item"] if secret is not None
+                                                                          else None),
+                  action, member_id, machine, detail, db.now()))
+
+
+def on_request_done(conn, req, result: dict | None) -> None:
+    """A machine finished a secrets request: log what it did (paths, never values)."""
+    params = db.loads(req["params"], {}) or {}
+    s = get(conn, params.get("secret_id") or 0)
+    if s is None:
+        return
+    if req["kind"] == "secret_read":
+        log(conn, "stored" if s["item"] else "shared", secret=s, member_id=req["member_id"], machine=req["machine"],
+            detail=f"from {params.get('path')}")
+    elif req["kind"] == "secret_save":
+        log(conn, "saved", secret=s, member_id=req["member_id"], machine=req["machine"],
+            detail=(result or {}).get("path") or params.get("path"))
+    elif req["kind"] == "secret_reseal":
+        log(conn, "resealed", secret=s, member_id=req["member_id"], machine=req["machine"],
+            detail="for " + ", ".join(params.get("machines") or []))
+
+
+# ---------------------------------------------------------------- what people and agents see
+
+
+def item_out(conn, name: str, *, log_limit: int = 50) -> dict:
+    """An item: its versions, who may use it, and its log (no values anywhere)."""
+    it = item(conn, name)
+    if it is None:
+        raise board.BoardError(f"there's no {name} in the vault")
+    handle = lambda mid: board.member(conn, mid)["handle"] if mid else None  # noqa: E731
+    versions = conn.execute("SELECT * FROM secrets WHERE item = ? ORDER BY version DESC", (name,)).fetchall()
+    cur = next((v for v in versions if v["status"] == "ready"), None)
+    info = db.loads(cur["info"], {}) if cur else {}
+    entries = conn.execute("""SELECT l.*, s.version FROM vault_log l LEFT JOIN secrets s ON s.id = l.secret_id
+                              WHERE l.item = ? ORDER BY l.id DESC LIMIT ?""", (name, log_limit)).fetchall()
+    return {
+        "name": name, "note": it["note"], "kind": info.get("kind"), "keys": info.get("keys"),
+        "created_by": handle(it["created_by"]), "created_at": it["created_at"],
+        "revoked_at": it["revoked_at"], "revoked_by": it["revoked_by"],
+        "version": cur["version"] if cur else None,
+        "expires_at": cur["expires_at"] if cur else None, "expired": bool(cur and expired(cur)),
+        "access": [handle(m) for m in access(conn, name)],
+        "machines": holders(conn, cur["id"]) if cur else [],
+        "versions": [{"version": v["version"], "stored_by": handle(v["shared_by"]), "machine": v["machine"],
+                      "at": v["created_at"], "expires_at": v["expires_at"], "status": v["status"]} for v in versions],
+        "log": [{"id": e["id"], "action": e["action"], "version": e["version"], "by": handle(e["member_id"]),
+                 "machine": e["machine"], "detail": e["detail"], "at": e["at"]} for e in entries],
+    }
+
+
+def items(conn, member_id: int | None = None) -> list[dict]:
+    """The vault's items (those a member may use, with member_id), newest activity first."""
+    names = [r["name"] for r in conn.execute("SELECT name FROM vault_items WHERE revoked_at IS NULL")]
+    out = [item_out(conn, n, log_limit=3) for n in names if member_id is None or may_use_item(conn, n, member_id)]
+    return sorted(out, key=lambda i: -(i["log"][0]["at"] if i["log"] else i["created_at"]))

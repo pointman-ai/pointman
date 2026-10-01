@@ -31,6 +31,7 @@ struct SettingsView: View {
                 }
             }
             MachinesSection()
+            VaultSection()
             Section("Notifications") {
                 Toggle("Banners for mentions, DMs and replies in your threads", isOn: $notify)
                     .onChange(of: notify) { _, on in Notifier.enabled = on }

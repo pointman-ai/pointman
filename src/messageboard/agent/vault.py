@@ -166,20 +166,46 @@ def tracked_risk(target: Path) -> bool:
     return r.returncode == 1
 
 
+def destination(payload: bytes, target: Path) -> Path:
+    """Where write puts it: a folder gets the file's own name, or .env for variables."""
+    p = json.loads(payload)
+    return target / (p["name"] if p["kind"] == "file" else ".env") if target.is_dir() else target
+
+
+def environment(payload: bytes) -> dict[str, str]:
+    """A variables payload as an environment for one command (`mb vault run`): values without the
+    quotes they were written with in the .env file."""
+    p = json.loads(payload)
+    if p["kind"] != "env":
+        raise SecretError("that's a whole file, not variables")
+    return {k: _unquote(v) for k, v in p["vars"].items()}
+
+
+def file_bytes(payload: bytes) -> tuple[str, bytes]:
+    p = json.loads(payload)
+    if p["kind"] != "file":
+        raise SecretError("that's variables, not a file")
+    return p["name"], base64.b64decode(p["data"])
+
+
+def _unquote(v: str) -> str:
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+        inner = v[1:-1]
+        return inner.replace('\\"', '"').replace("\\n", "\n") if v[0] == '"' else inner
+    return v
+
+
 def write(payload: bytes, target: Path, *, overwrite: bool = False) -> str:
     """Write an unsealed payload: a file as it was, or variables merged into a .env file (added,
     or replacing ones already set only with overwrite). Says what it did, without values."""
     p = json.loads(payload)
+    target = destination(payload, target)
     if p["kind"] == "file":
-        if target.is_dir():
-            target = target / p["name"]
         if target.exists() and not overwrite:
             raise SecretError(f"{target} already exists (overwrite=True replaces it)")
         _write_private(target, base64.b64decode(p["data"]))
         done = f"Saved {p['name']} to {target} (owner-only)"
     else:
-        if target.is_dir():
-            target = target / ".env"
         new: dict[str, str] = p["vars"]
         lines = target.read_text().splitlines() if target.exists() else []
         clash = [k for k, v in env_vars("\n".join(lines)).items() if k in new and v != new[k]]

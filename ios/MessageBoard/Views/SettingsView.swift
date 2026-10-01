@@ -24,6 +24,7 @@ struct SettingsView: View {
                     Button("Connect to a different server") { pairing = true }
                 }
                 MachinesSection()
+                VaultSection()
                 Section {
                     switch notifications {
                     case .authorized, .provisional, .ephemeral:

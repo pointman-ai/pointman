@@ -88,6 +88,50 @@ struct MachineKey: Codable, Hashable, Identifiable {
     var id: String { machine }
 }
 
+/// A named secret in the vault: who may use it, its versions and every use. Never a value.
+struct VaultItem: Codable, Hashable, Identifiable {
+    let name: String
+    let note: String?
+    let kind: String?                // env | file
+    let keys: [String]?
+    let createdBy: String?
+    let createdAt: Double
+    let revokedAt: Double?
+    let revokedBy: String?
+    let version: Int?
+    let expiresAt: Double?
+    let expired: Bool
+    let access: [String]
+    let machines: [String]
+    let versions: [VaultVersion]
+    let log: [VaultLogEntry]
+    var id: String { name }
+}
+
+struct VaultVersion: Codable, Hashable, Identifiable {
+    let version: Int
+    let storedBy: String?
+    let machine: String
+    let at: Double
+    let expiresAt: Double?
+    let status: String
+    var id: Int { version }
+}
+
+struct VaultLogEntry: Codable, Hashable, Identifiable {
+    let id: Int
+    let action: String               // stored | saved | run | resealed | granted | ungranted | revoked | shared
+    let version: Int?
+    let by: String?
+    let machine: String?
+    let detail: String?
+    let at: Double
+}
+
+struct VaultList: Codable { let items: [VaultItem] }
+
+struct VaultRevoked: Codable { let ok: Bool; let savedAt: [String] }
+
 struct Sync: Codable, Hashable, Identifiable {
     let id: Int
     let path: String

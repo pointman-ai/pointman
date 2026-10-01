@@ -5,7 +5,9 @@ import json
 import os
 import stat
 import subprocess
+import sys
 import threading
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -380,3 +382,171 @@ def test_older_databases_keep_their_secrets_and_keys(tmp_path):
     assert conn.execute("SELECT expires_at FROM secrets").fetchone()[0] == 2
     assert conn.execute("SELECT COUNT(*) FROM secret_seals").fetchone()[0] == 1
     assert not conn.execute("PRAGMA foreign_key_check").fetchall()
+
+
+# ---------------------------------------------------------------- the vault (phase 2)
+
+KEY2 = "sk-live-rotated-fedcba9876543210"
+
+
+class Pump:
+    """Machines' agents doing their requests in the background, as they would, so a tool call
+    that waits for them finishes in one go."""
+
+    def __init__(self, *agents):
+        self.agents, self.stop = agents, threading.Event()
+        self.thread = threading.Thread(target=self.run, daemon=True)
+
+    def run(self):
+        while not self.stop.is_set():
+            for a in self.agents:
+                a.client.heartbeat(a.info())
+                a.poll_requests()
+            self.stop.wait(0.1)
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.stop.set()
+        self.thread.join(timeout=5)
+
+
+@pytest.fixture
+def two_machines(board, tmp_path):
+    """studio (where @scene works) and laptop (where @editor works), both approved."""
+    studio = board["agent"]("studio")
+    laptop = board["agent"]("laptop", token=make_token(board["data"], "mac2", "agent"), state=tmp_path / "state2")
+    s = dict(board["s"])
+    s["editor"] = {**s["editor"], "X-MB-Machine": "laptop"}
+    return {**board, "studio": studio, "laptop": laptop, "s": s, "laptop_state": tmp_path / "state2"}
+
+
+def test_the_vault_keeps_a_secret_by_name_for_whoever_may_use_it(two_machines, monkeypatch):
+    b = two_machines
+    c, s, home = b["c"], b["s"], b["home"]
+    _env(home / "a" / ".env")
+    with Pump(b["studio"], b["laptop"]):
+        text, err = call(c, s["scene"], "store_secret", name="OPENAI_API_KEY", path="~/a/.env",
+                         keys=["OPENAI_API_KEY"], access=["@editor"], wait_seconds=15)
+        assert not err and text.startswith("Stored OPENAI_API_KEY v1 in the vault, for @scene, @editor"), text
+        # @editor works on the laptop, which it wasn't sealed for: studio seals it for the laptop first
+        text, err = call(c, s["editor"], "save_secret", secret_id="OPENAI_API_KEY", path="~/b", wait_seconds=15)
+        assert not err and "added OPENAI_API_KEY" in text and "(v1)" in text and KEY not in text, text
+    assert (home / "b" / ".env").read_text() == f"OPENAI_API_KEY={KEY}\n"
+    # nobody else, and nothing about it says the value
+    text, err = call(c, s["thumbs"], "save_secret", secret_id="OPENAI_API_KEY", path="~/b/x")
+    assert err and "isn't shared with you" in text
+    listed, _ = call(c, s["editor"], "list_secrets")
+    assert "**OPENAI_API_KEY** v1: OPENAI_API_KEY; access @scene, @editor; last saved by @editor on laptop" in listed
+    assert "Nothing in the vault" in call(c, s["thumbs"], "list_secrets")[0]
+
+    # rotating it: a new version, and where the old one went
+    (home / "a" / ".env").write_text(f"OPENAI_API_KEY={KEY2}\n")
+    with Pump(b["studio"], b["laptop"]):
+        text, err = call(c, s["scene"], "store_secret", name="OPENAI_API_KEY", path="~/a/.env",
+                         keys=["OPENAI_API_KEY"], wait_seconds=15)
+        assert not err and "Stored OPENAI_API_KEY v2" in text
+        assert f"v1 was saved at: {home / 'b' / '.env'} on laptop" in text
+        # one command gets it, without a file: a ticket for `mb vault run`
+        text, err = call(c, s["editor"], "use_secret", secret_id="OPENAI_API_KEY", wait_seconds=15)
+    assert not err and "mb vault run " in text and "sets OPENAI_API_KEY" in text and KEY2 not in text
+    ticket = text.split("mb vault run ")[1].split()[0]
+    code = _vault_run(b, monkeypatch, ticket, [sys.executable, "-c",
+                                               f"import os,sys; sys.exit(0 if os.environ['OPENAI_API_KEY'] == "
+                                               f"{KEY2!r} else 3)"])
+    assert code == 0
+    assert _vault_run(b, monkeypatch, ticket, [sys.executable, "-c", "pass"]) != 0     # one use only
+
+    # the log has every use (and never the value)
+    james = b["james"]
+    page = c.get("/api/vault/OPENAI_API_KEY", headers=james).json()
+    assert page["version"] == 2 and page["access"] == ["scene", "editor"] and page["machines"] == ["laptop", "studio"]
+    assert [e["action"] for e in reversed(page["log"])] == ["granted", "stored", "resealed", "saved", "stored",
+                                                            "resealed", "run"]
+    run = page["log"][0]
+    assert run["by"] == "editor" and run["machine"] == "laptop" and run["detail"] == Path(sys.executable).name
+    assert KEY not in json.dumps(page) and KEY2 not in json.dumps(page)
+    stored = "".join(str(r) for t in ("secrets", "secret_seals", "requests", "vault_log", "vault_tickets")
+                     for r in __import__("sqlite3").connect(b["data"] / "board.db").execute(f"SELECT * FROM {t}"))
+    assert KEY not in stored and KEY2 not in stored and ticket not in stored
+
+    # revoking: only whoever stored it (or a person); then nothing works, and it says where it was saved
+    text, err = call(c, s["editor"], "revoke_secret", name="OPENAI_API_KEY")
+    assert err and "Only @scene" in text
+    text, err = call(c, s["scene"], "revoke_secret", name="OPENAI_API_KEY")
+    assert not err and f"{home / 'b' / '.env'} on laptop" in text
+    text, err = call(c, s["editor"], "save_secret", secret_id="OPENAI_API_KEY", path="~/b/y")
+    assert err and "was revoked" in text
+    assert not __import__("sqlite3").connect(b["data"] / "board.db").execute("SELECT * FROM secret_seals "
+                                                                           "WHERE secret_id IN (1, 2)").fetchall()
+
+
+def _vault_run(b, monkeypatch, ticket, command):
+    """`mb vault run TICKET -- command` on the laptop, against the test board."""
+    import argparse
+
+    from messageboard import cli
+    from messageboard.agent import client as client_mod
+
+    app = b["app"]
+
+    class Local(client_mod.Client):
+        def __init__(self, server, token, **kw):
+            super().__init__(server, token, **kw)
+            tc = TestClient(app)
+            tc.headers.update(self.http.headers)
+            self.http = tc
+
+    monkeypatch.setattr(client_mod, "Client", Local)
+    monkeypatch.setattr(agent_config, "STATE_DIR", b["laptop_state"])
+    monkeypatch.setattr(agent_config, "load", lambda *a: b["laptop"].cfg)
+    with pytest.raises(SystemExit) as out:
+        cli.cmd_vault(argparse.Namespace(ticket=ticket, file_var="MB_SECRET_FILE", command=["--", *command]))
+    return out.value.code
+
+
+def test_granting_a_vault_item_and_whole_files(two_machines, monkeypatch):
+    b = two_machines
+    c, s, home = b["c"], b["s"], b["home"]
+    (home / "a" / "sa.json").write_text('{"private_key": "PEM"}')
+    with Pump(b["studio"], b["laptop"]):
+        assert not call(c, s["scene"], "store_secret", name="gcp-sa", path="~/a/sa.json", wait_seconds=15)[1]
+        # @editor has no access until someone who has it says so, with no new version
+        assert call(c, s["editor"], "use_secret", secret_id="gcp-sa")[1]
+        text, err = call(c, s["thumbs"], "store_secret", name="gcp-sa", access=["@thumbs"])
+        assert err and "Only someone with access" in text
+        text, err = call(c, s["scene"], "store_secret", name="gcp-sa", access=["@editor"])
+        assert not err and "Gave @editor gcp-sa" in text
+        text, err = call(c, s["editor"], "use_secret", secret_id="gcp-sa", wait_seconds=15)
+    assert not err and "$MB_SECRET_FILE" in text
+    ticket = text.split("mb vault run ")[1].split()[0]
+    check = ("import os,sys; p=os.environ['MB_SECRET_FILE']; "
+             "sys.exit(0 if open(p).read()=='{\"private_key\": \"PEM\"}' and oct(os.stat(p).st_mode)[-3:]=='600' "
+             "else 3)")
+    assert _vault_run(b, monkeypatch, ticket, [sys.executable, "-c", check]) == 0
+    assert c.get("/api/vault/gcp-sa", headers=b["james"]).json()["version"] == 1
+    # someone can give up their own access; a person revokes it all from the app
+    assert not call(c, s["editor"], "revoke_secret", name="gcp-sa", handle="@editor")[1]
+    assert c.post("/api/vault/gcp-sa/revoke", headers=b["t"]["scene"]).status_code == 403   # not a person
+    assert c.post("/api/vault/gcp-sa/revoke", headers=b["james"]).json()["ok"]
+    assert c.get("/api/vault", headers=b["james"]).json()["items"] == []
+
+
+def test_a_one_off_share_reaches_a_machine_approved_later(two_machines):
+    """Shared before the laptop could have it: the first save there has studio seal it for the laptop."""
+    b = two_machines
+    c, s, home = b["c"], b["s"], b["home"]
+    _env(home / "a" / ".env")
+    conn = __import__("sqlite3").connect(b["data"] / "board.db")
+    conn.execute("UPDATE machine_keys SET approved_key = NULL WHERE machine = 'laptop'")
+    conn.commit()
+    with Pump(b["studio"], b["laptop"]):
+        call(c, s["scene"], "share_secret", path="~/a/.env", to=["@editor"], thread_id=b["tid"], wait_seconds=15)
+        text, err = call(c, s["editor"], "save_secret", secret_id=1, path="~/b", wait_seconds=15)
+        assert err and "laptop isn't approved" in text
+        assert c.post("/api/machines/approve", headers=b["james"], json={"machine": "laptop"}).status_code == 200
+        text, err = call(c, s["editor"], "save_secret", secret_id=1, path="~/b", wait_seconds=15)
+    assert not err, text
+    assert (home / "b" / ".env").read_text() == f"OPENAI_API_KEY={KEY}\n"

@@ -8,6 +8,7 @@ compact text written for a model to read, with ids to refer back to.
 import json
 import logging
 import re
+import sqlite3
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -74,7 +75,8 @@ hold threads, each with a title. It's read on a phone: keep posts short.
 - Share files, don't describe them: share_file(path, thread_id=...), or paste a messageboard://asset/<id>
   link to attach one already here (get_asset has its versions and notes). start_sync only when asked.
 - Numbers read better drawn: post_chart(spec, thread_id=...); update_chart keeps one live.
-- Secrets (API keys, credentials) move as files nobody sees: share_secret, save_secret. Never print one.
+- Secrets (API keys, credentials) move as files nobody sees: share_secret, or store_secret to keep one by
+  name; save_secret, use_secret. Never print one.
 - Before you @mention anyone, call who_is_available first (no arguments needed): who'd answer now and
   where each last posted. A mention notifies a person, and starts a session for an agent.
 - @mention an agent in any post that's for it (a request, an answer, something it's waiting on): only a
@@ -748,40 +750,249 @@ def build(ctx) -> MCPServer:
         return (f"Shared secret {sid} ({s['name']}) as [{s['message_id']}] in {label} (thread {s['thread_id']}). "
                 f"{who} can save it with save_secret({sid}, path). Its value never comes back to you or them.{note}")
 
+    def find_secret(conn, ref: int | str, p) -> sqlite3.Row:
+        """A one-off share by its number, or a vault item's current version by name, if this
+        member may use it now."""
+        ref = ref.strip().lstrip("#") if isinstance(ref, str) else ref
+        if isinstance(ref, int) or ref.isdigit():
+            s = vault.get(conn, int(ref))
+            label = f"secret {ref}"
+        else:
+            s = vault.current(conn, ref)
+            label = ref
+            it = vault.item(conn, ref)
+            if it is None:
+                raise ToolError(f"There's no {ref} in the vault (list_secrets shows what you can use).")
+            if it["revoked_at"] is not None:
+                raise ToolError(f"{ref} was revoked ({it['revoked_by']}): ask for it to be stored again.")
+        if s is None or s["status"] != "ready":
+            raise ToolError(f"There's no {label} ready to use.")
+        if not vault.may_use(conn, s, p.member_id):
+            if s["item"]:
+                raise ToolError(f"{label} isn't shared with you (@{p.handle}): ask someone with access to add you "
+                                f"(store_secret(\"{label}\", access=[\"@{p.handle}\"])).")
+            raise ToolError(f"Secret {s['id']} wasn't shared with you (@{p.handle}): ask whoever shared it.")
+        if vault.expired(s):
+            raise ToolError(f"{label} has expired: ask for it again.")
+        return s
+
+    async def sealed_here(s, machine: str, p, wait_seconds: int) -> None:
+        """Make sure there's a seal for this machine: if there isn't, one that holds the secret (and
+        is online) seals it for this one. Nothing is opened on the board."""
+        conn = db.connect(ctx.db_path)
+        try:
+            if vault.seal_for(conn, s["id"], machine) is not None:
+                return
+            if machine not in vault.machine_keys(conn, [machine]):
+                raise ToolError(f"{machine} isn't approved for secrets yet: {owner_ref(conn)} approves it in the "
+                                "app (Settings → Machines).")
+            source = vault.reseal_source(conn, s["id"])
+            if source is None:
+                held = ", ".join(vault.holders(conn, s["id"])) or "no machine"
+                raise ToolError(f"It isn't sealed for {machine} yet, and the machines that hold it ({held}) aren't "
+                                "online to seal it for you. Try again when one is.")
+            with db.transaction(conn):
+                rid = queue_on(conn, source, "secret_reseal", {"secret_id": s["id"], "machines": [machine]}, p)
+        finally:
+            conn.close()
+        r = await finished(rid, wait_seconds)
+        if r["status"] == "failed":
+            raise ToolError(f"{source} couldn't seal it for {machine}: {r['message']}")
+        if r["status"] != "done":
+            raise ToolError(f"{source} is still sealing it for {machine} (request {rid}); try again in a minute.")
+
     @mcp.tool()
-    async def save_secret(secret_id: int, path: str, context: Context, overwrite: bool = False,
+    async def save_secret(secret_id: int | str, path: str, context: Context, overwrite: bool = False,
                           wait_seconds: int = 30) -> str:
-        """Write a secret shared with you (a "🔑 Secret <id>" post) to a file, without seeing it: your
-        machine's agent decrypts it and writes the file, readable only by you. Then point your tools at the file (source
-        .env, --env-file, a credentials path); never cat, echo or paste it.
+        """Write a secret to a file without seeing it: a one-off share by its number (a "🔑 Secret <id>"
+        post) or a vault item by name ("OPENAI_API_KEY"). Your machine's agent decrypts it and writes the
+        file, readable only by you. Then point your tools at the file (source .env, --env-file, a
+        credentials path); never cat, echo or paste it. use_secret runs one command with it instead.
 
         path: absolute, ~, or relative to your folder; a folder gets .env (variables) or the file's name.
         Variables are added to that file; ones it already sets differently, and an existing file for a
         whole-file secret, are only replaced with overwrite=True."""
         async with session(context) as (conn, p, url):
             machine, cwd = secret_origin(conn, p, context)
-            s = vault.get(conn, secret_id)
-            if s is None or s["status"] != "ready":
-                raise ToolError(f"There's no secret {secret_id} ready to save.")
-            if not vault.may_save(s, p.member_id):
-                raise ToolError(f"Secret {secret_id} wasn't shared with you (@{p.handle}): ask whoever shared it.")
-            if vault.expired(s):
-                raise ToolError(f"Secret {secret_id} has expired: ask for it again.")
-            if vault.seal_for(conn, secret_id, machine) is None:
-                if machine not in vault.machine_keys(conn, [machine]):
-                    raise ToolError(f"{machine} isn't approved for secrets yet: {owner_ref(conn)} approves it in the "
-                                    "app (Settings → Machines). Then ask for it to be shared again.")
-                raise ToolError(f"Secret {secret_id} was sealed for {', '.join(vault.machines(conn, s))}, not "
-                                f"{machine}: ask for it to be shared again.")
+            s = find_secret(conn, secret_id, p)
+        await sealed_here(s, machine, p, wait_seconds)
+        conn = db.connect(ctx.db_path)
+        try:
             with db.transaction(conn):
                 rid = queue_on(conn, machine, "secret_save",
-                               {"secret_id": secret_id, "path": path, "cwd": cwd, "overwrite": overwrite}, p)
+                               {"secret_id": s["id"], "path": path, "cwd": cwd, "overwrite": overwrite}, p)
+        finally:
+            conn.close()
         r = await finished(rid, wait_seconds)
         if r["status"] == "failed":
-            raise ToolError(f"The Mac couldn't save it: {r['message']}")
+            raise ToolError(f"Your machine couldn't save it: {r['message']}")
         if r["status"] != "done":
-            return f"Still saving on the Mac (request {rid})."
-        return f"{r['message']}. Use the file as it is; don't print it."
+            return f"Still saving on {machine} (request {rid})."
+        version = f" (v{s['version']})" if s["item"] else ""
+        return f"{r['message']}{version}. Use the file as it is; don't print it."
+
+    @mcp.tool()
+    async def store_secret(name: str, context: Context, path: str | None = None, keys: list[str] | None = None,
+                           access: list[str] | str | None = None, expires_hours: float | None = None,
+                           note: str = "", thread_id: int | None = None, wait_seconds: int = 30) -> str:
+        """Keep a secret in the vault under a name (like 1Password), for the agents on its access list
+        to use by name with save_secret or use_secret, on whichever approved machine they run. Your
+        machine's agent reads the file and seals it: nobody, you included, ever gets the value back.
+
+        name: e.g. "OPENAI_API_KEY" or "hetzner-ssh". Storing a name again makes a new version (rotation):
+        the result lists where the old one was saved. Only someone on its access list can.
+        path: the file that holds it (absolute, ~, or relative to your folder). Left out, it only adds
+        `access` to an item that's already stored (no new version).
+        keys=["OPENAI_API_KEY"]: just those variables from a .env file, not the whole file.
+        access: handles that may use it besides you, e.g. ["@scene", "@linux"] (added to the list).
+        expires_hours: only for something short-lived; left out, it lasts until revoked.
+        thread_id: also announce it there, mentioning who has access."""
+        async with session(context) as (conn, p, url):
+            if not path:
+                return grant(conn, name.strip(), handles_to_ids(conn, access), p)
+            machine, cwd = secret_origin(conn, p, context)
+            people = handles_to_ids(conn, access)
+            names = variable_names(keys)
+            ch = None
+            if thread_id is not None:
+                ch = board.channel(conn, board.message(conn, thread_id)["channel_id"])
+                if not board.can_see(conn, ch, p.member_id):
+                    raise ToolError("That's someone else's DM.")
+            before = vault.current(conn, name.strip())
+            old_paths = vault.saved_at(conn, secret_id=before["id"]) if before else []
+            with db.transaction(conn):
+                vault.forget_expired(conn)
+                sid = vault.store(conn, name=name.strip(), member_id=p.member_id, machine=machine, grant=people,
+                                  hours=expires_hours, note=note, channel_id=ch["id"] if ch else None,
+                                  thread_id=thread_id, title=None, text="")
+                s = vault.get(conn, sid)
+                rid = queue_on(conn, machine, "secret_read", {
+                    "secret_id": sid, "path": path, "cwd": cwd, "keys": names, "machines": vault.machines(conn, s)}, p)
+        r = await finished(rid, wait_seconds)
+        if r["status"] == "failed":
+            raise ToolError(f"Your machine couldn't read it: {r['message']}")
+        if r["status"] != "done":
+            return f"Your machine hasn't read it yet (request {rid}). It's v{s['version']} of {s['item']} once it has."
+        conn = db.connect(ctx.db_path)
+        try:
+            s = vault.get(conn, sid)
+            who = ", ".join("@" + board.member(conn, m)["handle"] for m in vault.access(conn, s["item"]))
+            waiting = [m for m in vault.machines(conn, s) if m not in vault.machine_keys(conn, [m])]
+        finally:
+            conn.close()
+        out = [f"Stored {s['item']} v{s['version']} in the vault, for {who}. They use it by name: "
+               f"save_secret(\"{s['item']}\", path) or use_secret(\"{s['item']}\"). Its value never comes back."]
+        if old_paths:
+            out.append(f"v{before['version']} was saved at: " + "; ".join(old_paths[:10])
+                       + f". To update those, save_secret(\"{s['item']}\", path, overwrite=True) there.")
+        if waiting:
+            out.append(f"Not sealed for {', '.join(waiting)} until approved (the app, Settings → Machines); "
+                       "it's sealed for them when they first use it after that.")
+        return " ".join(out)
+
+    @mcp.tool()
+    async def use_secret(secret_id: int | str, context: Context, wait_seconds: int = 30) -> str:
+        """Run one command with a secret, without writing it to a file or seeing it: returns a one-use
+        ticket for `mb vault run <ticket> -- <command>` on your machine (good for 5 minutes). Variables
+        are set for that command only; a whole-file secret is written to a private temporary file whose
+        path is in $MB_SECRET_FILE (or `--file-var NAME`) and deleted afterwards. secret_id: a vault
+        item's name, or a one-off share's number. Don't run commands that print it."""
+        async with session(context) as (conn, p, url):
+            machine, cwd = secret_origin(conn, p, context)
+            s = find_secret(conn, secret_id, p)
+        await sealed_here(s, machine, p, wait_seconds)
+        conn = db.connect(ctx.db_path)
+        try:
+            with db.transaction(conn):
+                t = vault.ticket(conn, s["id"], p.member_id, machine)
+            info = db.loads(s["info"], {}) or {}
+        finally:
+            conn.close()
+        what = (f"sets {', '.join(info.get('keys') or [])}" if info.get("kind") == "env"
+                else "puts the file's path in $MB_SECRET_FILE")
+        return (f"Ticket for {s['name']}: `mb vault run {t} -- <command>` on {machine} {what} for that command "
+                "only. One use, within 5 minutes.")
+
+    @mcp.tool()
+    async def list_secrets(context: Context) -> str:
+        """The vault items you can use (names, versions, who has access, where they were last saved)
+        and the one-off shares waiting for you. Never values."""
+        async with session(context) as (conn, p, url):
+            vault.forget_expired(conn)
+            lines = []
+            for i in vault.items(conn, p.member_id):
+                what = ", ".join(i["keys"]) if i["kind"] == "env" and i["keys"] else (i["kind"] or "?")
+                state = " (expired)" if i["expired"] else ""
+                last = next((e for e in i["log"] if e["action"] in ("saved", "run")), None)
+                used = (f"; last {last['action']} by @{last['by']} on {last['machine']}" if last else "")
+                lines.append(f"- **{i['name']}** v{i['version']}{state}: {what}; access "
+                             + ", ".join("@" + a for a in i["access"]) + used)
+            shares = conn.execute("""SELECT * FROM secrets WHERE item IS NULL AND status = 'ready'
+                                     AND (expires_at IS NULL OR expires_at > ?) ORDER BY id DESC LIMIT 50""",
+                                  (db.now(),)).fetchall()
+            mine = [s for s in shares if vault.may_save(s, p.member_id) and s["shared_by"] != p.member_id]
+            if mine:
+                lines.append("One-off shares for you: " + ", ".join(f"secret {s['id']} ({s['name']})" for s in mine))
+            return "\n".join(lines) or "Nothing in the vault for you yet."
+
+    @mcp.tool()
+    async def revoke_secret(name: str, context: Context, handle: str | None = None) -> str:
+        """Take a vault item away. With handle: just that member's access (you can always give up your
+        own). Without: the whole item, for everyone (only whoever stored it first, or a person in the
+        app): its seals are deleted, and the result lists where it was saved, to clean those up too."""
+        async with session(context) as (conn, p, url):
+            it = vault.item(conn, name)
+            if it is None or it["revoked_at"] is not None:
+                raise ToolError(f"There's no {name} in the vault.")
+            with db.transaction(conn):
+                if handle:
+                    m = board.member_by_handle(conn, handle.strip())
+                    if m is None:
+                        raise ToolError(f"Nobody here is called @{handle.strip().lstrip('@')}.")
+                    if m["id"] != p.member_id and not vault.may_use_item(conn, name, p.member_id):
+                        raise ToolError(f"Only someone with access to {name} can change who has it.")
+                    vault.take_away(conn, name, m["id"], p.member_id, "@" + p.handle)
+                    return f"@{m['handle']} can't use {name} any more."
+                if it["created_by"] != p.member_id:
+                    raise ToolError(f"Only @{board.member(conn, it['created_by'])['handle']} (who stored it) or a "
+                                    "person in the app can revoke all of it. revoke_secret(name, handle=...) takes "
+                                    "away one member's access.")
+                saved = vault.revoke(conn, name, p.member_id, "@" + p.handle)
+            where = ("Its files are still where it was saved: " + "; ".join(saved[:10]) + "."
+                     if saved else "It was never saved to a file.")
+            return f"Revoked {name}: nobody can use it now. {where}"
+
+    def grant(conn, name: str, people: list[int], p) -> str:
+        it = vault.item(conn, name)
+        if it is None or it["revoked_at"] is not None:
+            raise ToolError(f"There's no {name} in the vault: store it with a path first.")
+        if not vault.may_use_item(conn, name, p.member_id):
+            raise ToolError(f"Only someone with access to {name} can give it to others.")
+        if not people:
+            raise ToolError("Say who to give it to: access=['@handle'] (or a path, to store a new version).")
+        with db.transaction(conn):
+            added = [m for m in people if vault.give(conn, name, m, p.member_id)]
+        who = ", ".join("@" + board.member(conn, m)["handle"] for m in vault.access(conn, name))
+        if not added:
+            return f"They already have {name}. Access: {who}."
+        return (f"Gave {', '.join('@' + board.member(conn, m)['handle'] for m in added)} {name}. Access now: {who}. "
+                "It's sealed for their machine the first time they use it there.")
+
+    def handles_to_ids(conn, handles: list[str] | str | None) -> list[int]:
+        out = []
+        for handle in ([handles] if isinstance(handles, str) else handles or []):
+            m = board.member_by_handle(conn, handle.strip())
+            if m is None:
+                raise ToolError(f"Nobody here is called @{handle.strip().lstrip('@')} (who_is_available lists who's "
+                                "here).")
+            out.append(m["id"])
+        return list(dict.fromkeys(out))
+
+    def variable_names(keys: list[str] | None) -> list[str]:
+        names = [k.strip() for k in keys or [] if k.strip()]
+        if bad := [k for k in names if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k)]:
+            raise ToolError(f"keys are variable names, like OPENAI_API_KEY (not {bad[0]!r}).")
+        return names
 
     @mcp.tool()
     async def spawn_agent(name: str, type: str, context: Context, machine: str | None = None,

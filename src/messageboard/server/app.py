@@ -182,6 +182,12 @@ class SecretSealsIn(BaseModel):
     info: dict = {}
 
 
+class VaultRedeemIn(BaseModel):
+    ticket: str
+    machine: str
+    command: str = ""
+
+
 class HeartbeatIn(BaseModel):
     info: dict[str, Any] = {}
 
@@ -1324,7 +1330,11 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                       body.message if body.message is not None else r["message"],
                       db.dumps(body.result) if body.result is not None else r["result"], db.now(), rid))
         row = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
-        if body.status in ("done", "failed") and r["status"] != body.status:
+        if r["kind"].startswith("secret_"):
+            # the agent that asked hears back through its tool; the vault logs what was done
+            if body.status == "done" and r["status"] != "done":
+                vault.on_request_done(conn, row, body.result)
+        elif body.status in ("done", "failed") and r["status"] != body.status:
             notifier.send_async(conn_factory=lambda: db.connect(db_path),
                                 title="Mac: " + ("done" if body.status == "done" else "failed"),
                                 body=body.message or r["kind"].replace("_", " "),
@@ -1376,7 +1386,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     def person(p: Principal) -> None:
         if p.kind != "human" and not p.admin:
-            raise HTTPException(403, "only a person approves machines")
+            raise HTTPException(403, "only a person can do that (approve machines, revoke secrets)")
 
     @app.get("/api/machines")
     def list_machine_keys(p: Principal = Depends(viewer), conn=Depends(get_db)):
@@ -1415,6 +1425,67 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         except board.BoardError as e:
             raise HTTPException(400, str(e)) from e
         return {"message_id": mid}
+
+    @app.put("/api/agent/secrets/{sid}/seals")
+    def add_secret_seals(sid: int, body: SecretSealsIn, p: Principal = Depends(agent), conn=Depends(get_db)):
+        """A machine that holds a secret sealed it for others that may now have it (save_secret
+        from a machine it wasn't sealed for): kept for approved machines it may go to."""
+        try:
+            with db.transaction(conn):
+                return {"machines": vault.add_seals(conn, sid, body.seals)}
+        except board.BoardError as e:
+            raise HTTPException(400, str(e)) from e
+
+    @app.post("/api/agent/vault/redeem")
+    def redeem_ticket(body: VaultRedeemIn, p: Principal = Depends(agent), conn=Depends(get_db)):
+        """`mb vault run`: a ticket from use_secret, once, for that machine's seal."""
+        try:
+            with db.transaction(conn):
+                s = vault.redeem(conn, body.ticket, body.machine, body.command)
+        except board.BoardError as e:
+            raise HTTPException(403, str(e)) from e
+        sealed = vault.seal_for(conn, s["id"], body.machine)
+        if sealed is None:
+            raise HTTPException(404, f"it isn't sealed for {body.machine}")
+        return {"secret_id": s["id"], "sealed": sealed}
+
+    # the vault, for people (the apps): names, access, versions and every use, never a value
+
+    @app.get("/api/vault")
+    def vault_items(p: Principal = Depends(viewer), conn=Depends(get_db)):
+        return {"items": vault.items(conn, None if p.kind == "human" else p.member_id)}
+
+    @app.get("/api/vault/{name}")
+    def vault_item(name: str, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        if p.kind != "human" and not vault.may_use_item(conn, name, p.member_id):
+            raise HTTPException(404, f"there's no {name} in the vault")
+        try:
+            return vault.item_out(conn, name, log_limit=500)
+        except board.BoardError as e:
+            raise HTTPException(404, str(e)) from e
+
+    @app.post("/api/vault/{name}/revoke")
+    def vault_revoke(name: str, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        person(p)
+        try:
+            with db.transaction(conn):
+                saved = vault.revoke(conn, name, p.member_id, "@" + p.handle)
+        except board.BoardError as e:
+            raise HTTPException(404, str(e)) from e
+        return {"ok": True, "saved_at": saved}
+
+    @app.delete("/api/vault/{name}/access/{handle}")
+    def vault_take_away(name: str, handle: str, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        person(p)
+        m = board.member_by_handle(conn, handle)
+        if m is None:
+            raise HTTPException(404, f"no member @{handle}")
+        try:
+            with db.transaction(conn):
+                vault.take_away(conn, name, m["id"], p.member_id, "@" + p.handle)
+        except board.BoardError as e:
+            raise HTTPException(400, str(e)) from e
+        return vault.item_out(conn, name)
 
     @app.get("/api/agent/secrets/{sid}/seal")
     def get_secret_seal(sid: int, machine: str, p: Principal = Depends(agent), conn=Depends(get_db)):

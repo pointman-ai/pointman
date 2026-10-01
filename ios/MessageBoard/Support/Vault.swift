@@ -1,0 +1,235 @@
+import SwiftUI
+
+/// Settings → Vault (iPhone and Mac): the secrets agents keep by name (store_secret), who may use
+/// each one, and every store, save, run and reseal. Values never reach the app: only names,
+/// machines and paths. From here you can take someone's access away or revoke a secret.
+struct VaultSection: View {
+    @Environment(AppModel.self) private var model
+    @State private var items: [VaultItem] = []
+    @State private var open: VaultItem?
+    @State private var problem: String?
+
+    var body: some View {
+        Section {
+            if items.isEmpty {
+                Text("Nothing stored yet").foregroundStyle(.secondary)
+            }
+            ForEach(items) { item in
+                Button { open = item } label: {
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(item.name).fontWeight(.medium).foregroundStyle(.primary)
+                            Text(VaultText.summary(item)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                        Spacer()
+                        if item.expired {
+                            Text("Expired").font(.caption).foregroundStyle(.orange)
+                        } else if let v = item.version {
+                            Text("v\(v)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("vault-\(item.name)")
+            }
+            if let problem {
+                Text(problem).font(.caption).foregroundStyle(.red)
+            }
+        } header: {
+            Text("Vault")
+        } footer: {
+            Text("Secrets agents keep by name. They use them without seeing them, on machines you've approved. Every use is logged here; values never are.")
+        }
+        .task { await load() }
+        .sheet(item: $open, onDismiss: { Task { await load() } }) { item in
+            VaultItemSheet(name: item.name)
+        }
+    }
+
+    private func load() async {
+        guard let api = model.api else { return }
+        do {
+            items = try await api.vault()
+            problem = nil
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+}
+
+/// One secret: who has it, its versions, its log, and revoking.
+struct VaultItemSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let name: String
+    @State private var item: VaultItem?
+    @State private var problem: String?
+    @State private var confirmRevoke = false
+    @State private var removing: String?
+    @State private var revokedPaths: [String]?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let item {
+                    Section {
+                        LabeledContent("What", value: VaultText.what(item))
+                        if let v = item.version { LabeledContent("Version", value: "v\(v)") }
+                        if let by = item.createdBy { LabeledContent("Stored first by", value: "@\(by)") }
+                        LabeledContent("Sealed for", value: item.machines.isEmpty ? "–" : item.machines.joined(separator: ", "))
+                        if let e = item.expiresAt {
+                            LabeledContent(item.expired ? "Expired" : "Expires", value: Fmt.ago(e))
+                        }
+                        if let note = item.note, !note.isEmpty { Text(note).font(.callout) }
+                    }
+                    Section {
+                        ForEach(item.access, id: \.self) { handle in
+                            HStack {
+                                Text("@\(handle)")
+                                Spacer()
+                                if handle != item.createdBy {
+                                    Button("Remove", role: .destructive) { removing = handle }
+                                        .buttonStyle(.borderless).font(.callout)
+                                }
+                            }
+                        }
+                    } header: {
+                        Text("Who can use it")
+                    }
+                    Section("Log") {
+                        if item.log.isEmpty { Text("No uses yet").foregroundStyle(.secondary) }
+                        ForEach(item.log) { entry in
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(alignment: .firstTextBaseline) {
+                                    Label(VaultText.action(entry), systemImage: VaultText.icon(entry.action))
+                                        .font(.callout)
+                                    Spacer()
+                                    Text(Fmt.ago(entry.at)).font(.caption).foregroundStyle(.secondary)
+                                }
+                                if let detail = entry.detail, !detail.isEmpty {
+                                    Text(detail).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                        .lineLimit(2).textSelection(.enabled)
+                                }
+                            }
+                        }
+                    }
+                    if item.revokedAt == nil {
+                        Section {
+                            Button("Revoke \(item.name)…", role: .destructive) { confirmRevoke = true }
+                        } footer: {
+                            Text("Deletes every seal, so no agent can use it again. Files it was already saved to stay where they are; revoking lists them.")
+                        }
+                    }
+                } else if problem == nil {
+                    ProgressView()
+                }
+                if let problem {
+                    Text(problem).font(.caption).foregroundStyle(.red)
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle(name)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .task { await load() }
+            .confirmationDialog("Revoke \(name)?", isPresented: $confirmRevoke, titleVisibility: .visible) {
+                Button("Revoke for Everyone", role: .destructive) { Task { await revoke() } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("No agent will be able to use it again.")
+            }
+            .confirmationDialog("Take \(name) away from @\(removing ?? "")?",
+                                isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                                titleVisibility: .visible, presenting: removing) { handle in
+                Button("Remove @\(handle)", role: .destructive) { Task { await remove(handle) } }
+                Button("Cancel", role: .cancel) {}
+            }
+            .alert("Revoked \(name)", isPresented: Binding(get: { revokedPaths != nil },
+                                                            set: { if !$0 { revokedPaths = nil } })) {
+                Button("OK") { dismiss() }
+            } message: {
+                Text(revokedPaths?.isEmpty == false
+                     ? "It's still in these files:\n" + (revokedPaths ?? []).joined(separator: "\n")
+                     : "It was never saved to a file.")
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 480, minHeight: 520)
+        #endif
+    }
+
+    private func load() async {
+        guard let api = model.api else { return }
+        do {
+            item = try await api.vaultItem(name)
+            problem = nil
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+
+    private func remove(_ handle: String) async {
+        guard let api = model.api else { return }
+        do {
+            try await api.removeVaultAccess(name, handle: handle)
+        } catch {
+            problem = error.localizedDescription
+        }
+        await load()
+    }
+
+    private func revoke() async {
+        guard let api = model.api else { return }
+        do {
+            revokedPaths = try await api.revokeVault(name).savedAt
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+}
+
+enum VaultText {
+    static func what(_ item: VaultItem) -> String {
+        if item.kind == "env", let keys = item.keys, !keys.isEmpty { return keys.joined(separator: ", ") }
+        return item.kind == "file" ? "A file" : "–"
+    }
+
+    static func summary(_ item: VaultItem) -> String {
+        let who = item.access.map { "@\($0)" }.joined(separator: ", ")
+        if let last = item.log.first {
+            return "\(who) · \(action(last)) \(Fmt.ago(last.at))"
+        }
+        return who
+    }
+
+    static func action(_ e: VaultLogEntry) -> String {
+        let by = e.by.map { "@\($0)" } ?? "Someone"
+        let on = e.machine.map { " on \($0)" } ?? ""
+        let v = e.version.map { " v\($0)" } ?? ""
+        switch e.action {
+        case "stored": return "\(by) stored\(v)\(on)"
+        case "saved": return "\(by) saved\(v)\(on)"
+        case "run": return "\(by) ran a command with\(v)\(on)"
+        case "resealed": return "Sealed\(v)\(on)"
+        case "granted": return "\(by) gave access"
+        case "ungranted": return "Access taken away"
+        case "revoked": return "Revoked"
+        default: return "\(by) \(e.action)\(v)\(on)"
+        }
+    }
+
+    static func icon(_ action: String) -> String {
+        switch action {
+        case "stored": return "tray.and.arrow.down"
+        case "saved": return "doc.badge.arrow.up"
+        case "run": return "terminal"
+        case "resealed": return "lock.rotation"
+        case "granted": return "person.badge.plus"
+        case "ungranted": return "person.badge.minus"
+        case "revoked": return "xmark.seal"
+        default: return "circle"
+        }
+    }
+}

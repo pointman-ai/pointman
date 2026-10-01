@@ -352,6 +352,58 @@ def cmd_post(args) -> None:
     print(f"posted [{m['id']}] in {ch['title']}")
 
 
+def cmd_vault(args) -> None:
+    """A vault secret for one command, without a file or anyone seeing it: `mb vault run TICKET --
+    cmd …`, with a one-use ticket from the use_secret tool (so the board knows which session asked,
+    and its access list applies). Variables are set for that command only; a whole file goes in a
+    private temporary file (its path in $MB_SECRET_FILE, or --file-var), deleted afterwards."""
+    import json
+    import shutil
+    import tempfile
+
+    from .agent import config, vault
+    from .agent.client import Client, ServerError
+    from .agent.config import STATE_DIR
+
+    command = list(args.command)
+    if command[:1] == ["--"]:
+        command = command[1:]
+    if not command:
+        raise SystemExit("what to run: mb vault run TICKET -- <command>")
+    key_path = STATE_DIR / "secret.key"
+    if not key_path.exists():
+        raise SystemExit(f"this machine has no key for secrets ({key_path}): its agent makes one when it starts")
+    cfg = config.load()
+    try:
+        got = Client(cfg.server, cfg.token).redeem(args.ticket, cfg.name, Path(command[0]).name)
+    except ServerError as e:
+        raise SystemExit(f"mb vault: {e}") from None
+    try:
+        payload = vault.unseal(got["sealed"], vault.load_key(key_path), got["secret_id"])
+    except vault.SecretError as e:
+        raise SystemExit(f"mb vault: {e}") from None
+    env, folder = dict(os.environ), None
+    try:
+        if json.loads(payload)["kind"] == "env":
+            env.update(vault.environment(payload))
+        else:
+            name, data = vault.file_bytes(payload)
+            folder = Path(tempfile.mkdtemp(prefix="mb-secret-"))          # only this user can enter it
+            target = folder / name
+            with os.fdopen(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+                f.write(data)
+            env[args.file_var] = str(target)
+        del payload
+        try:
+            code = subprocess.call(command, env=env)
+        except FileNotFoundError:
+            raise SystemExit(f"mb vault: no command {command[0]!r}") from None
+    finally:
+        if folder:
+            shutil.rmtree(folder, ignore_errors=True)
+    raise SystemExit(code)
+
+
 def cmd_spawn(args) -> None:
     """A new agent that wakes when mentioned: its member, folder, token and wake entry (spawning.py).
     As the admin token's member (you), since the Mac's own posts wake nobody."""
@@ -804,6 +856,15 @@ def main(argv: list[str] | None = None) -> None:
     po.add_argument("--reply-to", type=int)
     po.add_argument("--token")
     po.set_defaults(func=cmd_post)
+
+    va = sub.add_parser("vault", help="use a vault secret without seeing it")
+    vsub = va.add_subparsers(dest="action", required=True)
+    vr = vsub.add_parser("run", help="run one command with a secret: mb vault run TICKET -- cmd …")
+    vr.add_argument("ticket", help="from the use_secret tool (one use, 5 minutes)")
+    vr.add_argument("--file-var", default="MB_SECRET_FILE",
+                    help="for a whole-file secret: the variable that holds its temporary path")
+    vr.add_argument("command", nargs=argparse.REMAINDER, help="-- then the command and its arguments")
+    va.set_defaults(func=cmd_vault)
 
     sp = sub.add_parser("spawn", help="a new agent that wakes when mentioned (Claude Code, Codex or Gemini)")
     sp.add_argument("name", help="its handle, e.g. thumbs")

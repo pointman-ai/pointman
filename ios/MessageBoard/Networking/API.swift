@@ -242,6 +242,16 @@ struct API {
 
     func syncs() async throws -> [Sync] { try await get("/api/syncs") }
 
+    // the vault: named secrets, who may use them, and every use (never a value)
+    func vault() async throws -> [VaultItem] { (try await get("/api/vault") as VaultList).items }
+    func vaultItem(_ name: String) async throws -> VaultItem { try await get("/api/vault/\(name)") }
+    func revokeVault(_ name: String) async throws -> VaultRevoked {
+        try await send("POST", "/api/vault/\(name)/revoke", [String: String]())
+    }
+    func removeVaultAccess(_ name: String, handle: String) async throws {
+        try await delete("/api/vault/\(name)/access/\(handle)")
+    }
+
     // machines that hold secrets for their agents: approved by a person, after comparing fingerprints
     func machineKeys() async throws -> [MachineKey] { try await get("/api/machines") }
     func approveMachine(_ machine: String, fingerprint: String) async throws -> MachineKey {
