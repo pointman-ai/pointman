@@ -196,7 +196,7 @@ Top to bottom, `ThreadView` draws:
 2. **Sync notice.** For an auto-synced thread, the synced path and a **Stop** button (`DELETE /api/syncs/{id}`).
 3. **Posts.** `MessageRow`, with a `DayDivider` between days. Consecutive posts by one author within 5 minutes share a header. A thread opens at your first unread post, under a "12 new" line (`Support/ReadPlace.swift`: worked out from the thread's `unread` before opening marks it read), unless it was opened at a post (`focus`).
 4. **Your unsent posts** (`Support/Outbox.swift`). Sending puts the post here at once, greyed, from `model.outbox[thread]`, and empties the box. When the board has it, it becomes a normal post. If it fails it stays as "Not sent" with the reason, **Retry**, **Edit** (back into the reply box) and **Delete**, even if you leave the thread.
-5. **Working rows.** `WorkingRow` for each active run in this thread (`GET /api/runs?active=true&channel_id=`, filtered to the thread), with `AgentRun.headline` ("Scene: Running the tests"), elapsed time, steps and **Stop** (`POST /api/runs/{id}/cancel`).
+5. **Working rows**, pinned just above the composer, where **Stop** is in reach. `WorkingRow` for each active run in this thread (`GET /api/runs?active=true&channel_id=`, filtered to the thread), with `AgentRun.headline` ("Scene: Running the tests"), elapsed time, steps and **Stop** (`POST /api/runs/{id}/cancel`). When the agent gave an estimate in one of its posts during the run ("About 40 min", "~1 h"), the row shows "14 of ~40 min" with a bar, orange and "running long" past 1.5× it (`Support/Estimate.swift`).
 6. **Composer** (section 6).
 
 A failed reaction, edit, delete, rename, unpin or Stop shows as a notice (`model.notice`), never silently.

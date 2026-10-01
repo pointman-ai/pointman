@@ -363,10 +363,6 @@ struct ThreadView: View {
                                     onEdit: { edit(post) },
                                     onDelete: { _ = model.unqueue(post.id, in: threadId) })
                     }
-                    ForEach(runs) { run in
-                        WorkingRow(run: run) { Task { await stop(run) } }
-                        .padding(.vertical, 4)
-                    }
                     Color.clear.frame(height: 1).id("bottom")
                 }
                 .padding(.bottom, 8)
@@ -385,14 +381,26 @@ struct ThreadView: View {
                 }
             }
             .jumpToLatest(posts: posts, proxy: proxy)
-            .safeAreaInset(edge: .bottom) {
-                Composer(text: $text, pending: $pending, placeholder: "Reply",
-                         mentions: MentionContext(thread: threadId, channel: thread?.channelId), sending: false) {
-                    guard let id = send() else { return }
-                    Task {
-                        try? await Task.sleep(for: .milliseconds(50))
-                        withAnimation { proxy.scrollTo("bottom") }
-                        await deliver(id)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    if !runs.isEmpty {                // agents at work: just above the reply box, with Stop
+                        VStack(spacing: 6) {
+                            ForEach(runs) { run in
+                                WorkingRow(run: run, end: Estimate.end(of: run, posts: posts)) { Task { await stop(run) } }
+                            }
+                        }
+                        .padding(.top, 8)
+                        .frame(maxWidth: .infinity)
+                        .background(.bar)
+                    }
+                    Composer(text: $text, pending: $pending, placeholder: "Reply",
+                             mentions: MentionContext(thread: threadId, channel: thread?.channelId), sending: false) {
+                        guard let id = send() else { return }
+                        Task {
+                            try? await Task.sleep(for: .milliseconds(50))
+                            withAnimation { proxy.scrollTo("bottom") }
+                            await deliver(id)
+                        }
                     }
                 }
             }

@@ -639,6 +639,65 @@ final class JumpTests: XCTestCase {
     }
 }
 
+/// The working row against the agent's own estimate (Estimate, RunPace: shared with iOS).
+final class EstimateTests: XCTestCase {
+    func testEstimatesInAgentsWords() {
+        XCTAssertEqual(Estimate.minutes(in: "On it: the hand cursor on everything clickable. About 40 min."), 40)
+        XCTAssertEqual(Estimate.minutes(in: "About 25 minutes, then I'll relaunch the app."), 25)
+        XCTAssertEqual(Estimate.minutes(in: "I'll post here when it's deployed (~1 h)."), 60)
+        XCTAssertEqual(Estimate.minutes(in: "about an hour"), 60)
+        XCTAssertEqual(Estimate.minutes(in: "Around 20–30 min, Mac first"), 30)
+        XCTAssertNil(Estimate.minutes(in: "boardsmith couldn't finish this: stopped after 30 minutes"))
+        XCTAssertNil(Estimate.minutes(in: "a stalled part retries after about 30 s"))
+    }
+
+    private func run(started: Double, handle: String = "shipwright") -> AgentRun {
+        AgentRun(id: 1, handle: handle, name: "Shipwright", channelId: 1, threadId: 1, triggerMessageId: nil,
+                 status: "running", sessionId: nil, startedAt: started, finishedAt: nil, costUsd: nil, error: nil,
+                 summary: nil, activity: nil, steps: nil)
+    }
+
+    private func post(_ body: String, by handle: String, at: Double) -> Message {
+        Message(id: Int(at), channelId: 1, threadId: 1,
+                author: Member(id: 3, handle: handle, name: handle, kind: "agent", description: nil, lastSeen: nil, wake: nil),
+                body: body, kind: "message", meta: [:], createdAt: at, editedAt: nil, deleted: false, replyCount: 0,
+                lastReplyAt: nil, attachments: [], attachmentCount: 0, reactions: [], mentions: [])
+    }
+
+    func testTheRunsOwnLatestEstimateCounts() {
+        let r = run(started: 1000)
+        let posts = [post("About 90 min", by: "shipwright", at: 500),          // an earlier run
+                     post("About 15 min", by: "boardsmith", at: 1010),         // someone else
+                     post("On it. About 40 min.", by: "shipwright", at: 1030)]
+        XCTAssertEqual(Estimate.end(of: r, posts: posts), 1030 + 40 * 60)
+        let pace = RunPace(run: r, end: Estimate.end(of: r, posts: posts), now: 1000 + 14 * 60)
+        XCTAssertEqual(pace?.label, "14 of ~41 min")
+        XCTAssertEqual(pace?.late, false)
+        XCTAssertEqual(RunPace(run: r, end: 1000 + 40 * 60, now: 1000 + 70 * 60)?.label, "70 of ~40 min, running long")
+        XCTAssertNil(RunPace(run: r, end: nil))
+    }
+
+    /// On time and running long (the PNG path is printed).
+    @MainActor func testRenderWorkingRows() throws {
+        let model = AppModel()
+        let now = Date().timeIntervalSince1970
+        let view = VStack(spacing: 6) {
+            WorkingRow(run: run(started: now - 14 * 60), end: now + 26 * 60) {}
+            WorkingRow(run: run(started: now - 70 * 60, handle: "boardsmith"), end: now - 30 * 60) {}
+        }
+        .padding(.vertical, 8).frame(width: 560).environment(model).background(Color.white).environment(\.colorScheme, .light)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
+        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("working-rows.png")
+        try png.write(to: url)
+        print("render:", url.path)
+        // also in the log: the container is the test host's, and reading it from outside can prompt
+        print("render-png-base64 working-rows:", png.base64EncodedString())
+    }
+}
+
 @MainActor private enum UploadState {
     static func failed() -> PendingUpload {
         let p = PendingUpload(name: "photo.jpg", kind: "image")

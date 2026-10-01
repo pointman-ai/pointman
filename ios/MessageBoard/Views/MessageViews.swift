@@ -710,6 +710,8 @@ struct PendingChip: View {
 struct WorkingRow: View {
     @Environment(AppModel.self) private var model
     let run: AgentRun
+    /// when it said it would be done (Estimate.end), for "14 of ~40 min" and a bar
+    var end: Double? = nil
     var onStop: () -> Void
 
     var body: some View {
@@ -719,7 +721,10 @@ struct WorkingRow: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(run.headline)
                         .font(.subheadline.weight(.medium))
-                    Text(run.detail).font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(2)
+                    let pace = RunPace(run: run, end: end)
+                    Text(detail(pace)).font(.caption.monospacedDigit())
+                        .foregroundStyle(pace?.late == true ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary)).lineLimit(2)
+                    if let pace { PaceBar(pace: pace).frame(maxWidth: 180).padding(.top, 3) }
                 }
                 Spacer()
                 if run.status == "running" {
@@ -732,5 +737,13 @@ struct WorkingRow: View {
             .padding(.horizontal, 12)
         }
         .accessibilityElement(children: .combine)
+    }
+
+    /// "14 of ~40 min · 29 steps" against its estimate, else "7:12 · 29 steps".
+    private func detail(_ pace: RunPace?) -> String {
+        guard let pace else { return run.detail }
+        var bits = [pace.label]
+        if let steps = run.steps, steps > 0 { bits.append(steps == 1 ? "1 step" : "\(steps) steps") }
+        return bits.joined(separator: " · ")
     }
 }
