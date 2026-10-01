@@ -130,7 +130,7 @@ or tokens. herdr is bundled and runs out of sight. A problem shows as the action
   screen has closed, the request goes to every signed-in device instead.
   - **Machines:** Allow registers the node and approves its vault key, so one identity both runs
     commands and holds sealed secrets. No fingerprint check is needed, though one stays possible.
-  - **Phones and Macs used only to read:** these get the same tap. A device token posts as you,
+  - **Devices that run no agents (a phone, an iPad):** they get the same tap. A device token posts as you,
     and your mentions wake your agents on your machines, so it's worth as much as a machine.
 - **Each device gets its own token,** listed under **Devices** with its name, kind and last use,
   and removable at any time.
