@@ -15,6 +15,7 @@ struct ThreadListView: View {
     @State private var hasMore = false
     @State private var loaded = false
     @State private var error: String?
+    @FocusState private var listFocused: Bool
 
     var body: some View {
         List(selection: Binding(get: { nav.thread }, set: {
@@ -36,10 +37,19 @@ struct ThreadListView: View {
             }
         }
         .listStyle(.inset)
+        .focused($listFocused)
         .onKeyPress(.return) {                // ↑↓ move through the threads; Return goes to the reply box
             guard nav.thread != nil else { return .ignored }
             nav.replyFocus = true
             return .handled
+        }
+        .onChange(of: nav.listFocus, initial: true) { _, back in   // Esc in the reply box
+            guard back else { return }
+            nav.listFocus = false
+            listFocused = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .nextUnread)) { note in
+            openUnread((note.object as? Int) ?? 1)
         }
         .navigationTitle(channel?.title ?? "")
         .navigationSubtitle(channel.map { "\($0.threadCount ?? threads.count) threads" } ?? "")
@@ -114,6 +124,18 @@ struct ThreadListView: View {
         try? await api.markRead(channel: channelId, upTo: newest)
         await load()
         await model.refreshBoard()
+    }
+
+    /// ⌥↓ / ⌥↑: the next thread down (or up) the list with something new; past the last one, the
+    /// next channel with something new.
+    private func openUnread(_ step: Int) {
+        let here = threads.firstIndex { $0.id == nav.thread }
+        let order = step > 0 ? Array(threads[((here ?? -1) + 1)...]) : Array(threads[..<(here ?? 0)].reversed())
+        if let t = order.first(where: { $0.unread > 0 }) {
+            nav.show(thread: t.id)
+        } else if let c = model.channels.first(where: { $0.unread > 0 && $0.id != channelId }) {
+            nav.sidebar = .channel(c.id)
+        }
     }
 }
 
@@ -206,6 +228,7 @@ struct InboxListView: View {
     @State private var selection: Int?
     @State private var error: String?
     @State private var loaded = false
+    @FocusState private var listFocused: Bool
 
     var body: some View {
         List(selection: Binding(get: { selection }, set: {
@@ -218,10 +241,16 @@ struct InboxListView: View {
             }
         }
         .listStyle(.inset)
+        .focused($listFocused)
         .onKeyPress(.return) {
             guard selection != nil else { return .ignored }
             nav.replyFocus = true
             return .handled
+        }
+        .onChange(of: nav.listFocus, initial: true) { _, back in
+            guard back else { return }
+            nav.listFocus = false
+            listFocused = true
         }
         .navigationTitle("Inbox")
         .navigationSubtitle(model.inboxUnread > 0 ? "\(model.inboxUnread) new" : "")

@@ -471,6 +471,8 @@ struct Composer: View {
     var placeholder: String
     var sending: Bool
     var mentions = MentionContext()
+    /// ↑ in an empty box: edit your last post here (Slack)
+    var onEditLast: (() -> Void)? = nil
     var onSend: () -> Void
     @State private var importing = false
     @State private var picker = MentionPicker()
@@ -514,6 +516,17 @@ struct Composer: View {
                     .onKeyPress(.return, phases: .down) { press in
                         guard press.modifiers.contains(.shift) || press.modifiers.contains(.option) else { return .ignored }
                         text += "\n"
+                        return .handled
+                    }
+                    .onKeyPress(.upArrow) {            // after the @ list, which takes ↑ while it shows
+                        guard text.isEmpty, let onEditLast else { return .ignored }
+                        onEditLast()
+                        return .handled
+                    }
+                    .onKeyPress(.escape) {             // the draft stays; the keys go back to the list
+                        guard let nav else { return .ignored }
+                        focused = false
+                        nav.listFocus = true
                         return .handled
                     }
                     .modifier(PasteAttachments(active: focused, pending: $pending))

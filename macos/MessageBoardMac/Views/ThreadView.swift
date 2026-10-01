@@ -80,7 +80,10 @@ struct ThreadView: View {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 Composer(text: $text, pending: $pending, placeholder: "Reply to \(thread?.title ?? "the thread")",
-                         sending: false, mentions: MentionContext(thread: threadId, channel: thread?.channelId)) {
+                         sending: false, mentions: MentionContext(thread: threadId, channel: thread?.channelId),
+                         onEditLast: {
+                             editing = posts.last { $0.author?.id == model.me?.id && !$0.deleted && !$0.isDailies }
+                         }) {
                     guard let id = send() else { return }
                     Task {
                         try? await Task.sleep(for: .milliseconds(50))

@@ -97,8 +97,24 @@ struct BoardCommands: Commands {
                     .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
             }
             Divider()
+            // Slack's ⌥↓ / ⌥↑: the next or previous thread with something new, in the open channel
+            Button("Next Unread Thread") { nextUnread(1) }
+                .keyboardShortcut(.downArrow, modifiers: .option)
+            Button("Previous Unread Thread") { nextUnread(-1) }
+                .keyboardShortcut(.upArrow, modifiers: .option)
+            Divider()
             Button("Search") { NotificationCenter.default.post(name: .focusSearch, object: nil) }
                 .keyboardShortcut("f")
+        }
+    }
+
+    /// In a channel, its thread list picks the thread (it has the order and the counts). Anywhere
+    /// else, or with nothing new left there, the next channel with something new opens.
+    private func nextUnread(_ step: Int) {
+        if case .channel = nav.sidebar {
+            NotificationCenter.default.post(name: .nextUnread, object: step)
+        } else if let c = model.channels.first(where: { $0.unread > 0 }) {
+            nav.sidebar = .channel(c.id)
         }
     }
 }
@@ -109,4 +125,6 @@ extension Notification.Name {
     static let newDM = Notification.Name("mb.newDM")
     static let refresh = Notification.Name("mb.refresh")
     static let focusSearch = Notification.Name("mb.focusSearch")
+    /// object: 1 for the next unread thread, -1 for the previous one
+    static let nextUnread = Notification.Name("mb.nextUnread")
 }
