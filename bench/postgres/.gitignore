@@ -1,0 +1,4 @@
+snap.db
+bench-sqlite.db*
+testcluster/
+__pycache__/
