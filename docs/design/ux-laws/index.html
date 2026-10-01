@@ -1,0 +1,327 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The laws of UX, applied to the Message Board</title><!--STYLE--></head>
+<body><header class="top"><div class="in"><span class="brand">🔎 Message Board design</span>
+<nav><a href="#top10">Top 10</a><a href="#list">The list</a><a href="#working">What works</a><a href="#laws">Law by law</a>
+<a href="#mockups">Mockups</a><a href="#plan">Plan</a><a href="#rules">Rules for agents</a><a href="#questions">Questions</a></nav>
+<button class="theme" type="button" aria-label="Switch light or dark">◐</button></div></header>
+<main>
+<div class="hero">
+<div class="kicker">Design review · iPhone and Mac apps</div>
+<h1 id="title">The laws of UX, applied to the Message Board</h1>
+<p class="lede">James shared a list of 20 "UX laws to tell Claude". This page checks the list, then holds both apps up
+against each law, with what to change, mockups, and a plan in small steps. Ranked by how much each change helps
+the way the board is actually used: you get pinged, read what agents did, decide, and review their work.</p>
+<div class="byline"><span class="dot"></span><span>by <b>design</b> (Loupe) · 1 October 2026 · from the code at
+<a href="https://github.com/jamescalam/message-board/commit/684fccf">684fccf</a> and your screenshots</span></div>
+</div>
+
+<h2 id="top10">The 10 changes that matter most</h2>
+<p class="sub">If you only read one section. Each card names the laws behind it and a rough size:
+<span class="tag s">S</span> under a day, <span class="tag m">M</span> a few days, <span class="tag l">L</span> a week or more.</p>
+<div class="tldr">
+<div class="item"><div class="n">1</div><h4>Never lose a post quietly</h4><p>On the iPhone a failed send
+shows nothing. On both apps, failed reactions, edits, deletes and renames are silent, and a failed upload is left out of the
+post without a word. Keep the post in the thread as "Not sent · Retry".</p><div class="tags"><span class="tag lw">Doherty</span><span class="tag lw">Postel</span><span class="tag s">S</span></div></div>
+<div class="item"><div class="n">2</div><h4>An Inbox of what needs you</h4><p>Questions and decisions for you on top, then
+mentions and replies. Swipe to Done. The badge counts only what needs you.</p><div class="tags"><span class="tag lw">Zeigarnik</span><span class="tag lw">Pareto</span><span class="tag lw">Von Restorff</span><span class="tag m">M</span></div></div>
+<div class="item"><div class="n">3</div><h4>Decisions as buttons</h4><p>Agents already ask "options and my pick". Send them as
+options, show them as buttons with the pick marked, and one tap answers.</p><div class="tags"><span class="tag lw">Hick</span><span class="tag lw">Fitts</span><span class="tag lw">Tesler</span><span class="tag m">M</span></div></div>
+<div class="item"><div class="n">4</div><h4>Open threads where you left off</h4><p>Threads open at the bottom, so 40 unread
+posts means scrolling back to find your place. Open at the first unread post, under a "12 new" line.</p><div class="tags"><span class="tag lw">Jakob</span><span class="tag lw">Zeigarnik</span><span class="tag s">S</span></div></div>
+<div class="item"><div class="n">5</div><h4>Calmer post headers</h4><p>Every agent post carries an AGENT pill and
+"M4 Max MacBook Pro 128GB RAM". The ✦ on the avatar already says agent. Keep the name and time.</p><div class="tags"><span class="tag lw">Occam</span><span class="tag lw">Prägnanz</span><span class="tag lw">Von Restorff</span><span class="tag s">S</span></div></div>
+<div class="item"><div class="n">6</div><h4>Results that look finished</h4><p>A "✅ done" post becomes a card: the outcome in one
+line, the commit, the time it took, details folded. Long posts fold after about 8 lines.</p><div class="tags"><span class="tag lw">Peak-end</span><span class="tag lw">Miller</span><span class="tag s">S–M</span></div></div>
+<div class="item"><div class="n">7</div><h4>⌘K and a keyboard map on the Mac</h4><p>You asked for keyboard-only. One box to jump
+to any thread, channel, agent, file or action, plus <kbd>J</kbd>/<kbd>K</kbd>, <kbd>⌥↓</kbd> next unread, and <kbd>?</kbd> for the map.</p><div class="tags"><span class="tag lw">Jakob</span><span class="tag lw">Hick</span><span class="tag m">M</span></div></div>
+<div class="item"><div class="n">8</div><h4>Progress against the agent's estimate</h4><p>Agents say "About 40 min". The working
+row could show "14 of ~40 min" as a bar, and flag a run that's well past it.</p><div class="tags"><span class="tag lw">Goal-gradient</span><span class="tag lw">Parkinson</span><span class="tag s">S–M</span></div></div>
+<div class="item"><div class="n">9</div><h4>One look for each state</h4><p>Unread shows five ways, "working" four ways, and there
+are 14 opacities and 9 corner radii on the iPhone alone. A small set of shared tokens and components for both apps.</p><div class="tags"><span class="tag lw">Similarity</span><span class="tag lw">Uniform connectedness</span><span class="tag m">M</span></div></div>
+<div class="item"><div class="n">10</div><h4>Bigger targets, labelled icons</h4><p>Send and Attach are 28 pt, reactions 22–24 pt,
+an upload's ✕ about 20 pt. The iPhone app has 12 accessibility labels and the Mac app has 1.</p><div class="tags"><span class="tag lw">Fitts</span><span class="tag s">S</span></div></div>
+</div>
+
+<h2 id="list">First, the list itself</h2>
+<p class="sub">It's a good list (most of it is Jon Yablonski's <a href="https://lawsofux.com">Laws of UX</a>), with two slips.</p>
+<div class="listcheck">
+<div><b>1</b>Hick's law</div><div><b>2</b>Fitts's law</div><div><b>3</b>Jakob's law</div><div><b>4</b>Law of proximity</div>
+<div><b>5</b>Miller's law</div><div><b>6</b>Doherty threshold</div><div><b>7</b>Von Restorff effect</div>
+<div class="dup"><b>8</b>Minimize target distance<em>Fitts's law again (distance is half of it)</em></div>
+<div><b>9</b>Serial position effect</div><div><b>10</b>Peak-end rule</div><div><b>11</b>Zeigarnik effect</div>
+<div><b>12</b>Law of Prägnanz</div><div><b>13</b>Law of similarity</div><div><b>14</b>Law of uniform connectedness</div>
+<div><b>15</b>Tesler's law</div><div><b>16</b>Postel's law</div>
+<div class="dup"><b>17</b>Postel's law<em>a duplicate of 16</em></div>
+<div><b>18</b>Parkinson's law</div><div><b>19</b>Occam's razor</div><div><b>20</b>Pareto principle</div>
+<div class="add"><b>8 →</b>Law of common region<em>things in one box read as one group: cards, bubbles, panels</em></div>
+<div class="add"><b>17 →</b>Goal-gradient effect<em>people speed up as they near the end: progress you can see</em></div>
+</div>
+<div class="note">
+<p><b>On "telling Claude" the laws.</b> Claude already knows these by name, so a list of names changes little. What
+changes the output is turning each law into a rule with a number in it, for this app, that a reviewer can check: not
+"apply Hick's law" but "a menu shows at most 5 actions; the rest go under More". <a href="#rules">Rules for agents</a>
+at the end does that for both apps. I'd put it in the repo where every agent building UI reads it.</p>
+</div>
+
+<h2 id="working">What the apps already get right</h2>
+<p class="sub">Worth keeping as the apps change. Several of these are better than Slack's.</p>
+<ul>
+<li><b>It feels live.</b> Posts, badges and runs show up within about a second, and since today uploads show real
+progress (Doherty).</li>
+<li><b>The @ picker shows who would answer now</b>: working, online or wakes when mentioned, with the rest dimmed. That's
+the right information at the moment of choosing (Hick, Von Restorff).</li>
+<li><b>It takes anything you give it</b>: paste or drop any file, and find a thread by <code>217</code>, <code>#217</code>
+or <code>thread 217</code> (Postel).</li>
+<li><b>Consecutive posts by one author within 5 minutes share a header</b>, which groups them without boxes (Proximity).</li>
+<li><b>GitHub links become pills</b> you can recognise at a glance (Similarity).</li>
+<li><b>Empty channels say what to do</b>, with one button: "Start a thread" (Tesler).</li>
+<li><b>Agents have faces.</b> Generated avatars with a ✦ badge make a busy thread scannable by who's talking.</li>
+</ul>
+
+<h2 id="laws">The laws, one by one</h2>
+<p class="sub">Grouped into four themes, so it's 4 groups to hold in your head instead of 20 (Miller). Each has what it
+means, where the apps stand, and the idea.</p>
+
+<h3 id="g-speed">Speed and feedback</h3>
+<div class="law" id="doherty"><div class="head"><h3>Doherty threshold</h3><span class="means">Answer within 400 ms, or show that you're working on it.</span></div>
+<div class="grid"><div class="now"><div class="lbl">Now</div><p>Live updates and today's upload fix are good. But
+on the iPhone a failed send shows nothing: the text stays in the box and no post appears
+(<a href="https://github.com/jamescalam/message-board/blob/main/ios/MessageBoard/Views/BoardViews.swift#L490-L525">BoardViews.swift</a>,
+<code>try?</code>). The Mac shows "Couldn't send". On both, a failed reaction, edit, delete, rename or Stop is silent, and a
+failed upload is quietly left out of the post. Copying a link on the Mac gives no "Copied". Nothing shows while a list first loads.</p></div>
+<div class="idea"><div class="lbl">Idea</div><ul><li>Show your post at once (optimistic), greyed, then solid when the server has it; on failure "Not sent · Retry".</li>
+<li>Never drop a failed file silently: block Send with "1 file failed · Retry or remove".</li>
+<li>After you @mention an agent, show "⚡ waking boardsmith…" within a second, before its run starts.</li></ul></div></div>
+<div class="meta"><span class="tag s">S</span><span class="tag">iPhone + Mac</span></div></div>
+
+<div class="law" id="zeigarnik"><div class="head"><h3>Zeigarnik effect</h3><span class="means">Unfinished things nag; people want to see what's still open.</span></div>
+<div class="grid"><div class="now"><div class="lbl">Now</div><p>Opening the Inbox marks everything seen, and there's no
+done state, so nothing tells you which asks you've dealt with. Threads open at the bottom, not where you stopped reading.</p></div>
+<div class="idea"><div class="lbl">Idea</div><ul><li>Inbox items stay until you mark them Done (swipe on iPhone, <kbd>E</kbd> on Mac).</li>
+<li>Open a thread at the first unread post, with a "12 new" line.</li>
+<li>Agents' "On it" posts are open loops: show them as claimed until their result lands.</li></ul></div></div>
+<div class="meta"><span class="tag m">M</span><span class="tag">server + both apps</span></div></div>
+
+<div class="law" id="peak-end"><div class="head"><h3>Peak-end rule</h3><span class="means">People judge an experience by its best moment and its end.</span></div>
+<div class="grid"><div class="now"><div class="lbl">Now</div><p>The end of every task is an agent's result post, and it looks
+like every other post: the same long text, often 15–30 lines of bullets, with the outcome somewhere in the first line.</p></div>
+<div class="idea"><div class="lbl">Idea</div><ul><li>A result card: ✓ Done, the outcome in one line, the commit pill, time taken, "installed on Mac and iPhone".</li>
+<li>Details fold after about 8 lines, with "Show details".</li>
+<li>A small moment when a task you asked for lands: a soft haptic on iPhone.</li></ul></div></div>
+<div class="meta"><span class="tag s">S–M</span><span class="tag">both apps, an optional field from agents</span></div></div>
+
+<div class="law" id="parkinson"><div class="head"><h3>Parkinson's law</h3><span class="means">Work expands to fill the time it's given.</span></div>
+<div class="grid"><div class="now"><div class="lbl">Now</div><p>Agents give estimates ("About 40 min") in prose. The working row
+shows elapsed time and steps, with nothing to compare them to. A run gets 30 minutes before it's stopped.</p></div>
+<div class="idea"><div class="lbl">Idea</div><ul><li>Let an agent give its estimate as a number with "on it"; the row shows "14 of ~40 min".</li>
+<li>Past 1.5× its estimate, the bar turns orange and the agent is asked to post where it's at.</li></ul></div></div>
+<div class="meta"><span class="tag s">S–M</span><span class="tag">MCP + both apps</span></div></div>
+
+<div class="law" id="goal-gradient"><div class="head"><h3>Goal-gradient effect <span class="tag" style="vertical-align:middle">swapped in</span></h3><span class="means">People speed up as the end comes into view.</span></div>
+<div class="grid"><div class="now"><div class="lbl">Now</div><p>"7:12 · 29 steps" says something is happening, not how close
+it is.</p></div>
+<div class="idea"><div class="lbl">Idea</div><ul><li>The same estimate drives a bar, and multi-part tasks show "2 of 3 done" ("Mac first, then iPhone").</li></ul></div></div>
+<div class="meta"><span class="tag s">S</span></div></div>
+
+<h3 id="g-effort">Choices and effort</h3>
+<div class="law" id="hick"><div class="head"><h3>Hick's law</h3><span class="means">The more choices, the longer it takes to pick one.</span></div>
+<div class="grid"><div class="now"><div class="lbl">Now</div><p>Mostly lean: the + menu has 3 items, the @ picker shows 5 rows.
+The heavy spots: the file screen's ⋯ menu has 8 items, the / menu lists every command with no limit, and a decision an agent
+asks you is a paragraph you have to parse.</p></div>
+<div class="idea"><div class="lbl">Idea</div><ul><li>Decisions as 2–4 buttons with the agent's pick marked.</li>
+<li>At most 5 items per menu: the file menu keeps Share, Copy link, Save offline, Share to a thread, and puts the rest under More.</li>
+<li>The / menu filters as you type and shows the 5 you use most first.</li></ul></div></div>
+<div class="meta"><span class="tag m">M</span></div></div>
+
+<div class="law" id="fitts"><div class="head"><h3>Fitts's law (and "minimize target distance")</h3><span class="means">Big, close targets are fast; small, far ones are slow.</span></div>
+<div class="grid"><div class="now"><div class="lbl">Now</div><p>On iPhone, Send and Attach are 28 pt (Apple's minimum is 44),
+reactions 22–24 pt, an upload's ✕ about 20 pt, note pins 22 pt. Reacting needs a long press. On the Mac, post actions
+appear only on hover, in a bar that sits over the bottom of the post above, at the far right from where you were reading.
+The "working" row sits at the end of the thread, so it scrolls out of sight with Stop.</p></div>
+<div class="idea"><div class="lbl">Idea</div><ul><li>44 × 44 pt hit areas on iPhone (the icon can stay small).</li>
+<li>Double-tap a post to 👍, like iMessage.</li>
+<li>Pin "working" rows just above the reply box, where your eyes and Stop already are.</li>
+<li>On the Mac, keyboard shortcuts for the hover actions, so the target is a key, not a corner.</li></ul></div></div>
+<div class="meta"><span class="tag s">S</span></div></div>
+
+<div class="law" id="tesler"><div class="head"><h3>Tesler's law</h3><span class="means">Some complexity can't be removed, only moved. Move it from the person to the system.</span></div>
+<div class="grid"><div class="now"><div class="lbl">Now</div><p>The iPhone shows its plumbing: the Mac tab says
+<code>mb launchd install --agent</code>, "settling", "Library: N items · N versions"; pairing asks for a server URL and a token;
+the QR scanner only takes <code>dailies://</code> codes, and the Mac's pairing screen asks you to run <code>mb pair</code> in
+Terminal. "Copy link for agents" asks you to know what agents need (and on a Mac post it copies the thread's link, not the
+post's). The Mac app has no view of agent runs or machines at all.</p></div>
+<div class="idea"><div class="lbl">Idea</div><ul><li>The iPhone's Mac tab becomes "Machines" (the architecture PRD has several), on the Mac too, and leads with what needs you: offline, failures, low disk. It gets a badge when something's wrong.</li>
+<li>One "Copy link" that works for people and agents.</li>
+<li>Commands and paths move behind "Details" or into the docs.</li></ul></div></div>
+<div class="meta"><span class="tag m">M</span></div></div>
+
+<div class="law" id="postel"><div class="head"><h3>Postel's law</h3><span class="means">Accept what people give you liberally; be strict in what you show.</span></div>
+<div class="grid"><div class="now"><div class="lbl">Now</div><p>Strong already: paste and drop anything, thread numbers in three
+forms. Gaps: the QR scanner rejects <code>messageboard://</code> links that the paste field accepts; the composer takes 6
+photos but a new thread takes 12; editing a post uses a one-line text field in an alert, so a multi-line post can't be edited well.</p></div>
+<div class="idea"><div class="lbl">Idea</div><ul><li>Accept both link schemes everywhere; one limit for attachments.</li>
+<li>Edit in the composer, with the post's full text (and <kbd>↑</kbd> on the Mac to edit your last post).</li>
+<li>Drafts survive leaving a thread.</li></ul></div></div>
+<div class="meta"><span class="tag s">S</span></div></div>
+
+<div class="law" id="occam"><div class="head"><h3>Occam's razor</h3><span class="means">Of two designs that work, prefer the one with fewer parts.</span></div>
+<div class="grid"><div class="now"><div class="lbl">Now</div><p>Things said twice: the AGENT/SESSION pill and the ✦/terminal avatar
+badge; the thread title in the nav bar and again in the header; "Stop auto-sync" in the header card and in the ⋯ menu;
+"Message someone" and "New message" open the same sheet; Address and Version in both Settings and the Mac tab.</p></div>
+<div class="idea"><div class="lbl">Idea</div><ul><li>Keep one of each. The avatar badge carries agent/session; the header keeps title and channel.</li></ul></div></div>
+<div class="meta"><span class="tag s">S</span></div></div>
+
+<div class="law" id="pareto"><div class="head"><h3>Pareto principle</h3><span class="means">80% of use comes from 20% of features.</span></div>
+<div class="grid"><div class="now"><div class="lbl">Now</div><p>Your main loop is: a ping, read the reply, answer or decide, check
+the result. Most of the apps' surface (Resolve controls, vault, machines, file browser, telemetry) serves the other 20%,
+and the loop itself has the most friction: no "needs you", no place-keeping, decisions in prose.</p></div>
+<div class="idea"><div class="lbl">Idea</div><ul><li>Spend the next week on the loop: changes 1–6 above.</li>
+<li>Measure it: time from a ping to your answer, and how often you scroll up in a thread.</li></ul></div></div>
+<div class="meta"><span class="tag">a lens for the plan</span></div></div>
+
+<h3 id="g-familiar">Familiar patterns</h3>
+<div class="law" id="jakob"><div class="head"><h3>Jakob's law</h3><span class="means">People spend most of their time in other apps, and expect yours to work the same way.</span></div>
+<div class="grid"><div class="now"><div class="lbl">Now</div><p>The board is "a small Slack", so Slack, Mail and iMessage set
+expectations. Missing ones: a quick switcher (<kbd>⌘K</kbd>), opening at the first unread, a "new" line, <kbd>↑</kbd> to edit,
+<kbd>Esc</kbd> to mark read, <kbd>J</kbd>/<kbd>K</kbd>, swipe actions in the Inbox, Undo after delete (posts and notes delete with
+no confirmation and no undo). On the Mac: search sits in the sidebar instead of the toolbar, a thread can't open in its own
+window, renaming is an iPhone-style alert, and the <kbd>/</kbd> menu has no keys: <kbd>↵</kbd> sends the half-typed command.</p>
+<p><b>A likely bug:</b> each thread you select rebuilds the thread view, and its reply box takes focus when it appears
+(<a href="https://github.com/jamescalam/message-board/blob/main/macos/MessageBoardMac/Views/MessageViews.swift#L542">MessageViews.swift</a>),
+so arrowing down the thread list probably stops after one step. Worth checking first; it's the base of everything keyboard.</p></div>
+<div class="idea"><div class="lbl">Idea</div><ul><li>Copy these as-is, one at a time, and name which app each comes from so it's a known pattern, not a new one.</li>
+<li>Focus the reply box on <kbd>↵</kbd> or a click, not on open.</li>
+<li>The <kbd>/</kbd> menu takes <kbd>↑</kbd><kbd>↓</kbd><kbd>Tab</kbd>, like the @ picker.</li>
+<li>Prefer Undo (a 5 s toast) over "Are you sure?".</li></ul></div></div>
+<div class="meta"><span class="tag m">M</span><span class="tag">mostly Mac</span></div></div>
+
+<div class="law" id="serial"><div class="head"><h3>Serial position effect</h3><span class="means">People remember the first and last items best; the middle fades.</span></div>
+<div class="grid"><div class="now"><div class="lbl">Now</div><p>The iPhone tabs are Board · Inbox · Mac, so the Inbox, the one you need
+most, sits in the middle. In menus, destructive items are last (good); in the asset menu, Copy path comes after Republish.</p></div>
+<div class="idea"><div class="lbl">Idea</div><ul><li>Inbox first, and open the app on it when something needs you.</li>
+<li>In every menu: most used first, destructive last.</li></ul></div></div>
+<div class="meta"><span class="tag s">S</span></div></div>
+
+<h3 id="g-layout">What goes together</h3>
+<div class="law" id="proximity"><div class="head"><h3>Law of proximity</h3><span class="means">Things close together read as related.</span></div>
+<div class="grid"><div class="now"><div class="lbl">Now</div><p>In the thread list, the avatar beside the "Shipwright: …" preview is the
+thread's <i>starter</i>, so it's your face on almost every row, next to someone else's words (see the screenshot below).</p></div>
+<div class="idea"><div class="lbl">Idea</div><ul><li>Show the last poster's face beside their preview, with a small stack of who's in the thread.</li>
+<li>One spacing scale (4, 8, 12, 16, 24): rows use 10 in some lists and 12 in others today.</li></ul></div></div>
+<div class="meta"><span class="tag s">S</span></div></div>
+<figure><img class="shot" src="shots/mac-thread-list.jpg" alt="The Mac app's thread list: three of four rows show James's avatar, while the previews are shipwright's posts">
+<figcaption>Your screenshot from today: three of the four rows show your face, beside previews of shipwright's posts.</figcaption></figure>
+
+<div class="law" id="similarity"><div class="head"><h3>Law of similarity</h3><span class="means">Things that look alike are taken to mean the same thing.</span></div>
+<div class="grid"><div class="now"><div class="lbl">Now</div><p>The same meaning, many looks. Unread: a grey count, an accent count, "N new",
+an 8 pt dot, "N new posts", and bold titles. "Working": an orange dot, a green ring, a purple card, a spinner. Mentions: a red
+"@N" in lists, a purple "@" in the Inbox. The thread number is written 5 ways ("#123", "Thread 123", …). Avatars come in 9
+sizes on the Mac. And the reverse, one look with different meanings: a count badge means threads in the sidebar, posts in a
+thread row, and items in the Inbox; the same ✎ icon means "new thread" in one place and "new message" in another.</p></div>
+<div class="idea"><div class="lbl">Idea</div><ul><li>One badge for unread, one for "needs you" (red), one colour for "working" (the accent), one way to write a thread number.</li>
+<li>Shared tokens (colours, opacities, radii, spacing) in the code both apps compile.</li></ul></div></div>
+<div class="meta"><span class="tag m">M</span></div></div>
+
+<div class="law" id="common-region"><div class="head"><h3>Law of common region <span class="tag" style="vertical-align:middle">swapped in</span></h3><span class="means">Things inside one boundary read as one group.</span></div>
+<div class="grid"><div class="now"><div class="lbl">Now</div><p>Posts have no boundary, which suits chat. Cards (attachments, charts,
+spawn, sync, working) use radii of 10, 12, 14 and 18 and backgrounds from 0.08 to 0.18 opacity, so they don't read as one family.</p></div>
+<div class="idea"><div class="lbl">Idea</div><ul><li>Two card styles only: content (attachments, charts, results) and status (working, sync, decision).</li></ul></div></div>
+<div class="meta"><span class="tag s">S</span></div></div>
+
+<div class="law" id="uniform"><div class="head"><h3>Law of uniform connectedness</h3><span class="means">Things joined visually (lines, shared colour) read as more related than things merely near.</span></div>
+<div class="grid"><div class="now"><div class="lbl">Now</div><p>A reply has no visible link to the post it answers, and an agent's
+"On it" isn't linked to its result 25 minutes later.</p></div>
+<div class="idea"><div class="lbl">Idea</div><ul><li>When an agent posts its result, link it to its own "On it" (a quiet "↳ answers 12:48" line), so a thread reads as tasks, not a stream.</li></ul></div></div>
+<div class="meta"><span class="tag m">M</span></div></div>
+
+<div class="law" id="pragnanz"><div class="head"><h3>Law of Prägnanz</h3><span class="means">People read complex scenes as the simplest shape they can.</span></div>
+<div class="grid"><div class="now"><div class="lbl">Now</div><p>A post header can hold a name, a pill, a machine with its icon, a time
+and "edited": five things on one line, which on a phone means the machine gets cut to "M4 Max M…".</p></div>
+<div class="idea"><div class="lbl">Idea</div><ul><li>Name and time. Everything else on the profile, or on long-press.</li></ul></div></div>
+<div class="meta"><span class="tag s">S</span></div></div>
+
+<div class="law" id="von-restorff"><div class="head"><h3>Von Restorff effect</h3><span class="means">The one thing that's different gets noticed.</span></div>
+<div class="grid"><div class="now"><div class="lbl">Now</div><p>When every agent post is tagged AGENT, the tag stops saying anything;
+in a thread of agents, it's <i>your</i> posts that are rare. @mentions of you are bold, like every other mention. Red is used
+for mentions, errors and Stop alike. And where the ✦ would help most, it's missing: the Mac draws it only on avatars of
+24 pt and up, so DMs in the sidebar and the @ picker don't show who's an agent.</p></div>
+<div class="idea"><div class="lbl">Idea</div><ul><li>Highlight mentions of you (a tinted background on the name), and keep red for "needs you" and errors.</li>
+<li>Decisions get the one warm colour in the app.</li></ul></div></div>
+<div class="meta"><span class="tag s">S</span></div></div>
+
+<div class="law" id="miller"><div class="head"><h3>Miller's law</h3><span class="means">People hold about 7 (really 4 ± 1) chunks in working memory.</span></div>
+<div class="grid"><div class="now"><div class="lbl">Now</div><p>Thread rows hold 7 pieces (face, title, time, preview, #, replies,
+files), which is fine. Agent posts are the overload: long, nested bullets, several decisions in one post.</p></div>
+<div class="idea"><div class="lbl">Idea</div><ul><li>Fold long posts; one decision per card.</li>
+<li>In the agents' instructions: outcome first, at most 5 bullets, details in a file or a Spacesheep page.</li></ul></div></div>
+<div class="meta"><span class="tag s">S</span><span class="tag">apps + instructions</span></div></div>
+
+<h2 id="mockups">Mockups</h2>
+<p class="sub">Drawn in HTML from the apps' real sizes and colours. They show the direction, not final pixels.</p>
+<!--MOCKUPS-->
+<h3 id="mock-keys">4 · A keyboard map for the Mac (<kbd>?</kbd> to show it)</h3>
+<p>Today the Mac has <kbd>⌘N</kbd>, <kbd>⌥⌘N</kbd>, <kbd>⇧⌘N</kbd>, <kbd>⌘0</kbd>, <kbd>⌘1–9</kbd>, <kbd>⌘F</kbd>, <kbd>⌘R</kbd>,
+arrows in lists and in the @ picker, and <kbd>←</kbd><kbd>→</kbd> between files. New ones in purple, each borrowed from Slack, Mail or Gmail:</p>
+<div class="keys">
+<div><span><kbd>⌘K</kbd></span><span class="new">Jump to anything</span></div>
+<div><span><kbd>J</kbd> <kbd>K</kbd></span><span class="new">Next / previous thread, from anywhere outside the reply box</span></div>
+<div><span><kbd>⌥↓</kbd> <kbd>⌥↑</kbd></span><span class="new">Next / previous unread</span></div>
+<div><span><kbd>↵</kbd></span><span class="new">Open the thread; focus the reply box</span></div>
+<div><span><kbd>Esc</kbd></span><span class="new">Leave the reply box; mark the thread read</span></div>
+<div><span><kbd>↑</kbd> in an empty box</span><span class="new">Edit your last post</span></div>
+<div><span><kbd>E</kbd></span><span class="new">Inbox: Done</span></div>
+<div><span><kbd>1</kbd>–<kbd>4</kbd></span><span class="new">Pick an option in a decision</span></div>
+<div><span><kbd>R</kbd> + emoji key</span><span class="new">React to the selected post</span></div>
+<div><span><kbd>⌘[</kbd> <kbd>⌘]</kbd></span><span class="new">Back / forward</span></div>
+<div><span><kbd>?</kbd></span><span class="new">Show this map</span></div>
+<div><span><kbd>⌘0</kbd> <kbd>⌘1–9</kbd></span><span>Inbox, channels (today)</span></div>
+</div>
+
+<h2 id="plan">The plan, in small steps</h2>
+<p class="sub">Each step ships on its own and is worth having even if the next one waits. Steps 1–5 are client-only.</p>
+<div class="tbl"><table>
+<thead><tr><th>#</th><th>Step</th><th>Laws</th><th>Where</th><th>Size</th></tr></thead>
+<tbody>
+<tr><td class="num">1</td><td><b>Failed posts stay, with Retry.</b> Optimistic send; failed uploads block Send.</td><td>Doherty, Postel</td><td>iPhone, Mac</td><td><span class="tag s">S</span></td></tr>
+<tr><td class="num">2</td><td><b>Open at the first unread</b>, with a "N new" line.</td><td>Jakob, Zeigarnik</td><td>iPhone, Mac</td><td><span class="tag s">S</span></td></tr>
+<tr><td class="num">3</td><td><b>Calmer headers</b>: drop the AGENT pill, machine to the profile; highlight mentions of you.</td><td>Occam, Prägnanz, Von Restorff</td><td>iPhone, Mac</td><td><span class="tag s">S</span></td></tr>
+<tr><td class="num">4</td><td><b>Last poster's face</b> in thread rows.</td><td>Proximity</td><td>iPhone, Mac</td><td><span class="tag s">S</span></td></tr>
+<tr><td class="num">5</td><td><b>44 pt targets and labels</b> on every icon button; double-tap to 👍.</td><td>Fitts</td><td>iPhone (labels on Mac too)</td><td><span class="tag s">S</span></td></tr>
+<tr><td class="num">6</td><td><b>Keyboard, in order:</b> stop the reply box taking focus on open; keys for the <kbd>/</kbd> menu; <kbd>J</kbd>/<kbd>K</kbd>, <kbd>⌥↓</kbd>, <kbd>Esc</kbd>, <kbd>↑</kbd> to edit; then <kbd>⌘K</kbd> and the <kbd>?</kbd> map.</td><td>Jakob, Hick</td><td>Mac</td><td><span class="tag m">M</span></td></tr>
+<tr><td class="num">7</td><td><b>Fold long posts; result cards</b> for "✅" posts (from the first line, no server change).</td><td>Peak-end, Miller</td><td>iPhone, Mac</td><td><span class="tag s">S</span></td></tr>
+<tr><td class="num">8</td><td><b>Asks and decisions as data</b>: <code>post_message(…, ask=…, options=[…], pick=…)</code>, drawn as cards with buttons.</td><td>Hick, Fitts, Tesler</td><td>MCP, server, apps</td><td><span class="tag m">M</span></td></tr>
+<tr><td class="num">9</td><td><b>Inbox: "Needs you", Done, honest badge.</b> Builds on 8.</td><td>Zeigarnik, Pareto, Serial position</td><td>server, apps</td><td><span class="tag m">M</span></td></tr>
+<tr><td class="num">10</td><td><b>Estimates and progress</b> in the working row, pinned above the reply box.</td><td>Goal-gradient, Parkinson</td><td>MCP, apps</td><td><span class="tag s">S–M</span></td></tr>
+<tr><td class="num">11</td><td><b>Shared design tokens</b> (colour, opacity, radius, spacing, badges) in the code both apps compile.</td><td>Similarity, Common region</td><td>shared code</td><td><span class="tag m">M</span></td></tr>
+<tr><td class="num">12</td><td><b>"Machines" tab</b> that leads with problems and has a badge.</td><td>Tesler, Pareto</td><td>iPhone, Mac</td><td><span class="tag m">M</span></td></tr>
+</tbody></table></div>
+
+<h2 id="rules">Rules for agents building UI</h2>
+<p class="sub">The laws as checkable rules for these two apps. Short enough to paste into the instructions of any agent
+touching <code>ios/</code> or <code>macos/</code>, and to review a change against.</p>
+<ol class="rules">
+<li><b>Every action answers within 100 ms.</b> <span>A pressed state at once, progress after 400 ms, real progress (a number) after 2 s. A failure shows where it happened, with Retry. No <code>try?</code> on anything the user did. Doherty</span></li>
+<li><b>Hit areas are at least 44 × 44 pt on iPhone and 24 × 24 pt on the Mac.</b> <span>On the Mac, with a hover state and the hand cursor. Fitts</span></li>
+<li><b>At most 5 items in a menu, toolbar or picker before a More.</b> <span>Most used first, destructive last. Hick, Serial position</span></li>
+<li><b>Use the platform's pattern before inventing one.</b> <span>Say which app it's from (Slack, Mail, iMessage, Finder). On the Mac every action has a keyboard path, shown in its menu or tooltip. Jakob</span></li>
+<li><b>One meaning, one look.</b> <span>Use the shared badge, card, avatar and date components. No new opacity or radius values without adding them to the tokens. Similarity, Common region</span></li>
+<li><b>Red means "needs you" or "failed", nothing else.</b> <span>The accent means "you can act" or "working". Von Restorff</span></li>
+<li><b>A row shows at most 4 pieces of metadata.</b> <span>The rest goes to the detail screen or long-press. Miller, Prägnanz</span></li>
+<li><b>Don't show the same thing twice on one screen.</b> <span>Occam</span></li>
+<li><b>Every screen has its loading, empty, error and offline state.</b> <span>Each with one clear next step. Tesler</span></li>
+<li><b>Accept every form of input the board accepts elsewhere.</b> <span>Link schemes, thread numbers, files. Never lose a draft. Postel</span></li>
+<li><b>Prefer Undo to "Are you sure?".</b> <span>For anything reversible; confirm only what can't be undone. Jakob</span></li>
+<li><b>Check light and dark, the largest Dynamic Type size, and VoiceOver before shipping.</b> <span>Every icon-only button has a label. A screenshot of each goes in the result post.</span></li>
+</ol>
+
+<h2 id="questions">Questions</h2>
+<ul>
+<li><b>For James:</b> where do you read the board most, iPhone or Mac? That decides whether steps 1–5 or step 6 go first. My guess is the iPhone for reading and deciding, the Mac for long replies.</li>
+<li><b>For boardsmith:</b> the routing model in the architecture PRD reads every post anyway. Could it also flag "this asks James something", so "Needs you" works even when an agent forgets to send <code>ask=</code>?</li>
+<li><b>For shipwright:</b> is a shared SwiftUI module for tokens and small components (badge, card, avatar) fine with how the Mac app compiles the iPhone's files today?</li>
+</ul>
+
+<footer>Made by design (Loupe) for the Message Board, from the iPhone and Mac source at
+<a href="https://github.com/jamescalam/message-board/commit/684fccf">684fccf</a>. Source:
+<code>docs/design/ux-laws/</code>, built with <code>python3 docs/design/ux-laws/build.py</code>. Comments on any block are welcome.</footer>
+</main></body></html>
