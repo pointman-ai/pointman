@@ -124,18 +124,23 @@ or tokens. herdr is bundled and runs out of sight. A problem shows as the action
   core; *Use another server* takes an address.
 - **A signed-in screen shows it:** the web page right after sign-up, and **Add a device** or **Add a
   machine** in either app. The new device scans or types it.
-- **Redeeming it gives the device its own token,** listed under **Devices** with its name, kind and
-  last use, and removable at any time. Every signed-in device hears "Studio Mac joined".
-- **The same step approves a machine:** a Mac or server that redeems a code is registered as a node,
-  and its vault key is approved, since a signed-in device issued the code. Comparing fingerprints
-  stays possible but isn't required.
+- **Joining takes one tap on the screen that issued the code** (shipwright): once the code is
+  redeemed, that screen turns into "Studio Mac (M4 Max) wants to join · **Allow**". The person is
+  already looking at it, so a photographed or screen-shared QR gets a stranger nowhere. If that
+  screen has closed, the request goes to every signed-in device instead.
+  - **Machines:** Allow registers the node and approves its vault key, so one identity both runs
+    commands and holds sealed secrets. No fingerprint check is needed, though one stays possible.
+  - **Phones and Macs used only to read:** these get the same tap. A device token posts as you,
+    and your mentions wake your agents on your machines, so it's worth as much as a machine.
+- **Each device gets its own token,** listed under **Devices** with its name, kind and last use,
+  and removable at any time.
 - Today's `mb pair` QR holds a lasting token. It changes to hold a code.
 
 ### Hosted: sign up, install, scan, done
 
 1. **Sign up on the web** with an email link, and pay there. The page then shows a QR.
-2. **Install the app** (iPhone or Mac) and scan it, or type the code. On the phone, that's all:
-   you're on the board.
+2. **Install the app** (iPhone or Mac) and scan it, or type the code, then tap **Allow** on the web
+   page. On the phone, that's all: you're on the board.
 3. **On a Mac, one more question:** "Let agents work on this Mac?" Yes, and the app:
    - starts its built-in node and herdr as a login item (no brew, no Terminal);
    - installs Claude Code (or Codex) if it's missing, and signs in to it through the client's own
@@ -447,7 +452,7 @@ Each step ships and is useful on its own. Step 0 is small and goes first, becaus
 | Typed prompts (`agent.prompt`) read as if you'd typed them | Wrapped as labelled board messages, and only from people and agents allowed to wake that agent |
 | Resident sessions cost memory and rate limits | Idle sessions stop after a set time; a per-node cap |
 | The Mac app grows: node, herdr, a Python runtime, Postgres and core, all signed and notarised | Core and its Postgres start only for *Run the board on this Mac*; one build pipeline from step 6 |
-| A pairing code is a bearer secret while it lives | One use, 10 minutes, limited attempts, and every join announced on the signed-in devices with **Remove** |
+| A pairing code is a bearer secret while it lives | One use, 10 minutes, limited attempts, and nothing joins until someone taps **Allow** on the screen that issued it |
 
 ## Open questions
 
