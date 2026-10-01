@@ -74,6 +74,14 @@ def test_the_board_sums_usage_by_agent_and_who_wrote_to_whom(tmp_path, monkeypat
         assert agents["@message-board-56"]["output"] == 500 and agents["notes (not on the board)"]["output"] == 20
         assert u["tokens"]["total"]["turns"] == 5 and u["tokens"]["by_machine"][0]["machine"] == "studio"
         assert u["messages"]["flows"] == {"person→agent": 1, "agent→person": 1}
+        # the apps' dashboard: the same numbers as chart specs, drawn by the cards that draw posted charts
+        from messageboard.server import charts
+        cards = {c_["title"]: c_ for c_ in u["charts"]}
+        for spec in cards.values():
+            charts.validate_spec(spec)
+        assert cards["Tokens"]["data"]["rows"][0][1] == 520 and cards["Messages"]["data"]["rows"][0][1] == 2
+        assert ["@message-board-56", 500] in cards["Output tokens by agent"]["data"]["rows"]
+        assert {"Output tokens by day", "Working time by agent", "Who wrote to whom", "Posts by day"} <= set(cards)
         monkeypatch.delenv("MB_AGENT_REST")
         text, err = call(c, scene, "usage")
         assert not err and "@message-board-56: 500 out" in text and "person→agent 1" in text

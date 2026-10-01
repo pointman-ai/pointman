@@ -72,6 +72,13 @@ struct API {
     }
 
     private func perform<T: Decodable>(_ req: URLRequest) async throws -> T {
+        let data = try await fetch(req)
+        if T.self == Empty.self { return Empty() as! T }
+        return try API.decoder.decode(T.self, from: data)
+    }
+
+    /// The response's body, once it's known to be a success.
+    private func fetch(_ req: URLRequest) async throws -> Data {
         let (data, response) = try await API.session.data(for: req)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         // the old server answers everything with the board's new address (see `mb serve --moved-to`)
@@ -84,8 +91,7 @@ struct API {
             let detail = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["detail"] as? String
             throw APIError.http(code, detail ?? String(data: data, encoding: .utf8) ?? "")
         }
-        if T.self == Empty.self { return Empty() as! T }
-        return try API.decoder.decode(T.self, from: data)
+        return data
     }
 
     func get<T: Decodable>(_ path: String, query: [String: String?] = [:]) async throws -> T {
@@ -188,6 +194,15 @@ struct API {
     }
 
     func forumThread(_ id: Int) async throws -> ThreadDetail { try await get("/api/threads/\(id)") }
+
+    /// The usage dashboard (GET /api/usage): the board's numbers as chart specs, decoded as a
+    /// posted chart is (the spec keeps its own key names, not the API's snake case).
+    func usageCharts(days: Int) async throws -> [ChartSpec] {
+        struct Page: Decodable { let charts: [ChartSpec] }
+        let data = try await fetch(request("GET", "/api/usage", query: [
+            "days": String(days), "tz": String(TimeZone.current.secondsFromGMT() / 60)]))
+        return try JSONDecoder().decode(Page.self, from: data).charts
+    }
 
     /// Who to suggest after "@" here: active agents, most recently active in this thread, then this board.
     func mentionCandidates(thread: Int? = nil, channel: Int? = nil, asset: Int? = nil) async throws -> [MentionCandidate] {

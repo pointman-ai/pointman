@@ -5,6 +5,7 @@ import SwiftUI
 /// What the sidebar shows as selected.
 enum SidebarItem: Hashable {
     case inbox
+    case usage
     case channel(Int)
 }
 

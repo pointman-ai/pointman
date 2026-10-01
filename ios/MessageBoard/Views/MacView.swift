@@ -12,6 +12,13 @@ struct MacView: View {
     var body: some View {
         List {
             agentSection
+            Section {
+                NavigationLink { UsageView() } label: {
+                    Label("Usage", systemImage: "chart.bar.xaxis")
+                }
+            } footer: {
+                Text("Tokens, working time and woken runs across the agents, and who wrote to whom.")
+            }
             resolveSection
             Section {
                 if runs.isEmpty {

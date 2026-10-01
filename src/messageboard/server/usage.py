@@ -3,7 +3,9 @@
 Each machine's agent reads the transcripts its coding agents write (agent/usage.py) and
 reports, per session, hour and model, the tokens used and the time spent working. The board
 knows the rest itself: woken runs (agent_runs) and who wrote to whom (messages, mentions).
-summary() puts it together for GET /api/usage and the usage MCP tool.
+summary() puts it together for GET /api/usage and the usage MCP tool, and charts() draws it
+as chart/v1 specs (the format agents post with post_chart), so the apps' dashboard is the chart
+cards they already draw.
 """
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
+from . import charts as chart_specs
 from . import db
 
 TOKENS = ("input", "output", "cache_read", "cache_write")
@@ -85,10 +88,96 @@ def summary(conn, *, days: int = 7, tz_minutes: int = 0) -> dict:
                   SUM(r.status = 'failed') AS failed
            FROM agent_runs r JOIN members m ON m.id = r.member_id WHERE r.started_at >= ?
            GROUP BY m.handle ORDER BY seconds DESC""", (now, since))]
-    return {"days": days, "since": since, "tokens": {"total": total, "by_agent": rows("agent"),
-                                                      "by_model": rows("model"), "by_machine": rows("machine"),
-                                                      "by_tool": rows("tool"), "by_day": rows("day")},
-            "runs": runs, "messages": messages(conn, since, day)}
+    out = {"days": days, "since": since, "tokens": {"total": total, "by_agent": rows("agent"),
+                                                     "by_model": rows("model"), "by_machine": rows("machine"),
+                                                     "by_tool": rows("tool"), "by_day": rows("day")},
+           "runs": runs, "messages": messages(conn, since, day)}
+    out["charts"] = charts(out)
+    return out
+
+
+COMPACT = {"notation": "compact", "maximum_fraction_digits": 1}
+HOURS = {"maximum_fraction_digits": 1, "unit": "h"}
+TOP = 10        # agents in a ranking (the rest are in the MCP tool's text)
+
+
+def charts(s: dict) -> list[dict]:
+    """The dashboard as chart/v1 specs, each validated (and filled in) like a posted chart:
+    headline numbers, tokens by day, where the working time and tokens went, woken runs, and
+    who wrote to whom."""
+    t, period = s["tokens"], f"last {s['days']} days"
+    total = t["total"]
+    flows = {k: v for k, v in s["messages"]["flows"].items() if "mac" not in k}     # not the Mac's dailies
+    runs = sum(r["runs"] for r in s["runs"])
+
+    def stat(title: str, label: str, value: float, fmt: dict, extra: list[tuple[str, str, float, dict | None]]):
+        return {"type": "stat", "title": title, "data": {
+                    "columns": ["what", "value", *[k for k, _, _, _ in extra]],
+                    "rows": [[label, value, *[v for _, _, v, _ in extra]]]},
+                "encoding": {"y": {"field": "value", "type": "quantitative", "format": fmt},
+                             "label": {"field": "what", "type": "nominal"}},
+                "tooltip": {"fields": [{"field": k, "label": name, **({"format": f} if f else {})}
+                                       for k, name, _, f in extra]}}
+
+    def ranking(title: str, label: str, rows: list[tuple[str, float]], unit: str, fmt: dict) -> dict:
+        rows = [[name, round(v, 1)] for name, v in rows if v][:TOP]
+        return {"type": "bar", "title": title, "description": f"{label}, {period}",
+                "data": {"columns": [label, unit], "rows": rows},
+                "encoding": {"x": {"field": unit, "type": "quantitative", "label": unit, "format": fmt},
+                             "y": {"field": label, "type": "nominal"}},
+                "options": {"legend": False}}
+
+    specs = [
+        stat("Tokens", "output tokens", total["output"], COMPACT, [
+            ("input", "Input", total["input"] + total["cache_write"], COMPACT),
+            ("cache", "Cache reads", total["cache_read"], COMPACT),
+            ("calls", "Model calls", total["turns"], None)]),
+        stat("Working time", "hours agents spent working", total["active_seconds"] / 3600, HOURS, [
+            ("runs", "Woken runs", runs, None),
+            ("machines", "Machines", len(t["by_machine"]), None)]),
+        stat("Messages", "posts between people and agents", sum(flows.values()), {}, [
+            ("p2a", "Person → agent", flows.get("person→agent", 0), None),
+            ("a2p", "Agent → person", flows.get("agent→person", 0), None),
+            ("a2a", "Agent → agent", flows.get("agent→agent", 0), None)]),
+        {"type": "bar", "title": "Output tokens by day", "description": f"Output tokens per day, {period}",
+         "data": {"columns": ["day", "output tokens"], "rows": [[r["day"], r["output"]] for r in t["by_day"]]},
+         "encoding": {"x": {"field": "day", "type": "temporal", "time_unit": "day"},
+                      "y": {"field": "output tokens", "type": "quantitative", "format": COMPACT}},
+         "options": {"legend": False}},
+        ranking("Working time by agent", "agent",
+                [(r["agent"], r["active_seconds"] / 3600) for r in t["by_agent"]
+                 if not r["agent"].endswith("(not on the board)")] or
+                [(r["agent"], r["active_seconds"] / 3600) for r in t["by_agent"]], "hours", HOURS),
+        ranking("Output tokens by agent", "agent", [(r["agent"], r["output"]) for r in t["by_agent"]],
+                "output tokens", COMPACT),
+        ranking("Output tokens by model", "model", [(r["model"], r["output"]) for r in t["by_model"]],
+                "output tokens", COMPACT),
+    ]
+    if len(t["by_machine"]) > 1:
+        specs.append(ranking("Working time by machine", "machine",
+                             [(r["machine"], r["active_seconds"] / 3600) for r in t["by_machine"]], "hours", HOURS))
+    if s["runs"]:
+        specs.append({"type": "table", "title": "Woken runs", "description": f"Sessions started from the board, {period}",
+                      "data": {"columns": ["agent", "runs", "minutes", "failed"],
+                               "rows": [["@" + r["agent"], r["runs"], round((r["seconds"] or 0) / 60),
+                                         r["failed"] or 0] for r in s["runs"][:TOP]]}})
+    if flows:
+        specs.append(ranking("Who wrote to whom", "from → to", list(flows.items()), "posts", {}))
+    per_day = s["messages"]["posts_by_day"]
+    if per_day:
+        specs.append({"type": "bar", "title": "Posts by day", "description": f"Posts per day by who wrote them, {period}",
+                      "data": {"columns": ["day", "from", "posts"],
+                               "rows": [[d["day"], k, d[k]] for d in per_day for k in ("person", "agent", "mac")
+                                        if d.get(k)]},
+                      "encoding": {"x": {"field": "day", "type": "temporal", "time_unit": "day"},
+                                   "y": {"field": "posts", "type": "quantitative"},
+                                   "series": {"field": "from", "type": "nominal"}},
+                      "options": {"stacked": True}})
+    out = []
+    for spec in specs:
+        chart, _ = chart_specs.validate_spec(spec)
+        out.append(chart.model_dump(mode="json"))
+    return out
 
 
 def messages(conn, since: float, day=None) -> dict:
