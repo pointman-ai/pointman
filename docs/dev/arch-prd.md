@@ -28,6 +28,13 @@ integrations. Later, more than one person shares the board.
   (the Mac app runs everything), or a self-hosted core with a node on each machine. People who
   aren't technical never hear of nodes or herdr. Technical users can watch a node's sessions in
   herdr's own TUI.
+- **Postgres for every core,** moved over together with namespaces.
+- **Safety core enforces** (lessons from thread 619): every run knows the person behind it; with
+  none, board tools only; at most 2 agent hops; no keys in posts; edits keep their history; one
+  tap pauses a thread.
+- **Fast, measured:** a post reaches a live session in 0.1 s, and the design holds every step to a
+  budget (*Speed*). The worst wait today, a post queued behind its agent's own run (19 min at p90),
+  is mostly fixed already.
 
 ## Why change: what's messy today
 
