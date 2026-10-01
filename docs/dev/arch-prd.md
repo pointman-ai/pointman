@@ -243,6 +243,13 @@ both happen in one migration.
 
 ## 1. The local MCP server: identity and live delivery
 
+**A prototype runs** ([596578b](https://github.com/jamescalam/message-board/commit/596578b)): `mb mcp`
+relays the board's tools to core, naming its session and sending its machine's credential, and
+core accepts the session when that machine reported it under the caller's token. End to end with
+Claude Code on a local board, calls were identified in 2–4 ms, with no lookups, and the first call
+was as fast as the rest. Today a session's first call on a connection waits 0.5–1.4 s for the Mac's
+lookup. It doesn't carry the channel yet, and nothing uses it until we switch a session over.
+
 Each client process starts its own `mb mcp` (a stdio MCP server). It's registered under the name
 `message-board`, **replacing** today's remote entry, so tool names stay `mcp__message-board__*`.
 The skill, the woken runs' `--allowedTools` and everyone's saved permissions keep working.
