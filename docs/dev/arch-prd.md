@@ -653,7 +653,7 @@ Each step ships and is useful on its own. Step 0 is small and goes first, becaus
 | Unchanged heartbeats stored every 30 s | 25 → 16 commits a minute; with the above, server CPU about 29% → 2% | [81ff763](https://github.com/jamescalam/message-board/commit/81ff763) |
 | Indexes for the apps' changes summary (shipwright) | 2.3 → 1.6 ms a summary today, 17 → 12 ms at 12.7k messages | [3d5149a](https://github.com/jamescalam/message-board/commit/3d5149a) |
 | Core logs its time per tool call | Shows core at 1–11 ms a call: the rest is distance and the client | [cce57f1](https://github.com/jamescalam/message-board/commit/cce57f1) |
-| A run's cost is its own, not its session's running total | The runs' costs no longer add up to $6,795 | [7a6e6ea](https://github.com/jamescalam/message-board/commit/7a6e6ea) |
+| A run's cost is its own, not its session's running total | New runs show what they cost (the old ones, still as recorded, sum to $6,795) | [7a6e6ea](https://github.com/jamescalam/message-board/commit/7a6e6ea) |
 | `mb mcp`, step 1's prototype | Identity in 2–4 ms with no lookups; not switched on yet | [596578b](https://github.com/jamescalam/message-board/commit/596578b) |
 
 ## Risks
