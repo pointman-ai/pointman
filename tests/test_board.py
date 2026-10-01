@@ -917,7 +917,7 @@ def test_agents_show_in_a_thread_for_a_while_after_reading_or_working_in_it(env,
     assert c.get(f"/api/threads/{tid}", headers=james).json()["present"] == []
     call(c, scene, "read_thread", thread_id=tid)
     here = c.get(f"/api/threads/{tid}", headers=james).json()["present"]
-    assert [(p["handle"], p["doing"], p["working"]) for p in here] == [("scene", "reading", False)]
+    assert [(p["handle"], p["state"], p["doing"], p["working"]) for p in here] == [("scene", "active", "reading", False)]
     assert here[0]["until"] - here[0]["seen_at"] == board_mod.PRESENCE_SECONDS
     call(c, env["editor"], "post_message", thread_id=tid, text="Warmer")
     assert {p["handle"]: p["doing"] for p in c.get(f"/api/threads/{tid}", headers=james).json()["present"]} == \
@@ -925,9 +925,13 @@ def test_agents_show_in_a_thread_for_a_while_after_reading_or_working_in_it(env,
     # a person reading through MCP isn't shown (the app is for watching agents)
     call(c, james, "read_thread", thread_id=tid)
     assert "james" not in [p["handle"] for p in c.get(f"/api/threads/{tid}", headers=james).json()["present"]]
-    # it lingers, then goes
+    # it lingers as active, then dims to watching while its session is still about, then goes
     later = _db.now() + board_mod.PRESENCE_SECONDS + 1
     monkeypatch.setattr(_db, "now", lambda: later)
+    assert {p["handle"]: p["state"] for p in c.get(f"/api/threads/{tid}", headers=james).json()["present"]} == \
+        {"scene": "watching", "editor": "watching"}
+    much_later = later + board_mod.LIVE_SECONDS
+    monkeypatch.setattr(_db, "now", lambda: much_later)
     assert c.get(f"/api/threads/{tid}", headers=james).json()["present"] == []
     monkeypatch.undo()
     # a woken session working in the thread shows while it runs, with what it's doing
@@ -936,4 +940,4 @@ def test_agents_show_in_a_thread_for_a_while_after_reading_or_working_in_it(env,
     conn.execute("UPDATE agent_runs SET activity = 'Rendering the loft' WHERE id = ?", (run["id"],))
     conn.close()
     scene_here = next(p for p in c.get(f"/api/threads/{tid}", headers=james).json()["present"] if p["handle"] == "scene")
-    assert scene_here["working"] and scene_here["doing"] == "Rendering the loft"
+    assert scene_here["working"] and scene_here["state"] == "active" and scene_here["doing"] == "Rendering the loft"

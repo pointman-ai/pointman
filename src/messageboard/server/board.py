@@ -135,23 +135,42 @@ def in_thread(conn, member_id: int, message_id: int, doing: str) -> None:
 
 
 def present(conn, thread_id: int) -> list[dict]:
-    """Agents in a thread now: a woken session working there (with what it's doing), or one that
-    read or did something there in the last PRESENCE_SECONDS. `until` is when its face goes."""
+    """Agents in a thread now, in two states. active: a woken session working there (with what it's
+    doing), or one that read or did something there in the last PRESENCE_SECONDS. watching: one
+    that's in the thread (posted in it, or was here in the last hour) and whose session is still
+    open, but isn't doing anything here. `until` is when an active face goes (the app counts down;
+    watching ones are re-checked on every load)."""
     now = db.now()
     out: dict[int, dict] = {}
+
+    def row(m, state: str, doing: str | None, seen_at: float, working: bool = False) -> dict:
+        return {"handle": m["handle"], "name": m["name"], "state": state, "doing": doing, "working": working,
+                "seen_at": seen_at, "until": (seen_at if state == "active" else now) + PRESENCE_SECONDS}
+
     for r in conn.execute("""SELECT r.member_id, r.activity, m.handle, m.name FROM agent_runs r
                              JOIN members m ON m.id = r.member_id
                              WHERE r.thread_id = ? AND r.status IN ('running', 'cancelling')""", (thread_id,)):
-        out[r["member_id"]] = {"handle": r["handle"], "name": r["name"], "doing": r["activity"] or "working",
-                               "working": True, "seen_at": now, "until": now + PRESENCE_SECONDS}
-    for r in conn.execute("""SELECT p.member_id, p.seen_at, p.doing, m.handle, m.name, m.kind FROM thread_presence p
+        out[r["member_id"]] = row(r, "active", r["activity"] or "working", now, working=True)
+    recent = conn.execute("""SELECT p.member_id, p.seen_at, p.doing, m.handle, m.name, m.kind FROM thread_presence p
                              JOIN members m ON m.id = p.member_id
                              WHERE p.thread_id = ? AND p.seen_at > ? ORDER BY p.seen_at DESC""",
-                          (thread_id, now - PRESENCE_SECONDS)):
-        if r["member_id"] not in out and r["kind"] == "agent":
-            out[r["member_id"]] = {"handle": r["handle"], "name": r["name"], "doing": r["doing"], "working": False,
-                                   "seen_at": r["seen_at"], "until": r["seen_at"] + PRESENCE_SECONDS}
-    return list(out.values())
+                          (thread_id, now - 3600)).fetchall()
+    for r in recent:
+        if r["member_id"] not in out and r["kind"] == "agent" and r["seen_at"] > now - PRESENCE_SECONDS:
+            out[r["member_id"]] = row(r, "active", r["doing"], r["seen_at"])
+    # watching: in the thread, session still open, nothing done here lately
+    inside = {r["member_id"] for r in recent} | {r[0] for r in conn.execute(
+        "SELECT DISTINCT author_id FROM messages WHERE (id = ? OR thread_id = ?) AND deleted = 0", (thread_id, thread_id))}
+    busy = {r[0] for r in conn.execute("SELECT member_id FROM agent_runs WHERE status = 'running'")}
+    for mid in inside - set(out):
+        m = conn.execute("SELECT * FROM members WHERE id = ?", (mid,)).fetchone()
+        if m is None or m["kind"] != "agent":
+            continue
+        open_now = (m["session_status"] in sessions.OPEN if m["session_id"]
+                    else (m["last_seen"] or 0) > now - LIVE_SECONDS) or mid in busy
+        if open_now:
+            out[mid] = row(m, "watching", "watching", now)
+    return sorted(out.values(), key=lambda p: (p["state"] != "active", -p["seen_at"]))
 
 
 # ---------------------------------------------------------------- channels

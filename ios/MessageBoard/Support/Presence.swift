@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// The agents in a thread now, as faces at its top (iPhone and Mac): who's reading it, posting
-/// in it, or working in it (a green dot). Each stays until its `until`, a couple of minutes after
-/// it last did something here, so a quick read still shows the way a person dropping by would.
+/// The agents in a thread now, as faces at its top (iPhone and Mac). A green ring: active, reading,
+/// posting or working here, and it stays a couple of minutes after its last touch (`until`), so a
+/// quick read still shows the way a person dropping by would. Dimmed: watching, in the thread with
+/// its session open but not doing anything here.
 struct PresenceRow: View {
     @Environment(AppModel.self) private var model
     let present: [Presence]
@@ -16,17 +17,14 @@ struct PresenceRow: View {
                     HStack(spacing: -7) {
                         ForEach(here) { p in
                             Avatar(member: model.members.first { $0.handle == p.handle }, size: 24)
-                                .overlay(Circle().stroke(.background, lineWidth: 2))
-                                .overlay(alignment: .bottomTrailing) {
-                                    if p.working {
-                                        Circle().fill(.green).frame(width: 8, height: 8)
-                                            .overlay(Circle().stroke(.background, lineWidth: 1.5))
-                                    }
-                                }
+                                .opacity(p.isActive ? 1 : 0.4)
+                                .padding(2)
+                                .overlay(Circle().stroke(p.isActive ? Color.green : Color.clear, lineWidth: 2))
+                                .background(Circle().fill(.background))
                                 .help(p.label)
                         }
                     }
-                    Text(here.count == 1 ? here[0].label : here.map(\.name).joined(separator: ", ") + " are here")
+                    Text(summary(here))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 .accessibilityElement(children: .ignore)
@@ -36,5 +34,12 @@ struct PresenceRow: View {
             }
         }
         .animation(.easeInOut(duration: 0.3), value: present)
+    }
+
+    private func summary(_ here: [Presence]) -> String {
+        let active = here.filter(\.isActive)
+        if active.count == 1 { return active[0].label }
+        if active.isEmpty { return here.count == 1 ? "\(here[0].name) is watching" : "\(here.count) watching" }
+        return active.map(\.name).joined(separator: ", ") + " are here"
     }
 }

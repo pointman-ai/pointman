@@ -188,11 +188,13 @@ struct ThreadDetail: Codable {
 struct Presence: Codable, Hashable, Identifiable {
     let handle: String
     let name: String
+    var state: String? = nil         // active (reading, posting, working here) | watching (in the thread, idle)
     let doing: String?
     let working: Bool
     let seenAt: Double
     let until: Double
     var id: String { handle }
+    var isActive: Bool { state != "watching" }
     var label: String { "\(name): \(doing ?? "here")" }
 }
 
