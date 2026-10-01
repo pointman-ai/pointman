@@ -44,6 +44,9 @@ class Client:
         self.parallel = max(1, parallel)
         self.part_size = part_size
         self._one_shot: bool | None = None
+        # set when the agent is stopping: queued parts give up at once (the upload resumes from the
+        # parts already in the bucket next time) instead of holding up the exit until it's all sent
+        self.stopping = threading.Event()
         # the bucket: presigned URLs carry their own auth, so no token header. The daemon shares one
         # Client between its workers, so parts in flight are capped across all uploads together
         # (Hetzner refused some past ~100 connections); each waits its turn instead of timing out.
@@ -138,10 +141,14 @@ class Client:
         by asking the server again, which hands out fresh URLs for what's missing."""
         size = ask["size"]
         for _ in range(6):
+            if self.stopping.is_set():
+                raise ServerError(f"stopped uploading {path.name} (it resumes next time)")
             part_size, sent, lock = start["part_size"], start["received"], threading.Lock()
             progress(sent / size)
 
             def put(part: dict) -> int:
+                if self.stopping.is_set():
+                    raise ServerError("stopping")
                 offset = (part["number"] - 1) * part_size
                 length = min(part_size, size - offset)
                 with open(path, "rb") as f:

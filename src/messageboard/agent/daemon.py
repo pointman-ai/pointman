@@ -389,6 +389,11 @@ class Agent:
                                                   report=self.reporter(name, job.request), post=post,
                                                   as_is=bool(params.get("as_is")))
         except Exception as e:  # noqa: BLE001 - one bad file mustn't stop the agent
+            if self.stop.is_set():
+                # stopped mid-upload: a request stays running, so the next start queues it again
+                # (requeue_stale) and the upload resumes from the parts already sent
+                log.info("stopped while publishing %s; it resumes next time", rel)
+                return
             log.exception("failed: %s", rel)
             self.last_error = f"{rel}: {e}"
             if job.request:
@@ -998,6 +1003,7 @@ class Agent:
             pass
         finally:
             self.stop.set()
+            self.client.stopping.set()     # an upload in progress mustn't hold up the exit (or a takeover)
             try:
                 self.client.heartbeat(self.info())
             except ServerError:

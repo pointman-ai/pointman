@@ -185,6 +185,32 @@ def test_direct_upload_resumes_with_only_the_missing_parts(s3_http, tmp_path):
     assert s3.get_object(Bucket="direct-test", Key=f"blobs/{sha[:2]}/{sha}")["Body"].read() == data
 
 
+def test_a_stopping_agent_drops_its_upload_and_the_next_one_resumes_it(s3_http, tmp_path):
+    """Stopping the agent mid-upload gives up the queued parts at once (it used to send them all
+    before exiting, holding up a takeover for as long as a big file took) and the next upload
+    of that file sends only what's missing."""
+    import hashlib
+    import os
+
+    from messageboard.agent.client import ServerError
+
+    web, token, s3, app = s3_http
+    data = os.urandom(23 * 1024 * 1024)
+    f = tmp_path / "big.mov"
+    f.write_bytes(data)
+    agent = _agent(web, token, parallel=1)
+
+    def stop_after_the_first_part(frac):
+        if frac > 0:
+            agent.stopping.set()
+
+    with pytest.raises(ServerError, match="resumes next time"):
+        agent.upload(f, "video/quicktime", progress=stop_after_the_first_part)
+    seen = []
+    assert _agent(web, token).upload(f, "video/quicktime", progress=seen.append) == hashlib.sha256(data).hexdigest()
+    assert 0 < seen[0] < 1                                   # picked up where it stopped
+
+
 def test_direct_upload_with_the_wrong_bytes_is_rejected(s3_http, tmp_path):
     import hashlib
     import os
