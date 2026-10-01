@@ -931,11 +931,14 @@ class Agent:
         pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="lookup")     # late looks wait in these
         while not self.stop.is_set():
             try:
+                # a session's call waits on this answer (30 s at most), so a poll stuck on a stalled
+                # connection gives up soon after the board's 25 s, and says so
                 r = self.client._call("GET", "/api/agent/lookups", params={"after": etag, "wait": 25},
-                                      timeout=45, retries=1)
+                                      timeout=33, retries=1)
             except ServerError as e:
                 if "-> 404" in str(e):
                     return
+                log.warning("lookups: couldn't ask the board (%s); trying again", e)
                 self.stop.wait(3)
                 continue
             etag = r["etag"]
