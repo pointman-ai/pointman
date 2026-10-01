@@ -415,6 +415,21 @@ Its limits, and what we do about each ([session state](https://herdr.dev/docs/se
 - **Upgrades drain:** finish acknowledgements and drop uploads (they resume), then restart. Running
   sessions are untouched (step 3).
 - **Big files go straight to the bucket** (presigned uploads), never over the stream.
+- **It carries the sessions' tool calls too:** `mb mcp` hands each call to its node over a local
+  socket, and the node sends it up the open stream. A call costs one round trip, with no new
+  connection and no TLS handshake, and core knows the node (and so may trust its sessions) from
+  the stream's own credential.
+- **Measured** (locally, FastAPI and `websockets`): with 1,000 nodes connected, pushing a post to
+  the one node it's for took 2.6 ms and 1.1 ms of core's CPU, and the whole process used 181 MB.
+  Today, every commit wakes every long poll and each re-checks for itself; on the live board that
+  was 126 ms a wake until tonight's fix. The stream scales with who a post is for, not with how
+  many are listening.
+- **Deploys and reconnects:** a core restart drops every stream, so nodes reconnect after a random
+  0–5 s (not all at once) and resume from their last acknowledgement; Caddy already holds requests
+  for up to 15 s while core restarts. A Caddy config reload (every deploy runs one) closes open
+  streams at once unless `stream_close_delay` is set, so set it (5 minutes).
+- **Idle cost:** a ping each way every 25 s on one connection, against about 17 requests a minute
+  across 6 loops per node today, plus one long poll per live session.
 
 ## 5. Integrations and sign-in from the apps
 
