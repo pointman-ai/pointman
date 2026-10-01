@@ -172,6 +172,17 @@ struct ForumThread: Codable, Hashable, Identifiable {
     let attachments: [Attachment]
     let attachmentCount: Int
     let sync: SyncRef?
+    /// Links pinned to the thread's title bar (/pin); only on a single thread (ThreadDetail).
+    var pins: [ThreadPin]? = nil
+}
+
+/// A link pinned to a thread (a post that's `/pin <link> [title]`; `/unpin` takes it off).
+struct ThreadPin: Codable, Hashable, Identifiable {
+    let url: String
+    let title: String
+    let pinnedBy: String
+    let pinnedAt: Double
+    var id: String { url }
 }
 
 struct ThreadPage: Codable {

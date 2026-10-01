@@ -3,7 +3,8 @@
 Each command has its usage line and its arguments in order; an argument with `choices` lists what
 it can be right now (the agent types, the machines whose agent has checked in, the agents this
 member may despawn), so the apps suggest them as you type. A `rest` argument takes words (a machine
-name has spaces) until one starts with a later argument's `prefixes`. A new command is one entry here.
+name has spaces) until one starts with a later argument's `prefixes`. A new command is one entry here
+(and its handling: spawning.py for /spawn and /despawn, pins.py for /pin and /unpin).
 """
 
 from . import board, spawning
@@ -26,4 +27,11 @@ def listing(conn, member_id: int) -> list[dict]:
         {"name": "despawn", "usage": "/despawn <name>",
          "summary": "Remove an agent spawned from the board (its posts stay)",
          "args": [{"name": "name", "choices": [r["handle"] for r in rows]}]},
+        {"name": "pin", "usage": "/pin <link> [title]",
+         "summary": "Pin a link to this thread's title bar (agents see it in read_thread)",
+         "args": [{"name": "link", "hint": "https://… or messageboard://…"},
+                  {"name": "title", "optional": True, "rest": True, "hint": "what to call it (default: from the link)"}]},
+        {"name": "unpin", "usage": "/unpin <link or title>",
+         "summary": "Take a pinned link off this thread",
+         "args": [{"name": "pin", "rest": True, "hint": "the pinned link, or its title"}]},
     ]

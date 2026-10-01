@@ -35,7 +35,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, avatars, board, commands, db, mcp_tools, push, sessions, skill, spawning, telemetry, usage, vault
+from . import admin, avatars, board, commands, db, mcp_tools, pins, push, sessions, skill, spawning, telemetry, usage, vault
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -1943,7 +1943,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.post("/api/channels/{cid}/messages")
     def post_message(cid: int, body: MessageIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        if (mid := slash_spawn(conn, p, body.body, body.thread_id, cid)) is None:
+        if (mid := slash_spawn(conn, p, body.body, body.thread_id, cid)) is None and \
+                (mid := slash_pin(conn, p, body.body, body.thread_id)) is None:
             with db.transaction(conn):
                 mid = board.post(conn, cid, p.member_id, body.body, thread_id=body.thread_id, title=body.title,
                                  attachments=[(a.asset_id, a.version_id) for a in body.attachments])
@@ -1963,6 +1964,17 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         try:
             with db.transaction(conn):
                 return spawning.run(conn, p.member_id, text, thread_id=thread_id, channel_id=channel_id)
+        except board.BoardError as e:
+            raise HTTPException(400, str(e)) from e
+
+    def slash_pin(conn, p: Principal, text: str, thread_id: int | None) -> int | None:
+        """A post that's `/pin <link> [title]` or `/unpin <link or title>` (pins.py) does that, posted
+        as a note of it: returns the note, or None if it's an ordinary post."""
+        try:
+            if pins.parse(text) is None:
+                return None
+            with db.transaction(conn):
+                return pins.run(conn, p.member_id, text, thread_id=thread_id)
         except board.BoardError as e:
             raise HTTPException(400, str(e)) from e
 
@@ -2026,6 +2038,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         info = one_thread(conn, tid, p)
         root, replies = board.thread(conn, tid)
         posts = messages_out(conn, [root, *[r for r in replies if not r["deleted"]]], p.member_id)
+        info["pins"] = pins.listing(conn, root["id"])
         return {"thread": info, "posts": posts, "present": board.present(conn, root["id"])}
 
     @app.get("/api/threads/{tid}/attachments")
@@ -2063,7 +2076,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.post("/api/threads/{tid}/posts")
     def reply(tid: int, body: MessageIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
         m = visible_message(conn, tid, p)
-        if (mid := slash_spawn(conn, p, body.body, m["thread_id"] or m["id"])) is None:
+        if (mid := slash_spawn(conn, p, body.body, m["thread_id"] or m["id"])) is None and \
+                (mid := slash_pin(conn, p, body.body, m["thread_id"] or m["id"])) is None:
             with db.transaction(conn):
                 mid = board.post(conn, m["channel_id"], p.member_id, body.body, thread_id=m["thread_id"] or m["id"],
                                  attachments=[(a.asset_id, a.version_id) for a in body.attachments])

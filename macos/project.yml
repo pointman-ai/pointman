@@ -45,6 +45,8 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/JumpToLatest.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/Pins.swift
+        group: Shared
       - path: ../ios/MessageBoard/Viewers/PlayerModel.swift
         group: Shared
       - path: ../ios/MessageBoard/Viewers/TimelineStrip.swift

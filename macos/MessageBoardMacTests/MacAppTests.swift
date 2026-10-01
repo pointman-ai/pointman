@@ -129,6 +129,43 @@ final class LinkCursorTests: XCTestCase {
     }
 }
 
+/// Links pinned to a thread (/pin): decoded from the thread, drawn as chips under its title.
+final class PinnedLinksTests: XCTestCase {
+    func testPinsDecodeFromTheThread() throws {
+        var thread: [String: Any] = ["id": 868, "channel_id": 3, "title": "Architecture", "created_at": 1, "kind": "message",
+                                     "last_post_at": 1, "reply_count": 0, "unread": 0, "mentions": 0, "preview": "",
+                                     "attachments": [], "attachment_count": 0]
+        // threads in a list come without pins
+        XCTAssertNil(try API.decoder.decode(ForumThread.self, from: JSONSerialization.data(withJSONObject: thread)).pins)
+        thread["pins"] = [["url": "https://spacesheep.dev/@james/message-board-docs", "title": "Dev docs",
+                           "pinned_by": "james", "pinned_at": 2]]
+        let t = try API.decoder.decode(ForumThread.self, from: JSONSerialization.data(withJSONObject: thread))
+        XCTAssertEqual(t.pins?.map(\.title), ["Dev docs"])
+        XCTAssertEqual(t.pins?.first?.pinnedBy, "james")
+    }
+
+    @MainActor func testRenderChips() throws {
+        let pins = [ThreadPin(url: "https://spacesheep.dev/@james/message-board-docs", title: "Dev docs", pinnedBy: "james", pinnedAt: 0),
+                    ThreadPin(url: "https://spacesheep.dev/@james/message-board-arch-prd", title: "Architecture PRD", pinnedBy: "boardsmith", pinnedAt: 0),
+                    ThreadPin(url: "https://github.com/jamescalam/message-board/pull/1", title: "pull 1", pinnedBy: "shipwright", pinnedAt: 0)]
+        for scheme in [ColorScheme.light, .dark] {
+            let view = VStack(alignment: .leading, spacing: 6) {
+                Text("Architecture").font(.title2.bold())
+                Text("#board-eng · Thread 868 · 52 replies").font(.callout).foregroundStyle(.secondary)
+                PinChips(pins: pins) { _ in }      // PinnedLinks scrolls them, which ImageRenderer can't draw
+            }
+            .padding(16).frame(width: 520, alignment: .leading)
+            .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("pins-\(scheme).png")
+            try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
+            print("pins render:", url.path)
+        }
+    }
+}
+
 final class PillRenderTests: XCTestCase {
     @MainActor func testRenderPills() throws {
         let body = "Pill check: the change is https://github.com/jamescalam/message-board/commit/2cdd611, the parser "

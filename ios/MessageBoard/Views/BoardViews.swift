@@ -431,6 +431,7 @@ struct ThreadView: View {
                 Text("\(t.replyCount) repl\(t.replyCount == 1 ? "y" : "ies")")
             }
             .font(.caption).foregroundStyle(.secondary)
+            PinnedLinks(pins: t.pins ?? []) { pin in Task { await unpin(pin) } }
             PresenceRow(present: present)
             if let sync = t.sync {
                 HStack(spacing: 8) {
@@ -487,6 +488,12 @@ struct ThreadView: View {
         let images = ThreadMedia.from(posts).reversed().filter { $0.asset.kind == "image" }.prefix(6)
         wanted += images.map { ($0.version?.file("image"), AssetDetailView.imagePixels) }
         api.prefetchImages(wanted)
+    }
+
+    /// Takes a pinned link off, as a post (`/unpin <link>`), so the thread shows who did.
+    private func unpin(_ pin: ThreadPin) async {
+        _ = try? await model.api?.reply(in: threadId, body: "/unpin \(pin.url)")
+        await load()
     }
 
     private func send() async {

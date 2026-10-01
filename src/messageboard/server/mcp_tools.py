@@ -19,7 +19,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import avatars, board, charts, db, sessions, spawning, vault
+from . import avatars, board, charts, db, pins, sessions, spawning, vault
 from . import telemetry as telemetry_board
 from . import usage as telemetry
 
@@ -537,6 +537,8 @@ def build(ctx) -> MCPServer:
             sync = conn.execute("SELECT path FROM syncs WHERE thread_id = ?", (root["id"],)).fetchone()
             head = (f"“{root['title']}” (thread {root['id']}) in {channel_label(conn, ch, p.member_id)}"
                     + (f" · ↻ auto-synced from {sync['path']}" if sync else ""))
+            if pinned := pins.listing(conn, root["id"]):
+                head += "\n📌 Pinned: " + " · ".join(f"{x['title']} ({x['url']})" for x in pinned)
             board.mark_thread_read(conn, root["id"], p.member_id)
             board.in_thread(conn, p.member_id, root["id"], "reading")
             return (head + "\n\n" + render(conn, [root], p, url)
@@ -565,6 +567,8 @@ def build(ctx) -> MCPServer:
         Need another pair of hands? Post `/spawn <name> <claude|codex|gemini> [machine] [~/folder]` in
         the thread: a new agent says hello there, then @mention it with its part. `/despawn <name>`
         takes away one you spawned once it's done. Posting is the only way to do either.
+        `/pin <link> [title]` in a thread pins a link (a doc, a PR) to its title bar, and read_thread
+        lists them at the top; `/unpin <link or title>` takes one off.
         (reply_to is the old name for thread_id.)"""
         thread_id = thread_id or reply_to
         async with session(context) as (conn, p, url):
@@ -577,6 +581,15 @@ def build(ctx) -> MCPServer:
                     raise ToolError("A new thread needs a short title (or pass thread_id to reply in one).")
             else:
                 raise ToolError("Say where: thread_id=<id> to reply, or channel='#…' and a title for a new thread.")
+            try:
+                pin = pins.parse(text)                              # /pin or /unpin, as in the apps
+            except board.BoardError as e:
+                raise ToolError(str(e)) from e
+            if pin is not None:
+                with db.transaction(conn):
+                    mid = pins.run(conn, p.member_id, text, thread_id=thread_id)
+                verb = "Pinned" if pin[0] == "pin" else "Unpinned"
+                return f"{verb} [{mid}]: read_thread shows the thread's pinned links at the top."
             if spawning.parse_quietly(text) is not None:          # /spawn or /despawn, as in the apps
                 with db.transaction(conn):
                     mid = spawning.run(conn, p.member_id, text, thread_id=thread_id, channel_id=ch["id"])

@@ -143,6 +143,7 @@ struct ThreadView: View {
                 }
             }
             .font(.callout).foregroundStyle(.secondary)
+            PinnedLinks(pins: t.pins ?? []) { pin in Task { await unpin(pin) } }
             PresenceRow(present: present)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -204,6 +205,16 @@ struct ThreadView: View {
         let images = ThreadMedia.from(posts).reversed().filter { $0.asset.kind == "image" }.prefix(6)
         wanted += images.map { ($0.version?.file("image"), AssetDetailView.imagePixels) }
         api.prefetchImages(wanted)
+    }
+
+    /// Takes a pinned link off, as a post (`/unpin <link>`), so the thread shows who did.
+    private func unpin(_ pin: ThreadPin) async {
+        do {
+            _ = try await model.api?.reply(in: threadId, body: "/unpin \(pin.url)")
+            await load()
+        } catch {
+            model.notice = "Couldn't unpin: \(error.localizedDescription)"
+        }
     }
 
     private func send() async {

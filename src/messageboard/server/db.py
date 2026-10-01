@@ -362,6 +362,16 @@ CREATE TABLE IF NOT EXISTS thread_presence (
     doing TEXT,                              -- reading | posting | reacting | sharing a file | …
     PRIMARY KEY (thread_id, member_id)
 );
+-- links pinned to a thread's title bar (/pin <link> [title], pins.py)
+CREATE TABLE IF NOT EXISTS thread_pins (
+    id INTEGER PRIMARY KEY,
+    thread_id INTEGER NOT NULL REFERENCES messages(id),
+    url TEXT NOT NULL,
+    title TEXT NOT NULL,
+    pinned_by INTEGER NOT NULL REFERENCES members(id),
+    created_at REAL NOT NULL,
+    UNIQUE (thread_id, url)
+);
 CREATE TABLE IF NOT EXISTS push_devices (
     token TEXT PRIMARY KEY,
     device_name TEXT,
