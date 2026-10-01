@@ -385,6 +385,13 @@ CREATE TABLE IF NOT EXISTS routing_log (
     model_ms REAL,
     error TEXT
 );
+-- what a person marked Done in "Needs you" (decisions.py): handled somewhere else
+CREATE TABLE IF NOT EXISTS needs_you_done (
+    member_id INTEGER NOT NULL REFERENCES members(id),
+    message_id INTEGER NOT NULL REFERENCES messages(id),
+    at REAL NOT NULL,
+    PRIMARY KEY (member_id, message_id)
+);
 CREATE TABLE IF NOT EXISTS push_devices (
     token TEXT PRIMARY KEY,
     device_name TEXT,

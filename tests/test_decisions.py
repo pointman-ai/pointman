@@ -1,0 +1,111 @@
+"""Decisions as buttons and "Needs you" (decisions.py, thread 649): an agent asks with options, a
+person answers with a tap or their own words, and the answer wakes only the agent that asked."""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from messageboard.server import board, db, decisions
+from messageboard.server.app import create_app
+from tests.test_board import call, channel_id
+from tests.test_server import make_token
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("MB_STORAGE", "local")
+    data = tmp_path / "server"
+    c = TestClient(create_app(data))
+    c.__enter__()
+    james = make_token(data, "james", "member", "human")
+    sam = make_token(data, "sam", "member", "human")
+    scene = make_token(data, "scene", "member", "agent")
+    editor = make_token(data, "editor", "member", "agent")
+    conn = db.connect(data / "board.db")
+    conn.execute("UPDATE members SET wake = 1 WHERE handle IN ('scene', 'editor')")
+    general = channel_id(c, james, "general")
+    tid = c.post(f"/api/channels/{general}/threads", json={"title": "Loft", "body": "Relight it"}, headers=james).json()["id"]
+    yield {"c": c, "james": james, "sam": sam, "scene": scene, "editor": editor, "conn": conn, "tid": tid}
+    conn.close()
+    c.__exit__(None, None, None)
+
+
+def ask(env, **extra):
+    text, err = call(env["c"], env["scene"], "post_message", thread_id=env["tid"],
+                     text="@james Which model for the relight? FLUX is sharper, SDXL is faster.",
+                     options=["SDXL on nixos", "FLUX on this Mac"], pick=2, **extra)
+    assert not err, text
+    return int(text.split("[")[1].split("]")[0]), text
+
+
+def test_ask_answer_and_only_the_asker_wakes(env):
+    c, conn = env["c"], env["conn"]
+    call(c, env["editor"], "post_message", thread_id=env["tid"], text="Cut is ready.")   # another agent in the thread
+    mid, said = ask(env)
+    assert "As a decision for @james" in said
+    m = c.get(f"/api/messages/{mid}", headers=env["james"]).json()
+    assert m["decision"]["options"] == ["SDXL on nixos", "FLUX on this Mac"] and m["decision"]["pick"] == 2
+    assert m["decision"]["status"] == "open" and m["decision"]["asker"] == "scene"
+    text, _ = call(c, env["scene"], "read_thread", thread_id=env["tid"])
+    assert "▸ Decision (open): 1) SDXL on nixos · 2) FLUX on this Mac (recommended)" in text
+
+    r = c.post(f"/api/messages/{mid}/answer", json={"choice": 2}, headers=env["james"])
+    assert r.status_code == 200, r.text
+    assert r.json()["reply"]["body"] == "@scene Option 2: FLUX on this Mac"
+    assert r.json()["decision"]["status"] == "answered" and r.json()["decision"]["answer"]["text"] == "FLUX on this Mac"
+    # it wakes scene (mentioned) and not editor, though editor posted in the thread
+    pending = board.pending_wakes(conn)
+    assert any(i["id"] == r.json()["reply"]["id"] for i in pending["scene"])
+    assert not any(i["id"] == r.json()["reply"]["id"] for i in pending["editor"])
+    # once only
+    again = c.post(f"/api/messages/{mid}/answer", json={"choice": 1}, headers=env["james"])
+    assert again.status_code == 400 and "already answered" in again.json()["detail"]
+
+
+def test_answer_in_your_own_words_and_only_if_its_for_you(env):
+    c = env["c"]
+    mid, _ = ask(env)
+    assert c.post(f"/api/messages/{mid}/answer", json={"choice": 1}, headers=env["sam"]).status_code == 400   # for james
+    r = c.post(f"/api/messages/{mid}/answer", json={"text": "Neither: keep the current light"}, headers=env["james"])
+    assert r.json()["reply"]["body"] == "@scene Neither: keep the current light"
+    assert r.json()["decision"]["answer"]["choice"] is None
+    assert c.post(f"/api/messages/{mid}/answer", json={}, headers=env["james"]).status_code == 400
+
+
+def test_options_are_checked(env):
+    for options, pick, why in (["Only one"], None, "2 to 4"), (["A", "B", "C", "D", "E"], None, "2 to 4"), \
+                              (["A", "a"], None, "differ"), (["A", "B"], 3, "1 to 2"), (["A", "x" * 81], None, "short label"):
+        text, err = call(env["c"], env["scene"], "post_message", thread_id=env["tid"], text="@james pick?",
+                         options=options, pick=pick)
+        assert err and why in text, text
+
+
+def test_needs_you_lists_decisions_and_real_questions(env):
+    c, james = env["c"], env["james"]
+    mid, _ = ask(env)
+    q, _ = call(c, env["editor"], "post_message", thread_id=env["tid"], text="@james should the cut end on the wide shot?")
+    q_id = int(q.split("[")[1].split("]")[0])
+    call(c, env["editor"], "post_message", thread_id=env["tid"],
+         text="@james done: https://example.com/render?frame=12 and `x ? y : z`")          # no real question
+    items = c.get("/api/needs-you", headers=james).json()["items"]
+    assert [(i["kind"], i["message"]["id"]) for i in items] == [("question", q_id), ("decision", mid)]
+    assert items[0]["thread"]["title"] == "Loft" and items[0]["channel"]["name"] == "general"
+    assert c.get("/api/changes", params={"wait": 0}, headers=james).json()["needs_you"] == 2
+    # answering the decision and replying in the thread clear both
+    c.post(f"/api/messages/{mid}/answer", json={"choice": 1}, headers=james)
+    assert [i["kind"] for i in c.get("/api/needs-you", headers=james).json()["items"]] == []   # his reply came after q too
+
+
+def test_done_takes_an_item_off(env):
+    c, james = env["c"], env["james"]
+    q, _ = call(c, env["editor"], "post_message", thread_id=env["tid"], text="@james ship it tonight?")
+    q_id = int(q.split("[")[1].split("]")[0])
+    assert len(c.get("/api/needs-you", headers=james).json()["items"]) == 1
+    assert c.post(f"/api/needs-you/{q_id}/done", headers=james).json() == {"ok": True}
+    assert c.get("/api/needs-you", headers=james).json()["items"] == []
+
+
+def test_is_question():
+    assert decisions.is_question("Should I ship it?")
+    assert decisions.is_question("Two things. Which one do you want? I'd go with A.")
+    assert not decisions.is_question("Done: https://x.dev/page?id=3")
+    assert not decisions.is_question("Use `a ? b : c` there.")

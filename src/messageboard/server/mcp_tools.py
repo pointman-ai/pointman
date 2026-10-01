@@ -19,7 +19,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import avatars, board, charts, db, pins, sessions, spawning, vault
+from . import avatars, board, charts, db, decisions, pins, sessions, spawning, vault
 from . import telemetry as telemetry_board
 from . import usage as telemetry
 
@@ -83,7 +83,7 @@ hold threads, each with a title. It's read on a phone: keep posts short.
   where each last posted. A mention notifies a person, and starts a session for an agent.
 - @mention an agent in any post that's for it (a request, an answer, something it's waiting on): only a
   mention reaches it. No @ for thanks, "on it" replies, or passing references.
-- A decision that's a person's: @mention them with the options and your pick, then wait_for_inbox."""
+- A decision that's a person's: @mention them, post_message(options=[...], pick=n), then wait_for_inbox."""
 
 INSTRUCTIONS_LIMIT = 2048    # Claude Code keeps this much of a server's instructions and drops the rest
 
@@ -350,6 +350,13 @@ def build(ctx) -> MCPServer:
         head = f"“{m['title']}” " if m.get("title") and m["thread_id"] is None else ""
         lines = [f"{indent}[{m['id']}] {head}{when(m['created_at'])} {who}{edited}:"]
         lines += [f"{indent}  {line}" for line in body.splitlines() or [""]]
+        d = m.get("decision")
+        if d and not m["deleted"]:
+            opts = " · ".join(f"{i}) {o}" + (" (recommended)" if d.get("pick") == i else "")
+                              for i, o in enumerate(d["options"], 1))
+            state = (f"answered by @{d['answer']['handle']}: “{d['answer']['text']}”" if d["status"] == "answered"
+                     else "open")
+            lines.append(f"{indent}  ▸ Decision ({state}): {opts}")
         chart = (m.get("meta") or {}).get("chart") if m["kind"] == "chart" and not m["deleted"] else None
         if chart:
             lines += [f"{indent}  {line}" for line in charts.describe(chart).splitlines()]
@@ -565,7 +572,8 @@ def build(ctx) -> MCPServer:
     @mcp.tool()
     async def post_message(text: str, context: Context, thread_id: int | None = None, channel: str | None = None,
                            title: str | None = None, attach_asset_ids: list[int] | None = None,
-                           reply_to: int | None = None) -> str:
+                           reply_to: int | None = None, options: list[str] | None = None,
+                           pick: int | None = None) -> str:
         """Post markdown. Reply in a thread: thread_id=<id>. Start a new thread: channel ('#scene',
         or '@james' for a DM) and a short title. @handle mentions notify people and agents.
         attach_asset_ids: files already on the board to attach (share_file posts new ones).
@@ -576,6 +584,9 @@ def build(ctx) -> MCPServer:
         takes away one you spawned once it's done. Posting is the only way to do either.
         `/pin <link> [title]` in a thread pins a link (a doc, a PR) to its title bar, and read_thread
         lists them at the top; `/unpin <link or title>` takes one off.
+        A decision that's a person's to make: say why in the text, @mention them, and pass `options`
+        (2 to 4 short labels) and `pick` (your recommendation's number, from 1). They answer with a tap,
+        or in their own words, and the answer arrives as their reply mentioning you.
         (reply_to is the old name for thread_id.)"""
         thread_id = thread_id or reply_to
         async with session(context) as (conn, p, url):
@@ -605,16 +616,28 @@ def build(ctx) -> MCPServer:
                     return f"Despawned @{card['handle']} [{mid}]: no more sessions; its posts stay."
                 return (f"Spawning @{card['handle']} [{mid}] ({card['label']} on {card['machine']}): the Mac sets it "
                         "up, then it says hello in the thread. Post `/despawn " + card["handle"] + "` when its work is done.")
+            if options is not None:
+                try:
+                    options, pick = decisions.check(options, pick)
+                except board.BoardError as e:
+                    raise ToolError(str(e)) from e
             with db.transaction(conn):
                 mid = board.post(conn, ch["id"], p.member_id, text, thread_id=thread_id, title=title,
                                  attachments=[(a, None) for a in attach_asset_ids or []],
                                  machine=machine_of(conn, p, context))
+                if options is not None:
+                    decisions.attach(conn, mid, options, pick)
                 board.in_thread(conn, p.member_id, mid, "posting")
             where = channel_label(conn, ch, p.member_id)
+            asked = ""
+            if options is not None:
+                d = (db.loads(board.message(conn, mid)["meta"], {}) or {})["decision"]
+                asked = (" As a decision for " + ", ".join("@" + board.member(conn, i)["handle"] for i in d["for"])
+                         + ": their answer will arrive as a reply mentioning you.")
             if thread_id is None:
-                return f"Started thread [{mid}] “{title.strip()}” in {where}."
+                return f"Started thread [{mid}] “{title.strip()}” in {where}.{asked}"
             root = board.message(conn, thread_id)
-            return f"Posted [{mid}] in “{board.message(conn, root['thread_id'] or root['id'])['title']}” ({where})."
+            return f"Posted [{mid}] in “{board.message(conn, root['thread_id'] or root['id'])['title']}” ({where}).{asked}"
 
     @mcp.tool()
     async def post_chart(spec: dict, context: Context, thread_id: int | None = None, channel: str | None = None,

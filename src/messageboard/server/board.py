@@ -811,6 +811,8 @@ def wake_item(conn, row, why: str) -> dict | None:
     author = conn.execute("SELECT handle, kind FROM members WHERE id = ?", (row["author_id"],)).fetchone()
     if why == "reply" and author["kind"] != "human":
         return None
+    if why == "reply" and "answer" in (db.loads(row["meta"], {}) or {}):
+        return None         # an answer to a decision wakes the agent that asked (its @mention), no one else
     ch = channel(conn, row["channel_id"])
     root = row["thread_id"] or row["id"]
     return {"id": row["id"], "channel_id": row["channel_id"], "thread_id": row["thread_id"],

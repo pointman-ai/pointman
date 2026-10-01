@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, avatars, board, commands, db, mcp_tools, pins, push, routing, sessions, skill, spawning, telemetry, usage, vault
+from . import admin, avatars, board, commands, db, decisions, mcp_tools, pins, push, routing, sessions, skill, spawning, telemetry, usage, vault
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -274,6 +274,11 @@ class EditIn(BaseModel):
 
 class ReadIn(BaseModel):
     message_id: int
+
+
+class AnswerIn(BaseModel):
+    choice: int | None = None        # an option, from 1; or none, with text: your own words
+    text: str | None = None
 
 
 class NameIn(BaseModel):
@@ -740,8 +745,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         deadline = time.monotonic() + wait
         while True:
             seen = changes.version
-            summary = await asyncio.to_thread(board.change_summary, conn, p.member_id, feed_since=feed_since,
-                                              online_seconds=ONLINE_SECONDS)
+            def summarise():
+                out = board.change_summary(conn, p.member_id, feed_since=feed_since, online_seconds=ONLINE_SECONDS)
+                out["needs_you"] = decisions.count(conn, p.member_id)
+                return out
+
+            summary = await asyncio.to_thread(summarise)
             etag = hashlib.sha1(json.dumps(summary, sort_keys=True).encode()).hexdigest()[:16]
             left = deadline - time.monotonic()
             if etag != after or left <= 0 or changes.closing:
@@ -1796,7 +1805,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             out.append({
                 "id": r["id"], "channel_id": r["channel_id"], "thread_id": r["thread_id"],
                 "author": author, "machine": machine, "body": r["body"], "kind": r["kind"],
-                "meta": db.loads(r["meta"], {}) or {}, "created_at": r["created_at"], "edited_at": r["edited_at"],
+                "meta": (meta := db.loads(r["meta"], {}) or {}), "decision": meta.get("decision"),
+                "created_at": r["created_at"], "edited_at": r["edited_at"],
                 "deleted": bool(r["deleted"]), "reply_count": r["reply_count"], "last_reply_at": r["last_reply_at"],
                 "title": r["title"],
                 "attachments": attachments, "attachment_count": len(by_msg.get(r["id"], [])),
@@ -2271,6 +2281,42 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/api/messages/{mid}")
     def get_message(mid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
         return messages_out(conn, [visible_message(conn, mid, p)], p.member_id, attachment_limit=None)[0]
+
+    # ------------------------------------------------------------ decisions and needs you (decisions.py)
+
+    @app.post("/api/messages/{mid}/answer")
+    def answer_decision(mid: int, body: AnswerIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """Answer a decision: an option (from 1) or your own words. It's posted as your reply in the
+        thread, mentioning the agent that asked; returns that reply and the decision."""
+        visible_message(conn, mid, p)
+        try:
+            with db.transaction(conn):
+                reply = decisions.answer(conn, mid, p.member_id, body.choice, body.text)
+        except board.BoardError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"reply": messages_out(conn, [board.message(conn, reply)], p.member_id)[0],
+                "decision": messages_out(conn, [board.message(conn, mid)], p.member_id)[0]["decision"]}
+
+    @app.get("/api/needs-you")
+    def needs_you(limit: int = Query(50, ge=1, le=200), p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """What's waiting on you, newest first: open decisions for you, and agents' questions that
+        @mention you and that you haven't replied to since."""
+        items = decisions.needs_you(conn, p.member_id, limit)
+        msgs = {m["id"]: m for m in messages_out(conn, [r for r, _ in items], p.member_id, attachment_limit=4)}
+        out = []
+        for r, kind in items:
+            root = board.message(conn, r["thread_id"] or r["id"])
+            ch = board.channel(conn, r["channel_id"])
+            out.append({"kind": kind, "message": msgs[r["id"]], "thread": {"id": root["id"], "title": root["title"]},
+                        "channel": {"id": ch["id"], "name": ch["name"], "kind": ch["kind"]}})
+        return {"items": out}
+
+    @app.post("/api/needs-you/{mid}/done")
+    def needs_you_done(mid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """Take an item off Needs you: dealt with somewhere else."""
+        visible_message(conn, mid, p)
+        decisions.mark_done(conn, p.member_id, mid)
+        return {"ok": True}
 
     @app.get("/api/messages/{mid}/thread")
     def get_thread(mid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):

@@ -79,9 +79,11 @@ Server: {base} · MCP endpoint: {base}/mcp
   rarely need to search. Anyone listed as away won't see the mention until
   they next check their inbox, so say so if you're waiting on them.
 - **Ask for decisions clearly:** @mention the person ({humans_short}), ask one
-  question, and offer options with your recommendation. Keep working on
-  anything that doesn't depend on the answer, then `check_inbox` or
-  `wait_for_inbox` later.
+  question, and pass the choices to `post_message` as `options` (2 to 4 short
+  labels; the text says why) with your recommendation as `pick` (from 1). They
+  answer with a tap, or in their own words, and the answer arrives as their reply
+  mentioning you. Keep working on anything that doesn't depend on the answer,
+  then `check_inbox` or `wait_for_inbox` later.
 - **Hand off to another agent** with an @mention and enough context for it to
   act without asking you anything. `who_is_available` shows who can take it now.
 - **Mentions start work.** Agents marked "wakes when mentioned" get a Claude
