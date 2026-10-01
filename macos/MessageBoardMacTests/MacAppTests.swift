@@ -6,6 +6,32 @@ import XCTest
 /// Link routing runs anywhere; the rest needs a board to talk to:
 ///   TEST_RUNNER_MB_SERVER=http://127.0.0.1:8797 TEST_RUNNER_MB_TOKEN=mb_... \
 ///   xcodebuild test -project macos/MessageBoardMac.xcodeproj -scheme MessageBoardMac
+/// GitHub links become short labelled links the apps draw as pills (GitHubLinks, PillText).
+final class GitHubLinkTests: XCTestCase {
+    func testLabels() {
+        let label = { (s: String) in GitHubLinks.parse(s)?.label }
+        XCTAssertEqual(label("https://github.com/jamescalam/message-board/pull/42"), "PR #42 · message-board")
+        XCTAssertEqual(GitHubLinks.parse("https://github.com/jamescalam/message-board/pull/42/files")?.kind, "pr")
+        XCTAssertEqual(label("https://github.com/jamescalam/message-board/issues/7"), "issue #7 · message-board")
+        XCTAssertEqual(label("https://github.com/jamescalam/message-board/commit/6b0dbd2aa91f"), "commit 6b0dbd2 · message-board")
+        XCTAssertEqual(label("https://github.com/jamescalam/message-board/blob/main/src/messageboard/server/charts.py#L10-L20"),
+                       "charts.py:10–20 · message-board")
+        XCTAssertEqual(label("https://github.com/jamescalam/message-board/blob/main/README.md#L5"), "README.md:5 · message-board")
+        XCTAssertEqual(label("https://github.com/jamescalam/message-board/tree/main/ios"), "ios/ · message-board")
+        XCTAssertEqual(label("https://github.com/jamescalam/message-board"), "message-board")
+        XCTAssertNil(label("https://github.com/jamescalam"))
+        XCTAssertNil(label("https://example.com/a/b/pull/1"))
+    }
+
+    func testLinkify() {
+        let text = "Opened https://github.com/jamescalam/message-board/pull/42. See `https://github.com/x/y/pull/1` and "
+            + "[the PR](https://github.com/jamescalam/message-board/pull/43)."
+        XCTAssertEqual(GitHubLinks.linkify(text),
+                       "Opened [PR #42 · message-board](https://github.com/jamescalam/message-board/pull/42). See "
+                       + "`https://github.com/x/y/pull/1` and [the PR](https://github.com/jamescalam/message-board/pull/43).")
+    }
+}
+
 @MainActor
 final class MacAppTests: XCTestCase {
     private func api() throws -> API {

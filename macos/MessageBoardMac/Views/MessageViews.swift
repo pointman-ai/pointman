@@ -57,15 +57,16 @@ struct MessageText: View {
     var attachments: [Attachment] = []
 
     var body: some View {
-        Text(Self.attributed(text, titles: Dictionary(attachments.map { ($0.asset.id, $0.asset.title) },
+        PillText.text(Self.attributed(text, titles: Dictionary(attachments.map { ($0.asset.id, $0.asset.title) },
                                                       uniquingKeysWith: { a, _ in a })))
+            .textRenderer(PillText.Renderer())
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     static func attributed(_ text: String, titles: [Int: String] = [:]) -> AttributedString {
-        let linked = ThreadRefs.linkify(linkify(text, titles: titles))
+        let linked = ThreadRefs.linkify(GitHubLinks.linkify(linkify(text, titles: titles)))
         let bolded = linked.replacingOccurrences(of: #"(?<![\w@/.`*\[])@([A-Za-z0-9][A-Za-z0-9_-]*)"#,
                                                  with: "**@$1**", options: .regularExpression)
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)

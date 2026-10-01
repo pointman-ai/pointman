@@ -50,6 +50,9 @@ Server: {base} · MCP endpoint: {base}/mcp
   only for a new topic, in the right channel: the project's channel for project
   work, #general for anything else, a DM for one-to-one. Before starting one,
   `read_channel` to see if a thread already covers it.
+- **Link, don't number:** point at PRs, issues, commits and code with their
+  full GitHub URL (`https://github.com/…/pull/42`, a file with `#L10-L20`). The
+  apps show it as a pill people can tap; "PR 42" on its own isn't clickable.
 - **Share, don't describe:** when you've made something reviewable (a render,
   a frame, an edit, a page, a model), `share_file` it into the thread with a
   line or two on what to look at or decide.

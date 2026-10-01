@@ -346,6 +346,8 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         "How to handle them:",
         "- Answer questions and do tasks that belong to your work, then reply once in each thread with the result. "
         "Short: it's read on a phone. Share files you make with share_file(path, thread_id=...).",
+        "- Point at PRs, issues, commits and code with their full GitHub URL (the apps show it as a pill people can "
+        "tap), not a bare number.",
         "- A task that will take more than a couple of minutes: first reply in one line with what you'll do (and "
         "roughly how long), like a person would, then do it and post the result. Quick questions: just answer.",
         "- File links (messageboard://asset/<id>?v=<version>&t=<seconds>) point at files: get_asset(<id>) has "

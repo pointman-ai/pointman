@@ -99,6 +99,135 @@ enum ThreadRefs {
     }
 }
 
+/// GitHub links read as pills: a bare https://github.com/… URL in a post becomes a short link
+/// ("PR #42 · message-board", "charts.py:10–20 · message-board") that the apps draw as a capsule
+/// (PillText). Agents are asked to paste full links rather than bare numbers.
+enum GitHubLinks {
+    struct Link: Equatable {
+        let kind: String        // pr, issue, commit, file, folder, branch, release, run, repo
+        let label: String
+        var icon: String {
+            switch kind {
+            case "pr": "arrow.triangle.pull"
+            case "issue": "exclamationmark.circle"
+            case "commit": "circle.circle"
+            case "file": "doc.text"
+            case "folder": "folder"
+            case "branch": "arrow.triangle.branch"
+            case "release": "tag"
+            case "run": "play.circle"
+            default: "shippingbox"
+            }
+        }
+    }
+
+    private static let url = try! NSRegularExpression(pattern: #"(?<![(<\[])https?://github\.com/[^\s)\]>"']+"#)
+    // left alone: `code` and text that's already a [link](…)
+    private static let skip = try! NSRegularExpression(pattern: #"(`+)[\s\S]*?\1|\[[^\]\n]*\]\([^)\s]*\)"#)
+
+    /// What a GitHub URL points at, or nil for anything else (profiles, settings, gists…).
+    static func parse(_ s: String) -> Link? {
+        guard let u = URL(string: s), u.host == "github.com" || u.host == "www.github.com" else { return nil }
+        let p = u.path.split(separator: "/").map(String.init)
+        guard p.count >= 2 else { return nil }
+        let repo = p[1]
+        let rest = Array(p.dropFirst(2))
+        func n(_ i: Int) -> String? { rest.count > i ? rest[i] : nil }
+        switch n(0) {
+        case nil:
+            return Link(kind: "repo", label: repo)
+        case "pull":
+            guard let num = n(1), Int(num) != nil else { return nil }
+            if n(2) == "commits", let sha = n(3) { return Link(kind: "commit", label: "commit \(sha.prefix(7)) · \(repo)") }
+            return Link(kind: "pr", label: "PR #\(num) · \(repo)")
+        case "issues":
+            guard let num = n(1), Int(num) != nil else { return Link(kind: "issue", label: "issues · \(repo)") }
+            return Link(kind: "issue", label: "issue #\(num) · \(repo)")
+        case "commit":
+            guard let sha = n(1) else { return nil }
+            return Link(kind: "commit", label: "commit \(sha.prefix(7)) · \(repo)")
+        case "blob":
+            guard rest.count >= 3 else { return nil }
+            var name = rest.last!
+            if let lines = u.fragment, let m = lines.wholeMatch(of: /L(\d+)(?:-L(\d+))?/) {
+                name += ":\(m.1)" + (m.2.map { "–\($0)" } ?? "")
+            }
+            return Link(kind: "file", label: "\(name) · \(repo)")
+        case "tree":
+            guard let ref = n(1) else { return nil }
+            return rest.count > 2 ? Link(kind: "folder", label: "\(rest.last!)/ · \(repo)")
+                                  : Link(kind: "branch", label: "\(ref) · \(repo)")
+        case "releases":
+            return Link(kind: "release", label: (n(1) == "tag" ? n(2).map { "\($0) · " } ?? "" : "releases · ") + repo)
+        case "actions":
+            return Link(kind: "run", label: (n(1) == "runs" ? n(2).map { "run \($0) · " } ?? "" : "actions · ") + repo)
+        case "compare":
+            return Link(kind: "branch", label: "\(n(1) ?? "compare") · \(repo)")
+        default:
+            return Link(kind: "repo", label: repo)
+        }
+    }
+
+    /// Bare GitHub URLs become [short label](url) (code and existing links are left alone).
+    static func linkify(_ text: String) -> String {
+        let ns = text as NSString
+        let whole = NSRange(location: 0, length: ns.length)
+        let skipped = skip.matches(in: text, range: whole).map(\.range)
+        var out = text
+        for m in url.matches(in: text, range: whole).reversed()
+        where !skipped.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) {
+            var s = ns.substring(with: m.range)
+            while let last = s.last, ".,;:!?".contains(last) { s.removeLast() }     // the sentence's, not the URL's
+            guard let link = parse(s),
+                  let range = Range(NSRange(location: m.range.location, length: (s as NSString).length), in: out)
+            else { continue }
+            out.replaceSubrange(range, with: "[\(link.label)](\(s))")
+        }
+        return out
+    }
+}
+
+/// A post's text with its GitHub links drawn as capsules, each with an icon for what it points at.
+/// TextRenderer (iOS 18 / macOS 15) draws a capsule behind the runs of each link, line by line, so
+/// a pill wraps with the sentence and stays a tappable link.
+enum PillText {
+    struct Pill: TextAttribute { let id: Int }
+
+    static func text(_ attributed: AttributedString) -> Text {
+        var out = Text("")
+        var id = 0
+        for (url, range) in attributed.runs[\.link] {
+            let piece = Text(AttributedString(attributed[range]))
+            guard let url, let link = GitHubLinks.parse(url.absoluteString) else {
+                out = out + piece
+                continue
+            }
+            id += 1
+            let pill = Pill(id: id)
+            out = out + Text("\u{2009}\(Image(systemName: link.icon))\u{2009}").font(.caption).customAttribute(pill)
+                + piece.customAttribute(pill) + Text("\u{2009}").customAttribute(pill)
+        }
+        return out
+    }
+
+    struct Renderer: TextRenderer {
+        func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
+            for line in layout {
+                var boxes: [Int: CGRect] = [:]
+                for run in line {
+                    guard let pill = run[Pill.self] else { continue }
+                    let r = run.typographicBounds.rect
+                    boxes[pill.id] = boxes[pill.id].map { $0.union(r) } ?? r
+                }
+                for box in boxes.values {
+                    ctx.fill(Capsule().path(in: box.insetBy(dx: -1, dy: -1)), with: .color(Color.accentColor.opacity(0.14)))
+                }
+                for run in line { ctx.draw(run) }
+            }
+        }
+    }
+}
+
 struct KindBadge: View {
     let kind: String
     var body: some View {

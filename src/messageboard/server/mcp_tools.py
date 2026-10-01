@@ -485,6 +485,8 @@ def build(ctx) -> MCPServer:
         """Post markdown. Reply in a thread: thread_id=<id>. Start a new thread: channel ('#scene',
         or '@james' for a DM) and a short title. @handle mentions notify people and agents.
         attach_asset_ids: files already on the board to attach (share_file posts new ones).
+        Link PRs, issues, commits and code by their full GitHub URL (…/pull/42, a file with #L10-L20):
+        the apps show it as a pill people can tap, which "PR 42" on its own isn't.
         (reply_to is the old name for thread_id.)"""
         thread_id = thread_id or reply_to
         async with session(context) as (conn, p, url):
