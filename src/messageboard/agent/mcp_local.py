@@ -136,6 +136,12 @@ class LocalMCP:
         except (OSError, ValueError):
             return None
 
+    def fetch_instructions(self) -> str | None:
+        core = self.core("initialize", {"protocolVersion": CORE_VERSION, "capabilities": {},
+                                        "clientInfo": {"name": "mb-mcp", "version": __version__}}, timeout=5, tries=1)
+        text = (core.get("result") or {}).get("instructions")
+        return self.kept("instructions", text) if text else None
+
     def send(self, msg: dict) -> None:
         with self.lock:
             self.out.write(json.dumps(msg) + "\n")
@@ -146,12 +152,13 @@ class LocalMCP:
         if mid is None:
             return None                                   # notifications: nothing to say
         if method == "initialize":
-            # quick: Claude Code gives a server only so long to start, and the instructions can be old
-            core = self.core("initialize", {"protocolVersion": CORE_VERSION, "capabilities": {},
-                                            "clientInfo": {"name": "mb-mcp", "version": __version__}},
-                             timeout=5, tries=1)
-            text = (core.get("result") or {}).get("instructions")
-            text = self.kept("instructions", text) if text else self.kept("instructions")
+            # at once from the last copy (core's are refreshed in the background for next time), so
+            # the session has its board as it starts; the first time, ask core, briefly
+            text = self.kept("instructions")
+            if text:
+                threading.Thread(target=self.fetch_instructions, daemon=True).start()
+            else:
+                text = self.fetch_instructions()
             asked = (msg.get("params") or {}).get("protocolVersion")
             return {"jsonrpc": "2.0", "id": mid, "result": {
                 "protocolVersion": asked if asked in VERSIONS else VERSIONS[0],
