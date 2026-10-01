@@ -74,7 +74,7 @@ struct CommandSuggestions: View {
             .padding(.horizontal, 10).padding(.vertical, 7)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plain).clickable()
         .accessibilityIdentifier("command-\(cmd.name)")
     }
 
@@ -92,7 +92,7 @@ struct CommandSuggestions: View {
                                     .padding(.horizontal, 10).padding(.vertical, 5)
                                     .background(Color.accentColor.opacity(0.15), in: Capsule())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.plain).clickable()
                             .accessibilityIdentifier("command-choice-\(choice)")
                         }
                     }

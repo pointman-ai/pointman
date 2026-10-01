@@ -40,6 +40,7 @@ struct MainWindow: View {
                         try? await Task.sleep(for: .seconds(5))
                         withAnimation { if model.notice == notice { model.notice = nil } }
                     }
+                    .clickable()
                     .onTapGesture { withAnimation { model.notice = nil } }
             }
         }

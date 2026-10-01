@@ -323,7 +323,7 @@ struct SearchResultsView: View {
                                 }
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.plain).clickable()
                         }
                     }
                 }
@@ -343,7 +343,7 @@ struct SearchResultsView: View {
                                 }
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.plain).clickable()
                         }
                     }
                 }

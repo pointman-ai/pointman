@@ -86,7 +86,7 @@ struct JumpToLatestButton: View {
             .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plain).clickable()
         .help("Jump to the newest post")
         .accessibilityLabel(unseen > 0 ? "Jump to latest, \(unseen) new" : "Jump to latest")
         .accessibilityIdentifier("jump-to-latest")

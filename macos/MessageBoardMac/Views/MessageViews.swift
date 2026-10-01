@@ -64,11 +64,12 @@ struct MessageText: View {
             if PillText.has(attributed) {       // GitHub links drawn as pills (copy from the post's menu)
                 PillText.text(attributed, dark: scheme == .dark).textRenderer(PillText.Renderer(dark: scheme == .dark))
             } else {
-                Text(attributed).textSelection(.enabled)
+                LinkText.text(attributed).textSelection(.enabled)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(LinkCursor())
     }
 
     static func attributed(_ text: String, titles: [Int: String] = [:]) -> AttributedString {
@@ -120,7 +121,7 @@ struct MessageRow: View {
     @ViewBuilder private func profileLink<Label: View>(@ViewBuilder _ label: () -> Label) -> some View {
         if let handle = message.author?.handle, let nav {
             Button { nav.detailPath.append(.profile(handle)) } label: { label() }
-                .buttonStyle(.plain).help("@\(handle)'s profile")
+                .buttonStyle(.plain).clickable().help("@\(handle)'s profile")
         } else {
             label()
         }
@@ -174,7 +175,7 @@ struct MessageRow: View {
                                 Image(systemName: "arrow.up.left.and.arrow.down.right").font(.caption.weight(.semibold))
                                     .padding(10).contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain).foregroundStyle(.secondary)
+                            .buttonStyle(.plain).clickable().foregroundStyle(.secondary)
                             .help("Open the chart and its data in a window")
                         }
                 } else if !message.body.isEmpty {
@@ -217,7 +218,7 @@ struct MessageRow: View {
         HStack(spacing: 0) {
             ForEach(Self.quickReactions.prefix(4), id: \.self) { e in
                 Button { onReact(e) } label: { Text(e).frame(width: 26, height: 22) }
-                    .buttonStyle(.plain).help("React \(e)")
+                    .buttonStyle(.plain).clickable().help("React \(e)")
             }
             Divider().frame(height: 16).padding(.horizontal, 2)
             Menu {
@@ -233,7 +234,7 @@ struct MessageRow: View {
                     Button("Delete", role: .destructive) { onDelete() }
                 }
             } label: { Image(systemName: "ellipsis") }
-                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
+                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).clickable()
                 .frame(width: 26, height: 22)
         }
         .padding(.horizontal, 4).padding(.vertical, 2)
@@ -259,7 +260,7 @@ struct ReactionsRow: View {
                     .background(r.mine ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12), in: Capsule())
                     .overlay(Capsule().stroke(r.mine ? Color.accentColor.opacity(0.6) : .clear, lineWidth: 1))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).clickable()
                 .help(r.handles.map { "@\($0)" }.joined(separator: ", "))
             }
         }
@@ -307,7 +308,7 @@ struct AttachmentLink<Label: View>: View {
 
     var body: some View {
         NavigationLink(value: attachment.route(in: message)) { label }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).clickable()
             .contextMenu {
                 Button("Open in New Window") {
                     openWindow(id: "file", value: FileWindow(asset: attachment.asset.id, version: attachment.version?.id,
@@ -339,7 +340,7 @@ struct AttachmentsView: View {
                                 .overlay { Color.black.opacity(0.55) }
                                 .overlay { Text("+\(extra + 1)").font(.title3.bold()).foregroundStyle(.white) }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.plain).clickable()
                     } else {
                         AttachmentLink(attachment: att, message: message) { AttachmentTile(attachment: att) }
                     }
@@ -426,6 +427,47 @@ struct AttachmentCard: View {
 
 /// Return sends, ⌥Return or ⇧Return for a new line. Files come from the paperclip, a drop
 /// anywhere on the thread, or ⌘V.
+/// The pointer becomes a hand over a post's links and pills, as over a button: SwiftUI's Text keeps
+/// its I-beam there. The link runs are marked (LinkRun, PillText.Pill), and where they landed comes
+/// from the text's own layout (Text.LayoutKey), so the text stays selectable.
+private struct LinkCursor: ViewModifier {
+    @State private var links: [CGRect] = []
+    @State private var overLink = false
+
+    func body(content: Content) -> some View {
+        content
+            .overlayPreferenceValue(Text.LayoutKey.self) { layouts in
+                GeometryReader { geo in
+                    let rects = Self.linkRects(layouts, in: geo)
+                    Color.clear
+                        .onAppear { links = rects }
+                        .onChange(of: rects) { _, now in links = now }
+                }
+                .allowsHitTesting(false)
+            }
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let p): overLink = links.contains { $0.insetBy(dx: -1, dy: -1).contains(p) }
+                case .ended: overLink = false
+                }
+            }
+            .pointerStyle(overLink ? .link : nil)
+    }
+
+    static func linkRects(_ layouts: [Text.LayoutKey.AnchoredLayout], in geo: GeometryProxy) -> [CGRect] {
+        var rects: [CGRect] = []
+        for anchored in layouts {
+            let origin = geo[anchored.origin]
+            for line in anchored.layout {
+                for run in line where run[LinkRun.self] != nil || run[PillText.Pill.self] != nil {
+                    rects.append(run.typographicBounds.rect.offsetBy(dx: origin.x, dy: origin.y))
+                }
+            }
+        }
+        return rects
+    }
+}
+
 struct Composer: View {
     @Environment(AppModel.self) private var model
     @Binding var text: String
@@ -459,7 +501,7 @@ struct Composer: View {
                 Button { importing = true } label: {
                     Image(systemName: "paperclip").font(.system(size: 15, weight: .medium)).frame(width: 26, height: 26)
                 }
-                .buttonStyle(.plain).foregroundStyle(.secondary)
+                .buttonStyle(.plain).clickable().foregroundStyle(.secondary)
                 .help("Attach files (or drop them on the thread)")
                 TextField(placeholder, text: $text, axis: .vertical)
                     .textFieldStyle(.plain)
@@ -482,7 +524,7 @@ struct Composer: View {
                             .foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.5))
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).clickable()
                 .disabled(!canSend)
                 .help("Send (Return)")
             }
@@ -686,7 +728,7 @@ struct MentionSuggestions: View {
             .contentShape(Rectangle())
             .opacity(c.active || highlighted ? 1 : 0.55)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plain).clickable()
         .help(c.description ?? c.name)
     }
 
@@ -745,7 +787,13 @@ struct PendingChip: View {
                         .overlay(Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.white))
                 } else if upload.result == nil {
                     RoundedRectangle(cornerRadius: 8).fill(.black.opacity(0.4))
-                        .overlay(ProgressView(value: upload.progress).progressViewStyle(.circular).controlSize(.small).tint(.white))
+                        .overlay {
+                            if upload.progress > 0 {
+                                ProgressView(value: upload.progress).progressViewStyle(.circular).controlSize(.small).tint(.white)
+                            } else {
+                                ProgressView().controlSize(.small).tint(.white)   // preparing: nothing sent yet
+                            }
+                        }
                 }
             }
             .help(upload.error ?? upload.name)
@@ -753,7 +801,7 @@ struct PendingChip: View {
                 Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
                     .foregroundStyle(.white, .black.opacity(0.6))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).clickable()
             .offset(x: 5, y: -5)
         }
         .padding(.top, 5)

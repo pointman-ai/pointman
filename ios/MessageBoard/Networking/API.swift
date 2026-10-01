@@ -348,18 +348,26 @@ struct API {
     // MARK: uploads (photos and videos from the phone)
 
     /// The bucket: presigned part URLs carry their own auth, so no token and a few connections side by side.
+    /// A part that sends nothing for 30 s has stalled (it happens on the bucket's HTTP/2): retry it.
     static let bucket: URLSession = {
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 120
+        config.timeoutIntervalForRequest = 30
         config.httpMaximumConnectionsPerHost = 12
         config.urlCache = nil
         return URLSession(configuration: config)
     }()
 
-    /// Upload bytes; returns the sha256. With S3 storage the parts go straight to the bucket, twelve at a
-    /// time; otherwise in resumable 4 MB chunks through the server.
+    /// Files up to this size go through the board in one request, and the server puts them in the
+    /// bucket. From far away that's 5-10x faster than PUTting to the bucket directly: its HTTP/2 window
+    /// held a single part to ~300 KB/s, and sometimes stalled it outright (a pasted screenshot "stuck").
+    static let throughBoard = 16 * 1024 * 1024
+
+    /// Upload bytes; returns the sha256. Up to 16 MiB in one request through the board; bigger files
+    /// (videos) go straight to the bucket in parts, twelve at a time, or in resumable 4 MB chunks
+    /// through the server when it has no bucket.
     func upload(_ data: Data, mime: String, progress: @escaping (Double) -> Void = { _ in }) async throws -> String {
         let sha = sha256Hex(data)
+        if data.count <= API.throughBoard { return try await putBlob(data, sha: sha, mime: mime, progress: progress) }
         let ask = UploadStartBody(sha256: sha, size: data.count, mime: mime)
         var start: UploadStart = try await send("POST", "/api/uploads", ask)
         if start.exists { return sha }
@@ -394,13 +402,33 @@ struct API {
         return sha
     }
 
+    /// A small file in one request (PUT /api/blobs/{sha}), unless the board has it already.
+    private func putBlob(_ data: Data, sha: String, mime: String, progress: @escaping (Double) -> Void) async throws -> String {
+        if let (_, response) = try? await API.session.data(for: request("GET", "/api/blobs/\(sha)")),
+           (response as? HTTPURLResponse)?.statusCode == 200 {
+            progress(1)
+            return sha
+        }
+        var req = request("PUT", "/api/blobs/\(sha)", query: ["mime": mime])
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        req.timeoutInterval = 60
+        let total = Double(max(data.count, 1))
+        progress(0)
+        let (body, response) = try await API.session.upload(for: req, from: data,
+                                                             delegate: SentBytes { progress(min(Double($0) / total, 1)) })
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(code) else { throw APIError.http(code, String(data: body, encoding: .utf8) ?? "") }
+        progress(1)
+        return sha
+    }
+
     /// PUT the missing parts in parallel, then have the server stitch and verify them. False: try again.
+    /// Progress counts the bytes each part has sent so far, not just finished parts: a screenshot is a
+    /// single part, so counting parts left the ring at zero until the very end.
     private func uploadParts(_ data: Data, _ start: UploadStart, progress: @escaping (Double) -> Void) async throws -> Bool {
         guard let uid = start.id, let partSize = start.partSize, let parts = start.parts else { return false }
-        let total = Double(max(data.count, 1))
-        var sent = start.received ?? 0
-        progress(Double(sent) / total)
-        let ok = await withTaskGroup(of: Int?.self) { group -> Bool in
+        let meter = UploadMeter(done: start.received ?? 0, total: data.count, report: progress)
+        let ok = await withTaskGroup(of: Bool.self) { group -> Bool in
             var queue = parts[...]
             func next() {
                 guard let part = queue.popFirst(), let url = URL(string: part.url) else { return }
@@ -410,25 +438,22 @@ struct API {
                     var req = URLRequest(url: url)
                     req.httpMethod = "PUT"
                     for attempt in 0..<3 {
-                        if let (_, response) = try? await API.bucket.upload(for: req, from: body) {
+                        let sending = SentBytes { meter.sending(part.number, $0) }
+                        if let (_, response) = try? await API.bucket.upload(for: req, from: body, delegate: sending) {
                             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-                            if code == 200 { return body.count }
-                            if [400, 403, 404].contains(code) { return nil }   // expired or aborted: ask again
+                            if code == 200 { meter.finished(part.number, body.count); return true }
+                            if [400, 403, 404].contains(code) { meter.sending(part.number, 0); return false }   // expired or aborted: ask again
                         }
+                        meter.sending(part.number, 0)
                         try? await Task.sleep(for: .seconds(Double(2 << attempt)))
                     }
-                    return nil
+                    return false
                 }
             }
             for _ in 0..<12 { next() }
             var allOK = true
-            for await result in group {
-                if let n = result {
-                    sent += n
-                    progress(Double(sent) / total)
-                } else {
-                    allOK = false
-                }
+            for await done in group {
+                if !done { allOK = false }
                 next()
             }
             return allOK
@@ -441,6 +466,45 @@ struct API {
         if code == 409 { return false }   // some parts never arrived
         guard (200..<300).contains(code) else { throw APIError.http(code, String(data: body, encoding: .utf8) ?? "") }
         return true
+    }
+
+    /// An upload's progress across its parts: finished parts plus what each part in flight has sent
+    /// (a retried part starts again from zero). Called from URLSession's delegate queue.
+    private final class UploadMeter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var done: Int
+        private var inFlight: [Int: Int64] = [:]
+        private let total: Double
+        private let report: (Double) -> Void
+
+        init(done: Int, total: Int, report: @escaping (Double) -> Void) {
+            self.done = done
+            self.total = Double(max(total, 1))
+            self.report = report
+            report(Double(done) / self.total)
+        }
+
+        func sending(_ part: Int, _ bytes: Int64) { update { $0.inFlight[part] = bytes } }
+        func finished(_ part: Int, _ bytes: Int) { update { $0.inFlight[part] = nil; $0.done += bytes } }
+
+        private func update(_ change: (UploadMeter) -> Void) {
+            lock.lock()
+            change(self)
+            let fraction = min((Double(done) + Double(inFlight.values.reduce(0, +))) / total, 1)
+            lock.unlock()
+            report(fraction)
+        }
+    }
+
+    /// One part's bytes sent so far, from its own upload task.
+    private final class SentBytes: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        let onSent: (Int64) -> Void
+        init(_ onSent: @escaping (Int64) -> Void) { self.onSent = onSent }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+                        totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+            onSent(totalBytesSent)
+        }
     }
 
     func createAttachment(name: String, kind: String, files: [FileBody]) async throws -> CreatedAttachment {

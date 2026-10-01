@@ -176,7 +176,7 @@ struct NewDMSheet: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).clickable()
                 .padding(.vertical, 2)
             }
             .listStyle(.bordered)

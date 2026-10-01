@@ -26,7 +26,7 @@ struct PairingView: View {
                     Text(command).font(.callout.monospaced()).textSelection(.enabled).lineLimit(1)
                     Spacer()
                     Button { Pasteboard.copy(command) } label: { Image(systemName: "doc.on.doc") }
-                        .buttonStyle(.borderless).help("Copy")
+                        .buttonStyle(.borderless).clickable().help("Copy")
                 }
                 .padding(10)
                 .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))

@@ -658,7 +658,13 @@ struct PendingChip: View {
                         .overlay(Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.white))
                 } else if upload.result == nil {
                     RoundedRectangle(cornerRadius: 10).fill(.black.opacity(0.4))
-                        .overlay(ProgressView(value: upload.progress).progressViewStyle(.circular).tint(.white))
+                        .overlay {
+                            if upload.progress > 0 {
+                                ProgressView(value: upload.progress).progressViewStyle(.circular).tint(.white)
+                            } else {
+                                ProgressView().tint(.white)   // preparing: nothing sent yet
+                            }
+                        }
                 }
             }
             Button(action: onRemove) {

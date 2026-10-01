@@ -87,6 +87,48 @@ final class JumpToLatestTests: XCTestCase {
     }
 }
 
+/// Links in a post are marked, so the Mac shows the pointing hand over them (LinkRun, LinkCursor).
+final class LinkCursorTests: XCTestCase {
+    final class Found { var links: [CGRect] = []; var text: [CGRect] = [] }
+    struct Recorder: TextRenderer {
+        let found: Found
+        func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
+            for line in layout {
+                for run in line {
+                    if run[LinkRun.self] != nil || run[PillText.Pill.self] != nil { found.links.append(run.typographicBounds.rect) }
+                    else { found.text.append(run.typographicBounds.rect) }
+                    ctx.draw(run)
+                }
+            }
+        }
+    }
+
+    @MainActor private func runs(_ text: Text) -> Found {
+        let found = Found()
+        _ = ImageRenderer(content: text.textRenderer(Recorder(found: found)).frame(width: 420)).nsImage
+        return found
+    }
+
+    @MainActor func testLinksAreMarked() {
+        let found = runs(LinkText.text(MessageText.attributed("the notes are [here](https://example.com/notes) for now")))
+        XCTAssertFalse(found.links.isEmpty)
+        let link = found.links.dropFirst().reduce(found.links[0]) { $0.union($1) }
+        XCTAssertGreaterThan(link.width, 20)                       // "here" is a word's width, not a sliver
+        XCTAssertTrue(found.text.allSatisfy { !$0.intersects(link.insetBy(dx: 1, dy: 1)) })   // only the link
+        XCTAssertGreaterThan(link.minX, found.text.map(\.minX).min() ?? .infinity)          // after "the notes are"
+    }
+
+    @MainActor func testPlainLinksInAPostWithPillsAreMarkedToo() {
+        let body = "fixed in https://github.com/jamescalam/message-board/commit/6ec5d8d, see [notes](https://example.com)"
+        let found = runs(PillText.text(MessageText.attributed(body)))
+        XCTAssertGreaterThanOrEqual(found.links.count, 4)          // the pill's icon, label and end, and the plain link
+    }
+
+    func testTextWithoutLinksHasNone() {
+        XCTAssertTrue(MessageText.attributed("no links here").runs[\.link].allSatisfy { $0.0 == nil })
+    }
+}
+
 final class PillRenderTests: XCTestCase {
     @MainActor func testRenderPills() throws {
         let body = "Pill check: the change is https://github.com/jamescalam/message-board/commit/2cdd611, the parser "
@@ -252,6 +294,30 @@ final class MacAppTests: XCTestCase {
         XCTAssertEqual(image.height, 2000)
         let thumb = try XCTUnwrap(asset.latest?.file("thumb"))
         XCTAssertEqual(max(thumb.width ?? 0, thumb.height ?? 0), 640)
+    }
+
+    /// ⌘V with a screenshot on the clipboard: the same path the composer takes, through to the board.
+    @MainActor func testPastedImageUploads() async throws {
+        let api = try api()
+        let board = NSPasteboard(name: .init("paste-test-\(UUID().uuidString)"))
+        board.clearContents()
+        let screenshot = NSImage(size: NSSize(width: 1200, height: 800), flipped: false) { r in
+            NSColor.systemTeal.setFill(); r.fill(); return true
+        }
+        board.writeObjects([screenshot])
+        guard case .image(let pasted) = try XCTUnwrap(PasteAttachments.attachable(board)) else {
+            return XCTFail("a pasted image should attach as an image")
+        }
+        var pending: [PendingUpload] = []
+        Uploader.start(image: pasted, api: api, into: Binding(get: { pending }, set: { pending = $0 }))
+        let upload = try XCTUnwrap(pending.first)
+        let deadline = Date().addingTimeInterval(30)
+        while upload.result == nil, upload.error == nil, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertNil(upload.error)
+        XCTAssertNotNil(upload.result, "still uploading after 30 s, progress \(upload.progress)")
+        XCTAssertEqual(upload.progress, 1)
     }
 
     func testDocumentUploadKeepsTheFile() async throws {

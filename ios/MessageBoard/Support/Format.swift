@@ -201,6 +201,39 @@ enum GitHubLinks {
 /// TextRenderer draws the capsules behind each link's runs, line by line, so a pill wraps with the
 /// sentence and stays tappable. Selectable text ignores custom renderers (the system draws it), so
 /// a post with pills isn't selectable in place: its menu has Copy Text.
+/// A link's runs in a post's text, marked so the Mac can find them in the laid-out text and show
+/// the pointing hand over them (SwiftUI's Text keeps the I-beam there).
+struct LinkRun: TextAttribute {}
+
+enum LinkText {
+    /// The text with every link run marked as a LinkRun.
+    static func text(_ attributed: AttributedString) -> Text {
+        var out = Text("")
+        for (url, range) in attributed.runs[\.link] {
+            let piece = Text(AttributedString(attributed[range]))
+            out = out + (url == nil ? piece : piece.customAttribute(LinkRun()))
+        }
+        return out
+    }
+}
+
+extension View {
+    /// The pointing hand over something clickable on the Mac, while it's enabled; nothing on the phone.
+    func clickable() -> some View { modifier(Clickable()) }
+}
+
+private struct Clickable: ViewModifier {
+    @Environment(\.isEnabled) private var enabled
+
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content.pointerStyle(enabled ? .link : nil)
+        #else
+        content
+        #endif
+    }
+}
+
 enum PillText {
     struct Pill: TextAttribute { let id: Int; let kind: String }
 
@@ -228,7 +261,7 @@ enum PillText {
         for (url, range) in attributed.runs[\.link] {
             let piece = AttributedString(attributed[range])
             guard let url, let link = GitHubLinks.parse(url.absoluteString) else {
-                out = out + Text(piece)
+                out = out + (url == nil ? Text(piece) : Text(piece).customAttribute(LinkRun()))
                 continue
             }
             id += 1

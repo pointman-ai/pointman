@@ -30,7 +30,7 @@ struct VaultSection: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).clickable()
                 .accessibilityIdentifier("vault-\(item.name)")
             }
             if let problem {
@@ -90,7 +90,7 @@ struct VaultItemSheet: View {
                                 Spacer()
                                 if handle != item.createdBy {
                                     Button("Remove", role: .destructive) { removing = handle }
-                                        .buttonStyle(.borderless).font(.callout)
+                                        .buttonStyle(.borderless).clickable().font(.callout)
                                 }
                             }
                         }

@@ -52,12 +52,12 @@ enum Uploader {
         }
     }
 
-    /// An image on the clipboard (a screenshot, say), written out as a PNG first.
+    /// An image on the clipboard (a screenshot, say), written out as it is first. No PNG: compressing
+    /// a Retina screenshot held up the app on ⌘V, and the upload re-encodes it as JPEG anyway.
     static func start(image: NSImage, api: API, into pending: Binding<[PendingUpload]>) {
-        guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
-              let png = rep.representation(using: .png, properties: [:]) else { return }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("pasted-\(stamp()).png")
-        guard (try? png.write(to: url)) != nil else { return }
+        guard let tiff = image.tiffRepresentation else { return }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("pasted-\(stamp()).tiff")
+        guard (try? tiff.write(to: url)) != nil else { return }
         start(url, api: api, into: pending)
     }
 

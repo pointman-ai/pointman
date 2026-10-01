@@ -299,7 +299,7 @@ struct AssetDetailView: View {
                     .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.plain).clickable()
             }
         }
     }
@@ -519,7 +519,7 @@ struct NoteRow: View {
                 Image(systemName: note.resolved ? "checkmark.circle.fill" : "circle")
                     .font(.title3).foregroundStyle(note.resolved ? Color.green : Color.secondary)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).clickable()
             .help(note.resolved ? "Reopen" : "Resolve")
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
@@ -529,7 +529,7 @@ struct NoteRow: View {
                                 .padding(.horizontal, 6).padding(.vertical, 2)
                                 .background(Color.accentColor.opacity(0.15), in: Capsule())
                         }
-                        .buttonStyle(.plain).foregroundStyle(.tint)
+                        .buttonStyle(.plain).clickable().foregroundStyle(.tint)
                         .help("Play from here")
                     }
                     if let pinIndex {
@@ -549,7 +549,7 @@ struct NoteRow: View {
                         NavigationLink(value: Route.thread(mid)) {
                             Label("Discussion", systemImage: "bubble.left.and.bubble.right").font(.caption.weight(.medium))
                         }
-                        .buttonStyle(.plain).foregroundStyle(.tint)
+                        .buttonStyle(.plain).clickable().foregroundStyle(.tint)
                     }
                 }
             }
@@ -655,7 +655,7 @@ struct AssetPager: View {
                         Button { _ = step(1) } label: { Image(systemName: "chevron.right") }
                             .disabled(index == pages.count - 1).help("Next file in the thread (→)")
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.borderless).clickable()
                     .padding(.horizontal, 12).padding(.vertical, 5)
                     .background(.regularMaterial, in: Capsule())
                     .overlay(Capsule().stroke(.quaternary))

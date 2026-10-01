@@ -71,7 +71,7 @@ struct AudioScrubber: View {
                 Spacer()
                 Text(Fmt.timecode(player.duration)).font(.caption.monospacedDigit())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).clickable()
             .font(.title3)
         }
         .padding()
@@ -109,6 +109,7 @@ struct PinnedImage: View {
                     }
                     .frame(width: geo.size.width, height: geo.size.height)
                     .contentShape(Rectangle())
+                    .clickable()
                     .onTapGesture { loc in
                         if pinMode {
                             onTap(CGPoint(x: loc.x / geo.size.width, y: loc.y / geo.size.height))
