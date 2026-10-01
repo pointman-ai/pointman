@@ -1,7 +1,7 @@
 """Usage across the board's agents and machines: tokens, working time and messages.
 
 Each machine's agent reads the transcripts its coding agents write (agent/usage.py) and
-reports, per session, hour and model, the tokens used and the time spent working. The board
+reports, per session, quarter hour and model, the tokens used and the time spent working. The board
 knows the rest itself: woken runs (agent_runs) and who wrote to whom (messages, mentions).
 summary() puts it together for GET /api/usage and the usage MCP tool, and charts() draws it
 as chart/v1 specs (the format agents post with post_chart), so the apps' dashboard is the chart
@@ -17,6 +17,7 @@ from . import charts as chart_specs
 from . import db
 
 TOKENS = ("input", "output", "cache_read", "cache_write")
+QUARTER = 900       # machines report usage per quarter hour, and Today is drawn in them
 
 
 def record(conn, machine: str, rows: list[dict]) -> int:
@@ -57,10 +58,10 @@ def summary(conn, *, days: int = 7, tz_minutes: int = 0) -> dict:
     def day(t: float) -> str:
         return datetime.fromtimestamp(t, tz).strftime("%Y-%m-%d")
 
-    def hour(t: float) -> str:
-        """The hour since the period's midnight that a time falls in, as an ISO time with seconds
-        (the apps read a time without them as just its date)."""
-        return datetime.fromtimestamp(since + max(0.0, t - since) // 3600 * 3600, tz).isoformat(timespec="seconds")
+    def slot(t: float) -> str:
+        """The quarter hour since the period's midnight that a time falls in, as an ISO time with
+        seconds (the apps read a time without them as just its date)."""
+        return datetime.fromtimestamp(since + max(0.0, t - since) // QUARTER * QUARTER, tz).isoformat(timespec="seconds")
 
     agents = _agents(conn)
 
@@ -72,13 +73,12 @@ def summary(conn, *, days: int = 7, tz_minutes: int = 0) -> dict:
     def blank() -> dict:
         return {**dict.fromkeys(TOKENS, 0), "turns": 0, "active_seconds": 0.0}
 
-    by = {k: defaultdict(blank) for k in ("agent", "model", "machine", "day", "hour", "tool")}
+    by = {k: defaultdict(blank) for k in ("agent", "model", "machine", "day", "time", "tool")}
     total = blank()
-    for r in conn.execute("SELECT * FROM usage WHERE hour >= ?", (since - 3600,)):
-        if r["hour"] + 3600 <= since:
-            continue
+    # a row is a quarter hour (an hour from agents before quarters, which reported on the hour)
+    for r in conn.execute("SELECT * FROM usage WHERE hour > ?", (since - QUARTER,)):
         keys = {"agent": who(r["session_id"], r["cwd"]), "model": r["model"], "machine": r["machine"],
-                "day": day(max(r["hour"], since)), "hour": hour(r["hour"]), "tool": r["tool"]}
+                "day": day(max(r["hour"], since)), "time": slot(r["hour"]), "tool": r["tool"]}
         for bucket in (total, *(by[k][v] for k, v in keys.items())):
             for k in TOKENS + ("turns",):
                 bucket[k] += r[k]
@@ -96,10 +96,10 @@ def summary(conn, *, days: int = 7, tz_minutes: int = 0) -> dict:
     out = {"days": days, "since": since, "tokens": {"total": total, "by_agent": rows("agent"),
                                                      "by_model": rows("model"), "by_machine": rows("machine"),
                                                      "by_tool": rows("tool"), "by_day": rows("day")},
-           "runs": runs, "messages": messages(conn, since, day, hour if days == 1 else None)}
-    if days == 1:       # today: by hour, every hour since midnight (a day is one bar)
-        slots = [hour(since + i * 3600) for i in range(int((now - since) // 3600) + 1)]
-        out["tokens"]["by_hour"] = [{"hour": h, **by["hour"].get(h, blank())} for h in slots]
+           "runs": runs, "messages": messages(conn, since, day, slot if days == 1 else None)}
+    if days == 1:       # today: every quarter hour since midnight (a day is one bar)
+        slots = [slot(since + i * QUARTER) for i in range(int((now - since) // QUARTER) + 1)]
+        out["tokens"]["by_time"] = [{"time": h, **by["time"].get(h, blank())} for h in slots]
     out["charts"] = charts(out)
     return out
 
@@ -125,7 +125,9 @@ def panels(s: dict) -> dict[str, dict]:
     """The usage panels by id (telemetry.PANELS), as unvalidated chart/v1 specs; one with nothing
     to show isn't there."""
     t, period = s["tokens"], "today" if s["days"] == 1 else f"last {s['days']} days"
-    unit = "hour" if "by_hour" in t else "day"          # today by hour, longer periods by day
+    unit = "time" if "by_time" in t else "day"          # today every 15 minutes, longer periods by day
+    every = "every 15 minutes" if unit == "time" else "by day"
+    axis = {"field": unit, "type": "temporal", "time_unit": "minute" if unit == "time" else "day"}
     total = t["total"]
     flows = {k: v for k, v in s["messages"]["flows"].items() if "mac" not in k}     # not the Mac's dailies
     runs = sum(r["runs"] for r in s["runs"])
@@ -159,9 +161,9 @@ def panels(s: dict) -> dict[str, dict]:
             ("p2a", "Person → agent", flows.get("person→agent", 0), None),
             ("a2p", "Agent → person", flows.get("agent→person", 0), None),
             ("a2a", "Agent → agent", flows.get("agent→agent", 0), None)]),
-        "tokens_by_day": {"type": "bar", "title": f"Output tokens by {unit}", "description": f"Output tokens per {unit}, {period}",
+        "tokens_by_day": {"type": "bar", "title": f"Output tokens {every}", "description": f"Output tokens {every}, {period}",
          "data": {"columns": [unit, "output tokens"], "rows": [[r[unit], r["output"]] for r in t[f"by_{unit}"]]},
-         "encoding": {"x": {"field": unit, "type": "temporal", "time_unit": unit},
+         "encoding": {"x": axis,
                       "y": {"field": "output tokens", "type": "quantitative", "format": COMPACT}},
          "options": {"legend": False}},
         "time_by_agent": ranking("Working time by agent", "agent",
@@ -186,19 +188,19 @@ def panels(s: dict) -> dict[str, dict]:
         specs["who_to_whom"] = ranking("Who wrote to whom", "from → to", list(flows.items()), "posts", {})
     per = s["messages"].get(f"posts_by_{unit}") or []
     if per:
-        specs["posts_by_day"] = {"type": "bar", "title": f"Posts by {unit}",
-                      "description": f"Posts per {unit} by who wrote them, {period}",
+        specs["posts_by_day"] = {"type": "bar", "title": f"Posts {every}",
+                      "description": f"Posts {every} by who wrote them, {period}",
                       "data": {"columns": [unit, "from", "posts"],
                                "rows": [[d[unit], k, d[k]] for d in per for k in ("person", "agent", "mac")
                                         if d.get(k)]},
-                      "encoding": {"x": {"field": unit, "type": "temporal", "time_unit": unit},
+                      "encoding": {"x": axis,
                                    "y": {"field": "posts", "type": "quantitative"},
                                    "series": {"field": "from", "type": "nominal"}},
                       "options": {"stacked": True}}
     return specs
 
 
-def messages(conn, since: float, day=None, hour=None) -> dict:
+def messages(conn, since: float, day=None, slot=None) -> dict:
     """Who wrote to whom: a post counts once for each kind of member it's addressed to (its
     @mentions, or the other side of a DM); a post to nobody in particular counts as "→channel".
     The Mac's own posts (dailies, sync) are "mac"."""
@@ -218,7 +220,7 @@ def messages(conn, since: float, day=None, hour=None) -> dict:
         dm_members[r[0]].add(r[1])
     flows: dict[str, int] = defaultdict(int)
     per_day: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    per_hour: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    per_slot: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     for m in conn.execute("""SELECT m.id, m.author_id, m.channel_id, m.created_at FROM messages m
                              WHERE m.created_at >= ? AND m.deleted = 0""", (since,)):
         src = kind(m["author_id"])
@@ -228,12 +230,12 @@ def messages(conn, since: float, day=None, hour=None) -> dict:
             flows[f"{src}→{t}"] += 1
         if day:
             per_day[day(m["created_at"])][src] += 1
-        if hour:
-            per_hour[hour(m["created_at"])][src] += 1
+        if slot:
+            per_slot[slot(m["created_at"])][src] += 1
     out = {"flows": dict(sorted(flows.items(), key=lambda x: -x[1])),
            "posts_by_day": [{"day": d, **v} for d, v in sorted(per_day.items())]}
-    if hour:
-        out["posts_by_hour"] = [{"hour": h, **v} for h, v in sorted(per_hour.items())]
+    if slot:
+        out["posts_by_time"] = [{"time": h, **v} for h, v in sorted(per_slot.items())]
     return out
 
 
@@ -252,8 +254,8 @@ def text(s: dict) -> str:
     lines += ["By model: " + "; ".join(f"{r['model']} {n(r['output'])} out" for r in t["by_model"]),
               "By machine: " + "; ".join(f"{r['machine']} {r['active_seconds'] / 3600:.1f} h, {n(r['output'])} out"
                                         for r in t["by_machine"]),
-              ("By hour (output tokens): " + ", ".join(f"{r['hour'][11:16]} {n(r['output'])}" for r in t["by_hour"]
-                                                        if r["output"]) if "by_hour" in t else
+              ("Every 15 minutes (output tokens): " + ", ".join(f"{r['time'][11:16]} {n(r['output'])}"
+                                                                 for r in t["by_time"] if r["output"]) if "by_time" in t else
                "By day (output tokens): " + ", ".join(f"{r['day'][5:]} {n(r['output'])}" for r in t["by_day"]))]
     if s["runs"]:
         lines.append("Woken runs: " + "; ".join(f"@{r['agent']} {r['runs']} ({(r['seconds'] or 0) / 60:.0f} min"

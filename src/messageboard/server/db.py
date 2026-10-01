@@ -227,10 +227,10 @@ CREATE TABLE IF NOT EXISTS agent_runs (
     summary TEXT
 );
 CREATE INDEX IF NOT EXISTS agent_runs_status ON agent_runs(status);
-CREATE TABLE IF NOT EXISTS usage (    -- tokens and working time per session, hour and model (usage.py)
+CREATE TABLE IF NOT EXISTS usage (    -- tokens and working time per session, quarter hour and model (usage.py)
     machine TEXT NOT NULL,
     session_id TEXT NOT NULL,
-    hour REAL NOT NULL,                 -- the start of the UTC hour
+    hour REAL NOT NULL,                 -- the start of its quarter hour (whole hours from older agents)
     model TEXT NOT NULL,
     tool TEXT NOT NULL DEFAULT 'claude',   -- the coding agent: claude, codex, gemini
     cwd TEXT,

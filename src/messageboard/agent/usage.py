@@ -3,8 +3,8 @@
 Claude Code writes each model call to the session's transcript (~/.claude/projects/<folder>/
 <session>.jsonl, and a subagent's under <session>/subagents/) with the tokens it used. The
 agent reads them all when it starts (the last 35 days: about 8 s for 1 GB) and then only
-what's new, and reports per session, hour and model: tokens, model calls, and time spent
-working (the gaps between a session's entries, up to 5 minutes each).
+what's new, and reports per session, quarter hour and model: tokens, model calls, and time
+spent working (the gaps between a session's entries, up to 5 minutes each).
 
 Nothing counts twice: a message is written once per content block with the same usage, so
 it counts once; and a forked session's transcript starts with a copy of its parent's history,
@@ -22,6 +22,7 @@ from pathlib import Path
 PROJECTS = Path("~/.claude/projects").expanduser()
 DAYS = 35
 IDLE = 300          # a longer gap between a session's entries isn't working time
+QUARTER = 900       # the board draws today in quarter hours (it replaces a bucket it's sent again)
 TIMESTAMP = re.compile(rb'"timestamp":\s*"([^"]+)"')
 CWD = re.compile(rb'"cwd":\s*"([^"]*)"')
 FIELDS = (("input", "input_tokens"), ("output", "output_tokens"), ("cache_read", "cache_read_input_tokens"),
@@ -73,7 +74,7 @@ class Scanner:
         return rows
 
     def _bucket(self, f: dict, t: float, model: str) -> dict:
-        key = (f["session"], t - t % 3600, model)
+        key = (f["session"], t - t % QUARTER, model)
         self.dirty.add(key)
         b = self.buckets.get(key)
         if b is None:
