@@ -54,12 +54,14 @@ struct Avatar: View {
 /// Markdown (inline) with @mentions in bold.
 struct MessageText: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(AppModel.self) private var model: AppModel?
     let text: String
     var attachments: [Attachment] = []
 
     var body: some View {
         let attributed = Self.attributed(text, titles: Dictionary(attachments.map { ($0.asset.id, $0.asset.title) },
-                                                                  uniquingKeysWith: { a, _ in a }))
+                                                                  uniquingKeysWith: { a, _ in a }),
+                                         me: model?.me?.handle)
         Group {
             if PillText.has(attributed) {       // GitHub links drawn as pills (copy from the post's menu)
                 PillText.text(attributed, dark: scheme == .dark).textRenderer(PillText.Renderer(dark: scheme == .dark))
@@ -72,12 +74,14 @@ struct MessageText: View {
         .modifier(LinkCursor())
     }
 
-    static func attributed(_ text: String, titles: [Int: String] = [:]) -> AttributedString {
+    static func attributed(_ text: String, titles: [Int: String] = [:], me: String? = nil) -> AttributedString {
         let linked = ThreadRefs.linkify(GitHubLinks.linkify(linkify(text, titles: titles)))
         let bolded = linked.replacingOccurrences(of: #"(?<![\w@/.`*\[])@([A-Za-z0-9][A-Za-z0-9_-]*)"#,
                                                  with: "**@$1**", options: .regularExpression)
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: bolded, options: opts)) ?? AttributedString(text)
+        var out = (try? AttributedString(markdown: bolded, options: opts)) ?? AttributedString(text)
+        if let me { MentionsOfYou.highlight(&out, me: me) }
+        return out
     }
 
     private static let assetLink = try! NSRegularExpression(pattern: #"(?<![(<])messageboard://asset/(\d+)(\?[^\s)\]]*)?"#)
@@ -121,7 +125,8 @@ struct MessageRow: View {
     @ViewBuilder private func profileLink<Label: View>(@ViewBuilder _ label: () -> Label) -> some View {
         if let handle = message.author?.handle, let nav {
             Button { nav.detailPath.append(.profile(handle)) } label: { label() }
-                .buttonStyle(.plain).clickable().help("@\(handle)'s profile")
+                .buttonStyle(.plain).clickable()
+                .help(message.machine.map { "@\(handle)'s profile · posted from \($0)" } ?? "@\(handle)'s profile")
         } else {
             label()
         }
@@ -139,18 +144,8 @@ struct MessageRow: View {
             VStack(alignment: .leading, spacing: 5) {
                 if showHeader {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        // name and time; the ✦ on the face says agent, and the machine is in the tooltip
                         profileLink { Text(message.author?.name ?? "Someone").fontWeight(.semibold) }
-                        if message.author?.isAgent == true {
-                            Text(message.author?.isSession == true ? "SESSION" : "AGENT").font(.system(size: 9, weight: .heavy)).tracking(0.5)
-                                .padding(.horizontal, 5).padding(.vertical, 1)
-                                .background(Color.accentColor.opacity(0.15), in: Capsule())
-                                .foregroundStyle(.tint)
-                        }
-                        if let machine = message.machine {
-                            Label(machine, systemImage: "desktopcomputer")
-                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                .help("Posted from \(machine)")
-                        }
                         Text(Fmt.time(message.date)).font(.caption).foregroundStyle(.secondary)
                             .help(message.date.formatted(date: .complete, time: .shortened))
                         if message.editedAt != nil && !message.isDailies {
@@ -470,6 +465,7 @@ private struct LinkCursor: ViewModifier {
 
 struct Composer: View {
     @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav: Navigator?
     @Binding var text: String
     @Binding var pending: [PendingUpload]
     var placeholder: String
@@ -481,9 +477,10 @@ struct Composer: View {
     @FocusState private var focused: Bool
 
     private var uploading: Bool { pending.contains { $0.result == nil && $0.error == nil } }
+    private var failed: Int { pending.filter { $0.error != nil }.count }
     private var canSend: Bool {
-        !sending && !uploading && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                   || pending.contains { $0.result != nil })
+        !sending && !uploading && failed == 0 && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                                  || pending.contains { $0.result != nil })
     }
 
     var body: some View {
@@ -496,13 +493,16 @@ struct Composer: View {
                         ForEach(pending) { p in PendingChip(upload: p) { pending.removeAll { $0.id == p.id } } }
                     }
                 }
+                if failed > 0 { FailedUploads(count: failed, pending: $pending) }
             }
             HStack(alignment: .bottom, spacing: 8) {
                 Button { importing = true } label: {
                     Image(systemName: "paperclip").font(.system(size: 15, weight: .medium)).frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).clickable().foregroundStyle(.secondary)
                 .help("Attach files (or drop them on the thread)")
+                .accessibilityLabel("Attach files")
                 TextField(placeholder, text: $text, axis: .vertical)
                     .textFieldStyle(.plain)
                     .lineLimit(1...10)
@@ -526,7 +526,8 @@ struct Composer: View {
                 }
                 .buttonStyle(.plain).clickable()
                 .disabled(!canSend)
-                .help("Send (Return)")
+                .help(failed > 0 ? "Retry or remove the file that didn't upload first" : "Send (Return)")
+                .accessibilityLabel("Send")
             }
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -539,7 +540,16 @@ struct Composer: View {
             guard let api = model.api, let urls = try? result.get() else { return }
             for url in urls { Uploader.start(url, api: api, into: $pending) }
         }
-        .onAppear { focused = true }
+        // Not just because the thread opened: that took the keys from the thread list, so ↑↓
+        // stopped after one thread. Return in the list, or clicking a row, puts you here.
+        .onAppear { takeFocus() }
+        .onChange(of: nav?.replyFocus) { _, _ in takeFocus() }
+    }
+
+    private func takeFocus() {
+        guard let nav, nav.replyFocus else { return }
+        nav.replyFocus = false
+        focused = true
     }
 }
 

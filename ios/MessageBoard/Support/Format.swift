@@ -234,6 +234,21 @@ private struct Clickable: ViewModifier {
     }
 }
 
+/// @mentions of you stand out from the rest (those are only bold): tinted, as in Slack.
+enum MentionsOfYou {
+    static func highlight(_ text: inout AttributedString, me: String) {
+        var from = text.startIndex
+        while from < text.endIndex, let r = text[from...].range(of: "@" + me, options: .caseInsensitive) {
+            let next = r.upperBound < text.endIndex ? text.characters[r.upperBound] : " "
+            if !(next.isLetter || next.isNumber || next == "_" || next == "-") {   // not @james in @jamesbot
+                text[r].backgroundColor = Color.accentColor.opacity(0.18)
+                text[r].foregroundColor = Color.accentColor
+            }
+            from = r.upperBound
+        }
+    }
+}
+
 enum PillText {
     struct Pill: TextAttribute { let id: Int; let kind: String }
 

@@ -30,32 +30,38 @@ enum Uploader {
         let isMovie = item.supportedContentTypes.contains { $0.conforms(to: .movie) }
         let upload = PendingUpload(name: isMovie ? "video.mp4" : "photo.jpg", kind: isMovie ? "video" : "image")
         pending.wrappedValue.append(upload)
-        Task {
-            do {
-                if isMovie {
-                    guard let movie = try await item.loadTransferable(type: PickedMovie.self) else { throw UploadError.unreadable }
-                    upload.result = try await video(movie.url, api: api, upload: upload)
-                } else {
-                    guard let data = try await item.loadTransferable(type: Data.self) else { throw UploadError.unreadable }
-                    upload.result = try await image(data, api: api, upload: upload)
+        upload.restart = {
+            Task {
+                do {
+                    if isMovie {
+                        guard let movie = try await item.loadTransferable(type: PickedMovie.self) else { throw UploadError.unreadable }
+                        upload.result = try await video(movie.url, api: api, upload: upload)
+                    } else {
+                        guard let data = try await item.loadTransferable(type: Data.self) else { throw UploadError.unreadable }
+                        upload.result = try await image(data, api: api, upload: upload)
+                    }
+                } catch {
+                    upload.error = error.localizedDescription
                 }
-            } catch {
-                upload.error = error.localizedDescription
             }
         }
+        upload.restart?()
     }
 
     /// An image pasted from the clipboard (the composer's Paste button): uploaded like a picked photo.
     static func start(imageData data: Data, api: API, into pending: Binding<[PendingUpload]>) {
         let upload = PendingUpload(name: "photo.jpg", kind: "image")
         pending.wrappedValue.append(upload)
-        Task {
-            do {
-                upload.result = try await image(data, api: api, upload: upload)
-            } catch {
-                upload.error = error.localizedDescription
+        upload.restart = {
+            Task {
+                do {
+                    upload.result = try await image(data, api: api, upload: upload)
+                } catch {
+                    upload.error = error.localizedDescription
+                }
             }
         }
+        upload.restart?()
     }
 
     static func image(_ data: Data, api: API, upload: PendingUpload) async throws -> CreatedAttachment {

@@ -452,3 +452,84 @@ final class MacAppTests: XCTestCase {
         XCTAssertNil(PasteAttachments.attachable(board { $0.setData(png, forType: .png); $0.setString("Q3 total 42", forType: .string) }))
     }
 }
+
+/// Opening a thread where you left off (ReadPlace, shared with iOS), and @mentions of you.
+final class ReadPlaceTests: XCTestCase {
+    private func post(_ id: Int, by author: Int) -> Message {
+        Message(id: id, channelId: 1, threadId: id == 1 ? nil : 1,
+                author: Member(id: author, handle: "m\(author)", name: "M\(author)", kind: "human", description: nil,
+                               lastSeen: nil, wake: nil),
+                body: "", kind: "message", meta: [:], createdAt: Double(id), editedAt: nil, deleted: false,
+                replyCount: 0, lastReplyAt: nil, attachments: [], attachmentCount: 0, reactions: [], mentions: [])
+    }
+
+    func testFirstUnreadCountsOnlyOthersPosts() {
+        // me = 9; others' posts 4 and 6 are unread, and my reply 5 sits between them
+        let posts = [post(1, by: 2), post(2, by: 9), post(3, by: 2), post(4, by: 3), post(5, by: 9), post(6, by: 2)]
+        XCTAssertEqual(ReadPlace.firstUnread(in: posts, unread: 2, me: 9), 4)
+        XCTAssertEqual(ReadPlace.firstUnread(in: posts, unread: 1, me: 9), 6)
+        XCTAssertEqual(ReadPlace.firstUnread(in: posts, unread: 4, me: 9), 1)   // all of it: the very first post
+    }
+
+    func testNothingNewOrACountThatDoesntFit() {
+        let posts = [post(1, by: 2), post(2, by: 9)]
+        XCTAssertNil(ReadPlace.firstUnread(in: posts, unread: 0, me: 9))
+        XCTAssertNil(ReadPlace.firstUnread(in: posts, unread: 3, me: 9))
+    }
+
+    func testMentionsOfYouAreTinted() {
+        let text = MessageText.attributed("@james look, and @jamesbot too, cc @boardsmith", me: "james")
+        let tinted = text.runs.filter { $0.backgroundColor != nil }.map { String(text[$0.range].characters) }
+        XCTAssertEqual(tinted, ["@james"])
+        XCTAssertTrue(MessageText.attributed("@james", me: nil).runs.allSatisfy { $0.backgroundColor == nil })
+    }
+
+    /// A thread opened where you left off, with a post that didn't send and a file that didn't
+    /// upload, in light and dark (the PNG paths are printed).
+    @MainActor func testRenderThreadPieces() throws {
+        let model = AppModel()
+        let james = Member(id: 9, handle: "james", name: "James", kind: "human", description: nil, lastSeen: nil, wake: nil)
+        let agent = Member(id: 3, handle: "shipwright", name: "Shipwright", kind: "agent", description: nil, lastSeen: nil, wake: nil)
+        model.me = james
+        func message(_ id: Int, _ who: Member, _ body: String) -> Message {
+            var m = post(id, by: who.id)
+            m = Message(id: m.id, channelId: 1, threadId: 1, author: who, body: body, kind: "message", meta: [:],
+                        createdAt: 1_790_000_000 + Double(id) * 400, editedAt: nil, deleted: false, replyCount: 0,
+                        lastReplyAt: nil, attachments: [], attachmentCount: 0, reactions: [], mentions: [],
+                        machine: who.isAgent ? "M4 Max MacBook Pro 128GB RAM" : nil)
+            return m
+        }
+        let failed = UploadState.failed()
+        for scheme in [ColorScheme.light, .dark] {
+            let view = VStack(alignment: .leading, spacing: 0) {
+                MessageRow(message: message(2, agent, "On it: the hand cursor on everything clickable. About 40 min."))
+                NewPostsDivider(count: 2)
+                MessageRow(message: message(3, agent, "✅ Both fixed and installed. @james, tell me if a link still shows the arrow."))
+                OutgoingRow(post: OutgoingPost(body: "Looks good, thanks!", files: [], failed: nil), me: james,
+                            onRetry: {}, onEdit: {}, onDelete: {})
+                OutgoingRow(post: OutgoingPost(body: "Can we do the same on the iPhone?",
+                                               files: [OutgoingFile(name: "photo.jpg", kind: "image", assetId: 1, versionId: 1)],
+                                               failed: "The Internet connection appears to be offline."),
+                            me: james, onRetry: {}, onEdit: {}, onDelete: {})
+                FailedUploads(count: 1, pending: .constant([failed])).padding(.horizontal, 16).padding(.vertical, 10)
+            }
+            .frame(width: 560, alignment: .leading).padding(.vertical, 8)
+            .environment(model)
+            .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("thread-pieces-\(scheme).png")
+            try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
+            print("thread pieces render:", url.path)
+        }
+    }
+}
+
+@MainActor private enum UploadState {
+    static func failed() -> PendingUpload {
+        let p = PendingUpload(name: "photo.jpg", kind: "image")
+        p.error = "The network connection was lost."
+        return p
+    }
+}

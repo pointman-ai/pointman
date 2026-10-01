@@ -39,6 +39,8 @@ final class AppModel {
     var liveUpdates = false
     /// each thread's files in order, for swiping between them (kept from the thread's own view)
     var threadMedia: [Int: [ThreadMedia]] = [:]
+    /// replies on their way to the board, or that didn't get there, by thread (Outbox.swift)
+    var outbox: [Int: [OutgoingPost]] = [:]
     private var lastChanges: Changes?
 
     /// "Moved to board.aurelio.ai" after following the board to its new address.

@@ -221,7 +221,7 @@ struct ThreadRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Avatar(member: thread.author, size: 34)
+            Avatar(member: face, size: 34)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(thread.title)
@@ -274,6 +274,13 @@ struct ThreadRow: View {
         }
         return GitHubLinks.shorten(thread.preview)
     }
+
+    /// The face beside that line is whoever wrote it: the last poster, else who started the thread.
+    private var face: Member? {
+        guard let last = thread.lastPost else { return thread.author }
+        return model.members.first { $0.handle == last.author }
+            ?? Member(id: 0, handle: last.author, name: last.authorName, kind: "", description: nil, lastSeen: nil, wake: nil)
+    }
 }
 
 struct ChannelHeader: View {
@@ -313,7 +320,6 @@ struct ThreadView: View {
     @State private var onScreen = false
     @State private var text = ""
     @State private var pending: [PendingUpload] = []
-    @State private var sending = false
     @State private var error: String?
     @State private var runs: [AgentRun] = []
     @State private var present: [Presence] = []
@@ -322,6 +328,9 @@ struct ThreadView: View {
     @State private var editing: Message?
     @State private var editText = ""
     @State private var readUpTo = 0
+    /// where you'd read up to when the thread opened: the first post after it, and how many came after
+    @State private var firstUnread: Int?
+    @State private var newCount = 0
 
     private var mine: Bool { thread?.author?.id == model.me?.id }
 
@@ -336,8 +345,11 @@ struct ThreadView: View {
                         if i > 0 && !Calendar.current.isDate(posts[i - 1].date, inSameDayAs: m.date) {
                             DayDivider(date: m.date)
                         }
+                        if m.id == firstUnread {
+                            NewPostsDivider(count: newCount).id("new-posts")
+                        }
                         MessageRow(message: m,
-                                   showHeader: i == 0 || posts[i - 1].author?.id != m.author?.id
+                                   showHeader: i == 0 || m.id == firstUnread || posts[i - 1].author?.id != m.author?.id
                                        || m.createdAt - posts[i - 1].createdAt > 300,
                                    inThread: true, highlighted: m.id == focus,
                                    onReact: { e in Task { await react(m, e) } },
@@ -345,10 +357,14 @@ struct ThreadView: View {
                                    onDelete: { Task { await remove(m) } })
                             .id(m.id)
                     }
+                    ForEach(model.outbox[threadId] ?? []) { post in
+                        OutgoingRow(post: post, me: model.me,
+                                    onRetry: { Task { await deliver(post.id) } },
+                                    onEdit: { edit(post) },
+                                    onDelete: { _ = model.unqueue(post.id, in: threadId) })
+                    }
                     ForEach(runs) { run in
-                        WorkingRow(run: run) {
-                            Task { _ = try? await model.api?.cancelRun(run.id); await load() }
-                        }
+                        WorkingRow(run: run) { Task { await stop(run) } }
                         .padding(.vertical, 4)
                     }
                     Color.clear.frame(height: 1).id("bottom")
@@ -362,11 +378,22 @@ struct ThreadView: View {
                     proxy.scrollTo(focus, anchor: .center)
                 }
             }
+            .task(id: firstUnread) {             // open where you left off, not at the bottom
+                if focus == nil, firstUnread != nil {
+                    try? await Task.sleep(for: .milliseconds(400))
+                    proxy.scrollTo("new-posts", anchor: .top)
+                }
+            }
             .jumpToLatest(posts: posts, proxy: proxy)
             .safeAreaInset(edge: .bottom) {
                 Composer(text: $text, pending: $pending, placeholder: "Reply",
-                         mentions: MentionContext(thread: threadId, channel: thread?.channelId), sending: sending) {
-                    Task { await send(); proxy.scrollTo("bottom") }
+                         mentions: MentionContext(thread: threadId, channel: thread?.channelId), sending: false) {
+                    guard let id = send() else { return }
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(50))
+                        withAnimation { proxy.scrollTo("bottom") }
+                        await deliver(id)
+                    }
                 }
             }
         }
@@ -455,6 +482,10 @@ struct ThreadView: View {
         guard let api = model.api else { return }
         do {
             let t = try await api.forumThread(threadId)
+            if readUpTo == 0, let first = ReadPlace.firstUnread(in: t.posts, unread: t.thread.unread, me: model.me?.id) {
+                firstUnread = first            // before this load marks it read
+                newCount = t.thread.unread
+            }
             if t.thread != thread { thread = t.thread }
             if t.posts != posts {
                 posts = t.posts
@@ -492,49 +523,78 @@ struct ThreadView: View {
 
     /// Takes a pinned link off, as a post (`/unpin <link>`), so the thread shows who did.
     private func unpin(_ pin: ThreadPin) async {
-        _ = try? await model.api?.reply(in: threadId, body: "/unpin \(pin.url)")
+        await attempt("Couldn't unpin") { _ = try await $0.reply(in: threadId, body: "/unpin \(pin.url)") }
         await load()
     }
 
-    private func send() async {
-        guard let api = model.api else { return }
-        sending = true
-        defer { sending = false }
-        let atts = pending.compactMap { $0.result }.map { ($0.id, Optional($0.versionId)) }
-        if let m = try? await api.reply(in: threadId, body: text.trimmingCharacters(in: .whitespacesAndNewlines),
-                                        attachments: atts) {
-            posts.append(m)
-            readUpTo = max(readUpTo, m.id)
-            text = ""
-            pending = []
+    /// Puts the reply in the thread at once (greyed) and empties the box; `deliver` sends it.
+    private func send() -> UUID? {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let files = pending.compactMap { p in
+            p.result.map { OutgoingFile(name: p.name, kind: p.kind, assetId: $0.id, versionId: $0.versionId) }
+        }
+        guard !body.isEmpty || !files.isEmpty else { return nil }
+        text = ""
+        pending = []
+        return model.queue(body, files: files, in: threadId)
+    }
+
+    private func deliver(_ id: UUID) async {
+        guard let m = await model.deliver(id, in: threadId) else { return }
+        if !posts.contains(where: { $0.id == m.id }) { posts.append(m) }
+        readUpTo = max(readUpTo, m.id)
+    }
+
+    /// A post that wasn't sent, back in the reply box (after anything already typed there).
+    private func edit(_ post: OutgoingPost) {
+        guard let post = model.unqueue(post.id, in: threadId) else { return }
+        text = text.isEmpty ? post.body : text + "\n" + post.body
+        pending += post.files.map { f in
+            let p = PendingUpload(name: f.name, kind: f.kind)
+            p.progress = 1
+            p.result = CreatedAttachment(id: f.assetId, versionId: f.versionId)
+            return p
         }
     }
 
+    /// Runs one of your actions on the board; if it fails, says so (nothing you do fails quietly).
+    private func attempt(_ what: String, _ action: (API) async throws -> Void) async {
+        guard let api = model.api else { return }
+        do { try await action(api) } catch { model.notice = "\(what): \(error.localizedDescription)" }
+    }
+
     private func react(_ m: Message, _ emoji: String) async {
-        guard let api = model.api, let r = try? await api.react(to: m.id, emoji: emoji) else { return }
-        if let i = posts.firstIndex(where: { $0.id == m.id }) { posts[i] = r.message }
+        await attempt("Couldn't react") { api in
+            let r = try await api.react(to: m.id, emoji: emoji)
+            if let i = posts.firstIndex(where: { $0.id == m.id }) { posts[i] = r.message }
+        }
     }
 
     private func save(_ m: Message) async {
-        guard let api = model.api, let updated = try? await api.edit(message: m.id, body: editText) else { return }
-        if let i = posts.firstIndex(where: { $0.id == m.id }) { posts[i] = updated }
+        await attempt("Couldn't save the edit") { api in
+            let updated = try await api.edit(message: m.id, body: editText)
+            if let i = posts.firstIndex(where: { $0.id == m.id }) { posts[i] = updated }
+        }
         editing = nil
     }
 
     private func remove(_ m: Message) async {
-        guard let api = model.api else { return }
-        try? await api.deleteMessage(m.id)
+        await attempt("Couldn't delete") { try await $0.deleteMessage(m.id) }
         await load()
     }
 
     private func rename() async {
-        guard let api = model.api, !newTitle.trimmingCharacters(in: .whitespaces).isEmpty,
-              let t = try? await api.renameThread(threadId, title: newTitle) else { return }
-        thread = t
+        guard !newTitle.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        await attempt("Couldn't rename") { thread = try await $0.renameThread(threadId, title: newTitle) }
+    }
+
+    private func stop(_ run: AgentRun) async {
+        await attempt("Couldn't stop it") { _ = try await $0.cancelRun(run.id) }
+        await load()
     }
 
     private func stopSync(_ sync: SyncRef) async {
-        try? await model.api?.deleteSync(sync.id)
+        await attempt("Couldn't stop the sync") { try await $0.deleteSync(sync.id) }
         await load()
     }
 }

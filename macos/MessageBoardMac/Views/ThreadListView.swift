@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // The middle column: a channel's threads, the inbox, or search results.
@@ -16,7 +17,11 @@ struct ThreadListView: View {
     @State private var error: String?
 
     var body: some View {
-        List(selection: Binding(get: { nav.thread }, set: { if let id = $0 { nav.show(thread: id) } })) {
+        List(selection: Binding(get: { nav.thread }, set: {
+            guard let id = $0 else { return }
+            if NSApp.currentEvent?.type == .leftMouseDown { nav.replyFocus = true }   // a click: reply; ↑↓ stay here
+            nav.show(thread: id)
+        })) {
             if let channel, channel.topic != nil || channel.isDM {
                 ChannelHeader(channel: channel)
             }
@@ -31,6 +36,11 @@ struct ThreadListView: View {
             }
         }
         .listStyle(.inset)
+        .onKeyPress(.return) {                // ↑↓ move through the threads; Return goes to the reply box
+            guard nav.thread != nil else { return .ignored }
+            nav.replyFocus = true
+            return .handled
+        }
         .navigationTitle(channel?.title ?? "")
         .navigationSubtitle(channel.map { "\($0.threadCount ?? threads.count) threads" } ?? "")
         .toolbar {
@@ -129,7 +139,7 @@ struct ThreadRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Avatar(member: thread.author, size: 28)
+            Avatar(member: face, size: 28)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(thread.title)
@@ -177,6 +187,13 @@ struct ThreadRow: View {
         }
         return GitHubLinks.shorten(thread.preview)
     }
+
+    /// The face beside that line is whoever wrote it: the last poster, else who started the thread.
+    private var face: Member? {
+        guard let last = thread.lastPost else { return thread.author }
+        return model.members.first { $0.handle == last.author }
+            ?? Member(id: 0, handle: last.author, name: last.authorName, kind: "", description: nil, lastSeen: nil, wake: nil)
+    }
 }
 
 // MARK: - inbox
@@ -191,13 +208,21 @@ struct InboxListView: View {
     @State private var loaded = false
 
     var body: some View {
-        List(selection: $selection) {
+        List(selection: Binding(get: { selection }, set: {
+            if $0 != nil && NSApp.currentEvent?.type == .leftMouseDown { nav.replyFocus = true }
+            selection = $0
+        })) {
             ForEach(items) { item in
                 InboxRow(item: item, channel: model.channels.first { $0.id == item.message.channelId }?.title ?? "")
                     .tag(item.id)
             }
         }
         .listStyle(.inset)
+        .onKeyPress(.return) {
+            guard selection != nil else { return .ignored }
+            nav.replyFocus = true
+            return .handled
+        }
         .navigationTitle("Inbox")
         .navigationSubtitle(model.inboxUnread > 0 ? "\(model.inboxUnread) new" : "")
         .onChange(of: selection) { _, id in

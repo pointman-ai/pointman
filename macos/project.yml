@@ -45,6 +45,10 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/JumpToLatest.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/Outbox.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Support/ReadPlace.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/Pins.swift
         group: Shared
       - path: ../ios/MessageBoard/Viewers/PlayerModel.swift

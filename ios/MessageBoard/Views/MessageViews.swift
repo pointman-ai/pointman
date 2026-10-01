@@ -44,12 +44,14 @@ struct Avatar: View {
 /// Markdown (inline) with @mentions in bold.
 struct MessageText: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(AppModel.self) private var model: AppModel?
     let text: String
     var attachments: [Attachment] = []
 
     var body: some View {
         let attributed = Self.attributed(text, titles: Dictionary(attachments.map { ($0.asset.id, $0.asset.title) },
-                                                                  uniquingKeysWith: { a, _ in a }))
+                                                                  uniquingKeysWith: { a, _ in a }),
+                                         me: model?.me?.handle)
         Group {
             if PillText.has(attributed) {       // GitHub links drawn as pills (copy from the post's menu)
                 PillText.text(attributed, dark: scheme == .dark).textRenderer(PillText.Renderer(dark: scheme == .dark))
@@ -62,12 +64,14 @@ struct MessageText: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    static func attributed(_ text: String, titles: [Int: String] = [:]) -> AttributedString {
+    static func attributed(_ text: String, titles: [Int: String] = [:], me: String? = nil) -> AttributedString {
         let linked = ThreadRefs.linkify(GitHubLinks.linkify(linkify(text, titles: titles)))
         let bolded = linked.replacingOccurrences(of: #"(?<![\w@/.`*\[])@([A-Za-z0-9][A-Za-z0-9_-]*)"#,
                                                  with: "**@$1**", options: .regularExpression)
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: bolded, options: opts)) ?? AttributedString(text)
+        var out = (try? AttributedString(markdown: bolded, options: opts)) ?? AttributedString(text)
+        if let me { MentionsOfYou.highlight(&out, me: me) }
+        return out
     }
 
     private static let assetLink = try! NSRegularExpression(pattern: #"(?<![(<])messageboard://asset/(\d+)(\?[^\s)\]]*)?"#)
@@ -115,6 +119,7 @@ struct MessageRow: View {
 
     private var mine: Bool { message.author?.id == model.me?.id }
     @State private var chartOpen = false
+    @State private var liked = 0
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -126,19 +131,8 @@ struct MessageRow: View {
             VStack(alignment: .leading, spacing: 5) {
                 if showHeader {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        // name and time; the ✦ on the face says agent, the machine is in the long-press menu
                         profileLink { Text(message.author?.name ?? "Someone").font(.subheadline.weight(.semibold)) }
-                        if message.author?.isAgent == true {
-                            Text(message.author?.isSession == true ? "SESSION" : "AGENT")
-                                .font(.system(size: 9, weight: .heavy)).tracking(0.5)
-                                .padding(.horizontal, 5).padding(.vertical, 2)
-                                .background(Color.accentColor.opacity(0.15), in: Capsule())
-                                .foregroundStyle(.tint)
-                        }
-                        if let machine = message.machine {
-                            Label(machine, systemImage: "desktopcomputer")
-                                .labelStyle(.titleAndIcon).font(.caption).foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
                         Text(Fmt.time(message.date)).font(.caption).foregroundStyle(.secondary)
                         if message.editedAt != nil && !message.isDailies {
                             Text("edited").font(.caption2).foregroundStyle(.tertiary)
@@ -193,6 +187,13 @@ struct MessageRow: View {
         .padding(.vertical, showHeader ? 8 : 2)
         .background(highlighted ? Color.accentColor.opacity(0.08) : Color.clear)
         .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture(count: 2).onEnded {      // like iMessage: double-tap to 👍
+            guard !message.deleted else { return }
+            onReact("👍")
+            liked += 1
+        })
+        .sensoryFeedback(.impact(weight: .light), trigger: liked)
+        .accessibilityAction(named: "Thumbs up") { onReact("👍") }
         .contextMenu {
             ControlGroup {
                 ForEach(Self.quickReactions.prefix(4), id: \.self) { e in Button(e) { onReact(e) } }
@@ -203,6 +204,9 @@ struct MessageRow: View {
             if mine && !message.deleted && !message.isDailies {
                 Button { onEdit() } label: { Label("Edit", systemImage: "pencil") }
                 Button(role: .destructive) { onDelete() } label: { Label("Delete", systemImage: "trash") }
+            }
+            if let machine = message.machine {
+                Button {} label: { Label("Posted from \(machine)", systemImage: "desktopcomputer") }.disabled(true)
             }
         }
     }
@@ -244,9 +248,10 @@ struct ReactionsRow: View {
                         Text(r.emoji)
                         Text("\(r.count)").font(.caption.monospacedDigit().weight(.semibold))
                     }
-                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
                     .background(r.mine ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12), in: Capsule())
                     .overlay(Capsule().stroke(r.mine ? Color.accentColor.opacity(0.6) : .clear, lineWidth: 1))
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(r.emoji) \(r.count): \(r.handles.joined(separator: ", "))")
@@ -403,7 +408,16 @@ final class PendingUpload: Identifiable {
     var progress: Double = 0
     var result: CreatedAttachment?
     var error: String?
+    /// starts the upload again from the same file (set by the Uploader)
+    @ObservationIgnored var restart: (() -> Void)?
     init(name: String, kind: String) { self.name = name; self.kind = kind }
+
+    func retry() {
+        guard error != nil, let restart else { return }
+        error = nil
+        progress = 0
+        restart()
+    }
 }
 
 struct Composer: View {
@@ -419,9 +433,10 @@ struct Composer: View {
     @FocusState private var focused: Bool
 
     private var uploading: Bool { pending.contains { $0.result == nil && $0.error == nil } }
+    private var failed: Int { pending.filter { $0.error != nil }.count }
     private var canSend: Bool {
-        !sending && !uploading && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                   || pending.contains { $0.result != nil })
+        !sending && !uploading && failed == 0 && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                                  || pending.contains { $0.result != nil })
     }
 
     var body: some View {
@@ -435,6 +450,7 @@ struct Composer: View {
                     }
                     .padding(.horizontal, 12)
                 }
+                if failed > 0 { FailedUploads(count: failed, pending: $pending).padding(.horizontal, 12) }
             }
             if focused && clipboardImage {
                 // a text field only pastes text: an image on the clipboard gets its own Paste (no prompt)
@@ -445,9 +461,10 @@ struct Composer: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12)
             }
-            HStack(alignment: .bottom, spacing: 8) {
+            HStack(alignment: .bottom, spacing: 4) {
                 PhotosPicker(selection: $picks, maxSelectionCount: 6, matching: .any(of: [.images, .videos])) {
                     Image(systemName: "plus.circle.fill").font(.system(size: 28)).symbolRenderingMode(.hierarchical)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .accessibilityLabel("Attach photos or videos")
                 TextField(placeholder, text: $text, axis: .vertical)
@@ -455,19 +472,23 @@ struct Composer: View {
                     .focused($focused)
                     .padding(.horizontal, 12).padding(.vertical, 8)
                     .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .padding(.bottom, 4)
                     .accessibilityIdentifier("composer")
                 Button(action: onSend) {
-                    if sending || uploading { ProgressView().frame(width: 28, height: 28) } else {
-                        Image(systemName: "arrow.up.circle.fill").font(.system(size: 28))
+                    Group {
+                        if sending || uploading { ProgressView() } else {
+                            Image(systemName: "arrow.up.circle.fill").font(.system(size: 28))
+                        }
                     }
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .disabled(!canSend)
                 .accessibilityIdentifier("send")
                 .accessibilityLabel("Send")
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 8)
         }
-        .padding(.vertical, 8)
+        .padding(.top, 8).padding(.bottom, 4)
         .background(.bar)
         .onChange(of: picks) { _, items in
             guard !items.isEmpty, let api = model.api else { return }
@@ -655,7 +676,10 @@ struct PendingChip: View {
             .overlay {
                 if upload.error != nil {
                     RoundedRectangle(cornerRadius: 10).fill(.red.opacity(0.5))
-                        .overlay(Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.white))
+                        .overlay(Image(systemName: "arrow.clockwise").font(.headline).foregroundStyle(.white))
+                        .onTapGesture { upload.retry() }
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityLabel("\(upload.name) didn't upload. Retry")
                 } else if upload.result == nil {
                     RoundedRectangle(cornerRadius: 10).fill(.black.opacity(0.4))
                         .overlay {
@@ -668,12 +692,14 @@ struct PendingChip: View {
                 }
             }
             Button(action: onRemove) {
-                Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
+                Image(systemName: "xmark.circle.fill").font(.title3).symbolRenderingMode(.palette)
                     .foregroundStyle(.white, .black.opacity(0.6))
+                    .padding(8).contentShape(Circle())       // a 40 pt target around a small ✕
             }
-            .offset(x: 6, y: -6)
+            .accessibilityLabel("Remove \(upload.name)")
+            .offset(x: 16, y: -16)
         }
-        .padding(.top, 6)
+        .padding(.top, 12).padding(.trailing, 8)
     }
 }
 

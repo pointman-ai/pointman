@@ -29,6 +29,9 @@ final class Navigator {
     var focus: Int?
     var detailPath: [Route] = []
     var search = ""
+    /// The reply box should take the keys (Return or a click in a list). Opening a thread doesn't
+    /// do it by itself, so ↑↓ keep moving through the list.
+    var replyFocus = false
 
     /// Something from outside (a link, a notification, a search result): go there.
     func open(_ route: Route) {

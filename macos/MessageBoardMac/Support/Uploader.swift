@@ -17,7 +17,16 @@ final class PendingUpload: Identifiable {
     var progress: Double = 0
     var result: CreatedAttachment?
     var error: String?
+    /// starts the upload again from the same file (set by the Uploader)
+    @ObservationIgnored var restart: (() -> Void)?
     init(name: String, kind: String) { self.name = name; self.kind = kind }
+
+    func retry() {
+        guard error != nil, let restart else { return }
+        error = nil
+        progress = 0
+        restart()
+    }
 }
 
 enum UploadError: LocalizedError {
@@ -37,19 +46,22 @@ enum Uploader {
         let kind = kind(for: type)
         let upload = PendingUpload(name: url.lastPathComponent, kind: kind)
         pending.wrappedValue.append(upload)
-        Task {
-            let access = url.startAccessingSecurityScopedResource()
-            defer { if access { url.stopAccessingSecurityScopedResource() } }
-            do {
-                switch kind {
-                case "image": upload.result = try await image(url, api: api, upload: upload)
-                case "video": upload.result = try await video(url, api: api, upload: upload)
-                default: upload.result = try await file(url, kind: kind, type: type, api: api, upload: upload)
+        upload.restart = {
+            Task {
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                do {
+                    switch kind {
+                    case "image": upload.result = try await image(url, api: api, upload: upload)
+                    case "video": upload.result = try await video(url, api: api, upload: upload)
+                    default: upload.result = try await file(url, kind: kind, type: type, api: api, upload: upload)
+                    }
+                } catch {
+                    upload.error = error.localizedDescription
                 }
-            } catch {
-                upload.error = error.localizedDescription
             }
         }
+        upload.restart?()
     }
 
     /// An image on the clipboard (a screenshot, say), written out as it is first. No PNG: compressing
