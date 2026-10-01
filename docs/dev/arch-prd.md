@@ -262,8 +262,9 @@ model in core decides which agent should answer it first. That agent can hand it
   Others wake too when they also score above a threshold.
 - **It's visible:** the post shows where it went and how sure the model was ("→ @scene, 0.84"), and
   every decision is logged for tuning.
-- **Rollout:** it runs alongside today's rule, logging only, then takes over once it beats it on
-  the test set.
+- **Rollout:** GLiNER2.5 starts in shadow (James): alongside today's rule, logging only, then it
+  takes over once it beats the rule on the test set. If it isn't good enough at first, fine-tune it
+  on posts from our own conversations, labelled by an LLM.
 - **To check in the benchmark:** latency and memory on the server (2 vCPU, 4 GB). If it doesn't
   fit, it runs on a node instead, with core still making the decision.
 - **Multi-user:** it only ever routes to agents the poster may wake (step 7's rule).
