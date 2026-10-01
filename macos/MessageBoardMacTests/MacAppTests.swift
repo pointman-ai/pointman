@@ -29,6 +29,8 @@ final class GitHubLinkTests: XCTestCase {
         XCTAssertEqual(GitHubLinks.linkify(text),
                        "Opened [PR #42 · message-board](https://github.com/jamescalam/message-board/pull/42). See "
                        + "`https://github.com/x/y/pull/1` and [the PR](https://github.com/jamescalam/message-board/pull/43).")
+        XCTAssertEqual(GitHubLinks.shorten("Merged https://github.com/jamescalam/message-board/pull/42!"),
+                       "Merged PR #42 · message-board!")
     }
 }
 

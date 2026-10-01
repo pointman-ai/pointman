@@ -59,7 +59,6 @@ struct MessageText: View {
     var body: some View {
         PillText.text(Self.attributed(text, titles: Dictionary(attachments.map { ($0.asset.id, $0.asset.title) },
                                                       uniquingKeysWith: { a, _ in a })))
-            .textRenderer(PillText.Renderer())
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)

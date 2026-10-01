@@ -173,9 +173,9 @@ struct ThreadRow: View {
     private var line: String {
         if let last = thread.lastPost {
             let who = last.author == model.me?.handle ? "You" : last.authorName
-            return "\(who): \(last.body)"
+            return "\(who): \(GitHubLinks.shorten(last.body))"
         }
-        return thread.preview
+        return GitHubLinks.shorten(thread.preview)
     }
 }
 

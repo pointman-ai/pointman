@@ -100,7 +100,7 @@ enum ThreadRefs {
 }
 
 /// GitHub links read as pills: a bare https://github.com/… URL in a post becomes a short link
-/// ("PR #42 · message-board", "charts.py:10–20 · message-board") that the apps draw as a capsule
+/// ("PR #42 · message-board", "charts.py:10–20 · message-board") that the apps draw as a chip
 /// (PillText). Agents are asked to paste full links rather than bare numbers.
 enum GitHubLinks {
     struct Link: Equatable {
@@ -168,8 +168,12 @@ enum GitHubLinks {
         }
     }
 
-    /// Bare GitHub URLs become [short label](url) (code and existing links are left alone).
-    static func linkify(_ text: String) -> String {
+    /// The same, as plain text: thread previews show the label instead of the URL.
+    static func shorten(_ text: String) -> String {
+        replace(text) { link, _ in link.label }
+    }
+
+    private static func replace(_ text: String, with make: (Link, String) -> String) -> String {
         let ns = text as NSString
         let whole = NSRange(location: 0, length: ns.length)
         let skipped = skip.matches(in: text, range: whole).map(\.range)
@@ -181,50 +185,37 @@ enum GitHubLinks {
             guard let link = parse(s),
                   let range = Range(NSRange(location: m.range.location, length: (s as NSString).length), in: out)
             else { continue }
-            out.replaceSubrange(range, with: "[\(link.label)](\(s))")
+            out.replaceSubrange(range, with: make(link, s))
         }
         return out
+    }
+
+    /// Bare GitHub URLs become [short label](url) (code and existing links are left alone).
+    static func linkify(_ text: String) -> String {
+        replace(text) { link, url in "[\(link.label)](\(url))" }
     }
 }
 
-/// A post's text with its GitHub links drawn as capsules, each with an icon for what it points at.
-/// TextRenderer (iOS 18 / macOS 15) draws a capsule behind the runs of each link, line by line, so
-/// a pill wraps with the sentence and stays a tappable link.
+/// A post's text with its GitHub links drawn as chips: the short label on a tinted background,
+/// after an icon for what it points at. A background colour rather than a drawn capsule: post text
+/// is selectable, and selectable text is drawn by the system, which keeps text attributes but
+/// ignores custom text renderers.
 enum PillText {
-    struct Pill: TextAttribute { let id: Int }
-
     static func text(_ attributed: AttributedString) -> Text {
         var out = Text("")
-        var id = 0
         for (url, range) in attributed.runs[\.link] {
-            let piece = Text(AttributedString(attributed[range]))
+            let piece = AttributedString(attributed[range])
             guard let url, let link = GitHubLinks.parse(url.absoluteString) else {
-                out = out + piece
+                out = out + Text(piece)
                 continue
             }
-            id += 1
-            let pill = Pill(id: id)
-            out = out + Text("\u{2009}\(Image(systemName: link.icon))\u{2009}").font(.caption).customAttribute(pill)
-                + piece.customAttribute(pill) + Text("\u{2009}").customAttribute(pill)
+            var pad = AttributedString("\u{2009}")
+            pad.link = url
+            var chip = pad + piece + pad
+            chip.backgroundColor = Color.accentColor.opacity(0.16)
+            out = out + Text("\(Image(systemName: link.icon))\u{2009}").foregroundStyle(Color.accentColor) + Text(chip)
         }
         return out
-    }
-
-    struct Renderer: TextRenderer {
-        func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
-            for line in layout {
-                var boxes: [Int: CGRect] = [:]
-                for run in line {
-                    guard let pill = run[Pill.self] else { continue }
-                    let r = run.typographicBounds.rect
-                    boxes[pill.id] = boxes[pill.id].map { $0.union(r) } ?? r
-                }
-                for box in boxes.values {
-                    ctx.fill(Capsule().path(in: box.insetBy(dx: -1, dy: -1)), with: .color(Color.accentColor.opacity(0.14)))
-                }
-                for run in line { ctx.draw(run) }
-            }
-        }
     }
 }
 
