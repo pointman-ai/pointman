@@ -32,7 +32,11 @@ def env(tmp_path, monkeypatch):
     return client, make_token(tmp_path, "mac", "agent"), make_token(tmp_path, "iphone", "viewer")
 
 
-def upload(client, headers, data: bytes, mime="application/octet-stream", chunk=7):
+def upload(client, headers, data: bytes, mime="application/octet-stream", chunk: int | None = None):
+    """The resumable protocol in several chunks (about 8, at least 7 bytes each): enough to cover
+    offsets and resuming without a request per few bytes (a 7-byte chunk sent real images in
+    ~1,000 requests each, a minute of the suite)."""
+    chunk = chunk or max(7, -(-len(data) // 8))
     sha = hashlib.sha256(data).hexdigest()
     r = client.post("/api/uploads", json={"sha256": sha, "size": len(data), "mime": mime}, headers=headers)
     r.raise_for_status()
