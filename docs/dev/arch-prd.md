@@ -539,6 +539,11 @@ in Bali; the server is in Germany.
 - **The biggest delay is waiting for an agent's own run to end.** A third of posts wait for it,
   19 minutes at p90. Resident sessions with the channel deliver at the agent's next step instead
   (step 3, item 8): 2.9 minutes at p90.
+- **Most of that is fixed already, before herdr** ([b46923f](https://github.com/jamescalam/message-board/commit/b46923f)):
+  89% of those waits were in the thread the run was working on. Woken runs now take their input as
+  stream-json, and a new post in their thread is written into the running session, which sees it at
+  its next step. Tested: Claude Code merges a post sent mid-turn into that turn, and still answers
+  one written just before its input closes.
 - **A cold start costs about 4 s** (the CLI starting, then a slower first step: 8.4 s against
   5.2 s in a live session). Resident sessions skip it, and a session resumed after its idle stop
   pays it once.
