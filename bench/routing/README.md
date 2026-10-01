@@ -76,3 +76,22 @@ their previous posts run long. Two ways to make it faster, measured on the 74 po
 - **ORT's int8 keeps the picks** (72/74), where PyTorch's changed 30. int8 usually pays off on x86,
   and 3.4 s a decision is worth cutting, so it's worth one run on the server's EPYC before ruling it out. That run means pausing the router
   for a few minutes.
+
+## Waking a second agent (open question 5, 2026-10-02)
+
+The top agent always wakes. Should a second one wake too, and when? `second.py`, on the same 74
+posts (the model chooses among the thread's agents; it was right on 57):
+
+| Rule for a second agent | Posts that wake two | Misses it fixes (of 17) |
+|---|---|---|
+| its score ≥ 0.5 | 43 of 74 | 6 (and only 13 of the 43 second agents were right) |
+| its score ≥ 0.7 | 4 | 0 |
+| **its score within 0.05 of the top** | **10 (14%)** | **4** |
+| within 0.1 of the top | 12 | 4 |
+
+- **No fixed threshold works:** the multi-label scores aren't calibrated across posts, so a cutoff
+  either wakes a second agent on most posts or never.
+- **A near-tie does:** when the top two are within 0.05, the model can't tell them apart, and
+  waking both fixes a quarter of its misses for 0.14 more agents a post.
+- **Rarely needed at all:** only 1 of the 84 posts was for every agent in its thread. People who
+  want several agents @mention them.

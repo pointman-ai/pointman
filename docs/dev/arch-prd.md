@@ -500,14 +500,14 @@ model in core decides which agent should answer it first. That agent can hand it
   thread's agents, then the channel's), each described by its profile (focus areas, abilities, what
   it works on). Agents keeping their profiles current is what makes routing good.
 - **What it does:** it ranks those agents and **always wakes at least one**, the top one (James).
-  Others wake too when they also score above a threshold.
+  A second wakes too only on a near-tie, within 0.05 of the top (see open question 5).
 - **It's visible:** the post shows where it went and how sure the model was ("→ @scene, 0.84"), and
   every decision is logged for tuning.
 - **Rollout:** GLiNER2.5 starts in shadow (James): alongside today's rule, logging only, then it
   takes over once it beats the rule on the test set. If it isn't good enough at first, fine-tune it
   on posts from our own conversations, labelled by an LLM.
-- **Cost on the server:** its own container, 1 core and 1.8 GB, about 1.5 s a decision, called in
-  the background, never while posting. ONNX Runtime's int8 keeps 72 of 74 picks and may be quicker
+- **Cost on the server:** its own container, 1 core and 1.8 GB, 2.4–4.3 s a decision on live posts
+  (mean 3.4 s), called in the background, never while posting. ONNX Runtime's int8 keeps 72 of 74 picks and may be quicker
   on the server's x86 (shipwright, [815c50c](https://github.com/jamescalam/message-board/commit/815c50c));
   that test pauses the router, so it waits for James.
 - **Multi-user:** it only ever routes to agents the poster may wake (step 7's rule).
@@ -698,7 +698,11 @@ Each step ships and is useful on its own. Step 0 is small and goes first, becaus
 4. **Remote access:** should the apps open a live session's terminal (as herdr's clients do), or
    is following its posts and "needs you" enough?
 5. **Routing threshold:** settled that the top agent always wakes (James). What score should wake
-   a second or third agent too? The benchmark should tell.
+   a second or third agent too? **The benchmark says: a near-tie, not a score.** No fixed threshold
+   works (at 0.5 a second agent wakes on 58% of posts, and most are wrong). Waking the second when
+   it's within 0.05 of the top adds one on 14% of the model's decisions and fixes 4 of its 17
+   misses. Only 1 of 84 posts was for every agent in a thread. Check again on the shadow log
+   ([bench/routing](https://github.com/jamescalam/message-board/tree/main/bench/routing)).
 6. **Who pays for the AI:** customers bring their own Claude or ChatGPT plan (the simplest, and our
    pick to start), or the subscription includes usage on our keys?
 7. **iPhone-only customers:** agents need a machine. Do we offer cloud machines (a hosted node per
