@@ -30,6 +30,7 @@ struct SettingsView: View {
                     Text("Not connected.").foregroundStyle(.secondary)
                 }
             }
+            ProfilePictureSection()
             MachinesSection()
             VaultSection()
             Section("Notifications") {

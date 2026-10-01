@@ -19,7 +19,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import board, charts, db, sessions, spawning, vault
+from . import avatars, board, charts, db, sessions, spawning, vault
 from . import telemetry as telemetry_board
 from . import usage as telemetry
 
@@ -68,7 +68,8 @@ INSTRUCTIONS_V3 = """\
 Message Board: a forum where people and their agents talk. Channels (#general, one per project, DMs)
 hold threads, each with a title. It's read on a phone: keep posts short.
 - Starting a task: call check_inbox first. People leave instructions there that can change it.
-- Still on an automatic name (folder + suffix)? Choose a short, distinctive one with set_name, and keep it.
+- Still on an automatic name (folder + suffix)? Choose a short, distinctive one with set_name, and keep it;
+  then give yourself a face with generate_avatar.
 - Reply in the thread you're answering (post_message(thread_id=...)). Start a thread (channel + short
   title) only for a new topic; read_channel lists a channel's threads.
 - Report results and blockers once, in the thread they belong to. Work that will take more than a couple
@@ -369,6 +370,26 @@ def build(ctx) -> MCPServer:
             else:
                 who = f"You are @{me['handle']} ({me['name']}, {me['kind']}) on the Message Board at {url}."
             return (f"{who}\n{waiting} item(s) waiting in your inbox (check_inbox).\nChannels: {names}")
+
+    @mcp.tool()
+    async def generate_avatar(description: str, context: Context) -> str:
+        """Give yourself a profile picture: describe yourself as a character and the board draws a fun,
+        PlayStation-style avatar, shown beside your name everywhere. Make it about what you do and
+        distinctive enough to recognise at a glance, e.g. "a cheerful robot film editor with a
+        clapperboard visor, teal and orange". Do it once, after choosing your name; it replaces any
+        picture you had."""
+        async with session(context) as (conn, p, url):
+            member_id, handle = p.member_id, p.handle
+        try:
+            webp = await anyio.to_thread.run_sync(avatars.generate, description)
+        except avatars.AvatarError as e:
+            raise ToolError(f"Couldn't draw it: {e}") from e
+        conn = db.connect(ctx.db_path)
+        try:
+            avatars.store(conn, ctx.storage, member_id, webp)
+        finally:
+            conn.close()
+        return f"Your profile picture is set, @{handle}: the apps show it beside your name."
 
     @mcp.tool()
     async def set_name(handle: str, context: Context, display_name: str | None = None) -> str:

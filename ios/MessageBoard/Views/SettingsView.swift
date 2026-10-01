@@ -23,6 +23,7 @@ struct SettingsView: View {
                     }
                     Button("Connect to a different server") { pairing = true }
                 }
+                ProfilePictureSection()
                 MachinesSection()
                 VaultSection()
                 Section {

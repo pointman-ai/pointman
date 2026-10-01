@@ -35,7 +35,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, board, db, mcp_tools, push, sessions, skill, spawning, telemetry, usage, vault
+from . import admin, avatars, board, db, mcp_tools, push, sessions, skill, spawning, telemetry, usage, vault
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -157,6 +157,10 @@ class RequestPatch(BaseModel):
     progress: float | None = None
     message: str | None = None
     result: dict[str, Any] | None = None
+
+
+class AvatarIn(BaseModel):
+    description: str
 
 
 class ClaimIn(BaseModel):
@@ -638,6 +642,33 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/api/me")
     def me(p: Principal = Depends(viewer), conn=Depends(get_db)):
         return {"name": p.name, "role": p.role, "member": member_out(board.member(conn, p.member_id))}
+
+    @app.post("/api/avatar")
+    def generate_avatar(body: AvatarIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """Draw the caller a profile picture from a description (gpt-image-2, on the server)."""
+        try:
+            avatars.store(conn, storage, p.member_id, avatars.generate(body.description))
+        except avatars.AvatarError as e:
+            raise HTTPException(400, str(e)) from e
+        return member_out(board.member(conn, p.member_id))
+
+    @app.put("/api/me/avatar")
+    async def upload_avatar(request: Request, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """Your profile picture from a photo (the request body): kept as a 512 px square."""
+        data = await request.body()
+        if len(data) > 20 << 20:
+            raise HTTPException(413, "a profile picture can be up to 20 MB")
+        try:
+            webp = await asyncio.to_thread(avatars.square, data)
+            await asyncio.to_thread(avatars.store, conn, storage, p.member_id, webp)
+        except avatars.AvatarError as e:
+            raise HTTPException(400, str(e)) from e
+        return member_out(board.member(conn, p.member_id))
+
+    @app.delete("/api/me/avatar")
+    def remove_avatar(p: Principal = Depends(viewer), conn=Depends(get_db)):
+        conn.execute("UPDATE members SET avatar_sha = NULL WHERE id = ?", (p.member_id,))
+        return member_out(board.member(conn, p.member_id))
 
     @app.patch("/api/me")
     def rename_me(body: NameIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
@@ -1590,6 +1621,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         out = {"id": m["id"], "handle": m["handle"], "name": m["name"], "kind": m["kind"],
                "description": m["description"], "last_seen": m["last_seen"],
                "wake": bool(m["wake"]) if "wake" in keys else False}
+        if "avatar_sha" in keys and m["avatar_sha"]:
+            out["avatar"] = {"role": "image", "name": "avatar.webp", "path": None, "mime": "image/webp", "size": None,
+                             "width": avatars.SIZE, "height": avatars.SIZE, "duration": None,
+                             "sha256": m["avatar_sha"], "url": media_url(m["avatar_sha"], "avatar.webp")}
         if "session_id" in keys and m["session_id"]:
             out["session"] = {"status": m["session_status"], "open": m["session_status"] in sessions.OPEN,
                               "cwd": m["cwd"], "machine": m["machine"], "seen": m["session_seen"],

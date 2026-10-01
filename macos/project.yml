@@ -34,6 +34,8 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Machines.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/ProfilePicture.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/Vault.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/Presence.swift

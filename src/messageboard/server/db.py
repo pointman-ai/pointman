@@ -439,6 +439,9 @@ def migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE members ADD COLUMN renamed_at REAL")      # board.rename: once a day at most
     if "member_id" not in _columns(conn, "push_devices"):
         conn.execute("ALTER TABLE push_devices ADD COLUMN member_id INTEGER REFERENCES members(id)")
+    if "avatar_sha" not in _columns(conn, "members"):
+        # a profile picture (avatars.py): a 512 px WebP blob
+        conn.execute("ALTER TABLE members ADD COLUMN avatar_sha TEXT")
     if "machine" not in _columns(conn, "requests"):
         # requests only one computer can do (secrets: its files, its key)
         conn.execute("ALTER TABLE requests ADD COLUMN machine TEXT")

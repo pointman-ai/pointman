@@ -13,6 +13,8 @@ struct Member: Codable, Hashable, Identifiable {
     let wake: Bool?
     /// one agent session (a Claude Code session on a Mac), a member of its own
     var session: MemberSession? = nil
+    /// a profile picture (512 px): drawn by the board for an agent, uploaded by a person
+    var avatar: FileRef? = nil
 
     var isAgent: Bool { kind == "agent" }
     var isSession: Bool { session != nil }

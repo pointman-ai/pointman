@@ -242,6 +242,15 @@ struct API {
 
     func syncs() async throws -> [Sync] { try await get("/api/syncs") }
 
+    // your profile picture: a photo, which the board keeps as a 512 px square
+    func setAvatar(_ image: Data) async throws -> Member {
+        var req = request("PUT", "/api/me/avatar")
+        req.httpBody = image
+        req.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+        return try await perform(req)
+    }
+    func removeAvatar() async throws -> Member { try await perform(request("DELETE", "/api/me/avatar")) }
+
     // the vault: named secrets, who may use them, and every use (never a value)
     func vault() async throws -> [VaultItem] { (try await get("/api/vault") as VaultList).items }
     func vaultItem(_ name: String) async throws -> VaultItem { try await get("/api/vault/\(name)") }

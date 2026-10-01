@@ -23,7 +23,11 @@ struct Avatar: View {
                 .fill((member?.color ?? .gray).gradient)
                 .frame(width: size, height: size)
                 .overlay {
-                    if member?.handle == "mac" {
+                    if let picture = member?.avatar {
+                        RemoteImage(file: picture, maxPixel: size * 3)
+                            .frame(width: size, height: size)
+                            .clipShape(Circle())
+                    } else if member?.handle == "mac" {
                         Image(systemName: "desktopcomputer").font(.system(size: size * 0.42, weight: .semibold))
                             .foregroundStyle(.white)
                     } else {
