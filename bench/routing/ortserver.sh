@@ -7,7 +7,7 @@ docker compose stop router
 date -u +"stopped %T" > /root/ortbench/result.txt
 docker run -d --name ortbench --cpus 1 --memory 2800m -v deploy_router-models:/models -v /root/ortbench:/bench -w /bench \
   -e HF_HOME=/models -e OMP_NUM_THREADS=1 -e HF_HUB_OFFLINE=1 deploy-router:latest \
-  sh -c "pip install -q onnxruntime 2>&1 | tail -1; python ortserver.py /bench/encoder-int8.onnx" >/dev/null
+  sh -c "pip install -q onnxruntime 2>&1 | tail -1; python ortserver.py /bench/${1:-encoder-int8.onnx}" >/dev/null
 end=$(( $(date +%s) + 1200 ))
 while [ "$(docker inspect -f '{{.State.Running}}' ortbench 2>/dev/null)" = "true" ]; do
   if [ "$(docker inspect -f '{{.State.Running}}' deploy-router-1 2>/dev/null)" = "true" ]; then
