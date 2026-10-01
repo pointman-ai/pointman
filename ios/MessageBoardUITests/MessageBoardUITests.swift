@@ -501,6 +501,32 @@ final class MessageBoardUITests: XCTestCase {
         app.buttons["Copy link"].tap()
     }
 
+    /// /spawn: picking a machine shows its folders straight away; typing part of a path narrows
+    /// them; a chip puts in the whole path. Needs a board whose machines have sessions in folders.
+    func testSpawnSuggestsFolders() throws {
+        let app = try launch(["-DailiesThread", env["DAILIES_THREAD"] ?? "1"])
+        let composer = app.descendants(matching: .any)["composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 15))
+        composer.tap()
+        composer.typeText("/spawn thumbs claude ")
+        let machine = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'command-choice-M4'")).firstMatch
+        XCTAssertTrue(machine.waitForExistence(timeout: 5))
+        shot(app, "spawn-1-machines")
+        machine.tap()
+        let youtube = app.buttons["command-choice-~/Documents/youtube"]
+        XCTAssertTrue(youtube.waitForExistence(timeout: 5), "the machine's folders show without typing ~")
+        shot(app, "spawn-2-folders")
+        composer.typeText("spark")
+        let spark = app.buttons["command-choice-~/Documents/aurelio/alai/spark/main"]
+        XCTAssertTrue(spark.waitForExistence(timeout: 5))
+        XCTAssertFalse(youtube.exists)
+        shot(app, "spawn-3-narrowed")
+        spark.tap()
+        XCTAssertTrue((composer.value as? String ?? "").hasSuffix("Pro ~/Documents/aurelio/alai/spark/main"),
+                      composer.value as? String ?? "")
+        shot(app, "spawn-4-picked")
+    }
+
     /// The Machines tab lists the machines; the Mac's row opens its page (Resolve, requests, files).
     private func openMac(_ app: XCUIApplication) {
         let row = app.buttons["open-mac"]

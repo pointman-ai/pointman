@@ -2,39 +2,15 @@ import SwiftUI
 
 /// While a post starts with "/": the commands it can be (from the board, so a new one needs no app
 /// update), then, once one is picked, its usage with the argument being typed picked out and what
-/// that argument can be right now: agent types, machines, agents to despawn. Shared by both apps.
+/// that argument can be right now: agent types, machines, that machine's folders, agents to
+/// despawn. Shared by both apps.
 struct CommandSuggestions: View {
     @Environment(AppModel.self) private var model
     @Binding var text: String
     @State private var commands: [BoardCommand]?
     @State private var loadedAt = Date.distantPast
 
-    /// What's being typed: the command word so far, or a command and the argument being typed.
-    private enum Typing { case name(String), arg(BoardCommand, index: Int, partial: String) }
-
-    private var typing: Typing? {
-        guard text.hasPrefix("/"), !text.contains("\n") else { return nil }
-        let words = text.dropFirst().split(separator: " ", omittingEmptySubsequences: false).map(String.init)
-        guard words.count > 1 else { return .name(words.first?.lowercased() ?? "") }
-        guard let cmd = commands?.first(where: { $0.name == words[0].lowercased() }) else { return nil }
-        let typed = Array(words.dropFirst())                // the arguments so far; the last is being typed
-        var index = typed.count - 1, partial = typed.last ?? ""
-        if let r = cmd.args.firstIndex(where: { $0.rest == true }), index >= r {
-            // a machine name has spaces: it runs until a word a later argument starts with (a ~/folder)
-            func later(_ word: String) -> Int? {
-                cmd.args.indices.dropFirst(r + 1).first { (cmd.args[$0].prefixes ?? []).contains { word.hasPrefix($0) } }
-            }
-            if let k = typed.indices.dropFirst(r).first(where: { later(typed[$0]) != nil }) {
-                index = later(typed[k])! + (typed.count - 1 - k)
-                partial = typed.last ?? ""
-            } else {
-                index = r
-                partial = typed[r...].joined(separator: " ")
-            }
-        }
-        guard index < cmd.args.count else { return nil }
-        return .arg(cmd, index: index, partial: partial)
-    }
+    private var typing: CommandInput.Typing? { CommandInput.typing(text, commands: commands ?? []) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -52,8 +28,8 @@ struct CommandSuggestions: View {
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .accessibilityIdentifier("command-suggestions")
                 }
-            case .arg(let cmd, let index, let partial):
-                argHelp(cmd, index: index, partial: partial)
+            case .arg(let cmd, let index, let partial, let earlier):
+                argHelp(cmd, index: index, partial: partial, earlier: earlier)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             case nil:
                 EmptyView()
@@ -78,9 +54,9 @@ struct CommandSuggestions: View {
         .accessibilityIdentifier("command-\(cmd.name)")
     }
 
-    private func argHelp(_ cmd: BoardCommand, index: Int, partial: String) -> some View {
+    private func argHelp(_ cmd: BoardCommand, index: Int, partial: String, earlier: [String: String]) -> some View {
         let arg = cmd.args[index]
-        let choices = (arg.choices ?? []).filter { partial.isEmpty || $0.lowercased().hasPrefix(partial.lowercased()) }
+        let choices = CommandInput.choices(for: arg, partial: partial, earlier: earlier)
         return VStack(alignment: .leading, spacing: 6) {
             Text(usage(cmd, current: index)).font(.system(.subheadline, design: .monospaced))
             if !choices.isEmpty {
@@ -88,11 +64,13 @@ struct CommandSuggestions: View {
                     HStack(spacing: 6) {
                         ForEach(choices, id: \.self) { choice in
                             Button { pick(choice, cmd: cmd, index: index) } label: {
-                                Text(choice).font(.subheadline)
+                                Text(CommandInput.label(choice)).font(.subheadline)
                                     .padding(.horizontal, 10).padding(.vertical, 5)
-                                    .background(Color.accentColor.opacity(0.15), in: Capsule())
+                                    .background(Color.accentColor.opacity(Fill.chip), in: Capsule())
                             }
                             .buttonStyle(.plain).clickable()
+                            .help(choice)
+                            .accessibilityLabel(choice)
                             .accessibilityIdentifier("command-choice-\(choice)")
                         }
                     }
@@ -100,7 +78,7 @@ struct CommandSuggestions: View {
             } else if let hint = arg.hint ?? (arg.optional == true ? "optional: send without it" : nil) {
                 Text(hint).font(.caption).foregroundStyle(.secondary)
             } else if arg.choices != nil {
-                Text(partial.isEmpty ? "none right now" : "no \(arg.name) starts with “\(partial)”")
+                Text(partial.isEmpty ? "none right now" : "no \(arg.name) matches “\(partial)”")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -126,15 +104,107 @@ struct CommandSuggestions: View {
 
     /// Put a choice in for the argument being typed, then a space for the next one.
     private func pick(_ choice: String, cmd: BoardCommand, index: Int) {
-        let words = text.dropFirst().split(separator: " ", omittingEmptySubsequences: false).map(String.init)
-        let kept = words.prefix(index + 1)                  // the command and the arguments before this one
-        let last = index == cmd.args.count - 1
-        text = "/" + (kept + [choice]).joined(separator: " ") + (last ? "" : " ")
+        text = CommandInput.picking(choice, in: text, cmd: cmd, index: index)
     }
 
     private func load() async {
         guard let api = model.api, let got = try? await api.commands() else { return }
         commands = got
         loadedAt = Date()
+    }
+}
+
+/// Reading what's typed after "/" (shared, and tested): which argument is being typed, what's been
+/// given before it, and which choices to offer for it.
+enum CommandInput {
+    /// The command word so far, or a command and the argument being typed, with the earlier
+    /// arguments' values by name (a folder's choices depend on the machine).
+    enum Typing: Equatable {
+        case name(String)
+        case arg(BoardCommand, index: Int, partial: String, earlier: [String: String])
+    }
+
+    static let shown = 5
+
+    static func typing(_ text: String, commands: [BoardCommand]) -> Typing? {
+        guard text.hasPrefix("/"), !text.contains("\n") else { return nil }
+        let words = text.dropFirst().split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+        guard words.count > 1 else { return .name(words.first?.lowercased() ?? "") }
+        guard let cmd = commands.first(where: { $0.name == words[0].lowercased() }) else { return nil }
+        let typed = Array(words.dropFirst())                // the arguments so far; the last is being typed
+        var index = typed.count - 1, partial = typed.last ?? ""
+        var earlier: [String: String] = [:]
+        if let r = cmd.args.firstIndex(where: { $0.rest == true }), index >= r {
+            // a machine name has spaces: it runs until a word a later argument starts with (a ~/folder),
+            // or, once its words make up a whole machine and a space follows, the next argument starts
+            // (unless they're still the start of a longer machine's name)
+            func later(_ word: String) -> Int? {
+                cmd.args.indices.dropFirst(r + 1).first { (cmd.args[$0].prefixes ?? []).contains { word.hasPrefix($0) } }
+            }
+            let machines = (cmd.args[r].choices ?? []).map { $0.lowercased() }
+            let rest = typed[r...].joined(separator: " ").lowercased()
+            let stillTyping = machines.contains { $0.hasPrefix(rest) }
+            if let k = typed.indices.dropFirst(r).first(where: { later(typed[$0]) != nil }) {
+                index = later(typed[k])! + (typed.count - 1 - k)
+                partial = typed.last ?? ""
+                if k > r { earlier[cmd.args[r].name] = typed[r..<k].joined(separator: " ") }
+            } else if !stillTyping, r + 1 < cmd.args.count,
+                      let k = (r..<typed.count - 1).last(where: { machines.contains(typed[r...$0].joined(separator: " ").lowercased()) }) {
+                earlier[cmd.args[r].name] = typed[r...k].joined(separator: " ")
+                index = r + 1 + (typed.count - 2 - k)
+                partial = typed.last ?? ""
+            } else {
+                index = r
+                partial = typed[r...].joined(separator: " ")
+            }
+        }
+        let before = min(index, cmd.args.firstIndex { $0.rest == true } ?? index, typed.count)
+        for i in 0..<before { earlier[cmd.args[i].name] = typed[i] }
+        guard index < cmd.args.count else { return nil }
+        return .arg(cmd, index: index, partial: partial, earlier: earlier)
+    }
+
+    /// What to offer for an argument: its choices (for the machine picked, when they depend on
+    /// it), matched by the start of the whole value or of any part of it, the first five.
+    static func choices(for arg: BoardCommand.Arg, partial: String, earlier: [String: String] = [:]) -> [String] {
+        var all = arg.choices ?? []
+        if let by = arg.choicesBy, let picked = earlier[by.arg],
+           let own = by.values.first(where: { $0.key.lowercased() == picked.lowercased() })?.value {
+            all = own
+        }
+        var seen = Set<String>()
+        return Array(all.filter { matches($0, partial) && seen.insert($0).inserted }.prefix(shown))
+    }
+
+    /// "spark" finds ~/Documents/aurelio/alai/spark/main, "macbook" an "M4 Max MacBook Pro"; a
+    /// path typed from its start (~ or /) only matches from the start.
+    static func matches(_ choice: String, _ partial: String) -> Bool {
+        let c = choice.lowercased(), p = partial.lowercased().trimmingCharacters(in: .whitespaces)
+        if p.isEmpty || c.hasPrefix(p) { return true }
+        if p.hasPrefix("~") || p.hasPrefix("/") { return false }
+        return c.split(whereSeparator: { $0 == "/" || $0 == " " }).contains { $0.hasPrefix(p) } || c.contains("/" + p)
+    }
+
+    /// A chip's label: a folder by its last part or two ("youtube", "spark/main" for
+    /// ~/Documents/aurelio/alai/spark/main); anything else as is. The chip's tooltip has the whole path.
+    static func label(_ choice: String) -> String {
+        guard choice.hasPrefix("~/") || choice.hasPrefix("/") else { return choice }
+        var parts = choice.split(separator: "/").map(String.init).filter { $0 != "~" }
+        if parts.count > 1, parts.first == "Documents" { parts.removeFirst() }
+        if parts.isEmpty { return choice }
+        return parts.suffix(2).joined(separator: "/")
+    }
+
+    /// The text with a choice put in for the argument being typed, then a space for the next one.
+    static func picking(_ choice: String, in text: String, cmd: BoardCommand, index: Int) -> String {
+        let words = text.dropFirst().split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+        let last = index == cmd.args.count - 1
+        guard case .arg(_, _, let partial, _) = typing(text, commands: [cmd]) else {
+            return "/" + (words.prefix(index + 1) + [choice]).joined(separator: " ") + (last ? "" : " ")
+        }
+        // replace what's typed of this argument (it can be several words: a machine), keep the rest
+        let partialWords = max(1, partial.split(separator: " ", omittingEmptySubsequences: false).count)
+        let kept = words.dropLast(partialWords)
+        return "/" + (kept + [choice]).joined(separator: " ") + (last ? "" : " ")
     }
 }

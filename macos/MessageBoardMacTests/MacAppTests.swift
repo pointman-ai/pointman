@@ -991,6 +991,84 @@ final class PerfTests: XCTestCase {
     }
 }
 
+/// /spawn's folder suggestions: after a machine, its folders, most used first, matched by any
+/// part of the path, shown by their last part or two.
+final class CommandInputTests: XCTestCase {
+    let spawn: BoardCommand = {
+        let json = """
+        {"name": "spawn", "usage": "/spawn <name> <claude|codex|gemini> [machine] [~/folder]", "summary": "Start one",
+         "args": [{"name": "name", "hint": "a new handle"},
+                  {"name": "type", "choices": ["claude", "codex", "gemini"]},
+                  {"name": "machine", "optional": true, "rest": true, "choices": ["M4 Max MacBook Pro", "nixos", "nixos lab"]},
+                  {"name": "folder", "optional": true, "prefixes": ["~", "/"],
+                   "choices": ["~/Documents/youtube", "~/Documents/message-board", "~/Documents/aurelio/alai/spark/main"],
+                   "choices_by": {"arg": "machine", "values": {
+                       "M4 Max MacBook Pro": ["~/Documents/youtube", "~/Documents/message-board", "~/Documents/aurelio/alai/spark/main"],
+                       "nixos": ["~/Documents/message-board"]}}}]}
+        """
+        let d = JSONDecoder()
+        d.keyDecodingStrategy = .convertFromSnakeCase
+        return try! d.decode(BoardCommand.self, from: Data(json.utf8))
+    }()
+
+    private func at(_ text: String) -> (index: Int, partial: String, earlier: [String: String])? {
+        guard case .arg(_, let i, let p, let e) = CommandInput.typing(text, commands: [spawn]) else { return nil }
+        return (i, p, e)
+    }
+
+    private func offered(_ text: String) -> [String] {
+        guard let t = at(text) else { return [] }
+        return CommandInput.choices(for: spawn.args[t.index], partial: t.partial, earlier: t.earlier)
+    }
+
+    func testAWholeMachineMovesOnToItsFolders() {
+        XCTAssertEqual(at("/spawn thumbs claude M4 Max")?.index, 2)             // still the machine
+        XCTAssertEqual(at("/spawn thumbs claude M4 Max MacBook Pro")?.index, 2)  // no space after it yet
+        let t = at("/spawn thumbs claude M4 Max MacBook Pro ")
+        XCTAssertEqual(t?.index, 3)
+        XCTAssertEqual(t?.earlier["machine"], "M4 Max MacBook Pro")
+        XCTAssertEqual(offered("/spawn thumbs claude M4 Max MacBook Pro "),
+                       ["~/Documents/youtube", "~/Documents/message-board", "~/Documents/aurelio/alai/spark/main"])
+        XCTAssertEqual(offered("/spawn thumbs claude m4 max macbook pro spark"), ["~/Documents/aurelio/alai/spark/main"])
+        XCTAssertEqual(offered("/spawn thumbs claude nixos "), ["nixos", "nixos lab"])   // could be either yet
+        XCTAssertEqual(at("/spawn thumbs claude nixos lab")?.index, 2)
+        XCTAssertEqual(at("/spawn thumbs claude nixos lab ")?.earlier["machine"], "nixos lab")
+    }
+
+    func testFoldersFollowTheMachine() {
+        XCTAssertEqual(offered("/spawn thumbs claude nixos ~"), ["~/Documents/message-board"])
+        XCTAssertEqual(offered("/spawn thumbs claude ~/Documents/m"), ["~/Documents/message-board"])   // no machine: all of them
+        XCTAssertEqual(offered("/spawn thumbs claude ~/m"), [])                 // from the start, only from the start
+        XCTAssertEqual(at("/spawn thumbs claude ~/Doc")?.earlier["machine"], nil)
+        XCTAssertEqual(offered("/spawn thumbs claude MacBook"), ["M4 Max MacBook Pro"])   // any word of a machine
+    }
+
+    func testPickingPutsInTheWholeValue() {
+        XCTAssertEqual(CommandInput.picking("M4 Max MacBook Pro", in: "/spawn thumbs claude M4 Ma", cmd: spawn, index: 2),
+                       "/spawn thumbs claude M4 Max MacBook Pro ")
+        XCTAssertEqual(CommandInput.picking("~/Documents/aurelio/alai/spark/main",
+                                            in: "/spawn thumbs claude M4 Max MacBook Pro spa", cmd: spawn, index: 3),
+                       "/spawn thumbs claude M4 Max MacBook Pro ~/Documents/aurelio/alai/spark/main")
+        XCTAssertEqual(CommandInput.picking("~/Documents/youtube", in: "/spawn thumbs claude nixos lab ", cmd: spawn, index: 3),
+                       "/spawn thumbs claude nixos lab ~/Documents/youtube")
+        XCTAssertEqual(CommandInput.picking("codex", in: "/spawn thumbs c", cmd: spawn, index: 1), "/spawn thumbs codex ")
+    }
+
+    func testLabels() {
+        XCTAssertEqual(CommandInput.label("~/Documents/youtube"), "youtube")
+        XCTAssertEqual(CommandInput.label("~/Documents/aurelio/alai/spark/main"), "spark/main")
+        XCTAssertEqual(CommandInput.label("~/agents/thumbs"), "agents/thumbs")
+        XCTAssertEqual(CommandInput.label("~/Documents"), "Documents")
+        XCTAssertEqual(CommandInput.label("M4 Max MacBook Pro"), "M4 Max MacBook Pro")
+    }
+
+    func testAtMostFive() {
+        let many = BoardCommand.Arg(name: "folder", hint: nil, choices: (1...9).map { "~/f\($0)" }, optional: true,
+                                    rest: nil, prefixes: ["~"], choicesBy: nil)
+        XCTAssertEqual(CommandInput.choices(for: many, partial: "").count, 5)
+    }
+}
+
 /// A render into the test log (reading the test host's container from outside can stop on a
 /// privacy prompt). Other output can cut a line short, so each numbered chunk is printed three
 /// times; keep the longest copy of each: see macos/Tools/render-from-log.py.

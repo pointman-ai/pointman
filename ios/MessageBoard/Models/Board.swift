@@ -310,6 +310,12 @@ struct BoardCommand: Codable, Hashable, Identifiable {
         let optional: Bool?
         let rest: Bool?          // takes words (a machine name has spaces) until a later argument's prefix
         let prefixes: [String]?  // how a word shows it's this argument (a folder: ~ or /)
+        /// choices that depend on an earlier argument: a folder's, by the machine picked
+        let choicesBy: ChoicesBy?
+    }
+    struct ChoicesBy: Codable, Hashable {
+        let arg: String
+        let values: [String: [String]]
     }
     let name: String
     let usage: String
