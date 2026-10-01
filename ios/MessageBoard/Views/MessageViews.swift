@@ -426,6 +426,7 @@ struct Composer: View {
 
     var body: some View {
         VStack(spacing: 6) {
+            CommandSuggestions(text: $text).padding(.horizontal, 12)
             MentionSuggestions(text: $text, context: mentions).padding(.horizontal, 12)
             if !pending.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {

@@ -559,6 +559,7 @@ struct NewThreadSheet: View {
                         .focused($titleFocused)
                         .accessibilityIdentifier("thread-title-field")
                     VStack(alignment: .leading, spacing: 6) {
+                        CommandSuggestions(text: $text)
                         MentionSuggestions(text: $text, context: MentionContext(channel: channelId))
                         TextField("What's it about? @mention people or agents", text: $text, axis: .vertical)
                             .lineLimit(4...12)

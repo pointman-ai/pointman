@@ -230,3 +230,19 @@ def test_a_failed_spawn_says_why_on_its_card(world):
     world["agent"]().poll_requests()
     card = _post(c, james, tid, mid)["meta"]["spawn"]
     assert card["status"] == "failed" and "isn't installed" in card["note"]
+
+
+def test_typing_slash_lists_the_commands_with_their_choices_now(world):
+    c, james, tid = world["c"], world["james"], world["tid"]
+    c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex"}, headers=james)
+    cmds = {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]}
+    assert cmds["spawn"]["usage"] == "/spawn <name> <claude|codex|gemini> [machine] [~/folder]"
+    args = {a["name"]: a for a in cmds["spawn"]["args"]}
+    assert args["type"]["choices"] == ["claude", "codex", "gemini"]
+    assert args["machine"]["choices"] == ["studio"] and args["machine"]["optional"]
+    assert cmds["despawn"]["args"][0]["choices"] == ["thumbs"]       # what James may despawn now
+    # every usage line is the one the parser asks for when a command is malformed
+    for usage in (cmds["spawn"]["usage"], cmds["despawn"]["usage"]):
+        with pytest.raises(spawning.SpawnError) as e:
+            spawning.parse(usage.split()[0] + " a b c d" if usage.startswith("/despawn") else usage.split()[0])
+        assert str(e.value) == "usage: " + usage

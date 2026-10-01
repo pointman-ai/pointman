@@ -34,6 +34,7 @@ struct NewThreadSheet: View {
                 .font(.title3)
                 .focused($titleFocused)
             VStack(alignment: .leading, spacing: 6) {
+                CommandSuggestions(text: $text)
                 MentionSuggestions(picker: picker, text: $text, context: MentionContext(channel: channelId))
                 TextEditor(text: $text)
                     .mentionKeys(picker, text: $text) {

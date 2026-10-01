@@ -289,6 +289,28 @@ struct MentionCandidatePage: Codable {
     let members: [MentionCandidate]
 }
 
+/// A command a post can start with ("/spawn …"), from GET /api/commands: its usage line and its
+/// arguments in order, each with what it can be right now (types, machines, agents to despawn).
+struct BoardCommand: Codable, Hashable, Identifiable {
+    struct Arg: Codable, Hashable {
+        let name: String
+        let hint: String?
+        let choices: [String]?
+        let optional: Bool?
+        let rest: Bool?          // takes words (a machine name has spaces) until a later argument's prefix
+        let prefixes: [String]?  // how a word shows it's this argument (a folder: ~ or /)
+    }
+    let name: String
+    let usage: String
+    let summary: String
+    let args: [Arg]
+    var id: String { name }
+}
+
+struct BoardCommandPage: Codable {
+    let commands: [BoardCommand]
+}
+
 struct ThreadMediaPage: Codable {
     let items: [ThreadMedia]
 }

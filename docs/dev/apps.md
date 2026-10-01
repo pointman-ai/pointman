@@ -297,6 +297,15 @@ The send button is disabled while any upload is still running.
 
 On the Mac this lives in `MentionPicker`, so the keys can drive it (`testMentionPickerKeys`).
 
+### / commands
+
+`CommandSuggestions` (`Support/Commands.swift`, shared by both apps) sits above `MentionSuggestions` in the reply and new-thread composers.
+
+1. It loads `GET /api/commands` when it appears, and again on `/` if that's over 30 s old.
+2. While a post's first word starts with `/`, it lists the matching commands: their usage line and summary. Tapping one fills in `/name `.
+3. After the command, it shows the usage with the argument being typed in bold, and chips for that argument's `choices` (agent types, machines, agents you may despawn), filtered by what's typed. A `rest` argument (a machine name, with spaces) runs until a word starts with a later argument's `prefixes` (a `~/folder`).
+4. A new command is one entry in `server/commands.py`: no app update needed.
+
 ### How text is drawn
 
 `MessageText.attributed(_:titles:)` runs four passes, then parses inline Markdown (`.inlineOnlyPreservingWhitespace`):

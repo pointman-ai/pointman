@@ -219,6 +219,12 @@ struct API {
         return page.members
     }
 
+    /// What a post can start with: "/" in a composer lists these.
+    func commands() async throws -> [BoardCommand] {
+        let page: BoardCommandPage = try await get("/api/commands")
+        return page.commands
+    }
+
     func threadMedia(_ id: Int) async throws -> [ThreadMedia] {
         let page: ThreadMediaPage = try await get("/api/threads/\(id)/attachments")
         return page.items

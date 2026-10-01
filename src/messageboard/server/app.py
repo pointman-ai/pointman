@@ -35,7 +35,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, avatars, board, db, mcp_tools, push, sessions, skill, spawning, telemetry, usage, vault
+from . import admin, avatars, board, commands, db, mcp_tools, push, sessions, skill, spawning, telemetry, usage, vault
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -1878,6 +1878,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                           "channel": ch["name"] if ch["kind"] == "channel" else None})
         return {"member": member_out(m), "stats": board.profile_stats(conn, m["id"], p.member_id),
                 "posts": posts, "has_more": len(rows) == limit}
+
+    @app.get("/api/commands")
+    def list_commands(p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """What typing "/" in a composer offers: each command's usage and its arguments, with the
+        choices it has right now (commands.listing)."""
+        return {"commands": commands.listing(conn, p.member_id)}
 
     @app.get("/api/mention-candidates")
     def mention_candidates(thread_id: int | None = None, channel_id: int | None = None,

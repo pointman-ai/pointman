@@ -35,6 +35,7 @@ targets:
       - path: ../ios/MessageBoard/Support/Machines.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/SpawnCard.swift
+      - path: ../ios/MessageBoard/Support/Commands.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/ProfilePicture.swift
         group: Shared
