@@ -10,7 +10,8 @@ import time
 
 from . import charts, db, sessions
 
-MENTION = re.compile(r"(?<![\w@/.])@([a-z0-9][a-z0-9_-]{0,31})", re.IGNORECASE)
+# a handle right after ":" is a search filter written out (from:@scene), not a mention
+MENTION = re.compile(r"(?<![\w@/.:])@([a-z0-9][a-z0-9_-]{0,31})", re.IGNORECASE)
 # `code` and ``` blocks show a handle without mentioning it: `@scene` doesn't wake Scene
 CODE = re.compile(r"(`+).*?\1", re.DOTALL)
 # links to a dailies file: messageboard://asset/12?v=34&t=81.5, or the web viewer's #asset-12(-v34)

@@ -6,6 +6,7 @@ import json as _json
 import pytest
 from fastapi.testclient import TestClient
 
+from messageboard.server import board
 from messageboard.server.app import create_app
 from tests.test_server import make_token, publish, upload
 
@@ -107,6 +108,8 @@ def test_handles_in_code_are_not_mentions(env):
     body = "`@scene` and ``@editor`` still start fresh sessions\n```\n@editor\n```\nbut this asks @scene"
     msg = c.post(f"/api/channels/{general}/messages", json={"body": body}, headers=james).json()
     assert msg["mentions"] == ["scene"]
+    # a search filter written out names a handle without mentioning it
+    assert board.mentioned_handles("try from:@editor in:#general, or ask @scene") == {"scene"}
     c.patch(f"/api/messages/{msg['id']}", json={"body": "`@scene` only"}, headers=james)
     assert c.get("/api/inbox", headers=env["scene"]).json()["items"] == []
     assert c.get("/api/inbox", headers=env["editor"]).json()["items"] == []
