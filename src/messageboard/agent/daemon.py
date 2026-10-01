@@ -21,6 +21,8 @@ import signal
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -47,6 +49,7 @@ SEQUENCE_WAIT = 3   # x stable_seconds: a render writing frames must pause at le
 SEQUENCE_MIN_INTERVAL = 600   # republish a growing sequence at most every 10 minutes
 MAX_ATTEMPTS = 3
 LATE_WAITS = (0.5, 1.5, 3, 5, 8, 12)   # after the quick look: when to look again for a call it missed
+LOOKUP_BUDGET = 3.0     # the board waits 3.5 s for an answer: past this, answer "not found yet" and keep looking
 
 
 @dataclass
@@ -888,8 +891,12 @@ class Agent:
 
     def lookups_loop(self) -> None:
         """Answer the board's "which session made this call?" (a long poll): the call's
-        tool-use id is in exactly one session's transcript on this Mac, or none."""
-        finder, etag, answered = agent_sessions.Finder(), None, []
+        tool-use id is in exactly one session's transcript on this Mac, or none. A look that
+        stalls (a transcript slow to read) mustn't stop the loop, or no session is identified:
+        after LOOKUP_BUDGET its calls are answered "not found yet", the loop goes on, and the
+        look carries on in the background and answers late if it finds them."""
+        etag, answered = None, []
+        pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="lookup")
         while not self.stop.is_set():
             try:
                 r = self.client._call("GET", "/api/agent/lookups", params={"after": etag, "wait": 25},
@@ -904,7 +911,15 @@ class Agent:
             if not todo:
                 continue
             started = time.monotonic()
-            found = finder.resolve(todo)
+            finder = agent_sessions.Finder()
+            job = pool.submit(finder.resolve, todo)
+            try:
+                found = job.result(timeout=LOOKUP_BUDGET)
+            except FutureTimeout:
+                log.warning("lookups: still looking for %d call(s) after %.0f s (reading %s): answering "
+                            "not found for now", len(todo), LOOKUP_BUDGET, finder.reading)
+                found = {t: None for t in todo}
+                job.add_done_callback(lambda f, started=started: self.post_late(f, started))
             try:
                 self.client._call("POST", "/api/agent/lookups", json={"machine": self.cfg.name, "results": [
                     {"tool_use_id": t, "session_id": s} for t, s in found.items()]}, retries=1)
@@ -914,8 +929,25 @@ class Agent:
                              time.monotonic() - started)
             except ServerError as e:
                 log.warning("lookups: %s", e)
-            for t in [t for t, s in found.items() if not s]:
-                threading.Thread(target=self.late_lookup, args=(t, started), daemon=True).start()
+            if job.done():
+                for t in [t for t, s in found.items() if not s]:
+                    pool.submit(self.late_lookup, t, started)
+
+    def post_late(self, job, started: float) -> None:
+        """A stalled look that finished after all: tell the board what it found."""
+        if job.exception():
+            log.warning("lookups: a stalled look failed: %s", job.exception())
+            return
+        hits = {t: s for t, s in job.result().items() if s}
+        if not hits:
+            return
+        try:
+            self.client._call("POST", "/api/agent/lookups", json={"machine": self.cfg.name, "results": [
+                {"tool_use_id": t, "session_id": s} for t, s in hits.items()]}, retries=1)
+            for t, s in hits.items():
+                log.info("sessions: call %s came from %s (found late, %.1fs)", t[-8:], s, time.monotonic() - started)
+        except ServerError as e:
+            log.warning("lookups: %s", e)
 
     def late_lookup(self, tool_use_id: str, started: float) -> None:
         """Keep looking for a call the quick look missed: its transcript line can land after that

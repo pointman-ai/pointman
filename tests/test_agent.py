@@ -288,3 +288,49 @@ def test_a_file_shared_as_is_goes_up_untouched(tmp_path):
     build = media.build_file(src, lambda *a: None)
     assert build.kind == "other" and [(f.role, f.path, f.name) for f in build.files] == [("file", src, "C0001.MP4")]
     assert build.meta == {"bytes": 18000, "format": "mp4"}
+
+
+def test_a_stalled_lookup_doesnt_stop_the_mac_answering(monkeypatch):
+    """A look that stalls (a transcript slow to read) is answered "not found" within the budget,
+    the next calls are still answered at once, and the stalled one is answered late when it ends."""
+    import threading
+    import time as _time
+    from types import SimpleNamespace
+
+    from messageboard.agent import daemon
+
+    posts = []
+    gets = iter([{"etag": "a", "lookups": ["toolu_slow"]}, {"etag": "b", "lookups": ["toolu_fast"]}])
+
+    class FakeClient:
+        def _call(self, method, url, **kw):
+            if method == "GET":
+                try:
+                    return next(gets)
+                except StopIteration:
+                    agent.stop.wait(5)
+                    return {"etag": "b", "lookups": []}
+            posts.append((_time.monotonic(), kw["json"]["results"]))
+
+    class SlowFinder:
+        reading = None
+
+        def resolve(self, ids, waits=()):
+            if ids == ["toolu_slow"]:
+                _time.sleep(3)
+            return {t: "S1" for t in ids}
+
+    monkeypatch.setattr(daemon.agent_sessions, "Finder", SlowFinder)
+    monkeypatch.setattr(daemon, "LOOKUP_BUDGET", 0.5)
+    agent = daemon.Agent.__new__(daemon.Agent)
+    agent.cfg, agent.client, agent.stop = SimpleNamespace(name="studio"), FakeClient(), threading.Event()
+    start = _time.monotonic()
+    threading.Thread(target=agent.lookups_loop, daemon=True).start()
+    deadline = _time.monotonic() + 8
+    while len(posts) < 3 and _time.monotonic() < deadline:
+        _time.sleep(0.05)
+    agent.stop.set()
+    assert [r for _, r in posts] == [[{"tool_use_id": "toolu_slow", "session_id": None}],     # within the budget
+                                     [{"tool_use_id": "toolu_fast", "session_id": "S1"}],     # not stuck behind it
+                                     [{"tool_use_id": "toolu_slow", "session_id": "S1"}]]     # and late, when found
+    assert posts[1][0] - start < 2

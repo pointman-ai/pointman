@@ -87,6 +87,7 @@ class Finder:
     def __init__(self, projects: Path = PROJECTS, registry: Path = REGISTRY):
         self.projects, self.registry = projects, registry
         self._paths: dict[str, Path] = {}
+        self.reading: Path | None = None        # the transcript it's reading (for a look that stalls)
 
     def transcript(self, session_id: str) -> Path | None:
         p = self._paths.get(session_id)
@@ -103,6 +104,7 @@ class Finder:
             p = self.transcript(s["session_id"])
             if p is not None:
                 seen.add(p)
+                self.reading = p
                 if _tail_has(p, needle):
                     return s["session_id"]
         # anything written in the last couple of minutes (a session the registry doesn't list)
@@ -113,6 +115,7 @@ class Finder:
                     continue
             except OSError:
                 continue
+            self.reading = p
             if _tail_has(p, needle):
                 return p.stem
         return None
