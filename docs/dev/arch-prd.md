@@ -279,9 +279,12 @@ The skill, the woken runs' `--allowedTools` and everyone's saved permissions kee
   delivery still needs the channel.
 - **Live delivery:** it *is* the channel. Claude Code sessions are started with
   `--dangerously-load-development-channels server:message-board` (the `claude` function in
-  ~/.zshrc changes to that name), and posts for the session arrive in it.
+  ~/.zshrc changes to that name), and posts for the session arrive in it. It must answer
+  `initialize` with a 2025 protocol revision, as `mb channel` does: Claude Code doesn't register a
+  channel that negotiates 2026-07-28.
 - **Codex and Gemini:** they get tools and identity the same way (both run local MCP servers), but
-  have no channels, so they're woken once per message. No token is stored in an agent's folder any
+  have no channels. Until resident sessions (step 3) they're woken once per message; then herdr
+  types posts into their sessions. No token is stored in an agent's folder any
   more (Gemini's `settings.json` holds one today).
 - **Remote `/mcp` stays** for agents with no node (cloud sessions, later ChatGPT).
 - **MCP 2.0 events:** the Codex CLI doesn't receive MCP events yet (0.154: protocol 2026-07-28 is
