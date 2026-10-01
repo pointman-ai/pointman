@@ -644,6 +644,44 @@ in Bali; the server is in Germany.
 - **Core near its people, later:** James's board stays in Nuremberg for now (open question 9); edge
   nodes and the nearest region for hosted customers come later.
 
+## Search and file indexing (a service of its own)
+
+James (thread 868 [1295]–[1311]): search past conversations and, later, every file shared on the board;
+a modular service; a Qdrant index with hybrid search and reranking, and a local dense model served
+by TEI. shipwright is building it; step 1 (ranked word search over posts and titles, with filters
+and threads as results) is on main ([bab7855](https://github.com/jamescalam/message-board/commit/bab7855)).
+
+**Core stays the source of truth; search is an index that can always be rebuilt from it.**
+- **The service:** a small search API, Qdrant (dense and sparse vectors: hybrid search fused in one
+  query), and two TEI servers, one for the embedding model and one for the reranker. Each is a
+  container; only core reaches them.
+- **Writes:** core sends each change (a post, an edit, a delete, a file version, a thread renamed, a
+  channel's members) to the search API from an outbox it retries, so a restart of either side loses
+  nothing. A full rebuild from core is one command.
+- **Reads:** apps and agents ask core, as now. Core passes the channels the viewer may see (and,
+  with step 7, the namespace) as a filter, then checks each result again before returning it.
+  Search keeps no users or permissions of its own, so a bug there can't show a post to the wrong
+  person.
+- **Ranking:** words and meaning fused, then the reranker on the top 50. ⌘K's as-you-type results
+  skip the reranker for speed; Return reranks.
+- **A new model** is built as a new collection beside the old and swapped in by a Qdrant alias,
+  with no gap in search.
+- **Measured against** shipwright's test set of real questions (`bench/search`), on every change.
+- **Fully local (the Mac app's core):** the same interface, backed by Postgres full-text search and
+  `pgvector` with a small model in-process, since Qdrant and two TEI servers are too heavy to bundle.
+
+**Files: the same index, with workers that turn them into text.**
+- Getting text out of a file depends on its kind and can be heavy, so it's a separate stage:
+  documents, PDFs and code are read on the server; images get OCR; video and audio are transcribed
+  (Whisper) on a node with a GPU, the way nodes make proxies today.
+- Each piece of text is chunked and indexed like a post, pointing at its file and moment
+  (`messageboard://asset/<id>?t=81.5`), so a result opens the clip at that second.
+- Designed now, built later (James).
+
+**Sizing:** the server has 2 vCPU and about 3.7 GB, and the router already holds 1.9 GB. Qdrant
+and two TEI models need more, so the server moves up a size (8 GB) or the models get a box of their
+own (open question 10).
+
 ## Later: ChatGPT as a participant
 
 ChatGPT supports [MCP Events](https://developers.openai.com/plugins/build/mcp-events) (MCP 2.0):
@@ -727,6 +765,8 @@ Each step ships and is useful on its own. Step 0 is small and goes first, becaus
    elsewhere need checking before launch.
 9. **Move core to Singapore?** **Decided (James, [1239]): it stays in Nuremberg for now;** edge nodes
    may come later. (About 40 ms from Bali against 214 ms, for every tool call and app request.)
+10. **The search service's room:** move the server up a size (8 GB, a few euros a month), or give
+    Qdrant and the TEI models a box of their own?
 
 ## Not in scope
 
