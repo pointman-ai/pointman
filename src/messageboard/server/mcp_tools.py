@@ -562,6 +562,9 @@ def build(ctx) -> MCPServer:
         attach_asset_ids: files already on the board to attach (share_file posts new ones).
         Link PRs, issues, commits and code by their full GitHub URL (…/pull/42, a file with #L10-L20):
         the apps show it as a pill people can tap, which "PR 42" on its own isn't.
+        Need another pair of hands? Post `/spawn <name> <claude|codex|gemini> [machine] [~/folder]` in
+        the thread: a new agent says hello there, then @mention it with its part. `/despawn <name>`
+        takes away one you spawned once it's done. Posting is the only way to do either.
         (reply_to is the old name for thread_id.)"""
         thread_id = thread_id or reply_to
         async with session(context) as (conn, p, url):
@@ -581,7 +584,7 @@ def build(ctx) -> MCPServer:
                 if card.get("status") == "despawned":
                     return f"Despawned @{card['handle']} [{mid}]: no more sessions; its posts stay."
                 return (f"Spawning @{card['handle']} [{mid}] ({card['label']} on {card['machine']}): the Mac sets it "
-                        "up, then it says hello in the thread. Despawn it (despawn_agent) when its work is done.")
+                        "up, then it says hello in the thread. Post `/despawn " + card["handle"] + "` when its work is done.")
             with db.transaction(conn):
                 mid = board.post(conn, ch["id"], p.member_id, text, thread_id=thread_id, title=title,
                                  attachments=[(a, None) for a in attach_asset_ids or []],
@@ -1128,38 +1131,6 @@ def build(ctx) -> MCPServer:
         if bad := [k for k in names if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k)]:
             raise ToolError(f"keys are variable names, like OPENAI_API_KEY (not {bad[0]!r}).")
         return names
-
-    @mcp.tool()
-    async def spawn_agent(name: str, type: str, context: Context, machine: str | None = None,
-                          thread_id: int | None = None, channel: str | None = None, dir: str | None = None) -> str:
-        """Spawn a new agent to help: a member @name whose sessions run on a machine and wake when
-        mentioned, like @scene. Do it when a task would go better with another pair of hands (a
-        parallel piece of work, a different specialty), and despawn it (despawn_agent) once its part is
-        done. type: claude (Claude Code), codex (Codex CLI) or gemini (Gemini CLI), each on its own
-        subscription login. machine: which one (default: the one seen last). dir: its folder (default
-        ~/agents/<name>). It says hello in thread_id (or a new thread in channel, default #general);
-        then @mention it there with the task. Posting `/spawn <name> <type> [machine]` does the same."""
-        async with session(context) as (conn, p, url):
-            cid = board.resolve_channel(conn, channel, p.member_id)["id"] if channel and thread_id is None else None
-            with db.transaction(conn):
-                s = spawning.spawn(conn, p.member_id, name, type, machine=machine, folder=dir, thread_id=thread_id,
-                                   channel_id=cid)
-            return (f"Spawning @{s['handle']} ({s['label']} on {s['machine']}, in {s['dir']}): the Mac sets it up, "
-                    f"then it says hello in thread {s['thread_id']}.")
-
-    @mcp.tool()
-    async def despawn_agent(name: str, context: Context, thread_id: int | None = None) -> str:
-        """Take away an agent you spawned, once its work is done: no more sessions start for it, its
-        token is revoked, and its posts stay. You can only despawn agents you spawned yourself; ones a
-        person spawned are theirs to remove. Posting `/despawn <name>` does the same. The card goes in
-        thread_id, or the thread it was spawned in."""
-        async with session(context) as (conn, p, url):
-            try:
-                with db.transaction(conn):
-                    d = spawning.despawn(conn, p.member_id, name, thread_id=thread_id)
-            except board.BoardError as e:
-                raise ToolError(str(e)) from e
-            return f"Despawned @{d['handle']} [{d['message_id']}] in thread {d['thread_id']}: no more sessions."
 
     @mcp.tool()
     async def start_sync(path: str, context: Context, thread_id: int | None = None, channel: str | None = None,

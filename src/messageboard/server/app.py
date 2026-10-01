@@ -168,19 +168,6 @@ class ClaimIn(BaseModel):
     machine: str | None = None       # the claimer's computer: requests only it can do are its alone
 
 
-class DespawnIn(BaseModel):
-    name: str
-    thread_id: int | None = None
-
-
-class SpawnIn(BaseModel):
-    name: str
-    type: str = "claude"
-    machine: str | None = None
-    dir: str | None = None
-    thread_id: int | None = None
-
-
 class MachineKeyIn(BaseModel):
     machine: str
     public_key: str
@@ -1959,32 +1946,17 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     # ------------------------------------------------------------ spawning agents (spawning.py)
 
     def slash_spawn(conn, p: Principal, text: str, thread_id: int | None, channel_id: int | None = None) -> int | None:
-        """A post that's `/spawn <name> <type> [machine]` or `/despawn <name>` does that instead (in
-        any app, no update needed): returns its card, or None if it's an ordinary post."""
+        """A post that's `/spawn <name> <type> [machine] [folder]` or `/despawn <name>` does that instead
+        (in any app, no update needed): returns its card, or None if it's an ordinary post. Posts are
+        the only way to spawn or despawn, so the card always shows who asked."""
         if spawning.parse_quietly(text) is None:
             return None
+        if p.role in ("daemon", "agent"):
+            # a machine's posts wake nobody, so the new agent would never hear its hello
+            raise HTTPException(403, "a machine can't spawn agents: a person or an agent posts /spawn")
         try:
             with db.transaction(conn):
                 return spawning.run(conn, p.member_id, text, thread_id=thread_id, channel_id=channel_id)
-        except board.BoardError as e:
-            raise HTTPException(400, str(e)) from e
-
-    @app.post("/api/spawn")
-    def spawn_agent(body: SpawnIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """A new agent: its member now, then its folder, token and wake entry on that machine's Mac."""
-        try:
-            with db.transaction(conn):
-                return spawning.spawn(conn, p.member_id, body.name, body.type, machine=body.machine,
-                                      folder=body.dir, thread_id=body.thread_id)
-        except board.BoardError as e:
-            raise HTTPException(400, str(e)) from e
-
-    @app.post("/api/despawn")
-    def despawn_agent(body: DespawnIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Take a spawned agent away (a person: any; an agent: only those it spawned)."""
-        try:
-            with db.transaction(conn):
-                return spawning.despawn(conn, p.member_id, body.name, thread_id=body.thread_id)
         except board.BoardError as e:
             raise HTTPException(400, str(e)) from e
 

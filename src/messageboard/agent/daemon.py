@@ -616,7 +616,7 @@ class Agent:
             self._finish(req, "failed", f"unknown request {kind}")
 
     def handle_spawn(self, req: dict) -> None:
-        """A new agent from the board (/spawn, spawn_agent, mb spawn): its folder, its own board token,
+        """A new agent from the board (a /spawn post): its folder, its own board token,
         and a place in wake.toml, so a mention starts its CLI here. Then the board says hello to it."""
         params = req.get("params") or {}
         handle, kind = params["handle"], params.get("type", "claude")
@@ -640,7 +640,7 @@ class Agent:
         log.info("spawn: @%s, %s in %s", handle, wake.AGENT_TYPES.get(kind, kind), folder)
 
     def handle_despawn(self, req: dict) -> None:
-        """An agent taken away on the board (/despawn, despawn_agent, mb despawn): out of wake.toml, so
+        """An agent taken away on the board (a /despawn post): out of wake.toml, so
         no session starts for it, and its token file gone (the board has revoked it). Its folder stays."""
         handle = (req.get("params") or {}).get("handle", "")
         cfg = wake.load(self.waker.path)

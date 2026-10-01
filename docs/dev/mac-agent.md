@@ -485,7 +485,7 @@ headless CLI session as that agent in its folder.
 
 ### Spawning and despawning
 
-`spawn_agent`, `/spawn` and `mb spawn` create a `spawn` request for a machine. `handle_spawn()` handles it:
+A `/spawn` post creates a `spawn` request for a machine. `handle_spawn()` handles it:
 1. Check that the type's CLI is installed and the folder is under the home folder; create the folder.
 2. `POST /api/agent/spawns/{id}/token` gets the new member's token, saved to
    `~/.config/message-board/agents/<handle>.token` (0600).

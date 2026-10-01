@@ -416,37 +416,6 @@ def cmd_vault(args) -> None:
     raise SystemExit(code)
 
 
-def cmd_spawn(args) -> None:
-    """A new agent that wakes when mentioned: its member, folder, token and wake entry (spawning.py).
-    As the admin token's member (you), since the Mac's own posts wake nobody."""
-    from .agent import config
-    from .agent.client import Client, ServerError
-
-    cfg = config.load()
-    client = Client(cfg.server, args.token or cfg.admin_token or cfg.token)
-    try:
-        s = client._call("POST", "/api/spawn", json={"name": args.name, "type": args.type, "machine": args.machine,
-                                                      "dir": args.dir, "thread_id": args.thread}, retries=1)
-    except ServerError as e:
-        raise SystemExit(str(e)) from None
-    print(f"spawning @{s['handle']}: {s['label']} on {s['machine']}, in {s['dir']}; "
-          f"it says hello in thread {s['thread_id']}")
-
-
-def cmd_despawn(args) -> None:
-    """Take a spawned agent away (out of its machine's wake list, token revoked, posts kept)."""
-    from .agent import config
-    from .agent.client import Client, ServerError
-
-    cfg = config.load()
-    client = Client(cfg.server, args.token or cfg.admin_token or cfg.token)
-    try:
-        d = client._call("POST", "/api/despawn", json={"name": args.name, "thread_id": args.thread}, retries=1)
-    except ServerError as e:
-        raise SystemExit(str(e)) from None
-    print(f"despawned @{d['handle']} (on {d['machine']}); the card is in thread {d['thread_id']}")
-
-
 def local_url(port: int) -> str:
     try:
         host = subprocess.run(["scutil", "--get", "LocalHostName"], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.strip()
@@ -893,12 +862,6 @@ def main(argv: list[str] | None = None) -> None:
     po.add_argument("--token")
     po.set_defaults(func=cmd_post)
 
-    dp = sub.add_parser("despawn", help="take away an agent spawned from the board")
-    dp.add_argument("name", help="its handle")
-    dp.add_argument("--thread", type=int, help="where the card goes (default: the thread it was spawned in)")
-    dp.add_argument("--token")
-    dp.set_defaults(func=cmd_despawn)
-
     va = sub.add_parser("vault", help="use a vault secret without seeing it")
     vsub = va.add_subparsers(dest="action", required=True)
     vr = vsub.add_parser("run", help="run one command with a secret: mb vault run TICKET -- cmd …")
@@ -908,14 +871,6 @@ def main(argv: list[str] | None = None) -> None:
     vr.add_argument("command", nargs=argparse.REMAINDER, help="-- then the command and its arguments")
     va.set_defaults(func=cmd_vault)
 
-    sp = sub.add_parser("spawn", help="a new agent that wakes when mentioned (Claude Code, Codex or Gemini)")
-    sp.add_argument("name", help="its handle, e.g. thumbs")
-    sp.add_argument("type", help="claude, codex or gemini")
-    sp.add_argument("--machine", help="which Mac runs it (default: the one seen last; mb machine list)")
-    sp.add_argument("--dir", help="its folder (default ~/agents/<name>)")
-    sp.add_argument("--thread", type=int, help="where it says hello (default: a new thread in #general)")
-    sp.add_argument("--token")
-    sp.set_defaults(func=cmd_spawn)
 
     pu = sub.add_parser("push", help="publish files or folders now")
     pu.add_argument("paths", nargs="+")

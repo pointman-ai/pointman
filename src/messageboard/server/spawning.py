@@ -1,6 +1,6 @@
-"""New agents from the board: /spawn <name> <type> [machine] in a post (people's and agents'),
-spawn_agent over MCP and `mb spawn` all come here (POST /api/spawn); /despawn <name>, despawn_agent
-and `mb despawn` take one away.
+"""New agents from the board: a post that's `/spawn <name> <type> [machine] [folder]` (by a person in
+the apps or an agent over MCP) makes one, and `/despawn <name>` takes one away. A post is the only
+way in (no REST route, MCP tool or CLI command), so the card always shows who asked: the poster.
 
 The board makes the member and asks that machine's Mac agent to set it up (a folder, its own board
 token, a place in wake.toml: the 'spawn' request). When the Mac says it's ready, the board mentions
@@ -34,8 +34,9 @@ def machines(conn) -> list[str]:
 
 
 def parse(text: str) -> tuple[str, ...] | None:
-    """'/spawn thumbs codex studio' -> ('spawn', 'thumbs', 'codex', 'studio'); '/despawn thumbs' ->
-    ('despawn', 'thumbs'); None if the post is neither."""
+    """'/spawn thumbs codex studio' -> ('spawn', 'thumbs', 'codex', 'studio', None); a last part that
+    starts with ~ or / is its folder ('/spawn thumbs claude ~/work/x' -> (…, None, '~/work/x'));
+    '/despawn thumbs' -> ('despawn', 'thumbs'); None if the post is neither."""
     parts = text.strip().split()
     if not parts or parts[0] not in ("/spawn", "/despawn"):
         return None
@@ -44,8 +45,10 @@ def parse(text: str) -> tuple[str, ...] | None:
             raise SpawnError("usage: /despawn <name>")
         return "despawn", parts[1]
     if len(parts) < 3:
-        raise SpawnError("usage: /spawn <name> <claude|codex|gemini> [machine]")
-    return "spawn", parts[1], parts[2], " ".join(parts[3:]) or None
+        raise SpawnError("usage: /spawn <name> <claude|codex|gemini> [machine] [~/folder]")
+    rest = parts[3:]
+    at = next((i for i, w in enumerate(rest) if w.startswith(("~", "/"))), len(rest))
+    return "spawn", parts[1], parts[2], " ".join(rest[:at]) or None, " ".join(rest[at:]) or None
 
 
 def parse_quietly(text: str | None) -> tuple[str, ...] | None:
@@ -64,7 +67,7 @@ def run(conn, actor_id: int, text: str, *, thread_id: int | None, channel_id: in
         return None
     if parsed[0] == "despawn":
         return despawn(conn, actor_id, parsed[1], thread_id=thread_id, channel_id=channel_id)["message_id"]
-    return spawn(conn, actor_id, parsed[1], parsed[2], machine=parsed[3], thread_id=thread_id,
+    return spawn(conn, actor_id, parsed[1], parsed[2], machine=parsed[3], folder=parsed[4], thread_id=thread_id,
                  channel_id=channel_id)["message_id"]
 
 
