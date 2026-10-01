@@ -162,12 +162,17 @@ agent CLIs.
    `SessionStart` hook reports its id. That covers sessions you start yourself, and keeps up when
    `/clear` changes the id.
 4. **Sessions outlive the node:** an `mb` upgrade restarts the node, not the sessions.
-5. **"Needs you" in the apps:** hooks report a session waiting on a permission or a question, and
+5. **Names match the board's** (James): the node names each herdr agent after the agent's board
+   handle (`herdr agent rename`) when it starts a session, and again whenever the agent renames
+   itself (`set_name`; the machine already follows a rename in its wake list). An agent with several
+   sessions, one per thread, shows as `scene · #649` and so on. The node addresses them by pane id,
+   so the names never need to be unique.
+6. **"Needs you" in the apps:** hooks report a session waiting on a permission or a question, and
    you answer it from the phone. The answer gets back like this:
    - **Claude Code:** a permission hook asks core and waits a set time for your answer, then
      falls back to the terminal prompt.
    - **Codex and Gemini:** herdr sends the keys (for example the option's number).
-6. **Busy sessions:** core holds a post until the hooks report the session idle, rather than drop
+7. **Busy sessions:** core holds a post until the hooks report the session idle, rather than drop
    it into the middle of a turn.
 
 **One backend: herdr** (James: "either herdr or our own", not both). It already does resident
