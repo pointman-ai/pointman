@@ -207,7 +207,7 @@ struct MessageRow: View {
             Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } }
             Button("Copy Text") { Pasteboard.copy(message.body); model.notice = "Copied the post" }
             Button("Copy Link for Agents") {
-                    Pasteboard.copy(PostKeys.link(message))
+                    Pasteboard.copy(PostActions.link(message))
                     model.notice = "Copied the post's link"
                 }
             if let spec = message.chart {
@@ -234,7 +234,7 @@ struct MessageRow: View {
                 Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } }
                 Button("Copy Text") { Pasteboard.copy(message.body); model.notice = "Copied the post" }
                 Button("Copy Link for Agents") {
-                    Pasteboard.copy(PostKeys.link(message))
+                    Pasteboard.copy(PostActions.link(message))
                     model.notice = "Copied the post's link"
                 }
                 if let spec = message.chart {

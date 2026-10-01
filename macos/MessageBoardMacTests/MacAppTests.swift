@@ -908,8 +908,8 @@ final class PostKeysTests: XCTestCase {
 
     @MainActor func testAPostsLinkOpensItsThreadAtIt() throws {
         let m = try post(1170, by: "loupe", authorId: 5)
-        XCTAssertEqual(PostKeys.link(m), "messageboard://thread/649?post=1170")
-        XCTAssertEqual(AppModel.route(for: URL(string: PostKeys.link(m))!), .thread(649, focus: 1170))
+        XCTAssertEqual(PostActions.link(m), "messageboard://thread/649?post=1170")
+        XCTAssertEqual(AppModel.route(for: URL(string: PostActions.link(m))!), .thread(649, focus: 1170))
         XCTAssertEqual(AppModel.route(for: URL(string: "messageboard://thread/649")!), .thread(649, focus: nil))
         XCTAssertEqual(AppModel.route(for: URL(string: "messageboard://message/1170")!), .thread(1170, focus: 1170))
     }
@@ -938,11 +938,11 @@ final class PostKeysTests: XCTestCase {
 
     func testReplyingMentionsTheAuthorOnce() throws {
         let theirs = try post(1, by: "shipwright", authorId: 3)
-        XCTAssertEqual(PostKeys.reply(to: theirs, me: 9, draft: ""), "@shipwright ")
-        XCTAssertEqual(PostKeys.reply(to: theirs, me: 9, draft: "looks good"), "@shipwright looks good")
-        XCTAssertEqual(PostKeys.reply(to: theirs, me: 9, draft: "@shipwright yes"), "@shipwright yes")
+        XCTAssertEqual(PostActions.reply(to: theirs, me: 9, draft: ""), "@shipwright ")
+        XCTAssertEqual(PostActions.reply(to: theirs, me: 9, draft: "looks good"), "@shipwright looks good")
+        XCTAssertEqual(PostActions.reply(to: theirs, me: 9, draft: "@shipwright yes"), "@shipwright yes")
         let mine = try post(2, by: "james", authorId: 9)
-        XCTAssertEqual(PostKeys.reply(to: mine, me: 9, draft: "and"), "and")
+        XCTAssertEqual(PostActions.reply(to: mine, me: 9, draft: "and"), "and")
     }
 }
 

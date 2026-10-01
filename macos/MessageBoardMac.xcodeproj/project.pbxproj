@@ -50,6 +50,7 @@
 		CF558C73AFB5712F6DB3243C /* AssetDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 803E2D339061264FD96E817B /* AssetDetailView.swift */; };
 		D188882827CF7BB38928CD2D /* Format.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9D4F865F324E00A7CE12EBD /* Format.swift */; };
 		D2269ED63659BE3EA6E8D31F /* ChartView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01DFF3A2CC7B87318250C6A /* ChartView.swift */; };
+		D8360F402CDC32685106608B /* PostActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3190B629E0D484E80561299A /* PostActions.swift */; };
 		DB7DA1B75D1B74F60D5AE726 /* Tokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EE42910E700290C11CFABF0 /* Tokens.swift */; };
 		DECCAF5AF8F30F0114D3C323 /* SpawnCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAD0A02A0AE3BEDDB0ACEBA9 /* SpawnCard.swift */; };
 		DEDE9D2083E4364F9338A4ED /* DecisionCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6948F922580A8233BF53D60F /* DecisionCard.swift */; };
@@ -81,6 +82,7 @@
 		23BCC7812A8DBF43DB8FFBCB /* Commands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Commands.swift; path = ../ios/MessageBoard/Support/Commands.swift; sourceTree = "<group>"; };
 		248A8DA965F97E0214073054 /* LoadStates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LoadStates.swift; path = ../ios/MessageBoard/Support/LoadStates.swift; sourceTree = "<group>"; };
 		2ABFEC635762DB01074F27B7 /* Board.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Board.swift; sourceTree = "<group>"; };
+		3190B629E0D484E80561299A /* PostActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PostActions.swift; path = ../ios/MessageBoard/Support/PostActions.swift; sourceTree = "<group>"; };
 		3434A0D3F7DD23C24FF9A15F /* Uploader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Uploader.swift; sourceTree = "<group>"; };
 		38DBC6733F036726B55284F6 /* ReadPlace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ReadPlace.swift; path = ../ios/MessageBoard/Support/ReadPlace.swift; sourceTree = "<group>"; };
 		3B0E80514F987B9878CF5B03 /* Presence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Presence.swift; path = ../ios/MessageBoard/Support/Presence.swift; sourceTree = "<group>"; };
@@ -192,6 +194,7 @@
 				7F537DB25DEDBFEEA8913B7F /* Outbox.swift */,
 				B6E1D88E2D4F3D66ECB6E310 /* Pins.swift */,
 				C5AB8EBAD191E69BB0DB9876 /* PlayerModel.swift */,
+				3190B629E0D484E80561299A /* PostActions.swift */,
 				96C4C12F9620AD648D5DB9C5 /* PostBody.swift */,
 				3B0E80514F987B9878CF5B03 /* Presence.swift */,
 				108AFF9AAEFCA5EF5B7272D1 /* ProfilePicture.swift */,
@@ -442,6 +445,7 @@
 				C7C4020A580DA3312F491362 /* PairingView.swift in Sources */,
 				8167BFDDABA7A17EFE700954 /* Pins.swift in Sources */,
 				C2B26177567BC46D2CAA5F8F /* PlayerModel.swift in Sources */,
+				D8360F402CDC32685106608B /* PostActions.swift in Sources */,
 				30682334D4E9B130F4D905EA /* PostBody.swift in Sources */,
 				F7D6620C47C1E090EA0F8256 /* PostKeys.swift in Sources */,
 				B5951F4755E846871FF00DB3 /* Presence.swift in Sources */,

@@ -316,7 +316,7 @@ struct ThreadView: View {
             nav?.listFocus = true
             return .handled
         case .return:
-            text = PostKeys.reply(to: m, me: model.me?.id, draft: text)
+            text = PostActions.reply(to: m, me: model.me?.id, draft: text)
             postsFocused = false
             nav?.replyFocus = true
             return .handled
@@ -335,7 +335,7 @@ struct ThreadView: View {
             if m.author?.id == model.me?.id && !m.deleted && !m.isDailies { editing = m }
             else { model.notice = "You can only edit your own posts" }
         case "l":
-            Pasteboard.copy(PostKeys.link(m))
+            Pasteboard.copy(PostActions.link(m))
             model.notice = "Copied the post's link"
         case "c":
             Pasteboard.copy(m.body)

@@ -48,12 +48,15 @@ private struct JumpToLatest: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onScrollGeometryChange(for: Bool.self) { g in
-                let fromBottom = g.contentSize.height + g.contentInsets.bottom - g.containerSize.height - g.contentOffset.y
+                // the visible rect, not containerSize: on the iPhone the container leaves out the reply box
+                // and tab bar under it, so at the very bottom the old sum said 267 pt to go
+                let fromBottom = g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY
                 return fromBottom < Self.slack
             } action: { _, now in
                 withAnimation(.snappy(duration: 0.2)) { state.scrolled(atBottom: now, newest: ids.last) }
             }
             .onChange(of: ids.last, initial: true) { _, newest in state.loaded(newest: newest) }
+
             .overlay(alignment: .bottomTrailing) {
                 if !state.atBottom {
                     JumpToLatestButton(unseen: state.unseen(ids)) {

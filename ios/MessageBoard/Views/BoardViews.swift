@@ -352,6 +352,9 @@ struct ThreadView: View {
     @State private var newTitle = ""
     @State private var editing: Message?
     @State private var editText = ""
+    @State private var deleting: Message?
+    /// bumped to put the cursor in the reply box (Reply on a post)
+    @State private var replyFocus = 0
     @State private var readUpTo = 0
     /// where you'd read up to when the thread opened: the first post after it, and how many came after
     @State private var firstUnread: Int?
@@ -377,9 +380,10 @@ struct ThreadView: View {
                                    showHeader: i == 0 || m.id == firstUnread || posts[i - 1].author?.id != m.author?.id
                                        || m.createdAt - posts[i - 1].createdAt > 300,
                                    inThread: true, highlighted: m.id == focus,
+                                   onReply: { reply(to: m) },
                                    onReact: { e in Task { await react(m, e) } },
                                    onEdit: { editing = m; editText = m.body },
-                                   onDelete: { Task { await remove(m) } })
+                                   onDelete: { deleting = m })
                             .id(m.id)
                     }
                     ForEach(model.outbox[threadId] ?? []) { post in
@@ -419,7 +423,8 @@ struct ThreadView: View {
                         .background(.bar)
                     }
                     Composer(text: $text, pending: $pending, placeholder: "Reply",
-                             mentions: MentionContext(thread: threadId, channel: thread?.channelId), sending: false) {
+                             mentions: MentionContext(thread: threadId, channel: thread?.channelId), sending: false,
+                             focusTrigger: replyFocus) {
                         guard let id = send() else { return }
                         Task {
                             try? await Task.sleep(for: .milliseconds(50))
@@ -465,10 +470,16 @@ struct ThreadView: View {
             Button("Save") { Task { await rename() } }
             Button("Cancel", role: .cancel) {}
         }
-        .alert("Edit post", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
-            TextField("Post", text: $editText)
-            Button("Save") { if let m = editing { Task { await save(m) } } }
-            Button("Cancel", role: .cancel) { editing = nil }
+        .sheet(item: $editing) { m in                 // the whole post, every line of it
+            EditPostSheet(text: $editText) { Task { await save(m) } }
+        }
+        .confirmationDialog("Delete this post?", isPresented: Binding(get: { deleting != nil },
+                                                                     set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible, presenting: deleting) { m in
+            Button("Delete", role: .destructive) { Task { await remove(m) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("It can't be undone.")
         }
         .task { await load() }
         // only while on screen: loading marks it read, which a covered thread mustn't do
@@ -592,6 +603,12 @@ struct ThreadView: View {
             p.result = CreatedAttachment(id: f.assetId, versionId: f.versionId)
             return p
         }
+    }
+
+    /// Reply to a post: into the reply box, starting with its author's @handle (unless it's yours).
+    private func reply(to m: Message) {
+        text = PostActions.reply(to: m, me: model.me?.id, draft: text)
+        replyFocus += 1
     }
 
     /// Runs one of your actions on the board; if it fails, says so (nothing you do fails quietly).

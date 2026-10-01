@@ -366,6 +366,38 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "mac-files")
     }
 
+    /// A post's actions on the phone (DAILIES_THREAD: a thread whose last post is someone else's,
+    /// "…swipe me right…"): scrolling still works with every post swipeable, swiping a post right
+    /// puts its author's @handle in the reply box, and a long-press offers reply, copy and reactions.
+    func testPostActions() throws {
+        let app = try launch(["-DailiesThread", env["DAILIES_THREAD"] ?? "1"])
+        let last = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'swipe me right'")).firstMatch
+        XCTAssertTrue(last.waitForExistence(timeout: 15))
+        let first = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Post 1 from'")).firstMatch
+        for _ in 0..<8 where !(first.exists && first.isHittable) { app.swipeDown() }
+        XCTAssertTrue(first.exists && first.isHittable, "scrolling up reaches the first posts")
+        for _ in 0..<8 where !(last.exists && last.isHittable) { app.swipeUp() }
+        XCTAssertTrue(last.isHittable, "scrolling down reaches the last post")
+        shot(app, "post-actions-1-thread")
+        XCTAssertFalse(app.buttons["jump-to-latest"].exists, "at the bottom, no jump-to-latest button")
+
+        let start = last.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 170, dy: 0)))
+        let composer = app.descendants(matching: .any)["composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        let typed = { (composer.value as? String) ?? "" }
+        for _ in 0..<10 where !typed().contains("@") { Thread.sleep(forTimeInterval: 0.3) }
+        XCTAssertTrue(typed().hasPrefix("@"), "swiping right starts a reply to the author: \(typed())")
+        shot(app, "post-actions-2-swiped")
+
+        last.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Copy link"].waitForExistence(timeout: 5), "the long-press menu has Copy link")
+        XCTAssertTrue(app.buttons["Reply"].exists)
+        XCTAssertTrue(app.buttons["Copy text"].exists)
+        shot(app, "post-actions-3-menu")
+        app.buttons["Copy link"].tap()
+    }
+
     /// The Machines tab lists the machines; the Mac's row opens its page (Resolve, requests, files).
     private func openMac(_ app: XCUIApplication) {
         let row = app.buttons["open-mac"]

@@ -120,6 +120,9 @@ struct MessageRow: View {
     private var mine: Bool { message.author?.id == model.me?.id }
     @State private var chartOpen = false
     @State private var liked = 0
+    /// how far the post has been swiped right (to reply), and how far counts
+    @State private var swipe: CGFloat = 0
+    private static let replyAt: CGFloat = 64
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -189,29 +192,77 @@ struct MessageRow: View {
         .padding(.horizontal, 12)
         .padding(.vertical, showHeader ? 8 : 2)
         .background(highlighted ? Color.accentColor.opacity(0.08) : Color.clear)
+        .offset(x: swipe)
+        .background(alignment: .leading) {             // revealed as you swipe right: reply
+            if swipe > 0 {
+                Image(systemName: "arrowshape.turn.up.left.circle.fill")
+                    .font(.title2).foregroundStyle(swipe >= Self.replyAt ? AnyShapeStyle(Tone.new) : AnyShapeStyle(.secondary))
+                    .scaleEffect(swipe >= Self.replyAt ? 1.1 : 0.85)
+                    .opacity(min(1, swipe / Self.replyAt))
+                    .padding(.leading, 14)
+                    .accessibilityHidden(true)
+            }
+        }
         .contentShape(Rectangle())
         .simultaneousGesture(TapGesture(count: 2).onEnded {      // like iMessage: double-tap to 👍
             guard !message.deleted else { return }
             onReact("👍")
             liked += 1
         })
+        .simultaneousGesture(swipeToReply)
         .sensoryFeedback(.impact(weight: .light), trigger: liked)
+        .sensoryFeedback(.selection, trigger: swipe >= Self.replyAt)
         .accessibilityAction(named: "Thumbs up") { onReact("👍") }
-        .contextMenu {
-            ControlGroup {
-                ForEach(Self.quickReactions.prefix(4), id: \.self) { e in Button(e) { onReact(e) } }
+        .accessibilityAction(named: "Reply") { onReply() }
+        .accessibilityAction(named: "Copy link") { copy(PostActions.link(message), "Copied the post's link") }
+        .contextMenu { menu }
+    }
+
+    /// Long-press (iMessage's): reactions on top, then reply, copy, and your own edit and delete
+    /// (last, in red). Edit opens the full editor; delete asks first.
+    @ViewBuilder private var menu: some View {
+        if !message.deleted {
+            ControlGroup {                              // iOS menus fit three in a row
+                ForEach(Self.quickReactions.prefix(3), id: \.self) { e in Button(e) { onReact(e) } }
             }
-            if !inThread { Button { onReply() } label: { Label("Reply in thread", systemImage: "arrowshape.turn.up.left") } }
-            Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } }
-            Button { UIPasteboard.general.string = message.body } label: { Label("Copy text", systemImage: "doc.on.doc") }
-            if mine && !message.deleted && !message.isDailies {
+            Menu {
+                ForEach(Self.quickReactions.dropFirst(3), id: \.self) { e in Button(e) { onReact(e) } }
+            } label: { Label("More reactions", systemImage: "face.smiling") }
+        }
+        Button { onReply() } label: {
+            Label(inThread ? "Reply" : "Reply in thread", systemImage: "arrowshape.turn.up.left")
+        }
+        Button { copy(message.body, "Copied the post") } label: { Label("Copy text", systemImage: "doc.on.doc") }
+        Button { copy(PostActions.link(message), "Copied the post's link") } label: { Label("Copy link", systemImage: "link") }
+        if mine && !message.deleted && !message.isDailies {
+            Section {
                 Button { onEdit() } label: { Label("Edit", systemImage: "pencil") }
-                Button(role: .destructive) { onDelete() } label: { Label("Delete", systemImage: "trash") }
-            }
-            if let machine = message.machine {
-                Button {} label: { Label("Posted from \(machine)", systemImage: "desktopcomputer") }.disabled(true)
+                Button(role: .destructive) { onDelete() } label: { Label("Delete…", systemImage: "trash") }
             }
         }
+        if let machine = message.machine {
+            Button {} label: { Label("Posted from \(machine)", systemImage: "desktopcomputer") }.disabled(true)
+        }
+    }
+
+    /// iMessage's swipe right to reply: the post follows your finger, an arrow appears, and past
+    /// the mark it replies (with a tick of haptics). Only sideways drags: scrolling is untouched.
+    private var swipeToReply: some Gesture {
+        DragGesture(minimumDistance: 24)
+            .onChanged { v in
+                guard inThread, !message.deleted, v.translation.width > 0,
+                      abs(v.translation.width) > abs(v.translation.height) * 2 else { return }
+                swipe = min(v.translation.width * 0.8, Self.replyAt + 24)
+            }
+            .onEnded { _ in
+                if swipe >= Self.replyAt { onReply() }
+                withAnimation(.snappy(duration: 0.25)) { swipe = 0 }
+            }
+    }
+
+    private func copy(_ text: String, _ said: String) {
+        UIPasteboard.general.string = text
+        model.notice = said
     }
 }
 
@@ -430,6 +481,8 @@ struct Composer: View {
     var placeholder: String
     var mentions = MentionContext()
     var sending: Bool
+    /// bump it to put the cursor here (Reply on a post)
+    var focusTrigger = 0
     var onSend: () -> Void
     @State private var picks: [PhotosPickerItem] = []
     @State private var clipboardImage = false
@@ -499,6 +552,7 @@ struct Composer: View {
             for item in items { Uploader.start(item, api: api, into: $pending) }
         }
         .onChange(of: focused) { _, _ in clipboardImage = UIPasteboard.general.hasImages }
+        .onChange(of: focusTrigger) { _, _ in focused = true }
         .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
             clipboardImage = UIPasteboard.general.hasImages
         }
@@ -761,5 +815,32 @@ struct WorkingRow: View {
         var bits = [pace.label]
         if let steps = run.steps, steps > 0 { bits.append(steps == 1 ? "1 step" : "\(steps) steps") }
         return bits.joined(separator: " · ")
+    }
+}
+
+/// Editing a post: the whole of it, every line, not a one-line box.
+struct EditPostSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Binding var text: String
+    var onSave: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        NavigationStack {
+            TextEditor(text: $text)
+                .focused($focused)
+                .padding(.horizontal, Space.m)
+                .navigationTitle("Edit post")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Save") { onSave(); dismiss() }
+                            .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+                .onAppear { focused = true }
+        }
+        .presentationDetents([.medium, .large])
     }
 }

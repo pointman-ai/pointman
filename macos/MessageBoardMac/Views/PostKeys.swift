@@ -13,17 +13,6 @@ enum PostKeys {
         guard let selected, let i = ids.firstIndex(of: selected) else { return ids.last }
         return ids[min(max(i + by, 0), ids.count - 1)]
     }
-
-    /// A post's own link: its thread, opened at it.
-    static func link(_ m: Message) -> String {
-        "messageboard://thread/\(m.threadId ?? m.id)?post=\(m.id)"
-    }
-
-    /// Replying to someone else's post starts with their @handle (once).
-    static func reply(to m: Message, me: Int?, draft: String) -> String {
-        guard let handle = m.author?.handle, m.author?.id != me, !draft.contains("@\(handle)") else { return draft }
-        return draft.isEmpty ? "@\(handle) " : "@\(handle) \(draft)"
-    }
 }
 
 /// Under the selected post while R waits for a number: which number is which reaction.
