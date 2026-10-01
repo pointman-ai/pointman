@@ -574,11 +574,7 @@ struct ThreadView: View {
             }
             if t.thread != thread { thread = t.thread }
             if t.posts != posts {
-                // posts from others since what was on screen: in with a fade, and a moment's glow
-                let known = Set(posts.map(\.id))
-                let new = posts.isEmpty ? [] : t.posts.filter { !known.contains($0.id) && $0.author?.id != model.me?.id }.map(\.id)
-                withAnimation(reduceMotion || new.isEmpty ? nil : .snappy(duration: 0.3)) { posts = t.posts }
-                if !new.isEmpty { glow(new) }
+                show(t.posts)
                 let media = ThreadMedia.from(t.posts)
                 if media.count > (model.threadMedia[threadId]?.count ?? -1) { model.threadMedia[threadId] = media }
                 prefetch(t.posts)
@@ -651,6 +647,23 @@ struct ThreadView: View {
             p.progress = 1
             p.result = CreatedAttachment(id: f.assetId, versionId: f.versionId)
             return p
+        }
+    }
+
+    /// The board's posts on screen. Posts from others since what was showing come in with a fade
+    /// and a moment's glow. (Written plainly: a filter/map version crashed the Release optimiser, Xcode's CopyPropagation.)
+    private func show(_ fresh: [Message]) {
+        var new: [Int] = []
+        if !posts.isEmpty {
+            let known = Set(posts.map { $0.id })
+            let me = model.me?.id
+            for m in fresh where !known.contains(m.id) && m.author?.id != me { new.append(m.id) }
+        }
+        if new.isEmpty || reduceMotion {
+            posts = fresh
+        } else {
+            withAnimation(.snappy(duration: 0.3)) { posts = fresh }
+            glow(new)
         }
     }
 
