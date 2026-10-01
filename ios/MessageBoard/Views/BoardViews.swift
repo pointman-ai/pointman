@@ -345,6 +345,7 @@ struct DayDivider: View {
 
 struct ThreadView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let threadId: Int
     var focus: Int?
     @State private var thread: ForumThread?
@@ -362,6 +363,11 @@ struct ThreadView: View {
     @State private var deleting: Message?
     /// bumped to put the cursor in the reply box (Reply on a post)
     @State private var replyFocus = 0
+    /// posts that just arrived (they glow for a moment), whether you're at the newest post, and
+    /// a tick per post you send (a light tap)
+    @State private var arrived: Set<Int> = []
+    @State private var atBottom = true
+    @State private var sent = 0
     @State private var readUpTo = 0
     /// where you'd read up to when the thread opened: the first post after it, and how many came after
     @State private var firstUnread: Int?
@@ -386,19 +392,21 @@ struct ThreadView: View {
                         MessageRow(message: m,
                                    showHeader: i == 0 || m.id == firstUnread || posts[i - 1].author?.id != m.author?.id
                                        || m.createdAt - posts[i - 1].createdAt > 300,
-                                   inThread: true, highlighted: m.id == focus,
+                                   inThread: true, highlighted: m.id == focus || arrived.contains(m.id),
                                    onReply: { reply(to: m) },
                                    onReact: { e in Task { await react(m, e) } },
                                    onEdit: { editing = m; editText = m.body },
                                    onDelete: { deleting = m })
                             .id(m.id)
                             .onAppear { if m.id == posts.last?.id { Perf.end("thread", "\(posts.count) posts") } }
+                            .transition(.opacity)
                     }
                     ForEach(model.outbox[threadId] ?? []) { post in
                         OutgoingRow(post: post, me: model.me,
                                     onRetry: { Task { await deliver(post.id) } },
                                     onEdit: { edit(post) },
                                     onDelete: { _ = model.unqueue(post.id, in: threadId) })
+                            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                     }
                     Color.clear.frame(height: 1).id("bottom")
                 }
@@ -418,6 +426,14 @@ struct ThreadView: View {
                 }
             }
             .jumpToLatest(posts: posts, proxy: proxy)
+            .onScrollGeometryChange(for: Bool.self) { g in    // at the newest post (as JumpToLatest measures)
+                g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY < 120
+            } action: { _, now in atBottom = now }
+            .onChange(of: posts.last?.id) { old, _ in         // at the bottom, follow new posts down
+                guard old != nil, atBottom else { return }
+                withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+            .sensoryFeedback(.impact(weight: .light), trigger: sent)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
                     if !runs.isEmpty {                // agents at work: just above the reply box, with Stop
@@ -433,7 +449,10 @@ struct ThreadView: View {
                     Composer(text: $text, pending: $pending, placeholder: "Reply",
                              mentions: MentionContext(thread: threadId, channel: thread?.channelId), sending: false,
                              focusTrigger: replyFocus) {
-                        guard let id = send() else { return }
+                        var queued: UUID?
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { queued = send() }
+                        guard let id = queued else { return }
+                        sent += 1
                         Task {
                             try? await Task.sleep(for: .milliseconds(50))
                             withAnimation { proxy.scrollTo("bottom") }
@@ -555,7 +574,11 @@ struct ThreadView: View {
             }
             if t.thread != thread { thread = t.thread }
             if t.posts != posts {
-                posts = t.posts
+                // posts from others since what was on screen: in with a fade, and a moment's glow
+                let known = Set(posts.map(\.id))
+                let new = posts.isEmpty ? [] : t.posts.filter { !known.contains($0.id) && $0.author?.id != model.me?.id }.map(\.id)
+                withAnimation(reduceMotion || new.isEmpty ? nil : .snappy(duration: 0.3)) { posts = t.posts }
+                if !new.isEmpty { glow(new) }
                 let media = ThreadMedia.from(t.posts)
                 if media.count > (model.threadMedia[threadId]?.count ?? -1) { model.threadMedia[threadId] = media }
                 prefetch(t.posts)
@@ -612,7 +635,10 @@ struct ThreadView: View {
 
     private func deliver(_ id: UUID) async {
         guard let m = await model.deliver(id, in: threadId) else { return }
-        if !posts.contains(where: { $0.id == m.id }) { posts.append(m) }
+        withAnimation(.easeOut(duration: 0.2)) {          // the greyed post becomes the board's
+            _ = model.unqueue(id, in: threadId)
+            if !posts.contains(where: { $0.id == m.id }) { posts.append(m) }
+        }
         readUpTo = max(readUpTo, m.id)
     }
 
@@ -625,6 +651,15 @@ struct ThreadView: View {
             p.progress = 1
             p.result = CreatedAttachment(id: f.assetId, versionId: f.versionId)
             return p
+        }
+    }
+
+    /// New posts glow for a moment, then settle.
+    private func glow(_ ids: [Int]) {
+        arrived.formUnion(ids)
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            withAnimation(.easeOut(duration: 0.8)) { arrived.subtract(ids) }
         }
     }
 
@@ -889,7 +924,7 @@ struct InboxRow: View {
         let m = item.message
         HStack(alignment: .top, spacing: 10) {
             Avatar(member: m.author, size: 34)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: Space.xs) {
                 if typeSize.isAccessibilitySize {     // the largest sizes: why on one line, when on the next
                     (Text(Image(systemName: icon)).foregroundStyle(.tint) + Text(" " + label))
                         .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -908,7 +943,7 @@ struct InboxRow: View {
                 }
                 if let title = item.threadTitle {
                     (Text(title) + Text("  #\(item.threadId ?? m.threadId ?? m.id)").foregroundStyle(.secondary).monospacedDigit())
-                        .font(.subheadline.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                        .font(.body.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 }
                 // one run of text, so a long name doesn't get squeezed into a column
                 (Text(m.author?.name ?? "Someone").fontWeight(.medium).foregroundStyle(.primary)

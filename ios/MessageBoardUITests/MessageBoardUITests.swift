@@ -418,6 +418,20 @@ final class MessageBoardUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 4)
     }
 
+    /// Motion, for a screen recording (DAILIES_MOTION set, DAILIES_THREAD open): send a reply, then
+    /// wait while someone else's post arrives (posted from outside the test).
+    func testMotionDemo() throws {
+        guard env["DAILIES_MOTION"] != nil else { throw XCTSkip("set TEST_RUNNER_DAILIES_MOTION=1") }
+        let app = try launch(["-DailiesThread", env["DAILIES_THREAD"] ?? "1"])
+        let composer = app.descendants(matching: .any)["composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 15))
+        Thread.sleep(forTimeInterval: 2)
+        composer.tap()
+        composer.typeText("On my way, two minutes")
+        app.buttons["send"].tap()
+        Thread.sleep(forTimeInterval: 12)
+    }
+
     /// Tap-to-content on James's paths (with DAILIES_PERF set): a channel, the biggest thread, a
     /// long thread scrolled hard, then the Inbox, each twice. The app logs each timing ("PERF …",
     /// Support/Perf.swift); scroll hitches are measured here.

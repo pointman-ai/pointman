@@ -13,8 +13,8 @@ struct NeedsYouRow: View {
     var body: some View {
         let m = item.message
         HStack(alignment: .top, spacing: 10) {
-            Avatar(member: m.author, size: 28)
-            VStack(alignment: .leading, spacing: 3) {
+            Avatar(member: m.author, size: avatarSize)
+            VStack(alignment: .leading, spacing: Space.xs) {
                 if typeSize.isAccessibilitySize {     // the largest sizes: what and where, then when
                     (Text(Image(systemName: icon)).foregroundStyle(tint)
                      + Text(" " + (item.isDecision ? "Decision" : "Question")).fontWeight(.semibold)
@@ -35,7 +35,7 @@ struct NeedsYouRow: View {
                     .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 (Text(m.author?.name ?? "Someone").fontWeight(.medium)
                  + Text("  ") + Text(MessageText.attributed(GitHubLinks.shorten(m.body))).foregroundStyle(.secondary))
-                    .font(.callout).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+                    .font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                 if let d = m.decision {
                     Text(d.options.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "   "))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -45,6 +45,12 @@ struct NeedsYouRow: View {
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
     }
+
+    #if os(macOS)
+    private let avatarSize: CGFloat = 28
+    #else
+    private let avatarSize: CGFloat = 34               // the Inbox's rows, so the columns line up
+    #endif
 
     private var icon: String { item.isDecision ? "hand.point.up.left.fill" : "questionmark.bubble.fill" }
     private var tint: Color { item.isDecision ? Tone.warm : Tone.needsYou }

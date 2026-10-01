@@ -131,7 +131,7 @@ struct MessageRow: View {
             } else {
                 Color.clear.frame(width: 36, height: 1)
             }
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: Space.xs) {
                 if showHeader {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         // name and time; the ✦ on the face says agent, the machine is in the long-press menu
@@ -190,7 +190,8 @@ struct MessageRow: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, showHeader ? 8 : 2)
+        .padding(.top, showHeader ? Space.m : Space.xs)   // 8 between one person's posts, 16 between people
+        .padding(.bottom, Space.xs)
         .background(highlighted ? Color.accentColor.opacity(0.08) : Color.clear)
         .offset(x: swipe)
         .background(alignment: .leading) {             // revealed as you swipe right: reply

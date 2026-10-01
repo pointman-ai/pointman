@@ -24,6 +24,13 @@ compile it.
 - **Sizes:** radii `Radius.chip` (6), `.control` (8) and `.card` (10); spacing in steps of 4, 8,
   12, 16 and 24 (`Space`); tints at `Fill.card`, `.edge` and `.chip`. If you need a new value,
   add it to Tokens.swift first.
+- **Type (iPhone, Mail's scale):** a row's title in `.body` semibold (17), its line in
+  `.subheadline` (15), what and when in `.caption` (12). Rows in one list share one avatar size.
+- **Rhythm (a thread):** 4 pt from a name to its text, 8 between one person's posts, 16 between
+  people.
+- **Motion:** what you do moves (your post slides in, with a light tap); what arrives fades in
+  and glows for a moment; at the newest post, the thread follows new posts down. With Reduce
+  Motion, fades only.
 
 ## The rules
 

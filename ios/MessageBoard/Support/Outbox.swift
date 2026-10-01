@@ -29,15 +29,15 @@ extension AppModel {
         return post.id
     }
 
-    /// Sends a queued reply (again, for Retry). The board's copy comes back and the post leaves
-    /// the outbox; on failure it stays, marked "Not sent".
+    /// Sends a queued reply (again, for Retry). The board's copy comes back; the caller takes the
+    /// post out of the outbox as it shows that copy (one animated swap). On failure it stays,
+    /// marked "Not sent".
     func deliver(_ id: UUID, in thread: Int) async -> Message? {
         guard let api, let post = outbox[thread]?.first(where: { $0.id == id }) else { return nil }
         setFailed(nil, id, in: thread)
         do {
             let m = try await api.reply(in: thread, body: post.body,
                                         attachments: post.files.map { ($0.assetId, Optional($0.versionId)) })
-            outbox[thread]?.removeAll { $0.id == id }
             return m
         } catch {
             setFailed(error.localizedDescription, id, in: thread)

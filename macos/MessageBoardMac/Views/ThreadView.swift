@@ -399,7 +399,10 @@ struct ThreadView: View {
 
     private func deliver(_ id: UUID) async {
         guard let m = await model.deliver(id, in: threadId) else { return }
-        if !posts.contains(where: { $0.id == m.id }) { posts.append(m) }
+        withAnimation(.easeOut(duration: 0.2)) {          // the greyed post becomes the board's
+            _ = model.unqueue(id, in: threadId)
+            if !posts.contains(where: { $0.id == m.id }) { posts.append(m) }
+        }
         readUpTo = max(readUpTo, m.id)
     }
 
