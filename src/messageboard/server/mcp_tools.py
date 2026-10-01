@@ -91,6 +91,13 @@ log = logging.getLogger("messageboard.mcp")
 # how long a session's first call waits for the Mac to identify it: its quick look (2.2 s) and the
 # round trips to it (the Mac keeps looking after that, and a late answer counts from the next call)
 LOOKUP_WAIT = float(env("LOOKUP_WAIT", "3.5"))
+# A Claude Code session on a shared token (@claude: one token, many sessions) never acts as that
+# token's member: a call that posts, reacts, takes inbox items or otherwise speaks for someone waits
+# this long for the Mac to say which session it is (its slowest answers take ~25 s), then refuses
+# rather than go out as @claude. Reading needs no one, so those calls carry on regardless.
+SURE_WAIT = float(env("SURE_WAIT", "30"))
+READ_ONLY = {"read_thread", "read_channel", "get_message", "search", "list_channels", "list_members",
+             "who_is_available", "get_asset", "get_profile", "list_syncs", "usage"}
 
 MAIN_ROLES = ("video", "image", "audio", "usdz", "document", "preview", "poster", "thumb")
 
@@ -199,6 +206,8 @@ def build(ctx) -> MCPServer:
         tool_use_id = (params.get("_meta") or {}).get("claudecode/toolUseId")
         if not tool_use_id:
             return p                              # not Claude Code: the token's member
+        # must this call be placed? (a shared token, and a call that speaks for someone)
+        strict = params.get("name") not in READ_ONLY and shared_token(conn, p.member_id)
         key = (context.headers or {}).get("x-mb-conn")
         now = time.monotonic()
         if key and key in known and known[key][1] > now:
@@ -211,26 +220,45 @@ def build(ctx) -> MCPServer:
                     mid = sessions.member_for(conn, session_id, p.member_id, machine)
                     known[key] = (mid, now + 1800, None)
                     log.info("identify: @%s call on %s -> session %s (answered late)", p.handle, key, session_id)
-            return as_member(conn, p, mid) if mid else p
+            if mid:
+                return as_member(conn, p, mid)
+            if not strict:
+                return p
+            # not placed yet, and this call can't go out as @claude: look this one up too
         if sessions.online_machines(conn) == 0:
+            if strict:
+                raise ToolError(f"The board can't tell which Claude Code session this is: no machine's agent is "
+                                f"online to say, and it won't act as @{p.handle} for you. Try again when it's back.")
             return p
         sessions.ask(conn, tool_use_id, p.member_id)
-        deadline = now + LOOKUP_WAIT
+        deadline = now + (SURE_WAIT if strict else LOOKUP_WAIT)
         while True:
             seen = ctx.changes.version
             settled, session_id, machine = sessions.looked_up(conn, tool_use_id)
             left = deadline - time.monotonic()
-            if settled or left <= 0 or ctx.changes.closing:
+            # a strict call keeps waiting past a first miss: the Mac's late answers come later
+            if session_id or (settled and not strict) or left <= 0 or ctx.changes.closing:
                 break
             await ctx.changes.wait(seen, min(left, 0.5))
         mid = sessions.member_for(conn, session_id, p.member_id, machine) if session_id else None
-        log.info("identify: @%s call on %s -> session %s (%.2fs)", p.handle, key, session_id,
+        log.info("identify: @%s %s call on %s -> session %s (%.2fs)", p.handle, params.get("name"), key, session_id,
                  time.monotonic() - now)
         if key:
             if len(known) > 5000:
                 known.clear()
             known[key] = (mid, now + (1800 if mid else 300), None if session_id else tool_use_id)
-        return as_member(conn, p, mid) if mid else p
+        if mid:
+            return as_member(conn, p, mid)
+        if strict:
+            raise ToolError(f"The board couldn't tell which Claude Code session this call came from (it asks the "
+                            f"machine's agent, which checks session transcripts), so it didn't do it rather than "
+                            f"act as @{p.handle}. Try again in a moment. A machine whose sessions the board can't "
+                            "look up needs its own token (`mb member add`).")
+        return p
+
+    def shared_token(conn, member_id: int) -> bool:
+        """A token many sessions use (it has sessions of its own as members): @claude's, a project's."""
+        return conn.execute("SELECT 1 FROM members WHERE parent_id = ? LIMIT 1", (member_id,)).fetchone() is not None
 
     def as_member(conn, p, member_id: int):
         m = board.member(conn, member_id)

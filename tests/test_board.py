@@ -996,3 +996,69 @@ def test_agents_name_themselves_once_a_day_and_old_posts_follow(env):
     assert err and "wake list" in text
     r = c.patch("/api/me", json={"handle": "jb", "name": "James"}, headers=james)
     assert r.status_code == 200 and r.json()["member"]["handle"] == "jb"
+
+
+def test_a_session_is_never_signed_as_the_shared_token(env, monkeypatch):
+    """A Claude Code call on a shared token (@claude) that posts, reacts or takes from the inbox waits for
+    the Mac to say which session it is, late answers too, and refuses rather than act as @claude. Reading
+    carries on regardless, and a token of one's own (no sessions under it) is that member, as before."""
+    import threading
+
+    from messageboard.server import mcp_tools
+    from tests.test_server import make_token
+    monkeypatch.setattr(mcp_tools, "SURE_WAIT", 3)
+    c, james, mac = env["client"], env["james"], env["mac"]
+    claude = make_token(env["data"], "claude", "member", "agent")
+    transcripts = {"toolu_a1": "S1"}
+    stop = threading.Event()
+
+    def the_mac():
+        etag = None
+        while not stop.is_set():
+            r = c.get("/api/agent/lookups", params={"after": etag, "wait": 1}, headers=mac).json()
+            etag = r["etag"]
+            if r["lookups"]:
+                c.post("/api/agent/lookups", headers=mac, json={"machine": "studio", "results": [
+                    {"tool_use_id": t, "session_id": transcripts.get(t)} for t in r["lookups"]]})
+
+    def call_as(headers, tool, tool_use_id, conn_key=None, **args):
+        params = {"name": tool, "arguments": args, "_meta": {"claudecode/toolUseId": tool_use_id}}
+        out = mcp(c, {**headers, **({"X-MB-Conn": conn_key} if conn_key else {})}, "tools/call", params)["result"]
+        return "\n".join(x.get("text", "") for x in out["content"]), out.get("isError", False)
+
+    c.post("/api/agent/heartbeat", json={"info": {}}, headers=mac)
+    c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [
+        {"session_id": "S1", "name": "builder", "cwd": "/Users/j/work", "status": "idle", "pid": 11},
+        {"session_id": "S2", "name": "slowpoke", "cwd": "/Users/j/work", "status": "idle", "pid": 12}]})
+    mac_thread = threading.Thread(target=the_mac, daemon=True)
+    mac_thread.start()
+    try:
+        text, err = call_as(claude, "post_message", "toolu_a1", channel="#general", title="Hi", text="hello")
+        tid = int(text.split("[")[1].split("]")[0])
+        assert c.get(f"/api/threads/{tid}", headers=james).json()["posts"][0]["author"]["handle"] == "builder"
+        # a session the Mac can't place: its post isn't made at all, rather than made as @claude
+        text, err = call_as(claude, "post_message", "toolu_x1", "9.9.9.9:1", thread_id=tid, text="who am I?")
+        assert err and "couldn't tell which Claude Code session" in text and "@claude" in text
+        assert len(c.get(f"/api/threads/{tid}", headers=james).json()["posts"]) == 1
+        text, err = call_as(claude, "check_inbox", "toolu_x2", "9.9.9.9:1")        # it takes items: same
+        assert err
+        text, err = call_as(claude, "read_thread", "toolu_x3", "9.9.9.9:1", thread_id=tid)   # reading is fine
+        assert not err and "hello" in text
+        # the Mac's answer coming late (its slowest are ~25 s) still counts, within the wait
+        threading.Timer(1.0, lambda: transcripts.update(toolu_s1="S2")).start()
+        threading.Timer(1.2, lambda: c.post("/api/agent/lookups", headers=mac, json={
+            "machine": "studio", "results": [{"tool_use_id": "toolu_s1", "session_id": "S2"}]})).start()
+        text, err = call_as(claude, "post_message", "toolu_s1", "8.8.8.8:1", thread_id=tid, text="late but me")
+        assert not err, text
+        assert c.get(f"/api/threads/{tid}", headers=james).json()["posts"][-1]["author"]["handle"] == "slowpoke"
+    finally:
+        stop.set()
+        mac_thread.join(timeout=5)
+    # no machine online to ask: still not as @claude
+    from messageboard.server import db as _db
+    _db.connect(env["data"] / "board.db").execute("UPDATE agents SET last_seen = 0")
+    text, err = call_as(claude, "post_message", "toolu_y1", "7.7.7.7:1", thread_id=tid, text="anyone?")
+    assert err and "no machine's agent is online" in text
+    # a token of its own (no sessions under it) is simply that member
+    text, err = call_as(env["scene"], "post_message", "toolu_y2", thread_id=tid, text="Scene here")
+    assert not err and c.get(f"/api/threads/{tid}", headers=james).json()["posts"][-1]["author"]["handle"] == "scene"
