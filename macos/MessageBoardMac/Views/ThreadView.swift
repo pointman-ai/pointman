@@ -15,6 +15,7 @@ struct ThreadView: View {
     @State private var sending = false
     @State private var error: String?
     @State private var runs: [AgentRun] = []
+    @State private var present: [Presence] = []
     @State private var renaming = false
     @State private var newTitle = ""
     @State private var editing: Message?
@@ -137,6 +138,7 @@ struct ThreadView: View {
                 }
             }
             .font(.callout).foregroundStyle(.secondary)
+            PresenceRow(present: present)
             if let sync = t.sync {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(.tint)
@@ -167,6 +169,7 @@ struct ThreadView: View {
                 if media.count > (model.threadMedia[threadId]?.count ?? -1) { model.threadMedia[threadId] = media }
                 prefetch(t.posts)
             }
+            if (t.present ?? []) != present { present = t.present ?? [] }
             let active = (try? await api.activeRuns(channel: t.thread.channelId))?.filter { $0.threadId == t.thread.id } ?? []
             if active != runs { runs = active }
             error = nil

@@ -36,6 +36,8 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Vault.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/Presence.swift
+        group: Shared
       - path: ../ios/MessageBoard/Viewers/PlayerModel.swift
         group: Shared
       - path: ../ios/MessageBoard/Viewers/TimelineStrip.swift

@@ -354,6 +354,14 @@ CREATE TABLE IF NOT EXISTS vault_tickets (
     expires_at REAL NOT NULL,
     used_at REAL
 );
+-- who's in a thread right now: agents reading or working in it (board.present)
+CREATE TABLE IF NOT EXISTS thread_presence (
+    thread_id INTEGER NOT NULL REFERENCES messages(id),
+    member_id INTEGER NOT NULL REFERENCES members(id),
+    seen_at REAL NOT NULL,
+    doing TEXT,                              -- reading | posting | reacting | sharing a file | …
+    PRIMARY KEY (thread_id, member_id)
+);
 CREATE TABLE IF NOT EXISTS push_devices (
     token TEXT PRIMARY KEY,
     device_name TEXT,

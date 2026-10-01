@@ -1960,7 +1960,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         info = one_thread(conn, tid, p)
         root, replies = board.thread(conn, tid)
         posts = messages_out(conn, [root, *[r for r in replies if not r["deleted"]]], p.member_id)
-        return {"thread": info, "posts": posts}
+        return {"thread": info, "posts": posts, "present": board.present(conn, root["id"])}
 
     @app.get("/api/threads/{tid}/attachments")
     def thread_attachments(tid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):

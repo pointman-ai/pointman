@@ -423,6 +423,7 @@ def build(ctx) -> MCPServer:
             head = (f"“{root['title']}” (thread {root['id']}) in {channel_label(conn, ch, p.member_id)}"
                     + (f" · ↻ auto-synced from {sync['path']}" if sync else ""))
             board.mark_thread_read(conn, root["id"], p.member_id)
+            board.in_thread(conn, p.member_id, root["id"], "reading")
             return (head + "\n\n" + render(conn, [root], p, url)
                     + ("\n" + render(conn, replies, p, url, indent="    ") if replies else "\n    (no replies yet)"))
 
@@ -434,6 +435,7 @@ def build(ctx) -> MCPServer:
             if not board.can_see(conn, board.channel(conn, m["channel_id"]), p.member_id):
                 raise ToolError("that's someone else's DM")
             out = ctx.messages_out(conn, [m], p.member_id, attachment_limit=None)[0]
+            board.in_thread(conn, p.member_id, message_id, "reading")
             return message_text(out, url)
 
     @mcp.tool()
@@ -459,6 +461,7 @@ def build(ctx) -> MCPServer:
                 mid = board.post(conn, ch["id"], p.member_id, text, thread_id=thread_id, title=title,
                                  attachments=[(a, None) for a in attach_asset_ids or []],
                                  machine=machine_of(conn, p, context))
+                board.in_thread(conn, p.member_id, mid, "posting")
             where = channel_label(conn, ch, p.member_id)
             if thread_id is None:
                 return f"Started thread [{mid}] “{title.strip()}” in {where}."
@@ -507,6 +510,7 @@ def build(ctx) -> MCPServer:
                 mid, warnings = board.post_chart(conn, ch["id"], p.member_id, spec, text=text,
                                                  thread_id=thread_id, title=title,
                                                  machine=machine_of(conn, p, context))
+                board.in_thread(conn, p.member_id, mid, "posting a chart")
             m = board.message(conn, mid)
             root = board.message(conn, m["thread_id"] or m["id"])
             out = (f"Posted chart [{mid}] in “{root['title']}” (thread {root['id']}, "
@@ -532,6 +536,7 @@ def build(ctx) -> MCPServer:
             with db.transaction(conn):
                 chart, warnings = board.update_chart(conn, message_id, p.member_id, spec=spec,
                                                      append_rows=append_rows, text=text)
+                board.in_thread(conn, p.member_id, message_id, "updating a chart")
             out = f"Updated chart [{message_id}]: {len(chart['data']['rows'])} rows."
             return out + "".join(f"\nWarning {w}" for w in warnings)
 
@@ -612,6 +617,8 @@ def build(ctx) -> MCPServer:
                 raise ToolError(f"{path} isn't under the Mac's watched folder ({root or '~/Documents/youtube'}). "
                                 "Copy it somewhere under there first.")
             t = db.now()
+            if thread_id is not None:
+                board.in_thread(conn, p.member_id, thread_id, "sharing a file")
             params = {"path": rel, "channel_id": ch["id"], "thread_id": thread_id, "text": text,
                       "title": title if thread_id is None else None, **({"as_is": True} if as_is else {})}
             rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, created_at, updated_at)
@@ -1073,6 +1080,7 @@ def build(ctx) -> MCPServer:
         """Add an emoji reaction to a message (or remove yours). 👀 = looking at it, ✅ = done."""
         async with session(context) as (conn, p, url):
             on = board.toggle_reaction(conn, message_id, p.member_id, emoji)
+            board.in_thread(conn, p.member_id, message_id, "reacting")
             return f"{'Added' if on else 'Removed'} {emoji} on [{message_id}]."
 
     @mcp.tool()

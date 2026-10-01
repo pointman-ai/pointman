@@ -905,3 +905,35 @@ def test_every_open_session_with_board_access_can_be_mentioned(env):
     c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": []})
     got = {m["handle"]: m for m in c.get("/api/mention-candidates", headers=james).json()["members"]}
     assert not got["message-board-56"]["active"]
+
+
+def test_agents_show_in_a_thread_for_a_while_after_reading_or_working_in_it(env, monkeypatch):
+    """An agent that reads or posts in a thread shows at the top of it for a couple of minutes,
+    as a person would; a woken session working there shows what it's doing."""
+    from messageboard.server import board as board_mod, db as _db
+    c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
+    general = channel_id(c, james, "general")
+    tid = c.post(f"/api/channels/{general}/threads", json={"title": "Loft", "body": "Too blue?"}, headers=james).json()["id"]
+    assert c.get(f"/api/threads/{tid}", headers=james).json()["present"] == []
+    call(c, scene, "read_thread", thread_id=tid)
+    here = c.get(f"/api/threads/{tid}", headers=james).json()["present"]
+    assert [(p["handle"], p["doing"], p["working"]) for p in here] == [("scene", "reading", False)]
+    assert here[0]["until"] - here[0]["seen_at"] == board_mod.PRESENCE_SECONDS
+    call(c, env["editor"], "post_message", thread_id=tid, text="Warmer")
+    assert {p["handle"]: p["doing"] for p in c.get(f"/api/threads/{tid}", headers=james).json()["present"]} == \
+        {"scene": "reading", "editor": "posting"}
+    # a person reading through MCP isn't shown (the app is for watching agents)
+    call(c, james, "read_thread", thread_id=tid)
+    assert "james" not in [p["handle"] for p in c.get(f"/api/threads/{tid}", headers=james).json()["present"]]
+    # it lingers, then goes
+    later = _db.now() + board_mod.PRESENCE_SECONDS + 1
+    monkeypatch.setattr(_db, "now", lambda: later)
+    assert c.get(f"/api/threads/{tid}", headers=james).json()["present"] == []
+    monkeypatch.undo()
+    # a woken session working in the thread shows while it runs, with what it's doing
+    run = c.post("/api/runs", headers=mac, json={"handle": "scene", "message_id": tid, "session_id": "S9"}).json()
+    conn = _db.connect(env["data"] / "board.db")
+    conn.execute("UPDATE agent_runs SET activity = 'Rendering the loft' WHERE id = ?", (run["id"],))
+    conn.close()
+    scene_here = next(p for p in c.get(f"/api/threads/{tid}", headers=james).json()["present"] if p["handle"] == "scene")
+    assert scene_here["working"] and scene_here["doing"] == "Rendering the loft"

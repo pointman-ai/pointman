@@ -111,6 +111,49 @@ def touch(conn, member_id: int) -> None:
     conn.execute("UPDATE members SET last_seen = ? WHERE id = ?", (db.now(), member_id))
 
 
+# ---------------------------------------------------------------- who's in a thread
+
+# how long an agent shows as being in a thread after it last read or did something there: reads
+# take a moment, so its face lingers, the way a person's would
+PRESENCE_SECONDS = 120
+_PRESENCE_REWRITE = 20         # don't rewrite a row more often than this (each write wakes the apps)
+
+
+def in_thread(conn, member_id: int, message_id: int, doing: str) -> None:
+    """A member read or did something in the thread a message belongs to."""
+    row = conn.execute("SELECT thread_id, id FROM messages WHERE id = ?", (message_id,)).fetchone()
+    if row is None:
+        return
+    tid, now = row["thread_id"] or row["id"], db.now()
+    old = conn.execute("SELECT seen_at, doing FROM thread_presence WHERE thread_id = ? AND member_id = ?",
+                       (tid, member_id)).fetchone()
+    if old and old["doing"] == doing and now - old["seen_at"] < _PRESENCE_REWRITE:
+        return
+    conn.execute("""INSERT INTO thread_presence (thread_id, member_id, seen_at, doing) VALUES (?, ?, ?, ?)
+                    ON CONFLICT (thread_id, member_id) DO UPDATE SET seen_at = excluded.seen_at,
+                    doing = excluded.doing""", (tid, member_id, now, doing))
+
+
+def present(conn, thread_id: int) -> list[dict]:
+    """Agents in a thread now: a woken session working there (with what it's doing), or one that
+    read or did something there in the last PRESENCE_SECONDS. `until` is when its face goes."""
+    now = db.now()
+    out: dict[int, dict] = {}
+    for r in conn.execute("""SELECT r.member_id, r.activity, m.handle, m.name FROM agent_runs r
+                             JOIN members m ON m.id = r.member_id
+                             WHERE r.thread_id = ? AND r.status IN ('running', 'cancelling')""", (thread_id,)):
+        out[r["member_id"]] = {"handle": r["handle"], "name": r["name"], "doing": r["activity"] or "working",
+                               "working": True, "seen_at": now, "until": now + PRESENCE_SECONDS}
+    for r in conn.execute("""SELECT p.member_id, p.seen_at, p.doing, m.handle, m.name, m.kind FROM thread_presence p
+                             JOIN members m ON m.id = p.member_id
+                             WHERE p.thread_id = ? AND p.seen_at > ? ORDER BY p.seen_at DESC""",
+                          (thread_id, now - PRESENCE_SECONDS)):
+        if r["member_id"] not in out and r["kind"] == "agent":
+            out[r["member_id"]] = {"handle": r["handle"], "name": r["name"], "doing": r["doing"], "working": False,
+                                   "seen_at": r["seen_at"], "until": r["seen_at"] + PRESENCE_SECONDS}
+    return list(out.values())
+
+
 # ---------------------------------------------------------------- channels
 
 

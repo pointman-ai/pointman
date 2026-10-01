@@ -623,7 +623,7 @@ struct PendingChip: View {
 
 // MARK: - agents at work
 
-/// "Scene is working on this…" while a woken agent's session runs, with Stop.
+/// "Scene: Rendering the loft" (or "Scene is working on this…") while a woken agent's session runs, with Stop.
 struct WorkingRow: View {
     @Environment(AppModel.self) private var model
     let run: AgentRun
@@ -634,9 +634,9 @@ struct WorkingRow: View {
             HStack(spacing: 10) {
                 Avatar(member: model.members.first { $0.handle == run.handle }, size: 28)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(run.status == "cancelling" ? "Stopping \(run.name)…" : "\(run.name) is working on this…")
+                    Text(run.headline)
                         .font(.subheadline.weight(.medium))
-                    Text(run.progress).font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(2)
+                    Text(run.detail).font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(2)
                 }
                 Spacer()
                 if run.status == "running" {

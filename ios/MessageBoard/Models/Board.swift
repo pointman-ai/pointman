@@ -180,6 +180,20 @@ struct ThreadPage: Codable {
 struct ThreadDetail: Codable {
     let thread: ForumThread
     let posts: [Message]
+    var present: [Presence]? = nil
+}
+
+/// An agent in a thread now: reading it, posting, or a woken session working there. Its face
+/// stays at the top of the thread until `until`, a couple of minutes after it last did something.
+struct Presence: Codable, Hashable, Identifiable {
+    let handle: String
+    let name: String
+    let doing: String?
+    let working: Bool
+    let seenAt: Double
+    let until: Double
+    var id: String { handle }
+    var label: String { "\(name): \(doing ?? "here")" }
 }
 
 struct Attachment: Codable, Hashable {
@@ -326,6 +340,18 @@ struct AgentRun: Codable, Hashable, Identifiable {
 
     var isActive: Bool { status == "running" || status == "cancelling" }
     var elapsed: Double { (finishedAt ?? Date().timeIntervalSince1970) - startedAt }
+    /// What it's doing, when the Mac can see that ("Scene: Running the tests"), else the plain line.
+    var headline: String {
+        if status == "cancelling" { return "Stopping \(name)…" }
+        if let activity, !activity.isEmpty { return "\(name): \(activity)" }
+        return "\(name) is working on this…"
+    }
+    /// "7:12 · 29 steps" under the headline.
+    var detail: String {
+        var bits = [Fmt.timecode(elapsed)]
+        if let steps, steps > 0 { bits.append(steps == 1 ? "1 step" : "\(steps) steps") }
+        return bits.joined(separator: " · ")
+    }
     /// "7:12 · Running the tests · 29 steps" while it works.
     var progress: String {
         var bits = [Fmt.timecode(elapsed)]
