@@ -24,6 +24,8 @@ def entry(t: float, msg_id: str | None = None, model: str = "claude-opus-5-5", o
 
 def test_tokens_and_working_time_from_transcripts(tmp_path):
     now = time.time()
+    if int(now // 3600) != int((now + 100) // 3600):
+        now = (now // 3600 + 1) * 3600 + 1        # rows are per hour: keep this test's entries in one
     folder = tmp_path / "-Users-j-message-board"
     folder.mkdir()
     t = folder / "S1.jsonl"
