@@ -51,6 +51,8 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/PostBody.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/PostTables.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/Estimate.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/DecisionCard.swift

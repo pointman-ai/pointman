@@ -107,6 +107,38 @@ final class RenderTests: XCTestCase {
         }
     }
 
+    /// Tables in posts: shipwright's router and Postgres results ([1262], [1106] in thread 868).
+    func testRenderTables() throws {
+        let router = """
+        @james the router test is done.
+        
+        **On the server's CPU** (one core, the same 74 test posts):
+        
+        | | Per decision (p50) | Right | Same pick as today |
+        |---|---|---|---|
+        | Today (PyTorch) | 3.2 s | 57 | |
+        | int8 (ONNX) | **1.5 s** | 50 | 46 |
+        
+        - **int8 is 2.2× faster, but loses accuracy here.** It changed 28 of 74 picks.
+        """
+        let postgres = """
+        **Speed, on the live board's data:**
+        
+        | | SQLite | Postgres |
+        |---|---|---|
+        | `/api/changes` summary | 2.3 ms | 7.9 ms |
+        | inbox / a thread / a reply | 0.2 / 0.55 / 0.1 ms | 0.3 / 0.5 / 0.4 ms |
+        | **A commit waking the apps' long polls** | **62 ms** (polled) | **4.8 ms** (`NOTIFY`) |
+        
+        - **Everything stays in milliseconds,** next to about 250 ms of network to the phone.
+        """
+        let posts = try [decode(Message.self, message(1262, by: shipwright, router, ago: 600)),
+                         decode(Message.self, message(1106, by: shipwright, postgres, ago: 300))]
+        try render("tables", VStack(alignment: .leading, spacing: 0) {
+            ForEach(posts) { MessageRow(message: $0, inThread: true, highlighted: true) }
+        })
+    }
+
     func testRenderInbox() throws { try render("inbox", try inbox()) }
 
     /// Loading, can't load, offline, and a stale screen's banner.

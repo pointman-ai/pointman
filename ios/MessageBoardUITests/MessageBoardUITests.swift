@@ -501,6 +501,19 @@ final class MessageBoardUITests: XCTestCase {
         app.buttons["Copy link"].tap()
     }
 
+    /// Tables in a thread, at the default text size and the largest (where each row stacks).
+    /// Needs a thread whose posts have markdown tables (DAILIES_THREAD).
+    func testTablesInAThread() throws {
+        for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryAccessibilityXXXL"] {
+            let app = try launch(["-DailiesThread", env["DAILIES_THREAD"] ?? "1", "-UIPreferredContentSizeCategoryName", size])
+            let cell = app.staticTexts["Today (PyTorch)"]
+            for _ in 0..<8 where !(cell.exists && cell.isHittable) { app.swipeDown() }
+            XCTAssertTrue(cell.waitForExistence(timeout: 15), "the table's cells are text")
+            shot(app, "tables-\(size)")
+            app.terminate()
+        }
+    }
+
     /// /spawn: picking a machine shows its folders straight away; typing part of a path narrows
     /// them; a chip puts in the whole path. Needs a board whose machines have sessions in folders.
     func testSpawnSuggestsFolders() throws {

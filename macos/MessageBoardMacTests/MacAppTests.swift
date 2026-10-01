@@ -573,6 +573,96 @@ final class PostShapeTests: XCTestCase {
     }
 }
 
+/// Markdown tables in posts (PostTables.swift, shared with iOS).
+final class PostTableTests: XCTestCase {
+    static let router = """
+    @james the router test is done.
+    
+    **On the server's CPU** (one core, the same 74 test posts):
+    
+    | | Per decision (p50) | Right | Same pick as today |
+    |---|---|---|---|
+    | Today (PyTorch) | 3.2 s | 57 | |
+    | int8 (ONNX) | **1.5 s** | 50 | 46 |
+    
+    - **int8 is 2.2× faster, but loses accuracy here.** It changed 28 of 74 picks.
+    """
+    static let postgres = """
+    **Speed, on the live board's data:**
+    
+    | | SQLite | Postgres |
+    |---|---|---|
+    | `/api/changes` summary | 2.3 ms | 7.9 ms |
+    | inbox / a thread / a reply | 0.2 / 0.55 / 0.1 ms | 0.3 / 0.5 / 0.4 ms |
+    | **A commit waking the apps' long polls** | **62 ms** (polled) | **4.8 ms** (`NOTIFY`) |
+    
+    - **Everything stays in milliseconds,** next to about 250 ms of network to the phone.
+    """
+
+    func testATableSplitsThePost() throws {
+        let parts = PostSegments.split(Self.router)
+        XCTAssertEqual(parts.count, 3)
+        guard case .table(let t) = parts[1] else { return XCTFail("the second part is the table") }
+        XCTAssertEqual(t.header, ["", "Per decision (p50)", "Right", "Same pick as today"])
+        XCTAssertEqual(t.rows, [["Today (PyTorch)", "3.2 s", "57", ""], ["int8 (ONNX)", "**1.5 s**", "50", "46"]])
+        XCTAssertEqual(parts[0], .text("@james the router test is done.\n\n**On the server's CPU** (one core, the same 74 test posts):"))
+        XCTAssertEqual(parts[2], .text("- **int8 is 2.2× faster, but loses accuracy here.** It changed 28 of 74 picks."))
+    }
+
+    func testCellsAlignmentAndEdges() {
+        XCTAssertEqual(PostSegments.cells("| a \\| b | `c` |"), ["a | b", "`c`"])
+        XCTAssertEqual(PostSegments.delimiters("|:--|:-:|--:|"), [.leading, .center, .trailing])
+        XCTAssertNil(PostSegments.delimiters("---"))                                  // a rule, not a table
+        XCTAssertNil(PostSegments.delimiters("| a | b |"))
+        // short rows are padded, long ones cut to the header
+        guard case .table(let t) = PostSegments.split("a | b\n--|--\n1 |\n1 | 2 | 3")[0] else { return XCTFail() }
+        XCTAssertEqual(t.rows, [["1", ""], ["1", "2"]])
+    }
+
+    func testNotTables() {
+        let plain = "Cost | time: about the same.\nNo table here."
+        XCTAssertEqual(PostSegments.split(plain), [.text(plain)])
+        let fenced = "```\n| a | b |\n|---|---|\n| 1 | 2 |\n```"
+        XCTAssertEqual(PostSegments.split(fenced), [.text(fenced)])
+        XCTAssertEqual(PostSegments.split("Looks good"), [.text("Looks good")])
+    }
+
+    func testFoldingCountsRows() {
+        let parts = PostSegments.split(Self.router)
+        let iPhone = PostShape.shown(parts, folded: true, charsPerLine: 40)
+        XCTAssertEqual(iPhone.count, 2)                // the text and all of the table: 8 lines
+        XCTAssertNil(iPhone[1].rows)
+        let narrow = PostShape.shown(parts, folded: true, charsPerLine: 20)
+        XCTAssertEqual(narrow.count, 2)                // the text, then the table cut to its first row
+        XCTAssertEqual(narrow[1].rows, 1)
+        XCTAssertEqual(PostShape.shown(parts, folded: false).count, 3)
+    }
+
+    /// Both posts, light and dark, at 640 wide and at 380 (where the columns wrap).
+    @MainActor func testRenderTables() throws {
+        let model = AppModel()
+        let agent = Member(id: 3, handle: "shipwright", name: "Shipwright", kind: "agent", description: nil, lastSeen: nil, wake: nil)
+        func message(_ id: Int, _ body: String) -> Message {
+            Message(id: id, channelId: 1, threadId: 1, author: agent, body: body, kind: "message", meta: [:],
+                    createdAt: 1_790_000_000 + Double(id) * 400, editedAt: nil, deleted: false, replyCount: 0,
+                    lastReplyAt: nil, attachments: [], attachmentCount: 0, reactions: [], mentions: [])
+        }
+        for (scheme, width) in [(ColorScheme.light, CGFloat(640)), (.dark, 640), (.light, 380)] {
+            let view = VStack(alignment: .leading, spacing: 0) {
+                MessageRow(message: message(1262, Self.router), highlighted: true)
+                MessageRow(message: message(1106, Self.postgres), highlighted: true)
+            }
+            .frame(width: width, alignment: .leading).padding(.vertical, 8)
+            .environment(model)
+            .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
+            logPNG("tables-\(scheme)-\(Int(width))", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
+        }
+    }
+}
+
 /// ⌘K: what matches what's typed, best first (Jump, in JumpSheet.swift).
 final class JumpTests: XCTestCase {
     private func member(_ id: Int, _ handle: String, _ name: String, kind: String = "agent") -> Member {

@@ -1,0 +1,313 @@
+import SwiftUI
+
+// Markdown tables in posts, drawn as tables: a bold header on a light strip, a line between rows,
+// columns as wide as their cells. When that's wider than the post, the widest columns wrap first,
+// never narrower than their longest word; if even that doesn't fit (many columns, or the largest
+// text sizes), each row stacks: its first cell in bold, then "Header: value" lines. Shared with
+// the Mac (SwiftUI only).
+
+/// A GitHub-style table: `| a | b |`, then `|---|:--:|`, then its rows.
+struct MarkdownTable: Equatable {
+    enum Align: Equatable { case leading, center, trailing }
+
+    var header: [String]
+    var align: [Align]
+    var rows: [[String]]
+}
+
+/// A post's text, cut where tables start and end.
+enum PostSegment: Equatable {
+    case text(String)
+    case table(MarkdownTable)
+}
+
+enum PostSegments {
+    /// The post as text and tables, in order. A post with no table is one `.text`, unchanged.
+    static func split(_ body: String) -> [PostSegment] {
+        guard body.contains("|") else { return [.text(body)] }
+        let lines = body.components(separatedBy: "\n")
+        var out: [PostSegment] = []
+        var text: [String] = []
+        var fenced = false
+        var found = false
+        var i = 0
+
+        func flush() {
+            let t = text.joined(separator: "\n").trimmingCharacters(in: .newlines)
+            if !t.trimmingCharacters(in: .whitespaces).isEmpty { out.append(.text(t)) }
+            text = []
+        }
+
+        while i < lines.count {
+            let line = lines[i].trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("```") || line.hasPrefix("~~~") { fenced.toggle() }
+            if !fenced, line.contains("|"), i + 1 < lines.count, let align = delimiters(lines[i + 1]),
+               cells(line).count == align.count {
+                flush()
+                let header = cells(line)
+                var rows: [[String]] = []
+                var j = i + 2
+                while j < lines.count {
+                    let row = lines[j].trimmingCharacters(in: .whitespaces)
+                    if row.isEmpty || !row.contains("|") { break }
+                    var c = Array(cells(row).prefix(header.count))
+                    while c.count < header.count { c.append("") }
+                    rows.append(c)
+                    j += 1
+                }
+                out.append(.table(MarkdownTable(header: header, align: align, rows: rows)))
+                found = true
+                i = j
+                continue
+            }
+            text.append(lines[i])
+            i += 1
+        }
+        flush()
+        return found ? out : [.text(body)]
+    }
+
+    /// A row's cells: between the pipes, trimmed; `\|` is a pipe inside a cell.
+    static func cells(_ line: String) -> [String] {
+        var s = Substring(line.trimmingCharacters(in: .whitespaces))
+        if s.hasPrefix("|") { s = s.dropFirst() }
+        if s.hasSuffix("|") && !s.hasSuffix("\\|") { s = s.dropLast() }
+        var out: [String] = []
+        var cell = ""
+        var escaped = false
+        for ch in s {
+            if ch == "|" && !escaped {
+                out.append(cell)
+                cell = ""
+            } else if ch == "|" {
+                cell.removeLast()
+                cell.append(ch)
+            } else {
+                cell.append(ch)
+            }
+            escaped = ch == "\\"
+        }
+        out.append(cell)
+        return out.map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
+    /// The line under a table's header (`|---|:--:|--:|`): each column's alignment, or nil if it isn't one.
+    static func delimiters(_ line: String) -> [MarkdownTable.Align]? {
+        let line = line.trimmingCharacters(in: .whitespaces)
+        guard line.contains("|"), line.contains("-") else { return nil }
+        var out: [MarkdownTable.Align] = []
+        for cell in cells(line) {
+            let dashes = cell.trimmingCharacters(in: CharacterSet(charactersIn: ":"))
+            guard !dashes.isEmpty, dashes.allSatisfy({ $0 == "-" }) else { return nil }
+            let left = cell.hasPrefix(":"), right = cell.hasSuffix(":")
+            out.append(left && right ? .center : right ? .trailing : .leading)
+        }
+        return out
+    }
+}
+
+/// A table in a post. `rows` shows only the first few (a folded post).
+struct PostTable: View {
+    @Environment(AppModel.self) private var model: AppModel?
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let table: MarkdownTable
+    var rows: Int? = nil
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            grid
+            stacked
+        }
+        .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(.separator))
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var shown: [[String]] { rows.map { Array(table.rows.prefix($0)) } ?? table.rows }
+
+    private var grid: some View {
+        let shown = shown
+        let me = model?.me?.handle
+        let font = TableCell.measuring(typeSize)
+        return TableLayout(columns: table.header.count, floors: floors(font),
+                           cap: min(TableCell.wrapAt * font.pointSize, TableCell.widest)) {
+            ForEach(Array(table.header.enumerated()), id: \.offset) { c, cell in
+                TableCell(text: MessageText.attributed(cell, me: me), column: nil, align: align(c),
+                          header: true, last: shown.isEmpty)
+            }
+            ForEach(Array(shown.enumerated()), id: \.offset) { r, row in
+                ForEach(Array(row.enumerated()), id: \.offset) { c, cell in
+                    TableCell(text: MessageText.attributed(cell, me: me), column: table.header[c], align: align(c),
+                              header: false, last: r == shown.count - 1)
+                }
+            }
+        }
+    }
+
+    /// Too wide to fit: a block per row, its first cell as the title, then the rest by their headers.
+    private var stacked: some View {
+        let shown = shown
+        let me = model?.me?.handle
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(shown.enumerated()), id: \.offset) { r, row in
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    if let first = row.first, !first.isEmpty {
+                        Text(MessageText.attributed(first, me: me)).font(TableCell.font.weight(.semibold))
+                    }
+                    ForEach(Array(row.enumerated().dropFirst()), id: \.offset) { c, cell in
+                        if !cell.isEmpty {
+                            (Text(table.header[c].isEmpty ? "" : table.header[c] + ": ").foregroundStyle(.secondary)
+                             + Text(MessageText.attributed(cell, me: me)))
+                                .font(TableCell.font)
+                        }
+                    }
+                }
+                .padding(.horizontal, Space.s).padding(.vertical, Space.s)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .bottom) { if r < shown.count - 1 { Divider() } }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    /// Each column's narrowest: its longest word (in the header's weight, so a little over), padded.
+    private func floors(_ font: TableCell.PlatformFont) -> [CGFloat] {
+        var out = Array(repeating: CGFloat(0), count: table.header.count)
+        for row in [table.header] + table.rows {
+            for (c, cell) in row.enumerated() where c < out.count {
+                let plain = String(MessageText.attributed(cell).characters)
+                for word in plain.split(whereSeparator: \.isWhitespace) {
+                    let w = (String(word) as NSString).size(withAttributes: [.font: font]).width
+                    out[c] = max(out[c], (w + 2 * Space.s + 1).rounded(.up))
+                }
+            }
+        }
+        return out
+    }
+
+    private func align(_ column: Int) -> MarkdownTable.Align {
+        column < table.align.count ? table.align[column] : .leading
+    }
+}
+
+private struct TableCell: View {
+    /// how wide a cell grows before it wraps: in ems, and at most (the largest text sizes)
+    #if os(macOS)
+    static let wrapAt: CGFloat = 24, widest: CGFloat = 480
+    #else
+    static let wrapAt: CGFloat = 15, widest: CGFloat = 260
+    #endif
+
+    #if os(macOS)
+    typealias PlatformFont = NSFont
+    /// The cells' font in the header's weight, for measuring words.
+    static func measuring(_ size: DynamicTypeSize) -> NSFont {
+        .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .body).pointSize, weight: .semibold)
+    }
+    #else
+    typealias PlatformFont = UIFont
+    static func measuring(_ size: DynamicTypeSize) -> UIFont {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
+        return .systemFont(ofSize: UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traits).pointSize,
+                           weight: .semibold)
+    }
+    #endif
+
+    let text: AttributedString
+    /// the column's header, said before the cell by VoiceOver
+    let column: String?
+    let align: MarkdownTable.Align
+    let header: Bool
+    let last: Bool
+
+    #if os(macOS)
+    static let font = Font.body
+    private let vertical = Space.xs                         // a Finder list row
+    #else
+    static let font = Font.subheadline
+    private let vertical = Space.s
+    #endif
+
+    var body: some View {
+        let plain = String(text.characters)
+        Text(text)
+            .font(header ? Self.font.weight(.semibold) : Self.font)
+            .monospacedDigit()
+            .multilineTextAlignment(align == .trailing ? .trailing : align == .center ? .center : .leading)
+            .padding(.horizontal, Space.s).padding(.vertical, vertical)
+            .frame(maxWidth: .infinity, maxHeight: .infinity,
+                   alignment: align == .trailing ? .topTrailing : align == .center ? .top : .topLeading)
+            .background(header ? Color.primary.opacity(Fill.card) : Color.clear)
+            .overlay(alignment: .bottom) { if !last { Divider() } }
+            .accessibilityLabel(header || (column ?? "").isEmpty ? plain : "\(column ?? ""): \(plain)")
+            .accessibilityAddTraits(header ? .isHeader : [])
+            .accessibilityHidden(plain.isEmpty)
+    }
+}
+
+/// Cells in rows. Each column is as wide as its widest cell (up to `cap`, past which a cell wraps).
+/// Fitting a narrower post, the widest columns give way first, down to their `floors` (the longest
+/// word); the ideal width it reports is that narrowest, so ViewThatFits only stacks a table that
+/// can't fit.
+private struct TableLayout: Layout {
+    let columns: Int
+    let floors: [CGFloat]
+    let cap: CGFloat
+
+    func makeCache(subviews: Subviews) -> [CGFloat] {
+        var natural = Array(repeating: CGFloat(0), count: max(columns, 1))
+        for (i, cell) in subviews.enumerated() {
+            let w = min(cap, cell.sizeThatFits(.unspecified).width.rounded(.up))
+            natural[i % columns] = max(natural[i % columns], w)
+        }
+        return natural
+    }
+
+    func updateCache(_ cache: inout [CGFloat], subviews: Subviews) {
+        cache = makeCache(subviews: subviews)
+    }
+
+    private func widths(_ width: CGFloat?, natural: [CGFloat]) -> [CGFloat] {
+        func capped(_ c: CGFloat) -> [CGFloat] {
+            natural.indices.map { min(natural[$0], max(c, $0 < floors.count ? floors[$0] : 0)) }
+        }
+        let narrowest = capped(0)
+        guard let width else { return narrowest }
+        if natural.reduce(0, +) <= width { return natural }
+        if narrowest.reduce(0, +) >= width { return narrowest }
+        var lo: CGFloat = 0, hi = natural.max() ?? 0
+        for _ in 0..<20 {
+            let mid = (lo + hi) / 2
+            if capped(mid).reduce(0, +) <= width { lo = mid } else { hi = mid }
+        }
+        return capped(lo.rounded(.down))
+    }
+
+    private func heights(_ widths: [CGFloat], _ subviews: Subviews) -> [CGFloat] {
+        var rows = Array(repeating: CGFloat(0), count: (subviews.count + columns - 1) / max(columns, 1))
+        for (i, cell) in subviews.enumerated() {
+            let h = cell.sizeThatFits(ProposedViewSize(width: widths[i % columns], height: nil)).height
+            rows[i / columns] = max(rows[i / columns], h.rounded(.up))
+        }
+        return rows
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGFloat]) -> CGSize {
+        let w = widths(proposal.width, natural: cache)
+        return CGSize(width: w.reduce(0, +), height: heights(w, subviews).reduce(0, +))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGFloat]) {
+        let w = widths(proposal.width, natural: cache)
+        var y = bounds.minY
+        for (r, h) in heights(w, subviews).enumerated() {
+            var x = bounds.minX
+            for c in 0..<columns where r * columns + c < subviews.count {
+                subviews[r * columns + c].place(at: CGPoint(x: x, y: y), anchor: .topLeading,
+                                                proposal: ProposedViewSize(width: w[c], height: h))
+                x += w[c]
+            }
+            y += h
+        }
+    }
+}
