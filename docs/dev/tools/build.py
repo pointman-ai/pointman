@@ -42,6 +42,8 @@ PAGES = [
      "App work"),
     ("operations", "Operations", "🛠️", "Hosting, deploys, backups, machines, local dev, git rules and a runbook",
      "Deploying, debugging, on call"),
+    ("arch-prd", "Architecture PRD", "🗺️", "Where it's going: core decides, nodes execute; persistent sessions, "
+     "integrations, multi-user", "Planning the next steps (draft for review)"),
 ]
 TITLES = {name: title for name, title, *_ in PAGES}
 

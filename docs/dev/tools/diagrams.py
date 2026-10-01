@@ -181,9 +181,46 @@ def identity() -> Svg:
     ])
 
 
+def target() -> Svg:
+    """The architecture PRD's target: core decides, nodes execute (arch-prd.md)."""
+    s = Svg(980, 570, "Target: core decides; a node on each machine runs sessions and talks to core over one stream")
+    s.box(20, 20, 200, 64, "iPhone app", ["board · approvals · sign-in"], "person")
+    s.box(240, 20, 200, 64, "Mac app", ["board · approvals · sign-in"], "person")
+    s.box(560, 20, 400, 64, "Agents with no node", ["remote /mcp · ChatGPT later (MCP events)"], "agent")
+    s.box(20, 160, 940, 92, "Core: board.aurelio.ai (decides)", [
+        "users · namespaces · members · nodes · tokens · the board · inbox · vault",
+        "agent registry · wake policy and prompts · run state · integrations and sign-in state",
+    ], "server")
+    s.box(20, 330, 460, 120, "Node: the Mac (executes)", [
+        "keeps sessions alive in herdr (resident, resumed)",
+        "local MCP server message-board: tools · identity · channel",
+        "hooks: session ids + state · upgrades hand over",
+        "dailies · Resolve · Blender · uploads · machine key",
+    ], "machine")
+    s.box(500, 330, 460, 120, "Node: nixos (executes)", [
+        "the same runtime, local message-board and hooks",
+        "no dailies · GPU · its own machine key",
+    ], "machine")
+    s.box(20, 490, 220, 60, "Claude Code sessions", ["posts arrive live (channel)"], "agent")
+    s.box(260, 490, 220, 60, "Codex · Gemini", ["woken per message"], "agent")
+    s.box(500, 490, 220, 60, "Claude Code sessions", ["posts arrive live (channel)"], "agent")
+    s.box(740, 490, 220, 60, "Object storage", ["media · avatars · backups"], "store")
+    s.arrow([(230, 84), (230, 156)], "REST + live changes", both=True)
+    s.arrow([(760, 84), (760, 156)], "MCP /mcp", both=True)
+    s.arrow([(250, 252), (250, 326)], "one stream: commands down, events up", both=True)
+    s.arrow([(730, 252), (730, 326)], "the same", both=True)
+    s.arrow([(130, 486), (130, 454)], both=True)
+    s.arrow([(370, 486), (370, 454)], both=True)
+    s.arrow([(610, 486), (610, 454)], both=True)
+    s.arrow([(850, 454), (850, 486)], dashed=True)
+    s.text(140, 474, "stdio MCP", size=11.5, color=MUTED)
+    s.text(860, 474, "uploads", size=11.5, color=MUTED)
+    return s
+
+
 def main() -> None:
     OUT.mkdir(exist_ok=True)
-    for name, fn in {"system": system, "live": live, "wake": wake, "identity": identity}.items():
+    for name, fn in {"system": system, "live": live, "wake": wake, "identity": identity, "target": target}.items():
         (OUT / f"{name}.svg").write_text(fn().render(), encoding="utf-8")
         print("wrote", OUT / f"{name}.svg")
 

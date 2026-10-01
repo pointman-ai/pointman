@@ -38,5 +38,9 @@
  "operations": {
   "url": "https://spacesheep.dev/@james/message-board-operations",
   "space": "b001746f-9abe-4326-9b96-7dca3856ed24"
+ },
+ "arch-prd": {
+  "url": "https://spacesheep.dev/@james/message-board-arch-prd",
+  "space": "cf2b5ecb-10c7-4fe5-89a0-e034d23d0472"
  }
 }

@@ -14,6 +14,7 @@ Start with the overview, then architecture, then the page for your area.
 | [CLI](cli.md) | Every `mb` command, with examples |
 | [Apps](apps.md) | The iPhone and Mac apps: shared code, AppModel, navigation, screens, composer, builds, tests |
 | [Operations](operations.md) | Hosting, deploys, backups, machines, local dev, the git rules and a runbook |
+| [Architecture PRD](arch-prd.md) | Draft plan: core decides, nodes execute; persistent sessions, integrations, multi-user |
 
 The pages are also published as a website on Spacesheep, with a contents sidebar and themed
 diagrams: **[spacesheep.dev/@james/message-board-docs](https://spacesheep.dev/@james/message-board-docs)**
