@@ -173,6 +173,15 @@ def test_heartbeat_index_and_browse(env):
     client.post("/api/agent/heartbeat", json={"info": {"hostname": "mac", "resolve": None}}, headers=agent)
     status = client.get("/api/status", headers=viewer).json()
     assert status["agents"][0]["online"] and status["agents"][0]["info"]["hostname"] == "mac"
+    # the same heartbeat again within 30 s isn't written (every write wakes every long poll); a changed one is
+    seen = status["agents"][0]["last_seen"]
+    time.sleep(0.01)
+    client.post("/api/agent/heartbeat", json={"info": {"hostname": "mac", "resolve": None}}, headers=agent)
+    assert client.get("/api/status", headers=viewer).json()["agents"][0]["last_seen"] == seen
+    client.post("/api/agent/heartbeat", json={"info": {"hostname": "mac", "resolve": {"connected": True}}},
+                headers=agent)
+    after = client.get("/api/status", headers=viewer).json()["agents"][0]
+    assert after["last_seen"] > seen and after["info"]["resolve"] == {"connected": True}
 
     index = {"root": "/Users/x/youtube", "files": [
         {"path": "jev/raw/C0001.MP4", "size": 100, "mtime": 5, "kind": "video"},

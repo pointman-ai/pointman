@@ -49,6 +49,7 @@ ROLES = {"member": 0, "viewer": 0, "daemon": 1, "agent": 1, "admin": 2}
 KINDS = {"video", "image", "audio", "page", "model", "document", "timeline", "other"}
 REQUEST_KINDS = {"publish", "resolve_render", "resolve_still", "rescan"}
 ONLINE_SECONDS = 90
+HEARTBEAT_WRITE_SECONDS = 30   # a machine's unchanged heartbeat is stored at most this often
 
 
 def plain_image(kind: str, roles: list[str], mimes: list[str | None]) -> bool:
@@ -1503,9 +1504,14 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.post("/api/agent/heartbeat")
     def heartbeat(body: HeartbeatIn, p: Principal = Depends(agent), conn=Depends(get_db)):
-        conn.execute("""INSERT INTO agents (name, last_seen, info) VALUES (?, ?, ?)
-                        ON CONFLICT(name) DO UPDATE SET last_seen = excluded.last_seen, info = excluded.info""",
-                     (p.name, db.now(), db.dumps(body.info)))
+        """A machine's agent, every 10 s. Written when what it says changed, or every 30 s: every write
+        wakes every long poll, and "online" means seen in the last 90 s or more."""
+        info = db.dumps(body.info)
+        row = conn.execute("SELECT last_seen, info FROM agents WHERE name = ?", (p.name,)).fetchone()
+        if row is None or row["info"] != info or db.now() - row["last_seen"] >= HEARTBEAT_WRITE_SECONDS:
+            conn.execute("""INSERT INTO agents (name, last_seen, info) VALUES (?, ?, ?)
+                            ON CONFLICT(name) DO UPDATE SET last_seen = excluded.last_seen, info = excluded.info""",
+                         (p.name, db.now(), info))
         return {"ok": True, "time": db.now()}
 
     # ------------------------------------------------------------ secrets (vault.py): sealed only
