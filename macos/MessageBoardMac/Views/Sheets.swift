@@ -77,6 +77,7 @@ struct NewThreadSheet: View {
         }
         .padding(20)
         .frame(width: 560)
+        .modifier(PasteAttachments(active: true, pending: $pending))     // ⌘V a screenshot or files
         .dropDestination(for: URL.self) { urls, _ in
             guard let api = model.api else { return false }
             for url in urls where url.isFileURL { Uploader.start(url, api: api, into: $pending) }

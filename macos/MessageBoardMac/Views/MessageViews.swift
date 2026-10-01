@@ -460,7 +460,7 @@ struct Composer: View {
                         text += "\n"
                         return .handled
                     }
-                    .onPasteCommand(of: [.fileURL, .png, .tiff]) { providers in paste(providers) }
+                    .modifier(PasteAttachments(active: focused, pending: $pending))
                     .padding(.vertical, 5)
                 Button(action: onSend) {
                     if sending || uploading { ProgressView().controlSize(.small).frame(width: 26, height: 26) } else {
@@ -484,23 +484,6 @@ struct Composer: View {
             for url in urls { Uploader.start(url, api: api, into: $pending) }
         }
         .onAppear { focused = true }
-    }
-
-    private func paste(_ providers: [NSItemProvider]) {
-        guard let api = model.api else { return }
-        for p in providers {
-            if p.hasItemConformingToTypeIdentifier("public.file-url") {
-                _ = p.loadObject(ofClass: URL.self) { url, _ in
-                    guard let url else { return }
-                    Task { @MainActor in Uploader.start(url, api: api, into: $pending) }
-                }
-            } else if p.canLoadObject(ofClass: NSImage.self) {
-                _ = p.loadObject(ofClass: NSImage.self) { image, _ in
-                    guard let image = image as? NSImage else { return }
-                    Task { @MainActor in Uploader.start(image: image, api: api, into: $pending) }
-                }
-            }
-        }
     }
 }
 

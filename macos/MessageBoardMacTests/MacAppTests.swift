@@ -267,4 +267,33 @@ final class MacAppTests: XCTestCase {
         await writer.finishWriting()
         return url
     }
+
+    /// ⌘V in a composer: files and images attach; text, even with a picture of itself, pastes as text.
+    func testWhatPastingAttaches() throws {
+        func board(_ fill: (NSPasteboard) -> Void) -> NSPasteboard {
+            let pb = NSPasteboard(name: .init("test-\(UUID())"))
+            pb.clearContents()
+            fill(pb)
+            return pb
+        }
+        let png = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8,
+                                                 samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                 colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)?
+            .representation(using: .png, properties: [:]))
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("paste-test.txt")
+        try "hi".write(to: file, atomically: true, encoding: .utf8)
+
+        // a screenshot (image only)
+        if case .image = PasteAttachments.attachable(board { $0.setData(png, forType: .png) }) {} else { XCTFail("screenshot") }
+        // "Copy Image" in a browser: the image and its address
+        let copied = board { $0.setData(png, forType: .png); $0.setString("https://example.com/cat.png", forType: .string) }
+        if case .image = PasteAttachments.attachable(copied) {} else { XCTFail("copy image") }
+        // files from Finder (which also put their names on the clipboard as text)
+        let finder = board { pb in pb.writeObjects([file as NSURL]); pb.setString("paste-test.txt", forType: .string) }
+        if case .files(let urls) = PasteAttachments.attachable(finder) { XCTAssertEqual(urls.map(\.lastPathComponent), ["paste-test.txt"]) }
+        else { XCTFail("finder files") }
+        // text, and text that comes with a picture of itself, paste as text
+        XCTAssertNil(PasteAttachments.attachable(board { $0.setString("hello", forType: .string) }))
+        XCTAssertNil(PasteAttachments.attachable(board { $0.setData(png, forType: .png); $0.setString("Q3 total 42", forType: .string) }))
+    }
 }

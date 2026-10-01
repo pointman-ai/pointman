@@ -45,6 +45,19 @@ enum Uploader {
         }
     }
 
+    /// An image pasted from the clipboard (the composer's Paste button): uploaded like a picked photo.
+    static func start(imageData data: Data, api: API, into pending: Binding<[PendingUpload]>) {
+        let upload = PendingUpload(name: "photo.jpg", kind: "image")
+        pending.wrappedValue.append(upload)
+        Task {
+            do {
+                upload.result = try await image(data, api: api, upload: upload)
+            } catch {
+                upload.error = error.localizedDescription
+            }
+        }
+    }
+
     static func image(_ data: Data, api: API, upload: PendingUpload) async throws -> CreatedAttachment {
         guard let original = UIImage(data: data) else { throw UploadError.unreadable }
         let big = original.resized(maxPixel: 4096)

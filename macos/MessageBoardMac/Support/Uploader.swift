@@ -192,3 +192,92 @@ enum Uploader {
         return f.string(from: Date())
     }
 }
+
+// MARK: - pasting files and images
+
+/// ⌘V in a composer attaches what's on the clipboard when it's files (copied in Finder) or an
+/// image (a screenshot, "Copy Image"), the same as dropping them. A text field's own editor takes
+/// ⌘V before SwiftUI's paste command sees it, so this watches key presses in its window while the
+/// composer is active; anything else (plain text, text with a picture of it) pastes as text.
+struct PasteAttachments: ViewModifier {
+    @Environment(AppModel.self) private var model
+    var active: Bool
+    @Binding var pending: [PendingUpload]
+    @State private var monitor = Monitor()
+
+    final class Monitor {
+        weak var window: NSWindow?
+        var active = false
+        var attach: () -> Bool = { false }
+        private var token: Any?
+
+        func start() {
+            guard token == nil else { return }
+            token = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, self.active, let window = self.window, event.window === window,
+                      event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+                      event.charactersIgnoringModifiers == "v" else { return event }
+                return self.attach() ? nil : event
+            }
+        }
+
+        func stop() {
+            if let token { NSEvent.removeMonitor(token) }
+            token = nil
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .background(WindowProbe { monitor.window = $0 })
+            .onAppear {
+                monitor.active = active
+                monitor.attach = { attach(from: .general) }
+                monitor.start()
+            }
+            .onChange(of: active) { _, now in monitor.active = now }
+            .onDisappear { monitor.stop() }
+    }
+
+    private func attach(from pasteboard: NSPasteboard) -> Bool {
+        guard let api = model.api, let clip = Self.attachable(pasteboard) else { return false }
+        switch clip {
+        case .files(let urls): for url in urls { Uploader.start(url, api: api, into: $pending) }
+        case .image(let image): Uploader.start(image: image, api: api, into: $pending)
+        }
+        return true
+    }
+
+    enum Clip { case files([URL]), image(NSImage) }
+
+    /// What ⌘V should attach, or nil to paste as text. Files copied in Finder come as files; an
+    /// image as an image, unless text comes with it (a spreadsheet cell or a document copies a
+    /// picture of itself too) other than the image's own address ("Copy Image" in a browser).
+    static func attachable(_ pasteboard: NSPasteboard) -> Clip? {
+        if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           !urls.isEmpty {
+            return .files(urls)
+        }
+        guard pasteboard.canReadObject(forClasses: [NSImage.self], options: nil) else { return nil }
+        if let s = pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty,
+           !(s.hasPrefix("http") && !s.contains(where: \.isWhitespace)) {
+            return nil
+        }
+        return NSImage(pasteboard: pasteboard).map { .image($0) }
+    }
+}
+
+/// The window a view is in (for event monitors that should act in their own window only).
+struct WindowProbe: NSViewRepresentable {
+    var found: (NSWindow?) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async { found(view.window) }
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        DispatchQueue.main.async { found(view.window) }
+    }
+}

@@ -404,6 +404,7 @@ struct Composer: View {
     var sending: Bool
     var onSend: () -> Void
     @State private var picks: [PhotosPickerItem] = []
+    @State private var clipboardImage = false
     @FocusState private var focused: Bool
 
     private var uploading: Bool { pending.contains { $0.result == nil && $0.error == nil } }
@@ -422,6 +423,15 @@ struct Composer: View {
                     }
                     .padding(.horizontal, 12)
                 }
+            }
+            if focused && clipboardImage {
+                // a text field only pastes text: an image on the clipboard gets its own Paste (no prompt)
+                PasteButton(supportedContentTypes: [.image]) { providers in paste(providers) }
+                    .labelStyle(.titleAndIcon)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
             }
             HStack(alignment: .bottom, spacing: 8) {
                 PhotosPicker(selection: $picks, maxSelectionCount: 6, matching: .any(of: [.images, .videos])) {
@@ -451,6 +461,24 @@ struct Composer: View {
             guard !items.isEmpty, let api = model.api else { return }
             picks = []
             for item in items { Uploader.start(item, api: api, into: $pending) }
+        }
+        .onChange(of: focused) { _, _ in clipboardImage = UIPasteboard.general.hasImages }
+        .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
+            clipboardImage = UIPasteboard.general.hasImages
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            clipboardImage = UIPasteboard.general.hasImages
+        }
+    }
+
+    private func paste(_ providers: [NSItemProvider]) {
+        guard let api = model.api else { return }
+        clipboardImage = false
+        for provider in providers {
+            _ = provider.loadDataRepresentation(for: .image) { data, _ in
+                guard let data else { return }
+                Task { @MainActor in Uploader.start(imageData: data, api: api, into: $pending) }
+            }
         }
     }
 

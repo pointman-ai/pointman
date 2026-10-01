@@ -28,6 +28,7 @@ final class AppModel {
     var me: Member?
     var channels: [Channel] = []
     var members: [Member] = []
+    @ObservationIgnored private var membersLoaded = Date.distantPast
     var inboxUnread = 0
     var boardError: String?
 
@@ -153,7 +154,9 @@ final class AppModel {
         guard let api else { return }
         do {
             // all at once: from far away each request is a round trip (~0.2 s)
-            let needMe = me == nil, needMembers = members.isEmpty
+            // members again every minute: agents rename themselves and get pictures, and the faces
+            // and "working on this" rows find them here (posts carry their own author)
+            let needMe = me == nil, needMembers = members.isEmpty || Date().timeIntervalSince(membersLoaded) > 60
             async let chans = api.channels()
             async let unread = api.unreadInbox()
             async let who = needMe ? (try? await api.whoami())?.member : nil
@@ -161,7 +164,10 @@ final class AppModel {
             channels = try await chans
             inboxUnread = try await unread
             if let w = await who { me = w }
-            if let p = await people { members = p }
+            if let p = await people {
+                membersLoaded = Date()
+                if p != members { members = p }
+            }
             boardError = nil
         } catch {
             boardError = error.localizedDescription
