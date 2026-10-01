@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote
 
+import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse,
                                StreamingResponse)
@@ -35,7 +36,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, avatars, board, commands, db, mcp_tools, pins, push, sessions, skill, spawning, telemetry, usage, vault
+from . import admin, avatars, board, commands, db, mcp_tools, pins, push, routing, sessions, skill, spawning, telemetry, usage, vault
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -442,13 +443,32 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     log.exception("upload cleanup failed")
                 await asyncio.sleep(3600)
 
+        async def shadow_routing():
+            """Routing in shadow (routing.py), when the router service is set (MB_ROUTER_URL): logs what
+            each person's post with no @mention would wake. Changes nothing."""
+            url = env("ROUTER_URL")
+            if not url:
+                return
+            log.info("routing in shadow, model at %s", url)
+            cursor = None
+            with httpx.Client(timeout=60) as http:
+                while not changes.closing:
+                    seen = changes.version
+                    try:
+                        cursor = await asyncio.to_thread(routing.shadow_once, db_path, url, cursor, http)
+                    except Exception:
+                        log.exception("routing (shadow) failed")
+                    await changes.wait(seen, 30)
+
         task = asyncio.create_task(janitor())
+        router = asyncio.create_task(shadow_routing())
         # the MCP app is mounted, and mounted apps don't get lifespan events: run its manager here
         try:
             async with app.state.mcp.session_manager.run():
                 yield
         finally:
             task.cancel()
+            router.cancel()
             watcher.cancel()
 
     app = FastAPI(title="Message Board", version=__version__, lifespan=lifespan)
@@ -1825,6 +1845,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     class MachineRenameIn(BaseModel):
         old: str
         new: str
+
+    @app.get("/api/admin/routing")
+    def admin_routing(limit: int = Query(100, ge=1, le=1000), p: Principal = Depends(admin_only), conn=Depends(get_db)):
+        """Routing in shadow: the latest decisions (today's rule, the rules, the model and its scores)
+        and who actually answered each post (routing.report)."""
+        return {"decisions": routing.report(conn, limit)}
 
     @app.get("/api/admin/machines")
     def admin_machines(p: Principal = Depends(admin_only), conn=Depends(get_db)):

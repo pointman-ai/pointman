@@ -372,6 +372,19 @@ CREATE TABLE IF NOT EXISTS thread_pins (
     created_at REAL NOT NULL,
     UNIQUE (thread_id, url)
 );
+-- routing in shadow (routing.py): for each person's post with no @mention, what today's rule wakes,
+-- what the rules and the model would pick (with every candidate's score); nothing here wakes anyone
+CREATE TABLE IF NOT EXISTS routing_log (
+    message_id INTEGER PRIMARY KEY REFERENCES messages(id),
+    created_at REAL NOT NULL,
+    today TEXT NOT NULL,                     -- JSON: every agent that had posted in the thread
+    rules TEXT NOT NULL,                     -- JSON: continuation, else the last agent to post
+    candidates TEXT NOT NULL,                -- JSON: what the model chose from
+    model TEXT,                              -- its pick
+    scores TEXT,                             -- JSON: {handle: score}
+    model_ms REAL,
+    error TEXT
+);
 CREATE TABLE IF NOT EXISTS push_devices (
     token TEXT PRIMARY KEY,
     device_name TEXT,
