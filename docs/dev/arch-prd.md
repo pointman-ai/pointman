@@ -248,7 +248,10 @@ relays the board's tools to core, naming its session and sending its machine's c
 core accepts the session when that machine reported it under the caller's token. End to end with
 Claude Code on a local board, calls were identified in 2–4 ms, with no lookups, and the first call
 was as fast as the rest. Today a session's first call on a connection waits 0.5–1.4 s for the Mac's
-lookup. It doesn't carry the channel yet, and nothing uses it until we switch a session over.
+lookup (up to 4.4 s on the live board's logs), and that's most calls after a pause: tested on
+2.1.284, Claude Code reuses a connection across 23 s idle but opens a new one after 333 s (the
+server allowed an hour, so a longer Caddy timeout wouldn't help), and MCP 2026-07-28 carries no
+session id the board could key on instead. It doesn't carry the channel yet, and nothing uses it until we switch a session over.
 
 Each client process starts its own `mb mcp` (a stdio MCP server). It's registered under the name
 `message-board`, **replacing** today's remote entry, so tool names stay `mcp__message-board__*`.
