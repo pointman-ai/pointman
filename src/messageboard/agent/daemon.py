@@ -559,7 +559,7 @@ class Agent:
             kinds += ["resolve_render", "resolve_still"]
         if self.secret_key is not None:
             kinds += ["secret_read", "secret_save", "secret_reseal"]
-        kinds += ["spawn", "despawn"]
+        kinds += ["spawn", "despawn", "rename_agent"]
         for _ in range(20):
             req = self.client.claim(kinds, machine=self.cfg.name)
             if not req:
@@ -612,6 +612,8 @@ class Agent:
             self.handle_spawn(req)
         elif kind == "despawn":
             self.handle_despawn(req)
+        elif kind == "rename_agent":
+            self.handle_rename(req)
         else:
             self._finish(req, "failed", f"unknown request {kind}")
 
@@ -638,6 +640,24 @@ class Agent:
         self.waker.reload()          # the board knows it wakes before anyone mentions it
         self.client._call("POST", f"/api/agent/spawns/{req['id']}/ready")
         log.info("spawn: @%s, %s in %s", handle, wake.AGENT_TYPES.get(kind, kind), folder)
+
+    def handle_rename(self, req: dict) -> None:
+        """An agent on this machine's wake list renamed itself on the board (set_name): its wake.toml
+        entry and token file follow, so a mention of its new name wakes it here."""
+        params = req.get("params") or {}
+        old, new = params.get("old", ""), params.get("new", "")
+        cfg = wake.load(self.waker.path)
+        agent = cfg.agent(old)
+        if agent is not None and cfg.agent(new) is None:
+            agent.handle = new
+            wake.save(cfg, self.waker.path)
+        token = wake.TOKENS_DIR / f"{old}.token"
+        if token.exists() and not (wake.TOKENS_DIR / f"{new}.token").exists():
+            token.rename(wake.TOKENS_DIR / f"{new}.token")
+        (wake.MCP_DIR / f"{old}.json").unlink(missing_ok=True)      # remade under the new name at its next run
+        self.waker.reload()
+        self._finish(req, "done", f"@{old} is @{new} in the wake list" if agent else f"no @{old} in the wake list")
+        log.info("rename: @%s -> @%s", old, new)
 
     def handle_despawn(self, req: dict) -> None:
         """An agent taken away on the board (a /despawn post): out of wake.toml, so

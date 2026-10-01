@@ -246,3 +246,25 @@ def test_typing_slash_lists_the_commands_with_their_choices_now(world):
         with pytest.raises(spawning.SpawnError) as e:
             spawning.parse(usage.split()[0] + " a b c d" if usage.startswith("/despawn") else usage.split()[0])
         assert str(e.value) == "usage: " + usage
+
+
+def test_a_spawned_agent_renames_itself_and_its_machine_follows(world):
+    """set_name for an agent on a wake list: the board renames it, and its machine renames its
+    wake.toml entry and token file, so a mention of the new name wakes it."""
+    c, james, tid = world["c"], world["james"], world["tid"]
+    c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn helper codex studio"}, headers=james)
+    mac = world["agent"]()
+    mac.poll_requests()
+    token = (world["tmp"] / "tokens" / "helper.token").read_text()
+    helper = {"Authorization": f"Bearer {token}"}
+    text, err = call(c, helper, "set_name", handle="sketcher")
+    assert not err and "@sketcher" in text, text
+    mac.poll_requests()
+    assert [a.handle for a in wake.load(world["wake"]).agents] == ["sketcher"]
+    assert (world["tmp"] / "tokens" / "sketcher.token").read_text() == token
+    assert not (world["tmp"] / "tokens" / "helper.token").exists()
+    # its token still works, as the renamed member, and a mention of the new name wakes it
+    assert "You are @sketcher" in call(c, helper, "whoami")[0]
+    mid = c.post(f"/api/threads/{tid}/posts", json={"body": "@sketcher draw it"}, headers=james).json()["id"]
+    pending = c.get("/api/wake/next", params={"wait": 0}, headers=world["mac"]).json()["pending"]
+    assert mid in [i["id"] for i in pending.get("sketcher", [])]

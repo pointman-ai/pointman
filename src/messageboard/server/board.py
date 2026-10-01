@@ -453,8 +453,13 @@ def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[
     old = m["handle"]
     display = (name or "").strip()[:64] or (new if m["name"] in (old, None, "") else m["name"])
     if new != old:
+        woken_on = None
         if m["wake"] and not m["session_id"]:
-            raise BoardError(f"@{old} wakes from the Mac's wake list, which knows it by name: ask James to rename it")
+            # its machine's wake list knows it by name: that machine renames it there too (rename_agent)
+            if not m["wake_machine"]:
+                raise BoardError(f"@{old} wakes from a machine's wake list, and the board doesn't know which: "
+                                 "ask James to rename it")
+            woken_on = m["wake_machine"]
         if m["renamed_at"] and db.now() - m["renamed_at"] < RENAME_EVERY:
             hours = (RENAME_EVERY - (db.now() - m["renamed_at"])) / 3600
             raise BoardError(f"names change at most once a day: @{old} can change again in {hours:.0f} h")
@@ -470,6 +475,11 @@ def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[
             if body != (r["body"] or "") or title != r["title"]:
                 conn.execute("UPDATE messages SET body = ?, title = ? WHERE id = ?", (body, title, r["id"]))
         conn.execute("UPDATE notes SET author = ? WHERE author = ?", (new, old))
+        if woken_on:
+            t = db.now()
+            conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at, updated_at)
+                            VALUES ('rename_agent', ?, ?, ?, ?, ?, ?)""",
+                         (db.dumps({"old": old, "new": new}), new, member_id, woken_on, t, t))
     elif display != m["name"]:
         conn.execute("UPDATE members SET name = ? WHERE id = ?", (display, member_id))
     return old, new

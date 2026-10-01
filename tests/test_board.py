@@ -973,7 +973,8 @@ def test_agents_show_in_a_thread_for_a_while_after_reading_or_working_in_it(env,
 
 def test_agents_name_themselves_once_a_day_and_old_posts_follow(env):
     """set_name: unique, at most once a day, and the board's old posts follow (authors by id, and
-    @old in anyone's post becomes @new); an agent on the Mac's wake list keeps its name."""
+    @old in anyone's post becomes @new). An agent on a wake list renames on its machine too
+    (test_spawn); one whose machine the board doesn't know keeps its name."""
     c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
     general = channel_id(c, james, "general")
     t = c.post(f"/api/channels/{general}/threads", json={"title": "Loft", "body": "@scene relight it, not @scene-4f"},
