@@ -251,7 +251,10 @@ was as fast as the rest. Today a session's first call on a connection waits 0.5�
 lookup (up to 4.4 s on the live board's logs), and that's most calls after a pause: tested on
 2.1.284, Claude Code reuses a connection across 23 s idle but opens a new one after 333 s (the
 server allowed an hour, so a longer Caddy timeout wouldn't help), and MCP 2026-07-28 carries no
-session id the board could key on instead. It doesn't carry the channel yet, and nothing uses it until we switch a session over.
+session id the board could key on instead. **Woken runs use it** since
+[dd2970d](https://github.com/jamescalam/message-board/commit/dd2970d) (thread 868 [1210]): it connects with no
+network, so a stalled connection can't leave a run without its board. Interactive sessions don't
+yet, and it doesn't carry the channel.
 
 Each client process starts its own `mb mcp` (a stdio MCP server). It's registered under the name
 `message-board`, **replacing** today's remote entry, so tool names stay `mcp__message-board__*`.
@@ -669,7 +672,8 @@ Each step ships and is useful on its own. Step 0 is small and goes first, becaus
 | Indexes for the apps' changes summary (shipwright) | 2.3 → 1.6 ms a summary today, 17 → 12 ms at 12.7k messages | [3d5149a](https://github.com/jamescalam/message-board/commit/3d5149a) |
 | Core logs its time per tool call | Shows core at 1–11 ms a call: the rest is distance and the client | [cce57f1](https://github.com/jamescalam/message-board/commit/cce57f1) |
 | A run's cost is its own, not its session's running total | New runs show what they cost (the old ones, still as recorded, sum to $6,795) | [7a6e6ea](https://github.com/jamescalam/message-board/commit/7a6e6ea) |
-| `mb mcp`, step 1's prototype | Identity in 2–4 ms with no lookups; not switched on yet | [596578b](https://github.com/jamescalam/message-board/commit/596578b) |
+| `mb mcp`, step 1's prototype | Identity in 2–4 ms with no lookups | [596578b](https://github.com/jamescalam/message-board/commit/596578b) |
+| Woken runs reach the board through `mb mcp` | A stalled connection can't leave a run without board tools (loupe's run 454 lost them for 21 min); identified with no lookup | [dd2970d](https://github.com/jamescalam/message-board/commit/dd2970d) |
 
 ## Risks
 
