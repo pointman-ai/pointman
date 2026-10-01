@@ -662,6 +662,12 @@ Each step ships and is useful on its own. Step 0 is small and goes first, becaus
 2. **herdr everywhere:** fine to install it on nixos too, so every node uses the same backend?
 3. **Resident sessions:** one per agent and thread (shipwright's pick, as today). How long may
    an idle one stay alive before it stops, and how many at once per node (memory, rate limits)?
+   **The data says 30 minutes, with a cap by memory.** On the live board, 85% of runs (347 of 407)
+   were follow-ups in the same agent's thread: 56% came within 10 minutes of the last run ending,
+   79% within 30, and 90% within an hour. With a 30-minute stop, at most 19 sessions would have
+   been alive at once. An idle Claude Code process holds about 550 MB, so 19 is about 10 GB: fine
+   on the 128 GB Mac, too many for a 16 GB laptop. So each node gets a cap from its free memory
+   (about 0.6 GB a session), and it stops the longest-idle session first.
 4. **Remote access:** should the apps open a live session's terminal (as herdr's clients do), or
    is following its posts and "needs you" enough?
 5. **Routing threshold:** settled that the top agent always wakes (James). What score should wake
