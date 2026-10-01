@@ -179,3 +179,35 @@ def test_it_finds_its_session_and_board(tmp_path, monkeypatch):
     monkeypatch.setenv("MB_BOARD_URL", "http://127.0.0.1:8787/mcp")
     monkeypatch.setenv("MB_BOARD_TOKEN", "env-t")
     assert channel.board_server("/p/scene", cj) == ("http://127.0.0.1:8787", "env-t")
+
+
+def test_the_board_is_found_in_either_form_of_its_mcp_entry(tmp_path, monkeypatch):
+    """Once sessions use `mb mcp`, their message-board entry is a stdio server with the address and
+    token in its env: the channel, the Mac's session reports and woken runs still find the board."""
+    import hashlib
+    import json
+
+    from messageboard.agent import sessions, wake
+    from messageboard.agent.channel import board_server
+
+    local = {"type": "stdio", "command": "/x/mb", "args": ["mcp"],
+             "env": {"MB_BOARD_URL": "https://b.test", "MB_BOARD_TOKEN": "tok-local"}}
+    remote = {"type": "http", "url": "https://b.test/mcp", "headers": {"Authorization": "Bearer tok-remote"}}
+    claude_json = tmp_path / ".claude.json"
+    claude_json.write_text(json.dumps({"mcpServers": {"message-board": local},
+                                       "projects": {"/p": {"mcpServers": {"message-board": remote}}}}))
+    assert sessions.board_of(local) == ("https://b.test", "tok-local")
+    assert sessions.board_of(remote) == ("https://b.test", "tok-remote")
+    assert sessions.board_of({"type": "stdio", "command": "x"}) is None
+    assert board_server("/elsewhere", claude_json) == ("https://b.test", "tok-local")
+    assert board_server("/p", claude_json) == ("https://b.test", "tok-remote")
+    user, by_folder = sessions.board_tokens(claude_json)
+    assert user == hashlib.sha256(b"tok-local").hexdigest()
+    assert by_folder == {"/p": hashlib.sha256(b"tok-remote").hexdigest()}
+    # a woken run gets the same board either way (remote here, as board_mcp = "remote" asks)
+    agent = wake.WakeAgent("scene", tmp_path / "scene")
+    (tmp_path / "scene").mkdir()
+    monkeypatch.setattr(wake, "MCP_DIR", tmp_path / "mcp")
+    servers = json.loads(wake.board_mcp_config(agent, claude_json, session_id="S1").read_text())["mcpServers"]
+    assert servers["message-board"] == {"type": "http", "url": "https://b.test/mcp",
+                                        "headers": {"Authorization": "Bearer tok-local", "X-MB-Session": "S1"}}

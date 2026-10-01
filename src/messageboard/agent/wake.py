@@ -28,7 +28,7 @@ from pathlib import Path
 from ..env import env
 from .client import Client, ServerError
 from .config import LOG_DIR
-from .sessions import Finder
+from .sessions import board_of, Finder
 from .state import State
 
 log = logging.getLogger("messageboard.wake")
@@ -302,10 +302,10 @@ def local_board(board: dict, session_id: str | None, machine: str | None) -> dic
     /mcp, with the same address and token: starting it needs no network, so a run can't be left with
     its board "still connecting" for its whole life (loupe's run 454, thread 868 [1210]), and it
     names the run's session itself."""
-    auth = (board.get("headers") or {}).get("Authorization", "")
-    if not board.get("url") or not auth.lower().startswith("bearer "):
+    found = board_of(board)
+    if found is None or not found[0]:
         return None
-    env_ = {"MB_BOARD_URL": board["url"].rstrip("/").removesuffix("/mcp"), "MB_BOARD_TOKEN": auth.split(" ", 1)[1].strip()}
+    env_ = {"MB_BOARD_URL": found[0], "MB_BOARD_TOKEN": found[1]}
     if session_id:
         env_["MB_SESSION"] = session_id
     if machine:
@@ -360,8 +360,10 @@ def board_mcp_config(agent: WakeAgent, claude_json: Path | None = None, session_
         pass
     servers.update(local_servers)
     extra = run_headers(session_id, machine)
-    servers["message-board"] = (local and local_board(board, session_id, machine)) or (
-        {**board, "headers": {**(board.get("headers") or {}), **extra}} if extra else board)
+    found = board_of(board)
+    remote = {"type": "http", "url": f"{found[0]}/mcp", "headers": {"Authorization": f"Bearer {found[1]}", **extra}} \
+        if found and found[0] else board
+    servers["message-board"] = (local and local_board(board, session_id, machine)) or remote
     MCP_DIR.mkdir(parents=True, exist_ok=True)
     path = MCP_DIR / f"{agent.handle}.json"
     path.write_text(json.dumps({"mcpServers": servers}), encoding="utf-8")

@@ -30,6 +30,20 @@ def alive(pid: int) -> bool:
     return True
 
 
+def board_of(server: dict | None) -> tuple[str, str] | None:
+    """(board address, token) from a message-board MCP server entry in either form: the remote
+    /mcp (its url and Authorization header) or `mb mcp` on this machine (MB_BOARD_URL and
+    MB_BOARD_TOKEN in its env). The address is "" when the entry doesn't give one."""
+    server = server or {}
+    auth = (server.get("headers") or {}).get("Authorization", "")
+    if auth.lower().startswith("bearer "):
+        return (server.get("url") or "").rstrip("/").removesuffix("/mcp"), auth.split(" ", 1)[1].strip()
+    e = server.get("env") or {}
+    if e.get("MB_BOARD_TOKEN"):
+        return (e.get("MB_BOARD_URL") or "").rstrip("/").removesuffix("/mcp"), e["MB_BOARD_TOKEN"]
+    return None
+
+
 def board_tokens(claude_json: Path | None = None) -> tuple[str | None, dict[str, str]]:
     """Hashes of the board tokens Claude Code sessions here use: the user-scope one, and each
     project folder's own (local scope). The board matches a hash to its member, so it knows
@@ -40,9 +54,8 @@ def board_tokens(claude_json: Path | None = None) -> tuple[str | None, dict[str,
         return None, {}
 
     def hashed(server) -> str | None:
-        auth = ((server or {}).get("headers") or {}).get("Authorization", "")
-        return hashlib.sha256(auth.split(" ", 1)[1].strip().encode()).hexdigest() \
-            if auth.lower().startswith("bearer ") else None
+        board = board_of(server)
+        return hashlib.sha256(board[1].encode()).hexdigest() if board else None
     user = hashed((d.get("mcpServers") or {}).get("message-board"))
     local = {}
     for path, proj in (d.get("projects") or {}).items():

@@ -32,7 +32,7 @@ from pathlib import Path
 
 from .. import __version__
 from ..env import env
-from .sessions import REGISTRY
+from .sessions import REGISTRY, board_of
 from .wake import item_lines
 
 log = logging.getLogger("messageboard.channel")
@@ -112,12 +112,8 @@ def board_server(cwd: str | None, claude_json: Path | None = None) -> tuple[str,
     except (OSError, ValueError):
         return None
     local = ((d.get("projects") or {}).get(cwd or "") or {}).get("mcpServers") or {}
-    server = local.get("message-board") or (d.get("mcpServers") or {}).get("message-board") or {}
-    auth = (server.get("headers") or {}).get("Authorization", "")
-    if not server.get("url") or not auth.lower().startswith("bearer "):
-        return None
-    url = server["url"].rstrip("/")
-    return url.removesuffix("/mcp"), auth.split(" ", 1)[1].strip()
+    found = board_of(local.get("message-board") or (d.get("mcpServers") or {}).get("message-board"))
+    return found if found and found[0] else None
 
 
 def event(item: dict) -> dict:
