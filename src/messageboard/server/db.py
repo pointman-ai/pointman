@@ -432,6 +432,9 @@ def migrate(conn: sqlite3.Connection) -> None:
     if "machine" not in _columns(conn, "messages"):
         # which computer a post came from (board.post), shown beside its author
         conn.execute("ALTER TABLE messages ADD COLUMN machine TEXT")
+    if "channel_until" not in _columns(conn, "members"):
+        # a session with the board's Claude Code channel attached (mb channel): until when
+        conn.execute("ALTER TABLE members ADD COLUMN channel_until REAL")
     if "s3_upload_id" not in _columns(conn, "uploads"):
         conn.execute("ALTER TABLE uploads ADD COLUMN s3_upload_id TEXT")
         conn.execute("ALTER TABLE uploads ADD COLUMN part_size INTEGER")

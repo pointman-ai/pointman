@@ -749,29 +749,50 @@ def thread_context(conn, root_id: int, before_id: int, limit: int = 6) -> list[d
     return [dict(r) for r in reversed(rows)]
 
 
+def wake_item(conn, row, why: str) -> dict | None:
+    """An inbox message as something that wakes an agent (or reaches its session live), with
+    its thread so far; None if it shouldn't. A person answering in an agent's thread wakes it;
+    another agent's post there doesn't (to ask an agent something, @mention it). It's still in
+    the inbox for check_inbox."""
+    author = conn.execute("SELECT handle, kind FROM members WHERE id = ?", (row["author_id"],)).fetchone()
+    if why == "reply" and author["kind"] != "human":
+        return None
+    ch = channel(conn, row["channel_id"])
+    root = row["thread_id"] or row["id"]
+    return {"id": row["id"], "channel_id": row["channel_id"], "thread_id": row["thread_id"],
+            "why": why, "author": author["handle"], "author_kind": author["kind"],
+            "channel": f"#{ch['name']}" if ch["kind"] != "dm" else "a DM",
+            "body": row["body"][:4000], "length": len(row["body"] or ""),
+            "root": root, "thanks": is_thanks(row["body"]),
+            "title": (row["title"] if not row["thread_id"] else
+                      conn.execute("SELECT title FROM messages WHERE id = ?", (root,)).fetchone()[0]),
+            "context": thread_context(conn, root, row["id"]) if row["thread_id"] else []}
+
+
 def pending_wakes(conn) -> dict[str, list[dict]]:
     """For each agent the Mac can wake: what's waiting in its inbox (not yet taken)."""
     out = {}
     for m in conn.execute("SELECT * FROM members WHERE wake = 1 AND kind = 'agent'").fetchall():
-        items = []
-        for row, why in inbox(conn, m["id"], limit=50):
-            author = conn.execute("SELECT handle, kind FROM members WHERE id = ?", (row["author_id"],)).fetchone()
-            if why == "reply" and author["kind"] != "human":
-                # a person answering in an agent's thread wakes it; another agent's post there doesn't
-                # (to ask an agent something, @mention it). It's still in the inbox for check_inbox.
-                continue
-            ch = channel(conn, row["channel_id"])
-            root = row["thread_id"] or row["id"]
-            items.append({"id": row["id"], "channel_id": row["channel_id"], "thread_id": row["thread_id"],
-                          "why": why, "author": author["handle"], "author_kind": author["kind"],
-                          "channel": f"#{ch['name']}" if ch["kind"] != "dm" else "a DM",
-                          "body": row["body"][:4000], "length": len(row["body"] or ""),
-                          "root": root, "thanks": is_thanks(row["body"]),
-                          "title": (row["title"] if not row["thread_id"] else
-                                    conn.execute("SELECT title FROM messages WHERE id = ?", (root,)).fetchone()[0]),
-                          "context": thread_context(conn, root, row["id"]) if row["thread_id"] else []})
-        out[m["handle"]] = items
+        out[m["handle"]] = [i for row, why in inbox(conn, m["id"], limit=50) if (i := wake_item(conn, row, why))]
     return out
+
+
+def channel_take(conn, member_id: int, after: int) -> tuple[int, list[dict]]:
+    """For a session's channel: what's reached its inbox after message `after` that would wake
+    it (not thanks, nor the Mac's posts), taken from the inbox (👀 on each, as a woken run does),
+    and how far it has looked. Chosen by `after`, not the inbox cursor, so a poll that's retried
+    gets the same messages again."""
+    rows = inbox(conn, member_id, since=after, limit=50)
+    daemons = {r[0] for r in conn.execute("SELECT member_id FROM tokens WHERE role = 'daemon'")}
+    items = [i for row, why in rows
+             if row["author_id"] not in daemons and (i := wake_item(conn, row, why)) and not i["thanks"]]
+    if items:
+        with db.transaction(conn):
+            advance_inbox(conn, member_id, max(i["id"] for i in items))
+            for i in items:
+                conn.execute("INSERT OR IGNORE INTO reactions (message_id, member_id, emoji, created_at) "
+                             "VALUES (?, ?, '👀', ?)", (i["id"], member_id, db.now()))
+    return (rows[-1][0]["id"] if rows else after), items
 
 
 def active_runs(conn, *, channel_id: int | None = None) -> list[sqlite3.Row]:
