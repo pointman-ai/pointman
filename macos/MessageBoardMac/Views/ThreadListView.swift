@@ -14,7 +14,7 @@ struct ThreadListView: View {
     @State private var threads: [ForumThread] = []
     @State private var hasMore = false
     @State private var loaded = false
-    @State private var error: String?
+    @State private var failure: LoadFailure?
     @FocusState private var listFocused: Bool
 
     var body: some View {
@@ -29,7 +29,10 @@ struct ThreadListView: View {
             ForEach(threads) { t in
                 ThreadRow(thread: t).tag(t.id)
                     .contextMenu {
-                        Button("Copy Link for Agents") { Pasteboard.copy("messageboard://thread/\(t.id)") }
+                        Button("Copy Link for Agents") {
+                            Pasteboard.copy("messageboard://thread/\(t.id)")
+                            model.notice = "Copied the thread's link"
+                        }
                     }
             }
             if hasMore {
@@ -50,6 +53,9 @@ struct ThreadListView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .nextUnread)) { note in
             openUnread((note.object as? Int) ?? 1)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .threadCommand)) { note in
+            if note.object as? ThreadCommand == .markRead { Task { await markAllRead() } }
         }
         .onKeyPress(characters: CharacterSet(charactersIn: "jk?")) { press in   // Gmail's J/K, and the key map
             switch press.characters {
@@ -83,9 +89,12 @@ struct ThreadListView: View {
                     Button("Start a Thread") { NotificationCenter.default.post(name: .newThread, object: nil) }
                         .buttonStyle(.borderedProminent)
                 }
-            } else if let error, threads.isEmpty {
-                ContentUnavailableView("Can't load", systemImage: "wifi.exclamationmark", description: Text(error))
+            } else if threads.isEmpty {
+                if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
             }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if loaded, let failure { StaleBanner(failure: failure) { await load() } }
         }
         .task { await load() }
         .onChange(of: model.channelRevs[channelId]) { _, _ in Task { await load() } }
@@ -112,9 +121,9 @@ struct ThreadListView: View {
             if merged != threads { threads = merged }
             if !loaded { hasMore = p.hasMore }
             loaded = true
-            error = nil
+            failure = nil
             api.prefetchImages(threads.prefix(30).map { ($0.attachments.first?.thumb, 240) })
-        } catch { self.error = error.localizedDescription }
+        } catch { failure = LoadFailure(error) }
     }
 
     private func loadMore() async {
@@ -331,7 +340,7 @@ struct MachinesListView: View {
                     if model.status != nil {
                         AllGoodRow(machines: agents.count)
                     } else if let error = model.statusError {
-                        Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary)
+                        LoadFailedView(failure: LoadFailure(message: error, offline: false)) { await model.refreshStatus() }
                     }
                 }
                 ForEach(model.machineProblems) { p in
@@ -351,6 +360,11 @@ struct MachinesListView: View {
             }
         }
         .listStyle(.inset)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if model.status != nil, let error = model.statusError {
+                StaleBanner(failure: LoadFailure(message: error, offline: false)) { await model.refreshStatus() }
+            }
+        }
         .navigationTitle("Machines")
         .onAppear { model.sawMachines() }
         .onDisappear { model.sawMachines() }

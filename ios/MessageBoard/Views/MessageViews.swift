@@ -686,8 +686,14 @@ struct PendingChip: View {
                 } else if upload.result == nil {
                     RoundedRectangle(cornerRadius: 10).fill(.black.opacity(0.4))
                         .overlay {
-                            if upload.progress > 0 {
-                                ProgressView(value: upload.progress).progressViewStyle(.circular).tint(.white)
+                            if upload.progress > 0 {              // the ring, and how far as a number
+                                VStack(spacing: 2) {
+                                    ProgressView(value: upload.progress).progressViewStyle(.circular).tint(.white)
+                                    Text("\(Int(upload.progress * 100))%").font(.caption2.weight(.bold).monospacedDigit())
+                                        .foregroundStyle(.white)
+                                }
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel("\(upload.name), \(Int(upload.progress * 100)) percent uploaded")
                             } else {
                                 ProgressView().tint(.white)   // preparing: nothing sent yet
                             }

@@ -82,6 +82,31 @@ struct BoardCommands: Commands {
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(!model.isPaired)
         }
+        CommandMenu("Thread") {
+            Button("Reply") { nav.replyFocus = true }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(nav.thread == nil)
+            Button("Attach Files…") { NotificationCenter.default.post(name: .threadCommand, object: ThreadCommand.attach) }
+                .keyboardShortcut("u")
+                .disabled(nav.thread == nil)
+            Button("Edit Your Last Post…") { NotificationCenter.default.post(name: .threadCommand, object: ThreadCommand.editLast) }
+                .disabled(nav.thread == nil)
+            Button("Jump to Latest") { NotificationCenter.default.post(name: .threadCommand, object: ThreadCommand.jumpToLatest) }
+                .keyboardShortcut("j")
+                .disabled(nav.thread == nil)
+            Divider()
+            Button("Copy Link for Agents") { NotificationCenter.default.post(name: .threadCommand, object: ThreadCommand.copyLink) }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(nav.thread == nil)
+            Button("Rename Thread…") { NotificationCenter.default.post(name: .threadCommand, object: ThreadCommand.rename) }
+                .disabled(nav.thread == nil)
+            Button("Stop the Agent Working Here") { NotificationCenter.default.post(name: .threadCommand, object: ThreadCommand.stopAgent) }
+                .keyboardShortcut(".")
+                .disabled(nav.thread == nil)
+            Divider()
+            Button("Mark Channel Read") { NotificationCenter.default.post(name: .threadCommand, object: ThreadCommand.markRead) }
+                .disabled({ if case .channel = nav.sidebar { return false }; return true }())
+        }
         CommandGroup(replacing: .help) {
             Button("Keyboard Shortcuts") { NotificationCenter.default.post(name: .keyMap, object: nil) }
                 .keyboardShortcut("/")
@@ -127,6 +152,11 @@ struct BoardCommands: Commands {
     }
 }
 
+/// What the Thread menu asks of the open thread.
+enum ThreadCommand {
+    case attach, editLast, jumpToLatest, copyLink, rename, stopAgent, markRead
+}
+
 extension Notification.Name {
     static let newThread = Notification.Name("mb.newThread")
     static let newChannel = Notification.Name("mb.newChannel")
@@ -136,5 +166,7 @@ extension Notification.Name {
     /// object: 1 for the next unread thread, -1 for the previous one
     static let nextUnread = Notification.Name("mb.nextUnread")
     static let jump = Notification.Name("mb.jump")
+    /// object: a ThreadCommand, for the open thread (the Thread menu)
+    static let threadCommand = Notification.Name("mb.threadCommand")
     static let keyMap = Notification.Name("mb.keyMap")
 }

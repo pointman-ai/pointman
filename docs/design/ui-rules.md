@@ -31,12 +31,13 @@ compile it.
    and real progress (a number) after 2 s. A failure shows where it happened, with Retry. No
    `try?` on anything the user did. *(Doherty)*
 2. **Hit areas are at least 44 × 44 pt on the iPhone and 24 × 24 pt on the Mac.** On the Mac,
-   give them a hover state and the hand cursor (`.clickable()`). *(Fitts)*
+   give them a hover state and the hand cursor: `.hoverTarget()` on an icon button does all
+   three, `.clickable()` alone is for text links. *(Fitts)*
 3. **At most 5 items in a menu, toolbar or picker before a More.** Put the most used first and
    destructive ones last. *(Hick, Serial position)*
 4. **Use the platform's pattern before inventing one,** and say which app it's from (Slack, Mail,
    iMessage, Finder). On the Mac, every action has a keyboard path, shown in its menu, tooltip
-   or the key map (`KeyMapSheet`). *(Jakob)*
+   or the key map (`KeyMapSheet`): thread actions go in the Thread menu (`ThreadCommand`). *(Jakob)*
 5. **One meaning, one look.** Use the tokens and shared components above. *(Similarity, Common
    region)*
 6. **Red means "needs you" or "failed", nothing else.** Orange means a decision or running

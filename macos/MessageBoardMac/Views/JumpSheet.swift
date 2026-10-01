@@ -275,6 +275,8 @@ struct KeyMapSheet: View {
                      ("@", "Mention someone: ↑↓ to pick, Tab or ↵ to take"),
                      ("↑", "In an empty box: edit your last post"), ("Esc", "Back to the list; the draft stays")]),
         ("New", [("⌘N", "Thread"), ("⇧⌘N", "Direct message"), ("⌥⌘N", "Channel"), ("⌘R", "Refresh")]),
+        ("Thread", [("⇧⌘R", "Reply"), ("⌘U", "Attach files"), ("⌘J", "Jump to the latest post"),
+                    ("⇧⌘C", "Copy its link for agents"), ("⌘.", "Stop the agent working here")]),
         ("Files", [("← →", "Step through the thread's files")]),
     ]
 

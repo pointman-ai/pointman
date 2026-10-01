@@ -59,6 +59,7 @@ struct CountBadge: View {
             .font(.caption2.weight(.bold).monospacedDigit()).foregroundStyle(.white)
             .padding(.horizontal, 6).padding(.vertical, 2)
             .background(tone, in: Capsule())
+            .fixedSize()
             .accessibilityLabel(label ?? text)
     }
 }
@@ -92,5 +93,31 @@ extension View {
         let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
         return background(tone.opacity(quiet ? Fill.card / 2 : Fill.card), in: shape)
             .overlay(shape.stroke(tone.opacity(quiet ? Fill.edge / 2 : Fill.edge)))
+    }
+}
+
+extension View {
+    /// An icon button's target on the Mac: at least 24 × 24 pt, a soft highlight while the pointer
+    /// is over it, and the hand cursor (ui-rules.md, rule 2). Nothing changes on the phone.
+    func hoverTarget(_ minSize: CGFloat = 24) -> some View { modifier(HoverTarget(minSize: minSize)) }
+}
+
+private struct HoverTarget: ViewModifier {
+    let minSize: CGFloat
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var enabled
+
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content
+            .frame(minWidth: minSize, minHeight: minSize)
+            .contentShape(Rectangle())
+            .background(RoundedRectangle(cornerRadius: Radius.chip)
+                .fill(Color.primary.opacity(hovering && enabled ? 0.08 : 0)))
+            .onHover { hovering = $0 }
+            .clickable()
+        #else
+        content
+        #endif
     }
 }

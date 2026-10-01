@@ -47,10 +47,9 @@ struct ProfileView: View {
                     Text(activity(p.stats))
                 }
             } else if let error {
-                ContentUnavailableView("Can't load @\(handle)", systemImage: "person.crop.circle.badge.exclamationmark",
-                                       description: Text(error))
+                LoadFailedView(failure: LoadFailure(message: error, offline: false)) { await load() }
             } else {
-                ProgressView().frame(maxWidth: .infinity)
+                LoadingView().frame(maxWidth: .infinity)
             }
         }
         .navigationTitle(profile?.member.name ?? "@\(handle)")

@@ -15,9 +15,9 @@ struct MachinesView: View {
                     if model.status != nil {
                         AllGoodRow(machines: agents.count)
                     } else if let error = model.statusError {
-                        Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary)
+                        LoadFailedView(failure: LoadFailure(message: error, offline: false)) { await model.refreshStatus() }
                     } else {
-                        ProgressView()
+                        LoadingView()
                     }
                 }
                 ForEach(model.machineProblems) { p in
@@ -51,6 +51,11 @@ struct MachinesView: View {
                 }
             } footer: {
                 Text("Tokens, working time and woken runs across the agents, and each machine's CPU, memory, GPU and temperature.")
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {    // what's shown is from the last status that loaded
+            if model.status != nil, let error = model.statusError {
+                StaleBanner(failure: LoadFailure(message: error, offline: false)) { await model.refreshStatus() }
             }
         }
         .navigationTitle("Machines")

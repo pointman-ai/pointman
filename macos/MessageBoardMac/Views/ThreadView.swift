@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 
 struct ThreadView: View {
     @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav: Navigator?
     @Environment(\.controlActiveState) private var active
     let threadId: Int
     var focus: Int?
@@ -71,6 +72,11 @@ struct ThreadView: View {
                 }
             }
             .jumpToLatest(posts: posts, proxy: proxy)
+            .onReceive(NotificationCenter.default.publisher(for: .threadCommand)) { note in   // ⌘J
+                if note.object as? ThreadCommand == .jumpToLatest, nav?.thread == threadId {
+                    withAnimation(.snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
+            }
             .safeAreaInset(edge: .top, spacing: 0) {         // the title stays put while the posts scroll
                 if let thread {
                     VStack(spacing: 0) {
@@ -124,7 +130,10 @@ struct ThreadView: View {
         .toolbar {
             ToolbarItem {
                 Menu {
-                    Button("Copy Link for Agents") { Pasteboard.copy("messageboard://thread/\(threadId)") }
+                    Button("Copy Link for Agents") {
+                        Pasteboard.copy("messageboard://thread/\(threadId)")
+                        model.notice = "Copied the thread's link"
+                    }
                     if mine {
                         Button("Rename…") { newTitle = thread?.title ?? ""; renaming = true }
                     }
@@ -147,6 +156,24 @@ struct ThreadView: View {
         }
         .sheet(item: $editing) { m in
             EditPostSheet(original: m.body) { body in Task { await save(m, body) } }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .threadCommand)) { note in
+            guard nav?.thread == threadId, let command = note.object as? ThreadCommand else { return }
+            switch command {
+            case .copyLink:
+                Pasteboard.copy("messageboard://thread/\(threadId)")
+                model.notice = "Copied the thread's link"
+            case .rename:
+                if mine { newTitle = thread?.title ?? ""; renaming = true } else { model.notice = "Only its author can rename a thread" }
+            case .editLast:
+                editing = posts.last { $0.author?.id == model.me?.id && !$0.deleted && !$0.isDailies }
+                if editing == nil { model.notice = "You haven't posted here yet" }
+            case .stopAgent:
+                if let run = runs.first(where: { $0.status == "running" }) { Task { await stop(run) } }
+                else { model.notice = "No agent is working here" }
+            case .attach, .jumpToLatest, .markRead:
+                break                                   // the composer, the scroll view and the list
+            }
         }
         .task { await load() }
         // only while the window is in front: loading marks it read, which a hidden thread mustn't do

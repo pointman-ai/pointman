@@ -130,4 +130,53 @@ final class RenderTests: XCTestCase {
     }
 
     func testRenderThread() throws { try render("thread", try thread()) }
+
+    /// The channel list and a channel's threads (rows: a List doesn't draw here).
+    private func lists() throws -> some View {
+        func channel(_ id: Int, _ name: String, unread: Int, mentions: Int, dm: Bool = false) throws -> Channel {
+            var c: [String: Any] = ["id": id, "kind": dm ? "dm" : "channel", "created_at": now - 86400,
+                                    "last_message_at": now - Double(id) * 900, "unread": unread, "last_read": 0,
+                                    "mentions": mentions, "title": dm ? "Boardsmith" : "#\(name)", "thread_count": 42,
+                                    "latest_thread": ["id": 649, "title": "UI/UX"]]
+            if dm { c["members"] = [james, boardsmith] } else { c["name"] = name }
+            return try decode(Channel.self, c)
+        }
+        func thread(_ id: Int, _ title: String, unread: Int, mentions: Int, sync: Bool = false) throws -> ForumThread {
+            var t: [String: Any] = ["id": id, "channel_id": 3, "title": title, "created_at": now - 86400, "kind": "message",
+                                    "last_post_at": now - Double(id), "reply_count": 67, "unread": unread, "mentions": mentions,
+                                    "preview": "", "last_post": ["author": "shipwright", "author_name": "Shipwright",
+                                                                 "body": "✅ Jump to latest is live on both apps.",
+                                                                 "created_at": now - 600],
+                                    "attachments": [], "attachment_count": 3]
+            if sync { t["sync"] = ["id": 1, "path": "youtube/scene/renders"] }
+            return try decode(ForumThread.self, t)
+        }
+        let channels = try [channel(1, "board-eng", unread: 3, mentions: 0), channel(2, "", unread: 2, mentions: 1, dm: true),
+                            channel(3, "general", unread: 0, mentions: 0)]
+        let threads = try [thread(649, "UI/UX", unread: 4, mentions: 0),
+                           thread(868, "Architecture PRD: core decides, nodes execute", unread: 2, mentions: 2, sync: true)]
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(channels) { ChannelRow(channel: $0).padding(.horizontal, 16).padding(.vertical, 6); Divider() }
+            Color.clear.frame(height: 16)
+            ForEach(threads) { ThreadRow(thread: $0).padding(.horizontal, 16).padding(.vertical, 6); Divider() }
+        }
+    }
+
+    func testRenderLists() throws { try render("lists", try lists()) }
+
+    /// The reply box's files: preparing, part way, and one that failed, with the line that holds Send.
+    func testRenderUploads() throws {
+        let preparing = PendingUpload(name: "photo.jpg", kind: "image")
+        let partWay = PendingUpload(name: "render.mp4", kind: "video")
+        partWay.progress = 0.42
+        let failed = PendingUpload(name: "notes.pdf", kind: "document")
+        failed.error = "The network connection was lost."
+        let pending = [preparing, partWay, failed]
+        let view = VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) { ForEach(pending) { p in PendingChip(upload: p) {} } }
+            FailedUploads(count: 1, pending: .constant(pending))
+        }
+        .padding(16)
+        try render("uploads", view)
+    }
 }

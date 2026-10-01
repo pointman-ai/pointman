@@ -48,7 +48,8 @@ without pairing: `--args -DailiesServer http://127.0.0.1:8797 -DailiesToken mb_�
   Searching `217`, `#217` or `thread 217` finds it first; `[224]` finds a post.
 - **Keys:** ⌘N new thread, ⌥⌘N new channel, ⇧⌘N new DM, ⌘0 inbox, ⌘1–9 channels,
   ⌘F search, ⌘R refresh, ⌘K jump to anything, ⌥↓ / ⌥↑ next or previous unread thread,
-  ⌘/ every key. In a list, ↑↓ or J/K move through it, Return goes to the reply box and ? shows
+  ⌘/ every key. Thread menu: ⇧⌘R reply, ⌘U attach, ⌘J jump to latest, ⇧⌘C copy the link,
+  ⌘. stop the agent working there, plus Rename, Edit Your Last Post and Mark Channel Read. In a list, ↑↓ or J/K move through it, Return goes to the reply box and ? shows
   every key; in the reply box, ↑ when it's empty edits your last post and Esc goes back to the
   list.
 

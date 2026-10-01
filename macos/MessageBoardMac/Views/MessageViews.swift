@@ -198,8 +198,11 @@ struct MessageRow: View {
         }
         .contextMenu {
             Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } }
-            Button("Copy Text") { Pasteboard.copy(message.body) }
-            Button("Copy Link for Agents") { Pasteboard.copy("messageboard://thread/\(message.threadId ?? message.id)") }
+            Button("Copy Text") { Pasteboard.copy(message.body); model.notice = "Copied the post" }
+            Button("Copy Link for Agents") {
+                    Pasteboard.copy("messageboard://thread/\(message.threadId ?? message.id)")
+                    model.notice = "Copied the thread's link"
+                }
             if let spec = message.chart {
                 Button("Copy Data as CSV") { Pasteboard.copy(spec.csv) }
             }
@@ -215,14 +218,18 @@ struct MessageRow: View {
     private var actions: some View {
         HStack(spacing: 0) {
             ForEach(Self.quickReactions.prefix(4), id: \.self) { e in
-                Button { onReact(e) } label: { Text(e).frame(width: 26, height: 22) }
-                    .buttonStyle(.plain).clickable().help("React \(e)")
+                Button { onReact(e) } label: { Text(e).frame(width: 26, height: 24).hoverTarget() }
+                    .buttonStyle(.plain).help("React \(e)")
+                    .accessibilityLabel("React \(e)")
             }
             Divider().frame(height: 16).padding(.horizontal, 2)
             Menu {
                 Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } }
-                Button("Copy Text") { Pasteboard.copy(message.body) }
-                Button("Copy Link for Agents") { Pasteboard.copy("messageboard://thread/\(message.threadId ?? message.id)") }
+                Button("Copy Text") { Pasteboard.copy(message.body); model.notice = "Copied the post" }
+                Button("Copy Link for Agents") {
+                    Pasteboard.copy("messageboard://thread/\(message.threadId ?? message.id)")
+                    model.notice = "Copied the thread's link"
+                }
                 if let spec = message.chart {
                     Button("Copy Data as CSV") { Pasteboard.copy(spec.csv) }
                 }
@@ -232,8 +239,10 @@ struct MessageRow: View {
                     Button("Delete", role: .destructive) { onDelete() }
                 }
             } label: { Image(systemName: "ellipsis") }
-                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).clickable()
-                .frame(width: 26, height: 22)
+                .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
+                .frame(width: 26, height: 24).hoverTarget()
+                .help("More: copy, link, edit, delete")
+                .accessibilityLabel("More actions")
         }
         .padding(.horizontal, 4).padding(.vertical, 2)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7))
@@ -503,10 +512,10 @@ struct Composer: View {
             HStack(alignment: .bottom, spacing: 8) {
                 Button { importing = true } label: {
                     Image(systemName: "paperclip").font(.system(size: 15, weight: .medium)).frame(width: 26, height: 26)
-                        .contentShape(Rectangle())
+                        .hoverTarget()
                 }
-                .buttonStyle(.plain).clickable().foregroundStyle(.secondary)
-                .help("Attach files (or drop them on the thread)")
+                .buttonStyle(.plain).foregroundStyle(.secondary)
+                .help("Attach files (⌘U), or drop them on the thread")
                 .accessibilityLabel("Attach files")
                 TextField(placeholder, text: $text, axis: .vertical)
                     .textFieldStyle(.plain)
@@ -540,7 +549,8 @@ struct Composer: View {
                             .foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.5))
                     }
                 }
-                .buttonStyle(.plain).clickable()
+                .buttonStyle(.plain)
+                .hoverTarget()
                 .disabled(!canSend)
                 .help(failed > 0 ? "Retry or remove the file that didn't upload first" : "Send (Return)")
                 .accessibilityLabel("Send")
@@ -560,6 +570,9 @@ struct Composer: View {
         // stopped after one thread. Return in the list, or clicking a row, puts you here.
         .onAppear { takeFocus() }
         .onChange(of: nav?.replyFocus) { _, _ in takeFocus() }
+        .onReceive(NotificationCenter.default.publisher(for: .threadCommand)) { note in   // ⌘U
+            if note.object as? ThreadCommand == .attach, nav?.thread == mentions.thread { importing = true }
+        }
     }
 
     private func takeFocus() {
@@ -814,8 +827,14 @@ struct PendingChip: View {
                 } else if upload.result == nil {
                     RoundedRectangle(cornerRadius: 8).fill(.black.opacity(0.4))
                         .overlay {
-                            if upload.progress > 0 {
-                                ProgressView(value: upload.progress).progressViewStyle(.circular).controlSize(.small).tint(.white)
+                            if upload.progress > 0 {              // the ring, and how far as a number
+                                VStack(spacing: 2) {
+                                    ProgressView(value: upload.progress).progressViewStyle(.circular).controlSize(.small).tint(.white)
+                                    Text("\(Int(upload.progress * 100))%").font(.caption2.weight(.bold).monospacedDigit())
+                                        .foregroundStyle(.white)
+                                }
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel("\(upload.name), \(Int(upload.progress * 100)) percent uploaded")
                             } else {
                                 ProgressView().controlSize(.small).tint(.white)   // preparing: nothing sent yet
                             }
@@ -826,11 +845,14 @@ struct PendingChip: View {
             Button(action: onRemove) {
                 Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
                     .foregroundStyle(.white, .black.opacity(0.6))
+                    .hoverTarget()
             }
-            .buttonStyle(.plain).clickable()
-            .offset(x: 5, y: -5)
+            .buttonStyle(.plain)
+            .help("Remove \(upload.name)")
+            .accessibilityLabel("Remove \(upload.name)")
+            .offset(x: 9, y: -9)
         }
-        .padding(.top, 5)
+        .padding(.top, 9).padding(.trailing, 9)          // room for the ✕'s 24 pt target
     }
 }
 

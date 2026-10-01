@@ -117,6 +117,7 @@ struct AllGoodRow: View {
 
 /// One machine: online or not, when it last checked in, its disk, and what it's publishing.
 struct MachineRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let agent: AgentStatus
 
     var body: some View {
@@ -125,15 +126,23 @@ struct MachineRow: View {
                 .accessibilityLabel(agent.online ? "online" : "offline")
             VStack(alignment: .leading, spacing: 2) {
                 Text(agent.info.hostname ?? agent.name).fontWeight(.semibold)
-                Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                if typeSize.isAccessibilitySize { disk }    // the largest sizes: under, not beside
             }
-            Spacer(minLength: Space.s)
-            if let gb = agent.info.diskFreeGb {
-                Text("\(Int(gb)) GB free").font(.caption.monospacedDigit())
-                    .foregroundStyle(gb < MachineHealth.lowDiskGb ? Tone.needsYou : .secondary)
+            if !typeSize.isAccessibilitySize {
+                Spacer(minLength: Space.s)
+                disk
             }
         }
         .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var disk: some View {
+        if let gb = agent.info.diskFreeGb {
+            Text("\(Int(gb)) GB free").font(.caption.monospacedDigit())
+                .foregroundStyle(gb < MachineHealth.lowDiskGb ? Tone.needsYou : .secondary)
+        }
     }
 
     /// "Online · 3 publishing · 2 queued", or "Offline · last seen 2 h ago".

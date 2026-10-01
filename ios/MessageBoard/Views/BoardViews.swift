@@ -16,9 +16,6 @@ struct BoardView: View {
 
     var body: some View {
         List {
-            if let error = model.boardError, model.channels.isEmpty {
-                Section { Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary) }
-            }
             Section("Channels") {
                 ForEach(channels) { c in
                     NavigationLink(value: Route.channel(c.id)) { ChannelRow(channel: c) }
@@ -33,6 +30,18 @@ struct BoardView: View {
                 Text("Direct messages")
             }
         }
+        .overlay {                                  // nothing loaded: why, and Try Again
+            if model.channels.isEmpty, let error = model.boardError {
+                LoadFailedView(failure: LoadFailure(message: error, offline: false)) { await model.refreshBoard() }
+            } else if model.channels.isEmpty && model.me == nil {
+                LoadingView()
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {    // what's here may be out of date
+            if !model.channels.isEmpty, let error = model.boardError {
+                StaleBanner(failure: LoadFailure(message: error, offline: false)) { await model.refreshBoard() }
+            }
+        }
         .listStyle(.insetGrouped)
         .navigationTitle("Board")
         .refreshable { await model.refreshBoard() }
@@ -44,6 +53,7 @@ struct BoardView: View {
                     Button { newDM = true } label: { Label("New message", systemImage: "person.crop.circle.badge.plus") }
                 } label: { Image(systemName: "plus") }
                 .accessibilityIdentifier("board-add")
+                .accessibilityLabel("New thread, channel or message")
             }
             ToolbarItem(placement: .topBarTrailing) { SettingsButton() }
         }
@@ -56,6 +66,7 @@ struct BoardView: View {
 
 struct ChannelRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     let channel: Channel
 
     var body: some View {
@@ -70,17 +81,22 @@ struct ChannelRow: View {
                     .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 9))
             }
             VStack(alignment: .leading, spacing: 2) {
+                let when = (channel.lastMessage?.createdAt ?? channel.lastMessageAt).map { Fmt.ago($0) }
                 HStack {
                     Text(channel.isDM ? channel.title : (channel.name ?? channel.title))
                         .font(.body.weight(channel.unread > 0 ? .semibold : .regular))
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                     Spacer()
-                    if let t = channel.lastMessage?.createdAt ?? channel.lastMessageAt {
-                        Text(Fmt.ago(t)).font(.caption).foregroundStyle(.secondary)
+                    if let when, !typeSize.isAccessibilitySize {
+                        Text(when).font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                if let when, typeSize.isAccessibilitySize {    // the largest sizes: under the name
+                    Text(when).font(.caption).foregroundStyle(.secondary)
+                }
                 HStack(spacing: 6) {
-                    Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                     Spacer(minLength: 0)
                     CountBadge(unread: channel.unread, mentions: channel.mentions)
                 }
@@ -110,7 +126,7 @@ struct CategoryView: View {
     @State private var threads: [ForumThread] = []
     @State private var hasMore = false
     @State private var loaded = false
-    @State private var error: String?
+    @State private var failure: LoadFailure?
     @State private var newThread = false
     @State private var onScreen = false
 
@@ -141,6 +157,7 @@ struct CategoryView: View {
                 Menu {
                     Button { Task { await markAllRead() } } label: { Label("Mark all read", systemImage: "checkmark.circle") }
                 } label: { Image(systemName: "ellipsis.circle") }
+                .accessibilityLabel("Channel options")
             }
         }
         .overlay {
@@ -152,9 +169,12 @@ struct CategoryView: View {
                 } actions: {
                     Button("Start a thread") { newThread = true }.buttonStyle(.borderedProminent)
                 }
-            } else if let error, threads.isEmpty {
-                ContentUnavailableView("Can't load", systemImage: "wifi.exclamationmark", description: Text(error))
+            } else if threads.isEmpty {
+                if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
             }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if loaded, let failure { StaleBanner(failure: failure) { await load() } }
         }
         .sheet(isPresented: $newThread) { NewThreadSheet(channelId: channelId) }
         .refreshable { await load() }
@@ -184,8 +204,8 @@ struct CategoryView: View {
             if merged != threads { threads = merged }
             if !loaded { hasMore = p.hasMore }
             loaded = true
-            error = nil
-        } catch { self.error = error.localizedDescription }
+            failure = nil
+        } catch { failure = LoadFailure(error) }
     }
 
     private func loadMore() async {
@@ -208,6 +228,7 @@ struct CategoryView: View {
 
 struct ThreadRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     let thread: ForumThread
 
     var body: some View {
@@ -217,8 +238,13 @@ struct ThreadRow: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(thread.title)
                         .font(.body.weight(thread.unread > 0 ? .semibold : .regular))
-                        .lineLimit(2)
+                        .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                     Spacer(minLength: 6)
+                    if !typeSize.isAccessibilitySize {
+                        Text(Fmt.ago(thread.lastPostAt)).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if typeSize.isAccessibilitySize {             // the largest sizes: under the title
                     Text(Fmt.ago(thread.lastPostAt)).font(.caption).foregroundStyle(.secondary)
                 }
                 if let sync = thread.sync {
@@ -229,16 +255,30 @@ struct ThreadRow: View {
                 if !line.isEmpty {
                     Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
-                HStack(spacing: 10) {
-                    Text("#\(thread.id)").monospacedDigit().accessibilityIdentifier("thread-number")
+                let counts = Group {
+                    Text("#\(thread.id)").monospacedDigit().accessibilityIdentifier("thread-number").fixedSize()
                     if thread.replyCount > 0 {
-                        Label("\(thread.replyCount)", systemImage: "bubble.left").labelStyle(.titleAndIcon)
+                        Label("\(thread.replyCount)", systemImage: "bubble.left").labelStyle(.titleAndIcon).fixedSize()
+                            .accessibilityLabel("\(thread.replyCount) repl\(thread.replyCount == 1 ? "y" : "ies")")
                     }
                     if thread.attachmentCount > 0 {
-                        Label("\(thread.attachmentCount)", systemImage: "paperclip")
+                        Label("\(thread.attachmentCount)", systemImage: "paperclip").fixedSize()
+                            .accessibilityLabel("\(thread.attachmentCount) file\(thread.attachmentCount == 1 ? "" : "s")")
                     }
-                    Spacer(minLength: 0)
-                    CountBadge(unread: thread.unread, mentions: thread.mentions, suffix: " new")
+                }
+                Group {
+                    if typeSize.isAccessibilitySize {         // the largest sizes: whole pieces, wrapping
+                        FlowRow(spacing: 10) {
+                            counts
+                            CountBadge(unread: thread.unread, mentions: thread.mentions, suffix: " new")
+                        }
+                    } else {
+                        HStack(spacing: 10) {
+                            counts
+                            Spacer(minLength: 0)
+                            CountBadge(unread: thread.unread, mentions: thread.mentions, suffix: " new")
+                        }
+                    }
                 }
                 .font(.caption).foregroundStyle(.secondary)
             }
