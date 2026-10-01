@@ -11,6 +11,8 @@ own private one). This experiment measures what that costs before anyone ports a
   fresh database per test.
 - **`bench.py`, `explain.py`:** the hot paths on a production snapshot, SQLite against Postgres, and
   where Postgres spends its time.
+- **`pipeline.py`:** the changes summary's statements through the shim, on plain psycopg, and in one
+  pipeline.
 
 ```bash
 uv pip install pgserver "psycopg[binary]"        # pgserver bundles Postgres 16: nothing system-wide
@@ -49,7 +51,10 @@ first launch (create + start), **0.13 s** every launch after; **15 MB** of memor
 | **a commit waking the long polls** | **62 ms** (data_version polled every 100 ms; max 105) | **4.8 ms** (`LISTEN`/`NOTIFY`; max 7) |
 
 - **Inside Postgres the summary costs what SQLite does:** 0.46 ms planning + 2.8 ms executing its 7
-  statements. The rest of the 7.9 ms is 7 round trips and building rows in Python. Pipeline mode
-  (psycopg 3) or one combined query takes most of it back.
+  statements. **The rest of the 7.9 ms is the shim, not round trips** (`pipeline.py`): the same 7
+  statements on plain psycopg take **2.6 ms** one after another, and 2.5 ms in one pipeline, against
+  9.3 ms through the shim in that run (it rewrites every statement in Python and binds parameters
+  on the client). A real port, with server-side parameters and psycopg's prepared statements, runs
+  the summary as fast as SQLite does (2.3 ms) without batching.
 - **Every path stays in milliseconds**, against ~250 ms of network between the phone and the
   server, and live updates get about 13× quicker.

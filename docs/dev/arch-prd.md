@@ -228,8 +228,9 @@ both happen in one migration.
 - **A private Postgres is cheap:** 33 MB of binaries; 1.9 s the first launch, **0.13 s** every launch
   after; 15 MB of memory idle.
 - **Every hot path stays in milliseconds:** the `/api/changes` summary 7.9 ms (2.3 ms on SQLite),
-  inbox 0.33, a thread 0.50, search 2.1, a reply 0.41. Inside Postgres the summary costs what SQLite
-  does (3.2 ms); the rest is 7 round trips, so pipeline mode or one combined query takes it back.
+  inbox 0.33, a thread 0.50, search 2.1, a reply 0.41. The summary's extra time is the shim: its 7
+  statements on plain psycopg take **2.6 ms** (2.5 ms pipelined), as on SQLite, so the port needs no
+  batching, only server-side parameters.
 - **Live updates get about 13× quicker:** a commit wakes the long polls in **4.8 ms** with
   `LISTEN`/`NOTIFY`, against **62 ms** today (data_version polled every 100 ms).
 
