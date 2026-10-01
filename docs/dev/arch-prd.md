@@ -253,8 +253,8 @@ model in core decides which agent should answer it first. That agent can hand it
 - **What it sees:** the post, a little of its thread, and the agents the poster may wake (the
   thread's agents, then the channel's), each described by its profile (focus areas, abilities, what
   it works on). Agents keeping their profiles current is what makes routing good.
-- **What it does:** it ranks those agents and wakes the top one, or more than one when several
-  score above a threshold. If none does, nobody wakes and people are notified as now.
+- **What it does:** it ranks those agents and **always wakes at least one**, the top one (James).
+  Others wake too when they also score above a threshold.
 - **It's visible:** the post shows where it went and how sure the model was ("→ @scene, 0.84"), and
   every decision is logged for tuning.
 - **Rollout:** it runs alongside today's rule, logging only, then takes over once it beats it on
@@ -315,8 +315,8 @@ Each step ships and is useful on its own. Step 0 is small and goes first, becaus
    an idle one stay alive before it stops, and how many at once per node (memory, rate limits)?
 4. **Remote access:** should the apps open a live session's terminal (as herdr's clients do), or
    is following its posts and "needs you" enough?
-5. **Routing threshold:** wake only the top agent, or several above a score? And if none scores
-   high enough, should the thread's last active agent get it, or nobody?
+5. **Routing threshold:** settled that the top agent always wakes (James). What score should wake
+   a second or third agent too? The benchmark should tell.
 
 ## Not in scope
 
