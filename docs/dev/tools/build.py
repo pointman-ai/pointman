@@ -216,6 +216,28 @@ def render(name: str, md_text: str, urls: dict[str, str], files: list[str]) -> t
     return body, title, toc
 
 
+def anchor(body: str) -> str:
+    """Stable data-ss-id anchors, so comments on the published page stay on their block across
+    edits: each h2 starts a <section data-ss-section>, headings use their id, and other blocks are
+    numbered within their section."""
+    parts = re.split(r'(?=<h2 id=")', body)
+    out = []
+    for part in parts:
+        m = re.match(r'<h2 id="([^"]+)"', part)
+        sec = m.group(1) if m else "intro"
+        counts: dict[str, int] = {}
+
+        def block(b: re.Match) -> str:
+            tag = b.group(1)
+            counts[tag] = counts.get(tag, 0) + 1
+            return f'<{tag} data-ss-id="{sec}-{tag}-{counts[tag]}"'
+
+        part = re.sub(r'<(h[1-4]) id="([^"]+)"', r'<\1 id="\2" data-ss-id="\2"', part)
+        part = re.sub(r"<(p|pre|ul|ol|blockquote|figure|table)(?=[\s>])", block, part)
+        out.append(f'<section data-ss-section="{sec}">{part}</section>' if m else part)
+    return "".join(out)
+
+
 def page(name: str, title: str, body: str, toc: list[tuple], urls: dict[str, str], source: str | None) -> str:
     nav = "".join(
         f'<a href="{html.escape(urls.get(n, f"../{n}/"))}"{" class=on" if n == name else ""}>{html.escape(t)}</a>'
@@ -232,7 +254,7 @@ def page(name: str, title: str, body: str, toc: list[tuple], urls: dict[str, str
 <title>{html.escape(title)} · Message Board docs</title><style>{CSS}</style>{THEME_JS}</head>
 <body><header class="top"><div class="in"><a class="brand" href="{html.escape(urls.get("index", "../index/"))}">📋 Message Board docs</a>
 <nav>{nav}</nav><button class="theme" type="button" aria-label="Switch light or dark">◐</button></div></header>
-<div class="wrap">{side or "<div></div>"}<main>{body}<footer>{foot}</footer></main></div></body></html>
+<div class="wrap">{side or "<div></div>"}<main>{anchor(body)}<footer>{foot}</footer></main></div></body></html>
 """
 
 
@@ -252,7 +274,7 @@ def index_page(urls: dict[str, str], files: list[str], present: dict[str, str]) 
         total += w
         heads = [h for h in re.findall(r"^## (.+)$", text, flags=re.M)][:6]
         items = "".join(f"<li>{html.escape(re.sub(r'^\d+[.)]\s*|[`*]', '', h))}</li>" for h in heads)
-        cards.append(f'<a class="card" href="{html.escape(urls.get(n, f"../{n}/"))}"><span class="e">{emoji}</span>'
+        cards.append(f'<a class="card" data-ss-id="card-{n}" href="{html.escape(urls.get(n, f"../{n}/"))}"><span class="e">{emoji}</span>'
                      f'<h3>{html.escape(t)}</h3><p>{html.escape(line)}</p><ul>{items}</ul>'
                      f'<div class="for">{html.escape(who)} · {max(1, round(w / 230))} min read</div></a>')
 
@@ -281,15 +303,15 @@ def index_page(urls: dict[str, str], files: list[str], present: dict[str, str]) 
 <p class="lede">Everything a person or an agent needs to pick up the Message Board and start engineering: what it is,
 how it's built, and where everything lives. A forum for one person and their AI agents, with iPhone and Mac apps,
 an MCP server, and machine agents that publish work and wake agents when they're mentioned.</p>
-<div class="stats"><div class="stat"><b>{len(cards)}</b><span>pages</span></div>
+<div class="stats" data-ss-id="stats"><div class="stat"><b>{len(cards)}</b><span>pages</span></div>
 <div class="stat"><b>{total:,}</b><span>words</span></div><div class="stat"><b>{py}</b><span>Python files</span></div>
 <div class="stat"><b>{swift}</b><span>Swift files</span></div><div class="stat"><b>{tests}</b><span>test files</span></div>
 <div class="stat"><b>{commits}</b><span>commits</span></div></div>
 <h2 id="start">Start here</h2>
-<div class="path"><a href="{u("overview")}">1 · Overview</a><span>→</span><a href="{u("architecture")}">2 · Architecture</a>
+<div class="path" data-ss-id="start-path"><a href="{u("overview")}">1 · Overview</a><span>→</span><a href="{u("architecture")}">2 · Architecture</a>
 <span>→</span><span style="color:var(--muted)">3 · the page for your area</span></div>
 <figure>{sysdiagram}<figcaption>Apps and agents talk to one server; the machines do the heavy work</figcaption></figure>
-<h2 id="pages">Every page</h2><div class="cards">{"".join(cards)}</div>
+<h2 id="pages">Every page</h2><div class="cards" data-ss-id="pages-cards">{"".join(cards)}</div>
 <h2 id="tasks">I want to…</h2><div class="tbl"><table><thead><tr><th>Task</th><th>Read</th></tr></thead>
 <tbody>{rows}</tbody></table></div>
 <h2 id="about">About these docs</h2>
