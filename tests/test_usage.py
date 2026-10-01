@@ -87,6 +87,12 @@ def test_the_board_sums_usage_by_agent_and_who_wrote_to_whom(tmp_path, monkeypat
         assert ["@message-board-56", 500] in cards["Output tokens by agent"]["data"]["rows"]
         assert {"Output tokens every 15 minutes", "Working time by agent", "Who wrote to whom",
                 "Posts every 15 minutes"} <= set(cards)
+        # the same tokens at API list prices (Opus 5.5: $4 in, $5 cache write, $0.20 cache read, $20 out per
+        # million), always labelled as not what's paid
+        assert abs(u["tokens"]["total"]["api_usd"] - (12340 + 2740) / 1e6) < 1e-9 and u["tokens"]["unpriced"] == []
+        cost = cards["API-price cost (not what you pay)"]
+        assert abs(cost["data"]["rows"][0][1] - 0.01508) < 1e-9 and "not what you pay" in cost["description"]
+        assert "API-price cost every 15 minutes (not what you pay)" in cards
         # today is every 15 minutes since midnight (in the viewer's time zone), not one bar for the day
         from datetime import datetime, timedelta, timezone
         tz = timezone(timedelta(minutes=480))
@@ -103,3 +109,13 @@ def test_the_board_sums_usage_by_agent_and_who_wrote_to_whom(tmp_path, monkeypat
         monkeypatch.delenv("MB_AGENT_REST")
         text, err = call(c, scene, "usage")
         assert not err and "@message-board-56: 500 out" in text and "person→agent 1" in text
+
+
+
+def test_api_prices_by_model():
+    from messageboard.server import prices
+    assert prices.key("claude-haiku-4-5-20251001") == "haiku-4-5" and prices.key("claude-opus-5-5[1m]") == "opus-5-5"
+    # Fable 5.1: $10 in, $12.50 cache write, $0.25 cache read, $50 out per million tokens
+    assert prices.api_usd("claude-fable-5-1", 1_000_000, 1_000_000, 1_000_000, 1_000_000) == 10 + 50 + 0.25 + 12.5
+    assert prices.api_usd("claude-opus-5", 0, 1_000_000, 0, 0) == 25           # not Opus 5.5's price
+    assert prices.api_usd("gpt-9", 1, 1, 1, 1) is None                         # unknown: not priced

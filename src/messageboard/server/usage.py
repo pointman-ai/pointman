@@ -14,7 +14,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
 from . import charts as chart_specs
-from . import db
+from . import db, prices
 
 TOKENS = ("input", "output", "cache_read", "cache_write")
 QUARTER = 900       # machines report usage per quarter hour, and Today is drawn in them
@@ -71,18 +71,24 @@ def summary(conn, *, days: int = 7, tz_minutes: int = 0) -> dict:
         return (cwd or "?").rstrip("/").rsplit("/", 1)[-1] + " (not on the board)"
 
     def blank() -> dict:
-        return {**dict.fromkeys(TOKENS, 0), "turns": 0, "active_seconds": 0.0}
+        return {**dict.fromkeys(TOKENS, 0), "turns": 0, "active_seconds": 0.0, "api_usd": 0.0}
 
     by = {k: defaultdict(blank) for k in ("agent", "model", "machine", "day", "time", "tool")}
     total = blank()
+    unpriced: set[str] = set()
     # a row is a quarter hour (an hour from agents before quarters, which reported on the hour)
     for r in conn.execute("SELECT * FROM usage WHERE hour > ?", (since - QUARTER,)):
         keys = {"agent": who(r["session_id"], r["cwd"]), "model": r["model"], "machine": r["machine"],
                 "day": day(max(r["hour"], since)), "time": slot(r["hour"]), "tool": r["tool"]}
+        # what these tokens would cost at API list prices (prices.py): not what's paid
+        usd = prices.api_usd(r["model"], r["input"], r["output"], r["cache_read"], r["cache_write"])
+        if usd is None and any(r[k] for k in TOKENS):
+            unpriced.add(r["model"])
         for bucket in (total, *(by[k][v] for k, v in keys.items())):
             for k in TOKENS + ("turns",):
                 bucket[k] += r[k]
             bucket["active_seconds"] += r["active_seconds"]
+            bucket["api_usd"] += usd or 0.0
 
     def rows(kind: str, sort: str = "output") -> list[dict]:
         out = [{kind: k, **v} for k, v in by[kind].items()]
@@ -95,7 +101,8 @@ def summary(conn, *, days: int = 7, tz_minutes: int = 0) -> dict:
            GROUP BY m.handle ORDER BY seconds DESC""", (now, since))]
     out = {"days": days, "since": since, "tokens": {"total": total, "by_agent": rows("agent"),
                                                      "by_model": rows("model"), "by_machine": rows("machine"),
-                                                     "by_tool": rows("tool"), "by_day": rows("day")},
+                                                     "by_tool": rows("tool"), "by_day": rows("day"),
+                                                     "unpriced": sorted(unpriced), "prices_as_of": prices.AS_OF},
            "runs": runs, "messages": messages(conn, since, day, slot if days == 1 else None)}
     if days == 1:       # today: every quarter hour since midnight (a day is one bar)
         slots = [slot(since + i * QUARTER) for i in range(int((now - since) // QUARTER) + 1)]
@@ -105,6 +112,8 @@ def summary(conn, *, days: int = 7, tz_minutes: int = 0) -> dict:
 
 
 COMPACT = {"notation": "compact", "maximum_fraction_digits": 1}
+USD = {"style": "currency", "currency": "USD", "maximum_fraction_digits": 0}
+NOT_PAID = "at API list prices: what these tokens would cost on the API, not what you pay (the subscription)"
 HOURS = {"maximum_fraction_digits": 1, "unit": "h"}
 TOP = 10        # agents in a ranking (the rest are in the MCP tool's text)
 
@@ -174,6 +183,27 @@ def panels(s: dict) -> dict[str, dict]:
                 "output tokens", COMPACT),
         "tokens_by_model": ranking("Output tokens by model", "model", [(r["model"], r["output"]) for r in t["by_model"]],
                                    "output tokens", COMPACT),
+        # the same tokens at API list prices: always labelled as not what's paid
+        "api_cost": {**stat("API-price cost (not what you pay)", "if these tokens were paid for on the API",
+                            total["api_usd"], USD, [("calls", "Model calls", total["turns"], None)]),
+                     "description": f"{NOT_PAID}, {period}. Prices as of {t['prices_as_of']}"
+                                    + (f"; not priced: {', '.join(t['unpriced'])}" if t["unpriced"] else "")},
+        "api_cost_by_day": {"type": "bar", "title": f"API-price cost {every} (not what you pay)",
+                            "description": f"What each {'quarter hour' if unit == 'time' else 'day'}'s tokens would "
+                                           f"cost {NOT_PAID}, {period}",
+                            "data": {"columns": [unit, "USD at API prices"],
+                                     "rows": [[r[unit], round(r["api_usd"], 2)] for r in t[f"by_{unit}"]]},
+                            "encoding": {"x": axis, "y": {"field": "USD at API prices", "type": "quantitative",
+                                                          "format": USD}},
+                            "options": {"legend": False}},
+        "api_cost_by_agent": {**ranking("API-price cost by agent (not what you pay)", "agent",
+                                        sorted(((r["agent"], r["api_usd"]) for r in t["by_agent"]), key=lambda x: -x[1]),
+                                        "USD at API prices", USD),
+                              "description": f"Each agent's tokens {NOT_PAID}, {period}"},
+        "api_cost_by_model": {**ranking("API-price cost by model (not what you pay)", "model",
+                                        sorted(((r["model"], r["api_usd"]) for r in t["by_model"]), key=lambda x: -x[1]),
+                                        "USD at API prices", USD),
+                              "description": f"Each model's tokens {NOT_PAID}, {period}"},
     }
     if len(t["by_machine"]) > 1:
         specs["time_by_machine"] = ranking("Working time by machine", "machine",
@@ -249,7 +279,10 @@ def text(s: dict) -> str:
         return (f"{n(b['output'])} out, {n(b['input'] + b['cache_write'])} in, {n(b['cache_read'])} cache reads, "
                 f"{b['turns']} calls, {b['active_seconds'] / 3600:.1f} h working")
     t = s["tokens"]
-    lines = [f"Usage, last {s['days']} days", f"Tokens: {tok(t['total'])}", "By agent:"]
+    lines = [f"Usage, last {s['days']} days", f"Tokens: {tok(t['total'])}",
+             f"At API list prices these tokens would cost ${t['total']['api_usd']:,.0f} (not what's paid: the "
+             f"sessions run on the subscription; prices as of {t['prices_as_of']}"
+             + (f"; not priced: {', '.join(t['unpriced'])}" if t["unpriced"] else "") + ")", "By agent:"]
     lines += [f"  {r['agent']}: {tok(r)}" for r in t["by_agent"][:12]]
     lines += ["By model: " + "; ".join(f"{r['model']} {n(r['output'])} out" for r in t["by_model"]),
               "By machine: " + "; ".join(f"{r['machine']} {r['active_seconds'] / 3600:.1f} h, {n(r['output'])} out"
