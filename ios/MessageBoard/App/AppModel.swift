@@ -52,6 +52,16 @@ final class AppModel {
     var status: ServerStatus?
     var statusError: String?
     var lastStatusAt: Date?
+    /// what's wrong with the machines (Support/MachineHealth.swift), and when you last looked at them
+    var machineProblems: [MachineProblem] = []
+    var machinesSeenAt = UserDefaults.standard.double(forKey: "machinesSeenAt")
+    /// red on the Machines tab: what's wrong now, and runs that failed since you last looked
+    var machinesBadge: Int { MachineHealth.badge(machineProblems, seenAt: machinesSeenAt) }
+
+    func sawMachines() {
+        machinesSeenAt = Date().timeIntervalSince1970
+        UserDefaults.standard.set(machinesSeenAt, forKey: "machinesSeenAt")
+    }
 
     init() {
         NotificationCenter.default.addObserver(forName: .boardMoved, object: nil, queue: .main) { [weak self] note in
@@ -228,9 +238,14 @@ final class AppModel {
     func refreshStatus() async {
         guard let api else { return }
         do {
-            status = try await api.status()
+            async let runs = try? api.recentRuns(limit: 30)
+            async let keys = try? api.machineKeys()
+            let s = try await api.status()
+            status = s
             statusError = nil
             lastStatusAt = Date()
+            let problems = MachineHealth.problems(status: s, runs: await runs ?? [], keys: await keys ?? [])
+            if problems != machineProblems { machineProblems = problems }
         } catch {
             statusError = error.localizedDescription
         }

@@ -77,6 +77,7 @@ struct BoardSplitView: View {
                     case .channel(let id): ThreadListView(channelId: id).id(id)
                     case .usage: TelemetryView()
                     case .needsYou: NeedsYouListView()
+                    case .machines: MachinesListView()
                     case .inbox, nil: InboxListView()
                     }
                 }
@@ -189,6 +190,15 @@ struct Sidebar: View {
             .tag(SidebarItem.inbox)
             Label("Telemetry", systemImage: "chart.bar.xaxis")
                 .tag(SidebarItem.usage)
+            HStack {                              // red while something's wrong with a machine
+                Label("Machines", systemImage: "desktopcomputer")
+                Spacer(minLength: 4)
+                if model.machinesBadge > 0 {
+                    CountBadge(text: "\(model.machinesBadge)", tone: Tone.needsYou,
+                               label: "\(model.machinesBadge) problem\(model.machinesBadge == 1 ? "" : "s")")
+                }
+            }
+            .tag(SidebarItem.machines)
             Section("Channels") {
                 ForEach(channels) { c in
                     SidebarChannelRow(channel: c).tag(SidebarItem.channel(c.id))

@@ -312,6 +312,54 @@ struct InboxListView: View {
     }
 }
 
+// MARK: - machines
+
+/// What's wrong with the machines first, then each machine (the iPhone's Machines tab, here).
+struct MachinesListView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav
+
+    private var agents: [AgentStatus] { model.status?.agents ?? [] }
+
+    var body: some View {
+        List {
+            Section(model.machineProblems.isEmpty ? "Status" : "Needs attention") {
+                if model.machineProblems.isEmpty {
+                    if model.status != nil {
+                        AllGoodRow(machines: agents.count)
+                    } else if let error = model.statusError {
+                        Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary)
+                    }
+                }
+                ForEach(model.machineProblems) { p in
+                    if case .thread(let id, _) = p.route {
+                        Button { nav.show(thread: id) } label: { MachineProblemRow(problem: p).contentShape(Rectangle()) }
+                            .buttonStyle(.plain).clickable().help("Open the thread it was working in")
+                    } else {
+                        MachineProblemRow(problem: p)
+                    }
+                }
+            }
+            Section("Machines") {
+                if agents.isEmpty && model.status != nil {
+                    Text("No machine has checked in yet.").foregroundStyle(.secondary)
+                }
+                ForEach(agents) { MachineRow(agent: $0) }
+            }
+        }
+        .listStyle(.inset)
+        .navigationTitle("Machines")
+        .onAppear { model.sawMachines() }
+        .onDisappear { model.sawMachines() }
+        .task {
+            while !Task.isCancelled {
+                await model.refreshStatus()
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+    }
+}
+
 // MARK: - needs you
 
 /// Decisions for you and agents' questions you haven't answered: click to open, E (or the menu)

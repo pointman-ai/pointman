@@ -1,0 +1,148 @@
+import SwiftUI
+
+// Machines (Tesler, Pareto): the computers that run the board's agents, leading with what's wrong
+// (one offline, agent runs that failed, files that didn't publish, a disk filling up, a machine
+// waiting for approval) and a red badge while anything is. Shared with the Mac (SwiftUI only).
+
+struct MachineProblem: Identifiable, Hashable {
+    enum Kind: Int, Comparable {
+        case offline, failedRuns, failedFiles, lowDisk, keys
+        static func < (a: Kind, b: Kind) -> Bool { a.rawValue < b.rawValue }
+    }
+    let kind: Kind
+    let id: String
+    let title: String
+    let detail: String
+    /// when it happened, for "new since you last looked" (failed runs)
+    var at: Double? = nil
+    /// where tapping it goes
+    var route: Route? = nil
+    /// tapping it opens the machine (failed files, a full disk)
+    var machineLink: Bool { kind == .failedFiles || kind == .lowDisk || kind == .offline }
+
+    var icon: String {
+        switch kind {
+        case .offline: "bolt.horizontal.circle"
+        case .failedRuns: "exclamationmark.bubble"
+        case .failedFiles: "exclamationmark.triangle"
+        case .lowDisk: "internaldrive"
+        case .keys: "key"
+        }
+    }
+}
+
+enum MachineHealth {
+    static let lowDiskGb = 20.0
+    /// failed agent runs this recent are listed
+    static let runWindow: Double = 24 * 3600
+
+    /// What's wrong, most serious first.
+    static func problems(status: ServerStatus?, runs: [AgentRun], keys: [MachineKey],
+                         now: Double = Date().timeIntervalSince1970) -> [MachineProblem] {
+        var out: [MachineProblem] = []
+        for a in status?.agents ?? [] {
+            let name = a.info.hostname ?? a.name
+            if !a.online {
+                out.append(MachineProblem(kind: .offline, id: "offline-\(a.name)", title: "\(name) is offline",
+                                          detail: "Last seen \(Fmt.ago(a.lastSeen)). Its agents won't wake, and its files won't publish, until it's back."))
+            }
+            let failed = max(a.info.queue?.failed ?? 0, a.info.failures?.count ?? 0)
+            if failed > 0 {
+                let first = a.info.failures?.first
+                let file = first.map { ($0.path as NSString).lastPathComponent }
+                out.append(MachineProblem(kind: .failedFiles, id: "files-\(a.name)",
+                                          title: "\(failed) file\(failed == 1 ? "" : "s") didn't publish on \(name)",
+                                          detail: [file, first?.error].compactMap { $0 }.joined(separator: ": ")))
+            }
+            if let gb = a.info.diskFreeGb, gb < lowDiskGb {
+                out.append(MachineProblem(kind: .lowDisk, id: "disk-\(a.name)", title: "\(name) has \(Int(gb)) GB free",
+                                          detail: "Publishing stops when the disk fills up."))
+            }
+        }
+        let failedRuns = runs.filter { $0.status == "failed" && ($0.finishedAt ?? $0.startedAt) > now - runWindow }
+        if let last = failedRuns.max(by: { ($0.finishedAt ?? $0.startedAt) < ($1.finishedAt ?? $1.startedAt) }) {
+            let n = failedRuns.count
+            out.append(MachineProblem(kind: .failedRuns, id: "runs-\(last.id)",
+                                      title: n == 1 ? "\(last.name)'s run failed" : "\(n) agent runs failed today",
+                                      detail: "\(n == 1 ? "" : "\(last.name): ")\(last.error ?? "it stopped") · \(Fmt.ago(last.finishedAt ?? last.startedAt))",
+                                      at: last.finishedAt ?? last.startedAt,
+                                      route: last.threadId.map { .thread($0, focus: nil) }))
+        }
+        let waiting = keys.filter { $0.status != "approved" }
+        if !waiting.isEmpty {
+            out.append(MachineProblem(kind: .keys, id: "keys", title: waiting.count == 1
+                                          ? "\(waiting[0].machine) is waiting for approval"
+                                          : "\(waiting.count) machines are waiting for approval",
+                                      detail: "Approve in Settings → Machines once the fingerprint matches what the machine shows."))
+        }
+        return out.sorted { $0.kind < $1.kind }
+    }
+
+    /// The badge: everything wrong now, but failed runs only if they're newer than your last look.
+    static func badge(_ problems: [MachineProblem], seenAt: Double) -> Int {
+        problems.filter { $0.kind != .failedRuns || ($0.at ?? 0) > seenAt }.count
+    }
+}
+
+/// One problem: what's wrong, in red, and what it means.
+struct MachineProblemRow: View {
+    let problem: MachineProblem
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Space.m) {
+            Image(systemName: problem.icon).font(.body.weight(.semibold)).foregroundStyle(Tone.needsYou)
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(problem.title).fontWeight(.semibold)
+                if !problem.detail.isEmpty {
+                    Text(problem.detail).font(.callout).foregroundStyle(.secondary).lineLimit(3)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Nothing wrong: one calm line.
+struct AllGoodRow: View {
+    let machines: Int
+
+    var body: some View {
+        let who = machines == 1 ? "The machine is" : machines == 2 ? "Both machines are" : "All \(machines) machines are"
+        Label("\(who) online, and nothing failed today.", systemImage: "checkmark.circle.fill")
+            .foregroundStyle(Tone.done)
+    }
+}
+
+/// One machine: online or not, when it last checked in, its disk, and what it's publishing.
+struct MachineRow: View {
+    let agent: AgentStatus
+
+    var body: some View {
+        HStack(spacing: Space.m) {
+            Circle().fill(agent.online ? Tone.done : Tone.needsYou).frame(width: 9, height: 9)
+                .accessibilityLabel(agent.online ? "online" : "offline")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(agent.info.hostname ?? agent.name).fontWeight(.semibold)
+                Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: Space.s)
+            if let gb = agent.info.diskFreeGb {
+                Text("\(Int(gb)) GB free").font(.caption.monospacedDigit())
+                    .foregroundStyle(gb < MachineHealth.lowDiskGb ? Tone.needsYou : .secondary)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    /// "Online · 3 publishing · 2 queued", or "Offline · last seen 2 h ago".
+    private var line: String {
+        guard agent.online else { return "Offline · last seen \(Fmt.ago(agent.lastSeen))" }
+        var bits = ["Online"]
+        if let active = agent.info.queue?.active?.count, active > 0 { bits.append("\(active) publishing") }
+        if let queued = agent.info.queue?.queued, queued > 0 { bits.append("\(queued) queued") }
+        if let v = agent.info.version { bits.append("v\(v)") }
+        return bits.joined(separator: " · ")
+    }
+}

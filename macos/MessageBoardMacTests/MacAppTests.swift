@@ -818,6 +818,85 @@ final class TokenTests: XCTestCase {
     }
 }
 
+/// Machines: what's wrong, most serious first, and the badge (MachineHealth, shared with iOS).
+final class MachineHealthTests: XCTestCase {
+    private let now = 1_790_000_000.0
+
+    private func status(online: Bool, disk: Double, failed: Int) throws -> ServerStatus {
+        let json: [String: Any] = [
+            "server": ["version": "0.9", "storage": "s3", "time": now],
+            "counts": ["assets": 1, "versions": 1, "open_notes": 0, "open_requests": 0, "stored_bytes": 0],
+            "agents": [["name": "mac", "last_seen": now - 7200, "online": online,
+                        "info": ["hostname": "M4 Max", "disk_free_gb": disk,
+                                 "queue": ["failed": failed],
+                                 "failures": failed > 0 ? [["path": "/a/b/render.mp4", "error": "ffmpeg exited 1"]] : []]]]]
+        return try API.decoder.decode(ServerStatus.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    private func run(_ id: Int, _ status: String, finished: Double) -> AgentRun {
+        AgentRun(id: id, handle: "boardsmith", name: "Boardsmith", channelId: 1, threadId: 649, triggerMessageId: nil,
+                 status: status, sessionId: nil, startedAt: finished - 600, finishedAt: finished, costUsd: nil,
+                 error: status == "failed" ? "stopped after 30 minutes" : nil, summary: nil, activity: nil, steps: nil)
+    }
+
+    func testAllGood() throws {
+        let p = MachineHealth.problems(status: try status(online: true, disk: 400, failed: 0),
+                                       runs: [run(1, "done", finished: now - 60)], keys: [], now: now)
+        XCTAssertTrue(p.isEmpty)
+    }
+
+    func testProblemsMostSeriousFirst() throws {
+        let key = MachineKey(machine: "linux", status: "pending", fingerprint: "ab:cd", approvedFingerprint: nil,
+                             sentAt: now, approvedAt: nil, approvedBy: nil)
+        let p = MachineHealth.problems(status: try status(online: false, disk: 12, failed: 2),
+                                       runs: [run(1, "failed", finished: now - 600), run(2, "failed", finished: now - 3 * 86400)],
+                                       keys: [key], now: now)
+        XCTAssertEqual(p.map(\.kind), [.offline, .failedRuns, .failedFiles, .lowDisk, .keys])
+        XCTAssertEqual(p[0].title, "M4 Max is offline")
+        XCTAssertEqual(p[1].title, "Boardsmith's run failed")          // the one from 3 days ago is too old
+        XCTAssertEqual(p[1].route, .thread(649, focus: nil))
+        XCTAssertEqual(p[2].title, "2 files didn't publish on M4 Max")
+        XCTAssertEqual(p[3].title, "M4 Max has 12 GB free")
+        // the badge: everything wrong now, and failed runs only if they're new since you looked
+        XCTAssertEqual(MachineHealth.badge(p, seenAt: now - 3600), 5)
+        XCTAssertEqual(MachineHealth.badge(p, seenAt: now), 4)
+    }
+
+    /// Problems and machines (base64 in the log).
+    @MainActor func testRenderMachines() throws {
+        let s = try status(online: false, disk: 12, failed: 2)
+        let p = MachineHealth.problems(status: s, runs: [run(1, "failed", finished: now - 600)], keys: [], now: now)
+        let good = try status(online: true, disk: 400, failed: 0)
+        let view = VStack(alignment: .leading, spacing: 10) {
+            Text("Needs attention").font(.headline)
+            ForEach(p) { MachineProblemRow(problem: $0) }
+            Divider()
+            AllGoodRow(machines: 2)
+            Divider()
+            Text("Machines").font(.headline)
+            MachineRow(agent: s.agents[0])
+            MachineRow(agent: good.agents[0])
+        }
+        .padding(16).frame(width: 520).background(Color.white).environment(\.colorScheme, .light)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
+        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        logPNG("machines", png)
+    }
+}
+
+/// A render into the test log (reading the test host's container from outside can stop on a
+/// privacy prompt). Other output can cut a line short, so each numbered chunk is printed three
+/// times; keep the longest copy of each: see macos/Tools/render-from-log.py.
+func logPNG(_ name: String, _ png: Data) {
+    let b64 = Array(png.base64EncodedString())
+    for (n, i) in stride(from: 0, to: b64.count, by: 800).enumerated() {
+        let chunk = String(b64[i..<min(i + 800, b64.count)])
+        for _ in 0..<3 { print("render-chunk \(name) \(n) \(chunk)") }
+    }
+}
+
 @MainActor private enum UploadState {
     static func failed() -> PendingUpload {
         let p = PendingUpload(name: "photo.jpg", kind: "image")

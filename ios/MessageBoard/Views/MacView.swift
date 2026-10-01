@@ -1,5 +1,72 @@
 import SwiftUI
 
+/// The Machines tab: what's wrong first (one offline, failed runs, files that didn't publish, a disk
+/// filling up, a machine waiting for approval), then each machine; the Mac opens its details.
+struct MachinesView: View {
+    @Environment(AppModel.self) private var model
+    @State private var onScreen = false
+
+    private var agents: [AgentStatus] { model.status?.agents ?? [] }
+
+    var body: some View {
+        List {
+            Section {
+                if model.machineProblems.isEmpty {
+                    if model.status != nil {
+                        AllGoodRow(machines: agents.count)
+                    } else if let error = model.statusError {
+                        Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary)
+                    } else {
+                        ProgressView()
+                    }
+                }
+                ForEach(model.machineProblems) { p in
+                    if let route = p.route {
+                        NavigationLink(value: route) { MachineProblemRow(problem: p) }
+                    } else if p.machineLink, model.agent != nil {
+                        NavigationLink { MacView() } label: { MachineProblemRow(problem: p) }
+                    } else {
+                        MachineProblemRow(problem: p)
+                    }
+                }
+            } header: {
+                Text(model.machineProblems.isEmpty ? "Status" : "Needs attention")
+            }
+            Section("Machines") {
+                if agents.isEmpty && model.status != nil {
+                    Text("No machine has checked in yet.").foregroundStyle(.secondary)
+                }
+                ForEach(agents) { a in
+                    if a.id == model.agent?.id {
+                        NavigationLink { MacView() } label: { MachineRow(agent: a) }
+                            .accessibilityIdentifier("open-mac")
+                    } else {
+                        MachineRow(agent: a)
+                    }
+                }
+            }
+            Section {
+                NavigationLink { TelemetryView() } label: {
+                    Label("Telemetry", systemImage: "chart.bar.xaxis")
+                }
+            } footer: {
+                Text("Tokens, working time and woken runs across the agents, and each machine's CPU, memory, GPU and temperature.")
+            }
+        }
+        .navigationTitle("Machines")
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
+        .refreshable { await model.refreshStatus() }
+        .onAppear { onScreen = true; model.sawMachines() }
+        .onDisappear { onScreen = false; model.sawMachines() }
+        .task {
+            while !Task.isCancelled {
+                if onScreen { await model.refreshStatus() }
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+    }
+}
+
 /// The Mac's side of things: is it online, what's it working on, Resolve, and
 /// requests that run on the Mac (renders, stills, publishing old files).
 struct MacView: View {
@@ -12,13 +79,6 @@ struct MacView: View {
     var body: some View {
         List {
             agentSection
-            Section {
-                NavigationLink { TelemetryView() } label: {
-                    Label("Telemetry", systemImage: "chart.bar.xaxis")
-                }
-            } footer: {
-                Text("Tokens, working time and woken runs across the agents, who wrote to whom, and each machine's CPU, memory, GPU and temperature.")
-            }
             resolveSection
             Section {
                 if runs.isEmpty {
@@ -28,7 +88,7 @@ struct MacView: View {
             } header: {
                 Text("Agents")
             } footer: {
-                Text("When an agent that wakes (⚡) is mentioned, DMed or replied to, the Mac starts a Claude Code session for it in its project folder. Set up with `mb wake add`.")
+                Text("When an agent that wakes (⚡) is mentioned, DMed or replied to, the Mac starts a Claude Code session for it in its project folder.")
             }
             Section("Requests") {
                 if requests.isEmpty {
@@ -53,7 +113,7 @@ struct MacView: View {
             }
             serverSection
         }
-        .navigationTitle("Mac")
+        .navigationTitle(model.agent?.info.hostname ?? "Mac")
         .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
         .refreshable { await refresh() }
         .task {
@@ -167,16 +227,21 @@ struct MacView: View {
         }
     }
 
+    /// The server's plumbing, folded away: Settings has the address and version too.
     private var serverSection: some View {
-        Section("Server") {
+        Section {
             if let s = model.status {
-                LabeledContent("Address", value: model.api?.baseURL.absoluteString ?? "–")
-                LabeledContent("Storage", value: "\(s.server.storage) · \(Fmt.bytes(s.counts.storedBytes))")
-                LabeledContent("Library", value: "\(s.counts.assets) items · \(s.counts.versions) versions")
-                LabeledContent("Version", value: s.server.version)
+                DisclosureGroup("Details") {
+                    LabeledContent("Address", value: model.api?.baseURL.absoluteString ?? "–")
+                    LabeledContent("Storage", value: "\(s.server.storage) · \(Fmt.bytes(s.counts.storedBytes))")
+                    LabeledContent("Library", value: "\(s.counts.assets) items · \(s.counts.versions) versions")
+                    LabeledContent("Version", value: s.server.version)
+                }
             } else if let e = model.statusError {
-                Text(e).foregroundStyle(.red)
+                Text(e).foregroundStyle(Tone.needsYou)
             }
+        } header: {
+            Text("Server")
         }
     }
 

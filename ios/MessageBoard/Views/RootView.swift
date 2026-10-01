@@ -66,8 +66,9 @@ struct MainTabs: View {
                 .tabItem { Label("Inbox", systemImage: "tray.fill") }
                 .badge(model.inboxUnread)
                 .tag(Tab.inbox)
-            stack(.mac) { MacView() }
-                .tabItem { Label("Mac", systemImage: "desktopcomputer") }
+            stack(.mac) { MachinesView() }
+                .tabItem { Label("Machines", systemImage: "desktopcomputer") }
+                .badge(model.machinesBadge)
                 .tag(Tab.mac)
         }
         .task {

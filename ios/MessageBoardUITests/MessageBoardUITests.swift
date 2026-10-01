@@ -227,9 +227,10 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "live-reply")
     }
 
-    /// Mac tab › Files on the Mac: auto-sync a folder into a new thread, see it marked, stop it.
+    /// Machines › the Mac › Files on the Mac: auto-sync a folder into a new thread, see it marked, stop it.
     func testAutoSyncAFolder() throws {
         let app = try launch(["-DailiesTab", "mac"])
+        openMac(app)
         let files = app.buttons["Files on the Mac"]
         for _ in 0..<6 where !(files.exists && files.isHittable) { app.swipeUp() }
         files.tap()
@@ -352,6 +353,7 @@ final class MessageBoardUITests: XCTestCase {
 
     func testMacTabQueuesRender() throws {
         let app = try launch(["-DailiesTab", "mac"])
+        openMac(app)
         let render = app.buttons["Render a preview"]
         XCTAssertTrue(render.waitForExistence(timeout: 10))
         render.tap()
@@ -362,5 +364,12 @@ final class MessageBoardUITests: XCTestCase {
         files.tap()
         XCTAssertTrue(app.navigationBars["Files on the Mac"].waitForExistence(timeout: 10))
         shot(app, "mac-files")
+    }
+
+    /// The Machines tab lists the machines; the Mac's row opens its page (Resolve, requests, files).
+    private func openMac(_ app: XCUIApplication) {
+        let row = app.buttons["open-mac"]
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
     }
 }

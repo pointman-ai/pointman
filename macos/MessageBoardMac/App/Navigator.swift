@@ -7,6 +7,7 @@ enum SidebarItem: Hashable {
     case needsYou
     case inbox
     case usage
+    case machines
     case channel(Int)
 }
 

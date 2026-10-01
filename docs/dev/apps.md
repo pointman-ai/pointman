@@ -126,7 +126,8 @@ Each screen below names the endpoints it calls; [REST API](api.md) is the full r
 | `CategoryView` / `ThreadListView` (a channel's threads) | 60 s | 8 s |
 | `ThreadView` | 60 s | 4 s |
 | `InboxView` / `InboxListView` | 60 s | 8 s |
-| `MacView` (iPhone's Mac tab) | 3 s always | 3 s |
+| `MachinesView` (iPhone's Machines tab), `MachinesListView` (Mac) | 5 s while on screen | 5 s |
+| `MacView` (Machines → the Mac) | 3 s always | 3 s |
 
 **Loading marks things read**, so `ThreadView` (`POST /api/threads/{id}/read`) and the inbox (`POST /api/inbox/seen`) only reload on a change while on screen (iPhone: `onScreen`, set in `onAppear`/`onDisappear`) or in the key window (Mac: `controlActiveState == .key`). A covered thread never marks itself read; inbox dots stay until the next load.
 
@@ -162,7 +163,7 @@ Each screen below names the endpoints it calls; [REST API](api.md) is the full r
 | `dailies://pair?url=…&token=…&name=…` | not a route: a pairing request (section 8) |
 
 1. Links tapped inside posts reach the app's `OpenURLAction`: `RootView` on iPhone, `MainWindow` and `FileWindowView` on the Mac. They open in place, on iPhone in the current tab.
-2. Links opened from outside arrive through `onOpenURL`. A link opened while on the Mac tab switches the iPhone to Board.
+2. Links opened from outside arrive through `onOpenURL`. A link opened while on the Machines tab switches the iPhone to Board.
 3. Notification taps carry `thread_id`, `channel_id`, `message_id` or `asset_id` in `userInfo`. `AppDelegate.userNotificationCenter(_:didReceive:)` opens the route, or the inbox if none is given.
 
 **Debug launch arguments** (DEBUG builds, read in `AppModel.init`) skip pairing and open a screen: `-DailiesServer http://127.0.0.1:8797 -DailiesToken mb_… -DailiesTab inbox -DailiesChannel 3 -DailiesThread 40 -DailiesAsset 12`. The UI tests launch the app this way.
@@ -179,8 +180,8 @@ Each screen below names the endpoints it calls; [REST API](api.md) is the full r
 | Inbox | `InboxView` (Inbox tab) | `InboxListView` |
 | Search | none | `SearchResultsView` (sidebar search field, ⌘F) |
 | A file | `AssetDetailView`, `AssetPager` | `AssetDetailView`, `AssetPager`, `FileWindowView` |
-| The Mac agent | `MacView` (Mac tab), `FileBrowserView`, `RequestsView` | the sidebar footer only |
-| Telemetry | Mac tab → Telemetry | sidebar → Telemetry |
+| Machines | Machines tab (what's wrong, each machine) → the Mac: `MacView`, `FileBrowserView`, `RequestsView` | sidebar → Machines (what's wrong, each machine), and the sidebar footer |
+| Telemetry | Machines → Telemetry | sidebar → Telemetry |
 | Profiles | `ProfileView` (shared) | `ProfileView` (shared) |
 | Settings | `SettingsView` sheet (gear) | `SettingsView` (⌘,) |
 
@@ -238,19 +239,28 @@ There is no Dailies tab. Files come up as attachments, search results (Mac), req
 | Details | the version's scalar `meta` and its files |
 | ⋯ menu | Copy link for agents (and at the current time), Share to a thread…, Render a fresh preview (timelines: a `resolve_render` request), Republish from the Mac (a `publish` request; not for `resolve/` paths, nor `board/` on the Mac), Copy path, Delete. iPhone adds Save offline and Share link (24 h). Mac adds Quick Look, Save As…, Open in Browser and Open in New Window. |
 
-### The Mac tab (iPhone only)
+### Machines
 
-`MacView` refreshes every 3 s. Its sections, top to bottom:
+The iPhone's third tab, and **Machines** in the Mac's sidebar (`MachinesView`, `MachinesListView`). It leads with what's wrong, from `MachineHealth.problems` (`Support/MachineHealth.swift`, worked out in `AppModel.refreshStatus` from `GET /api/status`, `GET /api/runs` and `GET /api/machines`), most serious first:
+
+1. a machine offline;
+2. agent runs that failed in the last 24 h (opens the thread);
+3. files that didn't publish;
+4. under 20 GB free;
+5. machines waiting for approval (Settings → Machines).
+
+With nothing wrong it says so in one green line. Then each machine (`MachineRow`: online, last seen, queue, disk), and Telemetry. The tab and sidebar badge (`model.machinesBadge`, red) counts what's wrong now, and failed runs only if they're newer than your last look (`sawMachines()`).
+
+On the iPhone the Mac's row opens `MacView` (refreshes every 3 s). Its sections, top to bottom:
 
 | Section | Shows and does |
 |---|---|
 | Mac | `status.agents.first`: online, disk free (orange under 20 GB), the publishing queue (active jobs; settling, queued, published, failed) and recent failures |
-| Telemetry | a link to `TelemetryView` (below) |
 | DaVinci Resolve | project, timeline, playhead, tracks, page; **Render a preview** (`resolve_render`, optionally a chosen timeline), **Grab the current frame** (`resolve_still`) |
 | Agents | the last 20 runs (`GET /api/runs?limit=20`) with cost; swipe to Stop |
 | Requests | status, progress, message; swipe to cancel (`PATCH /api/requests/{id}`, `status: cancelled`); a finished one opens its result file |
 | Files | `FileBrowserView` over `GET /api/files?path=`: published files open; others offer Share to a thread… (a `publish` request) or Auto-sync… (`SyncSheet` → `POST /api/syncs`); **Rescan** sends `rescan` |
-| Server | address, storage, library counts, version |
+| Server | under **Details**: address, storage, library counts, version |
 
 Requests queue while the Mac is offline ("runs when the Mac is back").
 

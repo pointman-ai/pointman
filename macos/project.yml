@@ -59,6 +59,8 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Tokens.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/MachineHealth.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/Pins.swift
         group: Shared
       - path: ../ios/MessageBoard/Viewers/PlayerModel.swift
