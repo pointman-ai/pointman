@@ -88,6 +88,9 @@ class WakeConfig:
     # tools a woken agent may use without Claude Code's permission check: the board's own
     # (auto mode's classifier sometimes errors on them, which cost retries)
     allowed_tools: list[str] = field(default_factory=lambda: ["mcp__message-board"])
+    # a post in the thread a Claude Code run is working on goes into that run (stream-json input),
+    # where it arrives at the session's next step, instead of waiting for the run to end
+    live_runs: bool = True
     agents: list[WakeAgent] = field(default_factory=list)
 
     def agent(self, handle: str) -> WakeAgent | None:
@@ -116,7 +119,7 @@ def load(path: Path = WAKE_PATH) -> WakeConfig:
         return cfg
     d = tomllib.loads(path.read_text(encoding="utf-8"))
     for key in ("claude", "codex", "gemini", "permission_mode", "max_minutes", "max_budget_usd", "max_concurrent",
-                "max_runs_per_hour", "prompt", "allowed_tools"):
+                "max_runs_per_hour", "prompt", "allowed_tools", "live_runs"):
         if d.get(key) not in (None, ""):
             setattr(cfg, key, d[key])
     cfg.model = d.get("model") or None
@@ -141,6 +144,7 @@ def save(cfg: WakeConfig, path: Path = WAKE_PATH) -> None:
         f"model = {q(cfg.model or '')}              # empty: Claude Code's default",
         f"prompt = {q(cfg.prompt)}             # wake prompt version (bench/agents compares them)",
         f"allowed_tools = {json.dumps(cfg.allowed_tools)}   # skip the permission check for these",
+        f"live_runs = {str(cfg.live_runs).lower()}   # a post in a running session's thread goes into it, not after it",
         "",
     ]
     for a in cfg.agents:
@@ -374,6 +378,62 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
 PROMPTS = {"v1": lambda handle, items: prompt(handle, items), "v2": prompt_v2, "v3": prompt_v3, "v4": prompt_v4}
 
 
+def live_prompt(items: list[dict]) -> str:
+    """Posts that arrived in the thread while a woken session works on it, as it's given them."""
+    lines = ["New on the board while you work (already taken from your inbox):", ""]
+    for i in items[:PROMPT_ITEMS]:
+        lines += item_lines(i, [])
+        lines.append("")
+    lines.append("Take them into account as you go; reply in the thread as usual.")
+    return "\n".join(lines)
+
+
+def send_user(proc: subprocess.Popen, text: str) -> None:
+    """One user message into a Claude Code session started with --input-format stream-json."""
+    proc.stdin.write((json.dumps({"type": "user", "message": {"role": "user", "content": text}}) + "\n").encode())
+    proc.stdin.flush()
+
+
+def _last_line(path: Path, size: int = 65536) -> str:
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - size))
+            lines = f.read().decode("utf-8", errors="replace").strip().splitlines()
+    except OSError:
+        return ""
+    return lines[-1] if lines else ""
+
+
+def turn_over(path: Path) -> bool:
+    """A stream-json session's output ends with its turn's result: it's waiting for more input."""
+    try:
+        return json.loads(_last_line(path)).get("type") == "result"
+    except (ValueError, AttributeError):
+        return False
+
+
+def final_result(path: Path) -> dict:
+    """A finished Claude Code run's result: the whole file (--output-format json), or the last
+    result line (stream-json, whose results carry the same fields)."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+    try:
+        return json.loads(text or "{}")
+    except json.JSONDecodeError:
+        pass
+    for line in reversed(text.strip().splitlines()):
+        try:
+            d = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(d, dict) and d.get("type") == "result":
+            return d
+    return {}
+
+
 BOARD_STEPS = {"post_message": "Posting on the board", "read_thread": "Reading the thread",
                "check_inbox": "Checking its inbox", "wait_for_inbox": "Waiting for an answer",
                "share_file": "Sharing a file", "get_asset": "Looking at a file", "get_message": "Reading a message",
@@ -464,6 +524,7 @@ class Running:
     proc: subprocess.Popen | None = None
     session_id: str | None = None      # its transcript says what it's doing (Follower)
     type: str = "claude"               # the agent's CLI: only Claude Code's output is JSON with a cost
+    live: bool = False                 # takes later posts in its thread on stdin (stream-json)
 
     def alive(self) -> bool:
         if self.proc is not None:
@@ -556,8 +617,10 @@ class Waker:
                 self.state.set(f"wake_last:{agent.handle}", max(i["id"] for i in new))
                 log.info("wake: not waking @%s for thanks (message %s)", agent.handle, new[-1]["id"])
                 continue
+            if items and agent.handle in self.runs:
+                self.deliver(self.runs[agent.handle], items)
             if not items or agent.handle in self.runs:
-                continue   # nothing new, or busy: what arrives now wakes it once the run ends
+                continue   # nothing new, or busy: what's left wakes it once the run ends
             if len(self.runs) >= self.cfg.max_concurrent:
                 return
             if not agent.dir.is_dir():
@@ -585,6 +648,8 @@ class Waker:
             if new and not items:
                 self.state.set(f"wake_last:{handle}", max(i["id"] for i in new))
                 continue
+            if items and handle in self.runs:
+                self.deliver(self.runs[handle], items)
             if not items or handle in self.runs:
                 continue
             if len(self.runs) >= self.cfg.max_concurrent:
@@ -648,7 +713,9 @@ class Waker:
         elif agent.type == "gemini":
             cmd = gemini_command(self.cfg.gemini or "gemini", agent, text, session_id, self.machine, model)
         else:
-            cmd = [self.cfg.claude, "-p", text, "--output-format", "json",
+            live = self.cfg.live_runs
+            cmd = [self.cfg.claude, "-p", *(["--input-format", "stream-json", "--output-format", "stream-json",
+                                             "--verbose"] if live else [text, "--output-format", "json"]),
                    "--permission-mode", self.cfg.permission_mode, "--name", f"board @{agent.handle} thread {root}"]
             if self.cfg.max_budget_usd > 0:
                 cmd += ["--max-budget-usd", str(self.cfg.max_budget_usd)]
@@ -661,13 +728,17 @@ class Waker:
                 cmd += ["--model", model]
         out = RUN_LOGS / f"run-{run['id']}.json"
         err = RUN_LOGS / f"run-{run['id']}.log"
+        live = agent.type == "claude" and self.cfg.live_runs
         with open(out, "wb") as o, open(err, "wb") as e:
-            proc = subprocess.Popen(cmd, cwd=agent.dir, stdout=o, stderr=e, stdin=subprocess.DEVNULL,
+            proc = subprocess.Popen(cmd, cwd=agent.dir, stdout=o, stderr=e,
+                                    stdin=subprocess.PIPE if live else subprocess.DEVNULL,
                                     env=environ, start_new_session=True)
+        if live:
+            send_user(proc, text)
         if not session:
             self.state.set(key, session_id)
         r = Running(run["id"], agent.handle, proc.pid, time.time(), str(out), str(err), trigger["channel_id"], root,
-                    proc, session_id, agent.type)
+                    proc, session_id, agent.type, live)
         self.runs[agent.handle] = r
         self._persist()
         kind = ("forked" if session.get("open") else "resumed") if session else ("resumed" if existing else "new")
@@ -702,14 +773,14 @@ class Waker:
                 if time.time() - r.started > self.cfg.max_minutes * 60:
                     self._kill(r)
                     self._finish(r, "failed", error=f"stopped after {self.cfg.max_minutes} minutes")
+                elif r.live and r.proc is not None and r.proc.stdin and not r.proc.stdin.closed \
+                        and turn_over(Path(r.out)):
+                    r.proc.stdin.close()   # the turn's done and nothing more came: let the session end
                 continue
             if r.type != "claude":
                 self._finish_plain(r)
                 continue
-            try:
-                result = json.loads(Path(r.out).read_text(encoding="utf-8") or "{}")
-            except (OSError, json.JSONDecodeError):
-                result = {}
+            result = final_result(Path(r.out))
             failed = not result or result.get("is_error")
             error = None
             if failed:
@@ -719,6 +790,28 @@ class Waker:
                     or " | ".join(tail) or "the session ended without a result"
             self._finish(r, "failed" if failed else "done", cost=result.get("total_cost_usd"),
                          summary=(result.get("result") or "")[:2000] if not failed else None, error=error)
+
+    def deliver(self, r: Running, items: list[dict]) -> None:
+        """New posts for an agent that's running: if they're all in the thread its run is working on,
+        they go into that session now (it sees them at its next step) and leave the inbox, as a run's
+        prompt does. A post from another thread waits for the run to end, as before, and so does
+        everything when the run can't take more (not live, or its turn is over)."""
+        if not r.live or r.proc is None or r.proc.stdin is None or r.proc.stdin.closed or not r.alive():
+            return
+        if any((i.get("root") or i["thread_id"] or i["id"]) != r.thread_id for i in items):
+            return
+        try:
+            send_user(r.proc, live_prompt(items))
+        except (OSError, ValueError):
+            return
+        through = max(i["id"] for i in items)
+        self.state.set(f"wake_last:{r.handle}", through)
+        try:
+            self.client._call("PATCH", f"/api/runs/{r.run_id}", json={"taken": [i["id"] for i in items]})
+        except ServerError as e:
+            log.warning("wake: couldn't mark %s as taken by run %s: %s", through, r.run_id, e)
+        log.info("wake: gave @%s's running session (run %s) message%s %s", r.handle, r.run_id,
+                 "s" if len(items) > 1 else "", ", ".join(str(i["id"]) for i in items))
 
     def _finish_plain(self, r: Running) -> None:
         """A Codex or Gemini run: its exit code says how it went, and its output's end is the summary."""
@@ -784,7 +877,7 @@ class Waker:
     def _persist(self) -> None:
         self.state.set("wake_runs", json.dumps([
             {k: getattr(r, k) for k in ("run_id", "handle", "pid", "started", "out", "err", "channel_id", "thread_id",
-                                        "session_id", "type")}
+                                        "session_id", "type", "live")}
             for r in self.runs.values()]))
 
     def _adopt(self) -> None:

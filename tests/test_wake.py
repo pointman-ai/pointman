@@ -14,6 +14,19 @@ from messageboard.server.app import create_app
 from tests.test_server import make_token
 
 FAKE = """#!/bin/bash
+if [[ " $* " == *" --input-format stream-json "* ]]; then
+  # a live run: the prompt is the first line on stdin (logged with the arguments); later lines are
+  # posts handed to it while it runs (FAKE_LOG.more), each answered with a result, until stdin closes
+  IFS= read -r first
+  echo "$* $first" | tr '\n' ' ' >> "$FAKE_LOG"; echo >> "$FAKE_LOG"
+  while :; do
+    sleep ${FAKE_SLEEP:-0}
+    if [ -n "$FAKE_FAIL" ]; then echo '{"type":"result","is_error":true,"result":"boom"}'; exit 1; fi
+    echo '{"type":"result","is_error":false,"result":"Replied in the thread.","total_cost_usd":0.02}'
+    IFS= read -r line || exit 0
+    echo "$line" >> "$FAKE_LOG.more"
+  done
+fi
 echo "$*" | tr '\n' ' ' >> "$FAKE_LOG"; echo >> "$FAKE_LOG"
 sleep ${FAKE_SLEEP:-0}
 if [ -n "$FAKE_FAIL" ]; then echo '{"type":"result","is_error":true,"result":"boom"}'; exit 1; fi
@@ -515,3 +528,29 @@ def test_adding_an_agent_again_keeps_its_cli_and_mcp_servers(tmp_path, monkeypat
     cli.cmd_wake(argparse.Namespace(action="add", handle="scene", dir=str(new), model=None))
     a = wake.load().agent("scene")
     assert (a.mcp, a.type) == ("board", "claude")
+
+
+def test_a_post_in_a_running_sessions_thread_goes_into_it(world, monkeypatch):
+    """A reply in the thread a run is working on reaches that session at once (stream-json input),
+    instead of waiting for the run to end; a post in another thread still waits for it."""
+    http, james, waker, tmp = world["http"], world["james"], world["waker"], world["tmp"]
+    monkeypatch.setenv("FAKE_SLEEP", "1")
+    ch = general(http, james)
+    root = http.post(f"/api/channels/{ch}/messages", json={"body": "@scene relight the loft"}, headers=james).json()
+    waker.tick()
+    assert "scene" in waker.runs and waker.runs["scene"].live
+    reply = http.post(f"/api/channels/{ch}/messages", json={"body": "@scene and warmer, please", "thread_id": root["id"]},
+                      headers=james).json()
+    waker.tick()
+    # in the session now: 👀 from scene, and out of its inbox, so it won't start another run
+    got = http.get(f"/api/messages/{reply['id']}", headers=james).json()
+    assert [(r["emoji"], r["handles"]) for r in got["reactions"]] == [("👀", ["scene"])]
+    other = http.post(f"/api/channels/{ch}/messages", json={"body": "@scene and the barn?"}, headers=james).json()
+    waker.tick()
+    settle(waker)
+    assert "and warmer, please" in (tmp / "calls.log.more").read_text()
+    assert "@scene and the barn?" not in (tmp / "calls.log.more").read_text()
+    # two runs, not three: the reply went into the first; the other thread's post got its own once it was done
+    runs = http.get("/api/runs", headers=james).json()
+    assert sorted((r["trigger_message_id"], r["status"]) for r in runs) == [(root["id"], "done"), (other["id"], "done")]
+    assert len((tmp / "calls.log").read_text().splitlines()) == 2

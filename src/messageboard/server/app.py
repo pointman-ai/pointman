@@ -319,6 +319,7 @@ class RunPatch(BaseModel):
     summary: str | None = None
     activity: str | None = Field(None, max_length=300)   # what it's doing now, from its transcript (wake.py)
     steps: int | None = None
+    taken: list[int] | None = None   # posts handed to the running session (wake.py deliver): 👀, and out of the inbox
 
 
 class PushRegisterIn(BaseModel):
@@ -2583,6 +2584,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if r is None:
             raise HTTPException(404, "no such run")
         fields = body.model_dump(exclude_none=True)
+        if taken := fields.pop("taken", None):
+            with db.transaction(conn):
+                board.advance_inbox(conn, r["member_id"], max(taken))
+                for mid in taken:
+                    conn.execute("INSERT OR IGNORE INTO reactions (message_id, member_id, emoji, created_at) "
+                                 "VALUES (?, ?, '👀', ?)", (mid, r["member_id"], db.now()))
         if fields.get("status") in ("done", "failed", "cancelled"):
             fields["finished_at"] = db.now()
         if "activity" in fields or "steps" in fields:
