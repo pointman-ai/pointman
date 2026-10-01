@@ -28,7 +28,7 @@ struct ThreadView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if let thread { header(thread) }
+                    if let sync = thread?.sync { syncNotice(sync) }
                     ForEach(Array(posts.enumerated()), id: \.element.id) { i, m in
                         if i > 0 && !Calendar.current.isDate(posts[i - 1].date, inSameDayAs: m.date) {
                             DayDivider(date: m.date)
@@ -58,6 +58,9 @@ struct ThreadView: View {
                     try? await Task.sleep(for: .milliseconds(300))
                     withAnimation { proxy.scrollTo(focus, anchor: .center) }
                 }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {         // the title stays put while the posts scroll
+                if let thread { titleBar(thread) }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 Composer(text: $text, pending: $pending, placeholder: "Reply to \(thread?.title ?? "the thread")",
@@ -123,9 +126,10 @@ struct ThreadView: View {
         }
     }
 
-    private func header(_ t: ForumThread) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(t.title).font(.title2.bold()).textSelection(.enabled)
+    /// Pinned above the posts: the title, where the thread is, and who's in it.
+    private func titleBar(_ t: ForumThread) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(t.title).font(.title2.bold()).lineLimit(2).textSelection(.enabled)
             HStack(spacing: 6) {
                 Text(model.channels.first { $0.id == t.channelId }?.title ?? "")
                 Text("·")
@@ -139,23 +143,28 @@ struct ThreadView: View {
             }
             .font(.callout).foregroundStyle(.secondary)
             PresenceRow(present: present)
-            if let sync = t.sync {
-                HStack(spacing: 8) {
-                    Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(.tint)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Auto-synced from the Mac").font(.callout.weight(.semibold))
-                        Text(sync.path).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
-                            .textSelection(.enabled)
-                    }
-                    Spacer()
-                    Button("Stop") { Task { await stopSync(sync) } }.controlSize(.small)
-                }
-                .padding(10)
-                .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-            }
-            Divider().padding(.top, 2)
         }
-        .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
+        .background(.bar)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    /// A folder or file the Mac posts into this thread as it changes: at the top of the posts.
+    private func syncNotice(_ sync: SyncRef) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(.tint)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Auto-synced from the Mac").font(.callout.weight(.semibold))
+                Text(sync.path).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                    .textSelection(.enabled)
+            }
+            Spacer()
+            Button("Stop") { Task { await stopSync(sync) } }.controlSize(.small)
+        }
+        .padding(10)
+        .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 16).padding(.top, 10)
     }
 
     private func load() async {
