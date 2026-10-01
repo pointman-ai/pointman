@@ -525,6 +525,9 @@ class Running:
     session_id: str | None = None      # its transcript says what it's doing (Follower)
     type: str = "claude"               # the agent's CLI: only Claude Code's output is JSON with a cost
     live: bool = False                 # takes later posts in its thread on stdin (stream-json)
+    # the session's cost before this run: Claude Code reports a resumed session's running total,
+    # so this run's own cost is the total less this (None: not known, so the cost isn't either)
+    cost_base: float | None = 0.0
 
     def alive(self) -> bool:
         if self.proc is not None:
@@ -737,8 +740,9 @@ class Waker:
             send_user(proc, text)
         if not session:
             self.state.set(key, session_id)
+        continues = session["session_id"] if session else existing      # the session this run carries on, if any
         r = Running(run["id"], agent.handle, proc.pid, time.time(), str(out), str(err), trigger["channel_id"], root,
-                    proc, session_id, agent.type, live)
+                    proc, session_id, agent.type, live, self._cost_total(continues) if continues else 0.0)
         self.runs[agent.handle] = r
         self._persist()
         kind = ("forked" if session.get("open") else "resumed") if session else ("resumed" if existing else "new")
@@ -781,6 +785,8 @@ class Waker:
                 self._finish_plain(r)
                 continue
             result = final_result(Path(r.out))
+            if "total_cost_usd" in result:
+                result["total_cost_usd"] = self._run_cost(r, result["total_cost_usd"])
             failed = not result or result.get("is_error")
             error = None
             if failed:
@@ -812,6 +818,20 @@ class Waker:
             log.warning("wake: couldn't mark %s as taken by run %s: %s", through, r.run_id, e)
         log.info("wake: gave @%s's running session (run %s) message%s %s", r.handle, r.run_id,
                  "s" if len(items) > 1 else "", ", ".join(str(i["id"]) for i in items))
+
+    def _cost_total(self, session_id: str) -> float | None:
+        stored = self.state.get(f"wake_cost:{session_id}")
+        return float(stored) if stored is not None else None
+
+    def _run_cost(self, r: Running, total: float | None) -> float | None:
+        """This run's own cost, from the session's running total that Claude Code reports."""
+        if total is None:
+            return None
+        if r.session_id:
+            self.state.set(f"wake_cost:{r.session_id}", total)
+        if r.cost_base is None:
+            return None
+        return total - r.cost_base if total >= r.cost_base else total   # a fork starts its own count
 
     def _finish_plain(self, r: Running) -> None:
         """A Codex or Gemini run: its exit code says how it went, and its output's end is the summary."""
@@ -877,12 +897,13 @@ class Waker:
     def _persist(self) -> None:
         self.state.set("wake_runs", json.dumps([
             {k: getattr(r, k) for k in ("run_id", "handle", "pid", "started", "out", "err", "channel_id", "thread_id",
-                                        "session_id", "type", "live")}
+                                        "session_id", "type", "live", "cost_base")}
             for r in self.runs.values()]))
 
     def _adopt(self) -> None:
         """Runs started before the agent restarted keep going; keep watching them."""
         for d in json.loads(self.state.get("wake_runs", "[]")):
+            d.setdefault("cost_base", None)    # saved before runs knew it: their own cost isn't known
             self.runs[d["handle"]] = Running(**d)
         if self.runs:
             log.info("wake: still watching %s", ", ".join(f"@{h}" for h in self.runs))

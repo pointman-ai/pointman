@@ -116,6 +116,8 @@ def test_mention_starts_a_run_and_replies_resume_the_session(world):
     calls = (tmp / "calls.log").read_text().splitlines()
     session = first_call.split("--session-id ")[1].split()[0]
     assert len(calls) == 2 and f"--resume {session}" in calls[1]
+    # Claude Code reports a resumed session's running total (the fake: still 0.02), so this run cost nothing
+    assert http.get("/api/runs", headers=james).json()[0]["cost_usd"] == 0
 
 
 def test_failures_are_reported_in_the_thread(world, monkeypatch):
