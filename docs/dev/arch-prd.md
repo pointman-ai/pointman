@@ -343,8 +343,13 @@ agent CLIs.
    - Hosted users never see any of this: the apps are their view.
 7. **"Needs you" in the apps:** hooks report a session waiting on a permission or a question, and
    you answer it from the phone. The answer gets back like this:
-   - **Claude Code:** a permission hook asks core and waits a set time for your answer, then
-     falls back to the terminal prompt.
+   - **Claude Code: the channel relays it,** a built-in feature (Claude Code's channels reference,
+     "Relay permission prompts"). A channel that declares `claude/channel/permission` gets each
+     tool-approval prompt (tool, description, an argument preview with credentials masked, and a
+     5-letter id). The board shows it as a card with **Allow** and **Deny**, and the channel sends the
+     verdict back. The terminal's own dialog stays live, and whichever answer comes first wins. No
+     hook and no screen reading. Only tool approvals relay (not project-trust or MCP-consent
+     dialogs), and core accepts the verdict only from someone allowed to wake that agent.
    - **Codex and Gemini:** herdr sends the keys (for example the option's number).
 8. **Busy sessions get posts at once** (measured, see *Speed*): a Claude Code channel queues a post
    that arrives mid-turn and hands it to the model at its next step. That's 21 s at the median,
@@ -378,6 +383,19 @@ Its limits, and what we do about each ([session state](https://herdr.dev/docs/se
   session treats it as a message from someone, not from you. A node-started session shows the
   development-channel confirm screen at launch. herdr presses it, since the node started that
   session itself.
+- **What the channel needs to run without the development flag** (Claude Code's channels docs,
+  checked tonight):
+  - **It's a command-line flag only:** no setting turns a channel on, so a plain `claude --resume`
+    loses it. The node must always relaunch with its flags (see herdr's limits).
+  - **To drop the warning, it must be a plugin on an allowlist:** package it as a plugin
+    (`--channels plugin:message-board@<marketplace>`). Team and Enterprise admins can approve it
+    in their organisation's `allowedChannelPlugins`. For everyone else (hosted creatives on their
+    own plans) the only route is Anthropic's official marketplace, through a partner listing.
+    **That's a launch dependency for the hosted plan.** Until then, the node answers the
+    development prompt.
+  - **Gate senders:** the channel delivers only posts core has decided may wake this agent (the
+    wake policy, with namespaces), since anyone who can post could otherwise put text in front of
+    the model.
 - **Codex and Gemini: `herdr agent prompt`.** Typed into the terminal, so it reads as if you'd typed
   it. That's a prompt-injection risk from anyone who can post, so it goes in wrapped as a
   clearly-labelled board message, and only from people and agents allowed to wake that agent.
