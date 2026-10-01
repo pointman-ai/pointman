@@ -49,6 +49,8 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/ReadPlace.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/PostBody.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/Pins.swift
         group: Shared
       - path: ../ios/MessageBoard/Viewers/PlayerModel.swift

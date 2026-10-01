@@ -174,7 +174,7 @@ struct MessageRow: View {
                             .help("Open the chart and its data in a window")
                         }
                 } else if !message.body.isEmpty {
-                    MessageText(text: message.body, attachments: message.attachments)
+                    PostBody(message: message, expanded: highlighted)
                         .font(message.isDailies ? .callout : .body)
                 }
                 if !message.attachments.isEmpty {

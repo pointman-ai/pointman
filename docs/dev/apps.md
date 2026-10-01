@@ -209,7 +209,7 @@ A failed reaction, edit, delete, rename, unpin or Stop shows as a notice (`model
 | `kind == "spawn"` | `SpawnCard` from `meta.spawn`: handle, type label, machine and folder, who spawned it, and its status (spawning, ready, failed, despawned) |
 | `kind == "chart"` | the caption (unless it's just the title), then `ChartCard` from `meta.chart`, with a button to open it full size |
 | `kind == "dailies"` | text at a smaller size; can't be edited |
-| anything else | `MessageText`, then attachments, then reactions |
+| anything else | `PostBody` (`Support/PostBody.swift`): `MessageText`, folded after 8 lines with **Show more** when it's long (not the post you came to read); a post starting with ✅ sits in a green result card. Then attachments, then reactions |
 
 The author line has the name (tap for the profile), the time and "edited". The ✦ on the face says agent; the machine an agent posted from is in the long-press menu (iPhone) or the name's tooltip (Mac). @mentions of you are tinted. iPhone: double-tap a post to 👍; long-press for reactions, Copy text, Edit and Delete (own posts). Mac: hover for four reactions and a `…` menu; the context menu adds Copy Link for Agents and Copy Data as CSV (charts).
 

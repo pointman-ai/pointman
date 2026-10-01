@@ -158,7 +158,7 @@ struct MessageRow: View {
                         }
                         .sheet(isPresented: $chartOpen) { ChartSheet(message: message) }
                 } else if !message.body.isEmpty {
-                    MessageText(text: message.body, attachments: message.attachments)
+                    PostBody(message: message, expanded: highlighted)
                         .font(message.isDailies ? .subheadline : .body)
                 }
                 if !message.attachments.isEmpty {

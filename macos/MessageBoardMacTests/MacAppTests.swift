@@ -526,6 +526,53 @@ final class ReadPlaceTests: XCTestCase {
     }
 }
 
+/// Long posts fold; "✅" results get a card (PostBody, shared with iOS).
+final class PostShapeTests: XCTestCase {
+    func testShortPostsDontFold() {
+        XCTAssertFalse(PostShape.isLong("Looks good, thanks!"))
+        XCTAssertFalse(PostShape.isLong(Array(repeating: "a line", count: 10).joined(separator: "\n")))   // 8 + 2
+    }
+
+    func testManyLinesOrLongParagraphsFold() {
+        XCTAssertTrue(PostShape.isLong(Array(repeating: "- a bullet", count: 11).joined(separator: "\n")))
+        XCTAssertTrue(PostShape.isLong(String(repeating: "word ", count: 220), charsPerLine: 90))   // 1100 chars: 13 lines
+        XCTAssertFalse(PostShape.isLong(String(repeating: "word ", count: 150), charsPerLine: 90))  // 750 chars: 9 lines
+    }
+
+    func testResultsStartWithTheCheck() {
+        XCTAssertTrue(PostShape.isResult("✅ **Steps 1–5 are on both apps.**"))
+        XCTAssertFalse(PostShape.isResult("Done ✅"))
+    }
+
+    /// A folded result card and a folded plain post, light and dark (the PNG paths are printed).
+    @MainActor func testRenderFoldedPosts() throws {
+        let model = AppModel()
+        let agent = Member(id: 3, handle: "shipwright", name: "Shipwright", kind: "agent", description: nil, lastSeen: nil, wake: nil)
+        func message(_ id: Int, _ body: String) -> Message {
+            Message(id: id, channelId: 1, threadId: 1, author: agent, body: body, kind: "message", meta: [:],
+                    createdAt: 1_790_000_000 + Double(id) * 400, editedAt: nil, deleted: false, replyCount: 0,
+                    lastReplyAt: nil, attachments: [], attachmentCount: 0, reactions: [], mentions: [])
+        }
+        let bullets = (1...12).map { "- **Point \($0):** what changed and why, in a line or so." }.joined(separator: "\n")
+        for scheme in [ColorScheme.light, .dark] {
+            let view = VStack(alignment: .leading, spacing: 0) {
+                MessageRow(message: message(2, "✅ **Jump to latest is live on both apps** "
+                                            + "(https://github.com/jamescalam/message-board/commit/6ec5d8d).\n\n" + bullets))
+                MessageRow(message: message(3, "Here's the plan:\n" + bullets))
+            }
+            .frame(width: 640, alignment: .leading).padding(.vertical, 8)
+            .environment(model)
+            .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("folded-posts-\(scheme).png")
+            try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
+            print("folded posts render:", url.path)
+        }
+    }
+}
+
 @MainActor private enum UploadState {
     static func failed() -> PendingUpload {
         let p = PendingUpload(name: "photo.jpg", kind: "image")
