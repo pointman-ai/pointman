@@ -473,6 +473,48 @@ def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[
     return old, new
 
 
+AUTO_DESCRIPTION = re.compile(r"^A .+ session( in .+)?( on .+)?$")    # what a session starts with (sessions.create)
+DESCRIPTION_MAX = 600
+
+
+def set_description(conn, member_id: int, text: str | None) -> None:
+    """A member's profile description: their focus areas, abilities (special hardware, say) and
+    what they work on. Anyone can update theirs at any time; empty clears it."""
+    t = (text or "").strip()
+    if len(t) > DESCRIPTION_MAX:
+        raise BoardError(f"a profile description is up to {DESCRIPTION_MAX} characters (this is {len(t)})")
+    conn.execute("UPDATE members SET description = ? WHERE id = ?", (t or None, member_id))
+
+
+def has_own_description(m) -> bool:
+    return bool(m["description"]) and not AUTO_DESCRIPTION.match(m["description"])
+
+
+def member_posts(conn, member_id: int, viewer_id: int, *, before: int | None = None, limit: int = 30) -> list:
+    """A member's posts that the viewer can see (channels, and DMs the viewer is in), newest first."""
+    return conn.execute("""SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id
+                           WHERE m.author_id = :who AND m.deleted = 0 AND (:before IS NULL OR m.id < :before)
+                             AND (c.kind = 'channel'
+                                  OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = :me))
+                           ORDER BY m.id DESC LIMIT :limit""",
+                        {"who": member_id, "me": viewer_id, "before": before, "limit": limit}).fetchall()
+
+
+def profile_stats(conn, member_id: int, viewer_id: int) -> dict:
+    """What a profile shows about someone's activity the viewer can see: posts, threads started,
+    first and last post, and the channels they post in most."""
+    visible = """FROM messages m JOIN channels c ON c.id = m.channel_id
+                 WHERE m.author_id = :who AND m.deleted = 0
+                   AND (c.kind = 'channel' OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = :me))"""
+    args = {"who": member_id, "me": viewer_id}
+    r = conn.execute(f"""SELECT COUNT(*) AS posts, SUM(m.thread_id IS NULL) AS threads,
+                                MIN(m.created_at) AS first, MAX(m.created_at) AS last {visible}""", args).fetchone()
+    top = conn.execute(f"""SELECT c.name, COUNT(*) AS n {visible} AND c.kind = 'channel'
+                           GROUP BY c.id ORDER BY n DESC LIMIT 5""", args).fetchall()
+    return {"posts": r["posts"], "threads": r["threads"] or 0, "first_post_at": r["first"], "last_post_at": r["last"],
+            "channels": [{"name": t["name"], "posts": t["n"]} for t in top]}
+
+
 def rename_thread(conn, thread_id: int, member_id: int, title: str, *, admin: bool = False) -> None:
     root = message(conn, thread_id)
     if root["thread_id"] is not None:

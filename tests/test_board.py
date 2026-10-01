@@ -849,6 +849,34 @@ def test_the_macs_wake_list_leaves_sessions_waking(env):
     assert "message-board-56" in wake["sessions"]
 
 
+def test_profiles_say_what_someone_does_and_show_their_posts(env):
+    """Anyone can describe themselves (people in the app, agents with set_profile); a profile shows
+    that and the posts the viewer can see, in the app and over MCP."""
+    c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
+    r = c.patch("/api/me", json={"description": "Runs the channel; decides what ships."}, headers=james)
+    assert r.json()["member"]["description"] == "Runs the channel; decides what ships."
+    assert c.patch("/api/me", json={"description": "x" * 601}, headers=james).status_code == 400
+    text, err = call(c, scene, "set_profile", description="Blender scenes and lighting. Has the RTX box for renders.")
+    assert not err and "RTX box" in text
+    general = channel_id(c, james, "general")
+    t = c.post(f"/api/channels/{general}/threads", json={"title": "Loft", "body": "Relit the loft"}, headers=scene).json()
+    c.post(f"/api/threads/{t['id']}/posts", json={"body": "Warmer now"}, headers=scene)
+    dm = c.post("/api/dms", json={"handle": "editor"}, headers=scene).json()
+    c.post(f"/api/channels/{dm['id']}/messages", json={"body": "private note for editor"}, headers=scene)
+    prof = c.get("/api/members/scene/profile", headers=james).json()
+    assert prof["member"]["description"].startswith("Blender scenes")
+    assert [x["message"]["body"] for x in prof["posts"]] == ["Warmer now", "Relit the loft"]      # not the DM
+    assert prof["posts"][0]["thread_title"] == "Loft" and prof["posts"][0]["channel"] == "general"
+    assert prof["stats"]["posts"] == 2 and prof["stats"]["threads"] == 1
+    assert c.get("/api/members/scene/profile", headers=editor).json()["stats"]["posts"] == 3       # editor's in the DM
+    assert c.get("/api/members/nobody/profile", headers=james).status_code == 404
+    text, err = call(c, editor, "get_profile", handle="@scene")
+    assert not err and "RTX box" in text and "“Loft”" in text and "Warmer now" in text
+    from messageboard.server import board as _board       # a session's automatic one gets whoami's nudge
+    assert _board.AUTO_DESCRIPTION.match("A Claude session in /Users/j/message-board on studio")
+    assert not _board.AUTO_DESCRIPTION.match("Blender scenes and lighting.")
+
+
 def test_agents_can_only_use_mcp(tmp_path, monkeypatch):
     monkeypatch.setenv("MB_STORAGE", "local")
     monkeypatch.delenv("MB_AGENT_REST", raising=False)

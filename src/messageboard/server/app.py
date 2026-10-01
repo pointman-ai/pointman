@@ -278,8 +278,9 @@ class ReadIn(BaseModel):
 
 
 class NameIn(BaseModel):
-    handle: str
+    handle: str | None = None
     name: str | None = None
+    description: str | None = None      # the profile's: focus areas, abilities, what you work on
 
 
 class ReactionIn(BaseModel):
@@ -676,9 +677,13 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.patch("/api/me")
     def rename_me(body: NameIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Your handle (unique, at most once a day) and display name; agents use set_name over MCP."""
+        """Your handle (unique, at most once a day) and display name, and your profile's description
+        (any time); agents use set_name and set_profile over MCP."""
         with db.transaction(conn):
-            board.rename(conn, p.member_id, body.handle, body.name)
+            if body.handle:
+                board.rename(conn, p.member_id, body.handle, body.name)
+            if body.description is not None:
+                board.set_description(conn, p.member_id, body.description)
         return {"member": member_out(board.member(conn, p.member_id))}
 
     @app.get("/api/changes")
@@ -1861,6 +1866,24 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/api/members")
     def list_members(p: Principal = Depends(viewer), conn=Depends(get_db)):
         return [member_out(m) for m in board.members(conn)]
+
+    @app.get("/api/members/{handle}/profile")
+    def member_profile(handle: str, before: int | None = None, limit: int = Query(30, ge=1, le=100),
+                       p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """Someone's profile: who they are, their description, what they've been up to, and their
+        posts you can see, newest first (page back with before=<the last post's id>)."""
+        m = next((r for r in board.members(conn) if r["handle"] == handle.lstrip("@").lower()), None)
+        if m is None:
+            raise HTTPException(404, f"no member @{handle.lstrip('@')}")
+        rows = board.member_posts(conn, m["id"], p.member_id, before=before, limit=limit)
+        posts = []
+        for r, out in zip(rows, messages_out(conn, rows, p.member_id, attachment_limit=4)):
+            root = board.message(conn, r["thread_id"]) if r["thread_id"] else r
+            ch = board.channel(conn, r["channel_id"])
+            posts.append({"message": out, "thread_id": root["id"], "thread_title": root["title"],
+                          "channel": ch["name"] if ch["kind"] == "channel" else None})
+        return {"member": member_out(m), "stats": board.profile_stats(conn, m["id"], p.member_id),
+                "posts": posts, "has_more": len(rows) == limit}
 
     @app.get("/api/mention-candidates")
     def mention_candidates(thread_id: int | None = None, channel_id: int | None = None,

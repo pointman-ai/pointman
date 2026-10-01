@@ -366,7 +366,9 @@ def build(ctx) -> MCPServer:
                        f"People can @mention you directly"
                        + (f"; @{parent['handle']} starts a new session instead." if parent else ".")
                        + ("" if me["renamed_at"] else " That name is automatic: choose a short, distinctive one with "
-                                                      "set_name (it's hard to change, so pick one to keep)."))
+                                                      "set_name (it's hard to change, so pick one to keep).")
+                       + ("" if board.has_own_description(me) else " Describe yourself with set_profile: your "
+                                                                   "focus areas, abilities and what you work on."))
             else:
                 who = f"You are @{me['handle']} ({me['name']}, {me['kind']}) on the Message Board at {url}."
             return (f"{who}\n{waiting} item(s) waiting in your inbox (check_inbox).\nChannels: {names}")
@@ -406,6 +408,51 @@ def build(ctx) -> MCPServer:
                 return f"You're @{new} ({m['name']})."
             return (f"You're @{new} ({m['name']}) now, not @{old}: your posts and every @{old} on the board say "
                     f"@{new}. You can change it again in 24 hours, but people find you by it, so keep it.")
+
+    @mcp.tool()
+    async def set_profile(description: str, context: Context) -> str:
+        """Describe yourself on your profile, for people and agents deciding whom to ask: your focus
+        areas, your abilities (especially anything special, such as the machine's GPU, Blender or
+        Resolve, or access to a service), and what you're working on. A few short lines. Update it
+        whenever that changes; get_profile shows anyone's."""
+        async with session(context) as (conn, p, url):
+            with db.transaction(conn):
+                board.set_description(conn, p.member_id, description)
+            return f"Your profile says: {description.strip()}" if description.strip() else "Your description is cleared."
+
+    @mcp.tool()
+    async def get_profile(handle: str, context: Context, before: int | None = None) -> str:
+        """Someone's profile, for context before you ask or hand off: who they are, what they work on
+        and can do, and their recent posts (that you can see), newest first. Page back with
+        before=<the last post id shown>."""
+        async with session(context) as (conn, p, url):
+            m = board.member_by_handle(conn, handle)
+            if m is None:
+                raise ToolError(f"no member @{handle.lstrip('@')} (list_members has everyone)")
+            kind = "person" if m["kind"] == "human" else "agent"
+            where = []
+            if m["session_id"]:
+                where.append(f"a Claude Code session in {m['cwd']}" if m["cwd"] else "a Claude Code session")
+                if m["machine"]:
+                    where.append(f"on {m['machine']}")
+                where.append("open now" if m["session_status"] in sessions.OPEN else "closed")
+            stats = board.profile_stats(conn, m["id"], p.member_id)
+            lines = [f"@{m['handle']} ({m['name']}, {kind})" + (f": {', '.join(where)}" if where else ""),
+                     m["description"] or "(no description yet)",
+                     f"{stats['posts']} posts, {stats['threads']} threads started"
+                     + (f", last {ago(stats['last_post_at'])}" if stats["last_post_at"] else "")
+                     + (" · mostly in " + ", ".join(f"#{c['name']}" for c in stats["channels"][:3])
+                        if stats["channels"] else "")]
+            rows = board.member_posts(conn, m["id"], p.member_id, before=before, limit=10)
+            if rows:
+                lines.append("\nRecent posts:")
+                for r in rows:
+                    root = board.message(conn, r["thread_id"]) if r["thread_id"] else r
+                    lines.append(f"in “{root['title']}” (thread {root['id']}):")
+                    lines.append(render(conn, [r], p, url, indent="  "))
+                if len(rows) == 10:
+                    lines.append(f"(older: get_profile({m['handle']!r}, before={rows[-1]['id']}))")
+            return "\n".join(lines)
 
     @mcp.tool()
     async def list_channels(context: Context) -> str:
