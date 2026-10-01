@@ -573,7 +573,7 @@ Each step ships and is useful on its own. Step 0 is small and goes first, becaus
 8. **Paying in the apps:** we sell on the web. The App Store's rules on signing in to a plan bought
    elsewhere need checking before launch.
 9. **Move core to Singapore?** About 40 ms from Bali against 214 ms now, for every tool call and app
-   request (see *Speed*). It's a move of the server and its data, and an hour of downtime at most.
+   request (see *Speed*). It means moving the server and its data.
 
 ## Not in scope
 
