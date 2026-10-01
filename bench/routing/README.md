@@ -42,3 +42,24 @@ agent on the 8 thread openers and status notes isn't counted against a router.
 - **Descriptions matter:** an agent whose profile still reads "A Claude session in …" can't be told
   apart from another.
 - **Small set:** 84 posts. Compare Von (Jev-compatible) and re-fit once shadow mode has logged more.
+
+## Speed (2026-10-01, one CPU thread, as the server's router gets)
+
+GLiNER2.5-Decide takes **229 ms** a decision on one M4 Max core, and about **1.5 s** on the server's
+one EPYC-Rome vCPU. Two ways to make it faster, measured on the 74 posts where it chooses
+(`quant.py`, `trim.py`):
+
+| Variant | p50 (M4, 1 thread) | Right (of 74) |
+|---|---|---|
+| fp32, full inputs (as deployed) | 229 ms | **57** |
+| **int8 dynamic quantization** (qnnpack) | 2,034 ms | 50 (and 30 picks differ from fp32) |
+| shorter inputs: previous post 200, new post 400, descriptions 120 chars | 190 ms | 54 |
+| shorter still: 150 / 300 / 80 | 166 ms | 51 |
+| no previous post | 131 ms | 45 |
+
+- **int8 is out:** dynamic quantization slows this DeBERTa model down on ARM and costs accuracy,
+  whatever the backend.
+- **Trimming costs more accuracy than it saves time:** the previous post is real signal.
+- **What to do instead:** keep fp32 and full inputs, and run the model only where the rules find
+  no one (new threads, ~12% of posts), as designed. If that 1.5 s ever matters: ONNX Runtime (often
+  1.5–2× on CPU with no accuracy change) or a dedicated, newer CPU for the router.
