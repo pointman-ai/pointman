@@ -312,15 +312,14 @@ def test_a_stalled_lookup_doesnt_stop_the_mac_answering(monkeypatch):
                     return {"etag": "b", "lookups": []}
             posts.append((_time.monotonic(), kw["json"]["results"]))
 
-    class SlowFinder:
-        reading = None
+    def slow_resolve(ids, waits=()):
+        if ids == ["toolu_slow"]:
+            _time.sleep(3)                       # a transcript that's slow to read
+        return {t: "S1" for t in ids}
 
-        def resolve(self, ids, waits=()):
-            if ids == ["toolu_slow"]:
-                _time.sleep(3)
-            return {t: "S1" for t in ids}
-
-    monkeypatch.setattr(daemon.agent_sessions, "Finder", SlowFinder)
+    from concurrent.futures import ThreadPoolExecutor
+    monkeypatch.setattr(daemon.agent_sessions, "resolve", slow_resolve)
+    monkeypatch.setattr(daemon, "LOOKUP_EXECUTOR", ThreadPoolExecutor)      # threads, so the fake applies
     monkeypatch.setattr(daemon, "LOOKUP_BUDGET", 0.5)
     agent = daemon.Agent.__new__(daemon.Agent)
     agent.cfg, agent.client, agent.stop = SimpleNamespace(name="studio"), FakeClient(), threading.Event()

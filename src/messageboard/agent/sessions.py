@@ -81,6 +81,13 @@ def _tail_has(path: Path, needle: bytes) -> bool:
         return False
 
 
+def resolve(tool_use_ids: list[str], waits=(0, 0.15, 0.4, 0.8, 1.4, 2.2)) -> dict[str, str | None]:
+    """Finder().resolve, to run in a process of its own: in the Mac agent, a look's hundreds of
+    small file reads each wait their turn for the interpreter behind ~20 busy threads, so a look
+    that takes 0.1 s on its own took minutes there."""
+    return Finder().resolve(tool_use_ids, waits=waits)
+
+
 class Finder:
     """Which session's transcript holds a tool call."""
 

@@ -21,7 +21,7 @@ import signal
 import subprocess
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -50,6 +50,7 @@ SEQUENCE_MIN_INTERVAL = 600   # republish a growing sequence at most every 10 mi
 MAX_ATTEMPTS = 3
 LATE_WAITS = (0.5, 1.5, 3, 5, 8, 12)   # after the quick look: when to look again for a call it missed
 LOOKUP_BUDGET = 3.0     # the board waits 3.5 s for an answer: past this, answer "not found yet" and keep looking
+LOOKUP_EXECUTOR = ProcessPoolExecutor   # looks run outside the agent's process (see sessions.resolve)
 
 
 @dataclass
@@ -891,12 +892,13 @@ class Agent:
 
     def lookups_loop(self) -> None:
         """Answer the board's "which session made this call?" (a long poll): the call's
-        tool-use id is in exactly one session's transcript on this Mac, or none. A look that
-        stalls (a transcript slow to read) mustn't stop the loop, or no session is identified:
-        after LOOKUP_BUDGET its calls are answered "not found yet", the loop goes on, and the
-        look carries on in the background and answers late if it finds them."""
+        tool-use id is in exactly one session's transcript on this Mac, or none. Looks run in
+        processes of their own (sessions.resolve), and one that stalls mustn't stop the loop, or
+        no session is identified: after LOOKUP_BUDGET its calls are answered "not found yet",
+        the loop goes on, and the look carries on and answers late if it finds them."""
         etag, answered = None, []
-        pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="lookup")
+        self.lookups = LOOKUP_EXECUTOR(max_workers=2)
+        pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="lookup")     # late looks wait in these
         while not self.stop.is_set():
             try:
                 r = self.client._call("GET", "/api/agent/lookups", params={"after": etag, "wait": 25},
@@ -911,15 +913,18 @@ class Agent:
             if not todo:
                 continue
             started = time.monotonic()
-            finder = agent_sessions.Finder()
-            job = pool.submit(finder.resolve, todo)
+            job = self.lookups.submit(agent_sessions.resolve, todo)
             try:
                 found = job.result(timeout=LOOKUP_BUDGET)
             except FutureTimeout:
-                log.warning("lookups: still looking for %d call(s) after %.0f s (reading %s): answering "
-                            "not found for now", len(todo), LOOKUP_BUDGET, finder.reading)
+                log.warning("lookups: still looking for %d call(s) after %.0f s: answering not found for now",
+                            len(todo), LOOKUP_BUDGET)
                 found = {t: None for t in todo}
                 job.add_done_callback(lambda f, started=started: self.post_late(f, started))
+            except Exception as e:  # noqa: BLE001 - a look's process died: start a new pool, answer not found
+                log.warning("lookups: a look failed (%s); starting a new lookup process", e)
+                self.lookups = LOOKUP_EXECUTOR(max_workers=2)
+                found = {t: None for t in todo}
             try:
                 self.client._call("POST", "/api/agent/lookups", json={"machine": self.cfg.name, "results": [
                     {"tool_use_id": t, "session_id": s} for t, s in found.items()]}, retries=1)
@@ -952,7 +957,11 @@ class Agent:
     def late_lookup(self, tool_use_id: str, started: float) -> None:
         """Keep looking for a call the quick look missed: its transcript line can land after that
         (even after the call returns). The board uses a late answer from the session's next call."""
-        session_id = agent_sessions.Finder().resolve([tool_use_id], waits=LATE_WAITS)[tool_use_id]
+        try:
+            session_id = self.lookups.submit(agent_sessions.resolve, [tool_use_id], LATE_WAITS).result()[tool_use_id]
+        except Exception as e:  # noqa: BLE001 - a late look is best effort
+            log.warning("lookups: a late look failed: %s", e)
+            return
         if not session_id:
             return
         try:
