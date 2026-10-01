@@ -1,6 +1,7 @@
 """The board (channels, threads, mentions, DMs, dailies announcements) and the MCP tools."""
 
 import json
+import json as _json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -1125,7 +1126,7 @@ def test_mb_mcp_relays_to_core_as_its_session(tmp_path, monkeypatch):
     sent = []
 
     class Http:
-        def post(self, path, headers, json):
+        def post(self, path, headers, json, **kw):
             sent.append((path, headers, json))
 
             class R:
@@ -1158,3 +1159,69 @@ def test_mb_mcp_relays_to_core_as_its_session(tmp_path, monkeypatch):
     server.answer({"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}})
     assert sent[-1][1]["X-MB-Session"] == "S-after"
     assert server.answer({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
+
+
+
+def test_mb_mcp_survives_a_board_it_cant_reach(tmp_path, monkeypatch):
+    """A call that never reached core is tried again; one that may have been done isn't (no double
+    posts); the tool list falls back to the last good copy; a slow call doesn't hold up the rest."""
+    import threading
+    import time as _time
+
+    import httpx
+
+    from messageboard.agent import mcp_local
+
+    monkeypatch.setattr(mcp_local.time, "sleep", lambda s: None)
+    calls, gate = [], threading.Event()
+
+    class Http:
+        mode = "ok"
+
+        def post(self, path, headers, json, **kw):
+            calls.append((json["method"], (json.get("params") or {}).get("name")))
+            name = (json.get("params") or {}).get("name")
+            if name == "wait_for_inbox":
+                gate.wait(5)
+            if self.mode == "refused" or (self.mode == "flaky" and len(calls) < 3):
+                raise httpx.ConnectError("refused")
+            if self.mode == "timeout":
+                raise httpx.ReadTimeout("slow")
+
+            class R:
+                status_code, text = 200, ""
+
+                @staticmethod
+                def json():
+                    if json["method"] == "tools/list":
+                        return {"result": {"tools": [{"name": "post_message"}]}}
+                    return {"result": {"content": [{"type": "text", "text": f"ok {name}"}]}}
+            return R()
+
+    http = Http()
+    m = mcp_local.LocalMCP(("https://b.test", "t"), None, None, out=None, http=http, session="S1", machine="mac",
+                           cache=tmp_path / "cache")
+    assert m.answer({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"][0]["name"] == "post_message"
+    http.mode = "refused"     # core unreachable: the last good list
+    assert m.answer({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"][0]["name"] == "post_message"
+    calls.clear(); http.mode = "flaky"   # refused twice, then through: the call still happens, once
+    out = m.answer({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "post_message"}})
+    assert out["result"]["content"][0]["text"] == "ok post_message" and len(calls) == 3
+    calls.clear(); http.mode = "timeout"  # sent, no answer: not sent again
+    out = m.answer({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "post_message"}})
+    assert "may or may not have done it" in out["error"]["message"] and len(calls) == 1
+
+    # a long wait_for_inbox and a quick call side by side: the quick one answers first
+    http.mode, got = "ok", []
+    out = type("O", (), {"write": lambda self, s: got.append(s), "flush": lambda self: None})()
+    m.out = out
+    lines = [_json.dumps({"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "wait_for_inbox"}}),
+             _json.dumps({"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "react"}})]
+    t = threading.Thread(target=m.serve, args=(lines,), kwargs={"wait": True})
+    t.start()
+    deadline = _time.time() + 5
+    while not got and _time.time() < deadline:
+        _time.sleep(0.01)
+    assert '"id": 11' in got[0]
+    gate.set(); t.join(5)
+    assert '"id": 10' in got[1]

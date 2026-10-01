@@ -44,6 +44,10 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(wake, "board_mcp_config",
                         lambda agent, claude_json=None, **kw: real(agent, claude_json or tmp_path / "no-claude.json",
                                                                     **kw))
+    override = wake.board_override
+    monkeypatch.setattr(wake, "board_override",
+                        lambda agent, claude_json=None, **kw: override(agent, claude_json or tmp_path / "no-claude.json",
+                                                                        **kw))
 
 
 @pytest.fixture
@@ -573,3 +577,50 @@ def test_a_live_run_that_dies_at_once_is_reported_failed(world, monkeypatch):
     settle(waker)
     run = http.get("/api/runs", headers=james).json()[0]
     assert run["status"] == "failed" and "no such flag" in run["error"]
+
+
+def test_woken_runs_reach_the_board_through_mb_mcp(tmp_path, monkeypatch):
+    """board_mcp = "local": a run's board is `mb mcp` on this machine (stdio: nothing on the network to
+    connect), with the agent's own address and token and the run's session and machine. An agent with
+    every server gets it as an override of the user's remote board of the same name."""
+    import json
+
+    monkeypatch.setattr(wake, "MCP_DIR", tmp_path / "mcp")
+    project = tmp_path / "scene"
+    project.mkdir()
+    claude_json = tmp_path / ".claude.json"
+    claude_json.write_text(json.dumps({
+        "mcpServers": {"message-board": {"type": "http", "url": "https://b/mcp", "headers": {"Authorization": "Bearer user"}}},
+        "projects": {str(project): {"mcpServers": {
+            "message-board": {"type": "http", "url": "https://b/mcp", "headers": {"Authorization": "Bearer scene"}}}}}}))
+    path = wake.board_mcp_config(wake.WakeAgent("scene", project), claude_json, session_id="S1", machine="studio",
+                                 local=True)
+    board = json.loads(path.read_text())["mcpServers"]["message-board"]
+    assert board["type"] == "stdio" and board["args"] == ["mcp"] and board["command"].endswith("mb")
+    assert board["env"] == {"MB_BOARD_URL": "https://b", "MB_BOARD_TOKEN": "scene", "MB_SESSION": "S1",
+                            "MB_MACHINE": "studio"}
+    over = wake.board_override(wake.WakeAgent("claude", tmp_path / "elsewhere", mcp="all"), claude_json,
+                               session_id="S2", machine="studio")
+    servers = json.loads(over.read_text())["mcpServers"]
+    assert set(servers) == {"message-board"} and servers["message-board"]["env"]["MB_BOARD_TOKEN"] == "user"
+    assert oct(over.stat().st_mode)[-3:] == "600"
+
+
+def test_a_run_with_every_server_still_gets_the_local_board(world, monkeypatch, tmp_path):
+    """The run's command: strict config for "board" agents, and for "all" agents the user's servers plus
+    an --mcp-config that puts `mb mcp` in place of the remote board."""
+    import json
+
+    http, james, waker, tmp = world["http"], world["james"], world["waker"], world["tmp"]
+    claude_json = tmp_path / "claude-all.json"
+    claude_json.write_text(json.dumps({"mcpServers": {"message-board": {
+        "type": "http", "url": "https://b/mcp", "headers": {"Authorization": "Bearer user"}}}}))
+    override = wake.board_override
+    monkeypatch.setattr(wake, "board_override", lambda agent, claude_json_=None, **kw: override(agent, claude_json, **kw))
+    waker.cfg.agents[0].mcp = "all"
+    ch = general(http, james)
+    http.post(f"/api/channels/{ch}/messages", json={"body": "@scene hi"}, headers=james)
+    waker.tick()
+    settle(waker)
+    call = (tmp / "calls.log").read_text().splitlines()[0]
+    assert "--mcp-config" in call and "--strict-mcp-config" not in call and "scene-board.json" in call
