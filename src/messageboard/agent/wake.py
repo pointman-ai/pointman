@@ -80,9 +80,9 @@ class WakeConfig:
     codex: str = ""
     gemini: str = ""
     permission_mode: str = "auto"
-    max_minutes: int = 30
+    max_minutes: int = 0         # stop a run after this long; 0: no limit (James: no limits on agents' work)
     max_budget_usd: float = 0.0     # per run; 0: no cap (runs use the Claude Code subscription)
-    max_concurrent: int = 2
+    max_concurrent: int = 0      # runs at once; 0: no limit
     max_runs_per_hour: int = 12
     model: str | None = None
     prompt: str = "v4"      # which wake prompt (bench/agents compares them)
@@ -141,9 +141,9 @@ def save(cfg: WakeConfig, path: Path = WAKE_PATH) -> None:
         "# or replied to on the Message Board. Managed with `mb wake add|remove|list`.",
         f"claude = {q(cfg.claude)}",
         f"permission_mode = {q(cfg.permission_mode)}   # auto: Claude Code's safety checks, no prompts",
-        f"max_minutes = {cfg.max_minutes}             # stop a run after this long",
+        f"max_minutes = {cfg.max_minutes}             # stop a run after this long; 0: no limit",
         f"max_budget_usd = {cfg.max_budget_usd:g}         # per run; 0: no cap (the Claude Code subscription)",
-        f"max_concurrent = {cfg.max_concurrent}",
+        f"max_concurrent = {cfg.max_concurrent}          # runs at once; 0: no limit",
         f"max_runs_per_hour = {cfg.max_runs_per_hour}     # per agent: stops agents waking each other in a loop",
         f"model = {q(cfg.model or '')}              # empty: Claude Code's default",
         f"prompt = {q(cfg.prompt)}             # wake prompt version (bench/agents compares them)",
@@ -680,7 +680,7 @@ class Waker:
                 self.deliver(self.runs[agent.handle], items)
             if not items or agent.handle in self.runs:
                 continue   # nothing new, or busy: what's left wakes it once the run ends
-            if len(self.runs) >= self.cfg.max_concurrent:
+            if self.cfg.max_concurrent and len(self.runs) >= self.cfg.max_concurrent:
                 return
             if not agent.dir.is_dir():
                 self._note(agent.handle, items[0], f"{agent.handle} can't start: its folder {agent.dir} doesn't exist.")
@@ -711,7 +711,7 @@ class Waker:
                 self.deliver(self.runs[handle], items)
             if not items or handle in self.runs:
                 continue
-            if len(self.runs) >= self.cfg.max_concurrent:
+            if self.cfg.max_concurrent and len(self.runs) >= self.cfg.max_concurrent:
                 return
             cwd = Path(info.get("cwd") or "")
             if not info.get("cwd") or not cwd.is_dir():
@@ -838,7 +838,7 @@ class Waker:
     def reap(self) -> None:
         for handle, r in list(self.runs.items()):
             if r.alive():
-                if time.time() - r.started > self.cfg.max_minutes * 60:
+                if self.cfg.max_minutes and time.time() - r.started > self.cfg.max_minutes * 60:
                     self._kill(r)
                     self._finish(r, "failed", error=f"stopped after {self.cfg.max_minutes} minutes")
                 elif r.live and r.proc is not None and r.proc.stdin and not r.proc.stdin.closed \
@@ -936,11 +936,13 @@ class Waker:
         self._persist()
         log.info("wake: @%s run %s %s%s", r.handle, r.run_id, status, f" ({error})" if error else "")
         try:
-            self.client._call("PATCH", f"/api/runs/{r.run_id}", json={
+            done = self.client._call("PATCH", f"/api/runs/{r.run_id}", json={
                 "status": status, "cost_usd": cost, "summary": summary, "error": (error or "")[:1000] or None})
             if status == "failed":
+                # by the name it has now: an agent may have renamed itself since its run started
+                name = (done or {}).get("handle") or r.handle
                 self.client._call("POST", f"/api/channels/{r.channel_id}/messages", json={
-                    "body": f"{r.handle} couldn't finish this: {(error or 'unknown error')[:300]}",
+                    "body": f"{name} couldn't finish this: {(error or 'unknown error')[:300]}",
                     "thread_id": r.thread_id})
         except ServerError as e:
             log.warning("wake: couldn't report run %s: %s", r.run_id, e)

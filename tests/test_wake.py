@@ -624,3 +624,37 @@ def test_a_run_with_every_server_still_gets_the_local_board(world, monkeypatch, 
     settle(waker)
     call = (tmp / "calls.log").read_text().splitlines()[0]
     assert "--mcp-config" in call and "--strict-mcp-config" not in call and "scene-board.json" in call
+
+
+def test_no_limits_on_runs_unless_set(world, monkeypatch):
+    """James: no limits on agents' work. 0 (the default) means a run isn't stopped for running long,
+    and any number may run at once; a limit someone sets still applies."""
+    http, james, waker, tmp = world["http"], world["james"], world["waker"], world["tmp"]
+    assert wake.WakeConfig().max_minutes == 0 and wake.WakeConfig().max_concurrent == 0
+    monkeypatch.setenv("FAKE_SLEEP", "1")
+    ch = general(http, james)
+    http.post(f"/api/channels/{ch}/messages", json={"body": "@scene a long job"}, headers=james)
+    waker.tick()
+    r = waker.runs["scene"]
+    r.started -= 10 * 3600            # ten hours in: still working, so it carries on
+    waker.tick()
+    assert "scene" in waker.runs
+    settle(waker)
+    assert http.get("/api/runs", headers=james).json()[0]["status"] == "done"
+
+
+def test_a_failure_notice_uses_the_agents_name_now(world, monkeypatch):
+    """An agent that renamed itself during its run (design → panelsmith) is named as it is now."""
+    http, james, waker, tmp = world["http"], world["james"], world["waker"], world["tmp"]
+    monkeypatch.setenv("FAKE_FAIL", "1")
+    ch = general(http, james)
+    http.post(f"/api/channels/{ch}/messages", json={"body": "@scene relight it"}, headers=james)
+    waker.tick()
+    import sqlite3
+    conn = sqlite3.connect(tmp / "server" / "board.db")
+    conn.execute("UPDATE members SET handle = 'lumen' WHERE handle = 'scene'")
+    conn.commit()
+    settle(waker)
+    thread = http.get(f"/api/messages/{http.get('/api/runs', headers=james).json()[0]['trigger_message_id']}/thread",
+                      headers=james).json()
+    assert any(p["body"].startswith("lumen couldn't finish this") for p in thread["replies"])

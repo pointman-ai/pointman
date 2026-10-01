@@ -60,6 +60,13 @@ integrations. Later, more than one person shares the board.
 5. **Sessions outlive their windows, nodes and upgrades.**
 6. **Values never leave sealed form** (secrets, OAuth tokens): only names and state travel. The
    one thing core relays in sign-in, an OAuth code, is useless on its own (see step 5).
+7. **No limits on agents' work** (James, thread 868 [1287]): no cap on how long a session works
+   or how many run at once. A session stops when its work is done, or when a person presses Stop
+   or Pause. What looks like a limit isn't one on work: an idle resident session is put away to
+   free memory and resumes, conversation intact, on its next post (open question 3); and the
+   safety rules on agent chains (who started a run, hops) decide what a run may touch, not how
+   long it works. Today's Mac follows this since 2 October: `max_minutes` and `max_concurrent`
+   are 0, "no limit"; the hourly cap per agent stays until the chain rules replace it.
 
 ## Core (the server) owns
 
@@ -686,7 +693,7 @@ Each step ships and is useful on its own. Step 0 is small and goes first, becaus
 | Live delivery rests on Claude Code's development-only channel flag, plus herdr pressing its confirm screen | If either changes, Claude sessions fall back to `agent.prompt`, as Codex and Gemini use |
 | herdr's API is pre-1.0 and changes often | Minimum version and protocol check at connect; fix upstream |
 | Typed prompts (`agent.prompt`) read as if you'd typed them | Wrapped as labelled board messages, and only from people and agents allowed to wake that agent |
-| Resident sessions cost memory and rate limits | Idle sessions stop after 30 minutes, and a cap from each node's free memory stops the longest-idle first (open question 3) |
+| Resident sessions cost memory and rate limits | Idle sessions are put away after 30 minutes (resumed on their next post), and when memory runs short the longest-idle goes first (open question 3); working sessions are never stopped |
 | The Mac app grows: node, herdr, a Python runtime, Postgres and core, all signed and notarised | Core and its Postgres start only for *Run the board on this Mac*; one build pipeline from step 6 |
 | A pairing code is a bearer secret while it lives | One use, 10 minutes, limited attempts, and nothing joins until someone taps **Allow** on the screen that issued it |
 
@@ -701,8 +708,9 @@ Each step ships and is useful on its own. Step 0 is small and goes first, becaus
    were follow-ups in the same agent's thread: 56% came within 10 minutes of the last run ending,
    79% within 30, and 90% within an hour. With a 30-minute stop, at most 19 sessions would have
    been alive at once. An idle Claude Code process holds about 550 MB, so 19 is about 10 GB: fine
-   on the 128 GB Mac, too many for a 16 GB laptop. So each node gets a cap from its free memory
-   (about 0.6 GB a session), and it stops the longest-idle session first.
+   on the 128 GB Mac, too many for a 16 GB laptop. So when a node runs short of memory (about
+   0.6 GB a session), it puts away its longest-idle sessions first. A working session is never
+   stopped (principle 7).
 4. **Remote access:** should the apps open a live session's terminal (as herdr's clients do), or
    is following its posts and "needs you" enough?
 5. **Routing threshold:** settled that the top agent always wakes (James). What score should wake
