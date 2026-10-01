@@ -196,26 +196,79 @@ enum GitHubLinks {
     }
 }
 
-/// A post's text with its GitHub links drawn as chips: the short label on a tinted background,
-/// after an icon for what it points at. A background colour rather than a drawn capsule: post text
-/// is selectable, and selectable text is drawn by the system, which keeps text attributes but
-/// ignores custom text renderers.
+/// A post's text with its GitHub links drawn as pills: a rounded capsule tinted by what the link
+/// points at (PR, issue, commit, file…), the icon inside and the label in the same colour.
+/// TextRenderer draws the capsules behind each link's runs, line by line, so a pill wraps with the
+/// sentence and stays tappable. Selectable text ignores custom renderers (the system draws it), so
+/// a post with pills isn't selectable in place: its menu has Copy Text.
 enum PillText {
-    static func text(_ attributed: AttributedString) -> Text {
+    struct Pill: TextAttribute { let id: Int; let kind: String }
+
+    /// The system hues in dark mode; deeper steps of them in light mode, so a label reads on its tint.
+    static func color(_ kind: String, dark: Bool = true) -> Color {
+        func rgb(_ r: Double, _ g: Double, _ b: Double) -> Color { Color(red: r / 255, green: g / 255, blue: b / 255) }
+        switch kind {
+        case "pr": return dark ? .purple : rgb(137, 60, 180)
+        case "issue": return dark ? .green : rgb(26, 127, 55)
+        case "commit": return dark ? .orange : rgb(188, 76, 0)
+        case "file", "folder": return dark ? .blue : rgb(9, 105, 218)
+        case "branch", "release", "run": return dark ? .teal : rgb(14, 118, 130)
+        default: return dark ? .gray : rgb(87, 96, 106)
+        }
+    }
+
+    /// Whether the text links to GitHub (then it's drawn with pills).
+    static func has(_ attributed: AttributedString) -> Bool {
+        attributed.runs[\.link].contains { url, _ in url.flatMap { GitHubLinks.parse($0.absoluteString) } != nil }
+    }
+
+    static func text(_ attributed: AttributedString, dark: Bool = true) -> Text {
         var out = Text("")
+        var id = 0
         for (url, range) in attributed.runs[\.link] {
             let piece = AttributedString(attributed[range])
             guard let url, let link = GitHubLinks.parse(url.absoluteString) else {
                 out = out + Text(piece)
                 continue
             }
-            var pad = AttributedString("\u{2009}")
-            pad.link = url
-            var chip = pad + piece + pad
-            chip.backgroundColor = Color.accentColor.opacity(0.16)
-            out = out + Text("\(Image(systemName: link.icon))\u{2009}").foregroundStyle(Color.accentColor) + Text(chip)
+            id += 1
+            let pill = Pill(id: id, kind: link.kind)
+            let tint = color(link.kind, dark: dark)
+            // a pill wraps as one piece: no breaks at its spaces or hyphens
+            var label = AttributedString(String(piece.characters)
+                .replacingOccurrences(of: " ", with: "\u{00A0}").replacingOccurrences(of: "-", with: "\u{2011}")
+                .replacingOccurrences(of: "–", with: "\u{2060}–\u{2060}"))
+            label.link = url
+            label.foregroundColor = tint
+            label.font = .body.weight(.medium)
+            out = out
+                + Text("\u{00A0}\(Image(systemName: link.icon))\u{202F}").font(.callout.weight(.semibold))
+                    .foregroundStyle(tint).customAttribute(pill)
+                + Text(label).customAttribute(pill)
+                + Text("\u{00A0}").customAttribute(pill)
         }
         return out
+    }
+
+    struct Renderer: TextRenderer {
+        var dark = true
+
+        func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
+            for line in layout {
+                var boxes: [Int: (CGRect, String)] = [:]
+                for run in line {
+                    guard let pill = run[Pill.self] else { continue }
+                    let r = run.typographicBounds.rect
+                    boxes[pill.id] = (boxes[pill.id].map { $0.0.union(r) } ?? r, pill.kind)
+                }
+                for (box, kind) in boxes.values {
+                    let shape = Capsule().path(in: box.insetBy(dx: 0, dy: -1))
+                    ctx.fill(shape, with: .color(PillText.color(kind, dark: dark).opacity(0.16)))
+                    ctx.stroke(shape, with: .color(PillText.color(kind, dark: dark).opacity(0.35)), lineWidth: 0.75)
+                }
+                for run in line { ctx.draw(run) }
+            }
+        }
     }
 }
 

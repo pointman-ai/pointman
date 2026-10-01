@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import SwiftUI
 import XCTest
 @testable import Message_Board
 
@@ -31,6 +32,31 @@ final class GitHubLinkTests: XCTestCase {
                        + "`https://github.com/x/y/pull/1` and [the PR](https://github.com/jamescalam/message-board/pull/43).")
         XCTAssertEqual(GitHubLinks.shorten("Merged https://github.com/jamescalam/message-board/pull/42!"),
                        "Merged PR #42 · message-board!")
+    }
+}
+
+/// Renders a post with GitHub pills offscreen, to look at (the PNG's path is in the test log).
+@MainActor
+final class PillRenderTests: XCTestCase {
+    func testRenderPills() throws {
+        let body = "Pill check: the change is https://github.com/jamescalam/message-board/commit/2cdd611, the parser "
+            + "is https://github.com/jamescalam/message-board/blob/main/ios/MessageBoard/Support/Format.swift#L120-L180, "
+            + "and a PR looks like https://github.com/jamescalam/message-board/pull/1, an issue "
+            + "https://github.com/jamescalam/message-board/issues/2."
+        let attributed = MessageText.attributed(body)
+        XCTAssertTrue(PillText.has(attributed))
+        for scheme in [ColorScheme.dark, .light] {
+            let view = PillText.text(attributed, dark: scheme == .dark).textRenderer(PillText.Renderer(dark: scheme == .dark))
+                .font(.body).frame(width: 640, alignment: .leading).padding(16)
+                .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let image = try XCTUnwrap(renderer.nsImage)
+            let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation)))
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("pills-\(scheme).png")
+            try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
+            print("pills render:", url.path)
+        }
     }
 }
 

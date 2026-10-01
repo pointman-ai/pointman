@@ -53,15 +53,22 @@ struct Avatar: View {
 
 /// Markdown (inline) with @mentions in bold.
 struct MessageText: View {
+    @Environment(\.colorScheme) private var scheme
     let text: String
     var attachments: [Attachment] = []
 
     var body: some View {
-        PillText.text(Self.attributed(text, titles: Dictionary(attachments.map { ($0.asset.id, $0.asset.title) },
-                                                      uniquingKeysWith: { a, _ in a })))
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        let attributed = Self.attributed(text, titles: Dictionary(attachments.map { ($0.asset.id, $0.asset.title) },
+                                                                  uniquingKeysWith: { a, _ in a }))
+        Group {
+            if PillText.has(attributed) {       // GitHub links drawn as pills (copy from the post's menu)
+                PillText.text(attributed, dark: scheme == .dark).textRenderer(PillText.Renderer(dark: scheme == .dark))
+            } else {
+                Text(attributed).textSelection(.enabled)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     static func attributed(_ text: String, titles: [Int: String] = [:]) -> AttributedString {
