@@ -45,6 +45,46 @@ final class MacAppTests: XCTestCase {
         XCTAssertFalse(nav.handle(URL(string: "https://example.com")!))
     }
 
+    func testMentionPickerKeys() {
+        func candidate(_ id: Int, _ handle: String, status: String? = nil, here: Bool = false) -> MentionCandidate {
+            MentionCandidate(id: id, handle: handle, name: handle.capitalized, kind: "agent", description: nil, lastSeen: nil,
+                             wake: status == "wakes", status: status, active: status != nil, lastInThread: here ? 1 : nil,
+                             lastInChannel: nil, lastActive: nil)
+        }
+        let picker = MentionPicker()
+        picker.candidates = [candidate(1, "scene", status: "wakes", here: true), candidate(2, "editor", status: "working"),
+                             candidate(3, "sculptor", status: "live")]
+        var text = "hey @s"
+        var shown = picker.suggestions(for: text, members: [], me: nil)
+        XCTAssertEqual(shown.map(\.handle), ["scene", "sculptor"])
+        XCTAssertEqual(picker.highlighted(in: shown)?.handle, "scene")
+        // ↓ highlights the next one and shows it in the text; the list stays as typed
+        XCTAssertTrue(picker.move(1, text: &text, shown: shown))
+        XCTAssertEqual(text, "hey @sculptor")
+        picker.textChanged(text)                               // our own preview doesn't reset it
+        shown = picker.suggestions(for: text, members: [], me: nil)
+        XCTAssertEqual(shown.map(\.handle), ["scene", "sculptor"])
+        XCTAssertTrue(picker.move(1, text: &text, shown: shown))  // wraps around
+        XCTAssertEqual(text, "hey @scene")
+        // Tab or Return takes it, with a space; then there's no list and Return sends
+        XCTAssertTrue(picker.pick(text: &text, shown: shown))
+        XCTAssertEqual(text, "hey @scene ")
+        XCTAssertTrue(picker.suggestions(for: text, members: [], me: nil).isEmpty)
+        XCTAssertFalse(picker.pick(text: &text, shown: []))
+        // Esc puts back what was typed and hides the list until the typing changes
+        text = "ask @e"
+        picker.textChanged(text)
+        shown = picker.suggestions(for: text, members: [], me: nil)
+        XCTAssertTrue(picker.move(-1, text: &text, shown: shown))
+        XCTAssertEqual(text, "ask @editor")
+        XCTAssertTrue(picker.cancel(text: &text, shown: shown))
+        XCTAssertEqual(text, "ask @e")
+        XCTAssertTrue(picker.suggestions(for: text, members: [], me: nil).isEmpty)
+        text = "ask @ed"
+        picker.textChanged(text)
+        XCTAssertEqual(picker.suggestions(for: text, members: [], me: nil).map(\.handle), ["editor"])
+    }
+
     func testThreadNumbersInPostsAreLinks() {
         XCTAssertEqual(ThreadRefs.linkify("See thread 217, and Thread #40."),
                        "See [thread 217](messageboard://thread/217), and [Thread #40](messageboard://thread/40).")

@@ -9,6 +9,7 @@ struct NewThreadSheet: View {
     @State var channelId: Int?
     @State private var title = ""
     @State private var text = ""
+    @State private var picker = MentionPicker()
     @State private var pending: [PendingUpload] = []
     @State private var importing = false
     @State private var dropping = false
@@ -33,8 +34,11 @@ struct NewThreadSheet: View {
                 .font(.title3)
                 .focused($titleFocused)
             VStack(alignment: .leading, spacing: 6) {
-                MentionSuggestions(text: $text)
+                MentionSuggestions(picker: picker, text: $text, context: MentionContext(channel: channelId))
                 TextEditor(text: $text)
+                    .mentionKeys(picker, text: $text) {
+                        picker.suggestions(for: text, members: model.members, me: model.me?.id)
+                    }
                     .font(.body)
                     .frame(minHeight: 140)
                     .scrollContentBackground(.hidden)

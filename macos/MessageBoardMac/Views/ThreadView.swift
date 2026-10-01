@@ -61,7 +61,7 @@ struct ThreadView: View {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 Composer(text: $text, pending: $pending, placeholder: "Reply to \(thread?.title ?? "the thread")",
-                         sending: sending) {
+                         sending: sending, mentions: MentionContext(thread: threadId, channel: thread?.channelId)) {
                     Task { await send(); withAnimation { proxy.scrollTo("bottom") } }
                 }
             }

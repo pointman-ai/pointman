@@ -35,6 +35,7 @@ struct AssetDetailView: View {
     @State private var error: String?
 
     @State private var noteText = ""
+    @State private var picker = MentionPicker()
     @State private var stampTime = true
     @State private var pinMode = false
     @State private var pendingPin: CGPoint?
@@ -229,12 +230,15 @@ struct AssetDetailView: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
-            MentionSuggestions(text: $noteText)
+            MentionSuggestions(picker: picker, text: $noteText, context: MentionContext(asset: assetId))
             TextField(isTimed ? "Note at \(Fmt.timecode(player.time))… (@ an agent to ask it)" : "Add a note… (@ an agent to ask it)",
                       text: $noteText, axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(1...8)
                 .onSubmit { if canSendNote { Task { await sendNote() } } }
+                .mentionKeys(picker, text: $noteText) {
+                    picker.suggestions(for: noteText, members: model.members, me: model.me?.id)
+                }
                 .padding(8)
                 .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.25)))

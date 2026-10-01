@@ -408,8 +408,10 @@ struct Composer: View {
     @Binding var pending: [PendingUpload]
     var placeholder: String
     var sending: Bool
+    var mentions = MentionContext()
     var onSend: () -> Void
     @State private var importing = false
+    @State private var picker = MentionPicker()
     @FocusState private var focused: Bool
 
     private var uploading: Bool { pending.contains { $0.result == nil && $0.error == nil } }
@@ -420,7 +422,7 @@ struct Composer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            MentionSuggestions(text: $text)
+            MentionSuggestions(picker: picker, text: $text, context: mentions)
             if !pending.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -439,6 +441,9 @@ struct Composer: View {
                     .lineLimit(1...10)
                     .focused($focused)
                     .onSubmit { if canSend { onSend() } }
+                    .mentionKeys(picker, text: $text) {
+                        picker.suggestions(for: text, members: model.members, me: model.me?.id)
+                    }
                     .onKeyPress(.return, phases: .down) { press in
                         guard press.modifiers.contains(.shift) || press.modifiers.contains(.option) else { return .ignored }
                         text += "\n"
@@ -488,52 +493,226 @@ struct Composer: View {
     }
 }
 
-/// Member chips while the last word being typed starts with @. ⚡ marks agents that start
-/// working when mentioned.
-struct MentionSuggestions: View {
-    @Environment(AppModel.self) private var model
-    @Binding var text: String
+/// Where an @ is being typed: who to suggest first (who's posted in this thread or this board).
+struct MentionContext: Hashable {
+    var thread: Int? = nil
+    var channel: Int? = nil
+    var asset: Int? = nil
+}
 
-    private var query: String? {
+/// The @ picker behind a composer: who to suggest (from the board, with whether each would
+/// answer now), which one is highlighted, and the keys that move through them. ↑/↓ highlight a
+/// name and show it in the text; Tab or Return takes it; Esc puts back what was typed.
+@MainActor @Observable
+final class MentionPicker {
+    var candidates: [MentionCandidate]?
+    var loadedAt = Date.distantPast
+    private(set) var index = 0
+    /// while ↑/↓ are showing names in the text: the text as it was typed
+    private(set) var typed: String?
+    private var previewed: String?
+    /// Esc hides the list until what's after the @ changes
+    private var dismissed: String?
+
+    static func query(in text: String) -> String? {
         guard let last = text.split(separator: " ", omittingEmptySubsequences: false).last?
                 .split(separator: "\n", omittingEmptySubsequences: false).last,
               last.hasPrefix("@") else { return nil }
         return String(last.dropFirst()).lowercased()
     }
 
-    private var suggestions: [Member] {
-        guard let q = query else { return [] }
-        return model.members.filter { $0.id != model.me?.id && ($0.handle.hasPrefix(q) || $0.name.lowercased().hasPrefix(q)) }
+    /// Who's in this thread, then this board, then the agents that would answer now; sessions
+    /// working elsewhere, and people who aren't here, once what's typed matches them.
+    func suggestions(for text: String, members: [Member], me: Int?) -> [MentionCandidate] {
+        guard let q = Self.query(in: typed ?? text), q != dismissed else { return [] }
+        let all = candidates ?? members.filter { $0.id != me }.map(MentionCandidate.init)
+        func matches(_ c: MentionCandidate) -> Bool {
+            q.isEmpty || c.handle.hasPrefix(q) || c.name.lowercased().hasPrefix(q) || c.handle.contains("-" + q)
+        }
+        if q.isEmpty {
+            return Array(all.filter { $0.isHere || ($0.active && $0.session == nil) }.prefix(8))
+        }
+        let hits = all.filter(matches)
+        return Array((hits.filter { $0.isHere || $0.active } + hits.filter { !($0.isHere || $0.active) }).prefix(8))
     }
 
+    func highlighted(in shown: [MentionCandidate]) -> MentionCandidate? {
+        shown.isEmpty ? nil : shown[min(index, shown.count - 1)]
+    }
+
+    /// ↑/↓: the next or previous name, shown in the text. False when there's no list.
+    func move(_ step: Int, text: inout String, shown: [MentionCandidate]) -> Bool {
+        guard !shown.isEmpty else { return false }
+        if typed == nil { typed = text }
+        index = (min(index, shown.count - 1) + step + shown.count) % shown.count
+        text = Self.replacingMention(in: typed ?? text, with: shown[index].handle, finished: false)
+        previewed = text
+        return true
+    }
+
+    /// Tab or Return: take the highlighted name (and a space). False when there's no list.
+    func pick(text: inout String, shown: [MentionCandidate]) -> Bool {
+        guard let c = highlighted(in: shown) else { return false }
+        pick(c, text: &text)
+        return true
+    }
+
+    func pick(_ c: MentionCandidate, text: inout String) {
+        text = Self.replacingMention(in: typed ?? text, with: c.handle, finished: true)
+        reset()
+    }
+
+    /// Esc: put back what was typed, or hide the list. False when there's nothing to undo.
+    func cancel(text: inout String, shown: [MentionCandidate]) -> Bool {
+        if let typed {
+            text = typed
+            dismissed = Self.query(in: typed)
+            reset()
+            return true
+        }
+        guard !shown.isEmpty else { return false }
+        dismissed = Self.query(in: text)
+        return true
+    }
+
+    /// The text changed: typing (rather than a name shown by ↑/↓) starts the list over.
+    func textChanged(_ text: String) {
+        guard text != previewed else { return }
+        reset()
+        if Self.query(in: text) != dismissed { dismissed = nil }
+    }
+
+    private func reset() {
+        typed = nil
+        previewed = nil
+        index = 0
+    }
+
+    static func replacingMention(in text: String, with handle: String, finished: Bool) -> String {
+        guard let at = text.lastIndex(of: "@") else { return text }
+        return String(text[..<at]) + "@\(handle)" + (finished ? " " : "")
+    }
+
+    func load(_ api: API?, _ context: MentionContext) async {
+        guard let api, let got = try? await api.mentionCandidates(thread: context.thread, channel: context.channel,
+                                                                  asset: context.asset) else { return }
+        candidates = got
+        loadedAt = Date()
+    }
+}
+
+extension View {
+    /// ↑/↓, Tab, Return and Esc drive the @ picker while its list shows; otherwise they do what
+    /// they always do (Return sends, Tab moves on).
+    func mentionKeys(_ picker: MentionPicker, text: Binding<String>, shown: @escaping () -> [MentionCandidate]) -> some View {
+        self
+            .onKeyPress(.downArrow) { picker.move(1, text: &text.wrappedValue, shown: shown()) ? .handled : .ignored }
+            .onKeyPress(.upArrow) { picker.move(-1, text: &text.wrappedValue, shown: shown()) ? .handled : .ignored }
+            .onKeyPress(.tab) { picker.pick(text: &text.wrappedValue, shown: shown()) ? .handled : .ignored }
+            .onKeyPress(.escape) { picker.cancel(text: &text.wrappedValue, shown: shown()) ? .handled : .ignored }
+            .onKeyPress(.return, phases: .down) { press in
+                guard press.modifiers.isDisjoint(with: [.shift, .option, .command]) else { return .ignored }
+                return picker.pick(text: &text.wrappedValue, shown: shown()) ? .handled : .ignored
+            }
+            .onChange(of: text.wrappedValue) { _, new in picker.textChanged(new) }
+    }
+}
+
+/// The @ list above a composer: avatar, handle, whether it would answer now (working, online,
+/// wakes when mentioned, away) and why it's suggested. The highlighted row is what Tab or Return
+/// takes; a click takes that one.
+struct MentionSuggestions: View {
+    @Environment(AppModel.self) private var model
+    @Bindable var picker: MentionPicker
+    @Binding var text: String
+    var context = MentionContext()
+
     var body: some View {
-        if !suggestions.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(suggestions) { m in
-                        Button { insert(m) } label: {
-                            HStack(spacing: 5) {
-                                Avatar(member: m, size: 18)
-                                Text("@\(m.handle)").font(.callout.weight(.medium))
-                                if m.wakes {
-                                    Image(systemName: "bolt.fill").font(.caption2).foregroundStyle(.tint)
-                                }
+        let shown = picker.suggestions(for: text, members: model.members, me: model.me?.id)
+        let current = picker.highlighted(in: shown)?.id
+        VStack(spacing: 0) {
+            Color.clear.frame(height: 0)      // always there, so loading runs before the first "@"
+            if !shown.isEmpty {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            ForEach(shown) { c in
+                                row(c, highlighted: c.id == current).id(c.id)
                             }
-                            .padding(.horizontal, 8).padding(.vertical, 3)
-                            .background(.regularMaterial, in: Capsule())
-                            .overlay(Capsule().stroke(.quaternary))
                         }
-                        .buttonStyle(.plain)
-                        .help(m.wakes ? "\(m.name) starts working when mentioned" : m.description ?? m.name)
+                        .padding(4)
                     }
+                    .frame(maxHeight: min(CGFloat(shown.count) * 40 + 8, 6 * 40 + 8))
+                    .onChange(of: current) { _, id in if let id { proxy.scrollTo(id) } }
+                }
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.quaternary))
+                .overlay(alignment: .bottomTrailing) {
+                    Text("↑↓ to choose · Tab or Return to pick · Esc").font(.caption2).foregroundStyle(.tertiary)
+                        .padding(.horizontal, 8).padding(.bottom, 3)
                 }
             }
         }
+        .task(id: context) {
+            picker.candidates = nil
+            await picker.load(model.api, context)
+        }
+        .task(id: MentionPicker.query(in: text) != nil) {     // again on "@" if it's gone stale
+            if MentionPicker.query(in: text) == nil || Date().timeIntervalSince(picker.loadedAt) < 30 { return }
+            await picker.load(model.api, context)
+        }
     }
 
-    private func insert(_ m: Member) {
-        guard let at = text.lastIndex(of: "@") else { return }
-        text = String(text[..<at]) + "@\(m.handle) "
+    private func row(_ c: MentionCandidate, highlighted: Bool) -> some View {
+        Button { picker.pick(c, text: &text) } label: {
+            HStack(spacing: 8) {
+                Avatar(member: c.member, size: 22)
+                Text("@\(c.handle)").font(.callout.weight(.semibold))
+                MentionStatus(candidate: c)
+                Text(detail(c)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8).padding(.vertical, 5)
+            .frame(minHeight: 32)
+            .background(highlighted ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
+            .opacity(c.active || highlighted ? 1 : 0.55)
+        }
+        .buttonStyle(.plain)
+        .help(c.description ?? c.name)
+    }
+
+    private func detail(_ c: MentionCandidate) -> String {
+        if let t = c.lastInThread { return "posted here \(Fmt.ago(t))" }
+        if let t = c.lastInChannel {
+            let board = model.channels.first { $0.id == context.channel }?.title ?? "this board"
+            return "posted in \(board) \(Fmt.ago(t))"
+        }
+        if let s = c.session { return s.open ? "session in \(s.folder)" : "session in \(s.folder), resumes" }
+        return c.description ?? c.name
+    }
+}
+
+/// Whether someone would answer a mention now.
+struct MentionStatus: View {
+    let candidate: MentionCandidate
+
+    var body: some View {
+        switch candidate.status {
+        case "working": badge("working", .orange)
+        case "live": badge("online", .green)
+        case "wakes": Label("wakes when mentioned", systemImage: "bolt.fill").labelStyle(.titleAndIcon)
+            .font(.caption2).foregroundStyle(.tint)
+        default:
+            if candidate.kind == "agent" { badge("away", .gray) }
+        }
+    }
+
+    private func badge(_ text: String, _ color: Color) -> some View {
+        HStack(spacing: 3) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(text).font(.caption2).foregroundStyle(.secondary)
+        }
     }
 }
 
