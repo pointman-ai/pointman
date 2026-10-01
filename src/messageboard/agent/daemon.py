@@ -51,6 +51,13 @@ MAX_ATTEMPTS = 3
 LATE_WAITS = (0.5, 1.5, 3, 5, 8, 12)   # after the quick look: when to look again for a call it missed
 LOOKUP_BUDGET = 3.0     # the board waits 3.5 s for an answer: past this, answer "not found yet" and keep looking
 LOOKUP_EXECUTOR = ProcessPoolExecutor   # looks run outside the agent's process (see sessions.resolve)
+# Stopping (a restart, a takeover): the main loop finishes its step and cleans up, but Python then
+# waits for every worker (a stuck lookup process, a pool's queued parts, a long scan), so an agent
+# told to stop could hang for minutes holding the lock, and the new one never started. Past this
+# many seconds it exits regardless: everything it was doing resumes in the next agent.
+STOP_GRACE = 10.0
+# A takeover waits this long for the old agent to let go of the lock, then kills it.
+TAKEOVER_WAIT = 20.0
 
 
 @dataclass
@@ -1012,6 +1019,13 @@ class Agent:
                     os.kill(int(holder), signal.SIGTERM)
                 except ProcessLookupError:
                     pass
+                if not self._wait_for_lock(TAKEOVER_WAIT) and is_agent(int(holder)):
+                    log.warning("the agent before (pid %s) didn't stop within %.0f s: killing it", holder,
+                                TAKEOVER_WAIT)
+                    try:
+                        os.kill(int(holder), signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
             else:
                 log.info("another agent (pid %s) is running; waiting for it to stop", holder)
             fcntl.flock(self._lock, fcntl.LOCK_EX)
@@ -1020,8 +1034,24 @@ class Agent:
         self._lock.write(str(os.getpid()))
         self._lock.flush()
 
+    def _wait_for_lock(self, seconds: float) -> bool:
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            try:
+                fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return True
+            except BlockingIOError:
+                time.sleep(0.25)
+        return False
+
+    def _on_term(self, *_) -> None:
+        """SIGTERM: finish up, and if that's still going after STOP_GRACE, exit anyway."""
+        self.stop.set()
+        self.kick.set()
+        exit_after(STOP_GRACE)
+
     def run(self, *, once: bool = False, takeover: bool = False) -> None:
-        signal.signal(signal.SIGTERM, lambda *_: self.stop.set())
+        signal.signal(signal.SIGTERM, self._on_term)
         self.acquire_lock(takeover)
         me = self.client.me()
         self.client_name = me["name"]
@@ -1092,6 +1122,30 @@ class Agent:
                 pass
             if self._caffeinate:
                 self._caffeinate.terminate()
+
+
+def exit_after(seconds: float) -> threading.Timer:
+    """End this process in `seconds` whatever its threads are doing (they can't keep a stopping
+    agent alive: anything unfinished resumes in the next one)."""
+    def now() -> None:
+        log.warning("still stopping after %.0f s (busy workers): exiting now", seconds)
+        logging.shutdown()
+        os._exit(0)
+
+    t = threading.Timer(seconds, now)
+    t.daemon = True
+    t.start()
+    return t
+
+
+def is_agent(pid: int) -> bool:
+    """That pid is still an `mb agent run` (not a pid reused by something else)."""
+    try:
+        cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True,
+                             timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "agent run" in cmd
 
 
 def _tc(seconds: float | None) -> str:

@@ -542,6 +542,10 @@ def cmd_agent(args) -> None:
     if args.no_dailies:
         cfg.dailies = False
     Agent(cfg, since=parse_since(args.since)).run(once=args.once, takeover=args.takeover)
+    # stopped and cleaned up: leave now, rather than wait on worker threads and processes (a stuck
+    # lookup, a pool's queued work), which kept old agents holding the lock after a restart
+    logging.shutdown()
+    os._exit(0)
 
 
 def cmd_push(args) -> None:
