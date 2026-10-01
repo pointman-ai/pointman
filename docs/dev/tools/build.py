@@ -1,6 +1,6 @@
 """Build the developer docs as HTML pages for Spacesheep:
 
-    uv run --with markdown python docs/dev/tools/build.py [--urls urls.json] [--out DIR]
+    uv run --with markdown python docs/dev/tools/build.py [--urls spaces.json] [--out DIR]
 
 Each Markdown page in docs/dev becomes DIR/<name>/index.html (one space each), and the index of
 them all DIR/index/index.html. urls.json maps a page's name to its published URL so the pages link
@@ -324,10 +324,12 @@ with the code it describes, then rebuild and republish.</p>"""
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--urls", type=Path)
+    ap.add_argument("--urls", type=Path, default=DEV / "tools" / "spaces.json",
+                    help="each page's published URL (and Spacesheep space); default: the live site")
     ap.add_argument("--out", type=Path, default=DEV / "tools" / "out")
     args = ap.parse_args()
     urls = json.loads(args.urls.read_text()) if args.urls and args.urls.exists() else {}
+    urls = {k: v["url"] if isinstance(v, dict) else v for k, v in urls.items()}
     files = repo_files()
     present = {}
     for n, *_ in PAGES:

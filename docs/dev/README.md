@@ -15,8 +15,11 @@ Start with the overview, then architecture, then the page for your area.
 | [Apps](apps.md) | The iPhone and Mac apps: shared code, AppModel, navigation, screens, composer, builds, tests |
 | [Operations](operations.md) | Hosting, deploys, backups, machines, local dev, the git rules and a runbook |
 
-The pages are also published as a website (with a contents sidebar and themed diagrams). To
-rebuild it:
+The pages are also published as a website on Spacesheep, with a contents sidebar and themed
+diagrams: **[spacesheep.dev/@james/message-board-docs](https://spacesheep.dev/@james/message-board-docs)**
+(the index; one space per page). `tools/spaces.json` maps each page to its URL and space, so a
+rebuild links the live pages to each other. To rebuild it, then redeploy each changed page to its
+space:
 
 ```bash
 python3 docs/dev/tools/diagrams.py                          # redraw docs/dev/diagrams/*.svg
