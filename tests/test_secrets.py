@@ -439,7 +439,8 @@ def test_the_vault_keeps_a_secret_by_name_for_whoever_may_use_it(two_machines, m
     text, err = call(c, s["thumbs"], "save_secret", secret_id="OPENAI_API_KEY", path="~/b/x")
     assert err and "isn't shared with you" in text
     listed, _ = call(c, s["editor"], "list_secrets")
-    assert "**OPENAI_API_KEY** v1: OPENAI_API_KEY; access @scene, @editor; last saved by @editor on laptop" in listed
+    assert (f"**OPENAI_API_KEY** v1: OPENAI_API_KEY; access @scene, @editor; last saved to {home / 'b' / '.env'} on "
+            "laptop (v1); last saved by @editor on laptop") in listed
     assert "Nothing in the vault" in call(c, s["thumbs"], "list_secrets")[0]
 
     # rotating it: a new version, and where the old one went

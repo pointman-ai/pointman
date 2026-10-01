@@ -915,18 +915,21 @@ def build(ctx) -> MCPServer:
 
     @mcp.tool()
     async def list_secrets(context: Context) -> str:
-        """The vault items you can use (names, versions, who has access, where they were last saved)
-        and the one-off shares waiting for you. Never values."""
+        """The vault items you can use (names, versions, who has access, where each was last saved,
+        its last use) and the one-off shares waiting for you. Never values."""
         async with session(context) as (conn, p, url):
             vault.forget_expired(conn)
             lines = []
             for i in vault.items(conn, p.member_id):
                 what = ", ".join(i["keys"]) if i["kind"] == "env" and i["keys"] else (i["kind"] or "?")
                 state = " (expired)" if i["expired"] else ""
+                saved = vault.saved_at(conn, item_name=i["name"])
                 last = next((e for e in i["log"] if e["action"] in ("saved", "run")), None)
-                used = (f"; last {last['action']} by @{last['by']} on {last['machine']}" if last else "")
                 lines.append(f"- **{i['name']}** v{i['version']}{state}: {what}; access "
-                             + ", ".join("@" + a for a in i["access"]) + used)
+                             + ", ".join("@" + a for a in i["access"])
+                             + (f"; last saved to {saved[0]}" if saved else "")
+                             + (f"; last {'used' if last['action'] == 'run' else 'saved'} by @{last['by']} on "
+                                f"{last['machine']}" if last else ""))
             shares = conn.execute("""SELECT * FROM secrets WHERE item IS NULL AND status = 'ready'
                                      AND (expires_at IS NULL OR expires_at > ?) ORDER BY id DESC LIMIT 50""",
                                   (db.now(),)).fetchall()
