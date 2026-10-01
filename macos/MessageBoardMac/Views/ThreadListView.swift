@@ -235,7 +235,7 @@ struct InboxListView: View {
     @Environment(\.controlActiveState) private var active
     @State private var items: [InboxItem] = []
     @State private var selection: Int?
-    @State private var error: String?
+    @State private var failure: LoadFailure?
     @State private var loaded = false
     @FocusState private var listFocused: Bool
 
@@ -281,9 +281,12 @@ struct InboxListView: View {
             if loaded && items.isEmpty {
                 ContentUnavailableView("Nothing for you yet", systemImage: "tray",
                                        description: Text("Mentions, direct messages and replies in your threads show up here."))
-            } else if let error, items.isEmpty {
-                ContentUnavailableView("Can't load", systemImage: "wifi.exclamationmark", description: Text(error))
+            } else if items.isEmpty {
+                if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
             }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if loaded, let failure { StaleBanner(failure: failure) { await load() } }
         }
         .onChange(of: model.changeEtag) { _, _ in Task { await load() } }
         .onChange(of: active) { _, now in if now == .key { Task { await load() } } }
@@ -301,14 +304,14 @@ struct InboxListView: View {
         do {
             let page = try await api.inbox()
             if page.items != items { items = page.items }
-            error = nil
+            failure = nil
             loaded = true
             // seen while the window is in front; the unread dots stay until the next load
             if active == .key, let newest = page.items.first?.message.id, page.unread > 0 {
                 try? await api.inboxSeen(upTo: newest)
                 await model.refreshBoard()
             }
-        } catch { self.error = error.localizedDescription }
+        } catch { failure = LoadFailure(error) }
     }
 }
 
@@ -369,7 +372,7 @@ struct NeedsYouListView: View {
     @Environment(Navigator.self) private var nav
     @State private var items: [NeedsYouItem] = []
     @State private var selection: Int?
-    @State private var error: String?
+    @State private var failure: LoadFailure?
     @State private var loaded = false
     @FocusState private var listFocused: Bool
 
@@ -418,9 +421,12 @@ struct NeedsYouListView: View {
             if loaded && items.isEmpty {
                 ContentUnavailableView("Nothing needs you", systemImage: "checkmark.circle",
                                        description: Text("Decisions for you and agents' questions you haven't answered show up here."))
-            } else if let error, items.isEmpty {
-                ContentUnavailableView("Can't load", systemImage: "wifi.exclamationmark", description: Text(error))
+            } else if items.isEmpty {
+                if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
             }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if loaded, let failure { StaleBanner(failure: failure) { await load() } }
         }
         .onChange(of: model.changeEtag) { _, _ in Task { await load() } }
         .onReceive(NotificationCenter.default.publisher(for: .refresh)) { _ in Task { await load() } }
@@ -437,9 +443,9 @@ struct NeedsYouListView: View {
         do {
             let fresh = try await api.needsYou()
             if fresh != items { items = fresh }
-            error = nil
+            failure = nil
             loaded = true
-        } catch { self.error = error.localizedDescription }
+        } catch { failure = LoadFailure(error) }
     }
 
     /// Off the list (dealt with somewhere else); back on it if the board didn't take it.

@@ -15,6 +15,9 @@ struct DecisionCard: View {
     @State private var writing = false
     @State private var words = ""
     @FocusState private var wordsFocused: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// the option's number in its circle, as big as the text needs
+    @ScaledMetric(relativeTo: .callout) private var badge: CGFloat = 24
 
     static let warm = Tone.warm
 
@@ -76,19 +79,23 @@ struct DecisionCard: View {
     }
 
     private func optionRow(_ n: Int, _ label: String, _ d: Decision, chosen: Bool, live: Bool) -> some View {
-        HStack(spacing: 10) {
+        let recommended = n == d.pick && !chosen && d.answer == nil
+        return HStack(spacing: 10) {
             Text("\(n)").font(.callout.monospacedDigit().weight(.bold))
                 .foregroundStyle(n == d.pick || chosen ? .white : .primary)
-                .frame(width: 24, height: 24)
+                .frame(width: badge, height: badge)
                 .background(Circle().fill(chosen ? Tone.done : n == d.pick ? Self.warm : Color.primary.opacity(0.1)))
-            Text(label).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-            if sending == n {
-                ProgressView().controlSize(.small)
-            } else if n == d.pick && !chosen && d.answer == nil {
-                Text("Recommended").font(.caption2.weight(.bold)).foregroundStyle(Self.warm)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(Self.warm.opacity(Fill.chip), in: Capsule())
+            if typeSize.isAccessibilitySize {    // the largest sizes: the tag under the label, not beside it
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(label).multilineTextAlignment(.leading)
+                    if recommended { recommendedTag }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Text(label).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                if recommended && sending != n { recommendedTag }
             }
+            if sending == n { ProgressView().controlSize(.small) }
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
         #if os(iOS)
@@ -97,6 +104,13 @@ struct DecisionCard: View {
         .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
             .fill(chosen ? Tone.done.opacity(Fill.chip) : live ? Color.primary.opacity(0.05) : .clear))
         .contentShape(Rectangle())
+    }
+
+    private var recommendedTag: some View {
+        Text("Recommended").font(.caption2.weight(.bold)).foregroundStyle(Self.warm)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(Self.warm.opacity(Fill.chip), in: Capsule())
+            .fixedSize()
     }
 
     /// "Other…": answer in your own words, from the card.

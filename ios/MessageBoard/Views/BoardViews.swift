@@ -305,7 +305,7 @@ struct ThreadView: View {
     @State private var onScreen = false
     @State private var text = ""
     @State private var pending: [PendingUpload] = []
-    @State private var error: String?
+    @State private var failure: LoadFailure?
     @State private var runs: [AgentRun] = []
     @State private var present: [Presence] = []
     @State private var renaming = false
@@ -409,12 +409,16 @@ struct ThreadView: View {
                         }
                     }
                 } label: { Image(systemName: "ellipsis.circle") }
+                .accessibilityLabel("Thread options")
             }
         }
         .overlay {
-            if thread == nil, let error {
-                ContentUnavailableView("Can't load", systemImage: "exclamationmark.triangle", description: Text(error))
+            if thread == nil {
+                if let failure { LoadFailedView(failure: failure) { await load() } } else { LoadingView() }
             }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {    // posts on screen, but the last refresh failed
+            if thread != nil, let failure { StaleBanner(failure: failure) { await load() } }
         }
         .alert("Rename thread", isPresented: $renaming) {
             TextField("Title", text: $newTitle)
@@ -489,13 +493,13 @@ struct ThreadView: View {
             if (t.present ?? []) != present { present = t.present ?? [] }
             let active = (try? await api.activeRuns(channel: t.thread.channelId))?.filter { $0.threadId == t.thread.id } ?? []
             if active != runs { runs = active }
-            error = nil
+            failure = nil
             if onScreen || readUpTo == 0, let last = t.posts.last?.id, last > readUpTo {
                 readUpTo = last
                 try? await api.markThreadRead(threadId, upTo: last)
                 await model.refreshBoard()
             }
-        } catch { self.error = error.localizedDescription }
+        } catch { failure = LoadFailure(error) }
     }
 
     /// Pictures for the posts before they scroll into view, and the latest images at screen size,
@@ -685,7 +689,7 @@ struct InboxView: View {
     @Environment(AppModel.self) private var model
     @State private var items: [InboxItem] = []
     @State private var needs: [NeedsYouItem] = []
-    @State private var error: String?
+    @State private var failure: LoadFailure?
     @State private var loaded = false
     @State private var onScreen = false
 
@@ -719,9 +723,12 @@ struct InboxView: View {
             if loaded && items.isEmpty && needs.isEmpty {
                 ContentUnavailableView("Nothing for you yet", systemImage: "tray",
                                        description: Text("Mentions, direct messages and replies in your threads show up here."))
-            } else if let error, items.isEmpty {
-                ContentUnavailableView("Can't load", systemImage: "wifi.exclamationmark", description: Text(error))
+            } else if items.isEmpty && needs.isEmpty {
+                if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
             }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if loaded, let failure { StaleBanner(failure: failure) { await load() } }
         }
         .navigationTitle("Inbox")
         .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
@@ -749,14 +756,14 @@ struct InboxView: View {
             let page = try await api.inbox()
             items = page.items
             if let n = await waiting, n != needs { needs = n }
-            error = nil
+            failure = nil
             loaded = true
             if let newest = page.items.first?.message.id, page.unread > 0 {
                 // seen once they're on screen; the unread dots stay until the next load
                 try? await api.inboxSeen(upTo: newest)
                 await model.refreshBoard()
             }
-        } catch { self.error = error.localizedDescription }
+        } catch { failure = LoadFailure(error) }
     }
 
     private func open(_ item: InboxItem) {
@@ -782,6 +789,7 @@ struct InboxView: View {
 }
 
 struct InboxRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let item: InboxItem
     let channel: String
 
@@ -790,23 +798,30 @@ struct InboxRow: View {
         HStack(alignment: .top, spacing: 10) {
             Avatar(member: m.author, size: 34)
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 5) {
-                    Image(systemName: icon).font(.caption2).foregroundStyle(.tint)
-                    Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
-                    Spacer()
-                    Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary)
-                    if item.unread { UnreadDot() }
+                if typeSize.isAccessibilitySize {     // the largest sizes: why on one line, when on the next
+                    (Text(Image(systemName: icon)).foregroundStyle(.tint) + Text(" " + label))
+                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    HStack(spacing: 5) {
+                        Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary)
+                        if item.unread { UnreadDot() }
+                    }
+                } else {
+                    HStack(spacing: 5) {
+                        Image(systemName: icon).font(.caption2).foregroundStyle(.tint)
+                        Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
+                        Spacer()
+                        Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary)
+                        if item.unread { UnreadDot() }
+                    }
                 }
                 if let title = item.threadTitle {
                     (Text(title) + Text("  #\(item.threadId ?? m.threadId ?? m.id)").foregroundStyle(.secondary).monospacedDigit())
-                        .font(.subheadline.weight(.semibold)).lineLimit(1)
+                        .font(.subheadline.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 }
-                HStack(spacing: 4) {
-                    Text(m.author?.name ?? "Someone").font(.subheadline.weight(.medium))
-                    if !m.body.isEmpty {
-                        Text(MessageText.attributed(m.body)).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                    }
-                }
+                // one run of text, so a long name doesn't get squeezed into a column
+                (Text(m.author?.name ?? "Someone").fontWeight(.medium).foregroundStyle(.primary)
+                 + Text(m.body.isEmpty ? "" : "  ") + Text(MessageText.attributed(m.body)).foregroundStyle(.secondary))
+                    .font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                 if m.attachmentCount > 0 {
                     Label("\(m.attachmentCount) attachment\(m.attachmentCount == 1 ? "" : "s")", systemImage: "paperclip")
                         .font(.caption).foregroundStyle(.secondary)

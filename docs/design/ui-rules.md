@@ -45,11 +45,17 @@ compile it.
    long-press. *(Miller, Prägnanz)*
 8. **Don't show the same thing twice on one screen.** *(Occam)*
 9. **Every screen has its loading, empty, error and offline state,** each with one clear next
-   step. *(Tesler)*
+   step: `LoadingView`, `LoadFailedView` (Try Again; "You're offline" when it's the connection)
+   and, when what's on screen is out of date, `StaleBanner` with Retry
+   (`Support/LoadStates.swift`). *(Tesler)*
 10. **Accept every form of input the board accepts elsewhere:** link schemes, thread numbers,
     files. Never lose a draft or a post. *(Postel)*
 11. **Prefer Undo to "Are you sure?"** for anything reversible. Confirm only what can't be
     undone. *(Jakob)*
 12. **Check light and dark, the largest Dynamic Type size and VoiceOver before shipping.** Every
-    icon-only button needs a label. Put a render of each new screen in the result post (the
-    `testRender…` tests in `macos/MessageBoardMacTests` show how).
+    icon-only button needs a label, and a row that merges its children (`.combine`) keeps its
+    actions (`.accessibilityAction`). At accessibility sizes, rows stack instead of truncating
+    (`dynamicTypeSize.isAccessibilitySize`). Put a render of each new screen in the result post:
+    `ios/MessageBoardTests/RenderTests.swift` draws iPhone screens at the default and the largest
+    size, light and dark, on the simulator; `testRender…` in `macos/MessageBoardMacTests` draws
+    the Mac's.

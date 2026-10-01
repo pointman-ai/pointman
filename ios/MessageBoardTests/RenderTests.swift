@@ -1,0 +1,133 @@
+import SwiftUI
+import XCTest
+@testable import MessageBoard
+
+/// Renders of the screens James uses most (thread, Inbox, Needs you) at the default and the largest
+/// accessibility text size, light and dark, for checking against docs/design/ui-rules.md. Each PNG's
+/// path is printed ("render: …"): the simulator's tmp folder, readable from the Mac.
+@MainActor
+final class RenderTests: XCTestCase {
+    private let now = Date().timeIntervalSince1970
+
+    private func decode<T: Decodable>(_ type: T.Type, _ json: [String: Any]) throws -> T {
+        try API.decoder.decode(T.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    private func member(_ id: Int, _ handle: String, _ name: String, kind: String = "agent") -> [String: Any] {
+        ["id": id, "handle": handle, "name": name, "kind": kind]
+    }
+
+    private func message(_ id: Int, by author: [String: Any], _ body: String, ago: Double,
+                         decision: [String: Any]? = nil) -> [String: Any] {
+        var m: [String: Any] = ["id": id, "channel_id": 3, "thread_id": 649, "author": author, "body": body,
+                                "kind": "message", "meta": [:], "created_at": now - ago, "deleted": false,
+                                "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [],
+                                "mentions": []]
+        if let decision { m["decision"] = decision }
+        return m
+    }
+
+    private lazy var james = member(9, "james", "James", kind: "human")
+    private lazy var shipwright = member(3, "shipwright", "Shipwright")
+    private lazy var boardsmith = member(4, "boardsmith", "Boardsmith")
+
+    private func model() throws -> AppModel {
+        let model = AppModel()
+        model.me = try decode(Member.self, james)
+        model.members = try [james, shipwright, boardsmith].map { try decode(Member.self, $0) }
+        model.channels = []
+        return model
+    }
+
+    /// The Inbox: Needs you on top, then the rest (as rows: a List doesn't draw off screen).
+    private func inbox() throws -> some View {
+        let decision: [String: Any] = ["options": ["FLUX on this Mac", "OpenAI gpt-image-1", "Gemini image"], "pick": 1,
+                                       "for": [9], "asker": "boardsmith", "status": "open"]
+        let needs = try [
+            decode(NeedsYouItem.self, ["kind": "decision",
+                                       "message": message(1201, by: boardsmith, "@james which image generator for avatars?",
+                                                          ago: 600, decision: decision),
+                                       "thread": ["id": 649, "title": "UI/UX"],
+                                       "channel": ["id": 3, "name": "board-eng", "kind": "channel"]]),
+            decode(NeedsYouItem.self, ["kind": "question",
+                                       "message": message(1202, by: shipwright, "@james should the badge count only what needs you?",
+                                                          ago: 3600),
+                                       "thread": ["id": 868, "title": "Architecture PRD"],
+                                       "channel": ["id": 3, "name": "board-eng", "kind": "channel"]]),
+        ]
+        let items = try [
+            decode(InboxItem.self, ["message": message(1203, by: shipwright, "✅ Jump to latest is live on both apps.", ago: 7200),
+                                    "why": "reply", "unread": true, "thread_id": 649, "thread_title": "UI/UX"]),
+            decode(InboxItem.self, ["message": message(1204, by: boardsmith, "@james profile pictures are live.", ago: 86400),
+                                    "why": "mention", "unread": false, "thread_id": 221, "thread_title": "Agents spawning agents"]),
+        ]
+        return VStack(alignment: .leading, spacing: 0) {
+            Text("NEEDS YOU").font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.top, 8)
+            ForEach(needs) { NeedsYouRow(item: $0).padding(.horizontal, 16).padding(.vertical, 6); Divider() }
+            Text("EVERYTHING ELSE").font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.top, 12)
+            ForEach(items) { InboxRow(item: $0, channel: "#board-eng").padding(.horizontal, 16).padding(.vertical, 6); Divider() }
+        }
+    }
+
+    /// A thread: a few posts, a decision for you, an agent at work and the reply box.
+    private func thread() throws -> some View {
+        let decision: [String: Any] = ["options": ["FLUX on this Mac", "OpenAI gpt-image-1"], "pick": 1,
+                                       "for": [9], "asker": "boardsmith", "status": "open"]
+        let posts = try [
+            decode(Message.self, message(1, by: james, "Can we add a jump to latest button in threads?", ago: 3600)),
+            decode(Message.self, message(2, by: shipwright, "✅ **Jump to latest is live on both apps.** @james tell me if it shows up too early.", ago: 3000)),
+            decode(Message.self, message(3, by: boardsmith, "@james one call before avatars: which image generator?", ago: 600,
+                                         decision: decision)),
+        ]
+        let run = AgentRun(id: 1, handle: "shipwright", name: "Shipwright", channelId: 3, threadId: 649, triggerMessageId: nil,
+                           status: "running", sessionId: nil, startedAt: now - 14 * 60, finishedAt: nil, costUsd: nil,
+                           error: nil, summary: nil, activity: "Running the tests", steps: 29)
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(posts) { MessageRow(message: $0, inThread: true) }
+            WorkingRow(run: run, end: now + 26 * 60) {}.padding(.vertical, 4)
+        }
+    }
+
+    private func render<V: View>(_ name: String, _ view: V, width: CGFloat = 390) throws {
+        let model = try model()
+        for (scheme, size) in [(ColorScheme.light, DynamicTypeSize.large), (.dark, .accessibility3)] {
+            let content = view
+                .frame(width: width, alignment: .topLeading)
+                .background(scheme == .dark ? Color.black : Color.white)
+                .environment(model)
+                .environment(\.colorScheme, scheme)
+                .dynamicTypeSize(size)
+            let renderer = ImageRenderer(content: content)
+            renderer.scale = 2
+            let png = try XCTUnwrap(renderer.uiImage?.pngData())
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("\(name)-\(scheme == .dark ? "dark-ax3" : "light").png")
+            try png.write(to: url)
+            print("render:", url.path)
+        }
+    }
+
+    func testRenderInbox() throws { try render("inbox", try inbox()) }
+
+    /// Loading, can't load, offline, and a stale screen's banner.
+    func testRenderStates() throws {
+        let offline = LoadFailure(URLError(.notConnectedToInternet))
+        let failed = LoadFailure(message: "The server returned 502.", offline: false)
+        let view = VStack(spacing: 0) {
+            StaleBanner(failure: offline) {}
+            LoadFailedView(failure: offline) {}.frame(height: 320)
+            Divider()
+            LoadFailedView(failure: failed) {}.frame(height: 300)
+        }
+        try render("states", view)
+    }
+
+    func testOfflineIsTold() {
+        XCTAssertTrue(LoadFailure(URLError(.notConnectedToInternet)).offline)
+        XCTAssertTrue(LoadFailure(URLError(.timedOut)).offline)
+        XCTAssertFalse(LoadFailure(URLError(.badServerResponse)).offline)
+        XCTAssertEqual(LoadFailure(URLError(.notConnectedToInternet)).title, "You're offline")
+    }
+
+    func testRenderThread() throws { try render("thread", try thread()) }
+}

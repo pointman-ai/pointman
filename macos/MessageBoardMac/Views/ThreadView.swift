@@ -12,7 +12,7 @@ struct ThreadView: View {
     @State private var posts: [Message] = []
     @State private var text = ""
     @State private var pending: [PendingUpload] = []
-    @State private var error: String?
+    @State private var failure: LoadFailure?
     @State private var runs: [AgentRun] = []
     @State private var present: [Presence] = []
     @State private var renaming = false
@@ -72,7 +72,12 @@ struct ThreadView: View {
             }
             .jumpToLatest(posts: posts, proxy: proxy)
             .safeAreaInset(edge: .top, spacing: 0) {         // the title stays put while the posts scroll
-                if let thread { titleBar(thread) }
+                if let thread {
+                    VStack(spacing: 0) {
+                        titleBar(thread)
+                        if let failure { StaleBanner(failure: failure) { await load() } }   // the last refresh failed
+                    }
+                }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
@@ -131,10 +136,8 @@ struct ThreadView: View {
             }
         }
         .overlay {
-            if thread == nil, let error {
-                ContentUnavailableView("Can't load", systemImage: "exclamationmark.triangle", description: Text(error))
-            } else if thread == nil {
-                ProgressView()
+            if thread == nil {
+                if let failure { LoadFailedView(failure: failure) { await load() } } else { LoadingView() }
             }
         }
         .alert("Rename thread", isPresented: $renaming) {
@@ -218,13 +221,13 @@ struct ThreadView: View {
             if (t.present ?? []) != present { present = t.present ?? [] }
             let active = (try? await api.activeRuns(channel: t.thread.channelId))?.filter { $0.threadId == t.thread.id } ?? []
             if active != runs { runs = active }
-            error = nil
+            failure = nil
             if self.active == .key || readUpTo == 0, let last = t.posts.last?.id, last > readUpTo {
                 readUpTo = last
                 try? await api.markThreadRead(threadId, upTo: last)
                 await model.refreshBoard()
             }
-        } catch { self.error = error.localizedDescription }
+        } catch { failure = LoadFailure(error) }
     }
 
     /// Pictures for the posts before they scroll into view, and the latest images at viewer size.

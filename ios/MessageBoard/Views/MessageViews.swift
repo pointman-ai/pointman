@@ -712,6 +712,7 @@ struct PendingChip: View {
 /// "Scene: Rendering the loft" (or "Scene is working on this…") while a woken agent's session runs, with Stop.
 struct WorkingRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     let run: AgentRun
     /// when it said it would be done (Estimate.end), for "14 of ~40 min" and a bar
     var end: Double? = nil
@@ -719,17 +720,22 @@ struct WorkingRow: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
-            HStack(spacing: 10) {
-                Avatar(member: model.members.first { $0.handle == run.handle }, size: 28)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(run.headline)
-                        .font(.subheadline.weight(.medium))
-                    let pace = RunPace(run: run, end: end)
-                    Text(detail(pace)).font(.caption.monospacedDigit())
-                        .foregroundStyle(pace?.late == true ? AnyShapeStyle(Tone.warm) : AnyShapeStyle(.secondary)).lineLimit(2)
-                    if let pace { PaceBar(pace: pace).frame(maxWidth: 180).padding(.top, 3) }
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+            layout {
+                HStack(alignment: .top, spacing: 10) {
+                    Avatar(member: model.members.first { $0.handle == run.handle }, size: 28)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(run.headline)
+                            .font(.subheadline.weight(.medium))
+                        let pace = RunPace(run: run, end: end)
+                        Text(detail(pace)).font(.caption.monospacedDigit())
+                            .foregroundStyle(pace?.late == true ? AnyShapeStyle(Tone.warm) : AnyShapeStyle(.secondary))
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                        if let pace { PaceBar(pace: pace).frame(maxWidth: 180).padding(.top, 3) }
+                    }
                 }
-                Spacer()
+                if !typeSize.isAccessibilitySize { Spacer() }
                 if run.status == "running" {
                     Button("Stop", role: .destructive, action: onStop)
                         .buttonStyle(.bordered).controlSize(.small)
@@ -740,6 +746,7 @@ struct WorkingRow: View {
             .padding(.horizontal, 12)
         }
         .accessibilityElement(children: .combine)
+        .accessibilityAction(named: "Stop") { if run.status == "running" { onStop() } }
     }
 
     /// "14 of ~40 min · 29 steps" against its estimate, else "7:12 · 29 steps".
