@@ -75,6 +75,31 @@ def test_threads_mentions_and_inbox(env):
     assert c.patch(f"/api/messages/{root['id']}", json={"body": "Re-light it please"}, headers=james).status_code == 200
 
 
+def test_pending_wakes_looks_only_where_something_is_waiting(env):
+    """pending_wakes runs on every commit, so it only reads the inboxes of agents that have
+    something there (a mention, a DM, a reply in their thread), and finds the same as before."""
+    from messageboard.server import board, db as _db
+    c, james = env["client"], env["james"]
+    general = channel_id(c, james, "general")
+    c.put("/api/wake/agents", json={"handles": ["scene", "editor"], "machine": "mac"}, headers=env["mac"])
+    conn = _db.connect(env["data"] / "board.db")
+    ids = {h: conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0] for h in ("scene", "editor")}
+    assert board.pending_wakes(conn) == {"scene": [], "editor": []} and board._maybe_inbox(conn) == set()
+
+    root = c.post(f"/api/channels/{general}/messages", json={"body": "@scene a look at the set?"}, headers=james).json()
+    assert board._maybe_inbox(conn) == {ids["scene"]}
+    c.post(f"/api/threads/{root['id']}/posts", json={"body": "On it"}, headers=env["scene"])
+    c.post("/api/inbox/seen", json={"message_id": root["id"]}, headers=env["scene"])
+    assert board._maybe_inbox(conn) == set()
+    c.post(f"/api/threads/{root['id']}/posts", json={"body": "warmer, please"}, headers=james)   # a reply in its thread
+    dm = c.post("/api/dms", json={"handle": "editor"}, headers=james).json()
+    c.post(f"/api/channels/{dm['id']}/messages", json={"body": "cut the intro"}, headers=james)
+    assert board._maybe_inbox(conn) == {ids["scene"], ids["editor"]}
+    pending = board.pending_wakes(conn)
+    assert [(i["why"], i["body"]) for i in pending["scene"]] == [("reply", "warmer, please")]
+    assert [(i["why"], i["body"]) for i in pending["editor"]] == [("dm", "cut the intro")]
+
+
 def test_handles_in_code_are_not_mentions(env):
     c, james = env["client"], env["james"]
     general = channel_id(c, james, "general")

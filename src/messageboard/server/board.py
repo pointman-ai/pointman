@@ -824,11 +824,31 @@ def wake_item(conn, row, why: str) -> dict | None:
 
 
 def pending_wakes(conn) -> dict[str, list[dict]]:
-    """For each agent the Mac can wake: what's waiting in its inbox (not yet taken)."""
-    out = {}
-    for m in conn.execute("SELECT * FROM members WHERE wake = 1 AND kind = 'agent'").fetchall():
-        out[m["handle"]] = [i for row, why in inbox(conn, m["id"], limit=50) if (i := wake_item(conn, row, why))]
-    return out
+    """For each agent the Mac can wake: what's waiting in its inbox (not yet taken). Every commit
+    wakes the long polls that call this, and most of the hundreds of agents (every session ever
+    named) have nothing new, so one query finds those that might, and only they get a full look."""
+    maybe = _maybe_inbox(conn)
+    return {m["handle"]: [i for row, why in inbox(conn, m["id"], limit=50) if (i := wake_item(conn, row, why))]
+                         if m["id"] in maybe else []
+            for m in conn.execute("SELECT id, handle FROM members WHERE wake = 1 AND kind = 'agent'").fetchall()}
+
+
+def _maybe_inbox(conn) -> set[int]:
+    """Agents on a wake list with anything in their inbox: inbox()'s three reasons (a mention, a DM,
+    a reply in a thread they've posted in) for all of them at once."""
+    return {r[0] for r in conn.execute("""
+        WITH w AS (SELECT id, inbox_cursor FROM members WHERE wake = 1 AND kind = 'agent'),
+             joined AS (SELECT m.author_id AS member_id, COALESCE(m.thread_id, m.id) AS thread, MIN(m.id) AS since
+                        FROM messages m JOIN w ON w.id = m.author_id GROUP BY 1, 2)
+        SELECT w.id FROM w JOIN mentions mn ON mn.member_id = w.id JOIN messages r ON r.id = mn.message_id
+        WHERE r.id > w.inbox_cursor AND r.author_id != w.id AND r.deleted = 0
+        UNION
+        SELECT w.id FROM w JOIN channel_members cm ON cm.member_id = w.id
+            JOIN channels c ON c.id = cm.channel_id AND c.kind = 'dm' JOIN messages r ON r.channel_id = c.id
+        WHERE r.id > w.inbox_cursor AND r.author_id != w.id AND r.deleted = 0
+        UNION
+        SELECT w.id FROM w JOIN joined j ON j.member_id = w.id JOIN messages r ON r.thread_id = j.thread
+        WHERE r.id > j.since AND r.id > w.inbox_cursor AND r.author_id != w.id AND r.deleted = 0""")}
 
 
 def channel_take(conn, member_id: int, after: int) -> tuple[int, list[dict]]:
