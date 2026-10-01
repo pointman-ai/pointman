@@ -59,6 +59,7 @@ struct ThreadView: View {
                     withAnimation { proxy.scrollTo(focus, anchor: .center) }
                 }
             }
+            .jumpToLatest(posts: posts, proxy: proxy)
             .safeAreaInset(edge: .top, spacing: 0) {         // the title stays put while the posts scroll
                 if let thread { titleBar(thread) }
             }

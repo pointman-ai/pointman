@@ -362,6 +362,7 @@ struct ThreadView: View {
                     proxy.scrollTo(focus, anchor: .center)
                 }
             }
+            .jumpToLatest(posts: posts, proxy: proxy)
             .safeAreaInset(edge: .bottom) {
                 Composer(text: $text, pending: $pending, placeholder: "Reply",
                          mentions: MentionContext(thread: threadId, channel: thread?.channelId), sending: sending) {

@@ -37,8 +37,58 @@ final class GitHubLinkTests: XCTestCase {
 
 /// Renders a post with GitHub pills offscreen, to look at (the PNG's path is in the test log).
 @MainActor
+/// Jump to latest: what counts as new while you're scrolled up (LatestState, shared with iOS).
+final class JumpToLatestTests: XCTestCase {
+    func testPostsArrivingWhileScrolledUpCountAsNew() {
+        var s = LatestState()
+        s.loaded(newest: 10)                          // the thread opens: what's there is seen
+        XCTAssertEqual(s.unseen([8, 9, 10]), 0)
+        s.scrolled(atBottom: false, newest: 10)       // scroll up to read
+        s.loaded(newest: 12)                          // two posts arrive
+        XCTAssertFalse(s.atBottom)
+        XCTAssertEqual(s.unseen([9, 10, 11, 12]), 2)
+        s.scrolled(atBottom: true, newest: 12)        // jump down: nothing new, and the button goes
+        XCTAssertTrue(s.atBottom)
+        XCTAssertEqual(s.unseen([11, 12]), 0)
+    }
+
+    func testOpeningAtAnOlderPostCountsNothingAsNew() {
+        var s = LatestState()
+        s.scrolled(atBottom: false, newest: nil)      // opened from the inbox at an older post
+        s.loaded(newest: 40)
+        XCTAssertEqual(s.unseen([38, 39, 40]), 0)
+        s.loaded(newest: 41)
+        XCTAssertEqual(s.unseen([39, 40, 41]), 1)
+    }
+
+    /// Draws the button, plain and with a count, in light and dark (the PNG path is printed).
+    @MainActor func testRenderButton() throws {
+        for scheme in [ColorScheme.light, .dark] {
+            let view = HStack(spacing: 16) {
+                JumpToLatestButton(unseen: 0) {}
+                JumpToLatestButton(unseen: 3) {}
+            }
+            .padding(24).background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let image = try XCTUnwrap(renderer.nsImage)
+            let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(image.tiffRepresentation)))
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("jump-to-latest-\(scheme).png")
+            try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
+            print("jump to latest render:", url.path)
+        }
+    }
+
+    func testPostsArrivingAtTheBottomAreSeen() {
+        var s = LatestState()
+        s.loaded(newest: 5)
+        s.loaded(newest: 6)                           // you're at the bottom, so you saw it
+        XCTAssertEqual(s.unseen([5, 6]), 0)
+    }
+}
+
 final class PillRenderTests: XCTestCase {
-    func testRenderPills() throws {
+    @MainActor func testRenderPills() throws {
         let body = "Pill check: the change is https://github.com/jamescalam/message-board/commit/2cdd611, the parser "
             + "is https://github.com/jamescalam/message-board/blob/main/ios/MessageBoard/Support/Format.swift#L120-L180, "
             + "and a PR looks like https://github.com/jamescalam/message-board/pull/1, an issue "
