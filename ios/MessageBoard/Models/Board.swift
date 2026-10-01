@@ -76,6 +76,18 @@ struct SyncRef: Codable, Hashable {
     var threadTitle: String? = nil
 }
 
+/// A machine that sent its key for secrets. Nothing is sealed to it until a person approves it.
+struct MachineKey: Codable, Hashable, Identifiable {
+    let machine: String
+    let status: String               // approved | pending | changed (a new key, not yet approved)
+    let fingerprint: String
+    let approvedFingerprint: String?
+    let sentAt: Double
+    let approvedAt: Double?
+    let approvedBy: String?
+    var id: String { machine }
+}
+
 struct Sync: Codable, Hashable, Identifiable {
     let id: Int
     let path: String

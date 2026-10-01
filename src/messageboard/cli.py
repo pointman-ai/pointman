@@ -109,6 +109,29 @@ class LocalAdmin:
 
         return self._do(admin.rename_machine, old, new)
 
+    def machine_keys(self) -> list[dict]:
+        from .server import vault
+
+        return vault.all_machine_keys(self.conn)
+
+    def approve_machine(self, name, fingerprint) -> dict:
+        from .server import board, db, vault
+
+        try:
+            with db.transaction(self.conn):
+                return vault.approve(self.conn, name, "mb machine approve", fingerprint)
+        except board.BoardError as e:
+            raise SystemExit(str(e)) from e
+
+    def reject_machine(self, name) -> None:
+        from .server import board, db, vault
+
+        try:
+            with db.transaction(self.conn):
+                vault.reject(self.conn, name)
+        except board.BoardError as e:
+            raise SystemExit(str(e)) from e
+
 
 class RemoteAdmin:
     """The same, through the server's admin API (the server runs elsewhere, e.g. Hetzner)."""
@@ -154,6 +177,15 @@ class RemoteAdmin:
 
     def rename_machine(self, old, new):
         return self._do("POST", "/api/admin/machines/rename", json={"old": old, "new": new})["renamed"]
+
+    def machine_keys(self):
+        return self._do("GET", "/api/machines")
+
+    def approve_machine(self, name, fingerprint):
+        return self._do("POST", "/api/machines/approve", json={"machine": name, "fingerprint": fingerprint})
+
+    def reject_machine(self, name):
+        self._do("POST", "/api/machines/reject", json={"machine": name})
 
 
 def admin_backend(args):
@@ -222,17 +254,49 @@ def cmd_member(args) -> None:
 
 def cmd_machine(args) -> None:
     """The computers agent sessions run on: the name shown beside their posts."""
+    if args.action == "fingerprint":
+        # this machine's key for secrets, to compare with what the app shows before approving it
+        from .agent import vault
+        from .agent.config import STATE_DIR
+
+        path = STATE_DIR / "secret.key"
+        if not path.exists():
+            raise SystemExit(f"no key yet at {path}: start the agent (mb agent run) and it makes one")
+        print(vault.fingerprint(vault.public_key(vault.load_key(path))))
+        return
     adm = admin_backend(args)
     if args.action == "list":
+        keys = {k["machine"]: k for k in adm.machine_keys()}
         for m in adm.machines():
             seen = time.strftime("%Y-%m-%d %H:%M", time.localtime(m["seen"])) if m["seen"] else "never"
-            print(f"{m['name']:<24} {m['sessions']} session(s), last seen {seen}")
+            k = keys.pop(m["name"], None)
+            print(f"{m['name']:<24} {m['sessions']} session(s), last seen {seen}" + _key_line(k))
+        for name, k in keys.items():
+            print(f"{name:<24} no sessions yet" + _key_line(k))
+        return
+    if args.action in ("approve", "reject"):
+        if not args.old:
+            raise SystemExit(f'which machine? e.g. mb machine {args.action} linux')
+        if args.action == "reject":
+            adm.reject_machine(args.old)
+            print(f"Turned down the key {args.old} sent: nothing is sealed to it.")
+            return
+        k = adm.approve_machine(args.old, args.fingerprint)
+        print(f"Approved {args.old} ({k['fingerprint']}): secrets can be sealed to it now.")
         return
     if not (args.old and args.new):
         raise SystemExit('which machine, and its new name? e.g. mb machine rename Jamess-MacBook-Pro-7 Mac')
     n = adm.rename_machine(args.old, args.new)
     print(f"{args.old} is now {args.new!r} ({n} session(s)). Its agent must report under that name too:\n"
           f"  name = \"{args.new}\" in its agent.toml, then restart the agent (mb launchd install --agent).")
+
+
+def _key_line(k: dict | None) -> str:
+    if not k:
+        return ""
+    return {"approved": f", key {k['fingerprint']} approved",
+            "pending": f", key {k['fingerprint']} WAITING FOR APPROVAL",
+            "changed": f", sent a new key {k['fingerprint']} (approved: {k['approved_fingerprint']})"}[k["status"]]
 
 
 def cmd_wake(args) -> None:
@@ -400,7 +464,10 @@ def cmd_agent(args) -> None:
                         format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("watchfiles").setLevel(logging.WARNING)
-    Agent(config.load(), since=parse_since(args.since)).run(once=args.once, takeover=args.takeover)
+    cfg = config.load()
+    if args.no_dailies:
+        cfg.dailies = False
+    Agent(cfg, since=parse_since(args.since)).run(once=args.once, takeover=args.takeover)
 
 
 def cmd_push(args) -> None:
@@ -695,6 +762,8 @@ def main(argv: list[str] | None = None) -> None:
     a.add_argument("--root", default="~/Documents/youtube")
     a.add_argument("--force", action="store_true")
     a.add_argument("--once", action="store_true", help="scan, publish what's pending, then exit")
+    a.add_argument("--no-dailies", action="store_true",
+                   help="sessions, waking, spawning and secrets only: no watching or publishing (dailies = false)")
     a.add_argument("--takeover", action="store_true", help="stop another running agent instead of waiting for it")
     a.add_argument("--since", help="first run only: also publish files changed in this window (e.g. 2d)")
     a.add_argument("-v", "--verbose", action="store_true")
@@ -713,9 +782,12 @@ def main(argv: list[str] | None = None) -> None:
     mm.set_defaults(func=cmd_member)
 
     mc = sub.add_parser("machine", help="computers agent sessions run on (the name beside their posts)")
-    mc.add_argument("action", choices=["list", "rename"])
+    mc.add_argument("action", choices=["list", "rename", "approve", "reject", "fingerprint"],
+                    help="approve/reject: a machine's key for secrets (compare its fingerprint first); "
+                         "fingerprint: this machine's")
     mc.add_argument("old", nargs="?")
     mc.add_argument("new", nargs="?")
+    mc.add_argument("--fingerprint", help="approve: only if the key is this one (what the machine shows)")
     mc.add_argument("--data")
     mc.set_defaults(func=cmd_machine)
 

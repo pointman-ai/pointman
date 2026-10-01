@@ -6,6 +6,7 @@
 
 import fnmatch
 import os
+import sys
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -13,8 +14,12 @@ from pathlib import Path
 from ..env import env
 
 CONFIG_PATH = Path(env("AGENT_CONFIG", "~/.config/message-board/agent.toml")).expanduser()
-STATE_DIR = Path(env("AGENT_STATE", "~/Library/Application Support/message-board/agent")).expanduser()
-CACHE_DIR = Path(env("AGENT_CACHE", "~/Library/Caches/message-board")).expanduser()
+MAC = sys.platform == "darwin"
+# where the agent keeps things: the Mac's usual places, else XDG's (linux)
+STATE_DIR = Path(env("AGENT_STATE", "~/Library/Application Support/message-board/agent" if MAC
+                     else "~/.local/state/message-board/agent")).expanduser()
+CACHE_DIR = Path(env("AGENT_CACHE", "~/Library/Caches/message-board" if MAC else "~/.cache/message-board")).expanduser()
+LOG_DIR = Path("~/Library/Logs/message-board" if MAC else "~/.local/state/message-board/logs").expanduser()
 
 EXTENSIONS = {
     "video": {"mp4", "mov", "m4v", "mkv", "webm", "avi", "mts", "mxf"},
@@ -71,6 +76,9 @@ class AgentConfig:
     notes_file: str = "review-notes.md"
     min_free_gb: float = 10.0
     resolve: bool = True
+    # dailies: watch `root`, publish what changes, write review notes, drive Resolve. Off (a machine
+    # that only runs agents, like linux): sessions, waking, spawning and secrets still work
+    dailies: bool = True
     blender: str = "/Applications/Blender.app/Contents/MacOS/Blender"
     keep_awake: str = "while_busy"   # while_busy | always | never
     # render a Resolve preview on its own once the timeline has changed and both it
@@ -125,7 +133,7 @@ def load(path: Path = CONFIG_PATH) -> AgentConfig:
     cfg = AgentConfig(server=d["server"].rstrip("/"), token=d["token"], root=Path(d["root"]).expanduser())
     cfg.name = d.get("name", os.uname().nodename.split(".")[0])
     cfg.video = base
-    for key in ("stable_seconds", "scan_interval", "notes_file", "min_free_gb", "resolve", "blender", "keep_awake",
+    for key in ("stable_seconds", "scan_interval", "notes_file", "min_free_gb", "resolve", "blender", "keep_awake", "dailies",
                 "auto_render_idle_minutes", "upload_parallel", "upload_part_mb", "admin_token", "light_workers"):
         if key in d:
             setattr(cfg, key, d[key])

@@ -39,6 +39,12 @@ def rename_machine(conn, old: str, new: str) -> int:
         conn.execute("UPDATE messages SET machine = ? WHERE machine = ?", (new, old))
         conn.execute("DELETE FROM machine_sessions WHERE machine = ?", (old,))   # its agent reports them again
         conn.execute("UPDATE session_lookups SET machine = ? WHERE machine = ?", (new, old))
+        # what's its by name: the agents it wakes, its key for secrets, their seals, its queue
+        conn.execute("UPDATE members SET wake_machine = ? WHERE wake_machine = ?", (new, old))
+        conn.execute("UPDATE machine_keys SET machine = ? WHERE machine = ?", (new, old))
+        conn.execute("UPDATE secrets SET machine = ? WHERE machine = ?", (new, old))
+        conn.execute("UPDATE secret_seals SET machine = ? WHERE machine = ?", (new, old))
+        conn.execute("UPDATE requests SET machine = ? WHERE machine = ?", (new, old))
     return n
 
 

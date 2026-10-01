@@ -32,7 +32,7 @@ from . import pages, sequences, vault
 from . import sessions as agent_sessions
 from . import usage as agent_usage
 from .client import Client, ServerError
-from .config import CACHE_DIR, STATE_DIR, AgentConfig, kind_of
+from .config import CACHE_DIR, MAC, STATE_DIR, AgentConfig, kind_of
 from .publisher import Publisher
 from .resolve import ResolveBridge, ResolveUnavailable, hid_idle_seconds, snapshot_digest
 from .state import State
@@ -62,8 +62,12 @@ class Job:
 class Agent:
     def __init__(self, cfg: AgentConfig, *, since: float | None = None):
         self.cfg = cfg
+        if not cfg.dailies or not MAC:      # Resolve and keeping awake (caffeinate) are the Mac's dailies
+            cfg.resolve = False
+            cfg.keep_awake = "never"
         self.client = Client(cfg.server, cfg.token, parallel=cfg.upload_parallel,
                              part_size=cfg.upload_part_mb << 20)
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
         self.state = State(STATE_DIR / "state.db")
         self.publisher = Publisher(cfg, self.client, self.state)
         self.bridge = ResolveBridge() if cfg.resolve and ResolveBridge.installed() else None
@@ -530,7 +534,7 @@ class Agent:
     # ------------------------------------------------------------ requests and notes
 
     def poll_requests(self) -> None:
-        kinds = ["publish", "rescan"]
+        kinds = ["publish", "rescan"] if self.cfg.dailies else []
         if self.bridge and self.resolve_status.get("connected"):
             kinds += ["resolve_render", "resolve_still"]
         if self.secret_key is not None:
@@ -617,10 +621,17 @@ class Agent:
         """This machine's key for secrets (made on first run), its public half on the board."""
         try:
             key = vault.load_key(STATE_DIR / "secret.key")
-            self.client.put_machine_key(self.cfg.name, vault.public_key(key))
+            out = self.client.put_machine_key(self.cfg.name, vault.public_key(key))
             self.secret_key = key
         except ServerError as e:
             log.warning("secrets: %s", e)
+            return
+        fp = vault.fingerprint(vault.public_key(key))
+        if out.get("status") == "approved":
+            log.info("secrets: this machine's key %s is approved", fp)
+        else:
+            log.warning("secrets: this machine's key %s is waiting for approval: in the app (Settings → Machines) "
+                        "or `mb machine approve \"%s\" --fingerprint %s`", fp, self.cfg.name, fp)
 
     def handle_secret(self, req: dict) -> None:
         """share_secret: read the file and seal it for each machine that may open it. save_secret:
@@ -714,7 +725,8 @@ class Agent:
         return {
             "hostname": self.cfg.name, "version": __version__, "platform": platform.platform(terse=True),
             "root": str(self.cfg.root),
-            "disk_free_gb": round(shutil.disk_usage(CACHE_DIR).free / 1e9, 1),
+            "disk_free_gb": round(shutil.disk_usage(CACHE_DIR if CACHE_DIR.exists() else Path.home()).free / 1e9, 1),
+            "dailies": self.cfg.dailies,
             "queue": {"waiting": len(self.candidates), "queued": self.heavy.qsize() + self.light.qsize()
                       + self.resolve_q.qsize(), "active": list(self.active.values()),
                       "published": counts.get("published", 0), "failed": counts.get("failed", 0)},
@@ -778,7 +790,7 @@ class Agent:
                     self.want_requests = bool(r["requests"]) or self.want_requests
                     self.want_notes = True
                     self.kick.set()
-                if r.get("syncs") != syncs:          # a sync was added, changed or stopped
+                if self.cfg.dailies and r.get("syncs") != syncs:   # a sync was added, changed or stopped
                     syncs = r.get("syncs")
                     try:
                         self.refresh_syncs()
@@ -929,17 +941,23 @@ class Agent:
         self.client_name = me["name"]
         if me["role"] not in ("daemon", "agent", "admin"):
             raise SystemExit(f"token {me['name']!r} has role {me['role']!r}; the agent needs an agent token")
-        log.info("agent %s -> %s, watching %s (publishing changes since %s)", me["name"], self.cfg.server,
-                 self.cfg.root, datetime.fromtimestamp(self.baseline).isoformat(timespec="minutes"))
+        if self.cfg.dailies:
+            log.info("agent %s -> %s, watching %s (publishing changes since %s)", me["name"], self.cfg.server,
+                     self.cfg.root, datetime.fromtimestamp(self.baseline).isoformat(timespec="minutes"))
+        else:
+            log.info("agent %s -> %s on %s: no dailies (sessions, waking, spawning and secrets)", me["name"],
+                     self.cfg.server, self.cfg.name)
         self.requeue_stale()
         self.setup_secrets()
-        threads = [threading.Thread(target=self.worker, args=("heavy", self.heavy), daemon=True),
-                   *[threading.Thread(target=self.worker, args=(f"light-{i + 1}" if i else "light", self.light),
-                                      daemon=True) for i in range(max(1, self.cfg.light_workers))],
-                   threading.Thread(target=self.resolve_loop, daemon=True),
-                   threading.Thread(target=self.heartbeat_loop, daemon=True)]
+        threads = [threading.Thread(target=self.heartbeat_loop, daemon=True)]
+        if self.cfg.dailies:
+            threads += [threading.Thread(target=self.worker, args=("heavy", self.heavy), daemon=True),
+                        *[threading.Thread(target=self.worker, args=(f"light-{i + 1}" if i else "light", self.light),
+                                           daemon=True) for i in range(max(1, self.cfg.light_workers))],
+                        threading.Thread(target=self.resolve_loop, daemon=True)]
         if not once:
-            threads.append(threading.Thread(target=self.watch_loop, daemon=True))
+            if self.cfg.dailies:
+                threads.append(threading.Thread(target=self.watch_loop, daemon=True))
             threads.append(threading.Thread(target=self.wake_loop, daemon=True))
             threads.append(threading.Thread(target=self.events_loop, daemon=True))
             threads.append(threading.Thread(target=self.sessions_loop, daemon=True))
@@ -951,21 +969,23 @@ class Agent:
             self.cfg.stable_seconds = 0
             self.live_events = False
         last_requests = last_notes = 0.0
-        self._step("syncs", self.refresh_syncs)     # what to publish by itself, before the first scan
-        self._step("scan", self.full_scan)
+        if self.cfg.dailies:
+            self._step("syncs", self.refresh_syncs)     # what to publish by itself, before the first scan
+            self._step("scan", self.full_scan)
         try:
             while not self.stop.is_set():
-                if self.scan_now.is_set() or time.time() - self.last_scan > self.cfg.scan_interval:
-                    self.scan_now.clear()
-                    self._step("scan", self.full_scan)
-                    self.last_scan = time.time()
-                self._step("settle", self.settle)
+                if self.cfg.dailies:
+                    if self.scan_now.is_set() or time.time() - self.last_scan > self.cfg.scan_interval:
+                        self.scan_now.clear()
+                        self._step("scan", self.full_scan)
+                        self.last_scan = time.time()
+                    self._step("settle", self.settle)
                 # with live events, the board says when to look; the timers are a safety net
                 if self.want_requests or time.time() - last_requests > (30 if self.live_events else 4):
                     self.want_requests = False
                     last_requests = time.time()
                     self._step("requests", self.poll_requests)
-                if self.want_notes or time.time() - last_notes > (60 if self.live_events else 15):
+                if self.cfg.dailies and (self.want_notes or time.time() - last_notes > (60 if self.live_events else 15)):
                     self.want_notes = False
                     last_notes = time.time()
                     self._step("notes", self.sync_notes)

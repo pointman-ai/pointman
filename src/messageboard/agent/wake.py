@@ -26,13 +26,14 @@ from pathlib import Path
 
 from ..env import env
 from .client import Client, ServerError
+from .config import LOG_DIR
 from .sessions import Finder
 from .state import State
 
 log = logging.getLogger("messageboard.wake")
 
 WAKE_PATH = Path(env("WAKE_CONFIG", "~/.config/message-board/wake.toml")).expanduser()
-RUN_LOGS = Path("~/Library/Logs/message-board/runs").expanduser()
+RUN_LOGS = LOG_DIR / "runs"
 NAMESPACE = uuid.UUID("6f1c2a52-3a0e-4c7e-9a35-8b1f0d2a9e11")
 
 
@@ -512,7 +513,8 @@ class Waker:
         self._mtime = mtime
         self.cfg = load(self.path)
         try:
-            self.client._call("PUT", "/api/wake/agents", json={"handles": [a.handle for a in self.cfg.agents]})
+            self.client._call("PUT", "/api/wake/agents", json={"handles": [a.handle for a in self.cfg.agents],
+                                                               "machine": self.machine})
             log.info("wake: %s", ", ".join(f"@{a.handle} in {a.dir}" for a in self.cfg.agents) or "no agents")
         except ServerError as e:
             self._mtime = -1.0   # try again next tick

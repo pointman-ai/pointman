@@ -13,6 +13,7 @@
 		363351CF9942BD8DC2602CD3 /* ChartSpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45229E28683124037EE29D8F /* ChartSpec.swift */; };
 		38F386E19A364A1487B482D6 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA45D8F41BBD3D4AA8C3AEBA /* AppModel.swift */; };
 		3940454BBBB71FE4ED85B997 /* chart-specs.json in Resources */ = {isa = PBXBuildFile; fileRef = 622CAD88C815AEC2C13774BB /* chart-specs.json */; };
+		4D5AB406ADE740942BF92699 /* Machines.swift in Sources */ = {isa = PBXBuildFile; fileRef = 101CBDF5DCE52E75818ACAA6 /* Machines.swift */; };
 		558D2110C6B89B8F35EC12A2 /* MessageViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59D00834FE044003403954B3 /* MessageViews.swift */; };
 		5CE150CDF446E86C8CDFAF2E /* Uploader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A3EDF3D0F7BA1B908FB3673 /* Uploader.swift */; };
 		60758990B2479CC39C03E3E1 /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2B59B977234855B3C006BF4 /* API.swift */; };
@@ -55,6 +56,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		101CBDF5DCE52E75818ACAA6 /* Machines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Machines.swift; sourceTree = "<group>"; };
 		112F5E5FB6E1C5B9A86F1151 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
 		12E27F2BC5E3C0B271B7C6F4 /* BoardViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardViews.swift; sourceTree = "<group>"; };
 		14089C2011AC638785CD3336 /* UploadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UploadTests.swift; sourceTree = "<group>"; };
@@ -192,6 +194,7 @@
 			children = (
 				D41A2A41E766F3AB66127BFC /* Format.swift */,
 				112F5E5FB6E1C5B9A86F1151 /* Keychain.swift */,
+				101CBDF5DCE52E75818ACAA6 /* Machines.swift */,
 			);
 			path = Support;
 			sourceTree = "<group>";
@@ -362,6 +365,7 @@
 				0CC94F7325DF24B21D6BA37C /* Format.swift in Sources */,
 				2BE47499F224F37E22984A64 /* Keychain.swift in Sources */,
 				8347A61E47D2095E69DBB0CD /* MacView.swift in Sources */,
+				4D5AB406ADE740942BF92699 /* Machines.swift in Sources */,
 				72AC995E9BDB352F38B1D549 /* MediaCache.swift in Sources */,
 				D8927D5604941EBC76E887C4 /* MediaViews.swift in Sources */,
 				6F4C3E9C20E03D0A42879CC3 /* MessageBoardApp.swift in Sources */,

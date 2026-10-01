@@ -23,6 +23,7 @@ struct SettingsView: View {
                     }
                     Button("Connect to a different server") { pairing = true }
                 }
+                MachinesSection()
                 Section {
                     switch notifications {
                     case .authorized, .provisional, .ephemeral:

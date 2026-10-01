@@ -272,6 +272,7 @@ class AttachmentIn(BaseModel):
 
 class WakeAgentsIn(BaseModel):
     handles: list[str]
+    machine: str | None = None     # whose list it is: another machine's agents stay as they are
 
 
 class RunIn(BaseModel):
@@ -1335,14 +1336,61 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.put("/api/agent/machine-key")
     def put_machine_key(body: MachineKeyIn, p: Principal = Depends(agent), conn=Depends(get_db)):
-        """A Mac's public key: secrets meant for its sessions are sealed to it."""
+        """A machine's public key (its agent sends it on every start). Secrets are sealed to it
+        only once a person approves it; a new one is DMed to them with its fingerprint."""
         machine = sessions.clean_machine(body.machine)
         if not machine or len(body.public_key) > 100:
             raise HTTPException(400, "a machine name and its X25519 public key")
         try:
-            vault.set_machine_key(conn, machine, body.public_key, p.name, admin=p.admin)
+            with db.transaction(conn):
+                out, ask = vault.set_machine_key(conn, machine, body.public_key, p.name)
+                if ask:
+                    owner = db.owner_member(conn)
+                    what = "sent a new key" if out["status"] == "changed" else "wants to join the vault"
+                    text = (f"🔑 **{machine}** {what}. Fingerprint `{out['fingerprint']}`.\n\n"
+                            f"If it matches what {machine} shows (its agent's log, or `mb machine fingerprint` "
+                            f"there), approve it in Settings → Machines, or `mb machine approve \"{machine}\"`. "
+                            "Until then nothing secret is sealed to it.")
+                    if owner != p.member_id:
+                        board.post(conn, board.dm(conn, [owner, p.member_id]), p.member_id, text,
+                                   title=f"{machine}: approve its key?")
+        except ValueError as e:
+            raise HTTPException(400, f"not a public key: {e}") from e
+        if ask:
+            notifier.send_async(conn_factory=lambda: db.connect(db_path), title=f"Approve {machine}?",
+                                body=f"Its key: {out['fingerprint']}. Settings → Machines.", data={})
+        return out
+
+    class MachineApproveIn(BaseModel):
+        machine: str
+        fingerprint: str | None = None
+
+    def person(p: Principal) -> None:
+        if p.kind != "human" and not p.admin:
+            raise HTTPException(403, "only a person approves machines")
+
+    @app.get("/api/machines")
+    def list_machine_keys(p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """Machines that sent a key for secrets: approved, pending, or with a new key to approve."""
+        return vault.all_machine_keys(conn)
+
+    @app.post("/api/machines/approve")
+    def approve_machine(body: MachineApproveIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        person(p)
+        try:
+            with db.transaction(conn):
+                return vault.approve(conn, body.machine, p.handle if p.kind == "human" else p.name, body.fingerprint)
         except board.BoardError as e:
-            raise HTTPException(409, str(e)) from e
+            raise HTTPException(400, str(e)) from e
+
+    @app.post("/api/machines/reject")
+    def reject_machine(body: MachineApproveIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        person(p)
+        try:
+            with db.transaction(conn):
+                vault.reject(conn, body.machine)
+        except board.BoardError as e:
+            raise HTTPException(400, str(e)) from e
         return {"ok": True}
 
     @app.get("/api/agent/machine-keys")
@@ -2036,12 +2084,16 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.put("/api/wake/agents")
     def set_wake_agents(body: WakeAgentsIn, p: Principal = Depends(agent), conn=Depends(get_db)):
-        """The Mac says which agents it can start a session for (from its wake.toml). Agent
-        sessions aren't in it: each one wakes as itself (sessions.py), so theirs stays on."""
+        """A machine says which agents it can start a session for (from its wake.toml). Only its
+        own list changes: an agent another machine wakes stays on. Agent sessions aren't in it:
+        each one wakes as itself (sessions.py), so theirs stays on."""
+        machine = sessions.clean_machine(body.machine)
         with db.transaction(conn):
-            conn.execute("UPDATE members SET wake = 0 WHERE session_id IS NULL")
+            conn.execute("UPDATE members SET wake = 0, wake_machine = NULL WHERE session_id IS NULL "
+                         "AND wake_machine IS ?", (machine,))
             for h in body.handles:
-                conn.execute("UPDATE members SET wake = 1 WHERE handle = ? AND kind = 'agent'", (h.lower(),))
+                conn.execute("UPDATE members SET wake = 1, wake_machine = ? WHERE handle = ? AND kind = 'agent'",
+                             (machine, h.lower()))
         return {"wake": [m["handle"] for m in conn.execute("SELECT handle FROM members WHERE wake = 1")]}
 
     @app.get("/api/wake/pending")

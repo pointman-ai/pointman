@@ -1,0 +1,93 @@
+import SwiftUI
+
+/// Settings → Machines (iPhone and Mac): computers that sent a key so their agents can hold
+/// secrets. Nothing is sealed to one until you approve it, having checked that the fingerprint
+/// here is the one it shows (its agent's log, or `mb machine fingerprint` on it).
+struct MachinesSection: View {
+    @Environment(AppModel.self) private var model
+    @State private var machines: [MachineKey] = []
+    @State private var asking: MachineKey?
+    @State private var problem: String?
+
+    var body: some View {
+        Section {
+            if machines.isEmpty {
+                Text("None yet").foregroundStyle(.secondary)
+            }
+            ForEach(machines) { m in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(m.machine).fontWeight(.medium)
+                        Spacer()
+                        switch m.status {
+                        case "approved": Label("Approved", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
+                        case "changed": Label("New key", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        default: Label("Waiting", systemImage: "hourglass").foregroundStyle(.orange)
+                        }
+                    }
+                    .font(.callout)
+                    Text(m.fingerprint).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                    if m.status == "changed", let old = m.approvedFingerprint {
+                        Text("Still using the approved key \(old) until you approve the new one.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if m.status != "approved" {
+                        HStack {
+                            Button("Approve…") { asking = m }.buttonStyle(.borderedProminent)
+                            Button("Turn Down", role: .destructive) { Task { await reject(m) } }.buttonStyle(.bordered)
+                        }
+                        .font(.callout)
+                    }
+                }
+                .padding(.vertical, 2)
+                .accessibilityIdentifier("machine-\(m.machine)")
+            }
+            if let problem {
+                Text(problem).font(.caption).foregroundStyle(.red)
+            }
+        } header: {
+            Text("Machines")
+        } footer: {
+            Text("Machines whose agents can hold secrets. Approve one only if its fingerprint matches what it shows: its agent's log, or `mb machine fingerprint` on it.")
+        }
+        .task { await load() }
+        .confirmationDialog("Approve \(asking?.machine ?? "")?", isPresented: Binding(get: { asking != nil },
+                                                                                  set: { if !$0 { asking = nil } }),
+                            titleVisibility: .visible, presenting: asking) { m in
+            Button("It shows \(m.fingerprint): Approve") { Task { await approve(m) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { m in
+            Text("Only if \(m.machine) shows \(m.fingerprint). Then secrets for its agents are sealed to its key.")
+        }
+    }
+
+    private func load() async {
+        guard let api = model.api else { return }
+        do {
+            machines = try await api.machineKeys()
+            problem = nil
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+
+    private func approve(_ m: MachineKey) async {
+        guard let api = model.api else { return }
+        do {
+            _ = try await api.approveMachine(m.machine, fingerprint: m.fingerprint)
+        } catch {
+            problem = error.localizedDescription
+        }
+        await load()
+    }
+
+    private func reject(_ m: MachineKey) async {
+        guard let api = model.api else { return }
+        do {
+            try await api.rejectMachine(m.machine)
+        } catch {
+            problem = error.localizedDescription
+        }
+        await load()
+    }
+}

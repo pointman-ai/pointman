@@ -132,9 +132,12 @@ def board(tmp_path, monkeypatch):
     (tmp_path / "home" / "a").mkdir(parents=True)
     (tmp_path / "home" / "b").mkdir()
 
-    def agent(name="studio"):
-        cfg = AgentConfig(server="http://test", token=mac["Authorization"].split()[1], root=tmp_path / "youtube",
-                          name=name, stable_seconds=0, resolve=False, min_free_gb=0)
+    def agent(name="studio", approve=True, dailies=True, token=mac, state=None):
+        """A machine's agent, its key approved by James (as he would in the app)."""
+        if state:
+            monkeypatch.setattr(daemon, "STATE_DIR", state)
+        cfg = AgentConfig(server="http://test", token=token["Authorization"].split()[1], root=tmp_path / "youtube",
+                          name=name, stable_seconds=0, resolve=False, min_free_gb=0, dailies=dailies)
         (tmp_path / "youtube").mkdir(exist_ok=True)
         a = daemon.Agent(cfg, since=0)
         tc = TestClient(app)
@@ -142,6 +145,8 @@ def board(tmp_path, monkeypatch):
         a.client.http = tc
         a.client_name = "mac"
         a.setup_secrets()
+        if approve:
+            assert c.post("/api/machines/approve", headers=james, json={"machine": name}).status_code == 200
         return a
 
     yield {"c": c, "app": app, "data": data, "home": tmp_path / "home", "tid": tid, "s": as_session, "t": t,
@@ -201,10 +206,10 @@ def test_who_may_share_and_save(board):
     # a header alone doesn't put a call on the Mac: it could copy any file anywhere
     text, err = call(c, {**board["t"]["scene"], "X-MB-Machine": "studio"}, "share_secret",
                      path=str(home / "a" / ".env"), to=["@editor"], thread_id=tid, wait_seconds=0)
-    assert err and "can't tell which Mac" in text
+    assert err and "can't tell which machine" in text
     text, err = call(c, board["james"], "share_secret", path=str(home / "a" / ".env"), to=["@editor"],
                      thread_id=tid, wait_seconds=0)
-    assert err and "can't tell which Mac" in text
+    assert err and "can't tell which machine" in text
     text, err = call(c, s["scene"], "share_secret", path=str(home / "a" / ".env"), to=["@nobody"], thread_id=tid)
     assert err and "@nobody" in text
     call(c, s["scene"], "share_secret", path=str(home / "a" / ".env"), to="@editor", thread_id=tid, wait_seconds=0)
@@ -237,14 +242,141 @@ def test_secret_requests_are_for_their_machine_alone(board):
     studio = board["agent"]()
     _env(home / "a" / ".env")
     call(c, s["scene"], "share_secret", path=str(home / "a" / ".env"), to=["@editor"], thread_id=tid, wait_seconds=0)
-    # another Mac agent doesn't pick it up (and can't take over studio's key)
-    laptop = board["agent"]("laptop")
+    # another machine's agent doesn't pick it up
+    laptop = board["agent"]("laptop", state=board["home"] / "laptop-state")
     laptop.poll_requests()
     assert c.get("/api/requests", params={"status": "queued"}, headers=board["mac"]).json()
-    other = make_token(board["data"], "mac2", "agent")
-    r = c.put("/api/agent/machine-key", headers=other, json={"machine": "studio", "public_key": "AAAA"})
-    assert r.status_code == 409
     studio.poll_requests()
     assert not c.get("/api/requests", params={"status": "queued"}, headers=board["mac"]).json()
     assert c.get("/api/agent/secrets/1/seal", params={"machine": "laptop"}, headers=board["mac"]).status_code == 404
     assert os.path.exists(home / "a" / ".env")
+
+
+# ---------------------------------------------------------------- machines join with a person's approval
+
+
+def test_a_new_machine_waits_for_a_person_to_approve_its_key(board):
+    c, s, home, tid, james = board["c"], board["s"], board["home"], board["tid"], board["james"]
+    linux_token = make_token(board["data"], "linux", "agent")
+    linux = board["agent"]("linux", approve=False, token=linux_token, state=home / "linux-state")
+    fp = vault.fingerprint(vault.public_key(linux.secret_key))
+    machines = {m["machine"]: m for m in c.get("/api/machines", headers=james).json()}
+    assert machines["linux"]["status"] == "pending" and machines["linux"]["fingerprint"] == fp
+    # James hears about it in a DM, with the fingerprint to compare
+    dm = c.get("/api/inbox", headers=james).json()["items"][0]
+    assert dm["why"] == "dm" and fp in dm["message"]["body"] and "linux" in dm["message"]["body"]
+    # nothing is sealed to it yet: a share for a session on linux says so
+    c.post("/api/agent/sessions", headers=linux_token, json={"machine": "linux", "sessions": []})
+    conn = __import__("sqlite3").connect(board["data"] / "board.db")
+    editor_id = conn.execute("SELECT id FROM members WHERE handle = 'editor'").fetchone()[0]
+    conn.execute("UPDATE members SET machine = 'linux' WHERE id = ?", (editor_id,))
+    conn.commit()
+    studio = board["agent"]()
+    _env(home / "a" / ".env")
+    timer = threading.Timer(0.5, studio.poll_requests)
+    timer.start()
+    text, err = call(c, s["scene"], "share_secret", path=str(home / "a" / ".env"), keys=["OPENAI_API_KEY"],
+                     to=["@editor"], thread_id=tid, wait_seconds=15)
+    timer.join()
+    assert not err and "Not sealed for linux: not approved for secrets yet (@james approves" in text
+    assert c.get("/api/agent/secrets/1/seal", params={"machine": "linux"}, headers=linux_token).status_code == 404
+    # agents can't approve machines; a person can, if the fingerprint is the one they compared
+    assert c.post("/api/machines/approve", headers=board["t"]["scene"], json={"machine": "linux"}).status_code == 403
+    r = c.post("/api/machines/approve", headers=james, json={"machine": "linux", "fingerprint": "0000-0000-0000-0000"})
+    assert r.status_code == 400 and "don't approve it" in r.json()["detail"]
+    r = c.post("/api/machines/approve", headers=james, json={"machine": "linux", "fingerprint": fp.lower()})
+    assert r.status_code == 200 and r.json()["status"] == "approved" and r.json()["approved_by"] == "james"
+    # now a share reaches it
+    timer = threading.Timer(0.5, studio.poll_requests)
+    timer.start()
+    text, _ = call(c, s["scene"], "share_secret", path=str(home / "a" / ".env"), keys=["OPENAI_API_KEY"],
+                   to=["@editor"], thread_id=tid, wait_seconds=15)
+    timer.join()
+    assert "Not sealed" not in text
+    assert c.get("/api/agent/secrets/2/seal", params={"machine": "linux"}, headers=linux_token).status_code == 200
+
+
+def test_a_new_key_for_a_known_machine_needs_approving_again(board):
+    c, james = board["c"], board["james"]
+    board["agent"]()
+    approved = c.get("/api/machines", headers=james).json()[0]
+    # someone else's token sends a key for studio: it waits, and studio's approved key is still the one used
+    other = make_token(board["data"], "mac2", "agent")
+    bogus = vault.public_key(vault.load_key(board["home"] / "bogus.key"))
+    r = c.put("/api/agent/machine-key", headers=other, json={"machine": "studio", "public_key": bogus}).json()
+    assert r["status"] == "changed" and r["approved_fingerprint"] == approved["fingerprint"]
+    keys = c.get("/api/agent/machine-keys", params={"machines": "studio"}, headers=board["mac"]).json()
+    assert vault.fingerprint(keys["studio"]) == approved["fingerprint"]
+    # turned down: back to the approved key; a machine never approved is forgotten
+    assert c.post("/api/machines/reject", headers=james, json={"machine": "studio"}).status_code == 200
+    assert c.get("/api/machines", headers=james).json()[0]["status"] == "approved"
+    assert c.put("/api/agent/machine-key", headers=other, json={"machine": "x", "public_key": "AAAA"}).status_code == 400
+
+
+def test_secrets_last_until_revoked_unless_stored_with_an_expiry(board):
+    c, s, home, tid = board["c"], board["s"], board["home"], board["tid"]
+    mac = board["agent"]()
+    _env(home / "a" / ".env")
+    for hours in (None, 1):
+        call(c, s["scene"], "share_secret", path=str(home / "a" / ".env"), keys=["OPENAI_API_KEY"], to=["@editor"],
+             thread_id=tid, wait_seconds=0, **({"expires_hours": hours} if hours else {}))
+        mac.poll_requests()
+    posts = c.get(f"/api/threads/{tid}", headers=board["james"]).json()["posts"]
+    assert "Expires" not in posts[-2]["body"] and posts[-1]["body"].endswith("Expires in 60 min.")
+    conn = __import__("sqlite3").connect(board["data"] / "board.db")
+    conn.execute("UPDATE secrets SET expires_at = 1 WHERE id = 2")
+    conn.commit()
+    assert "expired" in call(c, s["editor"], "save_secret", secret_id=2, path=str(home / "b"))[0]
+    assert "Still saving" in call(c, s["editor"], "save_secret", secret_id=1, path=str(home / "b"), wait_seconds=0)[0]
+
+
+def test_a_machine_without_dailies_only_does_its_own_requests(board):
+    """linux runs the agent for sessions, waking and secrets: it never claims the Mac's publishing."""
+    c, s, home, tid = board["c"], board["s"], board["home"], board["tid"]
+    linux = board["agent"]("linux", dailies=False, state=home / "linux-state")
+    c.post("/api/requests", headers=board["james"], json={"kind": "rescan", "params": {}})
+    linux.poll_requests()
+    assert [r["kind"] for r in c.get("/api/requests", params={"status": "queued"}, headers=board["mac"]).json()] \
+        == ["rescan"]
+    assert linux.info()["dailies"] is False
+
+
+def test_each_machine_has_its_own_wake_list(board):
+    c, mac = board["c"], board["mac"]
+    c.put("/api/wake/agents", headers=mac, json={"handles": ["scene", "editor"], "machine": "studio"})
+    c.put("/api/wake/agents", headers=mac, json={"handles": ["thumbs"], "machine": "linux"})
+    conn = __import__("sqlite3").connect(board["data"] / "board.db")
+    woken = dict(conn.execute("SELECT handle, wake_machine FROM members WHERE wake = 1").fetchall())
+    assert woken == {"scene": "studio", "editor": "studio", "thumbs": "linux"}
+    c.put("/api/wake/agents", headers=mac, json={"handles": ["scene"], "machine": "studio"})
+    woken = dict(conn.execute("SELECT handle, wake_machine FROM members WHERE wake = 1").fetchall())
+    assert woken == {"scene": "studio", "thumbs": "linux"}
+
+
+def test_older_databases_keep_their_secrets_and_keys(tmp_path):
+    """Before approvals and optional expiry: the keys in use stay approved, secrets keep theirs."""
+    from messageboard.server import db
+
+    conn = db.connect(tmp_path / "board.db")
+    conn.executescript(db.SCHEMA.replace("    expires_at REAL                          -- NULL: kept until revoked",
+                                         "    expires_at REAL NOT NULL")
+                       .replace("""    updated_at REAL NOT NULL,
+    approved_key TEXT,                       -- the key secrets are sealed to, once a person approves it
+    approved_at REAL,
+    approved_by TEXT
+);""", "    updated_at REAL NOT NULL\n);"))
+    key = vault.public_key(vault.load_key(tmp_path / "k"))
+    conn.execute("INSERT INTO machine_keys VALUES ('Mac', ?, 'mac', 1)", (key,))
+    mid = db.ensure_member(conn, "scene", "Scene", "agent", None)
+    cid = conn.execute("INSERT INTO channels (name, kind, created_at) VALUES ('x', 'channel', 1)").lastrowid
+    conn.execute("INSERT INTO secrets (shared_by, machine, recipients, channel_id, created_at, expires_at) "
+                 "VALUES (?, 'Mac', '[]', ?, 1, 2)", (mid, cid))
+    conn.execute("INSERT INTO secret_seals VALUES (1, 'Mac', 'sealed')")
+    conn.close()
+    db.init(tmp_path / "board.db")
+    conn = db.connect(tmp_path / "board.db")
+    assert conn.execute("SELECT approved_key FROM machine_keys").fetchone()[0] == key
+    assert [r["notnull"] for r in conn.execute("PRAGMA table_info(secrets)") if r["name"] == "expires_at"] == [0]
+    assert conn.execute("SELECT expires_at FROM secrets").fetchone()[0] == 2
+    assert conn.execute("SELECT COUNT(*) FROM secret_seals").fetchone()[0] == 1
+    assert not conn.execute("PRAGMA foreign_key_check").fetchall()

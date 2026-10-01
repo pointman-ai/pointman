@@ -30,6 +30,7 @@ struct SettingsView: View {
                     Text("Not connected.").foregroundStyle(.secondary)
                 }
             }
+            MachinesSection()
             Section("Notifications") {
                 Toggle("Banners for mentions, DMs and replies in your threads", isOn: $notify)
                     .onChange(of: notify) { _, on in Notifier.enabled = on }

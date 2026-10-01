@@ -219,6 +219,15 @@ struct API {
 
     func syncs() async throws -> [Sync] { try await get("/api/syncs") }
 
+    // machines that hold secrets for their agents: approved by a person, after comparing fingerprints
+    func machineKeys() async throws -> [MachineKey] { try await get("/api/machines") }
+    func approveMachine(_ machine: String, fingerprint: String) async throws -> MachineKey {
+        try await send("POST", "/api/machines/approve", ["machine": machine, "fingerprint": fingerprint])
+    }
+    func rejectMachine(_ machine: String) async throws {
+        let _: [String: Bool] = try await send("POST", "/api/machines/reject", ["machine": machine])
+    }
+
     func createSync(path: String, channel: Int?, thread: Int?, title: String?, includeExisting: Bool) async throws -> Sync {
         try await send("POST", "/api/syncs", SyncBody(path: path, channelId: channel, threadId: thread, title: title,
                                                       includeExisting: includeExisting))

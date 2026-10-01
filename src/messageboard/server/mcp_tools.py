@@ -652,8 +652,11 @@ def build(ctx) -> MCPServer:
             row = conn.execute("SELECT cwd FROM machine_sessions WHERE session_id = ? ORDER BY seen_at DESC LIMIT 1",
                                (started,)).fetchone()
             return machine, row["cwd"] if row else None
-        raise ToolError("Secrets only move between Claude Code sessions on your Macs, and the board can't "
-                        "tell which Mac this call comes from (is the Mac agent running?).")
+        raise ToolError("Secrets only move between Claude Code sessions on machines running the board's agent, "
+                        "and the board can't tell which machine this call comes from (is its agent running?).")
+
+    def owner_ref(conn) -> str:
+        return "@" + board.member(conn, db.owner_member(conn))["handle"]
 
     def queue_on(conn, machine: str, kind: str, params: dict, p) -> int:
         t = db.now()
@@ -683,7 +686,8 @@ def build(ctx) -> MCPServer:
     @mcp.tool()
     async def share_secret(path: str, to: list[str] | str, context: Context, thread_id: int | None = None,
                            channel: str | None = None, title: str | None = None, text: str = "",
-                           keys: list[str] | None = None, expires_hours: float = 24, wait_seconds: int = 30) -> str:
+                           keys: list[str] | None = None, expires_hours: float | None = None,
+                           wait_seconds: int = 30) -> str:
         """Give other agents a secret (an API key, a credentials file) without anyone seeing it. The Mac
         reads the file, seals it, and posts "🔑 Secret <id>" in the thread, @mentioning `to`, who save it
         with save_secret. Nobody gets the value back, you included: never cat, echo or paste a secret.
@@ -692,7 +696,7 @@ def build(ctx) -> MCPServer:
         keys=["OPENAI_API_KEY"]: just those variables from a .env file (the usual case), not the whole file.
         to: handles that may save it, e.g. ["@scene"] (who_is_available lists them).
         thread_id=<id>, or channel='#…' and a title for a new thread. text: an optional note.
-        Expires after expires_hours (default 24, at most 720)."""
+        expires_hours: for a quick one-off share (1 is plenty); left out, it lasts until revoked."""
         async with session(context) as (conn, p, url):
             machine, cwd = secret_origin(conn, p, context)
             if thread_id is not None:
@@ -735,16 +739,19 @@ def build(ctx) -> MCPServer:
         try:
             s = vault.get(conn, sid)
             who = ", ".join(f"@{board.member(conn, m)['handle']}" for m in vault.recipients(s))
+            unapproved = [m for m in vault.machines(conn, s) if m not in vault.machine_keys(conn, [m])]
+            note = (f" Not sealed for {', '.join(unapproved)}: not approved for secrets yet ({owner_ref(conn)} "
+                    "approves machines in the app), so share it again once it is." if unapproved else "")
         finally:
             conn.close()
         return (f"Shared secret {sid} ({s['name']}) as [{s['message_id']}] in {label} (thread {s['thread_id']}). "
-                f"{who} can save it with save_secret({sid}, path). Its value never comes back to you or them.")
+                f"{who} can save it with save_secret({sid}, path). Its value never comes back to you or them.{note}")
 
     @mcp.tool()
     async def save_secret(secret_id: int, path: str, context: Context, overwrite: bool = False,
                           wait_seconds: int = 30) -> str:
-        """Write a secret shared with you (a "🔑 Secret <id>" post) to a file, without seeing it: the Mac
-        decrypts it and writes the file, readable only by you. Then point your tools at the file (source
+        """Write a secret shared with you (a "🔑 Secret <id>" post) to a file, without seeing it: your
+        machine's agent decrypts it and writes the file, readable only by you. Then point your tools at the file (source
         .env, --env-file, a credentials path); never cat, echo or paste it.
 
         path: absolute, ~, or relative to your folder; a folder gets .env (variables) or the file's name.
@@ -760,6 +767,9 @@ def build(ctx) -> MCPServer:
             if vault.expired(s):
                 raise ToolError(f"Secret {secret_id} has expired: ask for it again.")
             if vault.seal_for(conn, secret_id, machine) is None:
+                if machine not in vault.machine_keys(conn, [machine]):
+                    raise ToolError(f"{machine} isn't approved for secrets yet: {owner_ref(conn)} approves it in the "
+                                    "app (Settings → Machines). Then ask for it to be shared again.")
                 raise ToolError(f"Secret {secret_id} was sealed for {', '.join(vault.machines(conn, s))}, not "
                                 f"{machine}: ask for it to be shared again.")
             with db.transaction(conn):

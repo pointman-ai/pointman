@@ -9,6 +9,7 @@ ChaCha20-Poly1305 with the secret's id as associated data (a seal can't pass for
 """
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -50,6 +51,15 @@ def load_key(path: Path) -> X25519PrivateKey:
 
 def public_key(key: X25519PrivateKey) -> str:
     return base64.b64encode(key.public_key().public_bytes(*_RAW)).decode()
+
+
+def fingerprint(public: str) -> str:
+    """A machine's public key, short enough to compare by eye before approving it: 3F2A-91C0-77DE-1B44."""
+    raw = base64.b64decode(public, validate=True)
+    if len(raw) != 32:
+        raise ValueError("not an X25519 public key")
+    h = hashlib.sha256(raw).hexdigest()[:16].upper()
+    return "-".join(h[i:i + 4] for i in range(0, 16, 4))
 
 
 def _box(shared: bytes, ephemeral: bytes, recipient: bytes) -> ChaCha20Poly1305:

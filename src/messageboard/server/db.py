@@ -5,6 +5,7 @@ Two halves: the board (members, channels, messages, mentions, reactions) and
 the dailies (projects, assets, versions, files, notes) that messages attach."""
 
 import json
+import re
 import os
 from contextlib import contextmanager
 import sqlite3
@@ -268,9 +269,12 @@ CREATE TABLE IF NOT EXISTS session_lookups (
 -- secrets (vault.py): the board keeps only what each machine's key can open
 CREATE TABLE IF NOT EXISTS machine_keys (
     machine TEXT PRIMARY KEY,
-    public_key TEXT NOT NULL,                -- X25519, base64
-    token_name TEXT NOT NULL,                -- the Mac agent that set it: only it can replace it
-    updated_at REAL NOT NULL
+    public_key TEXT NOT NULL,                -- X25519, base64: the key the machine last sent
+    token_name TEXT NOT NULL,                -- the agent token that sent it
+    updated_at REAL NOT NULL,
+    approved_key TEXT,                       -- the key secrets are sealed to, once a person approves it
+    approved_at REAL,
+    approved_by TEXT
 );
 CREATE TABLE IF NOT EXISTS secrets (
     id INTEGER PRIMARY KEY,
@@ -286,7 +290,7 @@ CREATE TABLE IF NOT EXISTS secrets (
     message_id INTEGER REFERENCES messages(id),   -- the post that announced it
     status TEXT NOT NULL DEFAULT 'reading',  -- reading | ready
     created_at REAL NOT NULL,
-    expires_at REAL NOT NULL
+    expires_at REAL                          -- NULL: kept until revoked
 );
 CREATE TABLE IF NOT EXISTS secret_seals (
     secret_id INTEGER NOT NULL REFERENCES secrets(id),
@@ -372,6 +376,31 @@ def migrate(conn: sqlite3.Connection) -> None:
     if "machine" not in _columns(conn, "requests"):
         # requests only one computer can do (secrets: its files, its key)
         conn.execute("ALTER TABLE requests ADD COLUMN machine TEXT")
+    if "approved_key" not in _columns(conn, "machine_keys"):
+        # machines need a person's approval before anything is sealed to their key; the keys
+        # already in use (the first Mac's) are grandfathered in
+        for col in ("approved_key TEXT", "approved_at REAL", "approved_by TEXT"):
+            conn.execute(f"ALTER TABLE machine_keys ADD COLUMN {col}")
+        conn.execute("UPDATE machine_keys SET approved_key = public_key, approved_at = updated_at, "
+                     "approved_by = 'in use before approvals'")
+    if any(r["name"] == "expires_at" and r["notnull"] for r in conn.execute("PRAGMA table_info(secrets)")):
+        # a secret lasts until revoked unless it was stored with an expiry
+        # (SQLite's way to change a column: a new table, copied, swapped in, with foreign keys off
+        # so secret_seals keeps pointing at "secrets")
+        cols = ", ".join(r["name"] for r in conn.execute("PRAGMA table_info(secrets)"))
+        create = re.search(r"CREATE TABLE IF NOT EXISTS secrets \(.*?\n\);", SCHEMA, re.S)[0]
+        conn.execute("PRAGMA foreign_keys=OFF")
+        conn.execute(create.replace("IF NOT EXISTS secrets", "secrets_new"))
+        conn.execute(f"INSERT INTO secrets_new ({cols}) SELECT {cols} FROM secrets")
+        conn.execute("DROP TABLE secrets")
+        conn.execute("ALTER TABLE secrets_new RENAME TO secrets")
+        conn.execute("PRAGMA foreign_keys=ON")
+    if "wake_machine" not in _columns(conn, "members"):
+        # each machine says which agents it wakes, without switching off another machine's:
+        # those on before belong to the machine whose sessions were seen last
+        conn.execute("ALTER TABLE members ADD COLUMN wake_machine TEXT")
+        conn.execute("""UPDATE members SET wake_machine = (SELECT machine FROM machine_sessions
+                        ORDER BY seen_at DESC LIMIT 1) WHERE wake = 1 AND session_id IS NULL""")
     if "activity" not in _columns(conn, "agent_runs"):
         # what a woken session is doing now, from its transcript (wake.py Follower)
         for col in ("activity TEXT", "steps INTEGER", "activity_at REAL"):
