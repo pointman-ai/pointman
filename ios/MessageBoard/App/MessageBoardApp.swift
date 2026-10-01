@@ -32,6 +32,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         // play review audio even with the silent switch on
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         UNUserNotificationCenter.current().delegate = self
+        Task { await NotificationActions.register() }     // Reply, and the decisions' buttons
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "DailiesNotifyNow") {   // UI tests: post the notifications now
+            Task {
+                _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+                try? await Task.sleep(for: .seconds(3))
+                await BackgroundRefresh.run()
+            }
+        }
+        #endif
         Task {
             let settings = await UNUserNotificationCenter.current().notificationSettings()
             if settings.authorizationStatus == .authorized {
@@ -63,9 +73,21 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
         func int(_ key: String) -> Int? { (info[key] as? Int) ?? (info[key] as? NSNumber)?.intValue }
+        // Reply, a decision's option, or Other…, from the notification itself
+        let action = response.actionIdentifier
+        if action != UNNotificationDefaultActionIdentifier, action != UNNotificationDismissActionIdentifier,
+           let act = NotificationActions.act(action: action, text: (response as? UNTextInputNotificationResponse)?.userText,
+                                             info: info) {
+            if case .open(let thread, let focus) = act {
+                await MainActor.run { model?.open(.thread(thread, focus: focus), in: .board) }
+            } else if let api = await MainActor.run(body: { model?.api }) ?? BackgroundRefresh.api() {
+                await NotificationActions.perform(act, api: api)
+            }
+            return
+        }
         let thread = int("thread_id"), channel = int("channel_id"), asset = int("asset_id")
         await MainActor.run {
-            if let thread { model?.open(.thread(thread), in: .board) }
+            if let thread { model?.open(.thread(thread, focus: int("message_id")), in: .board) }
             else if let channel { model?.open(.channel(channel, focus: int("message_id")), in: .board) }
             else if let asset { model?.open(.asset(asset), in: .board) }
             else { model?.tab = .inbox }
@@ -84,32 +106,54 @@ enum BackgroundRefresh {
         try? BGTaskScheduler.shared.submit(request)
     }
 
+    /// The board, from what pairing saved (the app's model may not be running).
+    static func api() -> API? {
+        #if DEBUG
+        if let server = UserDefaults.standard.string(forKey: "DailiesServer"), let url = URL(string: server),
+           let token = UserDefaults.standard.string(forKey: "DailiesToken") {
+            return API(baseURL: url, token: token)          // a test board, from the launch arguments
+        }
+        #endif
+        guard let url = UserDefaults.standard.url(forKey: "serverURL"), let token = Keychain.get("token") else { return nil }
+        return API(baseURL: url, token: token)
+    }
+
+    /// One notification for each new thing (the newest three, and decisions waiting on you), each
+    /// with Reply, or its decision's buttons, so it can be answered without opening the app.
     static func run() async {
         schedule()
-        guard let url = UserDefaults.standard.url(forKey: "serverURL"), let token = Keychain.get("token") else { return }
-        let api = API(baseURL: url, token: token)
-        guard let page = try? await api.inbox(limit: 20) else { return }
+        guard let api = api() else { return }
+        async let inbox = try? api.inbox(limit: 20)
+        async let waiting = try? api.needsYou()
+        async let who = try? api.whoami()
+        guard let page = await inbox else { return }
+        let me = await who.map { ($0.member.id, $0.member.handle) }
         let key = "lastNotifiedMessage"
         let since = UserDefaults.standard.integer(forKey: key)
-        let fresh = page.items.filter { $0.unread && $0.message.id > since }
-        guard let newest = fresh.first else { return }
-        UserDefaults.standard.set(newest.message.id, forKey: key)
-        let content = UNMutableNotificationContent()
-        let m = newest.message
-        if fresh.count == 1 {
-            content.title = m.author?.name ?? "Message Board"
-            content.body = m.body.isEmpty ? "Shared \(m.attachmentCount) file\(m.attachmentCount == 1 ? "" : "s")" : m.body
-            var info: [String: Any] = ["channel_id": m.channelId, "message_id": m.id]
-            if let t = m.threadId { info["thread_id"] = t }
-            content.userInfo = info
-        } else {
-            content.title = "\(fresh.count) new on the Message Board"
-            content.body = fresh.prefix(3).map { "\($0.message.author?.name ?? ""): \($0.message.body.prefix(60))" }
-                .joined(separator: "\n")
+        var fresh: [(Message, String?)] = page.items.filter { $0.unread && $0.message.id > since }
+            .map { ($0.message, $0.threadTitle) }
+        for d in await waiting ?? [] where d.isDecision && d.message.id > since
+            && !fresh.contains(where: { $0.0.id == d.message.id }) {
+            fresh.append((d.message, d.thread.title))
         }
-        content.sound = .default
-        content.threadIdentifier = "board"
-        try? await UNUserNotificationCenter.current().add(
-            UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        fresh.sort { $0.0.id > $1.0.id }
+        guard let newest = fresh.first else { return }
+        UserDefaults.standard.set(newest.0.id, forKey: key)
+        let shown = fresh.prefix(3)
+        await NotificationActions.register(decisions: shown.compactMap { m, _ in m.decision.map { (m.id, $0) } })
+        for (m, title) in shown.reversed() {
+            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(
+                identifier: "message-\(m.id)", content: NotificationActions.content(for: m, threadTitle: title, me: me),
+                trigger: nil))
+        }
+        if fresh.count > shown.count {                   // and the rest in one line
+            let content = UNMutableNotificationContent()
+            content.title = "\(fresh.count - shown.count) more on the Message Board"
+            content.body = fresh.dropFirst(shown.count).prefix(3)
+                .map { "\($0.0.author?.name ?? ""): \($0.0.body.prefix(60))" }.joined(separator: "\n")
+            content.threadIdentifier = "board"
+            try? await UNUserNotificationCenter.current().add(
+                UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        }
     }
 }

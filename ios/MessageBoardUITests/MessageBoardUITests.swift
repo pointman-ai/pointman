@@ -366,6 +366,58 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "mac-files")
     }
 
+    /// A decision answered from its notification (DAILIES_NOTIFY set; the board has an open decision
+    /// for this token's member, newer than anything notified): the app posts it, the home screen shows
+    /// it, a long-press shows the options, and tapping one answers. The test board checks the answer.
+    func testAnswerFromNotification() throws {
+        guard env["DAILIES_NOTIFY"] != nil else { throw XCTSkip("set TEST_RUNNER_DAILIES_NOTIFY=1") }
+        let app = try launch(["-DailiesNotifyNow", "YES"])
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let allow = springboard.buttons["Allow"]
+        if allow.waitForExistence(timeout: 8) { allow.tap() }
+        _ = app.wait(for: .runningForeground, timeout: 2)
+        // the app posts it a few seconds after launch; it shows as a banner over the app
+        let note = springboard.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS 'image generator'")).firstMatch
+        if !note.waitForExistence(timeout: 20) {                 // gone from the banner: in Notification Centre
+            XCUIDevice.shared.press(.home)
+            let top = springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.01))
+            top.press(forDuration: 0.1, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)))
+        }
+        XCTAssertTrue(note.waitForExistence(timeout: 10), "the decision's notification is showing")
+        shot(springboard, "notify-1-banner")
+        note.press(forDuration: 1.5)
+        let first = springboard.buttons.matching(NSPredicate(format: "label BEGINSWITH '1. '")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 5), "a long-press shows the options")
+        XCTAssertTrue(springboard.buttons["Other…"].exists)
+        shot(springboard, "notify-2-options")
+        first.tap()
+        Thread.sleep(forTimeInterval: 4)                           // the answer goes in the background
+        shot(springboard, "notify-3-after")
+    }
+
+    /// Replying from a mention's notification (DAILIES_NOTIFY_REPLY set; the newest mention of this
+    /// member asks "…renders done?"): long-press, Reply, type, Send. The test board checks the reply.
+    func testReplyFromNotification() throws {
+        guard env["DAILIES_NOTIFY_REPLY"] != nil else { throw XCTSkip("set TEST_RUNNER_DAILIES_NOTIFY_REPLY=1") }
+        let app = try launch(["-DailiesNotifyNow", "YES"])
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let allow = springboard.buttons["Allow"]
+        if allow.waitForExistence(timeout: 8) { allow.tap() }
+        _ = app.wait(for: .runningForeground, timeout: 2)
+        let note = springboard.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS 'renders done'")).firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 20), "the mention's notification is showing")
+        // Reply is its only action, so iOS opens the reply field straight away
+        note.press(forDuration: 1.5)
+        let field = springboard.textFields.firstMatch.exists ? springboard.textFields.firstMatch : springboard.textViews.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "a long-press opens Reply")
+        field.typeText("Yes, all three")
+        shot(springboard, "notify-5-typed")
+        springboard.buttons["Send"].tap()
+        Thread.sleep(forTimeInterval: 4)
+    }
+
     /// Tap-to-content on James's paths (with DAILIES_PERF set): a channel, the biggest thread, a
     /// long thread scrolled hard, then the Inbox, each twice. The app logs each timing ("PERF …",
     /// Support/Perf.swift); scroll hitches are measured here.
