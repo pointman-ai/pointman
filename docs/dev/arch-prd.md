@@ -588,8 +588,10 @@ in Bali; the server is in Germany.
   across 6 loops, plus one long poll per live session. The live board commits 32 times a minute,
   mostly heartbeats and reports, and every commit wakes every long poll. The worst of those read
   the inbox of all 291 agents on a wake list each time. Fixed tonight
-  ([8527e26](https://github.com/jamescalam/message-board/commit/8527e26)): 126 ms down to 3 ms, and
-  the server's CPU from about 29% to about 8%.
+  ([8527e26](https://github.com/jamescalam/message-board/commit/8527e26)): 126 ms down to 3 ms. Then
+  an unchanged heartbeat is stored every 30 s instead of every 10
+  ([81ff763](https://github.com/jamescalam/message-board/commit/81ff763)): 25 commits a minute down
+  to 16. The server's CPU went from about 29% to about 2%.
 
 **The budget the design must meet:**
 
