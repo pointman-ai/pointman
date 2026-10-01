@@ -699,20 +699,39 @@ struct NewThreadSheet: View {
 struct InboxView: View {
     @Environment(AppModel.self) private var model
     @State private var items: [InboxItem] = []
+    @State private var needs: [NeedsYouItem] = []
     @State private var error: String?
     @State private var loaded = false
     @State private var onScreen = false
 
     var body: some View {
         List {
-            ForEach(items) { item in
-                Button { open(item) } label: { InboxRow(item: item, channel: channelTitle(item.message.channelId)) }
-                    .buttonStyle(.plain)
+            if !needs.isEmpty {                       // what's waiting on you, until you answer or mark it Done
+                Section {
+                    ForEach(needs) { item in
+                        Button { open(item) } label: { NeedsYouRow(item: item) }
+                            .buttonStyle(.plain)
+                            .swipeActions(edge: .trailing) {
+                                Button { Task { await done(item) } } label: { Label("Done", systemImage: "checkmark") }
+                                    .tint(.green)
+                            }
+                    }
+                } header: {
+                    Text("Needs you").accessibilityIdentifier("needs-you")
+                }
+            }
+            Section {
+                ForEach(items) { item in
+                    Button { open(item) } label: { InboxRow(item: item, channel: channelTitle(item.message.channelId)) }
+                        .buttonStyle(.plain)
+                }
+            } header: {
+                if !needs.isEmpty { Text("Everything else") }
             }
         }
         .listStyle(.plain)
         .overlay {
-            if loaded && items.isEmpty {
+            if loaded && items.isEmpty && needs.isEmpty {
                 ContentUnavailableView("Nothing for you yet", systemImage: "tray",
                                        description: Text("Mentions, direct messages and replies in your threads show up here."))
             } else if let error, items.isEmpty {
@@ -741,8 +760,10 @@ struct InboxView: View {
     private func load() async {
         guard let api = model.api else { return }
         do {
+            async let waiting = try? api.needsYou()
             let page = try await api.inbox()
             items = page.items
+            if let n = await waiting, n != needs { needs = n }
             error = nil
             loaded = true
             if let newest = page.items.first?.message.id, page.unread > 0 {
@@ -756,6 +777,22 @@ struct InboxView: View {
     private func open(_ item: InboxItem) {
         let thread = item.threadId ?? item.message.threadId ?? item.message.id
         model.open(.thread(thread, focus: item.message.id), in: .inbox)
+    }
+
+    private func open(_ item: NeedsYouItem) {
+        model.open(.thread(item.thread.id, focus: item.message.id), in: .inbox)
+    }
+
+    /// Off the list (dealt with somewhere else); back on it if the board didn't take it.
+    private func done(_ item: NeedsYouItem) async {
+        withAnimation { needs.removeAll { $0.id == item.id } }
+        model.needsYou = max(0, model.needsYou - 1)
+        do {
+            try await model.api?.needsYouDone(item.id)
+        } catch {
+            model.notice = "Couldn't mark it done: \(error.localizedDescription)"
+            await load()
+        }
     }
 }
 

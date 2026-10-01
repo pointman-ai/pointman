@@ -303,6 +303,17 @@ struct API {
         try await send("POST", "/api/messages/\(message)/reactions", ReactionBody(emoji: emoji))
     }
 
+    /// What's waiting on you: open decisions and agents' questions, newest first.
+    func needsYou() async throws -> [NeedsYouItem] {
+        let page: NeedsYouPage = try await get("/api/needs-you")
+        return page.items
+    }
+
+    /// Take something off Needs you (dealt with elsewhere).
+    func needsYouDone(_ message: Int) async throws {
+        let _: Empty = try await send("POST", "/api/needs-you/\(message)/done", EmptyBody())
+    }
+
     /// Answer a decision with an option (from 1), or in your own words.
     func answer(_ message: Int, choice: Int? = nil, text: String? = nil) async throws -> AnswerResult {
         try await send("POST", "/api/messages/\(message)/answer", AnswerBody(choice: choice, text: text))

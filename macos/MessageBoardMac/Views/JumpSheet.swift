@@ -270,7 +270,7 @@ struct KeyMapSheet: View {
                 ("⌥↓  ⌥↑", "Next or previous thread with something new"),
                 ("⌘0", "Inbox"), ("⌘1–9", "Channels"), ("⌘F", "Search the board")]),
         ("In a list", [("↑↓  or  J K", "Move through the threads"),
-                       ("↵", "Reply to the open thread"), ("?", "This list")]),
+                       ("↵", "Reply to the open thread"), ("E", "Needs you: Done"), ("?", "This list")]),
         ("Writing", [("↵", "Send"), ("⌥↵  ⇧↵", "New line"),
                      ("@", "Mention someone: ↑↓ to pick, Tab or ↵ to take"),
                      ("↑", "In an empty box: edit your last post"), ("Esc", "Back to the list; the draft stays")]),

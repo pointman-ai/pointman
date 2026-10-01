@@ -76,6 +76,7 @@ struct BoardSplitView: View {
                     switch nav.sidebar {
                     case .channel(let id): ThreadListView(channelId: id).id(id)
                     case .usage: TelemetryView()
+                    case .needsYou: NeedsYouListView()
                     case .inbox, nil: InboxListView()
                     }
                 }
@@ -174,6 +175,9 @@ struct Sidebar: View {
     var body: some View {
         @Bindable var nav = nav
         List(selection: $nav.sidebar) {
+            Label("Needs you", systemImage: "hand.point.up.left")
+                .badge(model.needsYou)
+                .tag(SidebarItem.needsYou)
             Label("Inbox", systemImage: "tray")
                 .badge(model.inboxUnread)
                 .tag(SidebarItem.inbox)

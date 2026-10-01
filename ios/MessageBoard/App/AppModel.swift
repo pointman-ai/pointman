@@ -31,6 +31,8 @@ final class AppModel {
     var members: [Member] = []
     @ObservationIgnored private var membersLoaded = Date.distantPast
     var inboxUnread = 0
+    /// open decisions and questions for you (from /api/changes)
+    var needsYou = 0
     var boardError: String?
 
     // live updates (/api/changes): a revision per channel that open views watch
@@ -198,6 +200,7 @@ final class AppModel {
         changeEtag = c.etag
         channelRevs = Dictionary(c.channels.map { ($0.id, $0.rev) }, uniquingKeysWith: { a, _ in a })
         inboxUnread = c.inboxUnread
+        needsYou = c.needsYou ?? 0
         // the list itself (order, previews, names) only when something in it moved
         let list = c.channels.map { [$0.id, $0.unread, $0.mentions, $0.lastMessageId ?? 0] }
         let known = channels.map { [$0.id, $0.unread, $0.mentions, $0.lastMessage?.id ?? 0] }

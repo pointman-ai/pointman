@@ -161,7 +161,7 @@ struct MessageRow: View {
                     PostBody(message: message, expanded: highlighted)
                         .font(message.isDailies ? .subheadline : .body)
                 }
-                if let decision = message.decision, !message.deleted {
+                if let decision = message.decision, decision.options.count >= 2, !message.deleted {
                     DecisionCard(message: message, decision: decision)
                 }
                 if !message.attachments.isEmpty {

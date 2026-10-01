@@ -318,6 +318,104 @@ struct InboxListView: View {
     }
 }
 
+// MARK: - needs you
+
+/// Decisions for you and agents' questions you haven't answered: click to open, E (or the menu)
+/// for Done once it's dealt with somewhere else. J/K and ↑↓ move, Return replies.
+struct NeedsYouListView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav
+    @State private var items: [NeedsYouItem] = []
+    @State private var selection: Int?
+    @State private var error: String?
+    @State private var loaded = false
+    @FocusState private var listFocused: Bool
+
+    var body: some View {
+        List(selection: Binding(get: { selection }, set: {
+            if $0 != nil && NSApp.currentEvent?.type == .leftMouseDown { nav.replyFocus = true }
+            selection = $0
+        })) {
+            ForEach(items) { item in
+                NeedsYouRow(item: item).tag(item.id)
+                    .contextMenu { Button("Done") { Task { await done(item) } } }
+            }
+        }
+        .listStyle(.inset)
+        .focused($listFocused)
+        .navigationTitle("Needs you")
+        .navigationSubtitle(items.isEmpty ? "" : "\(items.count) waiting")
+        .onChange(of: selection) { _, id in
+            guard let item = items.first(where: { $0.id == id }) else { return }
+            nav.show(thread: item.thread.id, focus: item.message.id)
+        }
+        .onKeyPress(.return) {
+            guard selection != nil else { return .ignored }
+            nav.replyFocus = true
+            return .handled
+        }
+        .onKeyPress(characters: CharacterSet(charactersIn: "jke?")) { press in
+            let here = items.firstIndex { $0.id == selection }
+            switch press.characters {
+            case "e":
+                if let here { Task { await done(items[here]) } }
+            case "?":
+                NotificationCenter.default.post(name: .keyMap, object: nil)
+            default:
+                let next = here.map { $0 + (press.characters == "j" ? 1 : -1) } ?? 0
+                if items.indices.contains(next) { selection = items[next].id }
+            }
+            return .handled
+        }
+        .onChange(of: nav.listFocus, initial: true) { _, back in
+            guard back else { return }
+            nav.listFocus = false
+            listFocused = true
+        }
+        .overlay {
+            if loaded && items.isEmpty {
+                ContentUnavailableView("Nothing needs you", systemImage: "checkmark.circle",
+                                       description: Text("Decisions for you and agents' questions you haven't answered show up here."))
+            } else if let error, items.isEmpty {
+                ContentUnavailableView("Can't load", systemImage: "wifi.exclamationmark", description: Text(error))
+            }
+        }
+        .onChange(of: model.changeEtag) { _, _ in Task { await load() } }
+        .onReceive(NotificationCenter.default.publisher(for: .refresh)) { _ in Task { await load() } }
+        .task {
+            while !Task.isCancelled {
+                await load()
+                try? await Task.sleep(for: .seconds(model.liveUpdates ? 60 : 8))
+            }
+        }
+    }
+
+    private func load() async {
+        guard let api = model.api else { return }
+        do {
+            let fresh = try await api.needsYou()
+            if fresh != items { items = fresh }
+            error = nil
+            loaded = true
+        } catch { self.error = error.localizedDescription }
+    }
+
+    /// Off the list (dealt with somewhere else); back on it if the board didn't take it.
+    private func done(_ item: NeedsYouItem) async {
+        if let i = items.firstIndex(of: item) {
+            items.remove(at: i)
+            if selection == item.id { selection = items.indices.contains(i) ? items[i].id : items.last?.id }
+        }
+        model.needsYou = max(0, model.needsYou - 1)
+        do {
+            try await model.api?.needsYouDone(item.id)
+        } catch {
+            model.notice = "Couldn't mark it done: \(error.localizedDescription)"
+            await load()
+        }
+    }
+}
+
 struct InboxRow: View {
     let item: InboxItem
     let channel: String

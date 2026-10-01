@@ -371,6 +371,20 @@ struct Decision: Codable, Hashable {
     var answer: DecisionAnswer? = nil
 
     var isOpen: Bool { status == "open" }
+
+    private enum CodingKeys: String, CodingKey { case options, pick, `for`, asker, status, answer }
+
+    /// Never fails: every post carries `decision`, and one the app can't read mustn't stop its
+    /// thread loading (it just shows no buttons: no options).
+    init(from decoder: Decoder) throws {
+        let c = try? decoder.container(keyedBy: CodingKeys.self)
+        options = (try? c?.decode([String].self, forKey: .options)) ?? []
+        pick = try? c?.decodeIfPresent(Int.self, forKey: .pick)
+        self.for = try? c?.decodeIfPresent([Int].self, forKey: .for)
+        asker = try? c?.decodeIfPresent(String.self, forKey: .asker)
+        status = (try? c?.decodeIfPresent(String.self, forKey: .status)) ?? "open"
+        answer = try? c?.decodeIfPresent(DecisionAnswer.self, forKey: .answer)
+    }
 }
 
 struct DecisionAnswer: Codable, Hashable {
@@ -381,6 +395,25 @@ struct DecisionAnswer: Codable, Hashable {
     let at: Double?
     let messageId: Int?
 }
+
+/// Something waiting on you (GET /api/needs-you): a decision for you, or an agent's question that
+/// @mentions you and you haven't replied to since. Done takes it off the list.
+struct NeedsYouItem: Codable, Hashable, Identifiable {
+    let kind: String                 // decision | question
+    let message: Message
+    let thread: ThreadRef
+    let channel: ChannelBrief
+    var id: Int { message.id }
+    var isDecision: Bool { kind == "decision" }
+}
+
+struct ChannelBrief: Codable, Hashable {
+    let id: Int
+    let name: String?
+    let kind: String
+}
+
+struct NeedsYouPage: Codable { let items: [NeedsYouItem] }
 
 /// POST /api/messages/{id}/answer: your reply in the thread, and the decision as it is now.
 struct AnswerResult: Codable {
@@ -507,6 +540,8 @@ struct Changes: Codable {
     let openRequests: Int
     let openNotes: Int
     let macOnline: Bool
+    /// open decisions and questions waiting on you (GET /api/needs-you)
+    var needsYou: Int? = nil
 }
 
 struct ChannelChange: Codable, Hashable {

@@ -729,6 +729,27 @@ final class DecisionTests: XCTestCase {
         XCTAssertEqual(a.messageId, 1201)
     }
 
+    func testABadDecisionDoesntBreakThePost() throws {
+        var json: [String: Any] = ["id": 1, "channel_id": 3, "body": "hi", "kind": "message", "meta": [:],
+                                   "created_at": 1, "deleted": false, "reply_count": 0, "attachments": [],
+                                   "attachment_count": 0, "reactions": [], "mentions": []]
+        json["decision"] = "not an object"
+        let m = try API.decoder.decode(Message.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(m.decision?.options, [])
+    }
+
+    func testNeedsYouDecodes() throws {
+        let m = try message(open)
+        let json: [String: Any] = ["items": [["kind": "decision",
+                                              "message": try JSONSerialization.jsonObject(with: API.encoder.encode(m)),
+                                              "thread": ["id": 1115, "title": "Decision examples"],
+                                              "channel": ["id": 3, "name": "board-eng", "kind": "channel"]]]]
+        let page = try API.decoder.decode(NeedsYouPage.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(page.items.first?.isDecision, true)
+        XCTAssertEqual(page.items.first?.thread.title, "Decision examples")
+        XCTAssertEqual(page.items.first?.message.decision?.pick, 1)
+    }
+
     /// Yours to answer, someone else's, and answered (the PNG goes to the log as base64 too).
     @MainActor func testRenderDecisionCards() throws {
         let model = AppModel()
