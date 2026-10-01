@@ -29,6 +29,7 @@ import watchfiles
 
 from .. import __version__
 from . import pages, sequences, vault
+from . import machine as agent_machine
 from . import sessions as agent_sessions
 from . import usage as agent_usage
 from .client import Client, ServerError
@@ -821,6 +822,20 @@ class Agent:
                     log.warning("sessions: %s", e)
             self.stop.wait(3)
 
+    def metrics_loop(self) -> None:
+        """This machine's vital signs for the board's telemetry, a sample a minute (agent/machine.py)."""
+        while not self.stop.is_set():
+            try:
+                self.client._call("POST", "/api/agent/metrics", json={"machine": self.cfg.name,
+                                                                       "samples": [agent_machine.sample()]}, retries=1)
+            except ServerError as e:
+                if "-> 404" in str(e):
+                    return                   # a board from before machine telemetry
+                log.warning("metrics: %s", e)
+            except Exception as e:  # noqa: BLE001 - a failed reading mustn't stop the samples
+                log.warning("metrics: %s", e)
+            self.stop.wait(60)
+
     def usage_loop(self) -> None:
         """Report this machine's token use and working time (agent/usage.py) every minute: the
         buckets that changed, as totals, so a report that's sent twice counts once."""
@@ -968,6 +983,7 @@ class Agent:
             threads.append(threading.Thread(target=self.sessions_loop, daemon=True))
             threads.append(threading.Thread(target=self.lookups_loop, daemon=True))
             threads.append(threading.Thread(target=self.usage_loop, daemon=True))
+            threads.append(threading.Thread(target=self.metrics_loop, daemon=True))
         for t in threads:
             t.start()
         if once:

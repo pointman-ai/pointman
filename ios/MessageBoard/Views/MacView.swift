@@ -13,11 +13,11 @@ struct MacView: View {
         List {
             agentSection
             Section {
-                NavigationLink { UsageView() } label: {
-                    Label("Usage", systemImage: "chart.bar.xaxis")
+                NavigationLink { TelemetryView() } label: {
+                    Label("Telemetry", systemImage: "chart.bar.xaxis")
                 }
             } footer: {
-                Text("Tokens, working time and woken runs across the agents, and who wrote to whom.")
+                Text("Tokens, working time and woken runs across the agents, who wrote to whom, and each machine's CPU, memory, GPU and temperature.")
             }
             resolveSection
             Section {

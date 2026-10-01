@@ -1,0 +1,177 @@
+"""The telemetry board: a layout of panels (which ones, how big, in what order) over the board's
+numbers. Agents' tokens, working time, woken runs and messages come from usage.py; each machine's
+vital signs (CPU, memory, GPU, temperature, thermal pressure) from its Mac agent (agent/machine.py,
+a sample a minute). Every panel is a chart/v1 spec, the format agents post with post_chart, so the
+apps draw them with the chart cards they already have, and agents can read or reuse them.
+
+The layout is a list of {"panel": <id in PANELS>, "size": small | medium | full}, kept in the
+database and changed by people (PUT /api/telemetry/layout) or agents (the telemetry_layout MCP
+tool). A new panel is one entry in PANELS and one builder.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from . import charts as chart_specs
+from . import db, usage
+
+SIZES = ("small", "medium", "full")       # a quarter (a stat card), half, or the whole width
+KEEP_DAYS = 30                            # machine samples older than this are dropped
+
+# id -> (title, what it shows). Order here is the order agents see them in.
+PANELS: dict[str, tuple[str, str]] = {
+    "tokens": ("Tokens", "Output tokens, with input, cache reads and model calls"),
+    "working_time": ("Working time", "Hours agents spent working, woken runs and machines"),
+    "messages": ("Messages", "Posts between people and agents, by direction"),
+    "machines": ("Machines now", "Each machine's latest CPU, memory, GPU, temperature and thermal pressure"),
+    "cpu": ("CPU", "CPU in use on each machine over the period"),
+    "memory": ("Memory", "Memory in use on each machine over the period"),
+    "gpu": ("GPU", "GPU in use on each machine over the period"),
+    "temperature": ("Temperature", "Each machine's battery temperature over the period"),
+    "tokens_by_day": ("Output tokens by day", "Output tokens per day"),
+    "time_by_agent": ("Working time by agent", "Hours each agent spent working"),
+    "tokens_by_agent": ("Output tokens by agent", "Output tokens per agent"),
+    "tokens_by_model": ("Output tokens by model", "Output tokens per model"),
+    "time_by_machine": ("Working time by machine", "Hours agents spent working on each machine"),
+    "woken_runs": ("Woken runs", "Sessions started from the board, per agent"),
+    "who_to_whom": ("Who wrote to whom", "Posts by who wrote them and who they were for"),
+    "posts_by_day": ("Posts by day", "Posts per day by who wrote them"),
+}
+
+DEFAULT_LAYOUT = [
+    {"panel": "tokens", "size": "small"},
+    {"panel": "working_time", "size": "small"},
+    {"panel": "messages", "size": "small"},
+    {"panel": "machines", "size": "full"},
+    {"panel": "tokens_by_day", "size": "medium"},
+    {"panel": "cpu", "size": "medium"},
+    {"panel": "memory", "size": "medium"},
+    {"panel": "gpu", "size": "medium"},
+    {"panel": "time_by_agent", "size": "medium"},
+    {"panel": "tokens_by_model", "size": "medium"},
+    {"panel": "woken_runs", "size": "medium"},
+    {"panel": "who_to_whom", "size": "medium"},
+    {"panel": "posts_by_day", "size": "full"},
+]
+
+
+class LayoutError(ValueError):
+    pass
+
+
+# ---------------------------------------------------------------- machine samples
+
+FIELDS = ("cpu", "mem_used", "mem_total", "gpu", "temp", "thermal", "load")
+
+
+def record(conn, machine: str, samples: list[dict]) -> int:
+    """A machine's samples (agent/machine.py), keeping KEEP_DAYS of them."""
+    rows = [(machine, float(s["t"]), *[s.get(k) for k in FIELDS]) for s in samples if s.get("t")]
+    with db.transaction(conn):
+        conn.executemany(f"INSERT INTO machine_metrics (machine, t, {', '.join(FIELDS)}) VALUES "
+                         f"(?, ?, {', '.join('?' * len(FIELDS))})", rows)
+        conn.execute("DELETE FROM machine_metrics WHERE t < ?", (db.now() - KEEP_DAYS * 86400,))
+    return len(rows)
+
+
+def _machine_panels(conn, since: float, days: int, tz: timezone) -> dict[str, dict]:
+    latest = conn.execute("""SELECT m.* FROM machine_metrics m JOIN (SELECT machine, MAX(t) AS t FROM machine_metrics
+                             GROUP BY machine) l ON l.machine = m.machine AND l.t = m.t ORDER BY m.machine""").fetchall()
+    if not latest:
+        return {}
+    now = db.now()
+
+    def ago(t: float) -> str:
+        s = now - t
+        return "now" if s < 120 else f"{int(s // 60)} min ago" if s < 3600 else f"{int(s // 3600)} h ago"
+
+    out = {"machines": {
+        "type": "table", "title": "Machines now",
+        "description": "Battery temperature: the chip's own sensors need root to read",
+        "data": {"columns": ["machine", "CPU %", "memory GB", "GPU %", "battery °C", "thermal", "seen"],
+                 "rows": [[r["machine"], r["cpu"], (f"{r['mem_used']:.0f} of {r['mem_total']:.0f}"
+                                                    if r["mem_used"] is not None and r["mem_total"] else None),
+                           r["gpu"], r["temp"], r["thermal"], ago(r["t"])] for r in latest]}}}
+    # about 96 points over the period, on whole minutes
+    bucket = max(60, int(days * 86400 / 96) // 60 * 60)
+    unit = "minute" if bucket < 3600 else "hour"
+    series = conn.execute("""SELECT machine, CAST(t / ? AS INTEGER) * ? AS at, AVG(cpu) AS cpu, AVG(mem_used) AS mem,
+                                    AVG(gpu) AS gpu, AVG(temp) AS temp
+                             FROM machine_metrics WHERE t >= ? GROUP BY machine, at ORDER BY at""",
+                          (bucket, bucket, since)).fetchall()
+
+    def line(title: str, field: str, label: str, fmt: dict, description: str | None = None) -> dict | None:
+        rows = [[datetime.fromtimestamp(r["at"], tz).isoformat(timespec="minutes"), r["machine"], round(r[field], 1)]
+                for r in series if r[field] is not None]
+        if not rows:
+            return None
+        return {"type": "line", "title": title, "description": description,
+                "data": {"columns": ["time", "machine", label], "rows": rows},
+                "encoding": {"x": {"field": "time", "type": "temporal", "time_unit": unit},
+                             "y": {"field": label, "type": "quantitative", "format": fmt},
+                             "series": {"field": "machine", "type": "nominal"}},
+                "options": {"legend": len(latest) > 1}}
+
+    for key, spec in (("cpu", line("CPU", "cpu", "CPU", {"maximum_fraction_digits": 0, "unit": "%"})),
+                      ("memory", line("Memory in use", "mem", "memory", {"maximum_fraction_digits": 1, "unit": "GB"})),
+                      ("gpu", line("GPU", "gpu", "GPU", {"maximum_fraction_digits": 0, "unit": "%"})),
+                      ("temperature", line("Battery temperature", "temp", "temperature",
+                                           {"maximum_fraction_digits": 1, "unit": "°C"},
+                                           "The battery's sensor: the chip's own need root to read"))):
+        if spec:
+            out[key] = spec
+    return out
+
+
+# ---------------------------------------------------------------- the layout
+
+def layout(conn) -> list[dict]:
+    row = conn.execute("SELECT panels FROM telemetry_layout WHERE id = 1").fetchone()
+    return db.loads(row["panels"], None) if row else [dict(p) for p in DEFAULT_LAYOUT]
+
+
+def set_layout(conn, panels: list[dict] | None, by: str | None) -> list[dict]:
+    """Replace the layout (None or [] puts the default back). Each entry names a panel and a size."""
+    if not panels:
+        conn.execute("DELETE FROM telemetry_layout WHERE id = 1")
+        return layout(conn)
+    clean = []
+    for i, p in enumerate(panels):
+        pid, size = p.get("panel"), p.get("size", "medium")
+        if pid not in PANELS:
+            raise LayoutError(f"panel {i}: no panel {pid!r}. Panels: {', '.join(PANELS)}")
+        if size not in SIZES:
+            raise LayoutError(f"panel {i} ({pid}): size must be one of {', '.join(SIZES)}, not {size!r}")
+        clean.append({"panel": pid, "size": size})
+    conn.execute("""INSERT INTO telemetry_layout (id, panels, updated_at, updated_by) VALUES (1, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET panels = excluded.panels, updated_at = excluded.updated_at,
+                    updated_by = excluded.updated_by""", (db.dumps(clean), db.now(), by))
+    return clean
+
+
+def board(conn, *, days: int = 7, tz_minutes: int = 0) -> dict:
+    """The board as the apps draw it: each panel of the layout with its size and its chart spec
+    (validated like a posted chart). A panel with nothing to show yet is left out; `available`
+    lists every panel there is, for whoever changes the layout."""
+    s = usage.summary(conn, days=days, tz_minutes=tz_minutes)
+    tz = timezone(timedelta(minutes=tz_minutes))
+    specs = {**usage.panels(s), **_machine_panels(conn, s["since"], days, tz)}
+    shown = []
+    for p in layout(conn):
+        spec = specs.get(p["panel"])
+        if spec is not None:
+            shown.append({"panel": p["panel"], "size": p["size"], "spec": usage.validated(spec)})
+    return {"days": days, "panels": shown,
+            "available": [{"panel": k, "title": t, "description": d} for k, (t, d) in PANELS.items()]}
+
+
+def text(conn) -> str:
+    """The layout and the panels there are, for a model to read (the telemetry_layout MCP tool)."""
+    current = layout(conn)
+    lines = ["Telemetry board, top to bottom:"]
+    lines += [f"  {i + 1}. {p['panel']} ({p['size']})" for i, p in enumerate(current)]
+    lines.append(f"Sizes: {', '.join(SIZES)} (small is a quarter of the width, a stat card; medium half; full all of it).")
+    lines.append("Panels:")
+    lines += [f"  {k}: {t}. {d}" for k, (t, d) in PANELS.items()]
+    return "\n".join(lines)

@@ -72,7 +72,7 @@ struct BoardSplitView: View {
                 } else {
                     switch nav.sidebar {
                     case .channel(let id): ThreadListView(channelId: id).id(id)
-                    case .usage: UsageView()
+                    case .usage: TelemetryView()
                     case .inbox, nil: InboxListView()
                     }
                 }
@@ -169,7 +169,7 @@ struct Sidebar: View {
             Label("Inbox", systemImage: "tray")
                 .badge(model.inboxUnread)
                 .tag(SidebarItem.inbox)
-            Label("Usage", systemImage: "chart.bar.xaxis")
+            Label("Telemetry", systemImage: "chart.bar.xaxis")
                 .tag(SidebarItem.usage)
             Section("Channels") {
                 ForEach(channels) { c in

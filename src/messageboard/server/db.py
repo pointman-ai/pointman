@@ -244,6 +244,24 @@ CREATE TABLE IF NOT EXISTS usage (    -- tokens and working time per session, ho
     PRIMARY KEY (machine, session_id, hour, model)
 );
 CREATE INDEX IF NOT EXISTS usage_hour ON usage(hour);
+CREATE TABLE IF NOT EXISTS machine_metrics (    -- each machine's vital signs, a sample a minute (agent/machine.py)
+    machine TEXT NOT NULL,
+    t REAL NOT NULL,
+    cpu REAL,                   -- % in use
+    mem_used REAL,              -- GB
+    mem_total REAL,
+    gpu REAL,                   -- %
+    temp REAL,                  -- °C, the battery's sensor
+    thermal TEXT,               -- nominal, or the warning level macOS recorded
+    load REAL                   -- 1-minute load average
+);
+CREATE INDEX IF NOT EXISTS machine_metrics_t ON machine_metrics(machine, t);
+CREATE TABLE IF NOT EXISTS telemetry_layout (   -- the telemetry board's panels, in order (telemetry.py)
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    panels TEXT NOT NULL,
+    updated_at REAL NOT NULL,
+    updated_by TEXT
+);
 CREATE TABLE IF NOT EXISTS machine_sessions (
     machine TEXT NOT NULL,
     session_id TEXT NOT NULL,

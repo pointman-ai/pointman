@@ -197,6 +197,14 @@ struct API {
 
     /// The usage dashboard (GET /api/usage): the board's numbers as chart specs, decoded as a
     /// posted chart is (the spec keeps its own key names, not the API's snake case).
+    /// The telemetry board: its panels in order, each with a size and a chart spec (in this device's time zone).
+    func telemetry(days: Int) async throws -> [TelemetryPanel] {
+        struct Page: Decodable { let panels: [TelemetryPanel] }
+        let data = try await fetch(request("GET", "/api/telemetry", query: [
+            "days": String(days), "tz": String(TimeZone.current.secondsFromGMT() / 60)]))
+        return try JSONDecoder().decode(Page.self, from: data).panels
+    }
+
     func usageCharts(days: Int) async throws -> [ChartSpec] {
         struct Page: Decodable { let charts: [ChartSpec] }
         let data = try await fetch(request("GET", "/api/usage", query: [

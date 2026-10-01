@@ -19,6 +19,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
 from . import board, charts, db, sessions, spawning, vault
+from . import telemetry as telemetry_board
 from . import usage as telemetry
 
 INSTRUCTIONS = """\
@@ -916,6 +917,20 @@ def build(ctx) -> MCPServer:
         spent working, woken runs, and how many messages went between people and agents."""
         async with session(context) as (conn, p, url):
             return telemetry.text(telemetry.summary(conn, days=max(1, min(days, 90))))
+
+    @mcp.tool()
+    async def telemetry_layout(context: Context, panels: list[dict] | None = None) -> str:
+        """The telemetry board's layout, top to bottom, and every panel there is (tokens, working time,
+        messages, each machine's CPU, memory, GPU and temperature, ...). To change it, pass the whole
+        new layout: panels=[{"panel": "cpu", "size": "medium"}, ...], sizes small (a stat card),
+        medium (half the width) or full; panels=[] puts the default back. The apps show it as Telemetry."""
+        async with session(context) as (conn, p, url):
+            if panels is not None:
+                try:
+                    telemetry_board.set_layout(conn, panels, p.handle)
+                except telemetry_board.LayoutError as e:
+                    raise ToolError(str(e)) from e
+            return telemetry_board.text(conn)
 
     @mcp.tool()
     async def list_members(context: Context) -> str:

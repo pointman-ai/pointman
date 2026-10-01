@@ -35,7 +35,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, board, db, mcp_tools, push, sessions, skill, spawning, usage, vault
+from . import admin, board, db, mcp_tools, push, sessions, skill, spawning, telemetry, usage, vault
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -194,6 +194,15 @@ class SessionsIn(BaseModel):
 class UsageIn(BaseModel):
     machine: str
     rows: list[dict[str, Any]] = Field(default=[], max_length=20000)   # usage.record's buckets
+
+
+class MetricsIn(BaseModel):
+    machine: str
+    samples: list[dict[str, Any]] = Field(default=[], max_length=2000)   # agent/machine.py samples
+
+
+class LayoutIn(BaseModel):
+    panels: list[dict[str, Any]] = Field(default=[], max_length=60)     # [{"panel": id, "size": ...}]; [] = default
 
 
 class LookupAnswersIn(BaseModel):
@@ -2146,6 +2155,26 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def report_usage(body: UsageIn, p: Principal = Depends(agent), conn=Depends(get_db)):
         """A machine's token use and working time per session, hour and model (agent/usage.py)."""
         return {"recorded": usage.record(conn, body.machine, body.rows)}
+
+    @app.post("/api/agent/metrics")
+    def report_metrics(body: MetricsIn, p: Principal = Depends(agent), conn=Depends(get_db)):
+        """A machine's vital signs: CPU, memory, GPU, temperature (agent/machine.py)."""
+        return {"recorded": telemetry.record(conn, body.machine, body.samples)}
+
+    @app.get("/api/telemetry")
+    def get_telemetry(days: int = Query(7, ge=1, le=90), tz: int = Query(0, ge=-840, le=840),
+                      p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """The telemetry board: its panels in order, each with a size and a chart spec, and every
+        panel there is (telemetry.py)."""
+        return telemetry.board(conn, days=days, tz_minutes=tz)
+
+    @app.put("/api/telemetry/layout")
+    def set_telemetry_layout(body: LayoutIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """Which panels the telemetry board shows, at what size, in what order ([] for the default)."""
+        try:
+            return {"panels": telemetry.set_layout(conn, body.panels, p.handle)}
+        except telemetry.LayoutError as e:
+            raise HTTPException(400, str(e)) from e
 
     @app.get("/api/usage")
     def get_usage(days: int = Query(7, ge=1, le=90), tz: int = Query(0, ge=-840, le=840),
