@@ -70,7 +70,9 @@ class LocalMCP:
         self.fixed, self.machine, self.cache = session, machine, cache
         self.out = out or sys.stdout
         self.lock = threading.Lock()
-        self.http = http or httpx.Client(base_url=self.url, timeout=httpx.Timeout(130, connect=10))
+        # a tool call may wait on core for up to 5 minutes (share_file's wait_seconds), so reads wait
+        # longer than that; connecting, and the tool list, give up much sooner (core.timeout)
+        self.http = http or httpx.Client(base_url=self.url, timeout=httpx.Timeout(330, connect=10))
         self.ids = itertools.count(1)
 
     def session_id(self) -> str | None:
