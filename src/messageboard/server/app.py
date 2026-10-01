@@ -51,6 +51,12 @@ REQUEST_KINDS = {"publish", "resolve_render", "resolve_still", "rescan"}
 ONLINE_SECONDS = 90
 
 
+def plain_image(kind: str, roles: list[str], mimes: list[str | None]) -> bool:
+    """One image file sent as it is (share_file as_is, kind 'other', role 'file'): still an image,
+    which the apps can only draw when it's marked as one."""
+    return kind == "other" and roles == ["file"] and (mimes[0] or "") in RESIZABLE
+
+
 def default_data_dir() -> Path:
     if data := env("DATA"):
         return Path(data).expanduser()
@@ -462,6 +468,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
         task = asyncio.create_task(janitor())
         router = asyncio.create_task(shadow_routing())
+        asyncio.get_running_loop().run_in_executor(None, adopt_plain_images)
         # the MCP app is mounted, and mounted apps don't get lifespan events: run its manager here
         try:
             async with app.state.mcp.session_manager.run():
@@ -907,19 +914,61 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             return None
         return renditions.get(sha, snap(width), lambda: original_file(sha, row["size"] or 0))
 
-    def warm_renditions(shas: list[str]) -> None:
-        """Make the screen-size version of newly published images, so the first look is quick."""
+    def warm_renditions(shas: list[str], wait: bool = False) -> None:
+        """Make the screen-size version of newly published images, so the first look is quick, and
+        record their size where the publisher didn't (an image sent as it is)."""
         def run():
             conn = db.connect(db_path)
             try:
                 for sha in shas:
                     try:
                         rendition(conn, sha, 1280)
+                        fill_size(conn, sha)
                     except Exception:
                         log.exception("couldn't pre-make a rendition of %s", sha[:12])
             finally:
                 conn.close()
-        threading.Thread(target=run, name="renditions", daemon=True).start()
+        t = threading.Thread(target=run, name="renditions", daemon=True)
+        t.start()
+        if wait:
+            t.join()
+
+    def fill_size(conn, sha: str) -> None:
+        if not conn.execute("SELECT 1 FROM files WHERE sha256 = ? AND width IS NULL", (sha,)).fetchone():
+            return
+        from PIL import Image
+
+        size = conn.execute("SELECT size FROM blobs WHERE sha256 = ?", (sha,)).fetchone()
+        with original_file(sha, (size[0] if size else 0) or 0) as src, Image.open(src) as im:
+            w, h = im.size
+            if im.getexif().get(0x0112, 1) in (5, 6, 7, 8):       # rotated a quarter turn: as shown, it's the other way
+                w, h = h, w
+        conn.execute("UPDATE files SET width = ?, height = ? WHERE sha256 = ? AND width IS NULL", (w, h, sha))
+
+    def adopt_plain_images() -> None:
+        """Images published as plain files before publishing knew better (share_file as_is): made
+        images like any other, with their size and screen version. At start, once each."""
+        marks = ",".join("?" * len(RESIZABLE))
+        conn = db.connect(db_path)
+        try:
+            rows = conn.execute(f"""SELECT f.id, f.sha256, f.version_id, v.asset_id FROM files f
+                                    JOIN versions v ON v.id = f.version_id JOIN assets a ON a.id = v.asset_id
+                                    WHERE a.kind = 'other' AND f.role = 'file' AND f.mime IN ({marks})
+                                      AND (SELECT COUNT(*) FROM files g WHERE g.version_id = f.version_id) = 1""",
+                                tuple(RESIZABLE)).fetchall()
+            with db.transaction(conn):
+                for r in rows:
+                    conn.execute("UPDATE files SET role = 'image' WHERE id = ?", (r["id"],))
+                    conn.execute("UPDATE assets SET kind = 'image' WHERE id = ? AND latest_version_id = ?",
+                                 (r["asset_id"], r["version_id"]))
+        finally:
+            conn.close()
+        if rows:
+            log.info("%d images published as plain files are images now", len(rows))
+            warm_renditions(list(dict.fromkeys(r["sha256"] for r in rows)))
+
+    app.state.adopt_plain_images = adopt_plain_images
+    app.state.warm_renditions = warm_renditions
 
     # Published HTML is untrusted: it runs in a sandbox with an opaque origin, so it
     # can't read the web viewer's token or call the API as the viewer.
@@ -1161,7 +1210,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             asset_id, version_id, number, deduped = insert_version(conn, body, p)
         message_id = announce_publish(conn, asset_id, version_id, p, body, deduped=deduped)
         if not deduped:
-            images = [f.sha256 for f in body.files if f.role == "image" and (f.mime or "") in RESIZABLE]
+            marks = ",".join("?" * len(RESIZABLE))
+            images = [r[0] for r in conn.execute(f"SELECT sha256 FROM files WHERE version_id = ? AND role = 'image' "
+                                                  f"AND mime IN ({marks})", (version_id, *RESIZABLE))]
             if images:
                 warm_renditions(images)
             title = body.asset.get("title") or body.asset["path"].rsplit("/", 1)[-1]
@@ -1181,9 +1232,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             raise HTTPException(400, f"unknown kind {kind!r}")
         if not body.files:
             raise HTTPException(400, "a version needs at least one file")
+        roles = [f.role for f in body.files]
+        if plain_image(kind, roles, [f.mime for f in body.files]):
+            kind, roles = "image", ["image"]
         slug = body.project["slug"]
         path, title = body.asset["path"], body.asset.get("title") or body.asset["path"].rsplit("/", 1)[-1]
-        fingerprint = hashlib.sha1(json.dumps(sorted((f.role, f.path or "", f.sha256) for f in body.files))
+        fingerprint = hashlib.sha1(json.dumps(sorted((r, f.path or "", f.sha256) for r, f in zip(roles, body.files)))
                                    .encode()).hexdigest()
         t = db.now()
         missing = [f.sha256 for f in body.files
@@ -1210,10 +1264,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
             (asset_id, number, t, body.caption, db.dumps(body.source), db.dumps(body.meta or {}),
              fingerprint, body.by or p.handle)).lastrowid
-        for f in body.files:
+        for role, f in zip(roles, body.files):
             conn.execute("""INSERT INTO files (version_id, role, sha256, name, path, mime, size, width, height, duration)
                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                         (version_id, f.role, f.sha256, f.name, f.path, f.mime, f.size, f.width, f.height,
+                         (version_id, role, f.sha256, f.name, f.path, f.mime, f.size, f.width, f.height,
                           f.duration))
         conn.execute("UPDATE assets SET latest_version_id = ?, updated_at = ?, title = ?, kind = ? WHERE id = ?",
                      (version_id, t, title, kind, asset_id))
