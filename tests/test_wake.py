@@ -556,3 +556,20 @@ def test_a_post_in_a_running_sessions_thread_goes_into_it(world, monkeypatch):
     runs = http.get("/api/runs", headers=james).json()
     assert sorted((r["trigger_message_id"], r["status"]) for r in runs) == [(root["id"], "done"), (other["id"], "done")]
     assert len((tmp / "calls.log").read_text().splitlines()) == 2
+
+
+def test_a_live_run_that_dies_at_once_is_reported_failed(world, monkeypatch):
+    """If Claude Code exits before taking its prompt, the run still ends as failed in the thread,
+    rather than staying 'running' with the waker stuck."""
+    http, james, waker, tmp = world["http"], world["james"], world["waker"], world["tmp"]
+    dead = tmp / "dead-claude"
+    dead.write_text("#!/bin/bash\necho 'no such flag' >&2\nexit 2\n")
+    dead.chmod(0o755)
+    waker.cfg.claude = str(dead)
+    monkeypatch.setattr(wake, "send_user", lambda proc, text: (_ for _ in ()).throw(BrokenPipeError(32, "Broken pipe")))
+    ch = general(http, james)
+    http.post(f"/api/channels/{ch}/messages", json={"body": "@scene anything"}, headers=james)
+    waker.tick()
+    settle(waker)
+    run = http.get("/api/runs", headers=james).json()[0]
+    assert run["status"] == "failed" and "no such flag" in run["error"]

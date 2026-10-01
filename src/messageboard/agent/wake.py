@@ -737,7 +737,10 @@ class Waker:
                                     stdin=subprocess.PIPE if live else subprocess.DEVNULL,
                                     env=environ, start_new_session=True)
         if live:
-            send_user(proc, text)
+            try:
+                send_user(proc, text)
+            except (OSError, ValueError) as e:   # it died at once: reaped below as failed, with its stderr
+                log.warning("wake: couldn't give @%s's run %s its prompt: %s", agent.handle, run["id"], e)
         if not session:
             self.state.set(key, session_id)
         continues = session["session_id"] if session else existing      # the session this run carries on, if any
