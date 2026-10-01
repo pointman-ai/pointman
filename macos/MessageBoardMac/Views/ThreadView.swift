@@ -56,6 +56,7 @@ struct ThreadView: View {
                                 if reacting && postsFocused && m.id == selected { ReactKeysHint().padding(.trailing, 16) }
                             }
                             .id(m.id)
+                            .onAppear { if m.id == posts.last?.id { Perf.end("thread", "\(posts.count) posts") } }
                     }
                     ForEach(model.outbox[threadId] ?? []) { post in
                         OutgoingRow(post: post, me: model.me,
@@ -207,7 +208,7 @@ struct ThreadView: View {
                 break                                   // the composer, the scroll view and the list
             }
         }
-        .task { await load() }
+        .task { Perf.start("thread"); showCached(); await load() }
         // only while the window is in front: loading marks it read, which a hidden thread mustn't do
         .onChange(of: thread.map { model.channelRevs[$0.channelId] }) { _, _ in Task { await load() } }
         .onChange(of: active) { _, now in if now == .key { Task { await load() } } }
@@ -262,12 +263,23 @@ struct ThreadView: View {
         .padding(.horizontal, 16).padding(.top, 10)
     }
 
+    /// What this thread showed last, or was fetched ahead, on screen at once (ScreenCache.swift);
+    /// load() refreshes it underneath.
+    private func showCached() {
+        guard posts.isEmpty, let t = model.threadCache[threadId] else { return }
+        firstUnread = ReadPlace.firstUnread(in: t.posts, unread: t.thread.unread, me: model.me?.id)
+        newCount = t.thread.unread
+        thread = t.thread
+        posts = t.posts
+        present = t.present ?? []
+    }
+
     private func load() async {
         guard let api = model.api else { return }
         do {
             let t = try await api.forumThread(threadId)
-            if readUpTo == 0, let first = ReadPlace.firstUnread(in: t.posts, unread: t.thread.unread, me: model.me?.id) {
-                firstUnread = first            // before this load marks it read
+            if readUpTo == 0 {                 // before this load marks it read
+                firstUnread = ReadPlace.firstUnread(in: t.posts, unread: t.thread.unread, me: model.me?.id)
                 newCount = t.thread.unread
             }
             if t.thread != thread { thread = t.thread }
@@ -281,6 +293,10 @@ struct ThreadView: View {
             let active = (try? await api.activeRuns(channel: t.thread.channelId))?.filter { $0.threadId == t.thread.id } ?? []
             if active != runs { runs = active }
             failure = nil
+            var seen = t                       // kept for next time, as read
+            seen.thread.unread = 0
+            seen.thread.mentions = 0
+            model.remember(seen)
             if self.active == .key || readUpTo == 0, let last = t.posts.last?.id, last > readUpTo {
                 readUpTo = last
                 try? await api.markThreadRead(threadId, upTo: last)

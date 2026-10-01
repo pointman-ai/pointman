@@ -29,7 +29,10 @@ compile it.
 
 1. **Every action answers within 100 ms.** Show a pressed state at once, progress after 400 ms,
    and real progress (a number) after 2 s. A failure shows where it happened, with Retry. No
-   `try?` on anything the user did. *(Doherty)*
+   `try?` on anything the user did. From Bali a round trip to the board is about 220 ms, so a
+   screen never waits for one: it opens with what it showed last, or what was fetched ahead
+   (`Support/ScreenCache.swift`), and refreshes underneath. Time new screens with `Perf.start` /
+   `Perf.end` (`Support/Perf.swift`; `testPerfTour` in the iPhone UI tests). *(Doherty)*
 2. **Hit areas are at least 44 × 44 pt on the iPhone and 24 × 24 pt on the Mac.** On the Mac,
    give them a hover state and the hand cursor: `.hoverTarget()` on an icon button does all
    three, `.clickable()` alone is for text links. *(Fitts)*

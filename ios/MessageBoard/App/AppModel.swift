@@ -43,6 +43,14 @@ final class AppModel {
     var threadMedia: [Int: [ThreadMedia]] = [:]
     /// replies on their way to the board, or that didn't get there, by thread (Outbox.swift)
     var outbox: [Int: [OutgoingPost]] = [:]
+    // What each screen showed last (ScreenCache.swift): it opens with that at once, under 100 ms,
+    // and refreshes underneath. Not observed: a refresh mustn't redraw every screen.
+    @ObservationIgnored var threadCache: [Int: ThreadDetail] = [:]
+    @ObservationIgnored var threadCacheOrder: [Int] = []
+    @ObservationIgnored var channelCache: [Int: [ForumThread]] = [:]
+    @ObservationIgnored var inboxCache: InboxPage?
+    @ObservationIgnored var needsYouCache: [NeedsYouItem]?
+    @ObservationIgnored var prefetching: Set<Int> = []
     private var lastChanges: Changes?
 
     /// "Moved to board.aurelio.ai" after following the board to its new address.
@@ -89,6 +97,12 @@ final class AppModel {
             paths[tab, default: []].append(.thread(args.integer(forKey: "DailiesThread")))
         }
         #endif
+    }
+
+    /// A model on one board, without pairing (tests and benchmarks).
+    convenience init(api: API) {
+        self.init()
+        self.api = api
     }
 
     var isPaired: Bool { api != nil }
@@ -177,7 +191,9 @@ final class AppModel {
             async let who = needMe ? (try? await api.whoami())?.member : nil
             async let people = needMembers ? (try? await api.members()) : nil
             channels = try await chans
+            let before = inboxUnread
             inboxUnread = try await unread
+            prefetchLists(inboxChanged: inboxUnread != before)
             if let w = await who { me = w }
             if let p = await people {
                 membersLoaded = Date()

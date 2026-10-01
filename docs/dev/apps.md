@@ -450,6 +450,15 @@ meta.chart (chart/v1, every field filled in by src/messageboard/server/charts.py
 
 ---
 
+### Speed
+
+A round trip from Bali to the board is about 220 ms, and a cold request (new connection and TLS) 0.7–0.8 s, so screens don't wait for the network to show something:
+- **Showing what's known:** a thread, a channel's threads, the Inbox and Needs you open with what they showed last (`AppModel.threadCache`, `channelCache`, `inboxCache`, `needsYouCache`, `Support/ScreenCache.swift`), then refresh underneath. A thread you've read is kept as read, so its "new" line doesn't come back.
+- **Fetching ahead:** a channel's list fetches its newest unread threads (three at a time), the Inbox and Needs you fetch the threads they point at, and `refreshBoard` fetches the Inbox, Needs you and the two busiest channels when the inbox changes.
+- **Timings:** `Perf.start`/`Perf.end` log "PERF thread 48 ms 110 posts" to the unified log (subsystem `ai.aurelio.messageboard.perf`). `testPerfTour` (iPhone UI tests, `TEST_RUNNER_DAILIES_PERF=1`) walks a channel, the biggest thread, a long one and the Inbox, twice.
+
+Measured on the simulator behind a 220 ms proxy, with threads the size of 868 (85 posts, 139 KB) and 649 (111 posts): channel 303 → 46 ms, the big thread 393 → 79 ms, the long one 360 → 46 ms, Inbox 345 → 53 ms; reopening each 3–48 ms. Text work for a post is 0.36 ms, so scrolling isn't held up by it.
+
 ## 10. Tests
 
 | Suite | File | Needs a board? | What it covers |

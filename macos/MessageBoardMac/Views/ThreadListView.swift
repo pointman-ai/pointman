@@ -28,6 +28,7 @@ struct ThreadListView: View {
             }
             ForEach(threads) { t in
                 ThreadRow(thread: t).tag(t.id)
+                    .onAppear { if t.id == threads.first?.id { Perf.end("channel", "\(threads.count) threads") } }
                     .contextMenu {
                         Button("Copy Link for Agents") {
                             Pasteboard.copy("messageboard://thread/\(t.id)")
@@ -101,7 +102,11 @@ struct ThreadListView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             if loaded, let failure { StaleBanner(failure: failure) { await load() } }
         }
-        .task { await load() }
+        .task {
+            Perf.start("channel")
+            if threads.isEmpty, let cached = model.channelCache[channelId] { threads = cached }   // at once
+            await load()
+        }
         .onChange(of: model.channelRevs[channelId]) { _, _ in Task { await load() } }
         .onReceive(NotificationCenter.default.publisher(for: .refresh)) { _ in Task { await load() } }
         .task {
@@ -124,6 +129,8 @@ struct ThreadListView: View {
             let older = threads.filter { !fresh.contains($0.id) && ($0.lastPostId ?? 0) < (p.threads.last?.lastPostId ?? 0) }
             let merged = p.threads + older
             if merged != threads { threads = merged }
+            model.channelCache[channelId] = merged
+            model.prefetch(threads: merged.filter { $0.unread > 0 }.map { ($0.id, $0.lastPostId) })
             if !loaded { hasMore = p.hasMore }
             loaded = true
             failure = nil
@@ -261,6 +268,7 @@ struct InboxListView: View {
             ForEach(items) { item in
                 InboxRow(item: item, channel: model.channels.first { $0.id == item.message.channelId }?.title ?? "")
                     .tag(item.id)
+                    .onAppear { if item.id == items.first?.id { Perf.end("inbox", "\(items.count) items") } }
             }
         }
         .listStyle(.inset)
@@ -305,6 +313,10 @@ struct InboxListView: View {
         .onChange(of: model.changeEtag) { _, _ in Task { await load() } }
         .onChange(of: active) { _, now in if now == .key { Task { await load() } } }
         .onReceive(NotificationCenter.default.publisher(for: .refresh)) { _ in Task { await load() } }
+        .onAppear {
+            Perf.start("inbox")
+            if items.isEmpty, let cached = model.inboxCache { items = cached.items }   // at once
+        }
         .task {
             while !Task.isCancelled {
                 await load()
@@ -318,6 +330,8 @@ struct InboxListView: View {
         do {
             let page = try await api.inbox()
             if page.items != items { items = page.items }
+            model.inboxCache = page
+            model.prefetch(threads: page.items.map { ($0.threadId ?? $0.message.threadId ?? $0.message.id, nil) })
             failure = nil
             loaded = true
             // seen while the window is in front; the unread dots stay until the next load
@@ -402,6 +416,7 @@ struct NeedsYouListView: View {
         })) {
             ForEach(items) { item in
                 NeedsYouRow(item: item).tag(item.id)
+                    .onAppear { if item.id == items.first?.id { Perf.end("needs-you", "\(items.count) items") } }
                     .contextMenu { Button("Done") { Task { await done(item) } } }
             }
         }
@@ -449,6 +464,10 @@ struct NeedsYouListView: View {
         }
         .onChange(of: model.changeEtag) { _, _ in Task { await load() } }
         .onReceive(NotificationCenter.default.publisher(for: .refresh)) { _ in Task { await load() } }
+        .onAppear {
+            Perf.start("needs-you")
+            if items.isEmpty, let cached = model.needsYouCache { items = cached }   // at once
+        }
         .task {
             while !Task.isCancelled {
                 await load()
@@ -462,6 +481,8 @@ struct NeedsYouListView: View {
         do {
             let fresh = try await api.needsYou()
             if fresh != items { items = fresh }
+            model.needsYouCache = fresh
+            model.prefetch(threads: fresh.map { ($0.thread.id, nil) })
             failure = nil
             loaded = true
         } catch { failure = LoadFailure(error) }

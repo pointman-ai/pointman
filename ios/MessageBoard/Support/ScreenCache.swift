@@ -1,0 +1,59 @@
+import Foundation
+
+// Every action answers within 100 ms (ui-rules.md, rule 1), and from Bali a round trip to the board
+// is about 220 ms: so a screen opens with what it showed last, at once, and refreshes underneath.
+// The threads you're likely to open next (the newest unread ones in a channel, the ones your inbox
+// points at) are fetched ahead, so even a first open is instant. Shared with the Mac.
+
+extension AppModel {
+    static let threadCacheLimit = 30
+
+    /// Keep a thread as it was last loaded (the oldest go past the limit).
+    func remember(_ detail: ThreadDetail) {
+        let id = detail.thread.id
+        threadCache[id] = detail
+        threadCacheOrder.removeAll { $0 == id }
+        threadCacheOrder.append(id)
+        while threadCacheOrder.count > Self.threadCacheLimit {
+            threadCache[threadCacheOrder.removeFirst()] = nil
+        }
+    }
+
+    /// Fetch threads ahead (at most three at a time), skipping ones already up to date.
+    func prefetch(threads: [(id: Int, lastPostId: Int?)]) {
+        guard let api else { return }
+        let wanted = threads.filter { t in
+            !prefetching.contains(t.id)
+                && (threadCache[t.id].map { $0.posts.last?.id ?? 0 < (t.lastPostId ?? 0) } ?? true)
+        }.prefix(3)
+        for t in wanted {
+            prefetching.insert(t.id)
+            Task(priority: .utility) {
+                defer { prefetching.remove(t.id) }
+                if let detail = try? await api.forumThread(t.id) { remember(detail) }
+            }
+        }
+    }
+}
+
+extension AppModel {
+    /// The inbox, Needs you and the two busiest channels ahead (after launch, and when the inbox
+    /// changes), so even their first open is instant.
+    func prefetchLists(inboxChanged: Bool) {
+        guard let api else { return }
+        if inboxCache == nil || inboxChanged {
+            Task(priority: .utility) {
+                async let inbox = try? api.inbox()
+                async let needs = try? api.needsYou()
+                if let i = await inbox { inboxCache = i }
+                if let n = await needs { needsYouCache = n }
+            }
+        }
+        let busiest = channels.filter { !$0.isDM && channelCache[$0.id] == nil }.sorted { $0.activity > $1.activity }.prefix(2)
+        for c in busiest {
+            Task(priority: .utility) {
+                if channelCache[c.id] == nil, let page = try? await api.threads(in: c.id) { channelCache[c.id] = page.threads }
+            }
+        }
+    }
+}

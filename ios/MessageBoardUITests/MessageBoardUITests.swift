@@ -366,6 +366,43 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "mac-files")
     }
 
+    /// Tap-to-content on James's paths (with DAILIES_PERF set): a channel, the biggest thread, a
+    /// long thread scrolled hard, then the Inbox, each twice. The app logs each timing ("PERF …",
+    /// Support/Perf.swift); scroll hitches are measured here.
+    func testPerfTour() throws {
+        guard env["DAILIES_PERF"] != nil else { throw XCTSkip("set TEST_RUNNER_DAILIES_PERF=1") }
+        let app = try launch(["-DailiesTab", "board"])
+        for round in 0..<2 {
+            let channel = app.staticTexts["board-eng"].firstMatch
+            XCTAssertTrue(channel.waitForExistence(timeout: 15))
+            channel.tap()
+            let big = app.staticTexts["Architecture"].firstMatch
+            XCTAssertTrue(big.waitForExistence(timeout: 15))
+            big.tap()
+            XCTAssertTrue(app.descendants(matching: .any)["composer"].waitForExistence(timeout: 15))
+            Thread.sleep(forTimeInterval: 2)
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+            let long = app.staticTexts["UI/UX"].firstMatch
+            XCTAssertTrue(long.waitForExistence(timeout: 15))
+            long.tap()
+            Thread.sleep(forTimeInterval: 2)
+            if round == 1 {
+                let options = XCTMeasureOptions()
+                options.iterationCount = 3
+                measure(metrics: [XCTOSSignpostMetric.scrollDecelerationMetric], options: options) {
+                    app.swipeDown(velocity: .fast)
+                    app.swipeUp(velocity: .fast)
+                }
+            }
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+            app.tabBars.buttons["Inbox"].tap()
+            Thread.sleep(forTimeInterval: 2)
+            app.tabBars.buttons["Board"].tap()
+            Thread.sleep(forTimeInterval: 1)
+        }
+    }
+
     /// A post's actions on the phone (DAILIES_THREAD: a thread whose last post is someone else's,
     /// "…swipe me right…"): scrolling still works with every post swipeable, swiping a post right
     /// puts its author's @handle in the reply box, and a long-press offers reply, copy and reactions.

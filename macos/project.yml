@@ -65,6 +65,10 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/PostActions.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/Perf.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Support/ScreenCache.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/Pins.swift
         group: Shared
       - path: ../ios/MessageBoard/Viewers/PlayerModel.swift

@@ -139,6 +139,7 @@ struct CategoryView: View {
             ForEach(threads) { t in
                 NavigationLink(value: Route.thread(t.id)) { ThreadRow(thread: t) }
                     .listRowBackground(t.id == focus ? Color.accentColor.opacity(0.08) : nil)
+                    .onAppear { if t.id == threads.first?.id { Perf.end("channel", "\(threads.count) threads") } }
             }
             if hasMore {
                 ProgressView().frame(maxWidth: .infinity).task { await loadMore() }
@@ -178,7 +179,11 @@ struct CategoryView: View {
         }
         .sheet(isPresented: $newThread) { NewThreadSheet(channelId: channelId) }
         .refreshable { await load() }
-        .task { await load() }
+        .task {
+            Perf.start("channel")
+            if threads.isEmpty, let cached = model.channelCache[channelId] { threads = cached }   // at once
+            await load()
+        }
         .onChange(of: model.channelRevs[channelId]) { _, _ in if onScreen { Task { await load() } } }
         .onAppear { if loaded { Task { await load() } }; onScreen = true }
         .onDisappear { onScreen = false }
@@ -202,6 +207,8 @@ struct CategoryView: View {
             let older = threads.filter { !fresh.contains($0.id) && ($0.lastPostId ?? 0) < (p.threads.last?.lastPostId ?? 0) }
             let merged = p.threads + older
             if merged != threads { threads = merged }
+            model.channelCache[channelId] = merged
+            model.prefetch(threads: merged.filter { $0.unread > 0 }.map { ($0.id, $0.lastPostId) })
             if !loaded { hasMore = p.hasMore }
             loaded = true
             failure = nil
@@ -385,6 +392,7 @@ struct ThreadView: View {
                                    onEdit: { editing = m; editText = m.body },
                                    onDelete: { deleting = m })
                             .id(m.id)
+                            .onAppear { if m.id == posts.last?.id { Perf.end("thread", "\(posts.count) posts") } }
                     }
                     ForEach(model.outbox[threadId] ?? []) { post in
                         OutgoingRow(post: post, me: model.me,
@@ -481,7 +489,7 @@ struct ThreadView: View {
         } message: { _ in
             Text("It can't be undone.")
         }
-        .task { await load() }
+        .task { Perf.start("thread"); showCached(); await load() }
         // only while on screen: loading marks it read, which a covered thread mustn't do
         .onChange(of: thread.map { model.channelRevs[$0.channelId] }) { _, _ in if onScreen { Task { await load() } } }
         .onAppear { if thread != nil { Task { await load() } }; onScreen = true }
@@ -526,12 +534,23 @@ struct ThreadView: View {
         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 4)
     }
 
+    /// What this thread showed last, or was fetched ahead, on screen at once (ScreenCache.swift);
+    /// load() refreshes it underneath.
+    private func showCached() {
+        guard posts.isEmpty, let t = model.threadCache[threadId] else { return }
+        firstUnread = ReadPlace.firstUnread(in: t.posts, unread: t.thread.unread, me: model.me?.id)
+        newCount = t.thread.unread
+        thread = t.thread
+        posts = t.posts
+        present = t.present ?? []
+    }
+
     private func load() async {
         guard let api = model.api else { return }
         do {
             let t = try await api.forumThread(threadId)
-            if readUpTo == 0, let first = ReadPlace.firstUnread(in: t.posts, unread: t.thread.unread, me: model.me?.id) {
-                firstUnread = first            // before this load marks it read
+            if readUpTo == 0 {                 // before this load marks it read
+                firstUnread = ReadPlace.firstUnread(in: t.posts, unread: t.thread.unread, me: model.me?.id)
                 newCount = t.thread.unread
             }
             if t.thread != thread { thread = t.thread }
@@ -545,6 +564,10 @@ struct ThreadView: View {
             let active = (try? await api.activeRuns(channel: t.thread.channelId))?.filter { $0.threadId == t.thread.id } ?? []
             if active != runs { runs = active }
             failure = nil
+            var seen = t                       // kept for next time, as read
+            seen.thread.unread = 0
+            seen.thread.mentions = 0
+            model.remember(seen)
             if onScreen || readUpTo == 0, let last = t.posts.last?.id, last > readUpTo {
                 readUpTo = last
                 try? await api.markThreadRead(threadId, upTo: last)
@@ -770,6 +793,7 @@ struct InboxView: View {
                 ForEach(items) { item in
                     Button { open(item) } label: { InboxRow(item: item, channel: channelTitle(item.message.channelId)) }
                         .buttonStyle(.plain)
+                        .onAppear { if item.id == items.first?.id { Perf.end("inbox", "\(items.count) items") } }
                 }
             } header: {
                 if !needs.isEmpty { Text("Everything else") }
@@ -792,7 +816,14 @@ struct InboxView: View {
         .refreshable { await load() }
         // only while on screen: loading marks the inbox seen (a covered inbox would eat new badges)
         .onChange(of: model.changeEtag) { _, _ in if onScreen { Task { await load() } } }
-        .onAppear { onScreen = true }
+        .onAppear {
+            onScreen = true
+            Perf.start("inbox")
+            if items.isEmpty && needs.isEmpty, let cached = model.inboxCache {   // at once
+                items = cached.items
+                needs = model.needsYouCache ?? []
+            }
+        }
         .onDisappear { onScreen = false }
         .task {
             while !Task.isCancelled {
@@ -813,6 +844,10 @@ struct InboxView: View {
             let page = try await api.inbox()
             items = page.items
             if let n = await waiting, n != needs { needs = n }
+            model.inboxCache = page
+            model.needsYouCache = needs
+            model.prefetch(threads: (needs.map(\.thread.id) + page.items.map { $0.threadId ?? $0.message.threadId ?? $0.message.id })
+                .reduce(into: [Int]()) { if !$0.contains($1) { $0.append($1) } }.map { ($0, nil) })
             failure = nil
             loaded = true
             if let newest = page.items.first?.message.id, page.unread > 0 {

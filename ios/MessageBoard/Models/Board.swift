@@ -165,8 +165,8 @@ struct ForumThread: Codable, Hashable, Identifiable {
     let lastPostId: Int?
     let lastPostAt: Double
     let replyCount: Int
-    let unread: Int
-    let mentions: Int
+    var unread: Int
+    var mentions: Int
     let preview: String
     let lastPost: LastPost?
     let attachments: [Attachment]
@@ -191,7 +191,7 @@ struct ThreadPage: Codable {
 }
 
 struct ThreadDetail: Codable {
-    let thread: ForumThread
+    var thread: ForumThread
     let posts: [Message]
     var present: [Presence]? = nil
 }

@@ -946,6 +946,51 @@ final class PostKeysTests: XCTestCase {
     }
 }
 
+/// Tap-to-content on the Mac against a board (MB_PERF_SERVER, MB_PERF_TOKEN, MB_PERF_THREAD,
+/// MB_PERF_CHANNEL): each screen is put in a window twice, and the app logs "PERF …" (Perf.swift)
+/// when its content is on screen. Also times the per-post text work that scrolling pays for.
+@MainActor
+final class PerfTests: XCTestCase {
+    private func board() throws -> (AppModel, Navigator, Int, Int) {
+        let env = ProcessInfo.processInfo.environment
+        guard let s = env["MB_PERF_SERVER"], let url = URL(string: s), let token = env["MB_PERF_TOKEN"],
+              let thread = env["MB_PERF_THREAD"].flatMap(Int.init), let channel = env["MB_PERF_CHANNEL"].flatMap(Int.init)
+        else { throw XCTSkip("set TEST_RUNNER_MB_PERF_SERVER, _TOKEN, _THREAD and _CHANNEL") }
+        return (AppModel(api: API(baseURL: url, token: token)), Navigator(), thread, channel)
+    }
+
+    private func show<V: View>(_ view: V, for seconds: Double) {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 900), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = NSHostingView(rootView: view)
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+        window.orderOut(nil)
+        window.contentView = nil
+    }
+
+    func testScreens() async throws {
+        let (model, nav, thread, channel) = try board()
+        await model.refreshBoard()
+        for _ in 0..<2 {
+            show(ThreadListView(channelId: channel).environment(model).environment(nav), for: 2)
+            show(ThreadView(threadId: thread).environment(model).environment(nav), for: 3)
+            show(InboxListView().environment(model).environment(nav), for: 2)
+            show(NeedsYouListView().environment(model).environment(nav), for: 2)
+        }
+    }
+
+    /// What drawing each post costs in text work (markdown, links, pills, mentions), for a thread.
+    func testPostTextCost() async throws {
+        let (model, _, thread, _) = try board()
+        let detail = try await model.api!.forumThread(thread)
+        let start = Date()
+        for m in detail.posts { _ = MessageText.attributed(m.body, me: "james") }
+        let ms = Date().timeIntervalSince(start) * 1000
+        print(String(format: "PERF-TEXT %d posts: %.1f ms, %.2f ms a post", detail.posts.count, ms, ms / Double(detail.posts.count)))
+    }
+}
+
 /// A render into the test log (reading the test host's container from outside can stop on a
 /// privacy prompt). Other output can cut a line short, so each numbered chunk is printed three
 /// times; keep the longest copy of each: see macos/Tools/render-from-log.py.
