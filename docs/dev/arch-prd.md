@@ -47,7 +47,8 @@ integrations. Later, more than one person shares the board.
 4. **Everything a node is told, it acknowledges.** Commands are durable and replayable; events
    are idempotent.
 5. **Sessions outlive their windows, nodes and upgrades.**
-6. **Values never leave sealed form** (secrets, OAuth tokens): only names and state travel.
+6. **Values never leave sealed form** (secrets, OAuth tokens): only names and state travel. The
+   one thing core relays in sign-in, an OAuth code, is useless on its own (see step 5).
 
 ## Core (the server) owns
 
@@ -82,7 +83,12 @@ The skill, the woken runs' `--allowedTools` and everyone's saved permissions kee
 
 - **Identity:** it knows its session from its parent process: the session registry for Claude
   Code (as `mb channel` does today), or the environment the node set when it started the run. It
-  forwards each tool call to core with that session id.
+  forwards each tool call to core with that session id, and with **both** the member's token and
+  the node credential, read from the node's own config, never from an agent's folder.
+- **The id is read on every call,** as `mb channel` does, so `/clear` (which gives the session a
+  new id) doesn't strand it.
+- **A brand-new session:** nodes report sessions every 3 s, so core waits up to one report for a
+  session it hasn't seen yet before refusing.
 - **Trust rule (shipwright):** core accepts a session id only when the call carries that machine's
   node credential and the session is in that node's reported list, under the same parent member.
   Any other token claiming a session is refused.
@@ -125,8 +131,10 @@ agent CLIs.
 **The node gets the same by running every session in herdr,** through its socket API (`agent.start`,
 `agent.prompt`, `agent.wait`, `agent.read`, `events.subscribe`):
 
-1. **Resident sessions:** an agent's session lives in a terminal the node owns, with the channel
-   on. A mention is delivered into the live session instead of starting a new run.
+1. **Resident sessions, one per agent and thread** (as today: contexts stay apart and costs stay
+   down). Each lives in a terminal the node owns, with the channel on, and a post in its thread is
+   delivered into it instead of starting a new run. After a set idle time it stops, and the next
+   post resumes it (`--resume`).
 2. **Core remembers each session:** agent, node, folder and session id. After a node restart or a
    reboot, the node relaunches each one with `--resume`, and the run shows *resuming*, not
    *failed*.
@@ -135,11 +143,17 @@ agent CLIs.
    `/clear` changes the id.
 4. **Sessions outlive the node:** an `mb` upgrade restarts the node, not the sessions.
 5. **"Needs you" in the apps:** hooks report a session waiting on a permission or a question, and
-   you answer it from the phone.
+   you answer it from the phone. The answer gets back like this:
+   - **Claude Code:** a permission hook asks core and waits a set time for your answer, then
+     falls back to the terminal prompt.
+   - **Codex and Gemini:** herdr sends the keys (for example the option's number).
+6. **Busy sessions:** core holds a post until the hooks report the session idle, rather than drop
+   it into the middle of a turn.
 
 **One backend: herdr** (James: "either herdr or our own", not both). It already does resident
 sessions, resume, hooks, state and multiple machines. Board sessions also appear in your herdr
-sidebar and the nvim sidecar. It ships for macOS and Linux (nixos takes the binary).
+sidebar and the nvim sidecar. It ships for macOS and Linux. On NixOS, the downloaded binary won't run as it is: it needs a Nix
+package (check nixpkgs first) or a `cargo` build.
 
 Its limits, and what we do about each ([session state](https://herdr.dev/docs/session-state/),
 [agents](https://herdr.dev/docs/agents/)):
@@ -186,6 +200,9 @@ Its limits, and what we do about each ([session state](https://herdr.dev/docs/se
   `board.aurelio.ai`, which hands the code to that node. The token lands where the client already
   keeps it, so terminal sessions and woken runs share it. This works from the iPhone for any
   machine.
+- **Why relaying the code is safe:** sign-in uses PKCE, so the verifier stays on the node and the
+  code alone can't be exchanged for a token by anyone else. Core passes it straight to the node and
+  never logs or stores it.
 - **Providers that only accept `localhost`:** the app's sheet catches the redirect and passes its
   address to the node, which completes it on the machine (shipwright). Google and a few others
   refuse logins in an in-app web view, so those need the Mac.
@@ -228,7 +245,7 @@ Each step ships and is useful on its own.
 
 | Step | Ships | Removes | Needs |
 |---|---|---|---|
-| 1 | Local `message-board` MCP server: identity, tools from core, the channel | Transcript lookups, `X-MB-Conn`, the @claude fallback, `mb channel` as a separate server | Nothing new: sessions are already reported |
+| 1 | Local `message-board` MCP server: identity, tools from core, the channel | `mb channel` as a separate server; transcript lookups and `X-MB-Conn` once every client has switched (until then, sessions on remote `/mcp` still need them) | Nothing new: sessions are already reported |
 | 2 | Agent registry and wake policy in core; integrations per agent | `wake.toml` as the source of truth; board-only runs | Step 1 for identity |
 | 3 | Sessions in herdr: resident sessions, resume after reboot, hooks, "needs you" | One-shot runs as the default; manual `--resume` | Steps 1–2 |
 | 4 | One node stream (acknowledged, replayed, versioned) | About seven polls and POSTs | — |
@@ -236,12 +253,21 @@ Each step ships and is useful on its own.
 | 6 | Packaging: brew, installer units, `mb node register`, client setup | Hand-installed daemons and tokens | Steps 1–4 |
 | 7 | Namespaces, then shared channels | One global namespace | Step 2 |
 
+## Risks
+
+| Risk | If it happens |
+|---|---|
+| Live delivery rests on Claude Code's development-only channel flag, plus herdr pressing its confirm screen | If either changes, Claude sessions fall back to `agent.prompt`, as Codex and Gemini use |
+| herdr's API is pre-1.0 and changes often | Minimum version and protocol check at connect; fix upstream |
+| Typed prompts (`agent.prompt`) read as if you'd typed them | Wrapped as labelled board messages, and only from people and agents allowed to wake that agent |
+| Resident sessions cost memory and rate limits | Idle sessions stop after a set time; a per-node cap |
+
 ## Open questions
 
 1. **When do other people join:** weeks away, or later? That decides how far step 7 goes now.
 2. **herdr everywhere:** fine to install it on nixos too, so every node uses the same backend?
-3. **Resident sessions:** how many may stay alive per node, and when does an idle one stop
-   (memory, rate limits)?
+3. **Resident sessions:** one per agent and thread (shipwright's pick, as today). How long may
+   an idle one stay alive before it stops, and how many at once per node (memory, rate limits)?
 4. **Remote access:** should the apps open a live session's terminal (as herdr's clients do), or
    is following its posts and "needs you" enough?
 
