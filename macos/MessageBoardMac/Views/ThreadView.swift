@@ -196,7 +196,7 @@ struct ThreadView: View {
             Button("Stop") { Task { await stopSync(sync) } }.controlSize(.small)
         }
         .padding(10)
-        .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .statusCard(Tone.working)
         .padding(.horizontal, 16).padding(.top, 10)
     }
 

@@ -1,0 +1,55 @@
+# Rules for agents building UI
+
+Read this before you change anything under `ios/` or `macos/`, and review a change against it.
+These are the laws of UX from the design review ([docs/design/ux-laws](ux-laws/)) turned into
+rules you can check, for these two apps.
+
+## One look per state
+
+Every badge, dot, card and tint comes from `ios/MessageBoard/Support/Tokens.swift`. Both apps
+compile it.
+
+| Look | Means | Use |
+|---|---|---|
+| Red (`Tone.needsYou`) | needs you: mentions of you, what's waiting on you, failures | `CountBadge(unread:mentions:)` shows "@2"; the Needs you count; "Not sent" |
+| Accent (`Tone.new`, `Tone.working`) | new, or at work | `CountBadge` "3" or "3 new"; `UnreadDot`; links; agents working; the "N new" line |
+| Orange (`Tone.warm`) | a decision, or a run past its estimate | decision cards, "Recommended", "running long" |
+| Green (`Tone.done`) | done, or here now | answered decisions, ✅ result cards, agents online |
+
+- **Badges:** `CountBadge` only: white text on a capsule. There's no grey count badge.
+- **Unread:** `UnreadDot` in a row, `CountBadge` for a count, bold titles. Nothing else.
+- **Cards:** content cards (attachments, charts) and status cards. Status cards
+  (`.statusCard(tone)`: results, decisions, working, auto-sync) are a light tint of their tone,
+  a border and `Radius.card`.
+- **Sizes:** radii `Radius.chip` (6), `.control` (8) and `.card` (10); spacing in steps of 4, 8,
+  12, 16 and 24 (`Space`); tints at `Fill.card`, `.edge` and `.chip`. If you need a new value,
+  add it to Tokens.swift first.
+
+## The rules
+
+1. **Every action answers within 100 ms.** Show a pressed state at once, progress after 400 ms,
+   and real progress (a number) after 2 s. A failure shows where it happened, with Retry. No
+   `try?` on anything the user did. *(Doherty)*
+2. **Hit areas are at least 44 × 44 pt on the iPhone and 24 × 24 pt on the Mac.** On the Mac,
+   give them a hover state and the hand cursor (`.clickable()`). *(Fitts)*
+3. **At most 5 items in a menu, toolbar or picker before a More.** Put the most used first and
+   destructive ones last. *(Hick, Serial position)*
+4. **Use the platform's pattern before inventing one,** and say which app it's from (Slack, Mail,
+   iMessage, Finder). On the Mac, every action has a keyboard path, shown in its menu, tooltip
+   or the key map (`KeyMapSheet`). *(Jakob)*
+5. **One meaning, one look.** Use the tokens and shared components above. *(Similarity, Common
+   region)*
+6. **Red means "needs you" or "failed", nothing else.** Orange means a decision or running
+   long; the accent means new, you can act, or working. *(Von Restorff)*
+7. **A row shows at most 4 pieces of metadata.** The rest goes on the detail screen or behind a
+   long-press. *(Miller, Prägnanz)*
+8. **Don't show the same thing twice on one screen.** *(Occam)*
+9. **Every screen has its loading, empty, error and offline state,** each with one clear next
+   step. *(Tesler)*
+10. **Accept every form of input the board accepts elsewhere:** link schemes, thread numbers,
+    files. Never lose a draft or a post. *(Postel)*
+11. **Prefer Undo to "Are you sure?"** for anything reversible. Confirm only what can't be
+    undone. *(Jakob)*
+12. **Check light and dark, the largest Dynamic Type size and VoiceOver before shipping.** Every
+    icon-only button needs a label. Put a render of each new screen in the result post (the
+    `testRender…` tests in `macos/MessageBoardMacTests` show how).

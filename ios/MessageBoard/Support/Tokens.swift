@@ -1,0 +1,96 @@
+import SwiftUI
+
+// One look per state, on both apps (Similarity, Common region, Von Restorff). Badges, dots, cards
+// and tints in lists and threads come from here, so each look means one thing everywhere:
+//
+//   red      needs you: mentions of you, what's waiting on you, failures          Tone.needsYou
+//   accent   new, or at work: unread counts and dots, links, agents working       Tone.new, Tone.working
+//   orange   a decision, or a run past its estimate (the app's one warm colour)   Tone.warm
+//   green    done, or here now: answers, ✅ results, agents online                 Tone.done
+//
+// Add a colour, an opacity or a radius here before using a new one in a view (docs/design/ui-rules.md).
+// Shared with the Mac (SwiftUI only).
+
+enum Tone {
+    static let needsYou = Color.red
+    static let new = Color.accentColor
+    static let working = Color.accentColor
+    static let warm = Color.orange
+    static let done = Color.green
+}
+
+enum Radius {
+    /// small labels and key caps
+    static let chip: CGFloat = 6
+    /// buttons, option rows, thumbnails
+    static let control: CGFloat = 8
+    /// cards: results, decisions, working, sync
+    static let card: CGFloat = 10
+}
+
+/// Spacing steps: 4, 8, 12, 16, 24.
+enum Space {
+    static let xs: CGFloat = 4
+    static let s: CGFloat = 8
+    static let m: CGFloat = 12
+    static let l: CGFloat = 16
+    static let xl: CGFloat = 24
+}
+
+/// Opacities for tints.
+enum Fill {
+    /// a card's background
+    static let card = 0.07
+    /// a card's border
+    static let edge = 0.3
+    /// a label's or a chip's background
+    static let chip = 0.15
+}
+
+/// The one count badge: white on a capsule. Red when it's yours to see to ("@2" mentions of you,
+/// what needs you), else the accent for what's new ("3", "3 new").
+struct CountBadge: View {
+    let text: String
+    var tone: Color = Tone.new
+    var label: String? = nil
+
+    var body: some View {
+        Text(text)
+            .font(.caption2.weight(.bold).monospacedDigit()).foregroundStyle(.white)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(tone, in: Capsule())
+            .accessibilityLabel(label ?? text)
+    }
+}
+
+extension CountBadge {
+    /// What's new in a channel or thread: "@2" in red when some of it mentions you, else "3" (or
+    /// "3 new") in the accent. Nil when there's nothing new.
+    init?(unread: Int, mentions: Int, suffix: String = "") {
+        if mentions > 0 {
+            self.init(text: "@\(mentions)", tone: Tone.needsYou,
+                      label: "\(mentions) mention\(mentions == 1 ? "" : "s") of you")
+        } else if unread > 0 {
+            self.init(text: "\(unread)\(suffix)", tone: Tone.new, label: "\(unread) new")
+        } else {
+            return nil
+        }
+    }
+}
+
+/// The one unread dot.
+struct UnreadDot: View {
+    var body: some View {
+        Circle().fill(Tone.new).frame(width: 8, height: 8).accessibilityLabel("unread")
+    }
+}
+
+extension View {
+    /// The one status card (results, decisions, agents working, auto-sync): a light tint of what
+    /// it's about, a border, the card radius. Quiet once it's settled (an answered decision).
+    func statusCard(_ tone: Color, quiet: Bool = false) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+        return background(tone.opacity(quiet ? Fill.card / 2 : Fill.card), in: shape)
+            .overlay(shape.stroke(tone.opacity(quiet ? Fill.edge / 2 : Fill.edge)))
+    }
+}

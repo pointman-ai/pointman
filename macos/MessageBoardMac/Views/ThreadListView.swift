@@ -197,13 +197,7 @@ struct ThreadRow: View {
                     if thread.replyCount > 0 { Label("\(thread.replyCount)", systemImage: "bubble.left") }
                     if thread.attachmentCount > 0 { Label("\(thread.attachmentCount)", systemImage: "paperclip") }
                     Spacer(minLength: 0)
-                    if thread.mentions > 0 {
-                        Text("@\(thread.mentions)").font(.caption2.weight(.bold)).foregroundStyle(.white)
-                            .padding(.horizontal, 6).padding(.vertical, 1).background(Color.red, in: Capsule())
-                    } else if thread.unread > 0 {
-                        Text("\(thread.unread) new").font(.caption2.weight(.bold)).foregroundStyle(.white)
-                            .padding(.horizontal, 6).padding(.vertical, 1).background(Color.accentColor, in: Capsule())
-                    }
+                    CountBadge(unread: thread.unread, mentions: thread.mentions, suffix: " new")
                 }
                 .font(.caption).foregroundStyle(.secondary)
             }
@@ -430,7 +424,7 @@ struct InboxRow: View {
                     Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
                     Spacer()
                     Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary)
-                    if item.unread { Circle().fill(Color.accentColor).frame(width: 7, height: 7) }
+                    if item.unread { UnreadDot() }
                 }
                 if let title = item.threadTitle {
                     (Text(title) + Text("  #\(item.threadId ?? m.threadId ?? m.id)").foregroundStyle(.secondary).monospacedDigit())

@@ -82,7 +82,7 @@ struct OutgoingRow: View {
                         Text("Sending…").font(.caption).foregroundStyle(.secondary)
                     } else {
                         Label("Not sent", systemImage: "exclamationmark.circle.fill")
-                            .font(.caption.weight(.semibold)).foregroundStyle(.red)
+                            .font(.caption.weight(.semibold)).foregroundStyle(Tone.needsYou)
                     }
                 }
                 if !post.body.isEmpty { MessageText(text: post.body) }
@@ -110,7 +110,7 @@ struct OutgoingRow: View {
         }
         .padding(.horizontal, inset).padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(post.failed == nil ? Color.clear : Color.red.opacity(0.06))
+        .background(post.failed == nil ? Color.clear : Tone.needsYou.opacity(Fill.card))
         .accessibilityIdentifier(post.failed == nil ? "sending-post" : "unsent-post")
     }
 }
@@ -125,7 +125,7 @@ struct FailedUploads: View {
         HStack(spacing: 12) {
             Label(count == 1 ? "1 file didn't upload" : "\(count) files didn't upload",
                   systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(.red)
+                .foregroundStyle(Tone.needsYou)
             Spacer(minLength: 0)
             Button { for p in pending where p.error != nil { p.retry() } } label: { target("Retry") }
             Button { pending.removeAll { $0.error != nil } } label: { target("Remove") }

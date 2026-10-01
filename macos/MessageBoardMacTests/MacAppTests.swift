@@ -774,6 +774,50 @@ final class DecisionTests: XCTestCase {
     }
 }
 
+/// One look per state (Tokens.swift, shared with iOS).
+final class TokenTests: XCTestCase {
+    func testOneBadgeForNewAndOneForYou() {
+        XCTAssertNil(CountBadge(unread: 0, mentions: 0))
+        XCTAssertEqual(CountBadge(unread: 3, mentions: 0, suffix: " new")?.text, "3 new")
+        XCTAssertEqual(CountBadge(unread: 3, mentions: 0)?.tone, Tone.new)
+        XCTAssertEqual(CountBadge(unread: 3, mentions: 2)?.text, "@2")          // mentions of you win
+        XCTAssertEqual(CountBadge(unread: 3, mentions: 2)?.tone, Tone.needsYou)
+    }
+
+    /// Thread rows with something new, mentioning you, and read; then the status cards (base64 in the log).
+    @MainActor func testRenderStates() throws {
+        let model = AppModel()
+        model.me = Member(id: 9, handle: "james", name: "James", kind: "human", description: nil, lastSeen: nil, wake: nil)
+        func thread(_ id: Int, _ title: String, unread: Int, mentions: Int) throws -> ForumThread {
+            let json: [String: Any] = ["id": id, "channel_id": 3, "title": title, "created_at": 1, "kind": "message",
+                                       "last_post_at": Date().timeIntervalSince1970 - Double(id * 60), "reply_count": 12,
+                                       "unread": unread, "mentions": mentions, "preview": "",
+                                       "last_post": ["author": "shipwright", "author_name": "Shipwright",
+                                                     "body": "On it: the hand cursor on everything clickable.",
+                                                     "created_at": 1],
+                                       "attachments": [], "attachment_count": 0]
+            return try API.decoder.decode(ForumThread.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        let rows = try [thread(649, "UI/UX", unread: 3, mentions: 0), thread(868, "Architecture PRD", unread: 5, mentions: 2),
+                        thread(221, "Agents spawning agents", unread: 0, mentions: 0)]
+        let view = VStack(alignment: .leading, spacing: 10) {
+            ForEach(rows) { ThreadRow(thread: $0) }
+            HStack(spacing: 10) {
+                Text("✅ Done").padding(8).statusCard(Tone.done)
+                Text("Your call").padding(8).statusCard(Tone.warm)
+                Text("Shipwright is working…").padding(8).statusCard(Tone.working)
+                Text("Answered").padding(8).statusCard(Tone.warm, quiet: true)
+            }
+        }
+        .padding(16).frame(width: 560).environment(model).background(Color.white).environment(\.colorScheme, .light)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
+        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        print("render-png-base64 states:", png.base64EncodedString())
+    }
+}
+
 @MainActor private enum UploadState {
     static func failed() -> PendingUpload {
         let p = PendingUpload(name: "photo.jpg", kind: "image")

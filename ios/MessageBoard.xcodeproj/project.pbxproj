@@ -12,6 +12,7 @@
 		19B837D882699DCF47348529 /* Commands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F40EEBA03BAEA2998285292 /* Commands.swift */; };
 		2BE47499F224F37E22984A64 /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 112F5E5FB6E1C5B9A86F1151 /* Keychain.swift */; };
 		2CE2290D3EF1ADC21244FD61 /* MessageBoardUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80502B848D19519A3414D16C /* MessageBoardUITests.swift */; };
+		2D3D669484A704802ED73EFB /* Tokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AA1763B3C000D123F5BF0D7 /* Tokens.swift */; };
 		363351CF9942BD8DC2602CD3 /* ChartSpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45229E28683124037EE29D8F /* ChartSpec.swift */; };
 		38F386E19A364A1487B482D6 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA45D8F41BBD3D4AA8C3AEBA /* AppModel.swift */; };
 		3940454BBBB71FE4ED85B997 /* chart-specs.json in Resources */ = {isa = PBXBuildFile; fileRef = 622CAD88C815AEC2C13774BB /* chart-specs.json */; };
@@ -71,6 +72,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		0AA1763B3C000D123F5BF0D7 /* Tokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tokens.swift; sourceTree = "<group>"; };
 		101CBDF5DCE52E75818ACAA6 /* Machines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Machines.swift; sourceTree = "<group>"; };
 		105C76E3AF1155BA3219C741 /* Presence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Presence.swift; sourceTree = "<group>"; };
 		112F5E5FB6E1C5B9A86F1151 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
@@ -239,6 +241,7 @@
 				877CEC98D5673CA9B6F89BB7 /* ProfilePicture.swift */,
 				D7BC06362004C4328EDC9C49 /* ReadPlace.swift */,
 				7A01A7EB265DD5E7E2E4AFCE /* SpawnCard.swift */,
+				0AA1763B3C000D123F5BF0D7 /* Tokens.swift */,
 				CF1C1EB272B667A0F3268BBD /* Vault.swift */,
 			);
 			path = Support;
@@ -443,6 +446,7 @@
 				3E5134FD710B1F6AED2E6324 /* SpawnCard.swift in Sources */,
 				CE652F46CDE68D0137919E24 /* TelemetryView.swift in Sources */,
 				F6AC5640298DB45F15F389A9 /* TimelineStrip.swift in Sources */,
+				2D3D669484A704802ED73EFB /* Tokens.swift in Sources */,
 				5CE150CDF446E86C8CDFAF2E /* Uploader.swift in Sources */,
 				98E4DDA9083F0819B3DC6E81 /* Vault.swift in Sources */,
 			);

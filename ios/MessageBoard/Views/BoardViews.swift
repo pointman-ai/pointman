@@ -82,16 +82,7 @@ struct ChannelRow: View {
                 HStack(spacing: 6) {
                     Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                     Spacer(minLength: 0)
-                    if channel.mentions > 0 {
-                        Text("@\(channel.mentions)").font(.caption2.weight(.bold)).foregroundStyle(.white)
-                            .padding(.horizontal, 6).padding(.vertical, 2).background(Color.red, in: Capsule())
-                    } else if channel.unread > 0 {
-                        Text("\(channel.unread)").font(.caption2.weight(.bold))
-                            .foregroundStyle(channel.isDM ? .white : .secondary)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(channel.isDM ? Color.accentColor : Color.secondary.opacity(0.18), in: Capsule())
-                            .accessibilityLabel("\(channel.unread) threads with new posts")
-                    }
+                    CountBadge(unread: channel.unread, mentions: channel.mentions)
                 }
             }
         }
@@ -247,13 +238,7 @@ struct ThreadRow: View {
                         Label("\(thread.attachmentCount)", systemImage: "paperclip")
                     }
                     Spacer(minLength: 0)
-                    if thread.mentions > 0 {
-                        Text("@\(thread.mentions)").font(.caption2.weight(.bold)).foregroundStyle(.white)
-                            .padding(.horizontal, 6).padding(.vertical, 2).background(Color.red, in: Capsule())
-                    } else if thread.unread > 0 {
-                        Text("\(thread.unread) new").font(.caption2.weight(.bold)).foregroundStyle(.white)
-                            .padding(.horizontal, 6).padding(.vertical, 2).background(Color.accentColor, in: Capsule())
-                    }
+                    CountBadge(unread: thread.unread, mentions: thread.mentions, suffix: " new")
                 }
                 .font(.caption).foregroundStyle(.secondary)
             }
@@ -479,7 +464,7 @@ struct ThreadView: View {
                     Button("Stop") { Task { await stopSync(sync) } }.font(.caption).buttonStyle(.bordered)
                 }
                 .padding(10)
-                .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                .statusCard(Tone.working)
             }
             Rectangle().fill(.quaternary).frame(height: 1).padding(.top, 2)
         }
@@ -810,7 +795,7 @@ struct InboxRow: View {
                     Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
                     Spacer()
                     Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary)
-                    if item.unread { Circle().fill(Color.accentColor).frame(width: 8, height: 8) }
+                    if item.unread { UnreadDot() }
                 }
                 if let title = item.threadTitle {
                     (Text(title) + Text("  #\(item.threadId ?? m.threadId ?? m.id)").foregroundStyle(.secondary).monospacedDigit())

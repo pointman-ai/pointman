@@ -775,8 +775,8 @@ struct MentionStatus: View {
 
     var body: some View {
         switch candidate.status {
-        case "working": badge("working", .orange)
-        case "live": badge("online", .green)
+        case "working": badge("working", Tone.working)
+        case "live": badge("online", Tone.done)
         case "wakes": Label("wakes when mentioned", systemImage: "bolt.fill").labelStyle(.titleAndIcon)
             .font(.caption2).foregroundStyle(.tint)
         default:
@@ -853,7 +853,7 @@ struct WorkingRow: View {
                         .font(.callout.weight(.medium)).lineLimit(2)
                     let pace = RunPace(run: run, end: end)
                     Text(detail(pace)).font(.caption.monospacedDigit())
-                        .foregroundStyle(pace?.late == true ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(pace?.late == true ? AnyShapeStyle(Tone.warm) : AnyShapeStyle(.secondary))
                     if let pace { PaceBar(pace: pace).frame(maxWidth: 220).padding(.top, 3) }
                 }
                 Spacer()
@@ -862,7 +862,7 @@ struct WorkingRow: View {
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            .statusCard(Tone.working)
             .padding(.horizontal, 16)
         }
     }

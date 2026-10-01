@@ -175,12 +175,18 @@ struct Sidebar: View {
     var body: some View {
         @Bindable var nav = nav
         List(selection: $nav.sidebar) {
-            Label("Needs you", systemImage: "hand.point.up.left")
-                .badge(model.needsYou)
-                .tag(SidebarItem.needsYou)
-            Label("Inbox", systemImage: "tray")
-                .badge(model.inboxUnread)
-                .tag(SidebarItem.inbox)
+            HStack {                              // red: it's waiting on you
+                Label("Needs you", systemImage: "hand.point.up.left")
+                Spacer(minLength: 4)
+                if model.needsYou > 0 { CountBadge(text: "\(model.needsYou)", tone: Tone.needsYou, label: "\(model.needsYou) waiting on you") }
+            }
+            .tag(SidebarItem.needsYou)
+            HStack {
+                Label("Inbox", systemImage: "tray")
+                Spacer(minLength: 4)
+                if model.inboxUnread > 0 { CountBadge(text: "\(model.inboxUnread)") }
+            }
+            .tag(SidebarItem.inbox)
             Label("Telemetry", systemImage: "chart.bar.xaxis")
                 .tag(SidebarItem.usage)
             Section("Channels") {
@@ -231,15 +237,7 @@ struct SidebarChannelRow: View {
                 .fontWeight(channel.unread > 0 ? .semibold : .regular)
                 .lineLimit(1)
             Spacer(minLength: 4)
-            if channel.mentions > 0 {
-                Text("@\(channel.mentions)").font(.caption2.weight(.bold)).foregroundStyle(.white)
-                    .padding(.horizontal, 6).padding(.vertical, 1).background(Color.red, in: Capsule())
-            } else if channel.unread > 0 {
-                Text("\(channel.unread)").font(.caption2.weight(.bold))
-                    .foregroundStyle(channel.isDM ? .white : .secondary)
-                    .padding(.horizontal, 6).padding(.vertical, 1)
-                    .background(channel.isDM ? Color.accentColor : Color.secondary.opacity(0.18), in: Capsule())
-            }
+            CountBadge(unread: channel.unread, mentions: channel.mentions)
         }
         .help(channel.topic ?? channel.title)
     }

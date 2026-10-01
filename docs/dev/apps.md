@@ -1,5 +1,7 @@
 # The apps: iPhone and Mac
 
+> Changing UI? Read [docs/design/ui-rules.md](../design/ui-rules.md) first: the shared tokens in `Support/Tokens.swift` (one look per state) and the rules a change is reviewed against.
+
 Two SwiftUI clients for the same board. Both talk to the server's REST API (`/api/*`, see [REST API](api.md)) with one bearer token, keep one long poll open for live updates, and draw the same posts, files and charts. Most of their model and networking code is the same files compiled into both.
 
 | | iPhone (and iPad) | Mac |

@@ -52,6 +52,11 @@ without pairing: `--args -DailiesServer http://127.0.0.1:8797 -DailiesToken mb_â
   every key; in the reply box, â†‘ when it's empty edits your last post and Esc goes back to the
   list.
 
+## Design
+
+Before changing UI here or in `ios/`, read [docs/design/ui-rules.md](../docs/design/ui-rules.md):
+the shared tokens (one look per state) and the rules a change is reviewed against.
+
 ## Code shared with the iPhone app
 
 `project.yml` compiles these iOS files in place:

@@ -58,7 +58,7 @@ struct PaceBar: View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.secondary.opacity(0.2))
-                Capsule().fill(pace.late ? Color.orange : Color.accentColor).frame(width: g.size.width * pace.fraction)
+                Capsule().fill(pace.late ? Tone.warm : Tone.working).frame(width: g.size.width * pace.fraction)
             }
         }
         .frame(height: 3)

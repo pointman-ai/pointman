@@ -17,7 +17,7 @@ struct NeedsYouRow: View {
                 HStack(spacing: 5) {
                     Image(systemName: item.isDecision ? "hand.point.up.left.fill" : "questionmark.bubble.fill")
                         .font(.caption2)
-                        .foregroundStyle(item.isDecision ? DecisionCard.warm : Color.accentColor)
+                        .foregroundStyle(item.isDecision ? Tone.warm : Tone.needsYou)
                     Text(item.isDecision ? "Decision" : "Question").font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                     Text(where_).font(.caption).foregroundStyle(.secondary).lineLimit(1)

@@ -612,9 +612,9 @@ struct MentionSuggestions: View {
     private func statusBadge(_ c: MentionCandidate) -> some View {
         switch c.status {
         case "working":
-            Label("working", systemImage: "circle.fill").labelStyle(StatusLabel(color: .orange))
+            Label("working", systemImage: "circle.fill").labelStyle(StatusLabel(color: Tone.working))
         case "live":
-            Label("online", systemImage: "circle.fill").labelStyle(StatusLabel(color: .green))
+            Label("online", systemImage: "circle.fill").labelStyle(StatusLabel(color: Tone.done))
         case "wakes":
             Image(systemName: "bolt.fill").font(.caption2).foregroundStyle(.tint)
                 .accessibilityLabel("starts working when mentioned")
@@ -726,7 +726,7 @@ struct WorkingRow: View {
                         .font(.subheadline.weight(.medium))
                     let pace = RunPace(run: run, end: end)
                     Text(detail(pace)).font(.caption.monospacedDigit())
-                        .foregroundStyle(pace?.late == true ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary)).lineLimit(2)
+                        .foregroundStyle(pace?.late == true ? AnyShapeStyle(Tone.warm) : AnyShapeStyle(.secondary)).lineLimit(2)
                     if let pace { PaceBar(pace: pace).frame(maxWidth: 180).padding(.top, 3) }
                 }
                 Spacer()
@@ -736,7 +736,7 @@ struct WorkingRow: View {
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+            .statusCard(Tone.working)
             .padding(.horizontal, 12)
         }
         .accessibilityElement(children: .combine)

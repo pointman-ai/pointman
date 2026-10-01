@@ -58,8 +58,7 @@ private struct ResultCard: ViewModifier {
             content
                 .padding(.horizontal, 12).padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.green.opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.green.opacity(0.3)))
+                .statusCard(Tone.done)
         } else {
             content
         }

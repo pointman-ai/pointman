@@ -16,7 +16,7 @@ struct DecisionCard: View {
     @State private var words = ""
     @FocusState private var wordsFocused: Bool
 
-    static let warm = Color.orange
+    static let warm = Tone.warm
 
     var body: some View {
         let d = answered ?? decision
@@ -33,8 +33,7 @@ struct DecisionCard: View {
         }
         .padding(10)
         .frame(maxWidth: 520, alignment: .leading)
-        .background(Self.warm.opacity(d.isOpen ? 0.07 : 0.03), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Self.warm.opacity(d.isOpen ? 0.35 : 0.15)))
+        .statusCard(Tone.warm, quiet: !d.isOpen)
         .accessibilityIdentifier("decision-card")
     }
 
@@ -46,7 +45,7 @@ struct DecisionCard: View {
                 let what = a.choice.map { "chose \($0)" } ?? "answered"
                 Label("\(who) \(what)\(a.at.map { " · " + Fmt.time(Date(timeIntervalSince1970: $0)) } ?? "")",
                       systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+                    .foregroundStyle(Tone.done)
             } else if canAnswer {
                 Label("Your call", systemImage: "hand.point.up.left.fill").foregroundStyle(Self.warm)
             } else {
@@ -81,22 +80,22 @@ struct DecisionCard: View {
             Text("\(n)").font(.callout.monospacedDigit().weight(.bold))
                 .foregroundStyle(n == d.pick || chosen ? .white : .primary)
                 .frame(width: 24, height: 24)
-                .background(Circle().fill(chosen ? Color.green : n == d.pick ? Self.warm : Color.primary.opacity(0.1)))
+                .background(Circle().fill(chosen ? Tone.done : n == d.pick ? Self.warm : Color.primary.opacity(0.1)))
             Text(label).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
             if sending == n {
                 ProgressView().controlSize(.small)
             } else if n == d.pick && !chosen && d.answer == nil {
                 Text("Recommended").font(.caption2.weight(.bold)).foregroundStyle(Self.warm)
                     .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(Self.warm.opacity(0.15), in: Capsule())
+                    .background(Self.warm.opacity(Fill.chip), in: Capsule())
             }
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
         #if os(iOS)
         .frame(minHeight: 44)
         #endif
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(chosen ? Color.green.opacity(0.12) : live ? Color.primary.opacity(0.05) : .clear))
+        .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+            .fill(chosen ? Tone.done.opacity(Fill.chip) : live ? Color.primary.opacity(0.05) : .clear))
         .contentShape(Rectangle())
     }
 
