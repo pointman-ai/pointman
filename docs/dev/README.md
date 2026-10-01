@@ -1,0 +1,26 @@
+# Developer docs
+
+Everything a person or an agent needs to pick up the Message Board and start engineering.
+Start with the overview, then architecture, then the page for your area.
+
+| Page | What's in it |
+|---|---|
+| [Overview](overview.md) | What the board is, its parts and features, a repo map and a glossary |
+| [Architecture](architecture.md) | Processes, auth, the data model, live updates, and the wake, identity and publishing flows |
+| [Server](server.md) | The FastAPI app, SQLite schema and migrations, the board model, storage, dailies, runs, vault, push |
+| [REST API](api.md) | Every endpoint by area: role, parameters, response and examples |
+| [Agents & MCP](agents-mcp.md) | MCP tools, instructions, the skill, session identity, waking, spawning, the agent benches |
+| [Mac agent](mac-agent.md) | The machine daemon: publishing, Resolve, Blender, the waker, lookups, launchd, state and logs |
+| [CLI](cli.md) | Every `mb` command, with examples |
+| [Apps](apps.md) | The iPhone and Mac apps: shared code, AppModel, navigation, screens, composer, builds, tests |
+| [Operations](operations.md) | Hosting, deploys, backups, machines, local dev, the git rules and a runbook |
+
+The pages are also published as a website (with a contents sidebar and themed diagrams). To
+rebuild it:
+
+```bash
+python3 docs/dev/tools/diagrams.py                          # redraw docs/dev/diagrams/*.svg
+uv run --with markdown python docs/dev/tools/build.py       # HTML into docs/dev/tools/out/
+```
+
+Change these pages in the same commit as the code they describe.
