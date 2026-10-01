@@ -61,5 +61,17 @@ one EPYC-Rome vCPU. Two ways to make it faster, measured on the 74 posts where i
   whatever the backend.
 - **Trimming costs more accuracy than it saves time:** the previous post is real signal.
 - **What to do instead:** keep fp32 and full inputs, and run the model only where the rules find
-  no one (new threads, ~12% of posts), as designed. If that 1.5 s ever matters: ONNX Runtime (often
-  1.5–2× on CPU with no accuracy change) or a dedicated, newer CPU for the router.
+  no one (new threads, ~12% of posts), as designed.
+
+**ONNX Runtime** (`ort.py`: the encoder exported to ONNX, the heads left in PyTorch; ORT 1.30, one thread):
+
+| Variant | p50 (M4, 1 thread) | Right (of 74) | Same pick as PyTorch |
+|---|---|---|---|
+| PyTorch fp32 | 230 ms | 57 | |
+| ORT fp32 | 269 ms | 57 | 74/74 (scores identical) |
+| ORT int8 (dynamic, weights 640 MB) | 303 ms | 55 | 72/74 |
+
+- **On ARM, ORT is slower than PyTorch,** in fp32 and int8 alike.
+- **ORT's int8 keeps the picks** (72/74), where PyTorch's changed 30. int8 usually pays off on x86,
+  so it's worth one run on the server's EPYC before ruling it out. That run means pausing the router
+  for a few minutes.
