@@ -25,6 +25,10 @@ def test_machines_report_their_vital_signs_and_the_layout_arranges_the_panels(tm
         row = shown["machines"]["spec"]["data"]["rows"][0]
         assert row[0] == "studio" and row[1] == 20 and row[2] == "50 of 128" and row[5] == "nominal"
         assert shown["cpu"]["spec"]["type"] == "line" and shown["cpu"]["spec"]["encoding"]["x"]["type"] == "temporal"
+        # times carry seconds: the apps read "…T09:15+08:00" as just its date, so a day's points stacked at midnight
+        import re
+        assert all(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d", r[0])
+                   for r in shown["cpu"]["spec"]["data"]["rows"])
         assert "temperature" in {p["panel"] for p in board["available"]}
         # the layout is whatever people (or agents) set: these panels, these sizes, this order
         r = c.put("/api/telemetry/layout", json={"panels": [{"panel": "cpu", "size": "full"},

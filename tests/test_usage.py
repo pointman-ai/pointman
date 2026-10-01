@@ -60,7 +60,8 @@ def test_the_board_sums_usage_by_agent_and_who_wrote_to_whom(tmp_path, monkeypat
         c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [
             {"session_id": "S1", "name": "message-board-56", "cwd": "/Users/j/message-board", "status": "idle",
              "token_hash": hash_token(claude["Authorization"].split()[1])}]})
-        hour = time.time() - time.time() % 3600
+        now = time.time()
+        hour = now - now % 3600           # one reading of the clock: two can straddle the hour
         row = {"session_id": "S1", "hour": hour, "model": "claude-opus-5-5", "cwd": "/Users/j/message-board",
                "input": 10, "output": 500, "cache_read": 9000, "cache_write": 100, "turns": 4, "active_seconds": 600}
         assert c.post("/api/agent/usage", headers=mac, json={"machine": "studio", "rows": [row]}).json()["recorded"] == 1
@@ -83,7 +84,19 @@ def test_the_board_sums_usage_by_agent_and_who_wrote_to_whom(tmp_path, monkeypat
             charts.validate_spec(spec)
         assert cards["Tokens"]["data"]["rows"][0][1] == 520 and cards["Messages"]["data"]["rows"][0][1] == 2
         assert ["@message-board-56", 500] in cards["Output tokens by agent"]["data"]["rows"]
-        assert {"Output tokens by day", "Working time by agent", "Who wrote to whom", "Posts by day"} <= set(cards)
+        assert {"Output tokens by hour", "Working time by agent", "Who wrote to whom", "Posts by hour"} <= set(cards)
+        # today is by hour, every hour since midnight (in the viewer's time zone), not one bar for the day
+        from datetime import datetime, timedelta, timezone
+        tz = timezone(timedelta(minutes=480))
+        local = datetime.now(tz)
+        hourly = cards["Output tokens by hour"]
+        assert hourly["encoding"]["x"]["time_unit"] == "hour" and len(hourly["data"]["rows"]) == local.hour + 1
+        assert hourly["data"]["rows"][-1] == [local.replace(minute=0, second=0, microsecond=0).isoformat(), 520]
+        assert sum(r[1] for r in hourly["data"]["rows"]) == 520
+        assert [r[2] for r in cards["Posts by hour"]["data"]["rows"]] == [1, 1]
+        # longer periods stay by day
+        week = {c_["title"] for c_ in c.get("/api/usage", params={"days": 7, "tz": 480}, headers=james).json()["charts"]}
+        assert {"Output tokens by day", "Posts by day"} <= week
         monkeypatch.delenv("MB_AGENT_REST")
         text, err = call(c, scene, "usage")
         assert not err and "@message-board-56: 500 out" in text and "person→agent 1" in text

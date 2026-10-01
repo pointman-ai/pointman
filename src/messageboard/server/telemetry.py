@@ -102,7 +102,8 @@ def _machine_panels(conn, since: float, days: int, tz: timezone) -> dict[str, di
                           (bucket, bucket, since)).fetchall()
 
     def line(title: str, field: str, label: str, fmt: dict, description: str | None = None) -> dict | None:
-        rows = [[datetime.fromtimestamp(r["at"], tz).isoformat(timespec="minutes"), r["machine"], round(r[field], 1)]
+        # with seconds: the apps read a time without them as just its date (every point at midnight)
+        rows = [[datetime.fromtimestamp(r["at"], tz).isoformat(timespec="seconds"), r["machine"], round(r[field], 1)]
                 for r in series if r[field] is not None]
         if not rows:
             return None
