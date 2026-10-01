@@ -91,6 +91,8 @@ log = logging.getLogger("messageboard.mcp")
 # how long a session's first call waits for the Mac to identify it: its quick look (2.2 s) and the
 # round trips to it (the Mac keeps looking after that, and a late answer counts from the next call)
 LOOKUP_WAIT = float(env("LOOKUP_WAIT", "3.5"))
+# a session the local MCP server names that its machine hasn't reported yet: wait up to one report (3 s)
+REPORT_WAIT = float(env("REPORT_WAIT", "4"))
 # A Claude Code session on a shared token (@claude: one token, many sessions) never acts as that
 # token's member: a call that posts, reacts, takes inbox items or otherwise speaks for someone waits
 # this long for the Mac to say which session it is (its slowest answers take ~25 s), then refuses
@@ -209,6 +211,21 @@ def build(ctx) -> MCPServer:
             owner = board.member(conn, mid) if mid else None
             if owner and p.member_id in (owner["id"], owner["parent_id"]):
                 return as_member(conn, p, mid)
+            # the local MCP server (mb mcp, PRD step 1) says which session it serves, with its machine's
+            # own credential: taken when a machine reported that session under this token's member
+            node = ctx.principal_for_token(conn, (context.headers or {}).get("x-mb-node") or "")
+            if node is not None and node.role == "daemon":
+                deadline = time.monotonic() + REPORT_WAIT
+                while True:
+                    row = conn.execute("""SELECT m.id FROM members m JOIN machine_sessions s ON s.session_id = m.session_id
+                                          WHERE m.session_id = ? AND m.parent_id = ?""",
+                                       (started, p.member_id)).fetchone()
+                    if row or time.monotonic() >= deadline or ctx.changes.closing:
+                        break
+                    seen = ctx.changes.version       # a brand-new session: wait for the machine's next report
+                    await ctx.changes.wait(seen, min(deadline - time.monotonic(), 0.5))
+                if row:
+                    return as_member(conn, p, row["id"])
         params = context.request_context.params or {}
         tool_use_id = (params.get("_meta") or {}).get("claudecode/toolUseId")
         if not tool_use_id:

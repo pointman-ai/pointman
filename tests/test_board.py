@@ -1088,3 +1088,73 @@ def test_a_session_is_never_signed_as_the_shared_token(env, monkeypatch):
     # a token of its own (no sessions under it) is simply that member
     text, err = call_as(env["scene"], "post_message", "toolu_y2", thread_id=tid, text="Scene here")
     assert not err and c.get(f"/api/threads/{tid}", headers=james).json()["posts"][-1]["author"]["handle"] == "scene"
+
+
+def test_the_local_mcp_server_names_its_session_with_its_machines_credential(env, monkeypatch):
+    """mb mcp (PRD step 1) sends the session it serves (X-MB-Session) and its machine's own token
+    (X-MB-Node): core takes it, with no lookup, when that machine reported the session under the
+    caller's token. Without the machine's token, or for someone else's session, it doesn't."""
+    from messageboard.server import db as _db, mcp_tools
+    from messageboard.server.admin import hash_token
+    monkeypatch.setattr(mcp_tools, "REPORT_WAIT", 0.2)
+    c, mac = env["client"], env["mac"]
+    claude = make_token(env["data"], "claude", "member", "agent")
+    node = mac["Authorization"].split()[1]
+    c.post("/api/agent/heartbeat", json={"info": {}}, headers=mac)
+    c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [
+        {"session_id": "L1", "name": "board-ui", "cwd": "/Users/j/message-board", "status": "idle",
+         "token_hash": hash_token(claude["Authorization"].split()[1])}]})
+
+    def whoami(headers):
+        out = mcp(c, headers, "tools/call", {"name": "whoami", "arguments": {}})
+        return out["result"]["content"][0]["text"]
+
+    assert "@board-ui" in whoami({**claude, "X-MB-Session": "L1", "X-MB-Node": node})
+    conn = _db.connect(env["data"] / "board.db")
+    assert conn.execute("SELECT COUNT(*) FROM session_lookups").fetchone()[0] == 0
+    # a member's token isn't a machine's credential, and another token's session isn't this one's
+    assert "@board-ui" not in whoami({**claude, "X-MB-Session": "L1", "X-MB-Node": claude["Authorization"].split()[1]})
+    assert "@board-ui" not in whoami({**env["editor"], "X-MB-Session": "L1", "X-MB-Node": node})
+    # a session no machine has reported: not taken (after waiting briefly for a report)
+    assert "@board-ui" not in whoami({**claude, "X-MB-Session": "L2", "X-MB-Node": node})
+
+
+def test_mb_mcp_relays_to_core_as_its_session(tmp_path, monkeypatch):
+    from messageboard.agent import mcp_local
+
+    sent = []
+
+    class Http:
+        def post(self, path, headers, json):
+            sent.append((path, headers, json))
+
+            class R:
+                status_code = 200
+                text = ""
+
+                @staticmethod
+                def json():
+                    if json["method"] == "initialize":
+                        return {"jsonrpc": "2.0", "id": json["id"], "result": {"instructions": "Message Board: …"}}
+                    return {"jsonrpc": "2.0", "id": json["id"], "result": {"content": [{"type": "text", "text": "ok"}]}}
+            return R()
+
+    registry = tmp_path / "sessions"
+    registry.mkdir()
+    (registry / "4242.json").write_text('{"sessionId": "S-before", "cwd": "/x"}')
+    out = []
+    server = mcp_local.LocalMCP(("https://board.test", "member-token"), "node-token", 4242, registry,
+                                out=type("O", (), {"write": lambda self, s: out.append(s), "flush": lambda self: None})(),
+                                http=Http())
+    init = server.answer({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}})
+    assert init["result"]["protocolVersion"] == "2025-11-25" and init["result"]["capabilities"]["tools"]["listChanged"]
+    assert init["result"]["instructions"].startswith("Message Board")
+    server.answer({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "whoami", "arguments": {}}})
+    headers = sent[-1][1]
+    assert headers["X-MB-Session"] == "S-before" and headers["X-MB-Node"] == "node-token"
+    assert headers["Authorization"] == "Bearer member-token"
+    # /clear gives the session a new id: the next call says so
+    (registry / "4242.json").write_text('{"sessionId": "S-after", "cwd": "/x"}')
+    server.answer({"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}})
+    assert sent[-1][1]["X-MB-Session"] == "S-after"
+    assert server.answer({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None

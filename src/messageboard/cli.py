@@ -337,6 +337,13 @@ def cmd_wake(args) -> None:
     print("The Mac agent picks this up within a few seconds.")
 
 
+def cmd_mcp(args) -> None:
+    """The board's tools for this session, served locally (agent/mcp_local.py): Claude Code starts this."""
+    from .agent import mcp_local
+
+    mcp_local.run()
+
+
 def cmd_channel(args) -> None:
     """The board as a Claude Code channel (agent/channel.py): Claude Code starts this."""
     from .agent import channel
@@ -854,6 +861,10 @@ def main(argv: list[str] | None = None) -> None:
     ch.add_argument("--name", default="message-board-channel",
                     help="the name it has in Claude Code's MCP config (default message-board-channel)")
     ch.set_defaults(func=cmd_channel)
+
+    mc = sub.add_parser("mcp", help="the board's tools for one session, served on this machine (prototype; "
+                                    "Claude Code starts it)")
+    mc.set_defaults(func=cmd_mcp)
 
     po = sub.add_parser("post", help="post a message (as the Mac, or --token)")
     po.add_argument("channel", help="#channel or @handle")
