@@ -765,7 +765,7 @@ Each step ships and is useful on its own. Step 0 is small and goes first, becaus
    elsewhere need checking before launch.
 9. **Move core to Singapore?** **Decided (James, [1239]): it stays in Nuremberg for now;** edge nodes
    may come later. (About 40 ms from Bali against 214 ms, for every tool call and app request.)
-10. **The search service's room:** move the server up a size (8 GB, a few euros a month), or give
+10. **The search service's room:** move the server up a size (8 GB), or give
     Qdrant and the TEI models a box of their own?
 
 ## Not in scope
