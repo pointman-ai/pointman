@@ -75,6 +75,26 @@ integrations. Later, more than one person shares the board.
   them off.
 - **The machine key** (vault) and its node credential.
 
+## Versions and compatibility (from step 1 on)
+
+James: backend and frontends are separate and versioned, so an old app never drives a new core, or
+a new app an old one.
+
+- **Four things version and release on their own:** core (the server), the node (`mb`, with the
+  local `message-board` server), the iPhone app and the Mac app. Each has its own number and release
+  notes. One repo is fine, tagged `core-v…`, `node-v…`, `apps-v…`.
+- **The contract is an API version.** `GET /api/version` says what core speaks and what it still
+  accepts: for example `{"core": "2.4.0", "api": 3, "min_app": "1.8", "min_node": "0.12",
+  "capabilities": [...]}`.
+- **Every app request carries its version** (`X-MB-Client: ios/1.9.2 (412)`), and nodes give theirs
+  when they connect (step 4).
+- **An app too old for core** gets `426 Upgrade Required` with a message, and shows an *Update*
+  banner instead of failing in strange ways.
+- **An app newer than core** reads core's capabilities and hides what core can't do yet, instead of
+  calling endpoints that aren't there.
+- **Within an API version, changes only add.** A breaking change raises the version, and core keeps
+  serving the previous one for a set time. Agents aren't affected: they get their tools from core.
+
 ## 1. The local MCP server: identity and live delivery
 
 Each client process starts its own `mb mcp` (a stdio MCP server). It's registered under the name
@@ -160,7 +180,7 @@ Its limits, and what we do about each ([session state](https://herdr.dev/docs/se
 
 | Limit | What we do |
 |---|---|
-| Gemini CLI is "state only, less tested": no integration, no resume, so after a restart it comes back as a plain shell | Gemini agents start fresh after a restart; write a Gemini integration and send it upstream |
+| Gemini CLI is "state only, less tested": herdr has no Gemini integration, so it never learns a Gemini session's id (after a restart it comes back as a plain shell) and reads its state from the screen | It's herdr's gap, not Gemini's: current Gemini CLI resumes by id (`gemini --resume <uuid>`) and its `SessionStart` hook gets `session_id`, `transcript_path` and `cwd`. Write the integration and send it upstream. Gemini's permission hook can only observe, so answers go through herdr keys. (The Mac's Gemini CLI is 0.3.2; current is 0.62.) |
 | A restart ends processes; only agents with a resume integration come back in their conversation | Expected: Claude Code and Codex resume; nothing else is meant to live in a board session's pane |
 | Live handoff is experimental and drops in-flight API calls, waits and subscriptions | Treat a herdr upgrade as a restart: the node reconnects and resubscribes |
 | Screen detection can show idle instead of blocked, and Codex "unknown" without a terminal title | Use the hooks' reported state for Claude and Codex, not the screen |
@@ -241,10 +261,11 @@ than to channels.
 
 ## Rollout
 
-Each step ships and is useful on its own.
+Each step ships and is useful on its own. Step 0 is small and goes first, because every later step adds versions to keep apart.
 
 | Step | Ships | Removes | Needs |
 |---|---|---|---|
+| 0 | Versions: `/api/version`, `X-MB-Client` on every app request, the Update banner, separate release tags | Silent breakage between an app and core of different ages | Nothing |
 | 1 | Local `message-board` MCP server: identity, tools from core, the channel | `mb channel` as a separate server; transcript lookups and `X-MB-Conn` once every client has switched (until then, sessions on remote `/mcp` still need them) | Nothing new: sessions are already reported |
 | 2 | Agent registry and wake policy in core; integrations per agent | `wake.toml` as the source of truth; board-only runs | Step 1 for identity |
 | 3 | Sessions in herdr: resident sessions, resume after reboot, hooks, "needs you" | One-shot runs as the default; manual `--resume` | Steps 1–2 |
