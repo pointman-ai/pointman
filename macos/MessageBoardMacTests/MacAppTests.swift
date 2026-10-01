@@ -97,6 +97,8 @@ final class MacAppTests: XCTestCase {
         XCTAssertNil(nav.thread)
         XCTAssertTrue(nav.detailPath.isEmpty)
         XCTAssertFalse(nav.handle(URL(string: "https://example.com")!))
+        XCTAssertTrue(nav.handle(URL(string: "messageboard://member/Shipwright")!))     // a profile, beside the thread
+        XCTAssertEqual(nav.detailPath.last, .profile("shipwright"))
     }
 
     func testMentionPickerKeys() {

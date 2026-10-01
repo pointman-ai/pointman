@@ -38,7 +38,7 @@ final class Navigator {
             if let focus { show(thread: focus) } else { thread = nil; detailPath = [] }
         case .thread(let id, let focus):
             show(thread: id, focus: focus)
-        case .asset, .message:
+        case .asset, .message, .profile:
             detailPath.append(route)
         case .folder, .requests:
             break

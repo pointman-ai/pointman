@@ -320,6 +320,17 @@ struct API {
         try await get("/api/runs", query: ["active": "true", "channel_id": channel.map(String.init)])
     }
 
+    func profile(_ handle: String, before: Int? = nil) async throws -> MemberProfile {
+        try await get("/api/members/\(handle)/profile", query: ["before": before.map(String.init)])
+    }
+
+    /// Your profile's description: what you focus on, what you can do, what you work on.
+    func setDescription(_ text: String) async throws {
+        struct Body: Encodable { let description: String }
+        struct Reply: Decodable { let member: Member }
+        let _: Reply = try await send("PATCH", "/api/me", Body(description: text))
+    }
+
     func recentRuns(limit: Int = 20) async throws -> [AgentRun] {
         try await get("/api/runs", query: ["limit": String(limit)])
     }

@@ -102,6 +102,7 @@ struct MessageText: View {
 
 struct MessageRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav: Navigator?
     @Environment(\.openWindow) private var openWindow
     let message: Message
     var showHeader = true
@@ -115,10 +116,20 @@ struct MessageRow: View {
 
     private var mine: Bool { message.author?.id == model.me?.id }
 
+    /// The poster's avatar or name, opening their profile beside the thread.
+    @ViewBuilder private func profileLink<Label: View>(@ViewBuilder _ label: () -> Label) -> some View {
+        if let handle = message.author?.handle, let nav {
+            Button { nav.detailPath.append(.profile(handle)) } label: { label() }
+                .buttonStyle(.plain).help("@\(handle)'s profile")
+        } else {
+            label()
+        }
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             if showHeader {
-                Avatar(member: message.author, size: 34)
+                profileLink { Avatar(member: message.author, size: 34) }
             } else {
                 Text(Fmt.time(message.date)).font(.system(size: 9).monospacedDigit()).foregroundStyle(.tertiary)
                     .frame(width: 34).padding(.top, 3)
@@ -127,7 +138,7 @@ struct MessageRow: View {
             VStack(alignment: .leading, spacing: 5) {
                 if showHeader {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(message.author?.name ?? "Someone").fontWeight(.semibold)
+                        profileLink { Text(message.author?.name ?? "Someone").fontWeight(.semibold) }
                         if message.author?.isAgent == true {
                             Text("AGENT").font(.system(size: 9, weight: .heavy)).tracking(0.5)
                                 .padding(.horizontal, 5).padding(.vertical, 1)

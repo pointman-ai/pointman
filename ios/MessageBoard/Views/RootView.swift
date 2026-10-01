@@ -119,6 +119,7 @@ struct RouteView: View {
             else { AssetDetailView(assetId: id, initialSeek: seek, initialVersion: version) }
         case .folder(let path): FileBrowserView(path: path)
         case .requests: RequestsView()
+        case .profile(let handle): ProfileView(handle: handle)
         case .channel(let id, let focus): CategoryView(channelId: id, focus: focus)
         case .thread(let id, let focus): ThreadView(threadId: id, focus: focus)
         case .message(let id): MessageAttachmentsView(messageId: id)

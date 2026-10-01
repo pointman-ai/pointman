@@ -13,6 +13,7 @@ enum Route: Hashable {
     case channel(Int, focus: Int? = nil)     // a channel's threads
     case thread(Int, focus: Int? = nil)      // a thread's posts (focus: one of them)
     case message(Int)                        // every attachment of one post
+    case profile(String)                     // someone's profile and posts (by handle)
 }
 
 @MainActor
@@ -252,7 +253,11 @@ final class AppModel {
 
     /// messageboard://asset/12?v=34&t=81.5, messageboard://channel/3, messageboard://thread/40
     static func route(for url: URL) -> Route? {
-        guard url.scheme == "messageboard" || url.scheme == "dailies", let id = Int(url.lastPathComponent) else { return nil }
+        guard url.scheme == "messageboard" || url.scheme == "dailies" else { return nil }
+        if url.host == "member", !url.lastPathComponent.isEmpty, url.lastPathComponent != "/" {
+            return .profile(url.lastPathComponent.lowercased())      // messageboard://member/shipwright
+        }
+        guard let id = Int(url.lastPathComponent) else { return nil }
         let q = Dictionary((URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [])
             .map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
         switch url.host {

@@ -365,6 +365,36 @@ struct AgentRun: Codable, Hashable, Identifiable {
     }
 }
 
+/// Someone's profile (GET /api/members/{handle}/profile): who they are, what they've been up to,
+/// and their posts you can see, newest first.
+struct MemberProfile: Decodable {
+    let member: Member
+    let stats: Stats
+    let posts: [ProfilePost]
+    let hasMore: Bool
+
+    struct Stats: Decodable {
+        let posts: Int
+        let threads: Int
+        let firstPostAt: Double?
+        let lastPostAt: Double?
+        let channels: [ChannelCount]
+    }
+
+    struct ChannelCount: Decodable {
+        let name: String
+        let posts: Int
+    }
+}
+
+struct ProfilePost: Decodable, Identifiable {
+    let message: Message
+    let threadId: Int
+    let threadTitle: String?
+    let channel: String?        // nil: a DM
+    var id: Int { message.id }
+}
+
 struct MessagePage: Codable {
     let messages: [Message]
     let hasMore: Bool

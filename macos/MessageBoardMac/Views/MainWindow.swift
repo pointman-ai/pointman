@@ -149,6 +149,7 @@ struct RouteView: View {
             }
         case .message(let id): MessageAttachmentsView(messageId: id)
         case .thread(let id, let focus): ThreadView(threadId: id, focus: focus)
+        case .profile(let handle): ProfileView(handle: handle)
         case .channel, .folder, .requests: EmptyView()
         }
     }

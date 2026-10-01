@@ -46,6 +46,8 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Charts
         group: Shared
+      - path: ../ios/MessageBoard/Profiles
+        group: Shared
     settings:
       base:
         PRODUCT_NAME: Message Board

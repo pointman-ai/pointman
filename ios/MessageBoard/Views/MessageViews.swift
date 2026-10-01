@@ -104,20 +104,29 @@ struct MessageRow: View {
 
     static let quickReactions = ["👍", "👀", "✅", "❤️", "😂", "🔥"]
 
+    /// The poster's avatar or name, opening their profile.
+    @ViewBuilder private func profileLink<Label: View>(@ViewBuilder _ label: () -> Label) -> some View {
+        if let handle = message.author?.handle {
+            NavigationLink(value: Route.profile(handle)) { label() }.buttonStyle(.plain)
+        } else {
+            label()
+        }
+    }
+
     private var mine: Bool { message.author?.id == model.me?.id }
     @State private var chartOpen = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             if showHeader {
-                Avatar(member: message.author)
+                profileLink { Avatar(member: message.author) }
             } else {
                 Color.clear.frame(width: 36, height: 1)
             }
             VStack(alignment: .leading, spacing: 5) {
                 if showHeader {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(message.author?.name ?? "Someone").font(.subheadline.weight(.semibold))
+                        profileLink { Text(message.author?.name ?? "Someone").font(.subheadline.weight(.semibold)) }
                         if message.author?.isAgent == true {
                             Text(message.author?.isSession == true ? "SESSION" : "AGENT")
                                 .font(.system(size: 9, weight: .heavy)).tracking(0.5)
