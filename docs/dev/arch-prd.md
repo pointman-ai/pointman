@@ -284,7 +284,20 @@ agent CLIs.
 3. **Identity from hooks:** the node marks each session through the environment, and a
    `SessionStart` hook reports its id. That covers sessions you start yourself, and keeps up when
    `/clear` changes the id.
-4. **Sessions outlive the node:** an `mb` upgrade restarts the node, not the sessions.
+4. **Sessions outlive the node, so the node updates live** (James, thread 1018): sessions are herdr's
+   processes, not the node's children, so an `mb` upgrade restarts the node at once, whatever is
+   running. The new node reconnects to herdr's socket, rereads its sessions and resubscribes, and the
+   agents never notice.
+   - **Why it matters:** today woken runs are children of `mb agent run`, so a restart kills them.
+     nixos's updater wouldn't restart the agent while a run was going, so for 12 hours it ran code
+     without the Linux stats readers, and the telemetry stayed empty (thread 1018).
+   - **Updating herdr itself:** `herdr update --handoff` passes live terminals to the new server.
+     If that fails, it's a restart: the node relaunches each session with `--resume`. In the spike
+     (thread 868 [1079]) that took 0.6 s, plus 0.3 s to confirm the channel prompt, with the
+     conversation intact.
+   - **Rollout:** core announces a new node version on the node stream. Each node updates and
+     restarts itself straight away, and reports its version when it reconnects. Core holds commands
+     a node can't run yet until then.
 5. **Names match the board's** (James): the node names each herdr agent after the agent's board
    handle (`herdr agent rename`) when it starts a session, and again whenever the agent renames
    itself (`set_name`; the machine already follows a rename in its wake list). An agent with several
@@ -330,6 +343,10 @@ Its limits, and what we do about each ([session state](https://herdr.dev/docs/se
 | Screen detection can show idle instead of blocked, and Codex "unknown" without a terminal title | Use the hooks' reported state for Claude and Codex, not the screen |
 | Graceful save on shutdown is documented only for Linux (systemd-logind) | On the Mac, a sudden shutdown restores from the last snapshot |
 | Pre-1.0 API (protocol 22, changed often) | Require a minimum version and check the protocol at connect; it's open source (Apache-2.0), so fix upstream |
+| **Resume drops launch arguments** (spike [1079]): herdr restores with a plain `claude --resume <id>`, so the channel flag and our options are lost; its API has no resume-command field | The node turns herdr's own restore off for board sessions (`[session] resume_agents_on_restore = false` in its server's config) and relaunches each with `--resume <id>` and its flags; meanwhile, ask herdr to keep `agent.start` arguments on resume |
+| **The development-channel prompt blocks every start and resume** (spike) | The node answers it (`send-keys enter`, about 0.3 s) until the board's channel ships as an approved one (`--channels`), which removes it |
+| **herdr types the command into the pane's interactive shell** (spike): your shell's functions and aliases apply (the `claude()` function in `~/.zshrc` added the channel flag a second time) | Board panes get a plain shell with no user startup files |
+| **herdr's environment reaches every session** (spike): started from inside a Claude Code session, the `CLAUDE_CODE_*` variables leak in and Claude stops saving transcripts, so nothing can resume | The node starts herdr under launchd or systemd with a clean environment |
 
 **How a post reaches a live session:**
 - **Claude Code: the channel.** The post arrives marked as external (`<channel …>`), so the
