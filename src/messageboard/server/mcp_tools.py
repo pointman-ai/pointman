@@ -171,18 +171,25 @@ def build(ctx) -> MCPServer:
         if not auth.lower().startswith("bearer "):
             raise ToolError("No Message Board token. Connect with an 'Authorization: Bearer <token>' header "
                             "(tokens come from `mb member add <handle>` on the Mac).")
+        started = time.monotonic()
         conn = db.connect(ctx.db_path)
+        p, placed = None, started
         try:
             p = ctx.principal_for_token(conn, auth.split(" ", 1)[1].strip())
             if p is None:
                 raise ToolError("That Message Board token isn't recognised (revoked?).")
             p = await identify(conn, p, context)
+            placed = time.monotonic()
             try:
                 yield conn, p, base(context)
             except board.BoardError as e:
                 raise ToolError(str(e)) from e
         finally:
             conn.close()
+            # each call's time in core, for the speed budget (PRD: under 20 ms a call)
+            done = time.monotonic()
+            log.info("timing: %s by @%s %.0f ms (identify %.0f ms)", (context.request_context.params or {}).get("name"),
+                     p.handle if p else "?", (done - started) * 1000, (placed - started) * 1000)
 
     # connection -> (member id, or None for "not a session we know", expiry, and while it's None the
     # call the Mac may still answer late): a Claude Code process keeps its connection, so only its

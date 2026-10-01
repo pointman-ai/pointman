@@ -408,6 +408,32 @@ def create_moved_app(new_url: str) -> FastAPI:
     return app
 
 
+class TimeMCP:
+    """Logs how long each request to /mcp takes in this process, from its first byte in to its
+    last byte out: with mcp_tools' per-tool line, where a tool call's time goes (PRD: Speed)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["path"] != "/mcp":
+            return await self.app(scope, receive, send)
+        started, first = time.monotonic(), []
+
+        async def peek():
+            message = await receive()
+            if not first and message.get("type") == "http.request":
+                first.append(message.get("body", b"")[:300])
+            return message
+
+        try:
+            await self.app(scope, peek, send)
+        finally:
+            method = re.search(rb'"method"\s*:\s*"([^"]+)"', first[0]) if first and first[0] else None
+            log.info("timing: %s /mcp %s %.0f ms", scope["method"], method[1].decode() if method else "-",
+                     (time.monotonic() - started) * 1000)
+
+
 def create_app(data_dir: Path | None = None) -> FastAPI:
     data_dir = (data_dir or default_data_dir()).expanduser()
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -479,6 +505,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             watcher.cancel()
 
     app = FastAPI(title="Message Board", version=__version__, lifespan=lifespan)
+    app.add_middleware(TimeMCP)
     app.state.data_dir = data_dir
     changes = ChangeWatcher(db_path)
     app.state.changes = changes
