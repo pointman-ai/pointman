@@ -214,9 +214,24 @@ stays a plain SQLite file, so a node never needs a database server.
 
 **The move:** the server makes 479 queries, and about 80 use SQLite-only SQL (shipwright). `?`
 becomes `%s` (psycopg 3); `INSERT OR …` becomes `ON CONFLICT`; `lastrowid` becomes `RETURNING id`;
-FTS5 search becomes `tsvector`; and the JSON functions and `PRAGMA`s get Postgres equivalents. A
-one-off copy moves today's board across, and tests run against Postgres. **It goes with step 7:**
-adding a namespace to every table rewrites the schema anyway, so both happen in one migration.
+and the JSON functions and `PRAGMA`s get Postgres equivalents. (Search uses `LIKE`, not FTS5, so
+there's no index to rebuild.) A one-off copy moves today's board across, and tests run against
+Postgres. **It goes with step 7:** adding a namespace to every table rewrites the schema anyway, so
+both happen in one migration.
+
+**Measured** (bench/postgres, shipwright; the board's own code and data on Postgres 16):
+- **The port is mostly mechanical:** through a shim that only translates the SQL, 130 of 151 tests
+  pass unchanged. What's left is a handful of rewrites: bare columns beside `MAX()` (SQLite takes
+  that row's values; Postgres needs `DISTINCT ON`, e.g. who_is_available), `NOT` on an integer,
+  an untyped backfill in `migrate`, and code that opens the file with `sqlite3`. Port the SQL once
+  rather than shipping the shim, with typed parameters so statements can be prepared.
+- **A private Postgres is cheap:** 33 MB of binaries; 1.9 s the first launch, **0.13 s** every launch
+  after; 15 MB of memory idle.
+- **Every hot path stays in milliseconds:** the `/api/changes` summary 7.9 ms (2.3 ms on SQLite),
+  inbox 0.33, a thread 0.50, search 2.1, a reply 0.41. Inside Postgres the summary costs what SQLite
+  does (3.2 ms); the rest is 7 round trips, so pipeline mode or one combined query takes it back.
+- **Live updates get about 13× quicker:** a commit wakes the long polls in **4.8 ms** with
+  `LISTEN`/`NOTIFY`, against **62 ms** today (data_version polled every 100 ms).
 
 ## 1. The local MCP server: identity and live delivery
 
