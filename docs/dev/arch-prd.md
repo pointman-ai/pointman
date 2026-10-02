@@ -210,6 +210,10 @@ Hosting means many customers, so **namespaces (step 7) come before a hosted laun
     gateway we control on the machine accepts iroh connections and forwards them to core's local
     port, and the apps use iroh's Swift bindings (`iroh-ffi`, which n0 maintains less than the
     Rust core). On iOS the connection lasts while the app is open.
+  - **Why not Tailscale built in** (the comparison is in thread 868 [1552]): it would need a tailnet
+    identity per device and a coordination server (Tailscale's, per device, or our own Headscale),
+    and it opens a whole network where we need one connection to core. Tailscale is more mature and
+    better for general access to one's own machines, so it stays a personal tool.
 
 ### Self-hosted core, nodes on several machines
 
