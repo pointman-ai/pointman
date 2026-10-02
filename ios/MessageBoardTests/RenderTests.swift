@@ -107,6 +107,29 @@ final class RenderTests: XCTestCase {
         }
     }
 
+    /// The board's search: filter chips, then threads with the words that matched in bold (thread 868).
+    func testRenderSearch() throws {
+        let query = "deploys from:@shipwright"
+        var first = message(1290, by: shipwright, "✅ **The router is deployed** on the server. Deploys leave it alone unless deploy/router changed.", ago: 600)
+        first["thread_id"] = 868
+        let results = try decode(SearchResults.self, [
+            "messages": [first, message(1210, by: shipwright, "Both apps are deployed: the Mac at 02:10, the iPhone when it's back on the network.", ago: 86400)],
+            "threads": [["id": 868, "title": "Architecture", "channel_id": 3, "post_ids": [1290, 1288, 1270]],
+                        ["id": 649, "title": "UI/UX: deploys overnight", "channel_id": 3, "post_ids": [1210]]],
+            "assets": [],
+        ])
+        let words = BoardSearch.words(query)
+        let members = try model().members
+        try render("search", VStack(alignment: .leading, spacing: 8) {
+            SearchChips(query: .constant(query), members: members, channels: []).row.padding(.horizontal, 16)
+            SearchChips(query: .constant("is:decision after:2026-09-25"), members: members, channels: []).row.padding(.horizontal, 16)
+            ForEach(BoardSearch.hits(results)) { hit in
+                SearchHitRow(hit: hit, words: words, channel: "#board-eng").padding(.horizontal, 16)
+                Divider()
+            }
+        }.padding(.vertical, 8))
+    }
+
     /// Tables in posts: shipwright's router and Postgres results ([1262], [1106] in thread 868).
     func testRenderTables() throws {
         let router = """

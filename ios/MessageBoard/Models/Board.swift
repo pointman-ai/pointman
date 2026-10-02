@@ -532,9 +532,19 @@ struct ReactionResult: Codable {
     let message: Message
 }
 
+/// GET /api/search: the posts that match, best first, the threads they're in (in the same order,
+/// each with its matching posts' ids; nil from an older server) and files by name.
 struct SearchResults: Codable {
     let messages: [Message]
+    var threads: [SearchThread]? = nil
     let assets: [Asset]
+}
+
+struct SearchThread: Codable, Hashable {
+    let id: Int
+    let title: String?
+    let channelId: Int
+    let postIds: [Int]
 }
 
 /// GET /api/changes: badges, per-channel revisions and the Mac, returned as soon as they change.

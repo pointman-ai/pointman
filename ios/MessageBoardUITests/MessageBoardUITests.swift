@@ -540,6 +540,35 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "spawn-4-picked")
     }
 
+    /// The board's search: chips before typing, threads as results with the words that matched,
+    /// a chip narrowing them, and a result opening its thread. Needs a board with threads about
+    /// deploying, some by @sam.
+    func testSearchFindsThreads() throws {
+        let app = try launch()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        field.tap()
+        XCTAssertTrue(app.buttons["search-chip-from"].waitForExistence(timeout: 5), "the chips show before typing")
+        shot(app, "search-1-empty")
+        field.typeText("deploys")
+        let spark = app.staticTexts["Deploying Spark to staging"]
+        XCTAssertTrue(spark.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Architecture"].exists)
+        shot(app, "search-2-results")
+        app.buttons["search-chip-from"].tap()
+        let sam = app.buttons["Sam"]
+        XCTAssertTrue(sam.waitForExistence(timeout: 5))
+        shot(app, "search-3-from-menu")
+        sam.tap()
+        XCTAssertTrue(((field.value as? String) ?? "").contains("from:@sam"), (field.value as? String) ?? "")
+        XCTAssertTrue(app.staticTexts["UI/UX overnight"].waitForExistence(timeout: 10))
+        shot(app, "search-4-from-sam")
+        app.staticTexts["UI/UX overnight"].tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'the Mac at 02:10'")).firstMatch
+            .waitForExistence(timeout: 10))
+        shot(app, "search-5-thread")
+    }
+
     /// The Machines tab lists the machines; the Mac's row opens its page (Resolve, requests, files).
     private func openMac(_ app: XCUIApplication) {
         let row = app.buttons["open-mac"]

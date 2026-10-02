@@ -10,6 +10,7 @@ struct BoardView: View {
     @State private var newChannel = false
     @State private var newDM = false
     @State private var newThread = false
+    @State private var query = ""
 
     private var channels: [Channel] { model.channels.filter { !$0.isDM } }
     private var dms: [Channel] { model.channels.filter(\.isDM) }
@@ -43,7 +44,9 @@ struct BoardView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .overlay { BoardSearchView(query: $query) }  // while searching: the results, over the channels
         .navigationTitle("Board")
+        .searchable(text: $query, prompt: "Search the board")
         .refreshable { await model.refreshBoard() }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -61,6 +64,119 @@ struct BoardView: View {
         .sheet(isPresented: $newDM) { NewDMSheet() }
         .sheet(isPresented: $newThread) { NewThreadSheet(channelId: channels.first?.id) }
         .task { await model.refreshBoard() }
+    }
+}
+
+/// The board's search, while the search field is in use: filter chips, then the threads that
+/// matched, best first, each opening at its matching post (Mail's search), and files by name.
+struct BoardSearchView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.isSearching) private var isSearching
+    @Binding var query: String
+    @State private var results: SearchResults?
+    @State private var shownFor = ""
+    @State private var failure: LoadFailure?
+    @State private var slow = false
+
+    private var asked: String { query.trimmingCharacters(in: .whitespaces) }
+
+    var body: some View {
+        if isSearching || !asked.isEmpty {
+            let hits = results.map(BoardSearch.hits) ?? []
+            let words = BoardSearch.words(shownFor)
+            List {
+                SearchChips(query: $query, members: model.members, channels: model.channels, me: model.me)
+                    .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
+                if asked.isEmpty {
+                    Text("Posts, thread titles and files. Narrow it with a chip, or type a filter: from:@name, in:#channel, after:2026-10-01.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .listRowSeparator(.hidden)
+                } else if let failure, results == nil {
+                    LoadFailedView(failure: failure) { await search(asked) }
+                        .listRowSeparator(.hidden)
+                } else {
+                    if !hits.isEmpty {
+                        Section {
+                            ForEach(hits) { hit in
+                                NavigationLink(value: Route.thread(hit.thread, focus: hit.focus)) {
+                                    SearchHitRow(hit: hit, words: words, channel: channel(hit.channelId), me: model.me)
+                                }
+                            }
+                        } header: {
+                            Text(hits.count == 1 ? "1 thread" : "\(hits.count) threads")
+                        }
+                    }
+                    if let assets = results?.assets, !assets.isEmpty {
+                        Section("Files") {
+                            ForEach(assets) { a in
+                                NavigationLink(value: Route.asset(a.id)) { SearchFileRow(asset: a) }
+                            }
+                        }
+                    }
+                }
+            }
+            .listStyle(.plain)
+            .scrollDismissesKeyboard(.immediately)
+            .background(Color(.systemBackground))
+            .overlay {
+                if !asked.isEmpty, failure == nil, let results, results.messages.isEmpty, results.assets.isEmpty,
+                   shownFor == asked {
+                    ContentUnavailableView.search(text: BoardSearch.text(asked).isEmpty ? asked : BoardSearch.text(asked))
+                } else if !asked.isEmpty, results == nil, failure == nil, slow {
+                    LoadingView()
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {    // results for an earlier query, and why
+                if let failure, results != nil, !asked.isEmpty {
+                    StaleBanner(failure: failure) { await search(asked) }
+                }
+            }
+            .task(id: asked) {
+                guard !asked.isEmpty else { results = nil; failure = nil; shownFor = ""; return }
+                try? await Task.sleep(for: .milliseconds(250))      // wait for typing to pause
+                guard !Task.isCancelled else { return }
+                await search(asked)
+            }
+        }
+    }
+
+    private func search(_ q: String) async {
+        guard let api = model.api else { return }
+        slow = false
+        let progress = Task { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { slow = true } }
+        defer { progress.cancel() }
+        do {
+            let found = try await api.search(q, limit: 60)
+            guard q == asked else { return }
+            results = found
+            shownFor = q
+            failure = nil
+        } catch is CancellationError {
+        } catch {
+            if (error as? URLError)?.code == .cancelled { return }
+            failure = LoadFailure(error)
+        }
+    }
+
+    private func channel(_ id: Int) -> String {
+        guard let c = model.channels.first(where: { $0.id == id }) else { return "" }
+        return c.isDM ? c.title : "#\(c.name ?? c.title)"
+    }
+}
+
+/// A file found by its name.
+struct SearchFileRow: View {
+    let asset: Asset
+
+    var body: some View {
+        HStack(spacing: Space.m) {
+            RemoteImage(file: asset.latest?.thumb, maxPixel: 160)
+                .frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: Radius.control))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(asset.title).font(.body).lineLimit(1)
+                Text(asset.path).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
     }
 }
 

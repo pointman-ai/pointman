@@ -359,7 +359,9 @@ struct API {
 
     func cancelRun(_ id: Int) async throws -> AgentRun { try await send("POST", "/api/runs/\(id)/cancel", EmptyBody()) }
 
-    func search(_ q: String) async throws -> SearchResults { try await get("/api/search", query: ["q": q]) }
+    func search(_ q: String, limit: Int? = nil) async throws -> SearchResults {
+        try await get("/api/search", query: ["q": q, "limit": limit.map(String.init)])
+    }
 
     // MARK: uploads (photos and videos from the phone)
 

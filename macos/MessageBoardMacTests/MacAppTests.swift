@@ -1177,3 +1177,127 @@ func logPNG(_ name: String, _ png: Data) {
         return p
     }
 }
+
+/// The board's search: filters in the query and as chips, threads as results, the words that
+/// matched in bold (Support/Search.swift, shared with iOS; thread 868).
+final class SearchTests: XCTestCase {
+    private let ship = Member(id: 3, handle: "shipwright", name: "Shipwright", kind: "agent", description: nil,
+                              lastSeen: nil, wake: nil)
+
+    private func post(_ id: Int, thread: Int?, _ body: String, title: String? = nil) -> Message {
+        var m = Message(id: id, channelId: 2, threadId: thread, author: ship, body: body, kind: "message", meta: [:],
+                        createdAt: 1_790_000_000, editedAt: nil, deleted: false, replyCount: 0, lastReplyAt: nil,
+                        attachments: [], attachmentCount: 0, reactions: [], mentions: [])
+        m.title = title
+        return m
+    }
+
+    func testFiltersComeOutOfTheQuery() {
+        let q = "where did we deploy from:@Shipwright in:#board-eng has:file after:2026-09-25"
+        XCTAssertEqual(BoardSearch.filters(q), [SearchFilter(key: "from", value: "Shipwright"),
+                                                SearchFilter(key: "in", value: "board-eng"), .file,
+                                                SearchFilter(key: "after", value: "2026-09-25")])
+        XCTAssertEqual(BoardSearch.text(q), "where did we deploy")
+        XCTAssertEqual(BoardSearch.words(q), ["deploy"])               // small words and filters aren't bolded
+        // a key written twice keeps its last value, as the board does; "email:x" isn't a filter
+        XCTAssertEqual(BoardSearch.filters("in:#a x in:#b email:x"), [SearchFilter(key: "in", value: "b")])
+    }
+
+    func testChipsWriteAndTakeOutTheirFilter() {
+        XCTAssertEqual(BoardSearch.setting(.file, in: ""), "has:file ")
+        XCTAssertEqual(BoardSearch.setting(SearchFilter(key: "from", value: "james"), in: "deploy from:@scene  later"),
+                       "deploy later from:@james ")
+        XCTAssertEqual(BoardSearch.clearing("from", in: "deploy from:@james later"), "deploy later ")
+        XCTAssertEqual(BoardSearch.clearing("is", in: "is:decision"), "")
+        XCTAssertEqual(SearchFilter(key: "in", value: "board-eng").token, "in:#board-eng")
+        let week = SearchFilter.since(daysAgo: 7, now: BoardSearch.day.date(from: "2026-10-02")!)
+        XCTAssertEqual(week.token, "after:2026-09-25")
+        XCTAssertTrue(BoardSearch.label(week, members: []).hasPrefix("Since "))
+        XCTAssertEqual(BoardSearch.label(SearchFilter(key: "from", value: "shipwright"), members: [ship]), "From Shipwright")
+        XCTAssertEqual(BoardSearch.label(SearchFilter(key: "has", value: "files"), members: []), "Files")
+    }
+
+    func testResultsAreThreadsOpeningAtTheirBestPost() throws {
+        let posts = [post(1290, thread: 868, "We deployed the router."), post(649, thread: nil, "Plan", title: "UI/UX"),
+                     post(1291, thread: 868, "Deploys wait for James.")]
+        let withThreads = SearchResults(messages: posts, threads: [
+            SearchThread(id: 868, title: "Architecture", channelId: 2, postIds: [1290, 1291]),
+            SearchThread(id: 649, title: "UI/UX", channelId: 2, postIds: [649]),
+        ], assets: [])
+        let hits = BoardSearch.hits(withThreads)
+        XCTAssertEqual(hits.map(\.thread), [868, 649])
+        XCTAssertEqual(hits.map(\.matches), [2, 1])
+        XCTAssertEqual(hits[0].focus, 1290)
+        XCTAssertNil(hits[1].focus)                                   // the thread's first post: open at the top
+        // an older server sends only posts: grouped by thread, in their order
+        let grouped = BoardSearch.hits(SearchResults(messages: posts, assets: []))
+        XCTAssertEqual(grouped.map(\.thread), [868, 649])
+        XCTAssertEqual(grouped.map(\.title), ["Thread 868", "UI/UX"])
+        XCTAssertEqual(grouped[0].matches, 2)
+    }
+
+    func testSnippetsBoldTheWordsThatMatchInTheirForms() {
+        XCTAssertEqual(BoardSearch.stem("deploys"), "deploy")
+        XCTAssertEqual(BoardSearch.stem("replies"), "reply")
+        XCTAssertTrue(BoardSearch.matches("Deployed", ["deploys"]))
+        XCTAssertTrue(BoardSearch.matches("deploying", ["depl"]))     // typing as you go
+        XCTAssertFalse(BoardSearch.matches("employ", ["deploy"]))
+        let body = """
+        ## Status
+        Lots of words first, so many words that the match is far along this line of the post, and then **deployed** \
+        it to the [server](https://example.com) with `push.sh`.
+        """
+        let s = BoardSearch.snippet(body, words: ["deploys"])
+        let text = String(s.characters)
+        XCTAssertTrue(text.hasPrefix("…"), text)                      // starts near the match
+        XCTAssertTrue(text.contains("deployed it to the server with push.sh."), text)  // marks gone
+        let bold = s.runs.filter { $0.inlinePresentationIntent == .stronglyEmphasized }.map { String(s[$0.range].characters) }
+        XCTAssertEqual(bold, ["deployed"])
+        XCTAssertEqual(String(BoardSearch.snippet("Short **post**", words: []).characters), "Short post")
+    }
+
+    /// ⌘K with a search typed, and the ⌘F results, light and dark (the PNGs go to the log).
+    @MainActor func testRenderSearch() throws {
+        let model = AppModel()
+        let james = Member(id: 9, handle: "james", name: "James", kind: "human", description: nil, lastSeen: nil, wake: nil)
+        model.me = james
+        model.members = [james, ship]
+        model.channels = [Channel(id: 2, name: "board-eng", kind: "channel", topic: nil, projectSlug: nil, createdAt: 0,
+                                  lastMessageAt: 1, unread: 0, lastRead: 0, mentions: 0, members: nil, title: "#board-eng",
+                                  lastMessage: nil)]
+        let query = "deploys from:@shipwright"
+        let results = SearchResults(messages: [
+            post(1290, thread: 868, "✅ **The router is deployed** on the server. Deploys leave it alone unless deploy/router changed."),
+            post(1210, thread: 649, "Both apps are deployed: the Mac at 02:10, the iPhone when it's back on the network."),
+        ], threads: [SearchThread(id: 868, title: "Architecture", channelId: 2, postIds: [1290, 1288, 1270]),
+                     SearchThread(id: 649, title: "UI/UX: deploys overnight", channelId: 2, postIds: [1210])], assets: [])
+        let items = Jump.remote(results, query: query, channels: model.channels, me: 9) + [Jump.everything(query)]
+        let words = BoardSearch.words(query)
+        for scheme in [ColorScheme.light, .dark] {
+            let jump = VStack(spacing: 0) {
+                SearchChips(query: .constant(query), members: model.members, channels: model.channels, me: james).row
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 8)
+                Divider()
+                VStack(spacing: 2) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { i, item in JumpRow(item: item, on: i == 0) }
+                }.padding(6)
+            }.frame(width: 620)
+            let list = VStack(alignment: .leading, spacing: 8) {
+                SearchChips(query: .constant("is:decision deploy"), members: model.members, channels: model.channels, me: james).row
+                    .padding(.horizontal, 16)
+                ForEach(BoardSearch.hits(results)) { hit in
+                    SearchHitRow(hit: hit, words: words, channel: "#board-eng", me: james).padding(.horizontal, 16)
+                    Divider()
+                }
+            }.padding(.vertical, 8).frame(width: 360)
+            for (name, view) in [("search-jump", AnyView(jump)), ("search-list", AnyView(list))] {
+                let content = view.environment(model).environment(Navigator())
+                    .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+                let renderer = ImageRenderer(content: content)
+                renderer.scale = 2
+                let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
+                logPNG("\(name)-\(scheme)", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
+            }
+        }
+    }
+}

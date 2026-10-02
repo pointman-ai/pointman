@@ -555,38 +555,28 @@ struct InboxRow: View {
 
 // MARK: - search
 
+/// ⌘F: the threads that matched, best first, each opening at its matching post, then files by
+/// name; the filter chips on top (Support/Search.swift).
 struct SearchResultsView: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
     let query: String
     @State private var results: SearchResults?
-    @State private var error: String?
+    @State private var shownFor = ""
+    @State private var error: LoadFailure?
 
     var body: some View {
+        @Bindable var nav = nav
+        let hits = results.map(BoardSearch.hits) ?? []
+        let words = BoardSearch.words(shownFor)
         List {
             if let results {
-                if !results.messages.isEmpty {
-                    Section("Posts") {
-                        ForEach(results.messages) { m in
-                            Button { nav.show(thread: m.threadId ?? m.id, focus: m.id) } label: {
-                                HStack(alignment: .top, spacing: 10) {
-                                    Avatar(member: m.author, size: 24)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        HStack {
-                                            Text(m.author?.name ?? "Someone").font(.callout.weight(.semibold))
-                                            Text(model.channels.first { $0.id == m.channelId }?.title ?? "")
-                                                .font(.caption).foregroundStyle(.secondary)
-                                            Text("thread \(m.threadId ?? m.id)").font(.caption).foregroundStyle(.secondary)
-                                                .monospacedDigit()
-                                            Spacer()
-                                            Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary)
-                                        }
-                                        if let title = m.title { Text(title).font(.callout.weight(.medium)) }
-                                        Text(MessageText.attributed(m.body)).font(.callout).foregroundStyle(.secondary)
-                                            .lineLimit(3)
-                                    }
-                                }
-                                .contentShape(Rectangle())
+                if !hits.isEmpty {
+                    Section(hits.count == 1 ? "1 thread" : "\(hits.count) threads") {
+                        ForEach(hits) { hit in
+                            Button { open(hit) } label: {
+                                SearchHitRow(hit: hit, words: words, channel: channel(hit.channelId), me: model.me)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain).clickable()
                         }
@@ -615,23 +605,53 @@ struct SearchResultsView: View {
             }
         }
         .listStyle(.inset)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            SearchChips(query: $nav.search, members: model.members, channels: model.channels, me: model.me)
+                .padding(.vertical, Space.s)
+                .background(.bar)
+        }
         .navigationTitle("Search")
         .overlay {
-            if let results, results.messages.isEmpty && results.assets.isEmpty {
-                ContentUnavailableView.search(text: query)
-            } else if results == nil && error == nil {
+            if let error, results == nil {
+                LoadFailedView(failure: error) { await search() }
+            } else if let results, results.messages.isEmpty && results.assets.isEmpty {
+                ContentUnavailableView.search(text: BoardSearch.text(query).isEmpty ? query : BoardSearch.text(query))
+            } else if results == nil {
                 ProgressView()
-            } else if let error {
-                ContentUnavailableView("Can't search", systemImage: "wifi.exclamationmark", description: Text(error))
             }
         }
-        .task(id: query) {
-            try? await Task.sleep(for: .milliseconds(250))   // wait for typing to pause
-            guard !Task.isCancelled, let api = model.api else { return }
-            do {
-                results = try await api.search(query)
-                error = nil
-            } catch { self.error = error.localizedDescription }
+        .safeAreaInset(edge: .bottom, spacing: 0) {     // results for an earlier query, and why
+            if let error, results != nil { StaleBanner(failure: error) { await search() } }
         }
+        .task(id: query.trimmingCharacters(in: .whitespaces)) {
+            try? await Task.sleep(for: .milliseconds(250))   // wait for typing to pause
+            guard !Task.isCancelled else { return }
+            await search()
+        }
+    }
+
+    private func search() async {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty, let api = model.api else { return }
+        do {
+            let found = try await api.search(q, limit: 60)
+            guard q == query.trimmingCharacters(in: .whitespaces) else { return }
+            results = found
+            shownFor = q
+            error = nil
+        } catch is CancellationError {
+        } catch {
+            if (error as? URLError)?.code == .cancelled { return }
+            self.error = LoadFailure(error)
+        }
+    }
+
+    private func open(_ hit: SearchHit) {
+        nav.show(thread: hit.thread, focus: hit.focus)
+    }
+
+    private func channel(_ id: Int) -> String {
+        guard let c = model.channels.first(where: { $0.id == id }) else { return "" }
+        return c.isDM ? c.title : "#\(c.name ?? c.title)"
     }
 }
