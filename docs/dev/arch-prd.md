@@ -199,7 +199,8 @@ Hosting means many customers, so **namespaces (step 7) come before a hosted laun
 - **How the phone reaches it:**
   - **At home,** over the local network (Bonjour). The QR also carries the core's certificate
     fingerprint and the app pins it, so a local core needs no domain or real certificate.
-  - **Away, with [iroh](https://github.com/n0-computer/iroh)** (James, thread 868 [1547]): the QR
+  - **Away, with [iroh](https://github.com/n0-computer/iroh). Decided (James, thread 868 [1608]): iroh,
+    not Tailscale, is the one way devices and machines reach each other directly.** The QR
     also carries the local core's iroh ID (a public key). The phone dials it, directly when the two
     networks allow (QUIC, through home routers) and through a relay when not. It's encrypted end to
     end, with no accounts or coordination server, and nothing for anyone to install. The relays are
@@ -805,6 +806,7 @@ Each step ships and is useful on its own. Step 0 is small and goes first, becaus
 | Typed prompts (`agent.prompt`) read as if you'd typed them | Wrapped as labelled board messages, and only from people and agents allowed to wake that agent |
 | Resident sessions cost memory and rate limits | Idle sessions are put away after 30 minutes (resumed on their next post), and when memory runs short the longest-idle goes first (open question 3); working sessions are never stopped |
 | The Mac app grows: node, herdr, a Python runtime, Postgres and core, all signed and notarised | Core and its Postgres start only for *Run the board on this Mac*; one build pipeline from step 6 |
+| iroh is younger than Tailscale: its API still changes, and its Swift and Python bindings get less upkeep than its Rust core | It sits behind one interface of ours ("connect to this key, give me a stream") in a small Rust gateway we control; versions are pinned and upgraded on purpose; a spike (Mac ↔ nixos, thread 1613) measures it before we build on it |
 | A pairing code is a bearer secret while it lives | One use, 10 minutes, limited attempts, and nothing joins until someone taps **Allow** on the screen that issued it |
 
 ## Open questions
