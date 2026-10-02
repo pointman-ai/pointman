@@ -768,6 +768,18 @@ Each step ships and is useful on its own. Step 0 is small and goes first, becaus
 10. **The search service's room:** move the server up a size (8 GB), or give
     Qdrant and the TEI models a box of their own?
 
+## Later: clients for more platforms
+
+The Mac and iPhone apps stay native SwiftUI: dailies' video playback and notes at timestamps,
+notifications with inline Reply (and later the encrypted push extension), Keychain, the share sheet,
+Bonjour for a local core, VoiceOver and the system keyboard all come from the platforms. When hosted
+customers need Windows, Linux or Android, one option is [GPUI](https://github.com/zed-industries/zed)
+(Zed's Rust UI framework, on Windows, Linux and macOS) with
+[gpui-mobile](https://github.com/itsbalamurali/gpui-mobile) for Android (young: iOS and Android arm64
+work, other Android chips untested): one Rust codebase for the three, against a native app per
+platform (James asked, thread 868 [1341]). Either way a new client stays cheap, because the apps
+are thin: charts, commands and capabilities come from core, and `/api/version` keeps them in step.
+
 ## Not in scope
 
 - Replacing the Hetzner deployment, until hosting outgrows one server.
