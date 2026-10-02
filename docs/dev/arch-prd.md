@@ -502,11 +502,16 @@ creatives don't stumble on. Three layers, so most cases never need a terminal:
    - **End to end:** the app and the node encrypt it with the device's key and the machine's key,
      so core relays only ciphertext (principle 6).
    - **Kept away from creatives:** off on every machine until its owner turns it on, under an
-     Advanced setting that shows only with developer options; opening it asks for Face ID or
-     Touch ID; only the machine's owner can open one, never an agent and never a guest in a shared
-     channel; every session is logged (who, which machine, when, how long) and closes when idle.
+     Advanced setting that shows only with developer options, reached from Machines › Details,
+     never from a thread.
+   - **Guarded, since a shell can do anything** (shipwright): only the machine's owner, from a
+     device they've approved; Face ID or Touch ID for each session; never an agent, never a guest
+     in a shared channel; every session logged in core (who, which machine, when, from where, how
+     long); it closes when idle; and the machine shows a banner while one is open.
 
-Order: approvals (already step 3), then actions, then the terminal.
+Order: approvals (already step 3), then actions, then the terminal. **Until then, with nothing to
+build:** Tailscale on the machine and the phone, and any SSH app reaches it from anywhere (this
+Mac already has Tailscale).
 
 ## 6. Nodes: registration, trust and packaging
 
