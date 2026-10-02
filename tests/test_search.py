@@ -1,8 +1,9 @@
 """Search (board.search): ranked full-text search over posts and thread titles, with filters."""
 
+import httpx
 import pytest
 
-from messageboard.server import board, db
+from messageboard.server import board, db, search
 
 
 @pytest.fixture
@@ -89,3 +90,77 @@ def test_at_most_n_a_thread_when_asked(b):
     assert len(board.search(conn, i["james"], "herdr")) == 7
     capped = board.search(conn, i["james"], "herdr", per_thread=2)
     assert len(capped) == 3 and other in ids(capped)
+
+
+class FakeService:
+    """The search service, as core sees it: answers with a fixed ranking, records what it's sent."""
+
+    def __init__(self, ranking=(), fail=False):
+        self.ranking, self.fail, self.asked, self.upserts, self.deletes = list(ranking), fail, [], [], []
+
+    def search(self, q, channel_ids, limit, author_id=None, after=None, before=None):
+        if self.fail:
+            raise httpx.ConnectError("down")
+        self.asked.append({"q": q, "channels": channel_ids, "author": author_id, "after": after, "before": before})
+        return self.ranking
+
+    def upsert(self, docs):
+        if self.fail:
+            raise httpx.ConnectError("down")
+        self.upserts.extend(docs)
+
+    def delete(self, ids):
+        self.deletes.extend(ids)
+
+
+def test_meaning_and_words_fused_and_checked_again(b):
+    conn, i = b
+    words = board.post(conn, i["eng"], i["scene"], "the upload stalled on HTTP/2")
+    meaning = board.post(conn, i["eng"], i["editor"], "pasted screenshots hung before sending")
+    dm = board.dm(conn, [i["scene"], i["editor"]])
+    private = board.post(conn, dm, i["scene"], "a private note about uploads")
+    svc = FakeService(ranking=[meaning, private])
+    found = ids(search.search(conn, i["james"], "why did uploads hang", 10, svc))
+    # meaning counts double: its first beats the words' first; the DM the service returned is dropped
+    assert found == [meaning, words]
+    # found both ways beats either alone
+    svc.ranking = [meaning, private, words]
+    assert ids(search.search(conn, i["james"], "why did uploads hang", 10, svc)) == [words, meaning]
+    assert private not in found and svc.asked[0]["channels"] == search.visible_channels(conn, i["james"])
+    # filters go to the service, and come back checked: from: an author, before:/after: dates
+    search.search(conn, i["james"], "uploads from:@editor after:2000-01-01", 10, svc)
+    assert svc.asked[-1]["author"] == i["editor"] and svc.asked[-1]["after"] is not None
+    assert ids(search.search(conn, i["james"], "uploads from:@editor", 10, svc)) == [meaning]
+    # a number, or filters alone: words only
+    assert ids(search.search(conn, i["james"], str(words), 10, svc))[0] == words
+    # the service down: words alone, no error
+    assert ids(search.search(conn, i["james"], "upload", 10, FakeService(fail=True))) == [words]
+    # without a service: words alone
+    assert ids(search.search(conn, i["james"], "upload", 10, None)) == [words]
+
+
+def test_the_outbox_keeps_the_service_current(b):
+    conn, i = b
+    conn.execute("DELETE FROM search_outbox")
+    root = board.post(conn, i["eng"], i["james"], "first", title="Nodes")
+    reply = board.post(conn, i["eng"], i["scene"], "herdr is fine", thread_id=root)
+    svc = FakeService()
+    assert search.drain(conn, svc) == 2
+    assert [(d["id"], d["title"], d["text"]) for d in svc.upserts] == [(root, "Nodes", "first"),
+                                                                       (reply, "Nodes", "herdr is fine")]
+    assert search.drain(conn, svc) == 0
+    # an edit, a renamed thread (its replies carry the title), a delete
+    board.edit(conn, reply, i["scene"], "herdr is the backend")
+    conn.execute("UPDATE messages SET title = 'Nodes and herdr' WHERE id = ?", (root,))
+    board.delete(conn, root, i["james"])
+    svc = FakeService()
+    search.drain(conn, svc)
+    assert [(d["id"], d["title"]) for d in svc.upserts] == [(reply, "Nodes and herdr")]
+    assert svc.deletes == [root]
+    # the service down: the posts stay queued for the next try
+    board.post(conn, i["eng"], i["scene"], "one more", thread_id=reply)
+    with pytest.raises(httpx.ConnectError):
+        search.drain(conn, FakeService(fail=True))
+    assert conn.execute("SELECT COUNT(*) FROM search_outbox").fetchone()[0] == 1
+    # a rebuild queues everything
+    assert search.rebuild(conn) == conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0]

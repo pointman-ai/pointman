@@ -727,14 +727,9 @@ def _fts_query(text: str, any_word: bool) -> str | None:
     return (" OR " if any_word else " ").join(terms) or None
 
 
-def search(conn, member_id: int, query: str, limit: int = 20, per_thread: int | None = None) -> list[sqlite3.Row]:
-    """Posts that match the query, best first: ranked by relevance (word forms count, a thread's title
-    counts double), with a boost for recent posts (at most `per_thread` from one thread, if given). Every word
-    must match; if that finds too little, any of them. Filters: from:@handle, in:#channel, has:file,
-    is:decision, before:/after:YYYY-MM-DD. A number ("217", "#217", "thread 217") also finds that
-    post itself, first: agents name threads and posts by number. Text the index can't take (a path, a
-    token's prefix) is matched as it's written."""
-    text, filters = search_filters(query)
+def search_where(member_id: int, filters: dict[str, str]) -> tuple[str, list]:
+    """The SQL a search's results must meet (over messages m JOIN channels c): visible to the member,
+    not deleted, and every filter."""
     where, args = ["m.deleted = 0", "(c.kind = 'channel' OR c.id IN "
                    "(SELECT channel_id FROM channel_members WHERE member_id = ?))"], [member_id]
     if "from" in filters:
@@ -747,16 +742,35 @@ def search(conn, member_id: int, query: str, limit: int = 20, per_thread: int | 
         where.append("EXISTS (SELECT 1 FROM message_attachments a WHERE a.message_id = m.id)")
     if filters.get("is", "").lower() == "decision":
         where.append("json_extract(m.meta, '$.decision') IS NOT NULL")
+    dates = search_dates(filters)
     for key, op in (("before", "<"), ("after", ">=")):
+        if key in dates:
+            where.append(f"m.created_at {op} ?")
+            args.append(dates[key])
+    return " AND ".join(where), args
+
+
+def search_dates(filters: dict[str, str]) -> dict[str, float]:
+    """before:/after: as times."""
+    out = {}
+    for key in ("before", "after"):
         if key in filters:
             try:
-                t = time.mktime(time.strptime(filters[key], "%Y-%m-%d"))
+                out[key] = time.mktime(time.strptime(filters[key], "%Y-%m-%d"))
             except ValueError:
                 raise BoardError(f"{key}: a date as YYYY-MM-DD") from None
-            where.append(f"m.created_at {op} ?")
-            args.append(t)
-    cond = " AND ".join(where)
+    return out
 
+
+def search(conn, member_id: int, query: str, limit: int = 20, per_thread: int | None = None) -> list[sqlite3.Row]:
+    """Posts that match the query, best first: ranked by relevance (word forms count, a thread's title
+    counts double), with a boost for recent posts (at most `per_thread` from one thread, if given). Every word
+    must match; if that finds too little, any of them. Filters: from:@handle, in:#channel, has:file,
+    is:decision, before:/after:YYYY-MM-DD. A number ("217", "#217", "thread 217") also finds that
+    post itself, first: agents name threads and posts by number. Text the index can't take (a path, a
+    token's prefix) is matched as it's written."""
+    text, filters = search_filters(query)
+    cond, args = search_where(member_id, filters)
     found: dict[int, tuple[float, sqlite3.Row]] = {}
     now = db.now()
     number = NUMBER_QUERY.match(text)

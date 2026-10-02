@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, avatars, board, commands, db, decisions, mcp_tools, pins, push, routing, sessions, skill, spawning, telemetry, usage, vault
+from . import admin, avatars, board, commands, db, decisions, mcp_tools, pins, push, routing, search, sessions, skill, spawning, telemetry, usage, vault
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -454,6 +454,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     notifier = push.from_env()
     # what the MCP tools share with the REST API (filled in as the pieces are defined)
     ctx = SimpleNamespace(db_path=db_path, data_dir=data_dir, storage=storage, changes=None)
+    # meaning as well as words, when the search service is set (search.py, deploy/search)
+    ctx.search_service = search.Service(env("SEARCH_URL")) if env("SEARCH_URL") else None
 
     @asynccontextmanager
     async def lifespan(app):
@@ -499,8 +501,35 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                         log.exception("routing (shadow) failed")
                     await changes.wait(seen, 30)
 
+        async def search_indexing():
+            """Keep the search service's index current (search.py): send what search_outbox holds
+            whenever posts change, and retry what fails."""
+            if ctx.search_service is None:
+                return
+            log.info("search: indexing into %s", ctx.search_service.url)
+            while not changes.closing:
+                seen = changes.version
+                try:
+                    def drain_all():
+                        conn = db.connect(db_path)
+                        try:
+                            sent = 0
+                            while (n := search.drain(conn, ctx.search_service)):
+                                sent += n
+                            return sent
+                        finally:
+                            conn.close()
+                    sent = await asyncio.to_thread(drain_all)
+                    if sent:
+                        log.info("search: indexed %d posts", sent)
+                    await changes.wait(seen, 30)
+                except Exception as e:  # noqa: BLE001 - the service is down: try again in a while
+                    log.warning("search: indexing failed (%s); retrying in 30 s", e)
+                    await asyncio.sleep(30)
+
         task = asyncio.create_task(janitor())
         router = asyncio.create_task(shadow_routing())
+        indexer = asyncio.create_task(search_indexing())
         asyncio.get_running_loop().run_in_executor(None, adopt_plain_images)
         # the MCP app is mounted, and mounted apps don't get lifespan events: run its manager here
         try:
@@ -509,6 +538,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         finally:
             task.cancel()
             router.cancel()
+            indexer.cancel()
             watcher.cancel()
 
     app = FastAPI(title="Message Board", version=__version__, lifespan=lifespan)
@@ -2379,7 +2409,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         """Posts that match, best first (board.search: ranked, with filters like from:@x in:#y), the
         threads they're in, in the same order (each with its matching posts' ids), and files by name."""
         try:
-            rows = board.search(conn, p.member_id, q, limit)
+            rows = search.search(conn, p.member_id, q, limit, ctx.search_service)
         except board.BoardError as e:
             raise HTTPException(400, str(e))
         threads: dict[int, dict] = {}

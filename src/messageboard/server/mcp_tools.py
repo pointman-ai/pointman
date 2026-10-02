@@ -20,6 +20,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
 from . import avatars, board, charts, db, decisions, pins, sessions, spawning, vault
+from . import search as hybrid
 from . import telemetry as telemetry_board
 from . import usage as telemetry
 
@@ -1240,7 +1241,7 @@ def build(ctx) -> MCPServer:
         from:@handle, in:#channel, has:file, is:decision, before:YYYY-MM-DD, after:YYYY-MM-DD.
         Check here before asking what was decided, or starting a thread on a topic."""
         async with session(context) as (conn, p, url):
-            rows = board.search(conn, p.member_id, query, max(1, min(limit, 100)))
+            rows = hybrid.search(conn, p.member_id, query, max(1, min(limit, 100)), ctx.search_service)
             text = board.search_filters(query)[0].strip()
             assets = conn.execute("SELECT id, kind, path FROM assets WHERE title LIKE ? OR path LIKE ? "
                                   "ORDER BY updated_at DESC LIMIT ?", (f"%{text}%", f"%{text}%", limit)).fetchall() \

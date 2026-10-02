@@ -41,4 +41,5 @@ filterwarnings = ["ignore::DeprecationWarning"]
 dev = [
     "moto[s3,server]>=5.2.3",
     "pytest>=9.1.1",
+    "qdrant-client==1.19.1",
 ]

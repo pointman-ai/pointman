@@ -546,6 +546,25 @@ def migrate(conn: sqlite3.Connection) -> None:
             INSERT INTO messages_fts(messages_fts, rowid, title, body) VALUES ('delete', old.id, old.title, old.body);
             INSERT INTO messages_fts(rowid, title, body) VALUES (new.id, new.title, new.body);
         END;""")
+    # the search service's outbox (search.py): every post that's new, edited, deleted or renamed
+    # waits here until the service has it; a new database starts with every post queued
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'search_outbox'").fetchone() is None:
+        conn.execute("CREATE TABLE search_outbox (message_id INTEGER PRIMARY KEY, queued_at REAL NOT NULL)")
+        conn.execute("INSERT INTO search_outbox (message_id, queued_at) SELECT id, ? FROM messages", (now(),))
+    conn.executescript("""
+        CREATE TRIGGER IF NOT EXISTS search_outbox_insert AFTER INSERT ON messages BEGIN
+            INSERT OR REPLACE INTO search_outbox (message_id, queued_at) VALUES (new.id, unixepoch('subsec'));
+        END;
+        CREATE TRIGGER IF NOT EXISTS search_outbox_update AFTER UPDATE OF title, body, deleted, channel_id ON messages
+        BEGIN
+            INSERT OR REPLACE INTO search_outbox (message_id, queued_at) VALUES (new.id, unixepoch('subsec'));
+            -- a thread's new title is part of every reply's text in the index
+            INSERT OR REPLACE INTO search_outbox (message_id, queued_at)
+                SELECT id, unixepoch('subsec') FROM messages WHERE thread_id = new.id AND old.title IS NOT new.title;
+        END;
+        CREATE TRIGGER IF NOT EXISTS search_outbox_delete AFTER DELETE ON messages BEGIN
+            INSERT OR REPLACE INTO search_outbox (message_id, queued_at) VALUES (old.id, unixepoch('subsec'));
+        END;""")
     # v1 roles: viewer (phones) -> member, agent (the Mac) -> daemon
     conn.execute("UPDATE tokens SET role = 'member' WHERE role = 'viewer'")
     conn.execute("UPDATE tokens SET role = 'daemon' WHERE role = 'agent'")
