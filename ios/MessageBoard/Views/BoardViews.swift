@@ -498,24 +498,22 @@ struct ThreadView: View {
                     if let thread {
                         header(thread)
                     }
-                    ForEach(Array(posts.enumerated()), id: \.element.id) { i, m in
-                        if i > 0 && !Calendar.current.isDate(posts[i - 1].date, inSameDayAs: m.date) {
-                            DayDivider(date: m.date)
+                    // one view per post, dividers inside it (PostEntry): a lazy stack otherwise walks the whole thread
+                    ForEach(PostEntry.rows(posts, firstUnread: firstUnread)) { row in
+                        let m = row.message
+                        VStack(alignment: .leading, spacing: 0) {
+                            if row.newDay { DayDivider(date: m.date) }
+                            if row.firstUnread { NewPostsDivider(count: newCount) }
+                            MessageRow(message: m, showHeader: row.showHeader,
+                                       inThread: true, highlighted: m.id == focus || arrived.contains(m.id),
+                                       onReply: { reply(to: m) },
+                                       onReact: { e in Task { await react(m, e) } },
+                                       onEdit: { editing = m; editText = m.body },
+                                       onDelete: { deleting = m })
                         }
-                        if m.id == firstUnread {
-                            NewPostsDivider(count: newCount).id("new-posts")
-                        }
-                        MessageRow(message: m,
-                                   showHeader: i == 0 || m.id == firstUnread || posts[i - 1].author?.id != m.author?.id
-                                       || m.createdAt - posts[i - 1].createdAt > 300,
-                                   inThread: true, highlighted: m.id == focus || arrived.contains(m.id),
-                                   onReply: { reply(to: m) },
-                                   onReact: { e in Task { await react(m, e) } },
-                                   onEdit: { editing = m; editText = m.body },
-                                   onDelete: { deleting = m })
-                            .id(m.id)
-                            .onAppear { if m.id == posts.last?.id { Perf.end("thread", "\(posts.count) posts") } }
-                            .transition(.opacity)
+                        .id(m.id)
+                        .onAppear { if m.id == posts.last?.id { Perf.end("thread", "\(posts.count) posts") } }
+                        .transition(.opacity)
                     }
                     ForEach(model.outbox[threadId] ?? []) { post in
                         OutgoingRow(post: post, me: model.me,
@@ -538,7 +536,7 @@ struct ThreadView: View {
             .task(id: firstUnread) {             // open where you left off, not at the bottom
                 if focus == nil, firstUnread != nil {
                     try? await Task.sleep(for: .milliseconds(400))
-                    proxy.scrollTo("new-posts", anchor: .top)
+                    if let firstUnread { proxy.scrollTo(firstUnread, anchor: .top) }   // its row starts with the new-posts line
                 }
             }
             .jumpToLatest(posts: posts, proxy: proxy)

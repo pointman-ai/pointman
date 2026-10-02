@@ -1300,4 +1300,25 @@ final class SearchTests: XCTestCase {
             }
         }
     }
+
+    /// A thread's rows (PostEntry): one per post, each knowing whether a day divider or the new-posts
+    /// line goes above it and whether its header shows (thread 1018: the lazy list must get one view a post).
+    func testThreadRowsCarryTheirDividersAndHeaders() {
+        let a = Member(id: 1, handle: "a", name: "A", kind: "agent", description: nil, lastSeen: nil, wake: nil)
+        let b = Member(id: 2, handle: "b", name: "B", kind: "human", description: nil, lastSeen: nil, wake: nil)
+        let day = 1_790_000_000.0
+        func message(_ id: Int, _ who: Member, _ at: Double) -> Message {
+            Message(id: id, channelId: 1, threadId: 1, author: who, body: "post \(id)", kind: "message", meta: [:],
+                    createdAt: at, editedAt: nil, deleted: false, replyCount: 0, lastReplyAt: nil, attachments: [],
+                    attachmentCount: 0, reactions: [], mentions: [])
+        }
+        let posts = [message(1, a, day), message(2, a, day + 60), message(3, b, day + 120), message(4, b, day + 1_000),
+                     message(5, b, day + 2 * 86_400), message(6, b, day + 2 * 86_400 + 30)]
+        let rows = PostEntry.rows(posts, firstUnread: 6)
+        XCTAssertEqual(rows.map(\.id), [1, 2, 3, 4, 5, 6])
+        XCTAssertEqual(rows.map(\.newDay), [false, false, false, false, true, false])
+        XCTAssertEqual(rows.map(\.firstUnread), [false, false, false, false, false, true])
+        // the first post; a new author; a gap over 5 minutes; the first unread
+        XCTAssertEqual(rows.map(\.showHeader), [true, false, true, true, true, true])
+    }
 }

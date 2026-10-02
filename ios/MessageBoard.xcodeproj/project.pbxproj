@@ -32,6 +32,7 @@
 		72AC995E9BDB352F38B1D549 /* MediaCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1729E7A0B547518B82E16E36 /* MediaCache.swift */; };
 		7600B0C99BADD5F954DBD79F /* PostActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5759D9666B3278AAEA310711 /* PostActions.swift */; };
 		77D6BE5DF75E55D59EEBD501 /* DecisionCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FFAE2F57D79DD8A2380641E /* DecisionCard.swift */; };
+		79627DA40503235C590D5957 /* PostEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02E6BA61E793CF40619D8939 /* PostEntry.swift */; };
 		7A1D47487F1B1A0265750699 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 4068AD7812B7BDC77A6F20D7 /* Assets.xcassets */; };
 		815A7EE8E26A0F0A731EA8F1 /* ImageSpeedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 801CCF85C093DA7A5F4FDC6C /* ImageSpeedTests.swift */; };
 		8347A61E47D2095E69DBB0CD /* MacView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC2987023ED64B9C7983F6AB /* MacView.swift */; };
@@ -82,6 +83,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		02E6BA61E793CF40619D8939 /* PostEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostEntry.swift; sourceTree = "<group>"; };
 		0AA1763B3C000D123F5BF0D7 /* Tokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tokens.swift; sourceTree = "<group>"; };
 		101CBDF5DCE52E75818ACAA6 /* Machines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Machines.swift; sourceTree = "<group>"; };
 		10498315AE526192180592B5 /* Search.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Search.swift; sourceTree = "<group>"; };
@@ -288,6 +290,7 @@
 			children = (
 				A41B7729DB1E116B7DFF8A34 /* Board.swift */,
 				9DCD8683C169F0CBE444F59F /* Models.swift */,
+				02E6BA61E793CF40619D8939 /* PostEntry.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -472,6 +475,7 @@
 				B5491C8D6C80B203A9FB48A1 /* PlayerModel.swift in Sources */,
 				7600B0C99BADD5F954DBD79F /* PostActions.swift in Sources */,
 				AF61330C687AD7050405188D /* PostBody.swift in Sources */,
+				79627DA40503235C590D5957 /* PostEntry.swift in Sources */,
 				55DEC676D59A91BD499CF2F4 /* PostTables.swift in Sources */,
 				C917A7DFC9786A524A986737 /* Presence.swift in Sources */,
 				EFFD7E20B08638E3E2E045CF /* ProfilePicture.swift in Sources */,

@@ -37,26 +37,24 @@ struct ThreadView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if let sync = thread?.sync { syncNotice(sync) }
-                    ForEach(Array(posts.enumerated()), id: \.element.id) { i, m in
-                        if i > 0 && !Calendar.current.isDate(posts[i - 1].date, inSameDayAs: m.date) {
-                            DayDivider(date: m.date)
+                    // one view per post, dividers inside it (PostEntry): long threads froze the Mac otherwise
+                    ForEach(PostEntry.rows(posts, firstUnread: firstUnread)) { row in
+                        let m = row.message
+                        VStack(alignment: .leading, spacing: 0) {
+                            if row.newDay { DayDivider(date: m.date) }
+                            if row.firstUnread { NewPostsDivider(count: newCount) }
+                            MessageRow(message: m, showHeader: row.showHeader,
+                                       highlighted: m.id == focus,
+                                       selected: postsFocused && m.id == selected,
+                                       onReact: { e in Task { await react(m, e) } },
+                                       onEdit: { editing = m },
+                                       onDelete: { Task { await remove(m) } })
+                                .overlay(alignment: .bottomTrailing) {
+                                    if reacting && postsFocused && m.id == selected { ReactKeysHint().padding(.trailing, 16) }
+                                }
                         }
-                        if m.id == firstUnread {
-                            NewPostsDivider(count: newCount).id("new-posts")
-                        }
-                        MessageRow(message: m,
-                                   showHeader: i == 0 || m.id == firstUnread || posts[i - 1].author?.id != m.author?.id
-                                       || m.createdAt - posts[i - 1].createdAt > 300,
-                                   highlighted: m.id == focus,
-                                   selected: postsFocused && m.id == selected,
-                                   onReact: { e in Task { await react(m, e) } },
-                                   onEdit: { editing = m },
-                                   onDelete: { Task { await remove(m) } })
-                            .overlay(alignment: .bottomTrailing) {
-                                if reacting && postsFocused && m.id == selected { ReactKeysHint().padding(.trailing, 16) }
-                            }
-                            .id(m.id)
-                            .onAppear { if m.id == posts.last?.id { Perf.end("thread", "\(posts.count) posts") } }
+                        .id(m.id)
+                        .onAppear { if m.id == posts.last?.id { Perf.end("thread", "\(posts.count) posts") } }
                     }
                     ForEach(model.outbox[threadId] ?? []) { post in
                         OutgoingRow(post: post, me: model.me,
@@ -78,7 +76,7 @@ struct ThreadView: View {
             .task(id: firstUnread) {             // open where you left off, not at the bottom
                 if focus == nil, firstUnread != nil {
                     try? await Task.sleep(for: .milliseconds(300))
-                    proxy.scrollTo("new-posts", anchor: .top)
+                    if let firstUnread { proxy.scrollTo(firstUnread, anchor: .top) }   // its row starts with the new-posts line
                 }
             }
             .jumpToLatest(posts: posts, proxy: proxy)
