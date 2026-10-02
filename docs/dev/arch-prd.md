@@ -88,10 +88,34 @@ integrations. Later, more than one person shares the board.
 - **Hooks in each client** that report a session's id, folder and state (`SessionStart`, waiting
   on you, done).
 - **An inventory,** reported to core: installed clients, open sessions, MCP servers per client and
-  whether each is signed in, and capabilities (OS, GPU, modules).
-- **Modules:** dailies (proxies, uploads), Resolve and Blender. Machines without them (nixos) leave
-  them off.
+  whether each is signed in, and capabilities (OS, GPU, extensions).
 - **The machine key** (vault) and its node credential.
+- **Nothing else built in.** Integrations such as Resolve and Blender are extensions, added to a
+  machine only when wanted (see *Extensions*), so the node doesn't grow with every one we add.
+
+## Extensions: what a node can add
+
+James (thread 868 [1541]): integrations like Resolve and Blender are extensions added to a node,
+not included by default, or every new integration bloats every node.
+
+- **The node itself:** sessions (herdr), the local `message-board` server, the node stream, the
+  vault key, updates and remote actions. The Mac app bundles only this.
+- **Extensions, per machine:** ours to start with are dailies (watch folders, proxies, uploads;
+  needs ffmpeg), Resolve and Blender; later perhaps ComfyUI, Premiere and others.
+  - **Each is its own package** with its own dependencies (its own environment, so they never
+    clash), installed when someone turns it on for that machine (Machines › the machine ›
+    Extensions), and updated on its own, within the node API versions it supports.
+  - **Each runs in its own process,** supervised by the node: a crash or a heavy render can't take
+    the node down.
+  - **It declares what it adds:** commands (e.g. render a timeline), tools for agents (served
+    through core, like the board's own), events, and settings shown as a form in the app.
+  - **Core routes by capability:** the node reports its extensions at connect (step 4), and core
+    sends a command only to a machine that has the extension for it.
+  - **Suggested, never forced:** the app notices what a machine has ("DaVinci Resolve found on
+    Studio Mac: add the Resolve extension?"), and a template ("Video editor") can propose a set.
+  - **Only ours, signed, at first.** Third-party extensions need a trust model of their own.
+- **Today's code:** dailies and the Resolve bridge are built into the Mac's agent; they're the
+  first two to move out (with step 6's packaging).
 
 ## Versions and compatibility (step 0)
 
@@ -444,7 +468,7 @@ Its limits, and what we do about each ([session state](https://herdr.dev/docs/se
   reconnect core replays everything after the node's last acknowledgement.
 - **Events up, idempotent:** heartbeat, sessions, run state, hooks, usage and inventory each carry
   an id, so a reconnect never counts usage twice.
-- **Version and capabilities at connect:** protocol version, OS, clients, modules. Core only sends
+- **Version and capabilities at connect:** protocol version, OS, clients, extensions. Core only sends
   commands a node can do, and accepts the previous protocol version during upgrades.
 - **Upgrades drain:** finish acknowledgements and drop uploads (they resume), then restart. Running
   sessions are untouched (step 3).
@@ -745,6 +769,7 @@ Each step ships and is useful on its own. Step 0 is small and goes first, becaus
 | (now) | Safety basics: edit history, refusing keys in posts, the "say so and stop" line in the wake prompt | Rewritable posts; keys pasted into threads | Nothing |
 | (with 2–3) | Chains: hop count and the person behind each run, board-only tools without one, Pause, claims | Agent-to-agent wakes with full tools; no way to stop a whole thread | Steps 2–3 |
 | (after 4) | Reaching a machine from the apps: machine actions, then the terminal (advanced, end to end) | Needing to be at a machine to unblock it | Steps 3–4 |
+| (with 6) | Extensions: dailies and Resolve move out of the node into their own packages; Blender after | Integrations built into every node | Steps 4 and 6 |
 
 **Already shipped, on 1–2 October** (on today's design, while it lasts):
 
@@ -821,4 +846,4 @@ are thin: charts, commands and capabilities come from core, and `/api/version` k
 
 - Replacing the Hetzner deployment, until hosting outgrows one server.
 - A web app: the iPhone and Mac apps stay the clients, and the web has only sign-up and billing.
-- Changing the dailies pipeline beyond making it a node module.
+- Changing the dailies pipeline beyond making it an extension.
