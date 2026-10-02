@@ -509,9 +509,16 @@ creatives don't stumble on. Three layers, so most cases never need a terminal:
      in a shared channel; every session logged in core (who, which machine, when, from where, how
      long); it closes when idle; and the machine shows a banner while one is open.
 
-Order: approvals (already step 3), then actions, then the terminal. **Until then, with nothing to
-build:** Tailscale on the machine and the phone, and any SSH app reaches it from anywhere (this
-Mac already has Tailscale).
+Order: approvals (already step 3), then actions, then the terminal. **Nobody installs anything:**
+it rides the node's connection to core, so creatives never meet Tailscale or a VPN (James, [1500]).
+**For James's own machines until then:** Tailscale on the machine and the phone, and any SSH app
+reaches it from anywhere.
+
+**An embedded mesh, later if ever:** Tailscale's library (`tsnet`/`libtailscale`), with Headscale as
+our own coordination server, could give machine-to-machine connections without core in the middle:
+useful for large transfers between machines and for reaching a fully local core away from home. It
+means running a second network (accounts, keys, a coordination server) for what core's relay
+already does, so only if direct transfers become a bottleneck.
 
 ## 6. Nodes: registration, trust and packaging
 
