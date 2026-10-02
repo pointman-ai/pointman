@@ -595,6 +595,31 @@ struct Composer: View {
     }
 }
 
+/// A text field that wraps (a vertical TextField: the reply box, a note) lays its text out at the
+/// width it had when you started typing in it. If it got narrower after that, the text ran on past
+/// its right edge while the box grew empty lines: a pasted link showed as "htt" (thread 1018).
+/// While one is being edited, its editor's text keeps to the field's width.
+enum WrappingFields {
+    static func install() {
+        let center = NotificationCenter.default
+        center.addObserver(forName: NSControl.textDidBeginEditingNotification, object: nil, queue: .main) { note in
+            MainActor.assumeIsolated { track(note, true) }
+        }
+        center.addObserver(forName: NSControl.textDidEndEditingNotification, object: nil, queue: .main) { note in
+            MainActor.assumeIsolated { track(note, false) }
+        }
+    }
+
+    /// The field editor is shared by the window's fields, so it goes back as it was afterwards.
+    @MainActor private static func track(_ note: Notification, _ on: Bool) {
+        guard let field = note.object as? NSTextField, let cell = field.cell, cell.wraps, !cell.isScrollable,
+              let editor = note.userInfo?["NSFieldEditor"] as? NSTextView, let container = editor.textContainer
+        else { return }
+        container.widthTracksTextView = on
+        if on { container.size.width = editor.bounds.width }      // already too wide: back to the field's
+    }
+}
+
 /// Where an @ is being typed: who to suggest first (who's posted in this thread or this board).
 struct MentionContext: Hashable {
     var thread: Int? = nil
