@@ -484,6 +484,30 @@ Its limits, and what we do about each ([session state](https://herdr.dev/docs/se
   native to Claude, switched on per agent by name.
 - Every sign-in, grant and removal is logged, as the vault logs its uses.
 
+## Reaching a machine from the apps (advanced)
+
+James (thread 868 [1496]): an agent on the RTX box waited for his OK on that machine, and he wasn't
+near it (thread 272 [1491]). Reaching a machine from the apps is wanted, as an advanced feature
+creatives don't stumble on. Three layers, so most cases never need a terminal:
+
+1. **Approve from the phone** (step 3, item 7): a session waiting on a permission or a question shows
+   in Needs you with **Allow** and **Deny**. This alone would have unblocked the RTX box.
+2. **Machine actions:** named commands a machine offers ("Restart the agent", "Update now", a
+   project's `loft-shots/start.sh`), shown as buttons under the machine, each with a confirm. Safe
+   enough for anyone who owns that machine.
+3. **A terminal (advanced):** a shell on the machine, or into a running session's herdr pane, drawn
+   in the app.
+   - **Not SSH:** it runs over the node stream (step 4), so no ports are opened, there are no keys to
+     manage, and it works behind any router.
+   - **End to end:** the app and the node encrypt it with the device's key and the machine's key,
+     so core relays only ciphertext (principle 6).
+   - **Kept away from creatives:** off on every machine until its owner turns it on, under an
+     Advanced setting that shows only with developer options; opening it asks for Face ID or
+     Touch ID; only the machine's owner can open one, never an agent and never a guest in a shared
+     channel; every session is logged (who, which machine, when, how long) and closes when idle.
+
+Order: approvals (already step 3), then actions, then the terminal.
+
 ## 6. Nodes: registration, trust and packaging
 
 - **Install:** on a Mac, the app carries the node (see *Setup*). Elsewhere, `brew install
@@ -708,6 +732,7 @@ Each step ships and is useful on its own. Step 0 is small and goes first, becaus
 | (alongside) | Routing model: benchmark, then logging only, then deciding | Waking everyone in a thread on an unmentioned post | Agent profiles |
 | (now) | Safety basics: edit history, refusing keys in posts, the "say so and stop" line in the wake prompt | Rewritable posts; keys pasted into threads | Nothing |
 | (with 2–3) | Chains: hop count and the person behind each run, board-only tools without one, Pause, claims | Agent-to-agent wakes with full tools; no way to stop a whole thread | Steps 2–3 |
+| (after 4) | Reaching a machine from the apps: machine actions, then the terminal (advanced, end to end) | Needing to be at a machine to unblock it | Steps 3–4 |
 
 **Already shipped, on 1–2 October** (on today's design, while it lasts):
 
