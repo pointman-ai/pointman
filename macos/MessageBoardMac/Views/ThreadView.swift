@@ -29,16 +29,22 @@ struct ThreadView: View {
     @FocusState private var postsFocused: Bool
     @State private var reacting = false
     @State private var deleting: Message?
+    /// the first post drawn, once the thread has loaded: a long thread opens on its latest posts
+    /// (PostEntry.window), and new ones are added below without dropping any from the top
+    @State private var earliest: Int?
 
     private var mine: Bool { thread?.author?.id == model.me?.id }
+    private var start: Int { PostEntry.start(posts, earliest: earliest, keeping: [focus, firstUnread, selected]) }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if let sync = thread?.sync { syncNotice(sync) }
+                    let start = start
+                    if start > 0 { showEarlier(start, proxy) }
                     // one view per post, dividers inside it (PostEntry): long threads froze the Mac otherwise
-                    ForEach(PostEntry.rows(posts, firstUnread: firstUnread)) { row in
+                    ForEach(PostEntry.rows(Array(posts[start...]), firstUnread: firstUnread)) { row in
                         let m = row.message
                         VStack(alignment: .leading, spacing: 0) {
                             if row.newDay { DayDivider(date: m.date) }
@@ -244,6 +250,27 @@ struct ThreadView: View {
         .overlay(alignment: .bottom) { Divider() }
     }
 
+    /// Above a long thread's latest posts: the earlier ones, a window at a time, keeping your place.
+    private func showEarlier(_ start: Int, _ proxy: ScrollViewProxy) -> some View {
+        Button {
+            let top = posts[start].id
+            earliest = posts[max(0, start - PostEntry.window)].id
+            Task { @MainActor in proxy.scrollTo(top, anchor: .top) }     // the post you were at stays put
+        } label: {
+            Label("Show \(min(start, PostEntry.window)) earlier posts", systemImage: "arrow.up")
+        }
+        .font(.footnote.weight(.semibold)).foregroundStyle(.tint)
+        .buttonStyle(.plain).clickable()
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .accessibilityIdentifier("show-earlier-posts")
+    }
+
+    /// A long thread opens on its latest posts; from then on, new ones are added below them.
+    private func pinStart() {
+        if earliest == nil, !posts.isEmpty { earliest = posts[start].id }
+    }
+
     /// A folder or file the Mac posts into this thread as it changes: at the top of the posts.
     private func syncNotice(_ sync: SyncRef) -> some View {
         HStack(spacing: 8) {
@@ -270,6 +297,7 @@ struct ThreadView: View {
         thread = t.thread
         posts = t.posts
         present = t.present ?? []
+        pinStart()
     }
 
     private func load() async {
@@ -283,6 +311,7 @@ struct ThreadView: View {
             if t.thread != thread { thread = t.thread }
             if t.posts != posts {
                 posts = t.posts
+                pinStart()
                 let media = ThreadMedia.from(t.posts)
                 if media.count > (model.threadMedia[threadId]?.count ?? -1) { model.threadMedia[threadId] = media }
                 prefetch(t.posts)

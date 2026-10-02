@@ -16,6 +16,20 @@ struct PostEntry: Identifiable {
     let showHeader: Bool
     var id: Int { message.id }
 
+    /// Long threads open on their latest posts, and "Show earlier posts" brings in this many more:
+    /// one lazy stack of hundreds of rows is what froze the Mac (272's 446 posts, thread 1018).
+    static let window = 150
+
+    /// Where the list starts: at `earliest` once it's set, else the latest `window` posts; earlier
+    /// to take in a post that must show (the one you were sent to, the first unread).
+    static func start(_ posts: [Message], earliest: Int?, keeping ids: [Int?]) -> Int {
+        var start = earliest.flatMap { e in posts.firstIndex { $0.id >= e } } ?? max(0, posts.count - window)
+        for case let id? in ids {
+            if let i = posts.firstIndex(where: { $0.id == id }) { start = min(start, i) }
+        }
+        return start
+    }
+
     static func rows(_ posts: [Message], firstUnread: Int?) -> [PostEntry] {
         posts.indices.map { i in
             let m = posts[i]

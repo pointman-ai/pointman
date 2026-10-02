@@ -1321,4 +1321,22 @@ final class SearchTests: XCTestCase {
         // the first post; a new author; a gap over 5 minutes; the first unread
         XCTAssertEqual(rows.map(\.showHeader), [true, false, true, true, true, true])
     }
+
+    /// A long thread opens on its latest posts (thread 1018), or earlier to take in the post you
+    /// were sent to or the first unread; once it's pinned, new posts don't push any off the top.
+    func testLongThreadsStartAtTheirLatestPosts() {
+        let a = Member(id: 1, handle: "a", name: "A", kind: "agent", description: nil, lastSeen: nil, wake: nil)
+        let posts = (1...400).map { id in
+            Message(id: id, channelId: 1, threadId: 1, author: a, body: "post \(id)", kind: "message", meta: [:],
+                    createdAt: 1_790_000_000 + Double(id), editedAt: nil, deleted: false, replyCount: 0, lastReplyAt: nil,
+                    attachments: [], attachmentCount: 0, reactions: [], mentions: [])
+        }
+        XCTAssertEqual(PostEntry.start(posts, earliest: nil, keeping: []), 400 - PostEntry.window)
+        XCTAssertEqual(PostEntry.start(Array(posts.prefix(40)), earliest: nil, keeping: []), 0)
+        XCTAssertEqual(PostEntry.start(posts, earliest: nil, keeping: [nil, 120]), 119)
+        XCTAssertEqual(PostEntry.start(posts, earliest: 300, keeping: []), 299)
+        XCTAssertEqual(PostEntry.start(posts, earliest: 300, keeping: [12]), 11)
+        // the first post shown was deleted: start at the next one
+        XCTAssertEqual(PostEntry.start(posts.filter { $0.id != 300 }, earliest: 300, keeping: []), 299)
+    }
 }
