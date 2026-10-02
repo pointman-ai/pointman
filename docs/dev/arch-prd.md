@@ -199,9 +199,17 @@ Hosting means many customers, so **namespaces (step 7) come before a hosted laun
 - **How the phone reaches it:**
   - **At home,** over the local network (Bonjour). The QR also carries the core's certificate
     fingerprint and the app pins it, so a local core needs no domain or real certificate.
-  - **Away,** through Tailscale when the machine is on a tailnet (`mb up` puts that address in the
-    QR), or else through a relay we run. The relay could be the paid add-on for self-hosters
-    (shipwright).
+  - **Away, with [iroh](https://github.com/n0-computer/iroh)** (James, thread 868 [1547]): the QR
+    also carries the local core's iroh ID (a public key). The phone dials it, directly when the two
+    networks allow (QUIC, through home routers) and through a relay when not. It's encrypted end to
+    end, with no accounts or coordination server, and nothing for anyone to install. The relays are
+    n0's public ones or our own (`iroh-relay`), which could be the paid add-on for self-hosters
+    (shipwright). The app talks to core as it always does, through that connection; notifications
+    still go through the push relay.
+  - **How it's built:** iroh is Rust; the node and core are Python and the apps Swift. A small Rust
+    gateway we control on the machine accepts iroh connections and forwards them to core's local
+    port, and the apps use iroh's Swift bindings (`iroh-ffi`, which n0 maintains less than the
+    Rust core). On iOS the connection lasts while the app is open.
 
 ### Self-hosted core, nodes on several machines
 
@@ -538,11 +546,9 @@ it rides the node's connection to core, so creatives never meet Tailscale or a V
 **For James's own machines until then:** Tailscale on the machine and the phone, and any SSH app
 reaches it from anywhere.
 
-**An embedded mesh, later if ever:** Tailscale's library (`tsnet`/`libtailscale`), with Headscale as
-our own coordination server, could give machine-to-machine connections without core in the middle:
-useful for large transfers between machines and for reaching a fully local core away from home. It
-means running a second network (accounts, keys, a coordination server) for what core's relay
-already does, so only if direct transfers become a bottleneck.
+**Direct connections between machines, later if needed:** the same iroh connections (see *Fully
+local*) can link two machines without core in the middle, for large transfers between them, with no
+accounts or second network to run. Until transfers become a bottleneck, core's relay does it.
 
 ## 6. Nodes: registration, trust and packaging
 
