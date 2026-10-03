@@ -555,6 +555,22 @@ class SecretOut(BaseModel):
     log: list[SecretLogOut] = []
 
 
+class MachineKeyOut(BaseModel):
+    """A machine's key for secrets: approved, it can open what's sealed to it."""
+    machine: str
+    status: str = Field(description="approved | pending | changed (a new key to approve) | rejected")
+    fingerprint: str = Field(description="the key it sent: compare it with what the machine shows")
+    approved_fingerprint: str | None = None
+    sent_at: str | None = None
+    approved_at: str | None = None
+    approved_by: str | None = None
+
+
+class MachineDecision(BaseModel):
+    fingerprint: str = Field(min_length=4, max_length=200, description="the fingerprint you compared with what "
+                                                                       "the machine shows: only that key is approved")
+
+
 EventOut.model_rebuild()
 EventPage.model_rebuild()
 SearchOut.model_rebuild()

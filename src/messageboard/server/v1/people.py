@@ -7,9 +7,9 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from .. import audit, board, db as core_db
+from .. import audit, board, db as core_db, vault
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, person, workspace
-from .models import AppOut, AuditOut, MeOut, MemberOut, NodeOut, Page, WorkspaceOut
+from .models import AppOut, AuditOut, MachineDecision, MachineKeyOut, MeOut, MemberOut, NodeOut, Page, WorkspaceOut
 
 router = APIRouter()
 ONLINE_SECONDS = 90
@@ -128,3 +128,53 @@ def list_nodes(request: Request, w: Workspace = Depends(workspace), c: sqlite3.C
                            via="stream" if s else "http", kinds=list(s["kinds"]) if s else [],
                            extensions=list(s.get("extensions") or []) if s else []))
     return sorted(out, key=lambda n: (not n.online, n.name))
+
+
+# ---------------------------------------------------------------- machines' keys (the vault)
+
+
+def key_out(k: dict) -> MachineKeyOut:
+    return MachineKeyOut(machine=k["machine"], status=k["status"], fingerprint=k["fingerprint"],
+                         approved_fingerprint=k["approved_fingerprint"], sent_at=iso(k["sent_at"]),
+                         approved_at=iso(k["approved_at"]), approved_by=k["approved_by"])
+
+
+def owner_or_admin(w: Workspace, p) -> None:
+    if p.token_kind != "app" or w.role not in ("owner", "admin"):
+        raise ApiError(403, "forbidden", "a workspace's owners and admins decide which machines get secrets, "
+                                         "through an app")
+
+
+@router.get("/workspaces/{ws}/machines", response_model=list[MachineKeyOut], tags=["nodes"])
+def list_machines(w: Workspace = Depends(workspace), p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+    """Machines that sent a key for secrets: approved, waiting, or with a new key to approve."""
+    return [key_out(k) for k in vault.all_machine_keys(c)]
+
+
+@router.post("/workspaces/{ws}/machines/{machine}/approve", response_model=MachineKeyOut, tags=["nodes"])
+def approve_machine(machine: str, body: MachineDecision, w: Workspace = Depends(workspace), p=Depends(person),
+                    c: sqlite3.Connection = Depends(conn)):
+    """Approve a machine's key, so secrets can be sealed to it: only the key whose fingerprint you
+    compared. Owners and admins; audited."""
+    owner_or_admin(w, p)
+    try:
+        with core_db.transaction(c):
+            out = vault.approve(c, machine, p.handle, body.fingerprint)
+            audit.by(c, p, "machine.approve", machine, {"fingerprint": body.fingerprint}, w.id)
+    except board.BoardError as e:
+        raise ApiError(400, "invalid_request", str(e)) from None
+    return key_out(out)
+
+
+@router.post("/workspaces/{ws}/machines/{machine}/reject", status_code=204, tags=["nodes"])
+def reject_machine(machine: str, w: Workspace = Depends(workspace), p=Depends(person),
+                   c: sqlite3.Connection = Depends(conn)):
+    """Refuse a machine's key: nothing is sealed to it. Owners and admins; audited."""
+    owner_or_admin(w, p)
+    try:
+        with core_db.transaction(c):
+            vault.reject(c, machine)
+            audit.by(c, p, "machine.reject", machine, None, w.id)
+    except board.BoardError as e:
+        raise ApiError(400, "invalid_request", str(e)) from None
+    return Response(status_code=204)

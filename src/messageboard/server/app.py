@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_registry, audit, avatars, board, commands, db, decisions, github, mcp_tools, oauth, pins, push, registry, routing, search, sessions, skill, spawning, stream, telemetry, usage, v1, vault, waking
+from . import admin, agent_registry, audit, avatars, board, commands, db, decisions, github, mcp_tools, node_binding, oauth, pins, push, registry, routing, search, sessions, skill, spawning, stream, telemetry, usage, v1, vault, waking
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -496,6 +496,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     waking.migrate(_c)          # core waking resident agents (waking.py)
     _c.close()
     github.migrate(db_path)     # repos channels follow, deliveries handled (github.py)
+    node_binding.migrate(db_path)     # the machine each node token speaks for (node_binding.py)
     agent_registry.migrate(db_path)     # each agent's settings (agent_registry.py)
     oauth.migrate(db_path)      # sign-ins under way (oauth.py)
     storage = from_env(data_dir)
@@ -686,7 +687,24 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             return p
         return check
 
-    viewer, agent, admin_only = require("member"), require("daemon"), require("admin")
+    def node_only(p: Principal = Depends(principal)) -> Principal:
+        """A node's own token (kind node; from before kinds, the daemon role). Never an app, whatever
+        its role: an admin's app can't claim jobs, seal secrets or speak for a machine."""
+        if not (p.token_kind == "node" or (p.token_kind is None and p.role == "daemon")):
+            raise HTTPException(403, "needs a node's token")
+        return p
+
+    viewer, agent, admin_only = require("member"), node_only, require("admin")
+
+    def speaks_for(conn, p: Principal, machine: str | None) -> None:
+        """A node's token speaks for one machine (node_binding.py): bound the first time, after that
+        a different one is audited and, when enforcing, refused."""
+        try:
+            node_binding.check(conn, p, machine)
+        except node_binding.Mismatch as e:
+            raise HTTPException(403, str(e)) from e
+
+    ctx.speaks_for = speaks_for
     ctx.principal_for_token = principal_for_token
 
     # ------------------------------------------------------------ signing
@@ -1604,6 +1622,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.post("/api/requests/claim")
     def claim_request(body: ClaimIn, p: Principal = Depends(agent), conn=Depends(get_db)):
+        speaks_for(conn, p, body.machine)
         where, args = "status = 'queued'", []
         if body.kinds is not None:
             # kinds a stream node on this machine has taken over are its alone (docs/dev/stream.md)
@@ -1671,6 +1690,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         machine = sessions.clean_machine(str(body.get("machine") or ""))
         if not machine or not isinstance(body.get("sessions"), list):
             raise HTTPException(400, "machine and sessions")
+        speaks_for(conn, p, machine)
         waking.report(conn, machine, body["sessions"])
         return {"ok": True}
 
@@ -1695,6 +1715,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         machine = sessions.clean_machine(body.machine)
         if not machine or len(body.public_key) > 100:
             raise HTTPException(400, "a machine name and its X25519 public key")
+        speaks_for(conn, p, machine)
         try:
             with db.transaction(conn):
                 out, ask = vault.set_machine_key(conn, machine, body.public_key, p.name, body.opens[:8])
@@ -1823,6 +1844,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.post("/api/agent/oauth/code")
     def oauth_take_code(body: OAuthCodeIn, p: Principal = Depends(agent), conn=Depends(get_db)):
         """The code the provider sent back, once, to the machine whose sign-in it is."""
+        speaks_for(conn, p, body.machine)
         try:
             code, iss = oauth.take_code(conn, body.state, body.machine)
         except oauth.OAuthError as e:
@@ -2761,6 +2783,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         own list changes: an agent another machine wakes stays on. Agent sessions aren't in it:
         each one wakes as itself (sessions.py), so theirs stays on."""
         machine = sessions.clean_machine(body.machine)
+        speaks_for(conn, p, machine)
         with db.transaction(conn):
             conn.execute("UPDATE members SET wake = 0, wake_machine = NULL WHERE session_id IS NULL "
                          "AND wake_machine IS ?", (machine,))

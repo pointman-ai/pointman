@@ -798,3 +798,24 @@ def test_secrets_names_and_access_never_values(env):
     assert c.get("/v1/workspaces/ws_1/secrets/HETZNER", headers=james).status_code == 404
     actions = [a["action"] for a in c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"][:2]]
     assert actions == ["secret.revoke", "secret.access_removed"]
+
+
+def test_machines_approved_by_their_fingerprint(env, tmp_path):
+    from messageboard.agent import vault as node_vault
+
+    c, james, mac = env["client"], env["james"], env["mac"]
+    key = node_vault.load_key(tmp_path / "studio.key")
+    c.put("/api/agent/machine-key", headers=mac, json={"machine": "studio", "public_key": node_vault.public_key(key)})
+    m = next(k for k in c.get("/v1/workspaces/ws_1/machines", headers=james).json() if k["machine"] == "studio")
+    assert m["status"] != "approved" and m["fingerprint"]
+    # only the key whose fingerprint the person compared
+    bad = c.post("/v1/workspaces/ws_1/machines/studio/approve", json={"fingerprint": "AAAA-BBBB"}, headers=james)
+    assert bad.status_code == 400 and "don't approve" in bad.json()["error"]["message"]
+    ok = c.post("/v1/workspaces/ws_1/machines/studio/approve", json={"fingerprint": m["fingerprint"]}, headers=james)
+    assert ok.json()["status"] == "approved" and ok.json()["approved_by"] == "james"
+    # owners and admins, through an app: not an agent, a node, or another member
+    olive = make_token(env["data"], "olive", "member", "human")
+    for who in (env["scene"], mac, olive):
+        r = c.post("/v1/workspaces/ws_1/machines/studio/reject", headers=who)
+        assert r.status_code == 403, who
+    assert c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"][0]["action"] == "machine.approve"

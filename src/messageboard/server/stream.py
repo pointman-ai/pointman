@@ -293,6 +293,22 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
         if not is_node(p):
             await serve_app(ws, p, hello, conn_id, send, run_call, calls, gone)
             return
+        # a node's token speaks for one machine (node_binding.py): a hello naming another is audited,
+        # and refused when enforcing
+        if hello.get("machine"):
+            def bound() -> str | None:
+                conn = db.connect(db_path)
+                try:
+                    ws.app.state.ctx.speaks_for(conn, p, str(hello["machine"]))
+                    return None
+                except Exception as e:  # noqa: BLE001 - the 403 from speaks_for
+                    return getattr(e, "detail", str(e))
+                finally:
+                    conn.close()
+            if why := await asyncio.to_thread(bound):
+                await send({"t": "error", "error": why})
+                await ws.close(code=4403)
+                return
         node = Node(conn_id=conn_id, name=str(hello.get("node") or p.name)[:64],
                     machine=(str(hello["machine"])[:64] if hello.get("machine") else None),
                     version=str(hello.get("version") or "")[:32], protocol=hello["protocol"],
