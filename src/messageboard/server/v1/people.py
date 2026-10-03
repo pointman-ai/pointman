@@ -7,7 +7,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from .. import audit, db as core_db
+from .. import audit, board, db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, person, workspace
 from .models import AppOut, AuditOut, MeOut, MemberOut, NodeOut, Page, WorkspaceOut
 
@@ -68,11 +68,17 @@ def get_workspace(w: Workspace = Depends(workspace)):
 
 
 @router.get("/workspaces/{ws}/members", response_model=list[MemberOut], tags=["workspaces"])
-def list_members(w: Workspace = Depends(workspace), c: sqlite3.Connection = Depends(conn)):
-    """People and agents in the workspace, people first."""
-    return [MemberOut(id=encode("member", r["id"]), handle=r["handle"], name=r["name"], kind=r["kind"])
-            for r in c.execute("""SELECT m.id, m.handle, m.name, m.kind FROM members m
+def list_members(request: Request, w: Workspace = Depends(workspace), c: sqlite3.Connection = Depends(conn)):
+    """People and agents in the workspace, people first, each with their role and whether they're
+    here now. Agents taken away (/despawn) aren't listed."""
+    streams = getattr(request.app.state.ctx, "streams", None)
+    on_stream = {a.member_id for a in streams.apps.values()} if streams else set()
+    recent = core_db.now() - board.LIVE_SECONDS      # (used the board in the last 10 minutes)
+    return [MemberOut(id=encode("member", r["id"]), handle=r["handle"], name=r["name"], kind=r["kind"], role=r["role"],
+                      online=r["id"] in on_stream or (r["last_seen"] or 0) > recent, last_seen_at=iso(r["last_seen"]))
+            for r in c.execute("""SELECT m.id, m.handle, m.name, m.kind, m.last_seen, w.role FROM members m
                                   JOIN workspace_members w ON w.member_id = m.id AND w.workspace_id = ?
+                                  WHERE m.despawned_at IS NULL
                                   ORDER BY m.kind = 'agent', m.handle""", (w.id,))]
 
 

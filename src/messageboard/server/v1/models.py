@@ -27,6 +27,10 @@ class MemberOut(BaseModel):
     handle: str
     name: str
     kind: str = Field(description="human | agent")
+    role: str | None = Field(None, description="in the workspace: owner | admin | member | guest | agent")
+    online: bool = Field(False, description="a person with an app on the stream now, or anyone active in "
+                                            "the last 10 minutes")
+    last_seen_at: str | None = None
 
 
 class AppOut(BaseModel):

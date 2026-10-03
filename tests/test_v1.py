@@ -751,3 +751,14 @@ def test_notes_on_files(env):
     assert c.delete(f"/v1/workspaces/ws_1/notes/{later['id']}", headers=scene).status_code == 403
     assert c.delete(f"/v1/workspaces/ws_1/notes/{n.json()['id']}", headers=james).status_code == 204
     assert c.get(f"/v1/workspaces/ws_1/files/{f['id']}/notes", headers=editor).json()[0]["text"] == "at 2s"
+
+
+def test_members_say_their_role_and_whether_theyre_here(env):
+    c, james, scene = env["client"], env["james"], env["scene"]
+    c.get("/v1/me", headers=scene)
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=scene).json()
+                   if ch["name"] == "general")
+    c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "hi", "text": "here"}, headers=scene)
+    members = {m["handle"]: m for m in c.get("/v1/workspaces/ws_1/members", headers=james).json()}
+    assert members["james"]["role"] == "owner" and members["scene"]["role"] == "agent"
+    assert members["scene"]["online"] and members["scene"]["last_seen_at"]
