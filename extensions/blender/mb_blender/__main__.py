@@ -257,6 +257,7 @@ def render(job):
     if folder and on_disk:
         job.output(folder, kind="sequence", meta={
             "frames": on_disk, "first": on_disk[0], "last": on_disk[-1], "file": blend.name,
+            "first_file": Path(paths[on_disk[0]]).name,
             "engine": info.get("engine"), "device": info.get("device"), "resolution": info.get("resolution")})
     return {"frames": len(frames), "rendered": len(done_now), "kept": kept, "claimed_elsewhere": claimed,
             "missing": [f for f in frames if f not in on_disk and f not in claimed],

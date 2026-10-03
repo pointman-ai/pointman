@@ -88,3 +88,58 @@ def test_status_and_mistakes(blender, tmp_path):
     assert st["installed"] and st["version"] and st["path"] == BLENDER
     with pytest.raises(ExtensionError, match="no file"):
         blender.run("blender.render", {"file": str(tmp_path / "missing.blend")})
+
+
+# ---------------------------------------------------------------- the node taking blender.render requests
+
+class FakeClient:
+    def __init__(self):
+        self.updates, self.published = [], []
+
+    def update_request(self, rid, **fields):
+        self.updates.append((rid, fields))
+        return {}
+
+    def upload(self, path, mime, progress=lambda f: None, **kw):
+        return "sha-" + Path(path).name
+
+    def publish(self, payload):
+        self.published.append(payload)
+        return {"asset_id": 1, "version_id": 1, "number": 1}
+
+
+def test_the_node_renders_and_publishes_a_request(tmp_path):
+    from messageboard.agent.config import AgentConfig
+    from messageboard.agent.extensions import NodeExtensions
+    from messageboard.agent.publisher import Publisher
+    from messageboard.agent.state import State
+
+    root = tmp_path / "youtube"
+    (root / "loft").mkdir(parents=True)
+    blend = make_blend(root / "loft", 3)
+    cfg = AgentConfig(server="http://x", token="t", root=root, name="studio", extensions=["blender"],
+                      extensions_dir=str(ROOT / "extensions"))
+    client = FakeClient()
+    finished = []
+    jobs = NodeExtensions(cfg, tmp_path / "state", client, Publisher(cfg, client, State(tmp_path / "s.db")),
+                          finish=lambda req, status, message, result=None: finished.append((status, message, result)),
+                          cancelled=lambda rid: False, env={"PATH": "/usr/bin:/bin:/opt/homebrew/bin"})
+    jobs.hosts["blender"].settings = {"blender_path": BLENDER}
+    jobs.start()
+    try:
+        assert jobs.hosts["blender"].wait_ready(30)
+        assert "blender.render" in jobs.kinds() and jobs.host_for("blender.render") is not None
+        jobs.submit({"id": 77, "kind": "blender.render", "params": {"file": str(blend), "thread_id": 868},
+                     "created_by": "scene"})
+        deadline = time.monotonic() + 240
+        while not finished and time.monotonic() < deadline:
+            time.sleep(0.2)
+    finally:
+        jobs.stop()
+    status, message, result = finished[0]
+    assert status == "done", message
+    assert message.startswith("Rendered 3 frames")
+    pub = client.published[0]
+    assert pub["asset"]["path"] == "loft/frames/####.png" and pub["asset"]["kind"] == "video"
+    assert pub["post"] == {"request_id": 77} and pub["by"] == "scene"
+    assert pub["project"]["slug"] == "loft" and pub["meta"]["frames"] == 3

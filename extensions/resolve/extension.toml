@@ -47,7 +47,7 @@ default = true
 [[commands]]
 kind = "resolve.render"
 title = "Render a preview"
-params = { type = "object", properties = { timeline = { type = "string", description = "The timeline's name; the open one if left out." }, height = { type = "integer", minimum = 144, maximum = 2160 }, thread_id = { type = "string", description = "Post it here; otherwise in the project's Resolve previews thread." } }, additionalProperties = false }
+params = { type = "object", properties = { timeline = { type = "string", description = "The timeline's name; the open one if left out." }, height = { type = "integer", minimum = 144, maximum = 2160 }, thread_id = { type = "integer", description = "Post it in this thread; otherwise in the project's Resolve previews thread." } }, additionalProperties = false }
 lane = "resolve"
 cancellable = true
 ready_when = "connected"
@@ -56,7 +56,7 @@ outputs = ["video"]
 [[commands]]
 kind = "resolve.still"
 title = "Grab a still"
-params = { type = "object", properties = { thread_id = { type = "string" } }, additionalProperties = false }
+params = { type = "object", properties = { thread_id = { type = "integer" } }, additionalProperties = false }
 lane = "resolve"
 ready_when = "connected"
 outputs = ["image"]

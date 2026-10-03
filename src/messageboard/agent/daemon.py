@@ -37,7 +37,7 @@ from . import sessions as agent_sessions
 from . import usage as agent_usage
 from .client import Client, ServerError
 from .config import CACHE_DIR, MAC, STATE_DIR, AgentConfig, kind_of
-from .extensions import ResolveViaExtension
+from .extensions import NodeExtensions, ResolveViaExtension
 from .publisher import Publisher
 from .resolve import ResolveBridge, ResolveUnavailable, hid_idle_seconds, snapshot_digest
 from .state import State
@@ -90,6 +90,9 @@ class Agent:
                 self.bridge = ResolveViaExtension(cfg, STATE_DIR)
             except (ExtensionError, ValueError) as e:     # not installed, or a bad manifest
                 log.warning("the Resolve extension can't start (%s): using the built-in bridge", e)
+        # the other extensions in agent.toml (blender…): their kinds come in as requests
+        self.ext_jobs = NodeExtensions(cfg, STATE_DIR, self.client, self.publisher, finish=self._finish,
+                                       cancelled=self._cancelled)
         self.secret_key = None          # this machine's key for secrets (setup_secrets)
         self.stop = threading.Event()
         self.lock = threading.Lock()
@@ -568,6 +571,7 @@ class Agent:
         if self.secret_key is not None:
             kinds += ["secret_read", "secret_save", "secret_reseal"]
         kinds += ["spawn", "despawn", "rename_agent"]
+        kinds += self.ext_jobs.kinds()
         for _ in range(20):
             req = self.client.claim(kinds, machine=self.cfg.name)
             if not req:
@@ -622,6 +626,8 @@ class Agent:
             self.handle_despawn(req)
         elif kind == "rename_agent":
             self.handle_rename(req)
+        elif self.ext_jobs.host_for(kind) is not None:
+            self.ext_jobs.submit(req)
         else:
             self._finish(req, "failed", f"unknown request {kind}")
 
@@ -806,6 +812,7 @@ class Agent:
                       "published": counts.get("published", 0), "failed": counts.get("failed", 0)},
             "failures": self.state.failures(5),
             "resolve": self.resolve_status if self.bridge else {"connected": False, "reason": "off"},
+            "extensions": self.ext_jobs.status(),
             "last_scan": self.last_scan, "baseline": self.baseline, "last_error": self.last_error,
             "wake": {"agents": [a.handle for a in self.waker.cfg.agents],
                      "running": [{"handle": r.handle, "run_id": r.run_id, "started": r.started}
@@ -1117,6 +1124,7 @@ class Agent:
             threads.append(threading.Thread(target=self.metrics_loop, daemon=True))
         for t in threads:
             t.start()
+        self.ext_jobs.start()
         if once:
             self.cfg.stable_seconds = 0
             self.live_events = False
@@ -1159,6 +1167,7 @@ class Agent:
                 self._caffeinate.terminate()
             if hasattr(self.bridge, "close"):
                 self.bridge.close()
+            self.ext_jobs.stop()
 
 
 def exit_after(seconds: float) -> threading.Timer:

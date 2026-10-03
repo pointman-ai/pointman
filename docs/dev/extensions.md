@@ -211,6 +211,13 @@ until the Rust node takes extensions over
   from the phone, auto renders, publishing and markers all work as before; only the calls into
   Resolve go to the extension's process. If the extension can't be found, the node logs why and
   keeps the built-in bridge.
+- **Blender, and any other extension:** `extensions = ["resolve", "blender"]`. The node takes the
+  extension's command kinds (`blender.render`, `blender.preview`) from the board's requests, runs
+  each in the extension, puts its progress on the request ("render: 120 of 750 frames, 52 s a frame,
+  ~2 h 10 min left (METAL)") and publishes what it made, posted where the request asked
+  (`thread_id`). Frames under the dailies folder land on the same asset as the dailies would, so a
+  re-render is a new version. A resumable command whose extension restarts goes back in the queue
+  and carries on from its checkpoint. The heartbeat carries each extension's state and events.
 - **Installing it (until signed packages):** link the package into the extensions folder,
   `ln -s ~/Documents/message-board-deploy/extensions/resolve ~/.local/share/message-board/extensions/resolve`
   (`extensions_dir` in `agent.toml` moves the folder).
