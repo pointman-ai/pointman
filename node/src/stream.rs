@@ -146,6 +146,8 @@ pub struct Stream {
     up: watch::Sender<bool>,
     next_id: AtomicU64,
     wait: Duration,
+    /// Counts connections (each `welcome`), so what core must hear again after a reconnect can be.
+    generation: AtomicU64,
 }
 
 enum Ended {
@@ -160,7 +162,27 @@ impl Stream {
 
     pub fn with_wait(wait: Duration, offer: Offer) -> Arc<Self> {
         let state = State { offer, ..State::default() };
-        Arc::new(Stream { state: Mutex::new(state), up: watch::Sender::new(false), next_id: AtomicU64::new(0), wait })
+        Arc::new(Stream {
+            state: Mutex::new(state),
+            up: watch::Sender::new(false),
+            next_id: AtomicU64::new(0),
+            wait,
+            generation: AtomicU64::new(0),
+        })
+    }
+
+    pub fn is_up(&self) -> bool {
+        *self.up.borrow()
+    }
+
+    /// Which connection this is (0 before the first).
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Relaxed)
+    }
+
+    /// Whether the node takes this kind of job now.
+    pub fn takes(&self, kind: &str) -> bool {
+        self.state.lock().unwrap().offer.kinds.iter().any(|k| k == kind)
     }
 
     /// Changes what the node takes. Core hears at once (`update`) when the stream is up, else in the
@@ -243,6 +265,7 @@ impl Stream {
             let _ = tx.send(serde_json::to_string(&Update::new(&st.offer)).expect("an update always encodes"));
         }
         st.tx = Some(tx);
+        self.generation.fetch_add(1, Ordering::Relaxed);
         self.up.send_replace(true);
     }
 

@@ -1,0 +1,1034 @@
+//! The node's half of core waking resident agents (docs/dev/sessions.md, "Next: core wakes
+//! resident agents"; PRD step 2): the commands `agent.wake`, `agent.prompt` and `agent.stop`.
+//!
+//! - **The node is the last word on what runs.** Every wake is checked against an allowlist in the
+//!   node's own config (`node-allow.toml`: the folders agents may run in, and the clients), never
+//!   core's. Missing or empty, everything is refused. A wake's folder must resolve inside an allowed
+//!   root after `~` and symlinks, so a link out of a root doesn't get out.
+//! - **No command lines from core.** The node builds argv from structured fields, each checked:
+//!   its own `claude`, the prompt first, `--permission-mode` from a fixed set, `--name`,
+//!   `--allowedTools` (tool names only), `--session-id` or `--resume` (a UUID), `--model` (a model
+//!   name), and an owner-only MCP config with the board through this node's relay and the agent's own
+//!   token (its token file, else its project's entry in `~/.claude.json`, else the user's), plus the
+//!   project's own servers for `mcp = "board"`. A field that doesn't pass refuses the whole wake.
+//! - **Runs:** done when the session goes idle after working (or idle 30 s without being seen
+//!   working, as the waker's grace), failed with a reason when refused or when the session closes
+//!   before it worked. Kept on disk, so a restarted node still finishes them.
+//! - **Sessions to core:** `POST /api/agent/resident` with every session, whenever one changes (core
+//!   replaces its last report). A core without that endpoint (404) is carried on past.
+
+use std::collections::{BTreeMap, HashMap};
+use std::io::Write as _;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use tracing::{debug, info, warn};
+
+use crate::config;
+use crate::jobs::{self, Outcome};
+use crate::proto::Command;
+use crate::sessions::{self, Sessions, State};
+use crate::stream::Stream;
+
+/// The command kinds this module answers.
+pub const KINDS: [&str; 3] = ["agent.wake", "agent.prompt", "agent.stop"];
+
+pub fn is_wake_kind(kind: &str) -> bool {
+    KINDS.contains(&kind)
+}
+
+/// Permission modes a wake may ask for.
+pub const PERMISSION_MODES: [&str; 4] = ["auto", "default", "acceptEdits", "plan"];
+
+/// The clients the node can run.
+pub const CLIENTS: [&str; 1] = ["claude"];
+
+/// A session idle this long after starting without being seen working is done (the waker's
+/// RESIDENT_GRACE).
+pub const GRACE_SECS: f64 = 30.0;
+
+/// The PATH a session gets (herdr's panes start with a bare one): `~/.local/bin` for `mb` and
+/// `mb-node`, and the usual places, Homebrew's included.
+pub fn session_path() -> String {
+    format!(
+        "{}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        config::home().join(".local/bin").display()
+    )
+}
+
+fn now() -> f64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
+}
+
+/// `~` and `~/…` only.
+fn expand(s: &str) -> PathBuf {
+    if s == "~" {
+        config::home()
+    } else if let Some(rest) = s.strip_prefix("~/") {
+        config::home().join(rest)
+    } else {
+        PathBuf::from(s)
+    }
+}
+
+// ------------------------------------------------------------------------------- the allowlist
+
+/// `~/.config/message-board/node-allow.toml`.
+pub fn default_allow_file() -> PathBuf {
+    config::home().join(".config/message-board/node-allow.toml")
+}
+
+/// What this node lets core run: `folders` (roots) and `clients`. The node's own, never core's.
+#[derive(Deserialize, Default, Debug)]
+pub struct Allow {
+    #[serde(default)]
+    pub folders: Vec<String>,
+    #[serde(default)]
+    pub clients: Vec<String>,
+    #[serde(skip)]
+    file: PathBuf,
+}
+
+impl Allow {
+    /// The file as it is now (read for every wake, so an edit counts at once). A missing file is an
+    /// empty allowlist; one that can't be read refuses everything too.
+    pub fn load(file: &Path) -> Result<Allow, String> {
+        let text = match std::fs::read_to_string(file) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(format!("this node can't read its allowlist ({}): {e}", file.display())),
+        };
+        let mut allow: Allow = toml::from_str(&text)
+            .map_err(|e| format!("this node's allowlist ({}) isn't valid: {e}", file.display()))?;
+        allow.file = file.to_path_buf();
+        Ok(allow)
+    }
+
+    /// The roots, resolved (`~`, symlinks); ones that don't exist here are left out.
+    pub fn roots(&self) -> Vec<PathBuf> {
+        self.folders.iter().filter_map(|f| expand(f).canonicalize().ok()).collect()
+    }
+
+    pub fn check_client(&self, client: &str) -> Result<(), String> {
+        if self.clients.is_empty() {
+            return Err(format!(
+                "this node allows no clients: add clients = [\"claude\"] to {} (or mb-node allow)",
+                self.file.display()
+            ));
+        }
+        if !self.clients.iter().any(|c| c == client) {
+            return Err(format!("the client {client:?} isn't allowed on this node ({})", self.file.display()));
+        }
+        if !CLIENTS.contains(&client) {
+            return Err(format!("this node runs claude only, not {client:?}"));
+        }
+        Ok(())
+    }
+
+    /// The folder, resolved, if it's inside an allowed root.
+    pub fn check_folder(&self, folder: &str) -> Result<PathBuf, String> {
+        let roots = self.roots();
+        if roots.is_empty() {
+            return Err(format!(
+                "this node allows no folders: add one with `mb-node allow --folder <path>` ({})",
+                self.file.display()
+            ));
+        }
+        let given = expand(folder);
+        if !given.is_absolute() {
+            return Err(format!("the folder {folder} isn't an absolute path"));
+        }
+        let real = given.canonicalize().map_err(|_| format!("the folder {folder} doesn't exist on this machine"))?;
+        if !real.is_dir() {
+            return Err(format!("{folder} isn't a folder"));
+        }
+        if roots.iter().any(|r| real.starts_with(r)) {
+            return Ok(real);
+        }
+        let resolved = if real != given { format!(" (it resolves to {})", real.display()) } else { String::new() };
+        Err(format!("the folder {folder}{resolved} isn't inside a folder this node allows: {}", self.file.display()))
+    }
+}
+
+/// `mb-node allow --folder <path>`: adds a root (resolved), making the file with clients =
+/// ["claude"] if there's none. Returns the folders now allowed.
+pub fn allow_folder(file: &Path, folder: &str) -> Result<Vec<String>, String> {
+    let real = expand(folder).canonicalize().map_err(|e| format!("{folder}: {e}"))?;
+    if !real.is_dir() {
+        return Err(format!("{folder} isn't a folder"));
+    }
+    let mut allow = Allow::load(file)?;
+    if allow.clients.is_empty() {
+        allow.clients = vec!["claude".into()];
+    }
+    let real = real.to_string_lossy().into_owned();
+    if !allow.folders.iter().any(|f| expand(f).canonicalize().ok().as_deref() == Some(Path::new(&real))) {
+        allow.folders.push(real);
+    }
+    // TOML's basic strings take JSON's escapes (serde_json never writes `\/`)
+    let list =
+        |v: &[String]| v.iter().map(|s| format!("  {},\n", serde_json::to_string(s).unwrap())).collect::<String>();
+    let text = format!(
+        "# What this node lets core run (docs/dev/sessions.md): agents only in these folders (and\n\
+         # folders inside them, after ~ and symlinks), and only these clients. Never from core.\n\
+         folders = [\n{}]\nclients = [\n{}]\n",
+        list(&allow.folders),
+        list(&allow.clients)
+    );
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(file)
+        .map_err(|e| format!("{}: {e}", file.display()))?;
+    f.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(allow.folders)
+}
+
+// ------------------------------------------------------------------------------- a wake's fields
+
+/// The MCP servers a session gets.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Mcp {
+    /// Only the board and the project's own servers (`--strict-mcp-config`).
+    Board,
+    /// Everything the user has, with the board through the node in place of theirs.
+    All,
+}
+
+/// An `agent.wake`, checked field by field (the folder is checked against the allowlist after).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Wake {
+    pub run_id: i64,
+    pub handle: String,
+    pub thread: u64,
+    pub folder: String,
+    pub client: String,
+    pub model: Option<String>,
+    pub mcp: Mcp,
+    pub permission_mode: String,
+    pub allowed_tools: Vec<String>,
+    pub session_id: String,
+    pub resume: bool,
+    pub prompt: String,
+}
+
+pub fn valid_uuid(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('-').collect();
+    parts.len() == 5
+        && [8, 4, 4, 4, 12].iter().zip(&parts).all(|(n, p)| p.len() == *n && p.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// A tool name, or a pattern of them: `mcp__message-board`, `Read`, `mcp__github__*`. No spaces,
+/// brackets or anything else a permission rule could carry.
+pub fn valid_tool(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 128 && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '*' | '-'))
+}
+
+/// A model's name or alias: `opus`, `claude-sonnet-4-5-20250929`, `opus[1m]`. Never a flag.
+pub fn valid_model(s: &str) -> bool {
+    s.len() <= 64
+        && s.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':' | '[' | ']'))
+}
+
+fn str_field<'a>(p: &'a Value, k: &str) -> Option<&'a str> {
+    p.get(k).and_then(Value::as_str)
+}
+
+pub fn parse_wake(p: &Value) -> Result<Wake, String> {
+    let run_id = p.get("run_id").and_then(Value::as_i64).ok_or("no run_id")?;
+    let handle = str_field(p, "handle").unwrap_or_default().to_string();
+    if !sessions::valid_handle(&handle) {
+        return Err(format!("{handle:?} isn't a handle this node runs"));
+    }
+    let thread = p.get("thread").and_then(Value::as_u64).ok_or("no thread")?;
+    let folder = str_field(p, "folder").filter(|f| !f.is_empty()).ok_or("no folder")?.to_string();
+    let client = str_field(p, "client").unwrap_or("claude").to_string();
+    let model = match p.get("model") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(m)) if valid_model(m) => Some(m.clone()),
+        Some(other) => return Err(format!("{other} isn't a model name")),
+    };
+    let mcp = match str_field(p, "mcp").unwrap_or("board") {
+        "board" => Mcp::Board,
+        "all" => Mcp::All,
+        other => return Err(format!("mcp {other:?}: board or all")),
+    };
+    let permission_mode = str_field(p, "permission_mode").unwrap_or("auto").to_string();
+    if !PERMISSION_MODES.contains(&permission_mode.as_str()) {
+        return Err(format!(
+            "permission mode {permission_mode:?} isn't one this node allows ({})",
+            PERMISSION_MODES.join(", ")
+        ));
+    }
+    let allowed_tools: Vec<String> = match p.get("allowed_tools") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(a)) => a.iter().map(|t| t.as_str().map(str::to_string).unwrap_or_default()).collect(),
+        Some(_) => return Err("allowed_tools: a list of tool names".into()),
+    };
+    if let Some(bad) = allowed_tools.iter().find(|t| !valid_tool(t)) {
+        return Err(format!("{bad:?} isn't a tool name"));
+    }
+    let session = p.get("session").ok_or("no session")?;
+    let session_id = str_field(session, "id").unwrap_or_default().to_string();
+    if !valid_uuid(&session_id) {
+        return Err("the session id isn't a UUID".into());
+    }
+    let resume = match str_field(session, "how").unwrap_or("new") {
+        "new" => false,
+        "resume" => true,
+        other => return Err(format!("session how {other:?}: new or resume")),
+    };
+    let prompt = str_field(p, "prompt").filter(|t| !t.trim().is_empty()).ok_or("no prompt")?.to_string();
+    Ok(Wake {
+        run_id,
+        handle,
+        thread,
+        folder,
+        client,
+        model,
+        mcp,
+        permission_mode,
+        allowed_tools,
+        session_id,
+        resume,
+        prompt,
+    })
+}
+
+// ------------------------------------------------------------------------------- the board, as MCP
+
+/// Where an agent's board token comes from (wake.py's `_board`): its token file (an agent spawned
+/// from the board), else its project's `message-board` server in `~/.claude.json`, else the user's.
+pub struct Board {
+    pub claude_json: PathBuf,
+    pub agents_dir: PathBuf,
+}
+
+/// The token in a `message-board` server entry (sessions.py's `board_of`): the remote /mcp's
+/// Authorization header, or `mb mcp`'s / `mb-node mcp`'s environment.
+pub fn token_of(server: &Value) -> Option<String> {
+    let auth = server.pointer("/headers/Authorization").and_then(Value::as_str).unwrap_or("");
+    if auth.len() > 7 && auth[..7].eq_ignore_ascii_case("bearer ") {
+        return Some(auth[7..].trim().to_string()).filter(|t| !t.is_empty());
+    }
+    let env = server.get("env");
+    ["MB_BOARD_TOKEN", "MB_TOKEN"]
+        .iter()
+        .find_map(|k| env.and_then(|e| e.get(*k)).and_then(Value::as_str))
+        .map(str::to_string)
+        .filter(|t| !t.is_empty())
+}
+
+impl Board {
+    pub fn default_sources() -> Board {
+        Board {
+            claude_json: config::home().join(".claude.json"),
+            agents_dir: config::home().join(".config/message-board/agents"),
+        }
+    }
+
+    /// The agent's token and its project's local-scope MCP servers.
+    pub fn find(&self, handle: &str, folders: &[&Path]) -> (Option<String>, Map<String, Value>) {
+        let d: Value =
+            std::fs::read(&self.claude_json).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+        let project = folders.iter().find_map(|f| d.get("projects").and_then(|p| p.get(f.to_string_lossy().as_ref())));
+        let local: Map<String, Value> =
+            project.and_then(|p| p.get("mcpServers")).and_then(Value::as_object).cloned().unwrap_or_default();
+        let from_file = std::fs::read_to_string(self.agents_dir.join(format!("{handle}.token")))
+            .ok()
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
+        let token = from_file
+            .or_else(|| local.get("message-board").and_then(token_of))
+            .or_else(|| d.pointer("/mcpServers/message-board").and_then(token_of));
+        (token, local)
+    }
+}
+
+/// This node's relay, as a session's board: `mb-node mcp --socket <this node's socket>`.
+pub struct Relay {
+    pub exe: PathBuf,
+    pub socket: PathBuf,
+    pub machine: String,
+}
+
+/// The `--mcp-config` for a wake: the board through the relay as the agent, plus (for `mcp =
+/// "board"`) the project's own servers (its `.mcp.json`, then its local-scope ones), as wake.py's
+/// `board_mcp_config` / `board_override` make them. True when it's the only config (strict).
+pub fn mcp_config(
+    wake: &Wake,
+    token: &str,
+    relay: &Relay,
+    dot_mcp: Map<String, Value>,
+    local: Map<String, Value>,
+) -> (Value, bool) {
+    let board = json!({"type": "stdio", "command": relay.exe, "args": ["mcp", "--socket", relay.socket],
+                       "env": {"MB_TOKEN": token, "MB_SESSION": wake.session_id, "MB_MACHINE": relay.machine}});
+    match wake.mcp {
+        Mcp::All => (json!({"mcpServers": {"message-board": board}}), false),
+        Mcp::Board => {
+            let mut servers = dot_mcp;
+            servers.extend(local);
+            servers.insert("message-board".into(), board);
+            (json!({"mcpServers": servers}), true)
+        }
+    }
+}
+
+/// The project's `.mcp.json` servers.
+pub fn dot_mcp(folder: &Path) -> Map<String, Value> {
+    std::fs::read(folder.join(".mcp.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v.get("mcpServers").and_then(Value::as_object).cloned())
+        .unwrap_or_default()
+}
+
+/// Written owner-only (it holds the agent's token), one per session.
+pub fn write_mcp_config(dir: &Path, handle: &str, thread: u64, config: &Value) -> Result<PathBuf, String> {
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("{handle}-{thread}.json"));
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&path)
+        .map_err(|e| format!("writing the MCP config: {e}"))?;
+    f.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+    f.write_all(config.to_string().as_bytes()).map_err(|e| format!("writing the MCP config: {e}"))?;
+    Ok(path)
+}
+
+/// argv for a wake: the prompt first (`--mcp-config` and `--allowedTools` take several values and
+/// would swallow it), then only flags built here.
+pub fn argv(claude: &Path, wake: &Wake, mcp_file: &Path, strict: bool) -> Vec<String> {
+    // a prompt is never read as a flag
+    let prompt = if wake.prompt.starts_with('-') { format!(" {}", wake.prompt) } else { wake.prompt.clone() };
+    let mut a = vec![
+        claude.to_string_lossy().into_owned(),
+        prompt,
+        "--permission-mode".into(),
+        wake.permission_mode.clone(),
+        "--name".into(),
+        format!("board @{} thread {}", wake.handle, wake.thread),
+    ];
+    if !wake.allowed_tools.is_empty() {
+        a.push("--allowedTools".into());
+        a.extend(wake.allowed_tools.iter().cloned());
+    }
+    if strict {
+        a.push("--strict-mcp-config".into());
+    }
+    a.push("--mcp-config".into());
+    a.push(mcp_file.to_string_lossy().into_owned());
+    a.push(if wake.resume { "--resume" } else { "--session-id" }.into());
+    a.push(wake.session_id.clone());
+    if let Some(m) = &wake.model {
+        a.push("--model".into());
+        a.push(m.clone());
+    }
+    a
+}
+
+/// This machine's `claude` (wake.py's `find_claude`).
+pub fn find_claude() -> Option<PathBuf> {
+    let home = config::home();
+    let on_path = std::env::var_os("PATH")
+        .and_then(|p| std::env::split_paths(&p).map(|d| d.join("claude")).find(|c| c.is_file()));
+    on_path
+        .into_iter()
+        .chain([
+            PathBuf::from("/opt/homebrew/bin/claude"),
+            home.join(".local/bin/claude"),
+            PathBuf::from("/usr/local/bin/claude"),
+            home.join(".claude/local/claude"),
+        ])
+        .find(|p| p.is_file())
+}
+
+// ------------------------------------------------------------------------------- runs
+
+/// A run the node finishes: core made it before it sent the command.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+struct Run {
+    run_id: i64,
+    handle: String,
+    thread: u64,
+    started: f64,
+    seen_working: bool,
+}
+
+/// How a run ends, from its session's state: done once idle after working (or after the grace),
+/// failed if the session closed before it worked. None: not yet.
+pub fn run_end(state: State, seen_working: bool, elapsed: f64) -> Option<(&'static str, Option<&'static str>)> {
+    match state {
+        State::Working | State::Blocked => None,
+        State::Idle if seen_working || elapsed > GRACE_SECS => Some(("done", None)),
+        State::Idle => None,
+        State::Exited | State::Missing if elapsed > 5.0 => Some(if seen_working {
+            ("done", None)
+        } else {
+            ("failed", Some("its session closed before it started work"))
+        }),
+        State::Exited | State::Missing => None,
+    }
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct Kept {
+    runs: Vec<Run>,
+    /// The session id each (handle, thread) was woken with, for reports when herdr hasn't one.
+    #[serde(default)]
+    sessions: Vec<(String, u64, String)>,
+}
+
+pub struct Options {
+    pub allow_file: PathBuf,
+    pub claude: Option<PathBuf>,
+    pub board: Board,
+    pub relay: Relay,
+    /// Where MCP configs and the runs file go.
+    pub state_dir: PathBuf,
+    pub poll: Duration,
+}
+
+pub struct Waker {
+    opts: Options,
+    sessions: Arc<Sessions>,
+    stream: Arc<Stream>,
+    runs: Mutex<HashMap<i64, Run>>,
+    known: Mutex<HashMap<(String, u64), String>>,
+}
+
+/// A session as a report says it: handle, thread, state, session id.
+type Said = (String, u64, &'static str, Option<String>);
+
+/// What the last report said, to send only changes.
+#[derive(Default)]
+struct Reported {
+    sessions: Option<Vec<Said>>,
+    generation: u64,
+    told_404: bool,
+}
+
+impl Waker {
+    pub fn new(opts: Options, sessions: Arc<Sessions>, stream: Arc<Stream>) -> Arc<Self> {
+        let w = Waker { opts, sessions, stream, runs: Mutex::default(), known: Mutex::default() };
+        // runs and sessions a previous run of the node was keeping
+        if let Some(kept) = std::fs::read(w.kept_file()).ok().and_then(|b| serde_json::from_slice::<Kept>(&b).ok()) {
+            if !kept.runs.is_empty() {
+                info!("picking up {} run(s) the node was finishing", kept.runs.len());
+            }
+            w.runs.lock().unwrap().extend(kept.runs.into_iter().map(|r| (r.run_id, r)));
+            w.known.lock().unwrap().extend(kept.sessions.into_iter().map(|(h, t, id)| ((h, t), id)));
+        }
+        Arc::new(w)
+    }
+
+    fn kept_file(&self) -> PathBuf {
+        self.opts.state_dir.join("wakes.json")
+    }
+
+    fn keep(&self) {
+        let kept = Kept {
+            runs: self.runs.lock().unwrap().values().cloned().collect(),
+            sessions: self.known.lock().unwrap().iter().map(|((h, t), id)| (h.clone(), *t, id.clone())).collect(),
+        };
+        let tmp = self.kept_file().with_extension("json.tmp");
+        let wrote = std::fs::create_dir_all(&self.opts.state_dir)
+            .and_then(|_| std::fs::write(&tmp, serde_json::to_vec(&kept).unwrap()))
+            .and_then(|_| std::fs::rename(&tmp, self.kept_file()));
+        if let Err(e) = wrote {
+            warn!("keeping runs: {e}");
+        }
+    }
+
+    fn track(&self, run_id: i64, handle: &str, thread: u64, working: bool) {
+        self.runs
+            .lock()
+            .unwrap()
+            .insert(run_id, Run { run_id, handle: handle.into(), thread, started: now(), seen_working: working });
+        self.keep();
+    }
+
+    fn finish_run(&self, run_id: i64, status: &'static str, error: Option<String>) {
+        self.runs.lock().unwrap().remove(&run_id);
+        self.keep();
+        let mut body = json!({"status": status});
+        if let Some(e) = &error {
+            body["error"] = json!(e.chars().take(1000).collect::<String>());
+        }
+        match &error {
+            Some(e) => info!("run {run_id} {status}: {e}"),
+            None => info!("run {run_id} {status}"),
+        }
+        let stream = self.stream.clone();
+        tokio::spawn(async move {
+            jobs::patch(&stream, &format!("/api/runs/{run_id}"), &body, &format!("run {run_id}")).await
+        });
+    }
+
+    /// One `agent.*` command: done, or failed with why (the run too, when there is one).
+    pub async fn perform(&self, cmd: &Command) -> Outcome {
+        let run_id = cmd.params.get("run_id").and_then(Value::as_i64);
+        let out = match cmd.machine.as_deref() {
+            Some(m) if m != self.opts.relay.machine => {
+                Err(format!("this command is for machine {m}; this node is on {}", self.opts.relay.machine))
+            }
+            _ => match cmd.kind.as_str() {
+                "agent.wake" => self.wake(&cmd.params).await,
+                "agent.prompt" => self.prompt(&cmd.params).await,
+                _ => self.stop(&cmd.params).await,
+            },
+        };
+        match out {
+            Ok((message, result)) => Outcome { status: "done", message, result: Some(result) },
+            Err(why) => {
+                warn!("{} refused or failed: {why}", cmd.kind);
+                if let Some(run) = run_id.filter(|_| cmd.kind != "agent.stop") {
+                    self.finish_run(run, "failed", Some(why.clone()));
+                }
+                Outcome { status: "failed", message: why, result: None }
+            }
+        }
+    }
+
+    async fn wake(&self, params: &Value) -> Result<(String, Value), String> {
+        let wake = parse_wake(params)?;
+        let allow = Allow::load(&self.opts.allow_file)?;
+        let folder = allow.check_folder(&wake.folder)?;
+        allow.check_client(&wake.client)?;
+        let claude = self.opts.claude.clone().or_else(find_claude).ok_or("claude isn't installed on this machine")?;
+        let given = expand(&wake.folder);
+        let (token, local) = self.opts.board.find(&wake.handle, &[given.as_path(), folder.as_path()]);
+        let token = token.ok_or_else(|| {
+            format!(
+                "no board token for @{}: its token file ({}), or message-board in {}",
+                wake.handle,
+                self.opts.board.agents_dir.join(format!("{}.token", wake.handle)).display(),
+                self.opts.board.claude_json.display()
+            )
+        })?;
+        let (config, strict) = mcp_config(&wake, &token, &self.opts.relay, dot_mcp(&folder), local);
+        let file = write_mcp_config(&self.opts.state_dir.join("mcp"), &wake.handle, wake.thread, &config)?;
+        let argv = argv(&claude, &wake, &file, strict);
+        let env =
+            BTreeMap::from([("MB_RUN_ID".to_string(), wake.run_id.to_string()), ("PATH".to_string(), session_path())]);
+        let req = sessions::Request {
+            op: "session.start".into(),
+            handle: Some(wake.handle.clone()),
+            thread: Some(wake.thread),
+            folder: Some(folder.to_string_lossy().into_owned()),
+            argv: Some(argv),
+            env: Some(env),
+            label: Some(sessions::tab_label(&wake.handle, wake.thread)),
+            text: None,
+        };
+        let answer = self.sessions.handle(req).await?;
+        let pane = answer["pane"].as_str().unwrap_or_default().to_string();
+        let state = answer["state"].as_str().unwrap_or("missing").to_string();
+        if answer["existing"] == true {
+            return Err(format!(
+                "@{}'s session for thread {} is already open ({state}): an open session gets agent.prompt",
+                wake.handle, wake.thread
+            ));
+        }
+        if state == "exited" || state == "missing" {
+            return Err(format!("@{}'s session for thread {} closed as it started", wake.handle, wake.thread));
+        }
+        self.known.lock().unwrap().insert((wake.handle.clone(), wake.thread), wake.session_id.clone());
+        self.track(wake.run_id, &wake.handle, wake.thread, state == "working" || state == "blocked");
+        let how = if wake.resume { "resumed" } else { "new" };
+        info!("agent.wake: @{} #{} ({how}) in pane {pane}: {state} (run {})", wake.handle, wake.thread, wake.run_id);
+        Ok((
+            format!("@{}'s session for thread {} started ({how}) in pane {pane}", wake.handle, wake.thread),
+            json!({"pane": pane, "state": state}),
+        ))
+    }
+
+    fn key_of(params: &Value) -> Result<(String, u64), String> {
+        let handle = str_field(params, "handle").unwrap_or_default().to_string();
+        if !sessions::valid_handle(&handle) {
+            return Err(format!("{handle:?} isn't a handle this node runs"));
+        }
+        let thread = params.get("thread").and_then(Value::as_u64).ok_or("no thread")?;
+        Ok((handle, thread))
+    }
+
+    async fn prompt(&self, params: &Value) -> Result<(String, Value), String> {
+        let (handle, thread) = Self::key_of(params)?;
+        let run_id = params.get("run_id").and_then(Value::as_i64);
+        let text = str_field(params, "text").unwrap_or_default();
+        if text.chars().count() > 20_000 {
+            return Err("the text is over 20,000 characters".into());
+        }
+        let req = sessions::Request {
+            op: "session.prompt".into(),
+            handle: Some(handle.clone()),
+            thread: Some(thread),
+            text: Some(text.to_string()),
+            ..Default::default()
+        };
+        let answer = self.sessions.handle(req).await?;
+        let state = answer["state"].as_str().unwrap_or("working").to_string();
+        if let Some(run) = run_id {
+            // a run that's going on gets another turn: it's done when this one is
+            self.track(run, &handle, thread, state == "working" || state == "blocked");
+        }
+        info!(
+            "agent.prompt: @{handle} #{thread}: {state}{}",
+            run_id.map(|r| format!(" (run {r})")).unwrap_or_default()
+        );
+        Ok((format!("typed into @{handle}'s session for thread {thread}"), json!({"state": state})))
+    }
+
+    async fn stop(&self, params: &Value) -> Result<(String, Value), String> {
+        let (handle, thread) = Self::key_of(params)?;
+        let req = sessions::Request {
+            op: "session.stop".into(),
+            handle: Some(handle.clone()),
+            thread: Some(thread),
+            ..Default::default()
+        };
+        self.sessions.handle(req).await?;
+        let ending: Vec<Run> =
+            self.runs.lock().unwrap().values().filter(|r| r.handle == handle && r.thread == thread).cloned().collect();
+        for r in ending {
+            let (status, error) = if r.seen_working {
+                ("done", None)
+            } else {
+                ("failed", Some("its session was stopped before it started work".to_string()))
+            };
+            self.finish_run(r.run_id, status, error);
+        }
+        info!("agent.stop: @{handle} #{thread}");
+        Ok((format!("@{handle}'s session for thread {thread} stopped"), json!({})))
+    }
+
+    /// Watches the sessions: finishes runs, and tells core what its sessions are doing.
+    pub async fn monitor(self: Arc<Self>) {
+        let mut reported = Reported::default();
+        let mut state_since: HashMap<(String, u64), (State, f64)> = HashMap::new();
+        loop {
+            tokio::time::sleep(self.opts.poll).await;
+            let views = match self.sessions.views().await {
+                Ok(v) => v,
+                Err(e) => {
+                    debug!("resident sessions: {e}");
+                    continue;
+                }
+            };
+            let states: HashMap<(String, u64), State> =
+                views.iter().map(|v| ((v.handle.clone(), v.thread), v.state)).collect();
+            self.reap(&states);
+            let t = now();
+            state_since.retain(|k, _| states.contains_key(k));
+            for (k, s) in &states {
+                match state_since.get(k) {
+                    Some((old, _)) if old == s => {}
+                    _ => {
+                        state_since.insert(k.clone(), (*s, t));
+                    }
+                }
+            }
+            if self.stream.takes("agent.wake") {
+                self.report(&views, &state_since, &mut reported).await;
+            }
+        }
+    }
+
+    fn reap(&self, states: &HashMap<(String, u64), State>) {
+        let runs: Vec<Run> = self.runs.lock().unwrap().values().cloned().collect();
+        let mut changed = false;
+        for r in runs {
+            let state = states.get(&(r.handle.clone(), r.thread)).copied().unwrap_or(State::Missing);
+            if matches!(state, State::Working | State::Blocked) && !r.seen_working {
+                if let Some(run) = self.runs.lock().unwrap().get_mut(&r.run_id) {
+                    run.seen_working = true;
+                }
+                changed = true;
+                continue;
+            }
+            if let Some((status, error)) = run_end(state, r.seen_working, now() - r.started) {
+                self.finish_run(r.run_id, status, error.map(str::to_string));
+            }
+        }
+        if changed {
+            self.keep();
+        }
+    }
+
+    async fn report(
+        &self,
+        views: &[sessions::View],
+        since: &HashMap<(String, u64), (State, f64)>,
+        last: &mut Reported,
+    ) {
+        let known = self.known.lock().unwrap().clone();
+        let now_said: Vec<Said> = views
+            .iter()
+            .map(|v| {
+                let id = v.session_id.clone().or_else(|| known.get(&(v.handle.clone(), v.thread)).cloned());
+                (v.handle.clone(), v.thread, v.state.as_str(), id)
+            })
+            .collect();
+        let generation = self.stream.generation();
+        if last.sessions.as_ref() == Some(&now_said) && last.generation == generation {
+            return;
+        }
+        if !self.stream.is_up() {
+            return; // said when the stream is back
+        }
+        let sessions: Vec<Value> = views
+            .iter()
+            .zip(&now_said)
+            .map(|(v, (_, _, state, id))| {
+                json!({"handle": v.handle, "thread": v.thread, "state": state, "session_id": id, "since": v.since,
+                       "state_since": since.get(&(v.handle.clone(), v.thread)).map(|(_, t)| t.floor())})
+            })
+            .collect();
+        let body = serde_json::value::to_raw_value(&json!({"machine": self.opts.relay.machine, "sessions": sessions}))
+            .expect("always encodes");
+        match self.stream.call("POST", "/api/agent/resident", &Map::new(), &BTreeMap::new(), Some(&body)).await {
+            Ok(r) if r.status < 300 => {
+                debug!("told core about {} resident session(s)", views.len());
+            }
+            Ok(r) if r.status == 404 => {
+                if !last.told_404 {
+                    info!("core doesn't take resident sessions' states yet (404): carrying on");
+                    last.told_404 = true;
+                }
+            }
+            Ok(r) => {
+                warn!("telling core about resident sessions: {}", r.status);
+                return;
+            }
+            Err(e) => {
+                debug!("telling core about resident sessions: {e}");
+                return;
+            }
+        }
+        last.sessions = Some(now_said);
+        last.generation = generation;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wake_params() -> Value {
+        json!({"run_id": 512, "handle": "scene", "thread": 1229, "folder": "/tmp", "client": "claude",
+               "model": null, "mcp": "board", "permission_mode": "auto", "allowed_tools": ["mcp__message-board"],
+               "session": {"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "new"},
+               "prompt": "You are @scene on the Message Board"})
+    }
+
+    fn with(k: &str, v: Value) -> Value {
+        let mut p = wake_params();
+        p[k] = v;
+        p
+    }
+
+    #[test]
+    fn a_wake_is_read_field_by_field() {
+        let w = parse_wake(&wake_params()).unwrap();
+        assert_eq!((w.run_id, w.handle.as_str(), w.thread, w.resume), (512, "scene", 1229, false));
+        assert_eq!((w.mcp, w.permission_mode.as_str(), w.model), (Mcp::Board, "auto", None));
+        // what isn't allowed is refused, with why
+        let refused = |p: Value| parse_wake(&p).unwrap_err();
+        assert!(refused(with("permission_mode", json!("bypassPermissions"))).contains("permission mode"));
+        assert!(refused(with("allowed_tools", json!(["Bash(rm -rf /)"]))).contains("isn't a tool name"));
+        assert!(refused(with("allowed_tools", json!(["mcp__x", "--dangerously-skip-permissions x"]))).contains("tool"));
+        assert!(refused(with("model", json!("--dangerously-skip-permissions"))).contains("model"));
+        assert!(refused(with("model", json!("opus; rm -rf"))).contains("model"));
+        assert!(refused(with("session", json!({"id": "not-a-uuid", "how": "new"}))).contains("UUID"));
+        assert!(refused(with("session", json!({"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "fork"})))
+            .contains("how"));
+        assert!(refused(with("handle", json!("Scene"))).contains("handle"));
+        assert!(refused(with("mcp", json!("none"))).contains("mcp"));
+        assert!(refused(with("prompt", json!("  "))).contains("prompt"));
+        // allowed values
+        assert_eq!(parse_wake(&with("model", json!("opus[1m]"))).unwrap().model.as_deref(), Some("opus[1m]"));
+        assert!(parse_wake(&with("model", json!("claude-sonnet-4-5-20250929"))).is_ok());
+        assert!(parse_wake(&with("allowed_tools", json!(["mcp__github__*", "Read"]))).is_ok());
+        for m in PERMISSION_MODES {
+            assert!(parse_wake(&with("permission_mode", json!(m))).is_ok());
+        }
+    }
+
+    #[test]
+    fn argv_has_the_prompt_first_and_only_built_flags() {
+        let mut w = parse_wake(&with("model", json!("opus"))).unwrap();
+        let a = argv(Path::new("/opt/homebrew/bin/claude"), &w, Path::new("/s/mcp/scene-1229.json"), true);
+        assert_eq!(
+            a,
+            [
+                "/opt/homebrew/bin/claude",
+                "You are @scene on the Message Board",
+                "--permission-mode",
+                "auto",
+                "--name",
+                "board @scene thread 1229",
+                "--allowedTools",
+                "mcp__message-board",
+                "--strict-mcp-config",
+                "--mcp-config",
+                "/s/mcp/scene-1229.json",
+                "--session-id",
+                "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c",
+                "--model",
+                "opus"
+            ]
+        );
+        w.resume = true;
+        w.prompt = "--dangerously-skip-permissions".into();
+        w.allowed_tools.clear();
+        let a = argv(Path::new("claude"), &w, Path::new("/m.json"), false);
+        assert_eq!(a[1], " --dangerously-skip-permissions", "a prompt never reads as a flag");
+        assert!(!a.contains(&"--allowedTools".to_string()) && !a.contains(&"--strict-mcp-config".to_string()));
+        assert!(a.windows(2).any(|p| p[0] == "--resume" && p[1] == w.session_id));
+    }
+
+    #[test]
+    fn uuids_tools_models() {
+        assert!(valid_uuid("3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c"));
+        assert!(!valid_uuid("3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2") && !valid_uuid("x") && !valid_uuid(""));
+        assert!(valid_tool("mcp__message-board") && valid_tool("Read") && valid_tool("mcp__github__*"));
+        assert!(!valid_tool("Bash(git *)") && !valid_tool("a b") && !valid_tool("") && !valid_tool("a:b"));
+        assert!(valid_model("opus") && valid_model("claude-opus-4-5") && valid_model("opus[1m]"));
+        assert!(!valid_model("-x") && !valid_model("a b") && !valid_model(""));
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("mb-node-wakes-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d.canonicalize().unwrap()
+    }
+
+    #[test]
+    fn the_allowlist_is_the_last_word() {
+        let d = scratch("allow");
+        let file = d.join("node-allow.toml");
+        // missing: nothing
+        let none = Allow::load(&file).unwrap();
+        assert!(none.check_folder("/tmp").unwrap_err().contains("allows no folders"));
+        assert!(none.check_client("claude").unwrap_err().contains("allows no clients"));
+        // a root, a folder inside it, one outside, and a link out of the root
+        let root = d.join("agents");
+        std::fs::create_dir_all(root.join("scene")).unwrap();
+        std::fs::create_dir_all(d.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(d.join("elsewhere"), root.join("escape")).unwrap();
+        let folders = allow_folder(&file, root.to_str().unwrap()).unwrap();
+        assert_eq!(folders, [root.to_string_lossy().into_owned()]);
+        let allow = Allow::load(&file).unwrap();
+        assert_eq!(allow.clients, ["claude"]);
+        assert_eq!(allow.check_folder(root.join("scene").to_str().unwrap()).unwrap(), root.join("scene"));
+        assert_eq!(allow.check_folder(root.to_str().unwrap()).unwrap(), root);
+        let e = allow.check_folder(d.join("elsewhere").to_str().unwrap()).unwrap_err();
+        assert!(e.contains("isn't inside a folder this node allows") && e.contains("elsewhere"), "{e}");
+        let e = allow.check_folder(root.join("escape").to_str().unwrap()).unwrap_err();
+        assert!(e.contains("resolves to") && e.contains("elsewhere"), "{e}");
+        let e = allow.check_folder(&format!("{}/scene/../../elsewhere", root.display())).unwrap_err();
+        assert!(e.contains("isn't inside"), "{e}");
+        assert!(allow.check_folder("relative/x").unwrap_err().contains("absolute"));
+        assert!(allow.check_folder(root.join("nope").to_str().unwrap()).unwrap_err().contains("doesn't exist"));
+        // a root's name isn't a prefix match: agents2 isn't inside agents
+        std::fs::create_dir_all(d.join("agents2")).unwrap();
+        assert!(allow.check_folder(d.join("agents2").to_str().unwrap()).is_err());
+        assert!(allow.check_client("codex").unwrap_err().contains("isn't allowed"));
+        // the file is owner-only, valid TOML, and adding the same root again changes nothing
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(allow_folder(&file, root.to_str().unwrap()).unwrap().len(), 1);
+        // ~ is home
+        assert_eq!(expand("~/x"), config::home().join("x"));
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn the_board_token_and_mcp_config() {
+        let d = scratch("board");
+        let folder = d.join("scene");
+        std::fs::create_dir_all(&folder).unwrap();
+        let claude_json = d.join("claude.json");
+        std::fs::write(
+            &claude_json,
+            json!({"mcpServers": {"message-board": {"type": "http", "url": "https://b/mcp",
+                                                    "headers": {"Authorization": "Bearer user-token"}}},
+                   "projects": {folder.to_string_lossy(): {"mcpServers": {
+                       "message-board": {"type": "stdio", "command": "mb", "args": ["mcp"],
+                                         "env": {"MB_BOARD_URL": "https://b", "MB_BOARD_TOKEN": "project-token"}},
+                       "local-one": {"type": "stdio", "command": "x"}}}}})
+            .to_string(),
+        )
+        .unwrap();
+        let board = Board { claude_json, agents_dir: d.join("agents") };
+        // the project's, then the token file's over it, and the user's for anyone else
+        assert_eq!(board.find("scene", &[&folder]).0.as_deref(), Some("project-token"));
+        assert_eq!(board.find("other", &[&d]).0.as_deref(), Some("user-token"));
+        std::fs::create_dir_all(d.join("agents")).unwrap();
+        std::fs::write(d.join("agents/scene.token"), "file-token\n").unwrap();
+        let (token, local) = board.find("scene", &[&folder]);
+        assert_eq!(token.as_deref(), Some("file-token"));
+        assert!(local.contains_key("local-one"));
+
+        std::fs::write(folder.join(".mcp.json"), r#"{"mcpServers": {"proj": {"command": "p"}}}"#).unwrap();
+        let w = parse_wake(&wake_params()).unwrap();
+        let relay = Relay { exe: "/bin/mb-node".into(), socket: "/s/node.sock".into(), machine: "studio".into() };
+        let (cfg, strict) = mcp_config(&w, "file-token", &relay, dot_mcp(&folder), local);
+        assert!(strict);
+        let servers = cfg["mcpServers"].as_object().unwrap();
+        let mut names: Vec<&String> = servers.keys().collect();
+        names.sort();
+        assert_eq!(names, ["local-one", "message-board", "proj"]);
+        assert_eq!(
+            servers["message-board"],
+            json!({"type": "stdio", "command": "/bin/mb-node", "args": ["mcp", "--socket", "/s/node.sock"],
+                   "env": {"MB_TOKEN": "file-token", "MB_SESSION": w.session_id, "MB_MACHINE": "studio"}})
+        );
+        let mut all = w.clone();
+        all.mcp = Mcp::All;
+        let (cfg, strict) = mcp_config(&all, "t", &relay, Map::new(), Map::new());
+        assert!(!strict && cfg["mcpServers"].as_object().unwrap().len() == 1);
+        let file = write_mcp_config(&d.join("mcp"), "scene", 1229, &cfg).unwrap();
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::metadata(d.join("mcp")).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(token_of(&json!({"env": {"MB_TOKEN": "relay"}})).as_deref(), Some("relay"));
+        assert_eq!(token_of(&json!({"headers": {"Authorization": "Basic x"}})), None);
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn runs_end_as_the_waker_ends_them() {
+        assert_eq!(run_end(State::Working, false, 100.0), None);
+        assert_eq!(run_end(State::Blocked, true, 100.0), None);
+        assert_eq!(run_end(State::Idle, true, 1.0), Some(("done", None)));
+        assert_eq!(run_end(State::Idle, false, 10.0), None);
+        assert_eq!(run_end(State::Idle, false, 31.0), Some(("done", None)));
+        assert_eq!(run_end(State::Exited, false, 2.0), None);
+        assert_eq!(
+            run_end(State::Exited, false, 6.0),
+            Some(("failed", Some("its session closed before it started work")))
+        );
+        assert_eq!(run_end(State::Missing, true, 6.0), Some(("done", None)));
+    }
+
+    #[test]
+    fn sessions_get_a_path_with_homebrew_and_local_bin() {
+        let p = session_path();
+        assert!(p.starts_with(&config::home().join(".local/bin").to_string_lossy().into_owned()));
+        assert!(p.contains(":/opt/homebrew/bin:") && p.ends_with("/usr/sbin:/sbin"));
+    }
+}

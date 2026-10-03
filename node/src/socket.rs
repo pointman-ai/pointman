@@ -48,14 +48,21 @@ pub fn bind(path: &Path) -> Result<UnixListener> {
         Ok(_) => bail!("{} exists and isn't a socket; not touching it", path.display()),
         Err(_) => {}
     }
-    // created 0600 from the start (no moment where another user could connect), then made sure of
-    // SAFETY: umask only changes the process's file mode mask; nothing else is creating files yet.
-    let old = unsafe { libc::umask(0o177) };
-    let bound = UnixListener::bind(path);
-    unsafe { libc::umask(old) };
-    let listener = bound.with_context(|| format!("listening on {}", path.display()))?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    Ok(listener)
+    // bound in a folder only this user can enter, made 0600 there, then moved into place: no
+    // moment where another user could connect (and no process-wide umask to change)
+    let parent = path.parent().unwrap_or(Path::new("."));
+    let private = parent.join(format!(".ns{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&private);
+    std::fs::DirBuilder::new().mode(0o700).create(&private).with_context(|| format!("making {}", private.display()))?;
+    let staged = private.join("s");
+    let placed = (|| -> Result<UnixListener> {
+        let listener = UnixListener::bind(&staged).with_context(|| format!("listening on {}", path.display()))?;
+        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o600))?;
+        std::fs::rename(&staged, path).with_context(|| format!("placing {}", path.display()))?;
+        Ok(listener)
+    })();
+    let _ = std::fs::remove_dir_all(&private);
+    placed
 }
 
 pub async fn serve(listener: UnixListener, path: PathBuf, ctx: Arc<Ctx>) {

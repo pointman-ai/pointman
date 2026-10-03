@@ -14,6 +14,7 @@ use tracing::{info, warn};
 use crate::proto::{Command, Order, VERSION};
 use crate::secrets::{is_secret_kind, Vault};
 use crate::stream::Stream;
+use crate::wakes::{is_wake_kind, Waker};
 
 /// How many reports a job tries before giving up (a report waits up to 30 s for the stream each
 /// time, then 1, 2, 4 ... 30 s between tries: over half an hour in all).
@@ -59,6 +60,8 @@ pub struct Ctx {
     pub name: Arc<str>,
     pub stream: Arc<Stream>,
     pub vault: Arc<Vault>,
+    /// Core waking resident agents (`agent.*`).
+    pub waker: Option<Arc<Waker>>,
 }
 
 /// What a job ended as: PATCHed to core as is.
@@ -78,6 +81,14 @@ pub struct Outcome {
 pub async fn perform(ctx: &Ctx, cmd: &Command) -> Outcome {
     if is_secret_kind(&cmd.kind) {
         return ctx.vault.run(&ctx.stream, cmd).await;
+    }
+    if is_wake_kind(&cmd.kind) {
+        return match &ctx.waker {
+            Some(w) => w.perform(cmd).await,
+            None => {
+                Outcome { status: "failed", message: format!("this node doesn't do {} jobs", cmd.kind), result: None }
+            }
+        };
     }
     let name = &*ctx.name;
     match cmd.kind.as_str() {
@@ -183,25 +194,30 @@ pub fn report_body(out: &Outcome) -> Value {
 /// PATCHes a job's end to core, trying again until it lands: the job isn't done twice (its id is
 /// seen), so its report has to get there. Setting the same status twice changes nothing in core.
 async fn report(stream: &Stream, id: i64, out: &Outcome) {
-    let body = report_body(out);
-    let body = to_raw_value(&body).expect("a report always encodes");
-    let path = format!("/api/requests/{id}");
+    patch(stream, &format!("/api/requests/{id}"), &report_body(out), &format!("command {id}")).await;
+}
+
+/// A PATCH to core that has to land (a job's or a run's end): tried again until core answers, for
+/// half an hour; a 4xx isn't tried again. True when core took it.
+pub async fn patch(stream: &Stream, path: &str, body: &Value, what: &str) -> bool {
+    let body = to_raw_value(body).expect("a report always encodes");
     let headers = BTreeMap::new();
     for attempt in 0..REPORT_TRIES {
         if attempt > 0 {
             tokio::time::sleep(Duration::from_secs(1u64 << (attempt - 1).min(5)).min(Duration::from_secs(30))).await;
         }
-        match stream.call("PATCH", &path, &serde_json::Map::new(), &headers, Some(&body)).await {
-            Ok(r) if r.status < 300 => return,
+        match stream.call("PATCH", path, &serde_json::Map::new(), &headers, Some(&body)).await {
+            Ok(r) if r.status < 300 => return true,
             Ok(r) if r.status < 500 => {
-                warn!("reporting command {id}: core answered {}; not trying again", r.status);
-                return;
+                warn!("reporting {what}: core answered {}; not trying again", r.status);
+                return false;
             }
-            Ok(r) => warn!("reporting command {id}: core answered {}", r.status),
-            Err(e) => warn!("reporting command {id}: {e}"),
+            Ok(r) => warn!("reporting {what}: core answered {}", r.status),
+            Err(e) => warn!("reporting {what}: {e}"),
         }
     }
-    warn!("gave up reporting command {id} after {REPORT_TRIES} tries");
+    warn!("gave up reporting {what} after {REPORT_TRIES} tries");
+    false
 }
 
 #[cfg(test)]
@@ -224,6 +240,7 @@ mod tests {
             name: "studio".into(),
             stream: Stream::with_wait(Duration::from_millis(50), Default::default()),
             vault: Vault::new(dir.join("k"), "studio".into(), dir),
+            waker: None,
         }
     }
 

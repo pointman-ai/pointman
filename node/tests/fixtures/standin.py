@@ -8,6 +8,10 @@ else: it exits 3). Then it reports its state to herdr as an agent integration wo
 (pane.report_agent, idle/working), says where it runs and its MB_RUN_ID, and takes the first
 prompt and every line typed into it as a turn: working for a moment, a line saying how long the
 prompt was (never its text), then idle. A bracketed paste is one prompt. The prompt "exit" ends it.
+
+Started as a wake starts claude (the prompt first, then claude's flags), it takes the prompt and
+ignores the flags, and writes how it was started to .standin-launch.json in its folder. A first
+prompt of "die" makes it exit before it works.
 """
 
 import json
@@ -44,6 +48,15 @@ def say(text):
 args = sys.argv[1:]
 ask = "--ask" in args
 args = [a for a in args if a != "--ask"]
+# how it was started, for the tests (it runs in a test's own folder)
+try:
+    with open(".standin-launch.json", "w") as f:
+        json.dump({"argv": sys.argv, "run": os.environ.get("MB_RUN_ID"), "path": os.environ.get("PATH")}, f)
+except OSError:
+    pass
+if args and args[0] == "die":     # a session that closes before it works
+    time.sleep(0.5)
+    sys.exit(1)
 if ask:
     say(" Do you trust the files in this folder?\n\n " + os.getcwd() + "\n\n"
         " Claude Code may read, write, or execute files contained in this directory.\n\n"

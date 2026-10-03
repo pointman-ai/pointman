@@ -4,12 +4,14 @@ The first version of the Rust **node**: the program on a machine that runs agent
 WebSocket to **core** open (the stream, protocol 1, [`docs/dev/stream.md`](../docs/dev/stream.md)),
 does the jobs core sends it (`node_ping`, and the vault's: sharing, saving and resealing secrets),
 carries the MCP calls of the Claude Code sessions on its machine up that stream through a local
-socket, and keeps **resident sessions**: agents living in interactive Claude Code sessions inside a
-herdr session of its own ([`docs/dev/sessions.md`](../docs/dev/sessions.md)). It runs beside today's Python node and takes only the job kinds it says it takes (default:
-`node_ping`); core then gives those kinds to it alone, so the two never race for a job.
+socket. It keeps **resident sessions**: agents living in interactive Claude Code sessions inside a
+herdr session of its own ([`docs/dev/sessions.md`](../docs/dev/sessions.md)). Core wakes them
+through it (`agent.wake`, `agent.prompt`, `agent.stop`), within an allowlist only the node's own
+config sets. It runs beside today's Python node and takes only the job kinds it says it takes
+(default: `node_ping`); core then gives those kinds to it alone, so the two never race for a job.
 Why Rust: PRD step 6, "Language" ([`docs/dev/arch-prd.md`](../docs/dev/arch-prd.md)).
 
-One 5.3 MiB file. The node uses 7.8–8.4 MB of memory while connected, and `mb-node mcp` answers a
+One 5.5 MiB file. The node uses 7.8–8.4 MB of memory while connected, and `mb-node mcp` answers a
 session's first call about 4.5 ms (median) after it's launched (numbers below).
 
 ## Build
@@ -52,6 +54,9 @@ mb-node run --server http://127.0.0.1:8765 --token-file /tmp/node.token --name l
 | `--herdr-session NAME` | `board`: the herdr session resident agents live in. Never herdr's default session; `default` is refused |
 | `--herdr-bin PATH` | `$MB_HERDR_BIN`, else `~/.local/bin/herdr`, else `herdr` |
 | `--herdr-config PATH` | herdr's own config; given, it's the config of the session's server when the node starts it |
+| `--allow-file PATH` | `~/.config/message-board/node-allow.toml`: the folders and clients core may run agents with (below) |
+| `--claude-bin PATH` | `claude` on PATH, else `/opt/homebrew/bin/claude`, `~/.local/bin/claude`, `/usr/local/bin/claude`, `~/.claude/local/claude` |
+| `--claude-json PATH`, `--agents-dir PATH` (hidden; for tests) | `~/.claude.json`, `~/.config/message-board/agents`: where agents' board tokens are looked up |
 | `--key-file PATH` | this machine's key for secrets, the Python node's own file: `$MB_AGENT_STATE/secret.key`, else `~/Library/Application Support/message-board/agent/secret.key` on a Mac (`~/.local/state/message-board/agent/secret.key` elsewhere) |
 
 The config file is read only when `--config` names one or `--server`/`--token-file` is missing, so
@@ -101,8 +106,10 @@ What it does:
   pings are answered by tungstenite.
 - **Reconnect.** Exponential backoff with jitter: each delay is half the step plus a random part of
   the other half, steps 0.5, 1, 2, 4 … capped at 30 s, back to the start after a `welcome`.
-- **Local socket.** Made with mode 0600 (its directory 0700 if it has to be made). A stale socket
-  from an earlier run is removed; if another node is listening on it, `run` refuses to start. Each
+- **Local socket.** Owner-only: bound inside a fresh 0700 folder, made 0600 there, then moved into
+  place, so no other user can ever connect, and the process-wide umask is never touched (its
+  directory is made 0700 if it has to be). A stale socket from an earlier run is removed; if another
+  node is listening on it, `run` refuses to start. Each
   connection carries JSON lines `{"id", "headers", "body"}`, any number in flight, answered as they
   finish with `{"id", "status", "body"}`. Each becomes a `call` `POST /mcp`. Header names are
   lower-cased and only the ones stream.md allows are passed on. When the node itself has no answer
@@ -165,6 +172,75 @@ or `{"id", "error": "..."}`, which never holds a token or a prompt's text.
   env or the text. herdr's error messages are left out of answers (only the method and code), in
   case one echoes what was sent.
 
+### Core wakes resident agents: `agent.wake`, `agent.prompt`, `agent.stop`
+
+The node's half of PRD step 2 (docs/dev/sessions.md, "Next: core wakes resident agents"). Taken when
+`--kinds` lists them, and done through the sessions above.
+
+- **The allowlist is the node's own, never core's** (`--allow-file`,
+  `~/.config/message-board/node-allow.toml`):
+
+  ```toml
+  folders = ["/Users/james/Documents/youtube"]   # roots: a wake's folder must be inside one
+  clients = ["claude"]
+  ```
+
+  - It's read for every wake, so an edit counts at once. Missing or empty, every wake is refused.
+  - A wake's folder must resolve, after `~` and symlinks, inside an allowed root (compared by path
+    component, so `agents2` isn't inside `agents`). A link out of a root resolves outside it and is
+    refused. So is a folder that doesn't exist here, and a client not in the list (the node runs
+    `claude` only).
+  - `mb-node allow --folder <path>` adds a root, resolved. If there's no file yet, it makes one,
+    owner-only, with `clients = ["claude"]`.
+- **argv is built here, from checked fields only**, as `wake.py`'s `start()` builds it for claude.
+  Any field that doesn't pass refuses the whole wake, so a refused flag never reaches argv.
+  - This node's `claude`, then the prompt, always first. `--mcp-config` and `--allowedTools` take
+    several values, and a prompt that starts with `-` gets a leading space so it can't read as a flag.
+  - `--permission-mode`, one of auto, default, acceptEdits or plan; `--name "board @handle thread N"`.
+  - `--allowedTools` with tool names of `[A-Za-z0-9_*-]` only (`mcp__message-board`, `mcp__github__*`),
+    never a rule like `Bash(…)`.
+  - `--strict-mcp-config` (for `mcp = "board"`) and `--mcp-config <file>`.
+  - `--session-id` (new) or `--resume` (resume), with a UUID; and `--model` only if it's a model
+    name (letters, digits, `.` `_` `-` `:` `[]`, starting with a letter or digit).
+- **The MCP config** is written owner-only, one per session (`<socket dir>/mcp/<handle>-<thread>.json`).
+  - The board goes through this node's relay as the agent: `mb-node mcp --socket <this node's
+    socket>` with `MB_TOKEN`, `MB_SESSION` (the session id) and `MB_MACHINE`.
+  - The agent's token comes from, in order: its token file
+    (`~/.config/message-board/agents/<handle>.token`), its project's `message-board` server in
+    `~/.claude.json`, or the user's. Either form is read (`board_of`): the remote /mcp's
+    Authorization header, or `mb mcp`'s env. No token refuses the wake.
+  - `mcp = "board"`: also the project's own servers (its `.mcp.json`, then its local-scope ones in
+    `~/.claude.json`), and strict. `mcp = "all"`: only the board, which replaces the user's server
+    of the same name.
+- **The session's env:** `MB_RUN_ID`, and a PATH (herdr's panes start with a bare one): `~/.local/bin`,
+  `/opt/homebrew/bin`, `/usr/local/bin` and the system's.
+- **Runs** (core makes them before it sends the command):
+  - Done (`PATCH /api/runs/{id}`, `{"status": "done"}`) when the session goes idle after it was seen
+    working, or after 30 s idle without being seen working (`wake.py`'s grace).
+  - Failed with the reason when the command is refused, or when the session closes before it
+    worked (after 5 s).
+  - An `agent.prompt` for a run that's going on gives it another turn, done when that one is.
+  - `agent.stop` ends a run still on that session (done if it had worked, else failed).
+  - Runs are kept on disk (`<socket dir>/wakes.json`), so a restarted node still finishes them.
+  - Each command ends with `PATCH /api/requests/{id}`, done or failed with why.
+- **A wake for a session that's open** is refused ("already open: an open session gets
+  agent.prompt"). Typing a whole wake prompt into it would arrive as a paste the model asks about.
+  Core sends `agent.prompt` to an open session, and the next report corrects a core that thought it
+  was closed.
+- **Typed text** (`agent.prompt`, `session.prompt`) loses its control characters, newlines and tabs
+  apart. An escape could end herdr's bracketed paste and press keys.
+- **Sessions to core:** `POST /api/agent/resident` with `{machine, sessions: [{handle, thread,
+  state, session_id, since, state_since}]}`.
+  - Sent whenever a session's state or id changes, and again after a reconnect; nothing is sent
+    while nothing changes. Only while the node takes `agent.wake`.
+  - `session_id` is Claude Code's own (herdr's Claude integration), else the one the wake gave.
+  - `state_since` is when the session's state last changed, as the node saw it (an extra field;
+    see "Found in core").
+  - A 404 (a core without the endpoint) is said once in the log and carried on past.
+- **Logs** give the command, handle, thread, pane, state, run and the reason for a refusal; never
+  argv, env, a prompt or a token.
+- A command meant for another machine (`machine` set and not this one) is refused.
+
 ### `mb-node mcp`: one Claude Code session's MCP server
 
 ```sh
@@ -198,6 +274,10 @@ answer to stdout. Headers: `authorization: Bearer $MB_TOKEN`, `x-mb-session: $MB
 
 Tells the running node, through its socket, what it takes from now on (`--kinds ""` for nothing).
 
+### `mb-node allow --folder <path> [--allow-file PATH]`
+
+Adds a root to this node's allowlist (above) and prints the folders now allowed.
+
 ### `mb-node session-exec <file>` (hidden)
 
 Run by the node in a resident session's pane, as above; not for people.
@@ -210,14 +290,19 @@ from launch to its answer to `initialize`.
 
 ## Testing
 
-- `cargo test`: 43 unit tests and 16 end-to-end tests. The live session tests are ignored by default
+- `cargo test`: 51 unit tests and 16 end-to-end tests. The live session tests are ignored by default
   (they start a herdr server; see below).
   - Unit: frames, header filtering, reply matching out of order, calls failing with a dropped stream
     or waiting for one, frame limit, backoff, offer changes, config precedence, socket permissions,
     relay answers and the relay's cache, report bodies, the key file. For sessions: handles, labels
     and agent names, herdr's states mapped, process ages, quoting, the start-up question, launch
     checks, refusing herdr's default session, `session-exec` reading and removing its file, and ops
-    on the socket while herdr isn't running (which mustn't start it).
+    on the socket while herdr isn't running (which mustn't start it). For core's wakes: every field
+    checked (refused permission modes, tool rules, models that look like flags, non-UUID ids), argv
+    exactly, a prompt starting with `-`, the allowlist (missing, inside, outside, a link out of a
+    root, `..`, a root's name as a prefix, `mb-node allow`), the board token's order (token file,
+    project, user) and both forms of entry, the MCP config for board and all (owner-only), how runs
+    end, the session's PATH, and typed text without escapes.
   - End to end (`tests/e2e.rs`): the real binary against a mock core in `tests/mock/`, over a real
     WebSocket and a real Unix socket:
     - hello fields and token, node_ping and unknown kinds;
@@ -272,6 +357,23 @@ from launch to its answer to `initialize`.
       prompts, and starts again in its own pane.
     - Stopping the last tabs removes the workspaces. No argv, env or prompt text is in the node's
       log, and no launch file is left.
+  - **Core waking agents** (`core_wakes_resident_agents_through_the_node`): commands from the mock
+    core, the stand-in as `--claude-bin`, the board tokens and allowlist in the test's own files.
+    - With no allowlist, a wake is refused and its run failed with the reason. `mb-node allow` then
+      adds the root.
+    - Refused, each with its reason and its run failed: a folder outside the root, a link out of
+      it, client codex, `bypassPermissions`, `Bash(rm -rf /)`, a session id that isn't a UUID, a
+      model `--dangerously-skip-permissions`, and a command for another machine. Nothing starts.
+    - An allowed wake: argv exactly as built, with the prompt first, the run id and PATH in the
+      env, and the owner-only MCP config. That config holds the board through the relay with the
+      token file's token (over the project's), plus `.mcp.json`'s and the project's servers.
+    - The request is done, then the run done when the session is idle after working. The session's
+      state and id go to core (404 there: said once in the log).
+    - `agent.prompt` is typed into the open session and its run is done. A wake for the open
+      session is refused, and so is a prompt for one that isn't there; both runs fail.
+    - `agent.stop`, and core hears it's gone. A resume wake carries `--resume` with the same id.
+    - A session that closes before it works fails its run.
+    - No prompt, token or argv in the node's log.
   - **One real `claude`, supervised** (needs `MB_NODE_REAL_CLAUDE=1`): a fresh temporary folder,
     `--strict-mcp-config` with a config that has no servers (no board, no token), first prompt
     "reply with the word ok", then `session.prompt` "now reply with the word two", then
@@ -301,7 +403,7 @@ stream against 664 ms today). The Rust node itself hasn't been run against produ
 
 | | |
 |---|---|
-| Binary size (stripped, thin LTO, unwinding) | 5,587,088 bytes (5.3 MiB) with the vault and herdr's client; 5,088,528 before resident sessions; 2,657,120 before the vault |
+| Binary size (stripped, thin LTO, unwinding) | 5,770,032 bytes (5.5 MiB) with core's wakes; 5,587,088 with the vault and herdr's client; 5,088,528 before resident sessions; 2,657,120 before the vault |
 | Node memory (RSS), connected, before any call | 7.3 MB; 7.8 MB with the vault |
 | Node memory (RSS), idle, after about 430 calls, a cancel and a reconnect | 7.8 / 7.9 MB; 8.4 MB with the vault |
 | `mb-node mcp` memory (RSS), idle | 6.7 MB; 7.1 MB with the vault (a Python relay on `mb mcp`'s `LocalMCP`: 40.2 MB) |
@@ -319,6 +421,7 @@ stream against 664 ms today). The Rust node itself hasn't been run against produ
 | Resident session (stand-in), `session.stop` | 0.13–0.14 s |
 | Real `claude` 2.1.284 (Opus, "reply with the word ok"), from herdr's log: start to herdr recognising it / to idle | 0.6 s / about 4.2 s (herdr's own start included; 3.8 s from typing the command in run 1) |
 | Real `claude`: `session.prompt` "now reply with the word two" to idle; `session.stop` | about 2.8 s (1.4 s in run 1); 1.4 s (Ctrl-C twice, then the tab) |
+| Core waking a resident agent (stand-in): `agent.wake` to the request done / to the run done | 0.10–0.64 s (herdr started too) / 0.76–1.38 s |
 | Vault jobs in the node, from the command to its report (studio's log, `scripts/e2e_secrets.py`) | share 6 ms, reseal 6 ms, save 13–25 ms (most of it `git check-ignore`) |
 
 Over loopback the stream adds about 0.3–0.4 ms to a call compared with plain HTTP on a kept-alive
@@ -358,6 +461,13 @@ client. That's what it costs in return for one connection that's always open.
   counts. `scripts/e2e_secrets.py` still stands in for the heartbeat if it ever has to, and says so;
   since the fix it doesn't.
 
+- **Idle sessions might never be put away** (`waking.py`, being written). `put_away` measures idle
+  from `resident_sessions.updated_at`, and `report()` deletes and rewrites every row of a machine on
+  each report. So any one session's change resets every session's clock, and on a machine where one
+  agent is busy, the idle ones stay open. Suggested: keep `updated_at` for rows whose state didn't
+  change, or use the `state_since` the node now sends (when the state last changed, as the node saw
+  it).
+
 ## Found with herdr and Claude Code (for resident sessions)
 
 - **No question at start** in a fresh temporary folder, with James's Claude Code settings (2.1.284,
@@ -384,9 +494,11 @@ client. That's what it costs in return for one connection that's always open.
   time. All three vault request kinds are done. `use_secret` isn't a node job: `mb vault run` redeems
   its ticket from the CLI, which is still Python.
 - `mb-node mcp`: no session lookup from Claude Code's process (see above).
-- Resident sessions: the waker's side (Python), and wiring `session.*` into it; `resume_argv` for
-  herdr 0.9.3's own resume after a herdr restart (installed: 0.9.0); answering questions the node
-  doesn't know yet. The development-channels confirmation, if channels come back, needs its text
+- Resident sessions: `resume_argv` for herdr 0.9.3's own resume after a herdr restart (installed:
+  0.9.0); answering questions the node doesn't know yet.
+- Core's wakes: only `claude` (Codex and Gemini as `wake.py` runs them aren't ported). There's no
+  per-agent idle limit here: core decides, with `agent.stop`. A cancel for an `agent.wake` already
+  starting doesn't undo the start. The development-channels confirmation, if channels come back, needs its text
   found and a rule added.
 - Not yet run against a deployed core over `wss://`. The TLS path was checked against a local TLS
   listener with a self-signed certificate, which rustls rejected as it should.

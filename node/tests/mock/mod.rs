@@ -72,6 +72,8 @@ impl Default for Opts {
 pub struct Mock {
     pub addr: SocketAddr,
     pub events: mpsc::UnboundedReceiver<Event>,
+    /// Every call frame core got, in order (events are consumed by waits; this isn't).
+    pub history: Arc<Mutex<Vec<Value>>>,
 }
 
 impl Mock {
@@ -88,15 +90,31 @@ impl Mock {
     fn serve(listener: TcpListener, opts: Opts) -> Mock {
         let addr = listener.local_addr().unwrap();
         let (tx, events) = mpsc::unbounded_channel();
+        let history: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let h = history.clone();
         tokio::spawn(async move {
             let mut n = 0;
             loop {
                 let (tcp, _) = listener.accept().await.unwrap();
                 n += 1;
-                tokio::spawn(connection(tcp, n, opts.clone(), tx.clone()));
+                tokio::spawn(connection(tcp, n, opts.clone(), tx.clone(), h.clone()));
             }
         });
-        Mock { addr, events }
+        Mock { addr, events, history }
+    }
+
+    /// Waits for a call frame in the history, from position `from` on, that `want` takes.
+    pub async fn seen(&self, from: usize, secs: f64, mut want: impl FnMut(&Value) -> bool) -> Option<Value> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs_f64(secs);
+        loop {
+            if let Some(f) = self.history.lock().unwrap().iter().skip(from).find(|f| want(f)) {
+                return Some(f.clone());
+            }
+            if tokio::time::Instant::now() > deadline {
+                return None;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     pub fn url(&self) -> String {
@@ -136,7 +154,13 @@ impl Mock {
     }
 }
 
-async fn connection(tcp: tokio::net::TcpStream, conn: usize, opts: Opts, events: mpsc::UnboundedSender<Event>) {
+async fn connection(
+    tcp: tokio::net::TcpStream,
+    conn: usize,
+    opts: Opts,
+    events: mpsc::UnboundedSender<Event>,
+    history: Arc<Mutex<Vec<Value>>>,
+) {
     let mut auth = None;
     let want = format!("Bearer {}", opts.token);
     let ws = tokio_tungstenite::accept_hdr_async(tcp, |req: &Request, resp: Response| {
@@ -176,6 +200,7 @@ async fn connection(tcp: tokio::net::TcpStream, conn: usize, opts: Opts, events:
                 Some(Ok(Message::Text(t))) => {
                     let frame: Value = serde_json::from_str(t.as_str()).unwrap_or(Value::Null);
                     if frame["t"] == "call" {
+                        history.lock().unwrap().push(frame.clone());
                         let out_tx = out_tx.clone();
                         let f = frame.clone();
                         let hang = f["method"] == "PATCH" && opts.hang_first_patch.swap(false, Ordering::SeqCst);
@@ -250,6 +275,10 @@ fn answer(call: &Value, vault: &Mutex<MockVault>) -> Option<(Duration, u16, Valu
             other => json!({"method": other, "headers": headers}),
         };
         return Some((Duration::ZERO, 200, json!({"jsonrpc": "2.0", "id": id, "result": result})));
+    }
+    if method == "PATCH" && path.starts_with("/api/runs/") {
+        let id: i64 = path.rsplit('/').next().unwrap().parse().unwrap_or(0);
+        return Some((Duration::ZERO, 200, json!({"id": id, "status": body["status"]})));
     }
     if method == "PATCH" && path.starts_with("/api/requests/") {
         let id: i64 = path.rsplit('/').next().unwrap().parse().unwrap_or(0);

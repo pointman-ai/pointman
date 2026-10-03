@@ -38,6 +38,24 @@ use tracing::{debug, info, warn};
 /// The node's own herdr session.
 pub const DEFAULT_SESSION: &str = "board";
 
+/// A session as `views` sees it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct View {
+    pub handle: String,
+    pub thread: u64,
+    pub pane: String,
+    pub state: State,
+    pub since: Option<f64>,
+    /// Claude Code's session id, when herdr's Claude integration reported it.
+    pub session_id: Option<String>,
+}
+
+/// Text to type into a session, without control characters (but newlines and tabs): an escape
+/// in it could end herdr's bracketed paste and press keys.
+pub fn typed_text(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control() || *c == '\n' || *c == '\t').collect()
+}
+
 /// A session's state, as the waker sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -447,7 +465,22 @@ impl Sessions {
     }
 
     async fn list(&self) -> Answer {
-        let Ok(herdr) = self.herdr(false).await else { return Ok(json!({"ok": true, "sessions": []})) };
+        let sessions: Vec<Value> = self
+            .views()
+            .await?
+            .into_iter()
+            .map(|v| {
+                json!({"handle": v.handle, "thread": v.thread, "pane": v.pane, "state": v.state.as_str(),
+                       "since": v.since})
+            })
+            .collect();
+        Ok(json!({"ok": true, "sessions": sessions}))
+    }
+
+    /// Every session the node has in herdr, as it is now. Empty when herdr's session isn't running
+    /// (it isn't started to find out).
+    pub async fn views(&self) -> Result<Vec<View>, String> {
+        let Ok(herdr) = self.herdr(false).await else { return Ok(Vec::new()) };
         let snap = match herdr.session_snapshot().await {
             Ok(s) => s,
             Err(e) => {
@@ -455,14 +488,16 @@ impl Sessions {
                 return Err(herr(&e));
             }
         };
-        let mut sessions = Vec::new();
+        let mut out = Vec::new();
         for ((handle, thread), pane) in self.list_found(&snap) {
             let state = self.state_of(&herdr, &pane).await;
             let since = self.since(&herdr, &(handle.clone(), thread), &pane).await;
-            sessions.push(json!({"handle": handle, "thread": thread, "pane": pane.pane_id, "state": state.as_str(),
-                                 "since": since}));
+            // the conversation's id as Claude Code reported it (herdr's Claude integration)
+            let session_id =
+                pane.agent_session.as_ref().filter(|s| s.source == "herdr:claude").map(|s| s.value.clone());
+            out.push(View { handle, thread, pane: pane.pane_id, state, since, session_id });
         }
-        Ok(json!({"ok": true, "sessions": sessions}))
+        Ok(out)
     }
 
     /// When a session started: known if this node started it, else its program's age.
@@ -692,6 +727,10 @@ impl Sessions {
     }
 
     async fn prompt(&self, handle: &str, thread: u64, text: &str) -> Answer {
+        let text = &typed_text(text);
+        if text.trim().is_empty() {
+            return Err("text: what to type".into());
+        }
         let herdr = self.herdr(false).await?;
         let snap = herdr.session_snapshot().await.map_err(|e| herr(&e))?;
         let Some(found) = self.find(&snap, handle, thread) else {
@@ -882,6 +921,12 @@ mod tests {
         assert_eq!(parse_etime("2-03:04:05"), Some(2 * 86400 + 3 * 3600 + 4 * 60 + 5));
         assert_eq!(parse_etime(""), None);
         assert_eq!(parse_etime("x"), None);
+    }
+
+    #[test]
+    fn typed_text_has_no_escapes() {
+        assert_eq!(typed_text("hi\x1b[201~\x1b:q!\r\nthere\tx\u{7f}"), "hi[201~:q!\nthere\tx");
+        assert_eq!(typed_text("New on the Message Board for you: [7]"), "New on the Message Board for you: [7]");
     }
 
     #[test]

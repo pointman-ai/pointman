@@ -10,6 +10,7 @@ mod secrets;
 mod sessions;
 mod socket;
 mod stream;
+mod wakes;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -30,16 +31,28 @@ struct Cli {
 #[derive(Subcommand)]
 enum Cmd {
     /// Connect to core and stay connected: take jobs, and carry sessions' MCP calls from the socket.
-    Run(RunArgs),
+    Run(Box<RunArgs>),
     /// A stdio MCP server for one Claude Code session, relaying to the node's socket.
     Mcp(McpArgs),
     /// Time requests through the node's socket (or `mb-node mcp`'s start-up, with --startup).
     Bench(BenchArgs),
     /// Change the job kinds a running node takes, without reconnecting (core hears an `update`).
     Update(UpdateArgs),
+    /// Allow resident agents in a folder (and the folders inside it): adds it to this node's allowlist.
+    Allow(AllowArgs),
     /// (In a resident session's pane) run the session's command from its launch file.
     #[command(hide = true)]
     SessionExec { file: PathBuf },
+}
+
+#[derive(Args)]
+struct AllowArgs {
+    /// The folder to allow (a root: agents may run in it and anywhere inside it)
+    #[arg(long)]
+    folder: String,
+    /// The allowlist [default: ~/.config/message-board/node-allow.toml]
+    #[arg(long)]
+    allow_file: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -88,6 +101,21 @@ struct RunArgs {
     /// A herdr config for that session's server, when the node starts it [default: herdr's own]
     #[arg(long)]
     herdr_config: Option<PathBuf>,
+    /// What core may run here: folders and clients [default: ~/.config/message-board/node-allow.toml]
+    #[arg(long)]
+    allow_file: Option<PathBuf>,
+    /// The claude to run [default: claude on PATH, else /opt/homebrew/bin, ~/.local/bin, ...]
+    #[arg(long)]
+    claude_bin: Option<PathBuf>,
+    /// Where agents' board tokens are looked up [default: ~/.claude.json]
+    #[arg(long, hide = true)]
+    claude_json: Option<PathBuf>,
+    /// Agents' token files [default: ~/.config/message-board/agents]
+    #[arg(long, hide = true)]
+    agents_dir: Option<PathBuf>,
+    /// How often resident sessions are looked at, in milliseconds
+    #[arg(long, default_value_t = 500, hide = true)]
+    wake_poll_ms: u64,
 }
 
 #[derive(Args)]
@@ -135,7 +163,7 @@ fn main() -> Result<()> {
     match cli.cmd {
         Cmd::Run(a) => {
             logging(LevelFilter::INFO);
-            runtime()?.block_on(run(a))
+            runtime()?.block_on(run(*a))
         }
         Cmd::Mcp(a) => {
             logging(LevelFilter::WARN);
@@ -150,6 +178,15 @@ fn main() -> Result<()> {
             runtime()?.block_on(update(socket, a.kinds))
         }
         Cmd::SessionExec { file } => std::process::exit(sessions::exec_launch(&file)),
+        Cmd::Allow(a) => {
+            let file = a.allow_file.map(|p| config::expand(&p)).unwrap_or_else(wakes::default_allow_file);
+            let folders = wakes::allow_folder(&file, &a.folder).map_err(anyhow::Error::msg)?;
+            println!("{} allows resident agents in:", file.display());
+            for f in folders {
+                println!("  {f}");
+            }
+            Ok(())
+        }
         Cmd::Bench(a) => {
             logging(LevelFilter::WARN);
             let socket = a.socket.map(|p| config::expand(&p)).unwrap_or_else(config::default_socket);
@@ -196,8 +233,31 @@ async fn run(a: RunArgs) -> Result<()> {
     let stream = stream::Stream::new(offer);
     let (shutdown_tx, shutdown) = watch::channel(false);
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    let machine = link.machine.clone();
     let connection = tokio::spawn(stream.clone().run(link, cmd_tx, shutdown));
-    let ctx = jobs::Ctx { name: cfg.name.into(), stream: stream.clone(), vault: vault.clone() };
+    let waker = wakes::Waker::new(
+        wakes::Options {
+            allow_file: a.allow_file.map(|p| config::expand(&p)).unwrap_or_else(wakes::default_allow_file),
+            claude: a.claude_bin.map(|p| config::expand(&p)),
+            board: {
+                let mut b = wakes::Board::default_sources();
+                if let Some(p) = a.claude_json {
+                    b.claude_json = config::expand(&p);
+                }
+                if let Some(p) = a.agents_dir {
+                    b.agents_dir = config::expand(&p);
+                }
+                b
+            },
+            relay: wakes::Relay { exe: std::env::current_exe()?, socket: socket_path.clone(), machine },
+            state_dir: socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home),
+            poll: Duration::from_millis(a.wake_poll_ms.max(50)),
+        },
+        sessions.clone(),
+        stream.clone(),
+    );
+    tokio::spawn(waker.clone().monitor());
+    let ctx = jobs::Ctx { name: cfg.name.into(), stream: stream.clone(), vault: vault.clone(), waker: Some(waker) };
     tokio::spawn(jobs::run(ctx, cmd_rx));
     if takes_secrets {
         vault.announce(stream.clone());
