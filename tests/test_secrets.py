@@ -606,3 +606,24 @@ def test_a_one_off_share_reaches_a_machine_approved_later(two_machines):
         text, err = call(c, s["editor"], "save_secret", secret_id=1, path="~/b", wait_seconds=15)
     assert not err, text
     assert (home / "b" / ".env").read_text() == f"OPENAI_API_KEY={KEY}\n"
+
+
+def test_secrets_never_reach_keys_logins_or_startup_files(tmp_path):
+    """Security review (4 October): nothing is shared from, or saved to, the machine's keys and
+    tokens, logins or start-up files; a shared file's name is a plain file name; variables are plain
+    KEY=value lines."""
+    import json as json_
+
+    home = tmp_path
+    for bad in (".ssh/id_ed25519", "Library/Application Support/message-board/agent/secret.key",
+                ".config/message-board/agent.toml", ".claude.json", ".zshrc", ".claude/settings.json"):
+        with pytest.raises(vault.SecretError, match="aren't read from or written to"):
+            vault.resolve(str(home / bad), None, home)
+    assert vault.resolve(str(home / "proj/.env"), None, home) == (home / "proj/.env").resolve()
+    (tmp_path / "proj").mkdir()
+    forged = json_.dumps({"kind": "file", "name": "../Library/LaunchAgents/x.plist", "data": ""}).encode()
+    with pytest.raises(vault.SecretError, match="plain file name"):
+        vault.write(forged, tmp_path / "proj")
+    extra_line = json_.dumps({"kind": "env", "vars": {"KEY": "1\nEVIL=2"}}).encode()
+    with pytest.raises(vault.SecretError, match="plain KEY=value"):
+        vault.write(extra_line, tmp_path / "proj" / ".env")

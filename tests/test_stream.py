@@ -271,3 +271,20 @@ def test_an_app_hears_only_what_its_person_may_see(core):
                headers=james)
         e = events(ws, 1)[0]
         assert e["data"]["post"]["text"] == "everyone"        # the DM's never came
+
+
+def test_files_come_over_https_and_one_token_opens_at_most_eight_streams(core):
+    """Security review (4 October): a file's bytes would be held whole in core's memory, so the
+    stream refuses file paths; and one token can't open streams without end."""
+    c = core["c"]
+    with connect(c, core["mac"]) as (ws, _):
+        for i, path in enumerate(("/media/abc/x.jpg", "/p/1/2/3/x", "/api/blobs/abc")):
+            ws.send_json({"t": "call", "id": i, "method": "GET", "path": path})
+        assert {r["status"] for r in replies(ws, 3).values()} == {413}
+    from contextlib import ExitStack
+    with ExitStack() as stack:
+        for _ in range(8):
+            stack.enter_context(connect(c, core["mac"]))
+        with pytest.raises(WebSocketDisconnect):
+            with c.websocket_connect("/v1/stream", headers=core["mac"]):
+                pass

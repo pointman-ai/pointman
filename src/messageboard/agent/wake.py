@@ -310,6 +310,14 @@ def mb_command() -> str:
 NODE_SOCKET = Path.home() / ".local/state/message-board/node.sock"
 
 
+def write_private(path: Path, text: str) -> None:
+    """A file only its owner can read, from the moment it exists (not written, then chmodded)."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)              # one that was there before, made with looser modes
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
 class NodeError(RuntimeError):
     """The Rust node didn't do what it was asked (or isn't running here)."""
 
@@ -398,8 +406,7 @@ def board_override(agent: WakeAgent, claude_json: Path | None = None, session_id
         return None
     MCP_DIR.mkdir(parents=True, exist_ok=True)
     path = MCP_DIR / f"{agent.handle}-board.json"
-    path.write_text(json.dumps({"mcpServers": {"message-board": entry}}), encoding="utf-8")
-    path.chmod(0o600)    # it holds the agent's token
+    write_private(path, json.dumps({"mcpServers": {"message-board": entry}}))    # it holds the agent's token
     return path
 
 
@@ -427,8 +434,7 @@ def board_mcp_config(agent: WakeAgent, claude_json: Path | None = None, session_
     servers["message-board"] = (local and local_board(board, session_id, machine, via)) or remote
     MCP_DIR.mkdir(parents=True, exist_ok=True)
     path = MCP_DIR / f"{agent.handle}.json"
-    path.write_text(json.dumps({"mcpServers": servers}), encoding="utf-8")
-    path.chmod(0o600)    # it holds the agent's token
+    write_private(path, json.dumps({"mcpServers": servers}))    # it holds the agent's token
     return path
 
 

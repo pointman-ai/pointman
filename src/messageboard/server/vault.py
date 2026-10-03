@@ -347,7 +347,9 @@ def add_seals(conn, secret_id: int, seals: dict[str, str]) -> list[str]:
              for m in (db.loads(r["params"], {}) or {}).get("machines") or []}
     allowed = (set(machines(conn, s)) | asked) & set(machine_keys(conn, list(seals)))
     for machine in allowed & set(seals):
-        conn.execute("INSERT OR REPLACE INTO secret_seals (secret_id, machine, sealed) VALUES (?, ?, ?)",
+        # never over a seal that's there: anyone with a machine's public key can seal to it, so a
+        # reseal adds seals for machines without one and replaces none (security review, 4 October)
+        conn.execute("INSERT OR IGNORE INTO secret_seals (secret_id, machine, sealed) VALUES (?, ?, ?)",
                      (secret_id, machine, seals[machine]))
     return sorted(allowed & set(seals))
 

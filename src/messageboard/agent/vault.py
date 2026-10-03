@@ -168,7 +168,28 @@ def resolve(path: str, cwd: str | None, home: Path | None = None) -> Path:
     p = p.resolve()
     if not p.is_relative_to(home):
         raise SecretError(f"{p} isn't under {home}")
+    if guarded(p, home):
+        raise SecretError(f"{p} is somewhere secrets aren't read from or written to (keys, logins, start-up files)")
     return p
+
+
+# never read for a share or written by a save, even under home: the machine's own keys and tokens,
+# logins, and files that run at login or start-up (security review, 4 October)
+GUARDED_DIRS = (".ssh", "Library", ".config/message-board", ".claude")
+GUARDED_FILES = (".claude.json", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".bashrc", ".bash_profile",
+                 ".profile")
+
+
+def guarded(p: Path, home: Path) -> bool:
+    rel = p.relative_to(home)
+    return any(rel == Path(d) or rel.is_relative_to(d) for d in GUARDED_DIRS) or str(rel) in GUARDED_FILES
+
+
+def plain_name(name: str) -> str:
+    """A shared file's own name, as a file in one folder: no folders, no way up."""
+    if not name or name in (".", "..") or "/" in name or "\\" in name or "\x00" in name:
+        raise SecretError("the secret's file name isn't a plain file name")
+    return name
 
 
 def env_vars(text: str) -> dict[str, str]:
@@ -235,7 +256,7 @@ def tracked_risk(target: Path) -> bool:
 def destination(payload: bytes, target: Path) -> Path:
     """Where write puts it: a folder gets the file's own name, or .env for variables."""
     p = json.loads(payload)
-    return target / (p["name"] if p["kind"] == "file" else ".env") if target.is_dir() else target
+    return target / (plain_name(p["name"]) if p["kind"] == "file" else ".env") if target.is_dir() else target
 
 
 def environment(payload: bytes) -> dict[str, str]:
@@ -266,6 +287,12 @@ def write(payload: bytes, target: Path, *, overwrite: bool = False) -> str:
     or replacing ones already set only with overwrite). Says what it did, without values."""
     p = json.loads(payload)
     target = destination(payload, target)
+    if guarded(target.resolve(), Path.home().resolve()) if target.resolve().is_relative_to(Path.home().resolve()) else False:
+        raise SecretError(f"{target} is somewhere secrets aren't written to")
+    if p["kind"] != "file":
+        for k, v in p["vars"].items():
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k) or "\n" in v or "\r" in v:
+                raise SecretError("the secret's variables aren't plain KEY=value lines")
     if p["kind"] == "file":
         if target.exists() and not overwrite:
             raise SecretError(f"{target} already exists (overwrite=True replaces it)")

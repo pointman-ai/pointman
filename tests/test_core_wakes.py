@@ -164,3 +164,21 @@ def test_one_sessions_change_never_resets_anothers_idle_clock(tmp_path, monkeypa
     assert rows["a"] == 5000                                                         # the node's own clock
     stops = waking.put_away(conn, {"b": {"handle": "b", "machine": "studio", "idle_minutes": 0}})
     assert [h for h, _ in stops] == ["b"]
+
+
+def test_a_reseal_never_replaces_a_seal_already_there(tmp_path, monkeypatch):
+    """Security review (4 October): anyone with a machine's public key can seal to it, so adding seals
+    for a secret adds them for machines without one and replaces none."""
+    from messageboard.server import db, vault
+
+    monkeypatch.setenv("MB_STORAGE", "local")
+    create_app(tmp_path)
+    conn = db.connect(tmp_path / "board.db")
+    monkeypatch.setattr(vault, "get", lambda conn, sid: {"status": "ready"})
+    monkeypatch.setattr(vault, "machines", lambda conn, s: ["studio", "laptop"])
+    monkeypatch.setattr(vault, "machine_keys", lambda conn, ms: {m: "k" for m in ms})
+    conn.execute("PRAGMA foreign_keys = OFF")     # a seal with no secret row: only add_seals is under test
+    conn.execute("INSERT INTO secret_seals (secret_id, machine, sealed) VALUES (1, 'studio', 'the real one')")
+    assert vault.add_seals(conn, 1, {"studio": "forged", "laptop": "new"}) == ["laptop", "studio"]
+    assert dict(conn.execute("SELECT machine, sealed FROM secret_seals").fetchall()) == \
+        {"studio": "the real one", "laptop": "new"}

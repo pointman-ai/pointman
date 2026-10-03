@@ -37,6 +37,8 @@ MAX_REPLY = 8 << 20                # an answer bigger than this comes back as 41
 MAX_IN_FLIGHT = 512                # calls one stream may have running at once, so one node can't exhaust core
 APP_IN_FLIGHT = 64                 # an app's: a person's screens, not a machine's sessions
 EVENT_BATCH = 200                  # events read at once for an app
+FILE_PATHS = ("/media/", "/p/", "/api/blobs/")   # files are fetched over HTTPS, never through the stream
+STREAMS_PER_TOKEN = 8              # one node or app needs one or two; more is a runaway or an attack
 CALL_HEADERS = {"authorization", "x-mb-session", "x-mb-machine", "accept", "content-type",
                 "mcp-protocol-version", "mcp-session-id"}
 
@@ -68,6 +70,7 @@ class App:
     name: str
     member_id: int
     version: str
+    token_name: str = ""
     since: float = field(default_factory=db.now)
     last_seen: float = field(default_factory=db.now)
 
@@ -82,6 +85,11 @@ class Streams:
         self.inflight: set[asyncio.Task] = set()      # every stream call running now, for drain()
         self.nodes: dict[str, Node] = {}
         self.apps: dict[str, App] = {}
+
+    def count(self, token_name: str) -> int:
+        """Streams open now with this token (nodes and apps)."""
+        return sum(1 for n in self.nodes.values() if n.token_name == token_name) + \
+            sum(1 for a in self.apps.values() if a.token_name == token_name)
 
     async def drain(self, timeout: float) -> None:
         """Let calls in flight finish (core shutting down), at most `timeout` seconds."""
@@ -202,6 +210,9 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
         if p is None or not (is_node(p) or is_app(p)):
             await ws.close(code=4401)            # before accepting: the handshake is refused (403)
             return
+        if streams.count(p.name) >= STREAMS_PER_TOKEN:
+            await ws.close(code=4429)            # too many streams for one token
+            return
         await ws.accept()
         conn_id = secrets.token_hex(6)
         # calls answer as if they'd come to the address the node connected to, so links in tool text
@@ -243,6 +254,10 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             method = str(msg.get("method") or "GET").upper()
             if not path.startswith("/") or path.startswith("/v1/stream") or "://" in path:
                 await send({"t": "reply", "id": cid, "status": 400, "body": {"detail": "a path of core's API"}})
+                return
+            if path.startswith(FILE_PATHS):
+                # a file's bytes would be held whole in core's memory: those go over HTTPS
+                await send({"t": "reply", "id": cid, "status": 413, "body": {"detail": "fetch files over HTTPS"}})
                 return
             headers = {k.lower(): str(v) for k, v in (msg.get("headers") or {}).items() if k.lower() in CALL_HEADERS}
             headers.setdefault("authorization", f"Bearer {token}")
@@ -416,7 +431,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
         """An app: its calls, as a node's (with its own token), and the events of its person's
         workspaces pushed from its cursor (`after`), then as they happen. Far behind: a `gap`, so it
         reloads rather than replay everything. No commands, whatever it says it takes."""
-        app_conn = App(conn_id=conn_id, name=str(hello.get("app") or p.name)[:64], member_id=p.member_id,
+        app_conn = App(conn_id=conn_id, name=str(hello.get("app") or p.name)[:64], member_id=p.member_id, token_name=p.name,
                        version=str(hello.get("version") or "")[:32])
 
         def batch(after: int | None) -> tuple[list, int, bool]:

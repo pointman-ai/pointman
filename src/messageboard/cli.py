@@ -468,7 +468,8 @@ def cmd_serve(args) -> None:
         subprocess.Popen(["caffeinate", "-s", "-w", str(os.getpid())])
     app = create_moved_app(args.moved_to) if args.moved_to else create_app(_data_dir(args))
     uvicorn.run(app, host=args.host, port=args.port, log_level="info", proxy_headers=True,
-                forwarded_allow_ips="*", timeout_keep_alive=30)
+                forwarded_allow_ips="*", timeout_keep_alive=30,
+                ws_max_size=1 << 20)     # the stream's frames: refused on arrival past 1 MiB (stream.py)
 
 
 def cmd_token(args) -> None:
