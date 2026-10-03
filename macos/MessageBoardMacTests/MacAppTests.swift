@@ -1534,6 +1534,8 @@ final class BoardV1Tests: XCTestCase {
         let apps = try await v1.apps()
         XCTAssertEqual(apps.filter(\.current).count, 1, "this token is one app, and it's current")
         _ = try await v1.nodes(in: ws)
+        let integrations = try await v1.integrations(in: ws)
+        XCTAssertFalse(integrations.isEmpty, "core ships Blender and Resolve")
         do {
             _ = try await v1.nodes(in: "ws_999999")
             XCTFail("another workspace's nodes")
@@ -1581,4 +1583,44 @@ private final class Seen: @unchecked Sendable {
     private var calls: [String] = []
     func record(_ s: String) { lock.lock(); calls.append(s); lock.unlock() }
     var all: [String] { lock.lock(); defer { lock.unlock() }; return calls }
+}
+
+/// Settings › Integrations (Support/Integrations.swift, shared with iOS; 868 [1760], [1763]).
+final class IntegrationsTests: XCTestCase {
+    private func list() throws -> [BoardV1.Integration] {
+        let json = #"""
+        [{"id": "resolve", "name": "DaVinci Resolve", "version": "0.1.0", "settings": {"type": "object"},
+          "summary": "Timeline previews, stills and markers.", "nodes": [{"node": "mac", "machine": "studio", "state": "ready"}]},
+         {"id": "blender", "name": "Blender", "version": "0.1.0", "settings": {"type": "object"},
+          "summary": "Previews and background renders.",
+          "nodes": [{"node": "mac", "machine": "studio", "state": "ready"}, {"node": "nixos", "machine": "nixos", "state": "needs_signin"}]},
+         {"id": "github", "name": "GitHub", "version": "0.1.0", "settings": {"type": "object"}, "nodes": []}]
+        """#
+        return try JSONDecoder().decode([BoardV1.Integration].self, from: Data(json.utf8))
+    }
+
+    func testWhatNeedsYouComesFirstAndSaysWhere() throws {
+        let ordered = Integrations.ordered(try list())
+        XCTAssertEqual(ordered.map(\.id), ["blender", "resolve", "github"])
+        XCTAssertEqual(ordered.map(Integrations.place), ["On studio and nixos", "On studio", "Not on a machine yet"])
+        XCTAssertEqual(ordered.map(Integrations.problem), ["Sign in on nixos", nil, nil])
+        XCTAssertEqual(ordered.map(Integrations.needsYou), [true, false, false])
+    }
+
+    /// The section's rows, light and dark (the PNGs go to the log).
+    @MainActor func testRenderIntegrations() throws {
+        let rows = Integrations.ordered(try list())
+        for scheme in [ColorScheme.light, .dark] {
+            let view = VStack(alignment: .leading, spacing: 10) {
+                Text("INTEGRATIONS").font(.caption).foregroundStyle(.secondary)
+                ForEach(rows, id: \.id) { IntegrationRow(integration: $0); Divider() }
+            }
+            .padding(16).frame(width: 440, alignment: .leading)
+            .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
+            logPNG("integrations-\(scheme)", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
+        }
+    }
 }

@@ -88,6 +88,13 @@ final class AppModel {
     @ObservationIgnored private var nodesMissingAt: Date?
     /// this app's workspace on API v1 (GET /v1/me), once known
     @ObservationIgnored private var workspace: String?
+
+    /// This app's workspace on API v1: asked of core once (GET /v1/me), then kept.
+    func workspaceID(_ v1: BoardV1) async throws -> String? {
+        if let workspace { return workspace }
+        workspace = try await v1.me().workspaces.first?.id
+        return workspace
+    }
     /// each machine with its nodes (Support/Nodes.swift)
     var machines: [MachineNodes] { Nodes.machines(status: status, nodes: nodes) }
     var machinesSeenAt = UserDefaults.standard.double(forKey: "machinesSeenAt")
@@ -303,8 +310,7 @@ final class AppModel {
         if let missing = nodesMissingAt, Date().timeIntervalSince(missing) < 300 { return nil }
         let v1 = BoardV1(api)
         do {
-            if workspace == nil { workspace = try await v1.me().workspaces.first?.id }
-            guard let ws = workspace else { return nil }
+            guard let ws = try await workspaceID(v1) else { return nil }
             let list = try await v1.nodes(in: ws).map(Nodes.node)
             nodesMissingAt = nil
             return list

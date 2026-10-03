@@ -15,6 +15,7 @@ struct BoardV1 {
     typealias App = Components.Schemas.AppOut
     typealias Workspace = Components.Schemas.WorkspaceOut
     typealias Node = Components.Schemas.NodeOut
+    typealias Integration = Components.Schemas.WorkspaceExtensionOut
 
     /// What core said went wrong: its code (`not_found`, `forbidden`…) and words for people.
     struct Failure: LocalizedError, Equatable {
@@ -66,6 +67,15 @@ struct BoardV1 {
     /// The nodes in a workspace: which machine each is on, online or not, its version and disk.
     func nodes(in ws: String) async throws -> [Node] {
         switch try await client.listNodes(path: .init(ws: ws)) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a workspace's id.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// The workspace's integrations (extensions), each with the nodes that have it and its state there.
+    func integrations(in ws: String) async throws -> [Integration] {
+        switch try await client.listWorkspaceExtensions(path: .init(ws: ws)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a workspace's id.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)

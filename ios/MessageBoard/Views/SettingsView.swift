@@ -26,6 +26,7 @@ struct SettingsView: View {
                 ProfilePictureSection()
                 MachinesSection()
                 SignedInAppsSection()
+                IntegrationsSection()
                 VaultSection()
                 Section {
                     switch notifications {
