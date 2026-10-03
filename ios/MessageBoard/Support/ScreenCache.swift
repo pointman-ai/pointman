@@ -30,7 +30,7 @@ extension AppModel {
             prefetching.insert(t.id)
             Task(priority: .utility) {
                 defer { prefetching.remove(t.id) }
-                if let detail = try? await api.forumThread(t.id) { remember(detail) }
+                if let detail = try? await threadDetail(t.id) { remember(detail) }
             }
         }
     }

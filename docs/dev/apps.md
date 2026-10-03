@@ -557,6 +557,18 @@ move onto it screen by screen. `/api` stays until every screen has moved and the
 | A thread's new posts (live) | `/api/changes`, then the thread again | `GET /v1/workspaces/{ws}/events` | built: shown at once (below) |
 | Settings › Integrations: add or remove on a machine | (none) | `POST …/integrations/{ext}/install` and `/remove` | built for owners and admins: "Installed on studio; add it for the agents there?" with Add (from `could_add`), Remove from a long-press or right-click, confirmed; the list is followed until the node shows the change |
 | Settings › Integrations | (none) | `GET /v1/workspaces/{ws}/integrations` (patchbay's one list) | built: extensions, services (GitHub), login features (Claude Design) and MCP servers (Spacesheep); where each is, and in red first what needs you (not connected, failing on a node); hidden on a core without `/v1` |
+| A thread and its posts | `GET /api/threads/{id}` | `GET …/threads/{thr}` and `…/threads/{thr}/posts` (200 a page, all pages) | behind Settings › Advanced › "Load threads through API v1" (off by default): `AppModel.threadDetail` |
+| The media pager's list | `GET /api/threads/{id}/attachments` | `GET …/threads/{thr}/files` | same switch: `AppModel.threadFiles` |
+
+**The thread screen on `/v1`.** `Networking/V1/V1Models.swift` turns `/v1`'s shapes into the apps'
+own models (`Message`, `Attachment`, `ForumThread`, `ThreadMedia`), so the views don't change. Each
+file keeps its renditions (role, sha256, size, dimensions, signed links), so the image cache and the
+pager are keyed by the same content hashes as before. Whatever `/v1` can't answer falls back to
+`/api` and the thread still opens (a "Perf" mark says so): a core without `/v1`, a failure, or a
+reply's number used as a thread's (`/api` finds that post's thread, but `/v1` answers `not_found`).
+`V1ThreadTests` in `MacAppTests` compares every field the screen draws, through both, against a real
+core (`TEST_RUNNER_MB_SERVER`, `TEST_RUNNER_MB_TOKEN`, `TEST_RUNNER_MB_THREAD`): a thread with an
+image and its thumbnail, a reaction and a decision, plus the media list.
 
 ### Live posts from core's events
 
@@ -576,17 +588,13 @@ log ("post N arrived on events", "thread shows post N from events" / "from the r
 
 ### What each screen still needs from `/v1` before it can move
 
-A screen moves when `/v1` gives it everything it draws today, so nothing is lost on the way. As of
-2026-10-03, against core's spec:
-
-| Screen | Draws today | Missing on `/v1` |
-|---|---|---|
-| Channels (sidebar, Board tab) | unread and @-mention counts, the newest thread, thread count | all four on `ChannelOut` |
-| A channel's threads | unread and mentions per thread, the last post's author and words, first file's thumb, file count, who started it, auto-sync | all on `ThreadOut` (it has `replies` and `last_post_at`) |
-| A thread's posts | files with thumbnails and sizes, who reacted (and whether you did), charts, the machine an agent posted from, your read position | `files` are ids only; `reactions` are counts only; no `kind`/chart, `machine`, or read position |
-| Inbox | unread per item, the thread's title, the unread total | `InboxItem` has the post and why only |
-| Needs you | the channel's name | nothing that blocks it (the name comes from the channels list) |
-| Search | files by name | `SearchOut` has posts and threads, no files |
+A screen moves when `/v1` gives it everything it draws today, so nothing is lost on the way. On
+2026-10-03 the channels list, a channel's threads, a thread's posts, the inbox and search each
+lacked something; on 2026-10-04 core's spec has all of it (`ChannelOut`: unread, mentions,
+thread count, latest thread; `ThreadOut`: unread, mentions, last post, first file, file count,
+started by, sync, read position; `PostOut`: files with renditions, who reacted, kind and chart,
+machine; `InboxItem`: unread and the thread's title; `SearchOut`: files). The thread screen moved
+first (above); the others follow the same way, each behind the switch until it's proven.
 
 **Machines and their nodes** (`Support/Nodes.swift`): a machine is the computer and a node is what
 runs agents on it. Each machine's row lists its nodes when it has more than one, or one on the

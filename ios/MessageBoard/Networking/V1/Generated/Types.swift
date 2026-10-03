@@ -267,6 +267,34 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{ext}/remove`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/remove/post(removeExtension)`.
     func removeExtension(_ input: Operations.RemoveExtension.Input) async throws -> Operations.RemoveExtension.Output
+    /// List Jobs
+    ///
+    /// The workspace's jobs, the newest first.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/jobs`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/jobs/get(listJobs)`.
+    func listJobs(_ input: Operations.ListJobs.Input) async throws -> Operations.ListJobs.Output
+    /// New Job
+    ///
+    /// Ask for work: a built-in kind, or a command of an extension core knows (`GET /v1/extensions`).
+    /// For a machine, or (without one) any that can.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/jobs`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/jobs/post(newJob)`.
+    func newJob(_ input: Operations.NewJob.Input) async throws -> Operations.NewJob.Output
+    /// Get Job
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/jobs/{job}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/jobs/{job}/get(getJob)`.
+    func getJob(_ input: Operations.GetJob.Input) async throws -> Operations.GetJob.Output
+    /// Cancel Job
+    ///
+    /// Stop it: its node hears at once (on the stream) or at its next look. Whoever asked for it, or
+    /// any person but a guest. Cancelling one that's finished changes nothing.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/jobs/{job}/cancel`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/jobs/{job}/cancel/post(cancelJob)`.
+    func cancelJob(_ input: Operations.CancelJob.Input) async throws -> Operations.CancelJob.Output
     /// List Machines
     ///
     /// Machines that sent a key for secrets: approved, waiting, or with a new key to approve.
@@ -439,6 +467,14 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `PATCH /workspaces/{ws}/threads/{thr}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/patch(renameThread)`.
     func renameThread(_ input: Operations.RenameThread.Input) async throws -> Operations.RenameThread.Output
+    /// List Thread Files
+    ///
+    /// Every file posted in the thread, first to last, each version once: what swiping through the
+    /// thread's media pages over.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/threads/{thr}/files`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/files/get(listThreadFiles)`.
+    func listThreadFiles(_ input: Operations.ListThreadFiles.Input) async throws -> Operations.ListThreadFiles.Output
     /// List Pins
     ///
     /// Links pinned to the thread, first first. Pin one by posting `/pin <link> [title]` in it, and
@@ -1021,6 +1057,70 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// List Jobs
+    ///
+    /// The workspace's jobs, the newest first.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/jobs`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/jobs/get(listJobs)`.
+    internal func listJobs(
+        path: Operations.ListJobs.Input.Path,
+        query: Operations.ListJobs.Input.Query = .init(),
+        headers: Operations.ListJobs.Input.Headers = .init()
+    ) async throws -> Operations.ListJobs.Output {
+        try await listJobs(Operations.ListJobs.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// New Job
+    ///
+    /// Ask for work: a built-in kind, or a command of an extension core knows (`GET /v1/extensions`).
+    /// For a machine, or (without one) any that can.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/jobs`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/jobs/post(newJob)`.
+    internal func newJob(
+        path: Operations.NewJob.Input.Path,
+        headers: Operations.NewJob.Input.Headers = .init(),
+        body: Operations.NewJob.Input.Body
+    ) async throws -> Operations.NewJob.Output {
+        try await newJob(Operations.NewJob.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Get Job
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/jobs/{job}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/jobs/{job}/get(getJob)`.
+    internal func getJob(
+        path: Operations.GetJob.Input.Path,
+        headers: Operations.GetJob.Input.Headers = .init()
+    ) async throws -> Operations.GetJob.Output {
+        try await getJob(Operations.GetJob.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Cancel Job
+    ///
+    /// Stop it: its node hears at once (on the stream) or at its next look. Whoever asked for it, or
+    /// any person but a guest. Cancelling one that's finished changes nothing.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/jobs/{job}/cancel`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/jobs/{job}/cancel/post(cancelJob)`.
+    internal func cancelJob(
+        path: Operations.CancelJob.Input.Path,
+        headers: Operations.CancelJob.Input.Headers = .init()
+    ) async throws -> Operations.CancelJob.Output {
+        try await cancelJob(Operations.CancelJob.Input(
+            path: path,
+            headers: headers
+        ))
+    }
     /// List Machines
     ///
     /// Machines that sent a key for secrets: approved, waiting, or with a new key to approve.
@@ -1399,6 +1499,22 @@ extension APIProtocol {
             path: path,
             headers: headers,
             body: body
+        ))
+    }
+    /// List Thread Files
+    ///
+    /// Every file posted in the thread, first to last, each version once: what swiping through the
+    /// thread's media pages over.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/threads/{thr}/files`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/files/get(listThreadFiles)`.
+    internal func listThreadFiles(
+        path: Operations.ListThreadFiles.Input.Path,
+        headers: Operations.ListThreadFiles.Input.Headers = .init()
+    ) async throws -> Operations.ListThreadFiles.Output {
+        try await listThreadFiles(Operations.ListThreadFiles.Input(
+            path: path,
+            headers: headers
         ))
     }
     /// List Pins

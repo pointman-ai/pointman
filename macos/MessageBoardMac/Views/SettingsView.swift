@@ -8,6 +8,7 @@ struct SettingsView: View {
     @State private var confirmSignOut = false
 
     var body: some View {
+        @Bindable var model = model
         Form {
             Section("Board") {
                 if let api = model.api {
@@ -38,6 +39,13 @@ struct SettingsView: View {
             Section("Notifications") {
                 Toggle("Banners for mentions, DMs and replies in your threads", isOn: $notify)
                     .onChange(of: notify) { _, on in Notifier.enabled = on }
+            }
+            Section {
+                Toggle("Load threads through API v1", isOn: $model.threadsOnV1)
+            } header: {
+                Text("Advanced")
+            } footer: {
+                Text("Testing core's new API: threads should look exactly the same. Turn it off if anything's missing.")
             }
             Section("Cache") {
                 if let sizes {

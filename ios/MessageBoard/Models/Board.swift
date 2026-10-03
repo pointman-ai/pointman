@@ -380,6 +380,15 @@ struct Decision: Codable, Hashable {
 
     private enum CodingKeys: String, CodingKey { case options, pick, `for`, asker, status, answer }
 
+    init(options: [String], pick: Int?, for people: [Int]?, asker: String?, status: String, answer: DecisionAnswer? = nil) {
+        self.options = options
+        self.pick = pick
+        self.for = people
+        self.asker = asker
+        self.status = status
+        self.answer = answer
+    }
+
     /// Never fails: every post carries `decision`, and one the app can't read mustn't stop its
     /// thread loading (it just shows no buttons: no options).
     init(from decoder: Decoder) throws {

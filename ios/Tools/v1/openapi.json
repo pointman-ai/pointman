@@ -614,6 +614,10 @@
       "title": "Cursor",
       "type": "string"
      },
+     "job": {
+      "$ref": "#/components/schemas/JobOut",
+      "description": "job.updated: the job as it is now"
+     },
      "post": {
       "$ref": "#/components/schemas/PostOut"
      },
@@ -636,7 +640,7 @@
       "type": "string"
      },
      "type": {
-      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings)",
+      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished)",
       "examples": [
        "post.created"
       ],
@@ -1176,6 +1180,88 @@
     "title": "IntegrationOut",
     "type": "object"
    },
+   "JobOut": {
+    "description": "Work for a machine: a render, a still, a preview, an extension's command. Its node reports\nprogress and the result (a render's is the file it published).",
+    "properties": {
+     "created_at": {
+      "title": "Created At",
+      "type": "string"
+     },
+     "file": {
+      "description": "the file it published, when it did",
+      "title": "File",
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       "job_412"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "examples": [
+       "blender.render"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "machine": {
+      "description": "the machine it's for (none: any that can)",
+      "title": "Machine",
+      "type": "string"
+     },
+     "message": {
+      "description": "what it says now (frames done, time left, the device)",
+      "title": "Message",
+      "type": "string"
+     },
+     "params": {
+      "additionalProperties": true,
+      "default": {},
+      "title": "Params",
+      "type": "object"
+     },
+     "progress": {
+      "description": "0..100",
+      "title": "Progress",
+      "type": "number"
+     },
+     "requested_by": {
+      "description": "handle",
+      "title": "Requested By",
+      "type": "string"
+     },
+     "result": {
+      "additionalProperties": true,
+      "title": "Result",
+      "type": "object"
+     },
+     "status": {
+      "description": "queued | running | done | failed | cancelled",
+      "title": "Status",
+      "type": "string"
+     },
+     "taken_by": {
+      "description": "the node doing it",
+      "title": "Taken By",
+      "type": "string"
+     },
+     "updated_at": {
+      "title": "Updated At",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "kind",
+     "status",
+     "created_at",
+     "updated_at"
+    ],
+    "title": "JobOut",
+    "type": "object"
+   },
    "LastPostOut": {
     "properties": {
      "at": {
@@ -1502,6 +1588,32 @@
      "name"
     ],
     "title": "NewFile",
+    "type": "object"
+   },
+   "NewJob": {
+    "properties": {
+     "kind": {
+      "maxLength": 80,
+      "minLength": 1,
+      "title": "Kind",
+      "type": "string"
+     },
+     "machine": {
+      "maxLength": 64,
+      "title": "Machine",
+      "type": "string"
+     },
+     "params": {
+      "additionalProperties": true,
+      "default": {},
+      "title": "Params",
+      "type": "object"
+     }
+    },
+    "required": [
+     "kind"
+    ],
+    "title": "NewJob",
     "type": "object"
    },
    "NewNote": {
@@ -1870,6 +1982,26 @@
      "items"
     ],
     "title": "Page[FileOut]",
+    "type": "object"
+   },
+   "Page_JobOut_": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/JobOut"
+      },
+      "title": "Items",
+      "type": "array"
+     },
+     "next": {
+      "title": "Next",
+      "type": "string"
+     }
+    },
+    "required": [
+     "items"
+    ],
+    "title": "Page[JobOut]",
     "type": "object"
    },
    "Page_PostOut_": {
@@ -2480,6 +2612,29 @@
      "title"
     ],
     "title": "ThreadChanges",
+    "type": "object"
+   },
+   "ThreadFileOut": {
+    "description": "A file posted in a thread, in the order the thread shows them (what swiping through its media\npages over).",
+    "properties": {
+     "file": {
+      "$ref": "#/components/schemas/AttachedFileOut"
+     },
+     "post": {
+      "title": "Post",
+      "type": "string"
+     },
+     "timecode": {
+      "description": "a note's moment, when the post is a note on a video",
+      "title": "Timecode",
+      "type": "number"
+     }
+    },
+    "required": [
+     "post",
+     "file"
+    ],
+    "title": "ThreadFileOut",
     "type": "object"
    },
    "ThreadOut": {
@@ -4801,6 +4956,273 @@
     ]
    }
   },
+  "/workspaces/{ws}/jobs": {
+   "get": {
+    "description": "The workspace's jobs, the newest first.",
+    "operationId": "listJobs",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "description": "open (queued or running), or one status",
+      "in": "query",
+      "name": "status",
+      "required": false,
+      "schema": {
+       "description": "open (queued or running), or one status",
+       "title": "Status",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "kind",
+      "required": false,
+      "schema": {
+       "title": "Kind",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "title": "After",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 30,
+       "maximum": 200,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Page_JobOut_"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Jobs",
+    "tags": [
+     "jobs"
+    ]
+   },
+   "post": {
+    "description": "Ask for work: a built-in kind, or a command of an extension core knows (`GET /v1/extensions`).\nFor a machine, or (without one) any that can.",
+    "operationId": "newJob",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "idempotency-key",
+      "required": false,
+      "schema": {
+       "title": "Idempotency-Key",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewJob"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JobOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "New Job",
+    "tags": [
+     "jobs"
+    ]
+   }
+  },
+  "/workspaces/{ws}/jobs/{job}": {
+   "get": {
+    "operationId": "getJob",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "job",
+      "required": true,
+      "schema": {
+       "title": "Job",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JobOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Job",
+    "tags": [
+     "jobs"
+    ]
+   }
+  },
+  "/workspaces/{ws}/jobs/{job}/cancel": {
+   "post": {
+    "description": "Stop it: its node hears at once (on the stream) or at its next look. Whoever asked for it, or\nany person but a guest. Cancelling one that's finished changes nothing.",
+    "operationId": "cancelJob",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "job",
+      "required": true,
+      "schema": {
+       "title": "Job",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/JobOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Cancel Job",
+    "tags": [
+     "jobs"
+    ]
+   }
+  },
   "/workspaces/{ws}/machines": {
    "get": {
     "description": "Machines that sent a key for secrets: approved, waiting, or with a new key to approve.",
@@ -6238,6 +6660,67 @@
      }
     ],
     "summary": "Rename Thread",
+    "tags": [
+     "conversations"
+    ]
+   }
+  },
+  "/workspaces/{ws}/threads/{thr}/files": {
+   "get": {
+    "description": "Every file posted in the thread, first to last, each version once: what swiping through the\nthread's media pages over.",
+    "operationId": "listThreadFiles",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "thr",
+      "required": true,
+      "schema": {
+       "title": "Thr",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ThreadFileOut"
+         },
+         "title": "Response Listthreadfiles",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Thread Files",
     "tags": [
      "conversations"
     ]

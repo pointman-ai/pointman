@@ -703,7 +703,7 @@ struct ThreadView: View {
     private func load() async {
         guard let api = model.api else { return }
         do {
-            let t = try await api.forumThread(threadId)
+            let t = try await model.threadDetail(threadId)
             if readUpTo == 0 {                 // before this load marks it read
                 firstUnread = ReadPlace.firstUnread(in: t.posts, unread: t.thread.unread, me: model.me?.id)
                 newCount = t.thread.unread

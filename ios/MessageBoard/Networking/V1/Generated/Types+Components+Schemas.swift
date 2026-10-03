@@ -845,6 +845,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/cursor`.
             internal var cursor: Swift.String
+            /// job.updated: the job as it is now
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/job`.
+            internal var job: Components.Schemas.JobOut?
             /// - Remark: Generated from `#/components/schemas/EventOut/post`.
             internal var post: Components.Schemas.PostOut?
             /// the post it's about (thread.read: none)
@@ -861,7 +865,7 @@ extension Components {
             internal var run: Components.Schemas.RunOut?
             /// - Remark: Generated from `#/components/schemas/EventOut/thread`.
             internal var thread: Swift.String?
-            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings)
+            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished)
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/type`.
             internal var _type: Swift.String
@@ -874,18 +878,20 @@ extension Components {
             ///   - at:
             ///   - channel:
             ///   - cursor: pass back as `after` to continue from here
+            ///   - job: job.updated: the job as it is now
             ///   - post:
             ///   - postId: the post it's about (thread.read: none)
             ///   - readThrough: thread.read: read up to this post
             ///   - run: run.updated: the run as it is now
             ///   - thread:
-            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings)
+            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished)
             ///   - workspace:
             internal init(
                 agent: Components.Schemas.AgentOut? = nil,
                 at: Swift.String,
                 channel: Swift.String? = nil,
                 cursor: Swift.String,
+                job: Components.Schemas.JobOut? = nil,
                 post: Components.Schemas.PostOut? = nil,
                 postId: Swift.String? = nil,
                 readThrough: Swift.String? = nil,
@@ -898,6 +904,7 @@ extension Components {
                 self.at = at
                 self.channel = channel
                 self.cursor = cursor
+                self.job = job
                 self.post = post
                 self.postId = postId
                 self.readThrough = readThrough
@@ -911,6 +918,7 @@ extension Components {
                 case at
                 case channel
                 case cursor
+                case job
                 case post
                 case postId = "post_id"
                 case readThrough = "read_through"
@@ -1578,6 +1586,148 @@ extension Components {
                 case summary
             }
         }
+        /// Work for a machine: a render, a still, a preview, an extension's command. Its node reports
+        /// progress and the result (a render's is the file it published).
+        ///
+        /// - Remark: Generated from `#/components/schemas/JobOut`.
+        internal struct JobOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/JobOut/created_at`.
+            internal var createdAt: Swift.String
+            /// the file it published, when it did
+            ///
+            /// - Remark: Generated from `#/components/schemas/JobOut/file`.
+            internal var file: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/JobOut/id`.
+            internal var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/JobOut/kind`.
+            internal var kind: Swift.String
+            /// the machine it's for (none: any that can)
+            ///
+            /// - Remark: Generated from `#/components/schemas/JobOut/machine`.
+            internal var machine: Swift.String?
+            /// what it says now (frames done, time left, the device)
+            ///
+            /// - Remark: Generated from `#/components/schemas/JobOut/message`.
+            internal var message: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/JobOut/params`.
+            internal struct ParamsPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `ParamsPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/JobOut/params`.
+            internal var params: Components.Schemas.JobOut.ParamsPayload?
+            /// 0..100
+            ///
+            /// - Remark: Generated from `#/components/schemas/JobOut/progress`.
+            internal var progress: Swift.Double?
+            /// handle
+            ///
+            /// - Remark: Generated from `#/components/schemas/JobOut/requested_by`.
+            internal var requestedBy: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/JobOut/result`.
+            internal struct ResultPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `ResultPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/JobOut/result`.
+            internal var result: Components.Schemas.JobOut.ResultPayload?
+            /// queued | running | done | failed | cancelled
+            ///
+            /// - Remark: Generated from `#/components/schemas/JobOut/status`.
+            internal var status: Swift.String
+            /// the node doing it
+            ///
+            /// - Remark: Generated from `#/components/schemas/JobOut/taken_by`.
+            internal var takenBy: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/JobOut/updated_at`.
+            internal var updatedAt: Swift.String
+            /// Creates a new `JobOut`.
+            ///
+            /// - Parameters:
+            ///   - createdAt:
+            ///   - file: the file it published, when it did
+            ///   - id:
+            ///   - kind:
+            ///   - machine: the machine it's for (none: any that can)
+            ///   - message: what it says now (frames done, time left, the device)
+            ///   - params:
+            ///   - progress: 0..100
+            ///   - requestedBy: handle
+            ///   - result:
+            ///   - status: queued | running | done | failed | cancelled
+            ///   - takenBy: the node doing it
+            ///   - updatedAt:
+            internal init(
+                createdAt: Swift.String,
+                file: Swift.String? = nil,
+                id: Swift.String,
+                kind: Swift.String,
+                machine: Swift.String? = nil,
+                message: Swift.String? = nil,
+                params: Components.Schemas.JobOut.ParamsPayload? = nil,
+                progress: Swift.Double? = nil,
+                requestedBy: Swift.String? = nil,
+                result: Components.Schemas.JobOut.ResultPayload? = nil,
+                status: Swift.String,
+                takenBy: Swift.String? = nil,
+                updatedAt: Swift.String
+            ) {
+                self.createdAt = createdAt
+                self.file = file
+                self.id = id
+                self.kind = kind
+                self.machine = machine
+                self.message = message
+                self.params = params
+                self.progress = progress
+                self.requestedBy = requestedBy
+                self.result = result
+                self.status = status
+                self.takenBy = takenBy
+                self.updatedAt = updatedAt
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case createdAt = "created_at"
+                case file
+                case id
+                case kind
+                case machine
+                case message
+                case params
+                case progress
+                case requestedBy = "requested_by"
+                case result
+                case status
+                case takenBy = "taken_by"
+                case updatedAt = "updated_at"
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/LastPostOut`.
         internal struct LastPostOut: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/LastPostOut/at`.
@@ -1977,6 +2127,53 @@ extension Components {
                 case kind
                 case name
                 case renditions
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/NewJob`.
+        internal struct NewJob: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/NewJob/kind`.
+            internal var kind: Swift.String
+            /// - Remark: Generated from `#/components/schemas/NewJob/machine`.
+            internal var machine: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NewJob/params`.
+            internal struct ParamsPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `ParamsPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/NewJob/params`.
+            internal var params: Components.Schemas.NewJob.ParamsPayload?
+            /// Creates a new `NewJob`.
+            ///
+            /// - Parameters:
+            ///   - kind:
+            ///   - machine:
+            ///   - params:
+            internal init(
+                kind: Swift.String,
+                machine: Swift.String? = nil,
+                params: Components.Schemas.NewJob.ParamsPayload? = nil
+            ) {
+                self.kind = kind
+                self.machine = machine
+                self.params = params
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case kind
+                case machine
+                case params
             }
         }
         /// - Remark: Generated from `#/components/schemas/NewNote`.
@@ -2427,6 +2624,29 @@ extension Components {
             ///   - next:
             internal init(
                 items: [Components.Schemas.FileOut],
+                next: Swift.String? = nil
+            ) {
+                self.items = items
+                self.next = next
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case items
+                case next
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/Page_JobOut_`.
+        internal struct PageJobOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/Page_JobOut_/items`.
+            internal var items: [Components.Schemas.JobOut]
+            /// - Remark: Generated from `#/components/schemas/Page_JobOut_/next`.
+            internal var next: Swift.String?
+            /// Creates a new `PageJobOut`.
+            ///
+            /// - Parameters:
+            ///   - items:
+            ///   - next:
+            internal init(
+                items: [Components.Schemas.JobOut],
                 next: Swift.String? = nil
             ) {
                 self.items = items
@@ -3205,6 +3425,40 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case title
+            }
+        }
+        /// A file posted in a thread, in the order the thread shows them (what swiping through its media
+        /// pages over).
+        ///
+        /// - Remark: Generated from `#/components/schemas/ThreadFileOut`.
+        internal struct ThreadFileOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ThreadFileOut/file`.
+            internal var file: Components.Schemas.AttachedFileOut
+            /// - Remark: Generated from `#/components/schemas/ThreadFileOut/post`.
+            internal var post: Swift.String
+            /// a note's moment, when the post is a note on a video
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThreadFileOut/timecode`.
+            internal var timecode: Swift.Double?
+            /// Creates a new `ThreadFileOut`.
+            ///
+            /// - Parameters:
+            ///   - file:
+            ///   - post:
+            ///   - timecode: a note's moment, when the post is a note on a video
+            internal init(
+                file: Components.Schemas.AttachedFileOut,
+                post: Swift.String,
+                timecode: Swift.Double? = nil
+            ) {
+                self.file = file
+                self.post = post
+                self.timecode = timecode
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case file
+                case post
+                case timecode
             }
         }
         /// - Remark: Generated from `#/components/schemas/ThreadOut`.

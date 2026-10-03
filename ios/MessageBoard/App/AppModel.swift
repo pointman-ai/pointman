@@ -104,6 +104,39 @@ final class AppModel {
         return workspace
     }
 
+    /// Threads load through API v1 instead of /api (Settings › Advanced; off until it's proven).
+    var threadsOnV1: Bool = UserDefaults.standard.bool(forKey: "MBThreadsOnV1") {
+        didSet { UserDefaults.standard.set(threadsOnV1, forKey: "MBThreadsOnV1") }
+    }
+
+    /// A thread and its posts for the thread screen: through API v1 when that's switched on, else
+    /// /api. Anything v1 can't answer (a post's number rather than a thread's, a core without v1, a
+    /// failure) goes to /api, so a thread always opens.
+    func threadDetail(_ id: Int) async throws -> ThreadDetail {
+        guard let api else { throw APIError.notPaired }
+        if threadsOnV1 {
+            let v1 = BoardV1(api)
+            let started = Date()
+            if let ws = try? await workspaceID(v1), let detail = try? await v1.threadDetail(id, in: ws, members: members) {
+                Perf.mark("thread \(id) from v1 in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
+                return detail
+            }
+            Perf.mark("thread \(id): v1 couldn't, so /api")
+        }
+        return try await api.forumThread(id)
+    }
+
+    /// A thread's files for the media pager, by the same route as the thread itself.
+    func threadFiles(_ id: Int) async throws -> [ThreadMedia] {
+        guard let api else { throw APIError.notPaired }
+        if threadsOnV1 {
+            let v1 = BoardV1(api)
+            if let ws = try? await workspaceID(v1), let media = try? await v1.threadFiles(id, in: ws) { return media }
+            Perf.mark("thread \(id) files: v1 couldn't, so /api")
+        }
+        return try await api.threadMedia(id)
+    }
+
     /// Owners and admins change how agents run.
     var canEditAgents: Bool { ["owner", "admin"].contains(workspaceRole ?? "") }
     /// each machine with its nodes (Support/Nodes.swift)

@@ -121,6 +121,47 @@ struct BoardV1 {
         }
     }
 
+    /// A thread and every post in it, oldest first, as the thread screen shows them (the apps' own
+    /// models, through V1Models). Posts come 200 a page; the thread and the first page side by side.
+    func threadDetail(_ id: Int, in ws: String, members: [Member]) async throws -> ThreadDetail? {
+        let thr = "thr_\(id)"
+        async let head = thread(thr, in: ws)
+        var page = try await posts(thr, in: ws, after: nil)
+        var all = page.items
+        while let next = page.next {
+            page = try await posts(thr, in: ws, after: next)
+            all += page.items
+        }
+        return V1Models.detail(try await head, posts: all, members: members)
+    }
+
+    func thread(_ thr: String, in ws: String) async throws -> V1Models.Thread {
+        switch try await client.getThread(path: .init(thr: thr, ws: ws)) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a thread's id.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Every file in a thread, first to last and each version once, for the media pager.
+    func threadFiles(_ id: Int, in ws: String) async throws -> [ThreadMedia] {
+        switch try await client.listThreadFiles(path: .init(thr: "thr_\(id)", ws: ws)) {
+        case .ok(let ok): return try ok.body.json.compactMap(V1Models.media)
+        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a thread's id.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    func posts(_ thr: String, in ws: String, after: String?) async throws -> (items: [Post], next: String?) {
+        switch try await client.listPosts(path: .init(thr: thr, ws: ws), query: .init(after: after, limit: 200)) {
+        case .ok(let ok):
+            let page = try ok.body.json
+            return (page.items, page.next)
+        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't read the cursor.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
     /// Every integration the workspace can use (extensions, services like GitHub, login features
     /// like Claude Design, MCP servers like Spacesheep), its state, and the nodes running it.
     func integrations(in ws: String) async throws -> [Integration] {
