@@ -799,12 +799,18 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     SHOWN_AGENT_PARAMS = ("run_id", "handle", "thread")
 
-    def request_out(r: sqlite3.Row) -> dict:
+    def request_out(r: sqlite3.Row, p: Principal | None = None) -> dict:
+        """A request as the caller may see it: a node gets its params whole; anyone else, not what's
+        only the node's (a wake's prompt, a sign-in's state)."""
         params = db.loads(r["params"], {}) or {}
-        if r["kind"].startswith("agent."):
+        if p is not None and (p.role == "daemon" or p.token_kind == "node"):
+            pass
+        elif r["kind"].startswith("agent."):
             # core's commands to a node carry the wake's prompt (posts, DMs among them): only the node
             # that runs it gets those, never a listing
             params = {k: v for k, v in params.items() if k in SHOWN_AGENT_PARAMS}
+        elif r["kind"] == "oauth_code":
+            params = {k: v for k, v in params.items() if k != "state"}     # a sign-in's state: the node's alone
         return {
             "id": r["id"], "kind": r["kind"], "params": params,
             "status": r["status"], "progress": r["progress"], "message": r["message"],
@@ -1574,7 +1580,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, created_at, updated_at)
                               VALUES (?, ?, ?, ?, ?, ?)""",
                            (body.kind, db.dumps(body.params), p.handle, p.member_id, t, t)).lastrowid
-        return request_out(conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone())
+        return request_out(conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone(), p)
 
     @app.get("/api/requests")
     def list_requests(status: str | None = None, limit: int = Query(50, le=500),
@@ -1586,7 +1592,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             rows = conn.execute("SELECT * FROM requests WHERE status = ? ORDER BY id DESC LIMIT ?", (status, limit))
         else:
             rows = conn.execute("SELECT * FROM requests ORDER BY id DESC LIMIT ?", (limit,))
-        return [request_out(r) for r in rows]
+        return [request_out(r, p) for r in rows]
 
     @app.post("/api/requests/claim")
     def claim_request(body: ClaimIn, p: Principal = Depends(agent), conn=Depends(get_db)):
@@ -1611,7 +1617,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         conn.execute("UPDATE requests SET status = 'running', claimed_by = ?, updated_at = ? WHERE id = ?",
                      (p.name, db.now(), row["id"]))
         conn.execute("COMMIT")
-        return request_out(conn.execute("SELECT * FROM requests WHERE id = ?", (row["id"],)).fetchone())
+        return request_out(conn.execute("SELECT * FROM requests WHERE id = ?", (row["id"],)).fetchone(), p)
 
     @app.patch("/api/requests/{rid}")
     def patch_request(rid: int, body: RequestPatch, p: Principal = Depends(viewer), conn=Depends(get_db)):
@@ -1622,7 +1628,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                                                or body.result is not None):
             raise HTTPException(403, "the phone can only cancel requests")
         if r["status"] == "cancelled" and body.status not in (None, "cancelled"):
-            return request_out(r)  # the phone cancelled it; the agent should stop
+            return request_out(r, p)  # the phone cancelled it; the agent should stop
         conn.execute("""UPDATE requests SET status = ?, progress = ?, message = ?, result = ?, updated_at = ?
                         WHERE id = ?""",
                      (body.status or r["status"],
@@ -1642,7 +1648,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                                 body=body.message or r["kind"].replace("_", " "),
                                 data={"request_id": rid, **({"asset_id": (body.result or {}).get("asset_id")}
                                                            if body.result else {})})
-        return request_out(row)
+        return request_out(row, p)
 
     # ------------------------------------------------------------ agent status + file index
 

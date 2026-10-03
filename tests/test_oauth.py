@@ -174,6 +174,9 @@ def test_codes_go_once_to_the_machine_that_asked(node, monkeypatch):
     page = c.get("/oauth/callback", params={"state": "s" * 20, "code": "the-code"})
     assert page.status_code == 200 and "Finishing on studio" in page.text
     assert "the-code" not in everything_stored(node["data"])
+    # the request it queued doesn't show its state to an app listing requests
+    listed = next(r for r in c.get("/api/requests", headers=node["james"]).json() if r["kind"] == "oauth_code")
+    assert "state" not in listed["params"] and listed["params"]["extension"] == "sheep"
     assert c.post("/api/agent/oauth/code", headers=mac, json={"state": "s" * 20, "machine": "laptop"}).status_code == 404
     first = c.post("/api/agent/oauth/code", headers=mac, json={"state": "s" * 20, "machine": "studio"})
     assert first.json() == {"code": "the-code", "iss": None}
