@@ -67,6 +67,9 @@ integrations. Later, more than one person shares the board.
    safety rules on agent chains (who started a run, hops) decide what a run may touch, not how
    long it works. Today's Mac follows this since 2 October: `max_minutes` and `max_concurrent`
    are 0, "no limit"; the hourly cap per agent stays until the chain rules replace it.
+8. **The engine is the product** (James, thread 868 [1670]): core, nodes, accounts, files and
+   secrets are where the work goes. The apps are thin windows onto them: they draw what core sends
+   (charts, commands, capabilities) and hold no rules of their own.
 
 ## Core (the server) owns
 
@@ -625,6 +628,31 @@ to Postgres (step 7), so teams later is mostly UI. Single sign-on (OIDC, SAML) a
 **In core, with standard protocols** (WebAuthn passkeys, signed email links, OIDC for single sign-on
 later), so hosted, self-hosted and local cores work the same. A fully local core needs no email:
 whoever sets it up owns it, and pairing adds their devices.
+
+## Many people on the same core and machines
+
+James (thread 868 [1670]): keeping it safe when several people share a core and the nodes behind
+it. Defence in depth: core decides, and each machine checks again.
+
+1. **A machine belongs to one namespace** (a person or a team) and serves only it. Core never routes
+   another namespace's work to it, and the node refuses it if it does.
+2. **Every command carries a grant the node checks itself:** who asked, for what, until when,
+   signed by core. The node checks it against its own signed list of who may use it and their
+   role (a guest never opens a terminal or reads files), so a routing bug in core still meets a
+   second check.
+3. **The most dangerous actions also need the owner's device:** opening a terminal, unsealing
+   secrets, and adding someone to a machine carry a signature from the owner's device key (Face ID
+   or Touch ID). Core only relays it, so even a compromised core can't do these on someone's
+   machine.
+4. **Agents on a shared machine are kept apart:** each in its own folder with Claude Code's sandbox
+   on, secrets only through its own vault tickets, and no reach into another member's files. A
+   hosted cloud machine is one customer's.
+5. **Secrets and files follow the namespace:** a team machine unseals only that team's secrets;
+   files come through short-lived signed links, only to people in the channel they were shared in;
+   nothing crosses namespaces except through a shared channel.
+6. **Waking is code execution** (step 7's key rule): only a machine's owners, and agents they allow,
+   wake agents on it.
+7. **One audit log per namespace:** who ran what, on which machine, under whose grant.
 
 ## 7. More than one person
 
