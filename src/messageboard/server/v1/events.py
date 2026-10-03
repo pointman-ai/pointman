@@ -56,10 +56,11 @@ def read(c: sqlite3.Connection, ctx, member_id: int, workspace_ids: list[int], a
         if after > last or pruned or behind > GAP_AFTER:
             return [], last, True
         marks = ",".join("?" * len(workspace_ids))
-        rows = c.execute(f"""SELECT e.* FROM events e JOIN channels ch ON ch.id = e.channel_id
+        # an event in a channel is its viewers'; one without (an agent's settings) is the workspace's
+        rows = c.execute(f"""SELECT e.* FROM events e LEFT JOIN channels ch ON ch.id = e.channel_id
                              WHERE e.id > ? AND e.workspace_id IN ({marks})
                                AND (e.member_id IS NULL OR e.member_id = ?)
-                               AND (ch.kind = 'channel'
+                               AND (e.channel_id IS NULL OR ch.kind = 'channel'
                                     OR ch.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))
                              ORDER BY e.id LIMIT ?""",
                          (after, *workspace_ids, member_id, member_id, limit)).fetchall()
@@ -83,9 +84,10 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row]) 
         reads = {r["thread_id"]: r["last_read"] for r in c.execute(
             f"SELECT thread_id, last_read FROM thread_reads WHERE member_id = ? AND thread_id IN "
             f"({','.join('?' * len(threads))})", (member_id, *threads))}
-    from .agents import runs_by_id
+    from .agents import agents_by_id, runs_by_id
 
     runs = runs_by_id(c, list({r["subject"] for r in rows if r["kind"] == "run.updated"}))
+    agents = agents_by_id(c, list({r["subject"] for r in rows if r["kind"] == "agent.updated"}))
     roots = {}
     for r in rows:      # deleted posts' threads, which their post no longer gives
         if r["kind"] == "post.deleted":
@@ -108,8 +110,9 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row]) 
         out.append(EventOut(cursor=encode("event", r["id"]), type=r["kind"], at=iso(r["at"]),
                             workspace=encode("workspace", r["workspace_id"]), channel=encode("channel", r["channel_id"]),
                             thread=encode("thread", thread), post=post,
-                            post_id=None if r["kind"] in ("thread.read", "run.updated") else encode("post", r["subject"]),
-                            run=run,
+                            post_id=None if r["kind"] in ("thread.read", "run.updated", "agent.updated")
+                            else encode("post", r["subject"]),
+                            run=run, agent=agents.get(r["subject"]) if r["kind"] == "agent.updated" else None,
                             read_through=encode("post", reads.get(r["subject"])) if r["kind"] == "thread.read"
                             else None))
     return out

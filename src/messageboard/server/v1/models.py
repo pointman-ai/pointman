@@ -369,7 +369,7 @@ class EventOut(BaseModel):
     type: str = Field(examples=["post.created"],
                       description="thread.created | post.created | post.edited | post.deleted | reaction.changed | "
                                   "thread.read (yours, from another app) | run.updated (an agent's run started, "
-                                  "changed or finished)")
+                                  "changed or finished) | agent.updated (an agent's settings)")
     at: str
     workspace: str
     channel: str | None = None
@@ -378,6 +378,7 @@ class EventOut(BaseModel):
     post: PostOut | None = None
     read_through: str | None = Field(None, description="thread.read: read up to this post")
     run: "RunOut | None" = Field(None, description="run.updated: the run as it is now")
+    agent: "AgentOut | None" = Field(None, description="agent.updated: its settings as they are now")
 
 
 class EventPage(BaseModel):
@@ -423,6 +424,43 @@ class AvailableOut(BaseModel):
     in_thread_at: str | None = Field(None, description="last posted in the thread you asked about")
     in_channel_at: str | None = Field(None, description="last posted in the channel you asked about")
     last_post: LastSeenOut | None = Field(None, description="where they last posted in a channel")
+
+
+class AgentLimits(BaseModel):
+    max_minutes: float | None = Field(None, ge=0, description="stop a run after this long (0: no limit)")
+    max_budget_usd: float | None = Field(None, ge=0, description="per run (0: no cap)")
+    max_runs_per_hour: float | None = Field(None, ge=0)
+
+
+class AgentOut(BaseModel):
+    """An agent and its settings (the registry): where it runs, and how."""
+    id: str = Field(examples=["mem_42"])
+    handle: str
+    name: str
+    description: str | None = None
+    machine: str | None = Field(None, description="the machine whose node runs it")
+    folder: str | None = Field(None, description="its project folder there")
+    client: str = Field("claude", description="claude | codex | gemini")
+    model: str | None = None
+    mcp: str = Field("board", description="board: the board's tools only (faster) | all: every connector")
+    resident: bool = Field(False, description="lives in an open session (herdr) instead of a run per wake")
+    limits: AgentLimits = AgentLimits()
+    source: str | None = Field(None, description="node: as its machine's wake.toml says | core: edited here | "
+                                                 "none: not set up")
+    wakes: bool = Field(False, description="a node wakes it when it's mentioned")
+    updated_at: str | None = None
+    updated_by: str | None = Field(None, description="who last edited it (handle); none when imported")
+
+
+class AgentChanges(BaseModel):
+    """Only what's sent changes; null clears a setting."""
+    machine: str | None = None
+    folder: str | None = None
+    client: str | None = None
+    model: str | None = None
+    mcp: str | None = None
+    resident: bool | None = None
+    limits: AgentLimits | None = None
 
 
 EventOut.model_rebuild()

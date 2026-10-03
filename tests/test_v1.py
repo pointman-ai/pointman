@@ -29,7 +29,8 @@ def test_the_spec_is_served_and_names_every_route(env):
               "/workspaces/{ws}/files", "/workspaces/{ws}/files/{file}", "/workspaces/{ws}/files/{file}/versions",
               "/workspaces/{ws}/uploads", "/workspaces/{ws}/uploads/{upl}", "/workspaces/{ws}/uploads/{upl}/complete",
               "/workspaces/{ws}/events", "/workspaces/{ws}/available", "/workspaces/{ws}/runs",
-              "/workspaces/{ws}/runs/{run}", "/workspaces/{ws}/runs/{run}/stop"):
+              "/workspaces/{ws}/runs/{run}", "/workspaces/{ws}/runs/{run}/stop", "/workspaces/{ws}/agents",
+              "/workspaces/{ws}/agents/{handle}"):
         assert p in paths, p
 
 
@@ -659,3 +660,39 @@ def test_what_the_apps_draw(env):
     board.post_chart(conn, int(general[3:]), scene_id, loss_spec(), thread_id=int(t["id"][4:]))
     last = c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=james).json()["items"][-1]
     assert last["kind"] == "chart" and last["chart"]["title"] == "Loss by step"
+
+
+def test_the_agent_registry(env):
+    c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
+    start = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]
+    # a machine reports its wake.toml: the registry is seeded from it
+    c.put("/api/wake/agents", json={"handles": ["scene"], "machine": "studio", "agents": [
+        {"handle": "scene", "dir": "/Users/j/Documents/youtube/scene", "model": "opus", "mcp": "board",
+         "type": "claude", "resident": False}]}, headers=mac)
+    scene_cfg = c.get("/v1/workspaces/ws_1/agents/scene", headers=james).json()
+    assert scene_cfg["machine"] == "studio" and scene_cfg["folder"] == "/Users/j/Documents/youtube/scene"
+    assert scene_cfg["source"] == "node" and scene_cfg["wakes"] and scene_cfg["model"] == "opus"
+    assert "scene" in {a["handle"] for a in c.get("/v1/workspaces/ws_1/agents", headers=james).json()}
+    # an owner edits it: audited with what it was, and the machine's file no longer overwrites it
+    r = c.patch("/v1/workspaces/ws_1/agents/scene", json={"resident": True, "limits": {"max_minutes": 30}},
+                headers=james)
+    assert r.status_code == 200 and r.json()["resident"] and r.json()["limits"]["max_minutes"] == 30
+    assert r.json()["source"] == "core" and r.json()["updated_by"] == "james"
+    audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"][0]
+    assert audit["action"] == "agent.settings" and audit["detail"]["before"]["resident"] == 0
+    c.put("/api/wake/agents", json={"handles": ["scene"], "machine": "studio", "agents": [
+        {"handle": "scene", "dir": "/elsewhere", "type": "claude"}]}, headers=mac)
+    assert c.get("/v1/workspaces/ws_1/agents/scene", headers=james).json()["folder"] == "/Users/j/Documents/youtube/scene"
+    # checked: no relative folders, no .., known clients only; agents and nodes can't edit
+    for bad in ({"folder": "relative/path"}, {"folder": "/a/../etc"}, {"client": "bash"}, {"mcp": "everything"}):
+        r = c.patch("/v1/workspaces/ws_1/agents/scene", json=bad, headers=james)
+        assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_request", bad
+    assert c.patch("/v1/workspaces/ws_1/agents/scene", json={"model": "x"}, headers=scene).status_code == 403
+    assert c.patch("/v1/workspaces/ws_1/agents/scene", json={"model": "x"}, headers=mac).status_code == 403
+    # a member who isn't an owner or admin can't either
+    olive = make_token(env["data"], "olive", "member", "human")
+    assert c.patch("/v1/workspaces/ws_1/agents/scene", json={"model": "x"}, headers=olive).status_code == 403
+    # each change is an event, for the workspace (no channel)
+    events = c.get("/v1/workspaces/ws_1/events", params={"after": start}, headers=olive).json()["items"]
+    agent_events = [e for e in events if e["type"] == "agent.updated"]
+    assert len(agent_events) == 2 and agent_events[-1]["agent"]["resident"] and agent_events[-1]["channel"] is None

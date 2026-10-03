@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, audit, avatars, board, commands, db, decisions, github, mcp_tools, pins, push, registry, routing, search, sessions, skill, spawning, stream, telemetry, usage, v1, vault
+from . import admin, agent_registry, audit, avatars, board, commands, db, decisions, github, mcp_tools, pins, push, registry, routing, search, sessions, skill, spawning, stream, telemetry, usage, v1, vault
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -306,6 +306,7 @@ class AttachmentIn(BaseModel):
 class WakeAgentsIn(BaseModel):
     handles: list[str]
     machine: str | None = None     # whose list it is: another machine's agents stay as they are
+    agents: list[dict[str, Any]] | None = None   # each one's settings from wake.toml, for the registry
 
 
 class RunIn(BaseModel):
@@ -451,6 +452,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     AGENT_REST = env("AGENT_REST", "0") == "1"     # agent tokens on the REST API (off: MCP only)
     db.init(db_path)
     github.migrate(db_path)     # repos channels follow, deliveries handled (github.py)
+    agent_registry.migrate(db_path)     # each agent's settings (agent_registry.py)
     storage = from_env(data_dir)
     secret = load_secret(data_dir)
     upload_dir = data_dir / "uploads"
@@ -2501,6 +2503,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             for h in body.handles:
                 conn.execute("UPDATE members SET wake = 1, wake_machine = ? WHERE handle = ? AND kind = 'agent'",
                              (machine, h.lower()))
+            if body.agents:
+                agent_registry.import_from_node(conn, machine, body.agents[:500])
         return {"wake": [m["handle"] for m in conn.execute("SELECT handle FROM members WHERE wake = 1")]}
 
     @app.get("/api/wake/pending")

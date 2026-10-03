@@ -720,8 +720,11 @@ class Waker:
         self._mtime = mtime
         self.cfg = load(self.path)
         try:
-            self.client._call("PUT", "/api/wake/agents", json={"handles": [a.handle for a in self.cfg.agents],
-                                                               "machine": self.machine})
+            # with each one's settings, which seed core's agent registry (agent_registry.py)
+            self.client._call("PUT", "/api/wake/agents", json={
+                "handles": [a.handle for a in self.cfg.agents], "machine": self.machine,
+                "agents": [{"handle": a.handle, "dir": str(a.dir), "model": a.model, "mcp": a.mcp, "type": a.type,
+                            "resident": a.resident} for a in self.cfg.agents]})
             log.info("wake: %s", ", ".join(f"@{a.handle} in {a.dir}" for a in self.cfg.agents) or "no agents")
         except ServerError as e:
             self._mtime = -1.0   # try again next tick

@@ -12,10 +12,11 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query
 
-from .. import audit, board
+from .. import agent_registry, audit, board
+from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, thread_row, visible
-from .models import AuthorOut, AvailableOut, LastSeenOut, Page, RunOut
+from .models import AgentChanges, AgentLimits, AgentOut, AuthorOut, AvailableOut, LastSeenOut, Page, RunOut
 
 router = APIRouter()
 RUN_SELECT = """SELECT r.*, m.handle, m.name, m.kind AS member_kind FROM agent_runs r
@@ -118,3 +119,71 @@ def stop_run(run: str, w: Workspace = Depends(workspace), p=Depends(actor), c: s
                  (row["id"],)).rowcount:
         audit.by(c, p, "run.stop", encode("run", row["id"]), workspace_id=w.id)
     return run_out(run_row(c, w, p, run))
+
+
+# ---------------------------------------------------------------- the registry (agent_registry.py)
+
+AGENT_SELECT = """SELECT m.id, m.handle, m.name, m.description, m.wake, s.machine, s.folder, s.client, s.model, s.mcp,
+                         s.resident, s.limits, s.source, s.updated_at, e.handle AS editor
+                  FROM members m LEFT JOIN agent_settings s ON s.member_id = m.id
+                  LEFT JOIN members e ON e.id = s.updated_by"""
+
+
+def agent_out(r: sqlite3.Row) -> AgentOut:
+    return AgentOut(id=encode("member", r["id"]), handle=r["handle"], name=r["name"], description=r["description"],
+                    machine=r["machine"], folder=r["folder"], client=r["client"] or "claude", model=r["model"],
+                    mcp=r["mcp"] or "board", resident=bool(r["resident"]),
+                    limits=AgentLimits(**(core_db.loads(r["limits"], {}) or {})), source=r["source"],
+                    wakes=bool(r["wake"]), updated_at=iso(r["updated_at"]), updated_by=r["editor"])
+
+
+def agents_by_id(c: sqlite3.Connection, ids: list[int]) -> dict[int, AgentOut]:
+    if not ids:
+        return {}
+    return {r["id"]: agent_out(r) for r in c.execute(AGENT_SELECT + f" WHERE m.id IN ({','.join('?' * len(ids))})",
+                                                     ids)}
+
+
+def agent_row(c: sqlite3.Connection, w: Workspace, handle: str) -> sqlite3.Row:
+    row = c.execute(AGENT_SELECT + """ WHERE m.handle = ? AND m.kind = 'agent' AND m.session_id IS NULL
+                                      AND m.despawned_at IS NULL AND m.id IN
+                                      (SELECT member_id FROM workspace_members WHERE workspace_id = ?)""",
+                    (handle.lstrip("@").lower(), w.id)).fetchone()
+    if row is None:
+        raise not_found("agent")
+    return row
+
+
+@router.get("/workspaces/{ws}/agents", response_model=list[AgentOut], tags=["agents"])
+def list_agents(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """The workspace's agents (not their sessions) and their settings, by handle."""
+    rows = c.execute(AGENT_SELECT + """ WHERE m.kind = 'agent' AND m.session_id IS NULL AND m.despawned_at IS NULL
+                                       AND m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)
+                                       ORDER BY m.handle""", (w.id,)).fetchall()
+    return [agent_out(r) for r in rows]
+
+
+@router.get("/workspaces/{ws}/agents/{handle}", response_model=AgentOut, tags=["agents"])
+def get_agent(handle: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    return agent_out(agent_row(c, w, handle))
+
+
+@router.patch("/workspaces/{ws}/agents/{handle}", response_model=AgentOut, tags=["agents"])
+def edit_agent(handle: str, body: AgentChanges, w: Workspace = Depends(workspace), p=Depends(actor),
+               c: sqlite3.Connection = Depends(conn)):
+    """Change an agent's settings: owners and admins, through an app; audited with what they were.
+    The machine's node still checks any wake against its own allowlist (folders, clients)."""
+    if p.token_kind != "app" or w.role not in ("owner", "admin"):
+        raise ApiError(403, "forbidden", "only a workspace's owners and admins change an agent's settings")
+    row = agent_row(c, w, handle)
+    changes = body.model_dump(include=body.model_fields_set)
+    if "limits" in changes and changes["limits"] is not None:
+        changes["limits"] = {k: v for k, v in changes["limits"].items() if v is not None}
+    try:
+        with core_db.transaction(c):
+            before, after = agent_registry.edit(c, row["id"], w.id, p.member_id, changes)
+            audit.by(c, p, "agent.settings", encode("member", row["id"]),
+                     {"handle": row["handle"], "before": before, "after": after}, w.id)
+    except agent_registry.Invalid as e:
+        raise ApiError(400, "invalid_request", str(e)) from None
+    return agent_out(agent_row(c, w, handle))
