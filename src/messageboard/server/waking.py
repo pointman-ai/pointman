@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sqlite3
 import time
 import uuid
 
@@ -51,10 +52,25 @@ CREATE TABLE IF NOT EXISTS core_wakes (          -- how far core has woken each 
 
 
 def resident_agents(conn) -> list[dict]:
-    """The registry's resident agents: {handle, machine, folder, client, model, mcp, permission_mode,
-    allowed_tools, idle_minutes, max_runs_per_hour}. core's registry (shipwright, /v1 agents) sets
-    this; until it does, none, and nothing here wakes anyone."""
-    return []
+    """The registry's resident agents (agent_registry.py): {handle, machine, folder, client, model, mcp,
+    permission_mode, allowed_tools, idle_minutes, max_runs_per_hour}. What the registry doesn't hold
+    (the permission mode, the tools allowed without asking, how long an idle session stays) is the
+    waker's default."""
+    try:
+        rows = conn.execute("""SELECT m.handle, s.machine, s.folder, s.client, s.model, s.mcp, s.limits
+                               FROM agent_settings s JOIN members m ON m.id = s.member_id
+                               WHERE s.resident = 1 AND m.despawned_at IS NULL""").fetchall()
+    except sqlite3.OperationalError:          # a core from before the registry
+        return []
+    out = []
+    for r in rows:
+        limits = db.loads(r["limits"], {}) or {}
+        out.append({"handle": r["handle"], "machine": r["machine"], "folder": r["folder"],
+                    "client": r["client"] or "claude", "model": r["model"], "mcp": r["mcp"] or "board",
+                    "permission_mode": "auto", "allowed_tools": ["mcp__message-board"],
+                    "idle_minutes": limits.get("idle_minutes", 30),
+                    "max_runs_per_hour": limits.get("max_runs_per_hour") or 12})
+    return out
 
 
 def migrate(conn) -> None:

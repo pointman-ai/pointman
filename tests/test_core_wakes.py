@@ -111,3 +111,23 @@ def test_without_a_node_taking_wakes_the_python_waker_keeps_them(core):
     time.sleep(0.3)
     assert [i["body"] for i in c.get("/api/wake/pending", headers=mac).json()["scene"]] == ["@scene hello"]
     assert not c.get("/api/requests", headers=james, params={"status": "queued"}).json()
+
+
+def test_resident_agents_come_from_the_registry(tmp_path, monkeypatch):
+    """waking.resident_agents reads core's registry (agent_registry.py): resident agents only, with
+    the waker's defaults for what the registry doesn't hold."""
+    from messageboard.server import db
+
+    monkeypatch.setenv("MB_STORAGE", "local")
+    create_app(tmp_path)
+    make_token(tmp_path, "scene", "member", "agent")
+    make_token(tmp_path, "editor", "member", "agent")
+    conn = db.connect(tmp_path / "board.db")
+    ids = dict(conn.execute("SELECT handle, id FROM members WHERE handle IN ('scene', 'editor')").fetchall())
+    for handle, resident in (("scene", 1), ("editor", 0)):
+        conn.execute("""INSERT INTO agent_settings (member_id, workspace_id, machine, folder, client, mcp, resident,
+                        limits, source, updated_at) VALUES (?, 1, 'studio', '~/x', 'claude', 'board', ?, ?, 'core', 1)""",
+                     (ids[handle], resident, '{"max_runs_per_hour": 4}'))
+    got = waking.resident_agents(conn)
+    assert [a["handle"] for a in got] == ["scene"]
+    assert got[0]["machine"] == "studio" and got[0]["max_runs_per_hour"] == 4 and got[0]["idle_minutes"] == 30
