@@ -519,6 +519,42 @@ class NoteChanges(BaseModel):
     resolved: bool | None = None
 
 
+class SecretVersionOut(BaseModel):
+    version: int
+    stored_by: str | None = Field(None, description="handle")
+    machine: str | None = Field(None, description="where it was stored from")
+    at: str
+    expires_at: str | None = None
+    status: str
+
+
+class SecretLogOut(BaseModel):
+    action: str = Field(description="stored | saved | run | resealed | granted | ungranted | revoked")
+    version: int | None = None
+    by: str | None = Field(None, description="handle")
+    machine: str | None = None
+    detail: str | None = Field(None, description="a path, a command, who for: never a value")
+    at: str
+
+
+class SecretOut(BaseModel):
+    """An item in the vault: its versions, who may use it, the machines that hold it, and every use.
+    Never its value: that's sealed to machines' keys, and only a node opens it."""
+    name: str
+    note: str | None = None
+    kind: str | None = None
+    keys: list[str] | None = Field(None, description="an .env's variable names")
+    created_by: str | None = None
+    created_at: str
+    version: int | None = Field(None, description="the current version")
+    expires_at: str | None = None
+    expired: bool = False
+    access: list[str] = Field([], description="who may use it (handles)")
+    machines: list[str] = Field([], description="the machines that can open the current version")
+    versions: list[SecretVersionOut] = []
+    log: list[SecretLogOut] = []
+
+
 EventOut.model_rebuild()
 EventPage.model_rebuild()
 SearchOut.model_rebuild()

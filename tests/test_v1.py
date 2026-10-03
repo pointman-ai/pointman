@@ -31,7 +31,9 @@ def test_the_spec_is_served_and_names_every_route(env):
               "/workspaces/{ws}/events", "/workspaces/{ws}/available", "/workspaces/{ws}/runs",
               "/workspaces/{ws}/runs/{run}", "/workspaces/{ws}/runs/{run}/stop", "/workspaces/{ws}/agents",
               "/workspaces/{ws}/agents/{handle}", "/workspaces/{ws}/dms", "/workspaces/{ws}/threads/{thr}/pins",
-              "/workspaces/{ws}/files/{file}/notes", "/workspaces/{ws}/notes/{note}"):
+              "/workspaces/{ws}/files/{file}/notes", "/workspaces/{ws}/notes/{note}", "/workspaces/{ws}/secrets",
+              "/workspaces/{ws}/secrets/{name}", "/workspaces/{ws}/secrets/{name}/revoke",
+              "/workspaces/{ws}/secrets/{name}/access/{handle}"):
         assert p in paths, p
 
 
@@ -763,3 +765,36 @@ def test_members_say_their_role_and_whether_theyre_here(env):
     members = {m["handle"]: m for m in c.get("/v1/workspaces/ws_1/members", headers=james).json()}
     assert members["james"]["role"] == "owner" and members["scene"]["role"] == "agent"
     assert members["scene"]["online"] and members["scene"]["last_seen_at"]
+
+
+def test_secrets_names_and_access_never_values(env):
+    from messageboard.server import vault
+
+    c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
+    conn = db.connect(env["data"] / "board.db")
+    ids = {h: conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0]
+           for h in ("james", "scene", "editor")}
+    general = conn.execute("SELECT id FROM channels WHERE name = 'general'").fetchone()[0]
+    with db.transaction(conn):
+        vault.store(conn, name="OPENAI_API_KEY", member_id=ids["james"], machine="studio", grant=[ids["scene"]],
+                    hours=None, note="for transcripts", channel_id=general, thread_id=None, title=None, text="key")
+        vault.store(conn, name="HETZNER", member_id=ids["james"], machine="studio", grant=[], hours=None, note="",
+                    channel_id=general, thread_id=None, title=None, text="ssh")
+    # a person sees every item; an agent only what it may use; nothing anywhere is a value
+    assert {s["name"] for s in c.get("/v1/workspaces/ws_1/secrets", headers=james).json()} == {"OPENAI_API_KEY",
+                                                                                               "HETZNER"}
+    assert [s["name"] for s in c.get("/v1/workspaces/ws_1/secrets", headers=scene).json()] == ["OPENAI_API_KEY"]
+    assert c.get("/v1/workspaces/ws_1/secrets/HETZNER", headers=scene).status_code == 404
+    item = c.get("/v1/workspaces/ws_1/secrets/OPENAI_API_KEY", headers=james).json()
+    assert item["access"] == ["james", "scene"] and item["note"] == "for transcripts" and item["log"]
+    # only whoever stored it (or an owner or admin), through an app, takes someone off or revokes
+    assert c.delete("/v1/workspaces/ws_1/secrets/OPENAI_API_KEY/access/scene", headers=scene).status_code == 403
+    after = c.delete("/v1/workspaces/ws_1/secrets/OPENAI_API_KEY/access/scene", headers=james).json()
+    assert after["access"] == ["james"]
+    assert c.post("/v1/workspaces/ws_1/secrets/HETZNER/revoke", headers=editor).status_code == 404   # not its to see
+    olive = make_token(env["data"], "olive", "member", "human")          # a person, not its owner nor an admin
+    assert c.post("/v1/workspaces/ws_1/secrets/HETZNER/revoke", headers=olive).status_code == 403
+    assert c.post("/v1/workspaces/ws_1/secrets/HETZNER/revoke", headers=james).status_code == 200
+    assert c.get("/v1/workspaces/ws_1/secrets/HETZNER", headers=james).status_code == 404
+    actions = [a["action"] for a in c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"][:2]]
+    assert actions == ["secret.revoke", "secret.access_removed"]

@@ -668,6 +668,9 @@ def migrate_workspaces(conn) -> None:
             PRIMARY KEY (workspace_id, sha256)
         );
         CREATE INDEX IF NOT EXISTS files_sha ON files(sha256);""")
+    if "workspace_id" not in _columns(conn, "vault_items"):
+        # the vault's items belong to a workspace too (all of today's to the first)
+        conn.execute("ALTER TABLE vault_items ADD COLUMN workspace_id INTEGER NOT NULL DEFAULT 1")
     if "workspace_id" not in _columns(conn, "uploads"):
         # an upload through /v1 belongs to its workspace (one through /api has none)
         conn.execute("ALTER TABLE uploads ADD COLUMN workspace_id INTEGER")

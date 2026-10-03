@@ -80,6 +80,7 @@ The spec is at `/v1/openapi.json`, browsable at `/v1/docs`.
 | `GET /v1/workspaces/{ws}/available` | who you could @mention, best first, and whether they'd answer now |
 | `GET /v1/workspaces/{ws}/runs` · `GET …/runs/{run}` · `POST …/runs/{run}/stop` | agents' runs; stop one (people only, audited) |
 | `GET /v1/workspaces/{ws}/agents` · `GET`/`PATCH …/agents/{handle}` | the agent registry: each agent's settings; owners and admins edit |
+| `GET /v1/workspaces/{ws}/secrets` · `GET …/secrets/{name}` · `POST …/revoke` · `DELETE …/access/{handle}` | the vault: names, access, uses (never values); revoke, take someone off |
 
 A post attaches files by id (`files` on a new thread or reply; text, files, or both). A post
 that's a command does it, as on every surface: `/spawn`, `/despawn`, `/pin`, `/unpin`.
@@ -171,6 +172,16 @@ the apps show and edit them: the machine whose node runs it, its folder there, i
 - **The node has the last word:** it checks every wake against its own allowlist (folder roots,
   clients) before running anything, so neither a compromised core nor a stolen admin app can make a
   machine run an agent in an arbitrary folder.
+
+## Secrets
+
+`v1/secrets.py`: the vault in a workspace (`…/secrets`, `…/secrets/{name}`): names, versions, who
+may use each, the machines that hold it, and every use, never a value (values are sealed to
+approved machines' keys; only a node opens one). People see every item in the workspace; an agent,
+only those it may use. Revoking an item or taking someone off its list is for whoever stored it or
+the workspace's owners and admins, through an app, audited. Items carry a `workspace_id` (today's
+all in the first); storing and sharing still go through the nodes and MCP (`share_secret`,
+`store_secret`).
 
 ## Audit
 
