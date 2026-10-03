@@ -1,16 +1,18 @@
-"""GitHub (github.py): the signed webhook GitHub delivers to, and which repos a workspace's channels
-follow."""
+"""GitHub (github.py, github_app.py): the signed webhook GitHub delivers to, which repos a
+workspace's channels follow, and the GitHub App: making it once, installing it, the repos it
+covers and live state for links."""
 
 from __future__ import annotations
 
 import json
 import sqlite3
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from .. import audit, github
+from .. import audit, github, github_app
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, workspace
 from .conversations import visible
@@ -20,10 +22,59 @@ MAX_BODY = 5 << 20
 BAD_SIGNATURES = (0.2, 10.0)      # per address: a secret can't be guessed by trying many
 
 
+class AppOut(BaseModel):
+    slug: str = Field(examples=["message-board"])
+    owner: str | None = Field(None, description="the account or organisation that owns it")
+    url: str | None = Field(None, description="its page on GitHub")
+
+
 class GitHubStatus(BaseModel):
-    connected: bool = Field(description="core has a webhook secret, so it accepts GitHub's deliveries")
+    connected: bool = Field(description="core has a webhook secret (a repo webhook's or the App's), so it accepts "
+                                        "GitHub's deliveries")
     hook_url: str = Field(description="where a repo webhook or a GitHub App sends its events (content type JSON)")
     events: list[str] = Field(description="the events worth sending")
+    app: AppOut | None = Field(None, description="the GitHub App, once it's made: people install it to connect repos")
+
+
+class AppIn(BaseModel):
+    org: str | None = Field("pointman-ai", description="the organisation that owns the App; null for the owner's "
+                                                       "own account")
+    name: str = Field("Message Board", min_length=3, max_length=34, description="its name on GitHub (unique there)")
+
+
+class OfferOut(BaseModel):
+    sent_to: str = Field(description="who got the one-time link (the board's owner)")
+    message: str = Field(examples=["msg_1912"])
+
+
+class InstallLinks(BaseModel):
+    url: str = Field(description="install the App on an account or organisation, then come back")
+    connect_url: str = Field(description="for an App installed already: sign in with GitHub to connect it")
+
+
+class InstallationOut(BaseModel):
+    id: str = Field(examples=["ghi_51234567"])
+    account: str = Field(examples=["pointman-ai"])
+    account_type: str | None = Field(None, examples=["Organization"])
+    repos: str = Field(description="all or selected")
+    suspended: bool
+    created_at: str | None
+
+
+class RepoOut(BaseModel):
+    repo: str = Field(examples=["pointman-ai/message-board"])
+    private: bool
+    account: str
+    followed_in: list[str] = Field(description="channels following it")
+
+
+class LinkState(BaseModel):
+    repo: str
+    kind: str = Field(description="pull, issue or commit")
+    state: str | None = Field(None, description="open, draft, merged, closed or not_planned")
+    title: str | None = None
+    number: int | None = None
+    checks: str | None = Field(None, description="CI: passing, failing or pending; null when there's none")
 
 
 class FollowIn(BaseModel):
@@ -38,7 +89,7 @@ class FollowOut(BaseModel):
     created_at: str | None
 
 
-EVENTS = ["pull_request", "pull_request_review", "issues", "issue_comment", "push", "workflow_run", "release"]
+EVENTS = github_app.EVENTS
 
 
 def follow_out(row) -> FollowOut:
@@ -50,8 +101,8 @@ def follow_out(row) -> FollowOut:
 async def github_hook(request: Request):
     """GitHub's deliveries. Signed with core's webhook secret (`X-Hub-Signature-256`); anything else
     is refused. Each delivery is handled once, and posts only in channels following its repo."""
-    secret = github.webhook_secret()
-    if not secret:
+    keys = github_app.webhook_secrets()
+    if not keys:
         raise ApiError(503, "not_connected", "GitHub isn't connected to this core")
     # never more than MAX_BODY in memory, whatever Content-Length says (or doesn't)
     declared = request.headers.get("content-length", "")
@@ -64,7 +115,8 @@ async def github_hook(request: Request):
             raise ApiError(413, "too_large", "that delivery is too large")
         chunks.append(chunk)
     body = b"".join(chunks)
-    if not github.verify(secret, body, request.headers.get("x-hub-signature-256")):
+    signature = request.headers.get("x-hub-signature-256")
+    if not any(github.verify(k, body, signature) for k in keys):
         limited(("github", request.client.host if request.client else "?"), *BAD_SIGNATURES, "unsigned deliveries")
         raise ApiError(401, "unauthenticated", "the signature doesn't match")
     event = request.headers.get("x-github-event", "")
@@ -79,6 +131,9 @@ async def github_hook(request: Request):
         c = core_db.connect(request.app.state.ctx.db_path)
         try:
             with core_db.transaction(c):
+                if event in ("installation", "installation_repositories"):
+                    github_app.on_installation(c, event, payload)
+                    return 0
                 return len(github.deliver(c, event, request.headers.get("x-github-delivery"), payload))
         finally:
             c.close()
@@ -89,8 +144,9 @@ async def github_hook(request: Request):
 def github_status(request: Request, p=Depends(caller)):
     """Whether GitHub is connected, and what to give GitHub to connect a repo."""
     base = str(request.base_url).rstrip("/")
-    return GitHubStatus(connected=bool(github.webhook_secret()), hook_url=f"{base}/v1/hooks/github",
-                        events=EVENTS)
+    a = github_app.app()
+    return GitHubStatus(connected=bool(github_app.webhook_secrets()), hook_url=f"{base}/v1/hooks/github",
+                        events=EVENTS, app=AppOut(slug=a.slug, owner=a.owner, url=a.html_url) if a else None)
 
 
 @router.get("/workspaces/{ws}/github/follows", response_model=list[FollowOut], tags=["github"])
@@ -109,8 +165,15 @@ def add_follow(body: FollowIn, w: Workspace = Depends(workspace), p=Depends(call
     ch = visible(c, w, p, decode("channel", body.channel))
     if ch["kind"] != "channel":
         raise ApiError(400, "invalid_request", "only a channel can follow a repo, not a DM")
+    repo = body.repo.strip()
+    if not github.REPO.match(repo):
+        raise ApiError(400, "invalid_request", "a repo looks like owner/name")
+    try:
+        github_app.check_repo(c, w.id, repo)     # with the App: one of the workspace's installations covers it
+    except github_app.GitHubError as e:
+        raise _error(e) from None
     with core_db.transaction(c):
-        fid = github.follow(c, w.id, body.repo.strip(), ch["id"], p.member_id)
+        fid = github.follow(c, w.id, repo, ch["id"], p.member_id)
         audit.by(c, p, "github.follow", f"ghf_{fid}", {"repo": body.repo, "channel": body.channel}, w.id)
     return follow_out(c.execute("SELECT * FROM github_follows WHERE id = ?", (fid,)).fetchone())
 
@@ -128,3 +191,149 @@ def remove_follow(follow: str, w: Workspace = Depends(workspace), p=Depends(call
     with core_db.transaction(c):
         c.execute("DELETE FROM github_follows WHERE id = ?", (row["id"],))
         audit.by(c, p, "github.unfollow", follow, {"repo": row["repo"]}, w.id)
+
+
+# ---------------------------------------------------------------- the GitHub App (github_app.py)
+
+
+def _error(e: github_app.GitHubError) -> ApiError:
+    code = {400: "invalid_request", 403: "forbidden", 404: "not_found", 409: "conflict",
+            503: "not_connected"}.get(e.status, "upstream")
+    return ApiError(e.status, code, str(e))
+
+
+def _base(request: Request) -> str:
+    return str(request.base_url).rstrip("/")
+
+
+def _page(html: str, status: int = 200) -> HTMLResponse:
+    return HTMLResponse(html, status_code=status, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+
+def _member(w: Workspace) -> None:
+    if w.role == "guest":
+        raise ApiError(403, "forbidden", "guests can't connect GitHub")
+
+
+@router.post("/workspaces/{ws}/github/app", response_model=OfferOut, status_code=202, tags=["github"])
+def offer_app(request: Request, body: AppIn | None = None, w: Workspace = Depends(workspace), p=Depends(caller),
+              c: sqlite3.Connection = Depends(conn)):
+    """Ask for the board's GitHub App to be made: core DMs the owner a one-time link (whoever makes
+    it owns it, so only they get the link). Once per core."""
+    _member(w)
+    body = body or AppIn()
+    limited(("github-app", p.member_id), 1 / 600, 2, "requests for the App's link")
+    try:
+        with core_db.transaction(c):
+            mid = github_app.offer_creation(c, _base(request), w.id, body.org, body.name)
+            audit.by(c, p, "github.app_offered", f"msg_{mid}", {"org": body.org}, w.id)
+    except github_app.GitHubError as e:
+        raise _error(e) from None
+    owner = c.execute("SELECT handle FROM members WHERE id = ?", (core_db.owner_member(c),)).fetchone()["handle"]
+    return OfferOut(sent_to=f"@{owner}", message=f"msg_{mid}")
+
+
+@router.get("/github/app/new", response_class=HTMLResponse, include_in_schema=False)
+def app_new(request: Request, state: str = "", c: sqlite3.Connection = Depends(conn)):
+    """The owner's one-time link: a button that sends the App's manifest to GitHub."""
+    html, status = github_app.creation_page(c, _base(request), state)
+    return _page(html, status)
+
+
+@router.get("/github/app/created", response_class=HTMLResponse, include_in_schema=False)
+def app_created(request: Request, code: str = "", state: str = "", c: sqlite3.Connection = Depends(conn)):
+    """GitHub made the App: core keeps its key and secrets, and offers to install it."""
+    try:
+        a, install = github_app.finish_creation(c, _base(request), code, state)
+    except github_app.GitHubError as e:
+        return _page(github_app.page("The App wasn't made", str(e), ok=False), e.status)
+    from html import escape
+    return _page(github_app.page(f"{a.slug} is ready", "Core has its key. Now install it on the repos to follow.",
+                                 extra=f'<p><a class="b" href="{escape(install)}">Install on GitHub</a></p>'))
+
+
+@router.post("/workspaces/{ws}/github/installations", response_model=InstallLinks, tags=["github"])
+def install_links(request: Request, w: Workspace = Depends(workspace), p=Depends(caller),
+                  c: sqlite3.Connection = Depends(conn)):
+    """Links to connect GitHub to this workspace: install the App (pick an account and its repos),
+    or sign in to connect an installation made before. Each works once, for an hour."""
+    _member(w)
+    try:
+        with core_db.transaction(c):
+            return InstallLinks(url=github_app.install_url(c, w.id, p.member_id),
+                                connect_url=github_app.connect_url(c, w.id, p.member_id, _base(request)))
+    except github_app.GitHubError as e:
+        raise _error(e) from None
+
+
+@router.get("/github/installed", response_class=HTMLResponse, include_in_schema=False)
+def installed(code: str = "", state: str = "", installation_id: int | None = None, setup_action: str = "",
+              c: sqlite3.Connection = Depends(conn)):
+    """Where GitHub sends someone back after installing the App (or signing in to connect it)."""
+    if setup_action == "request":
+        return _page(github_app.page("Asked for approval", "Your organisation's owners approve the install on GitHub; "
+                                     "then start again from the board."))
+    if not state:
+        return _page(github_app.page("Installed on GitHub", "To connect it to the board, open Settings › "
+                                     "Integrations › GitHub there and tap Connect.", ok=False), 400)
+    try:
+        linked = github_app.finish_install(c, state=state, code=code, installation_id=installation_id)
+    except github_app.GitHubError as e:
+        return _page(github_app.page("GitHub isn't connected", str(e), ok=False), e.status)
+    accounts = ", ".join(x["account"] for x in linked)
+    return _page(github_app.page(f"Connected {accounts}", "Its repos can be followed from any channel now "
+                                 "(Settings › Integrations › GitHub). You can close this."))
+
+
+def installation_out(r) -> InstallationOut:
+    return InstallationOut(id=f"ghi_{r['id']}", account=r["account"], account_type=r["account_type"], repos=r["repos"],
+                           suspended=r["suspended_at"] is not None, created_at=iso(r["created_at"]))
+
+
+@router.get("/workspaces/{ws}/github/installations", response_model=list[InstallationOut], tags=["github"])
+def list_installations(w: Workspace = Depends(workspace), c: sqlite3.Connection = Depends(conn)):
+    """The GitHub accounts and organisations connected to this workspace through the App."""
+    return [installation_out(r) for r in github_app.installations(c, w.id)]
+
+
+@router.delete("/workspaces/{ws}/github/installations/{installation}", status_code=204, tags=["github"])
+def remove_installation(installation: str, w: Workspace = Depends(workspace), p=Depends(caller),
+                        c: sqlite3.Connection = Depends(conn)):
+    """Disconnect an installation from this workspace (uninstalling it is on GitHub). Its repos'
+    events stop posting here."""
+    if w.role not in ("owner", "admin"):
+        raise ApiError(403, "forbidden", "only an owner or admin can disconnect GitHub")
+    prefix, _, n = installation.partition("_")
+    row = c.execute("SELECT * FROM github_installations WHERE id = ? AND workspace_id = ?",
+                    (int(n) if prefix == "ghi" and n.isdigit() else -1, w.id)).fetchone()
+    if row is None:
+        raise not_found("installation")
+    with core_db.transaction(c):
+        c.execute("DELETE FROM github_installations WHERE id = ?", (row["id"],))
+        audit.by(c, p, "github.disconnected", installation, {"account": row["account"]}, w.id)
+
+
+@router.get("/workspaces/{ws}/github/repos", response_model=list[RepoOut], tags=["github"])
+def list_repos(w: Workspace = Depends(workspace), c: sqlite3.Connection = Depends(conn)):
+    """The repos the workspace's installations cover, and which channels follow each: what a
+    channel can follow."""
+    try:
+        found = github_app.repos(c, w.id)
+    except github_app.GitHubError as e:
+        raise _error(e) from None
+    follows: dict[str, list[str]] = {}
+    for r in c.execute("SELECT repo, channel_id FROM github_follows WHERE workspace_id = ?", (w.id,)):
+        follows.setdefault(r["repo"].lower(), []).append(encode("channel", r["channel_id"]))
+    return [RepoOut(repo=x["repo"], private=x["private"], account=x["account"],
+                    followed_in=follows.get(x["repo"].lower(), [])) for x in found]
+
+
+@router.get("/workspaces/{ws}/github/link", response_model=LinkState, tags=["github"])
+def link_state(url: str = Query(..., examples=["https://github.com/pointman-ai/message-board/pull/42"]),
+               w: Workspace = Depends(workspace), c: sqlite3.Connection = Depends(conn)):
+    """What a GitHub link is now, for its pill: a PR's or issue's state and title, and its CI. Only
+    for repos the workspace's installations cover; asked again after a minute."""
+    try:
+        return LinkState(**github_app.link_state(c, w.id, url))
+    except github_app.GitHubError as e:
+        raise _error(e) from None

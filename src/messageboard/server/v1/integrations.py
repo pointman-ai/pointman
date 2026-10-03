@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 from ...extensions import manifest
 from .. import audit
 from .. import db as core_db
-from .. import github
+from .. import github, github_app
 from .common import ApiError, Workspace, caller, conn, encode, iso, not_found, person, workspace
 
 router = APIRouter()
@@ -126,7 +126,12 @@ def list_integrations(request: Request, w: Workspace = Depends(workspace), c: sq
             state="ready" if running else "available", nodes=nodes, could_add=could_add,
             outputs=outputs, files=[IntegrationFilesOut(**f.model_dump()) for f in m.files], detail=detail))
 
-    connected = bool(github.webhook_secret())
+    gh_app = github_app.app()
+    installs = [{"id": f"ghi_{r['id']}", "account": r["account"], "repos": r["repos"],
+                 "suspended": r["suspended_at"] is not None} for r in github_app.installations(c, w.id)]
+    # connected: core takes deliveries (a repo webhook's secret, or the App's) and, with the App, this
+    # workspace has installed it somewhere
+    connected = bool(github_app.webhook_secrets()) and (gh_app is None or bool(installs) or bool(github.webhook_secret()))
     follows = [{"repo": r["repo"], "channel": encode("channel", r["channel_id"]), "since": iso(r["created_at"])}
                for r in c.execute("SELECT * FROM github_follows WHERE workspace_id = ? ORDER BY id", (w.id,))]
     out.append(IntegrationOut(
@@ -134,7 +139,9 @@ def list_integrations(request: Request, w: Workspace = Depends(workspace), c: sq
         summary="PRs, reviews, CI, issues and releases from the repos a channel follows, a thread per PR.",
         state="ready" if connected and follows else "not_connected" if not connected else "available",
         detail={"connected": connected, "hook_url": f"{str(request.base_url).rstrip('/')}/v1/hooks/github",
-                "follows": follows}))
+                "follows": follows, "installations": installs,
+                # the App: install links from POST …/github/installations, repos to follow from …/github/repos
+                "app": {"slug": gh_app.slug, "owner": gh_app.owner, "url": gh_app.html_url} if gh_app else None}))
     # agents that can make designs: resident Claude Code ones (the agent registry), which live in an
     # interactive session with claude.ai's design tools; headless runs don't have them
     designers = [(r["handle"], r["machine"]) for r in c.execute(

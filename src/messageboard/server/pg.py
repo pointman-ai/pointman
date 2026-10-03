@@ -864,6 +864,25 @@ CREATE TABLE IF NOT EXISTS github_ci (
     conclusion text NOT NULL,
     at double precision NOT NULL
 );
+-- the GitHub App (github_app.py): installations a workspace connected, and its one-time links' states
+CREATE TABLE IF NOT EXISTS github_installations (
+    id bigint PRIMARY KEY,
+    workspace_id bigint NOT NULL,
+    account text NOT NULL,
+    account_type text,
+    repos text NOT NULL DEFAULT 'selected',
+    connected_by bigint REFERENCES members(id),
+    created_at double precision NOT NULL,
+    suspended_at double precision
+);
+CREATE TABLE IF NOT EXISTS github_states (
+    state_hash text PRIMARY KEY,
+    purpose text NOT NULL,
+    workspace_id bigint NOT NULL,
+    member_id bigint NOT NULL,
+    detail text,
+    expires_at double precision NOT NULL
+);
 
 -- columns added after a table was first made, for databases made before them (a column goes in its
 -- table above, in SQLite's order, and here)

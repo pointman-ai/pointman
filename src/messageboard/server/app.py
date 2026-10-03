@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_registry, audit, avatars, board, commands, db, decisions, github, mcp_tools, node_binding, oauth, pins, push, registry, routing, search, sessions, skill, spawning, stream, telemetry, usage, v1, vault, waking
+from . import admin, agent_registry, audit, avatars, board, commands, db, decisions, github, github_app, mcp_tools, node_binding, oauth, pins, push, registry, routing, search, sessions, skill, spawning, stream, telemetry, usage, v1, vault, waking
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -224,12 +224,17 @@ class SignInIn(BaseModel):
 
 
 class _NoOAuthCodes(logging.Filter):
-    """Access log lines for /oauth/callback without their query: the code is never written down."""
+    """Access log lines for pages a sign-in comes back to (/oauth/callback, the GitHub App's) without
+    their query: a code or state is never written down."""
+
+    PATHS = ("/oauth/callback", "/v1/github/installed", "/v1/github/app/created", "/v1/github/app/new")
 
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args
-        if isinstance(args, tuple) and len(args) > 2 and str(args[2]).startswith("/oauth/callback"):
-            record.args = (*args[:2], "/oauth/callback", *args[3:])
+        if isinstance(args, tuple) and len(args) > 2:
+            path = str(args[2]).split("?", 1)[0]
+            if path in self.PATHS:
+                record.args = (*args[:2], path, *args[3:])
         return True
 
 
@@ -487,6 +492,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     waking.migrate(_c)          # core waking resident agents (waking.py)
     _c.close()
     github.migrate(db_path)     # repos channels follow, deliveries handled (github.py)
+    github_app.configure(data_dir)
+    github_app.migrate(db_path)  # the GitHub App's installations (github_app.py)
     node_binding.migrate(db_path)     # the machine each node token speaks for (node_binding.py)
     agent_registry.migrate(db_path)     # each agent's settings (agent_registry.py)
     oauth.migrate(db_path)      # sign-ins under way (oauth.py)

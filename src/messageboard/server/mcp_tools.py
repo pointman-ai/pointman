@@ -20,7 +20,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import avatars, board, charts, db, decisions, node_binding, pins, sessions, spawning, vault
+from . import avatars, board, charts, db, decisions, github_app, node_binding, pins, sessions, spawning, vault
 from . import search as hybrid
 from . import telemetry as telemetry_board
 from . import usage as telemetry
@@ -1488,5 +1488,31 @@ def build(ctx) -> MCPServer:
             elif result:
                 out.append(f"result: {json.dumps(result)[:800]}")
             return "\n".join(out)
+
+    # ------------------------------------------------------------ GitHub (github_app.py)
+
+    @mcp.tool()
+    async def connect_github(context: Context, org: str | None = "pointman-ai") -> str:
+        """Connect GitHub through the board's GitHub App. Before the App exists, this asks the board's
+        owner to make it (only they get the one-time link, in a DM; org is who'll own it). Once it
+        exists, it gives an install link to post to a person: they pick an account or organisation
+        and its repos on GitHub, and then a channel can follow those repos."""
+        async with session(context) as (conn, p, url):
+            role = conn.execute("SELECT role FROM workspace_members WHERE workspace_id = 1 AND member_id = ?",
+                                (p.member_id,)).fetchone()
+            if role is None or role["role"] == "guest":
+                raise ToolError("only the workspace's members can connect GitHub")
+            try:
+                if github_app.app() is None:
+                    with db.transaction(conn):
+                        mid = github_app.offer_creation(conn, url, 1, org, "Message Board")
+                    return (f"There's no GitHub App yet, so the owner has a one-time link to make it, in a DM "
+                            f"(message [{mid}]). Once they've made it, call this again for an install link.")
+                with db.transaction(conn):
+                    link = github_app.install_url(conn, 1, p.member_id)
+                return (f"Install link (works once, for an hour; open it on GitHub, pick the account and repos): "
+                        f"{link}\nAfter that, a channel follows a repo with POST /v1/workspaces/ws_1/github/follows.")
+            except github_app.GitHubError as e:
+                raise ToolError(str(e)) from None
 
     return mcp

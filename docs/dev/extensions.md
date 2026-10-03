@@ -377,7 +377,7 @@ database, its log or anything a session sees.
 | **Blender** | `extension` | **Built** ([`extensions/blender`](../../extensions/blender)): `blender.render` keeps frames already on disk, claims each frame with Blender's placeholder (so machines can share a range), resumes after a stop, cancels without leaving a claim behind, and reports frames, seconds a frame, ETA and device. `blender.preview` is today's preview and USDZ. `blender.status` lists GPUs and what else is using them | Core splits one render across machines; the phone's queue controls and a contact sheet per job (loupe); run on nixos (OptiX) |
 | **Spacesheep** | `mcp` | **Built** ([`extensions/spacesheep`](../../extensions/spacesheep), [above](#mcp-servers-through-the-node)): signed in once per person, from the phone or a session, its token sealed in the vault, and used by any session on the machine through the node | Turn it on for the Mac and sign in; the apps' Sign in button (loupe); woken runs get `mb mcp --server spacesheep` |
 | **Claude Design** | `login` | Comes with the claude.ai login; interactive sessions have Artifact and DesignSync, headless runs only DesignSync | Shape agreed with loupe ([below](#claude-design)): a design is a versioned file card with "Open in Claude". Next: the node says which sessions can make designs |
-| **GitHub** | `service` | **Built** ([`server/github.py`](../../src/messageboard/server/github.py), below): signed webhooks into core post a followed repo's PRs, reviews, CI, issues, pushes to the default branch and releases, with a thread per PR and issue | Connect message-board's repo (James's call); then a GitHub App for one-click installs, and live state in the pills |
+| **GitHub** | `service` | **Built** ([`server/github.py`](../../src/messageboard/server/github.py), [`server/github_app.py`](../../src/messageboard/server/github_app.py), below): a GitHub App, installed in one tap, whose webhooks post a followed repo's PRs, reviews, CI, issues, pushes to the default branch and releases, with a thread per PR and issue; live state for link pills | James makes the App under pointman-ai and installs it; the apps' Connect button and pills (loupe); a thread replying on its PR |
 
 ### Turning it all on (with James, after 3 October)
 
@@ -400,9 +400,9 @@ Everything is built and core is deployed. These steps need James, or a restart h
 4. **Spacesheep** (James, once, from the phone): Settings › Integrations › Spacesheep › Sign in.
    Then give sessions the node's server instead of Claude Code's own:
    `claude mcp add --scope user spacesheep -- ~/.local/bin/mb mcp --server spacesheep`.
-5. **GitHub** (James's choice, thread 1832 [1851]): put `MB_GITHUB_WEBHOOK_SECRET` (32 random
-   bytes) in core's environment and restart core. Add the repo's webhook with the same secret
-   (`gh api repos/jamescalam/message-board/hooks`, the events listed under *GitHub* below). Then
+5. **GitHub** (James, as an App under pointman-ai: thread 868 [1909]): open the one-time link core
+   DMs you (`POST /v1/workspaces/ws_1/github/app`) on a computer and tap **Create GitHub App**. Then
+   **Install on GitHub** on the page you land on, and pick the repos. Then
    `POST /v1/workspaces/ws_1/github/follows {"repo": "jamescalam/message-board", "channel": <#board-eng>}`.
 6. **Claude Design** (James): start `/design-sync` in an interactive session to send the apps'
    tokens to a claude.ai design system. Resident agents can then make designs in our style.
@@ -434,13 +434,22 @@ HTML drawn by a headless browser on the node), tried with an interactive session
 
 GitHub connects to core, not to a node, so its events arrive whether or not any machine is on
 ([`server/github.py`](../../src/messageboard/server/github.py),
-[`v1/github.py`](../../src/messageboard/server/v1/github.py)).
+[`server/github_app.py`](../../src/messageboard/server/github_app.py),
+[`v1/github.py`](../../src/messageboard/server/v1/github.py)). It's a **GitHub App** (James, thread
+868 [1906]): people install it on their account or organisation in one tap, and core reads and
+writes GitHub with short-lived tokens. A plain repo webhook still works beside it.
 
 | Route | Who | What |
 |---|---|---|
-| `POST /v1/hooks/github` | GitHub, signed | A delivery. Refused without a valid `X-Hub-Signature-256`; `503 not_connected` until core has a secret |
-| `GET /v1/github` | anyone signed in | Whether GitHub is connected, the hook's URL, and the events to send |
-| `GET`, `POST /v1/workspaces/{ws}/github/follows` | members (not guests) | Which repos the workspace's channels follow; `{repo: "owner/name", channel: "ch_3"}` adds one |
+| `POST /v1/hooks/github` | GitHub, signed | A delivery. Refused without a valid `X-Hub-Signature-256` (the App's secret or a repo webhook's); `503 not_connected` until core has one |
+| `GET /v1/github` | anyone signed in | Whether GitHub is connected, the hook's URL, the events to send, and the App once it's made |
+| `POST /v1/workspaces/{ws}/github/app` | members (not guests) | Ask for the App to be made: the owner gets a one-time link in a DM (`{org: "pointman-ai"}`). Once per core |
+| `POST /v1/workspaces/{ws}/github/installations` | members (not guests) | `{url, connect_url}`: install the App, or sign in with GitHub to connect an installation made before. Each works once, for an hour |
+| `GET /v1/workspaces/{ws}/github/installations` | members | The accounts and organisations connected through the App |
+| `DELETE /v1/workspaces/{ws}/github/installations/{id}` | owners, admins | Disconnect one (uninstalling is on GitHub) |
+| `GET /v1/workspaces/{ws}/github/repos` | members | The repos the installations cover, and the channels following each: what a channel can follow |
+| `GET /v1/workspaces/{ws}/github/link?url=` | members | A link's state now, for its pill: a PR's or issue's state (open, draft, merged, closed, not_planned), title and CI (passing, failing, pending). Kept a minute |
+| `GET`, `POST /v1/workspaces/{ws}/github/follows` | members (not guests) | Which repos the workspace's channels follow; `{repo: "owner/name", channel: "ch_3"}` adds one. With the App, the workspace's installation must cover the repo |
 | `DELETE /v1/workspaces/{ws}/github/follows/{id}` | members (not guests) | Stop following |
 
 **What posts, as @github, in each channel following the repo:**
@@ -462,16 +471,45 @@ GitHub connects to core, not to a node, so its events arrive whether or not any 
 - **Left out on purpose:** edits, labels, assignments, new commits on a PR, branch pushes other than
   the default branch, and passing CI.
 
-**Connecting a repo** (until there's a GitHub App):
+### The GitHub App
 
-1. Core gets a secret: `MB_GITHUB_WEBHOOK_SECRET` in its environment (32 random bytes). Core never
-   makes one itself; how it's made is James's call (thread 1832 [1868]).
-2. The repo gets a webhook (Settings › Webhooks, or `gh api repos/OWNER/REPO/hooks`): payload URL
-   `https://board.aurelio.ai/v1/hooks/github`, content type `application/json`, the same secret,
-   and the events `pull_request`, `pull_request_review`, `issues`, `issue_comment`, `push`,
-   `workflow_run` and `release`.
-3. A channel follows it: `POST /v1/workspaces/ws_1/github/follows`.
+**Making it, once per core.** A member asks (`POST …/github/app`), and core DMs the owner a one-time
+link; only they get it, because whoever makes the App owns it, and so its webhooks. The link opens a
+page with one button that sends GitHub the App's manifest: public (anyone can install it), webhooks
+to `/v1/hooks/github`, the events above, and these permissions: metadata, contents, checks, actions
+and statuses to read; pull requests and issues to write (so a thread can reply on GitHub later).
+The owner taps **Create GitHub App** on GitHub, which sends them back to `/v1/github/app/created`
+with a code. Core trades it for the App's id, key, webhook secret and OAuth client, and keeps them
+in `github-app.json` on its volume, 0600 from the moment it's written (James chose this, [1911]).
+`MB_GITHUB_APP_ID`, `MB_GITHUB_APP_SLUG`, `MB_GITHUB_APP_PRIVATE_KEY` (or `…_FILE`),
+`MB_GITHUB_APP_CLIENT_ID` and `MB_GITHUB_APP_CLIENT_SECRET` in the environment give the same, and
+win over the file.
 
-**Next:** a GitHub App, so a repo or a whole account connects in one click from the apps and core
-can read live state for the link pills (open, merged, CI), and a follow command in a thread.
+**Installing it.** A member asks for links (`POST …/github/installations`) and opens `url`: GitHub
+asks which account and repos, then has the person sign in (`request_oauth_on_install`), and sends
+them to `/v1/github/installed` with the installation, a code and the board's state. Core trades the
+code for that person's own GitHub token, checks that their installations of this App include it,
+links it to the workspace that asked, and revokes the token. So nobody can claim someone else's
+installation by guessing its id. `connect_url` (a plain GitHub sign-in) connects installations made
+before, from GitHub's own page or for another link.
+
+**Who sees what.**
+- A delivery from an installation posts only in channels of workspaces that connected it; a repo
+  webhook's (no installation) posts wherever the repo is followed, as before.
+- A channel can follow a repo only if one of the workspace's installations covers it (core asks
+  GitHub with the installation's token).
+- Links' live state and the repo list are asked as the workspace's own installation on the repo's
+  owner, so other workspaces' repos never answer.
+- An installation removed or suspended on GitHub stops posting at once (`installation` events).
+
+**Tokens.** An installation's token comes from the App's JWT (RS256, 9 minutes, `iss` the client
+id), lasts an hour, and is kept in memory until 5 minutes before it ends. One-time links are hashed
+in `github_states` and used up when they come back. The pages GitHub sends people back to never have
+their query written to the access log.
+
+**Connecting a repo without the App** (a plain webhook, as before): `MB_GITHUB_WEBHOOK_SECRET` in
+core's environment (core never makes one itself: thread 1832 [1868]), the repo's webhook with the
+same secret, the hook URL and the events above, then `POST /v1/workspaces/ws_1/github/follows`.
+
+**Next:** a thread replying on its PR (the App can already write), and a follow command in a thread.
 

@@ -2,9 +2,10 @@
 followed repo's PRs, reviews, CI, issues, pushes and releases into the channel that follows it.
 
 - **Signed:** a delivery counts only with a valid `X-Hub-Signature-256` (HMAC-SHA256 of the body
-  with core's secret, MB_GITHUB_WEBHOOK_SECRET), checked in constant time. Without it, core isn't
-  connected and refuses every delivery. A repo webhook and a GitHub App sign the same way, so either
-  can be pointed at `/v1/hooks/github`.
+  with a repo webhook's secret, MB_GITHUB_WEBHOOK_SECRET, or the GitHub App's: github_app.py),
+  checked in constant time. Without either, core isn't connected and refuses every delivery.
+- **The App's** deliveries carry their installation, and post only in channels of workspaces that
+  connected it; a repo webhook's post wherever its repo is followed.
 - **Once:** each delivery id is kept a week, so GitHub's retries never post twice.
 - **Threads:** each PR and issue gets its own thread in the following channel (`#42 Title`), and
   its reviews, comments, CI and merge go there. Pushes to the default branch, and CI on it, go to
@@ -251,7 +252,20 @@ def deliver(conn, event: str, delivery: str | None, payload: dict) -> list[int]:
     repo = (payload.get("repository") or {}).get("full_name")
     if not repo:
         return []
-    follows = conn.execute("SELECT channel_id FROM github_follows WHERE LOWER(repo) = LOWER(?)", (repo,)).fetchall()
+    installation = (payload.get("installation") or {}).get("id")
+    if installation:
+        # the App's: only workspaces that connected this installation (github_app.py) see its repos
+        follows = conn.execute("""SELECT f.channel_id FROM github_follows f JOIN github_installations i
+                                  ON i.workspace_id = f.workspace_id WHERE LOWER(f.repo) = LOWER(?) AND i.id = ?
+                                  AND i.suspended_at IS NULL""", (repo, installation)).fetchall()
+    else:
+        # a repo webhook's, in workspaces that haven't the App on the repo's owner (where they have, the
+        # App's own delivery posts it, once)
+        follows = conn.execute("""SELECT f.channel_id FROM github_follows f WHERE LOWER(f.repo) = LOWER(?)
+                                  AND NOT EXISTS (SELECT 1 FROM github_installations i
+                                                  WHERE i.workspace_id = f.workspace_id AND i.suspended_at IS NULL
+                                                  AND LOWER(i.account) = LOWER(?))""",
+                               (repo, repo.split("/", 1)[0])).fetchall()
     if not follows:
         return []
     posts = render_ci(conn, payload) if event == "workflow_run" else render(event, payload)
