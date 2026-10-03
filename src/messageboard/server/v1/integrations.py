@@ -15,7 +15,6 @@ import sqlite3
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
-from ...env import env
 from .. import db as core_db
 from .common import Workspace, conn, encode, iso, workspace
 
@@ -108,21 +107,24 @@ def list_integrations(request: Request, w: Workspace = Depends(workspace), c: sq
             detail={"version": e.version, "platforms": list(e.platforms), "settings": m.settings,
                     "commands": [cmd.kind for cmd in m.commands]}))
 
-    connected = bool(env("GITHUB_WEBHOOK_SECRET"))
     follows = [{"repo": r["repo"], "channel": encode("channel", r["channel_id"]), "since": iso(r["created_at"])}
                for r in c.execute("SELECT * FROM github_follows WHERE workspace_id = ? ORDER BY id", (w.id,))]
     out.append(IntegrationOut(
         id="github", kind="service", name="GitHub",
         summary="PRs, reviews, CI, issues and releases from the repos a channel follows, a thread per PR.",
-        state="ready" if connected and follows else "not_connected" if not connected else "available",
-        detail={"connected": connected, "hook_url": f"{str(request.base_url).rstrip('/')}/v1/hooks/github",
-                "follows": follows}))
+        state="ready" if follows else "not_connected",
+        detail={"hook_url": f"{str(request.base_url).rstrip('/')}/v1/hooks/github", "follows": follows}))
+    # agents that can make designs: resident ones, which live in an interactive Claude Code session
+    designers = sorted({(h, pn["info"].get("hostname")) for pn in _python_nodes(c, w)
+                        for h in ((pn["info"].get("wake") or {}).get("resident") or [])})
     out.append(IntegrationOut(
         id="claude_design", kind="login", name="Claude Design",
         summary="Designs, decks and prototypes, made by agents signed in to claude.ai; each posted as a "
                 "file card with Open in Claude.",
-        state="unknown", outputs=["image"],
-        detail={"needs": "an interactive Claude Code session signed in to claude.ai (headless runs can't)",
+        state="ready" if designers else "unknown", outputs=["image"],
+        detail={"agents": [{"handle": h, "machine": m} for h, m in designers],
+                "needs": "an interactive Claude Code session signed in to claude.ai: resident agents have "
+                         "one; headless runs can't make designs",
                 "design_system": "the apps' tokens, once someone runs /design-sync"}))
     out.append(IntegrationOut(
         id="spacesheep", kind="mcp", name="Spacesheep",

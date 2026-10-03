@@ -22,6 +22,7 @@ def test_the_list(env, monkeypatch):  # noqa: F811
 
     # a Python node: Blender as an extension, Resolve through its built-in bridge
     info = {"hostname": "studio", "resolve": {"connected": True, "project": "Loft Video"},
+            "wake": {"agents": ["loupe", "scene"], "resident": ["loupe"]},
             "extensions": [{"id": "blender", "version": "0.1.0", "state": "running",
                             "events": {"blender.status": {"installed": True, "gpu_users": [{"name": "DaVinci Resolve"}]}}}]}
     c.post("/api/agent/heartbeat", json={"info": info}, headers=mac)
@@ -32,6 +33,8 @@ def test_the_list(env, monkeypatch):  # noqa: F811
                                  "state": "running", "status": {"installed": True,
                                                                 "gpu_users": [{"name": "DaVinci Resolve"}]}}]
     assert now["resolve"]["state"] == "ready" and now["resolve"]["nodes"][0]["status"]["project"] == "Loft Video"
+    design = now["claude_design"]
+    assert design["state"] == "ready" and design["detail"]["agents"] == [{"handle": "loupe", "machine": "studio"}]
 
     monkeypatch.setenv("MB_GITHUB_WEBHOOK_SECRET", "s")
     ch = channel_id(c, env["james"], "general")

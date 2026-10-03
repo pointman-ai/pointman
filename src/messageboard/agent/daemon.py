@@ -815,6 +815,8 @@ class Agent:
             "extensions": self.ext_jobs.status(),
             "last_scan": self.last_scan, "baseline": self.baseline, "last_error": self.last_error,
             "wake": {"agents": [a.handle for a in self.waker.cfg.agents],
+                     # interactive Claude Code sessions have claude.ai's design tools (Artifact); runs don't
+                     "resident": [a.handle for a in self.waker.cfg.agents if a.resident and a.type == "claude"],
                      "running": [{"handle": r.handle, "run_id": r.run_id, "started": r.started}
                                  for r in list(self.waker.runs.values())]},
         }

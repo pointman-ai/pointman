@@ -125,10 +125,17 @@ def test_signatures_retries_and_unfollowed_repos(gh):
     assert send("ping", {"zen": "Keep it logically awesome."}).json() == {"ok": True, "posted": 0}
 
 
-def test_not_connected_without_a_secret(env, monkeypatch):  # noqa: F811
+def test_core_makes_its_own_secret(env, monkeypatch):  # noqa: F811
     monkeypatch.delenv("MB_GITHUB_WEBHOOK_SECRET", raising=False)
-    r = env["client"].post("/v1/hooks/github", content=b"{}", headers={"X-GitHub-Event": "push"})
-    assert r.status_code == 503 and r.json()["error"]["code"] == "not_connected"
+    c = env["client"]
+    r = c.post("/v1/hooks/github", content=b"{}", headers={"X-GitHub-Event": "ping"})
+    assert r.status_code == 401
+    path = env["data"] / "github-webhook-secret"
+    assert path.stat().st_mode & 0o777 == 0o600
+    secret = path.read_text().strip()
+    sig = "sha256=" + hmac.new(secret.encode(), b"{}", hashlib.sha256).hexdigest()
+    r = c.post("/v1/hooks/github", content=b"{}", headers={"X-GitHub-Event": "ping", "X-Hub-Signature-256": sig})
+    assert r.status_code == 202 and r.json() == {"ok": True, "posted": 0}
 
 
 def test_follows(gh):

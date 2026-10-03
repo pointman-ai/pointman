@@ -10,7 +10,6 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from ...env import env
 from .. import audit, github
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, workspace
@@ -22,7 +21,7 @@ BAD_SIGNATURES = (0.2, 10.0)      # per address: a secret can't be guessed by tr
 
 
 class GitHubStatus(BaseModel):
-    connected: bool = Field(description="core has a webhook secret, so it accepts GitHub's deliveries")
+    connected: bool = Field(description="a repo is followed, so GitHub's deliveries post somewhere")
     hook_url: str = Field(description="where a repo webhook or a GitHub App sends its events (content type JSON)")
     events: list[str] = Field(description="the events worth sending")
 
@@ -51,9 +50,7 @@ def follow_out(row) -> FollowOut:
 async def github_hook(request: Request):
     """GitHub's deliveries. Signed with core's webhook secret (`X-Hub-Signature-256`); anything else
     is refused. Each delivery is handled once, and posts only in channels following its repo."""
-    secret = env("GITHUB_WEBHOOK_SECRET")
-    if not secret:
-        raise ApiError(503, "not_connected", "GitHub isn't connected to this core")
+    secret = github.webhook_secret(request.app.state.ctx.data_dir)
     body = await request.body()
     if len(body) > MAX_BODY:
         raise ApiError(413, "too_large", "that delivery is too large")
@@ -79,11 +76,12 @@ async def github_hook(request: Request):
 
 
 @router.get("/github", response_model=GitHubStatus, tags=["github"])
-def github_status(request: Request, p=Depends(caller)):
-    """Whether GitHub is connected, and what to give GitHub to connect a repo."""
+def github_status(request: Request, p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
+    """Whether GitHub is connected, and what to give GitHub to connect a repo (the secret is core's
+    own, on its data volume, and never sent)."""
     base = str(request.base_url).rstrip("/")
-    return GitHubStatus(connected=bool(env("GITHUB_WEBHOOK_SECRET")), hook_url=f"{base}/v1/hooks/github",
-                        events=EVENTS)
+    followed = c.execute("SELECT 1 FROM github_follows LIMIT 1").fetchone() is not None
+    return GitHubStatus(connected=followed, hook_url=f"{base}/v1/hooks/github", events=EVENTS)
 
 
 @router.get("/workspaces/{ws}/github/follows", response_model=list[FollowOut], tags=["github"])
