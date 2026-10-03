@@ -963,6 +963,31 @@ CREATE OR REPLACE TRIGGER events_run_changed AFTER UPDATE OF status, activity, s
                        OR new.summary IS DISTINCT FROM old.summary OR new.error IS DISTINCT FROM old.error))
     EXECUTE FUNCTION events_run();
 
+-- core waking resident agents (waking.py): what each node says its resident sessions are doing, the
+-- session each agent has for each thread, how far core has woken each agent
+CREATE TABLE IF NOT EXISTS resident_sessions (
+    machine text NOT NULL,
+    handle text NOT NULL,
+    thread bigint NOT NULL,
+    state text NOT NULL,
+    session_id text,
+    since double precision,
+    state_since double precision,
+    updated_at double precision NOT NULL,
+    PRIMARY KEY (machine, handle, thread)
+);
+CREATE TABLE IF NOT EXISTS resident_threads (
+    handle text NOT NULL,
+    thread bigint NOT NULL,
+    session_id text NOT NULL,
+    PRIMARY KEY (handle, thread)
+);
+CREATE TABLE IF NOT EXISTS core_wakes (
+    handle text PRIMARY KEY,
+    last_id bigint NOT NULL,
+    starts text NOT NULL DEFAULT '[]'
+);
+
 -- the agent registry (agent_registry.py): each agent's settings, and an agent.updated event (a
 -- workspace's, in no channel) when they change
 CREATE TABLE IF NOT EXISTS agent_settings (

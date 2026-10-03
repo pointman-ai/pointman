@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 import logging
-import sqlite3
 import time
 import uuid
 
@@ -61,7 +60,7 @@ def resident_agents(conn) -> list[dict]:
         rows = conn.execute("""SELECT m.handle, s.machine, s.folder, s.client, s.model, s.mcp, s.limits
                                FROM agent_settings s JOIN members m ON m.id = s.member_id
                                WHERE s.resident = 1 AND m.despawned_at IS NULL""").fetchall()
-    except sqlite3.OperationalError:          # a core from before the registry
+    except db.OperationalError:          # a core from before the registry
         return []
     out = []
     for r in rows:
@@ -74,6 +73,9 @@ def resident_agents(conn) -> list[dict]:
 
 
 def migrate(conn) -> None:
+    """SQLite's tables (Postgres has them in pg.SCHEMA)."""
+    if db.is_postgres(conn):
+        return
     conn.executescript(SCHEMA)
     if "state_since" not in {r["name"] for r in conn.execute("PRAGMA table_info(resident_sessions)")}:
         conn.execute("ALTER TABLE resident_sessions ADD COLUMN state_since REAL")
@@ -95,8 +97,11 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
             was = before.get((handle, thread))
             since = s.get("state_since") if isinstance(s.get("state_since"), (int, float)) else \
                 (was[1] if was and was[0] == state and was[1] else t)
-            conn.execute("""INSERT OR REPLACE INTO resident_sessions (machine, handle, thread, state, session_id, since,
-                            state_since, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            conn.execute("""INSERT INTO resident_sessions (machine, handle, thread, state, session_id, since,
+                            state_since, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            ON CONFLICT (machine, handle, thread) DO UPDATE SET state = excluded.state,
+                                session_id = excluded.session_id, since = excluded.since,
+                                state_since = excluded.state_since, updated_at = excluded.updated_at""",
                          (machine, handle, thread, state, (str(s["session_id"])[:64] if s.get("session_id") else None),
                           s.get("since"), min(since, t), t))
 
@@ -115,11 +120,11 @@ def create_run(conn, member_id: int, trigger: dict, session_id: str, taken_throu
     """A run, as POST /api/runs makes one: 👀 from the agent on the post that woke it, and what it was
     given taken from its inbox."""
     rid = conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, trigger_message_id, status,
-                          session_id, started_at) VALUES (?, ?, ?, ?, 'running', ?, ?)""",
+                          session_id, started_at) VALUES (?, ?, ?, ?, 'running', ?, ?) RETURNING id""",
                        (member_id, trigger["channel_id"], trigger.get("root") or trigger["thread_id"] or trigger["id"],
-                        trigger["id"], session_id, db.now())).lastrowid
-    conn.execute("INSERT OR IGNORE INTO reactions (message_id, member_id, emoji, created_at) VALUES (?, ?, '👀', ?)",
-                 (trigger["id"], member_id, db.now()))
+                        trigger["id"], session_id, db.now())).fetchone()[0]
+    conn.execute("INSERT INTO reactions (message_id, member_id, emoji, created_at) VALUES (?, ?, '👀', ?) "
+                 "ON CONFLICT DO NOTHING", (trigger["id"], member_id, db.now()))
     if taken_through:
         board.advance_inbox(conn, member_id, taken_through)
     return rid
@@ -128,8 +133,8 @@ def create_run(conn, member_id: int, trigger: dict, session_id: str, taken_throu
 def _queue(conn, kind: str, params: dict, machine: str | None, member_id: int | None) -> int:
     t = db.now()
     return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at, updated_at)
-                           VALUES (?, ?, 'core', ?, ?, ?, ?)""",
-                        (kind, json.dumps(params), member_id, machine, t, t)).lastrowid
+                           VALUES (?, ?, 'core', ?, ?, ?, ?) RETURNING id""",
+                        (kind, json.dumps(params), member_id, machine, t, t)).fetchone()[0]
 
 
 def _root(i: dict) -> int:
@@ -204,8 +209,8 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
                     # (its allowlist file), so core can't widen what an agent does (shipwright, 1809 [1875])
                     "session": {"id": session_id, "how": "resume" if known else "new"},
                     "prompt": prompt_v4(handle, items)}
-                conn.execute("INSERT OR IGNORE INTO resident_threads (handle, thread, session_id) VALUES (?, ?, ?)",
-                             (handle, root, session_id))
+                conn.execute("INSERT INTO resident_threads (handle, thread, session_id) VALUES (?, ?, ?) "
+                             "ON CONFLICT DO NOTHING", (handle, root, session_id))
             rid = _queue(conn, kind, params, a.get("machine"), m["id"])
             conn.execute("UPDATE core_wakes SET last_id = ?, starts = ? WHERE handle = ?",
                          (through, json.dumps(starts + [now]), handle))

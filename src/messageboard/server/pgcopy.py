@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import agent_registry, db, github, pg
+from . import agent_registry, db, github, pg, waking
 
 SQLITE_ONLY = ("sqlite_sequence", "sqlite_stat1", "sqlite_stat4")
 
@@ -89,6 +89,7 @@ def copy_board(sqlite_path: Path, url: str, *, replace: bool = False,
         db.migrate(src)              # the copy at the current schema (the source file isn't touched)
         src.executescript(github.SCHEMA)
         src.executescript(agent_registry.SCHEMA)
+        waking.migrate(src)
         log(f"snapshot of {sqlite_path} taken and brought up to date")
 
         conn = pg.connect(url)
