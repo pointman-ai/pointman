@@ -62,12 +62,16 @@ struct BoardSplitView: View {
     @State private var jumping = false
     @State private var keyMap = false
     @FocusState private var searchFocused: Bool
+    @State private var columns = NavigationSplitViewVisibility.all
+    @State private var fold = SidebarFold()
 
     var body: some View {
         @Bindable var nav = nav
-        NavigationSplitView {
+        // the thread is what you're here for: as the window narrows the sidebar folds away first
+        // (SidebarFold), the split view takes the rest from the thread, but never below 400 pt
+        NavigationSplitView(columnVisibility: $columns) {
             Sidebar()
-                .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 320)
+                .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 280)
         } content: {
             Group {
                 if !nav.search.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -82,7 +86,7 @@ struct BoardSplitView: View {
                     }
                 }
             }
-            .navigationSplitViewColumnWidth(min: 280, ideal: 340, max: 480)
+            .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 420)
         } detail: {
             NavigationStack(path: $nav.detailPath) {
                 Group {
@@ -95,7 +99,14 @@ struct BoardSplitView: View {
                 }
                 .navigationDestination(for: Route.self) { route in RouteView(route: route) }
             }
+            .navigationSplitViewColumnWidth(min: 400, ideal: 640)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            if let show = fold.resized(to: width, showing: columns == .all) {
+                withAnimation(.snappy(duration: 0.25)) { columns = show ? .all : .doubleColumn }
+            }
+        }
+        .onChange(of: columns) { _, now in if now == .all { fold.folded = false } }   // you opened it yourself
         .searchable(text: $nav.search, placement: .sidebar, prompt: "Search the board")
         .searchFocused($searchFocused)
         .onReceive(NotificationCenter.default.publisher(for: .focusSearch)) { _ in searchFocused = true }
@@ -271,5 +282,33 @@ struct MacStatusFooter: View {
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
+    }
+}
+
+/// The sidebar folds away when the main window gets narrow, so the thread keeps its room (Mail
+/// does the same), and comes back once there's space again. Only a fold it made itself comes
+/// back: if you hid the sidebar, it stays hidden; if you open it while narrow, it stays open.
+struct SidebarFold: Equatable {
+    /// the sidebar (220) and the list (320) leave the thread under about 560 pt; the split view
+    /// takes width from the thread before the list, so the sidebar goes first
+    static let foldBelow: CGFloat = 1100
+    static let unfoldFrom: CGFloat = 1160
+    /// folded by this, not by you
+    var folded = false
+    var lastWidth: CGFloat?
+
+    /// The window is `width` wide now: fold the sidebar (false), bring it back (true), or leave it (nil).
+    mutating func resized(to width: CGFloat, showing: Bool) -> Bool? {
+        defer { lastWidth = width }
+        let narrowed = width < Self.foldBelow && (lastWidth.map { $0 >= Self.foldBelow } ?? true)
+        if narrowed && showing {
+            folded = true
+            return false
+        }
+        if folded && width >= Self.unfoldFrom {
+            folded = false
+            return true
+        }
+        return nil
     }
 }

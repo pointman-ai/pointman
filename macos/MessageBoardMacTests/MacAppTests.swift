@@ -663,6 +663,66 @@ final class PostTableTests: XCTestCase {
     }
 }
 
+/// A narrow main window folds the sidebar away so the thread keeps its room (MainWindow.swift).
+final class SidebarFoldTests: XCTestCase {
+    func testNarrowingFoldsWideningBringsItBack() {
+        var fold = SidebarFold()
+        XCTAssertNil(fold.resized(to: 1400, showing: true))
+        XCTAssertNil(fold.resized(to: 1150, showing: true))
+        XCTAssertEqual(fold.resized(to: 1000, showing: true), false)    // fold
+        XCTAssertNil(fold.resized(to: 760, showing: false))             // stays folded
+        XCTAssertNil(fold.resized(to: 1120, showing: false))            // not quite wide enough
+        XCTAssertEqual(fold.resized(to: 1200, showing: false), true)    // back
+    }
+
+    func testOpensNarrowFolded() {
+        var fold = SidebarFold()
+        XCTAssertEqual(fold.resized(to: 800, showing: true), false)
+    }
+
+    /// The real split view in an off-screen window: wide, all three columns; narrowed, the
+    /// sidebar folds and the thread keeps at least 400 pt.
+    @MainActor func testTheThreadKeepsItsRoom() throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1300, height: 800),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.contentViewController = NSHostingController(rootView: BoardSplitView()
+            .environment(AppModel()).environment(Navigator()))
+        func settle() {
+            for _ in 0..<10 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)); window.layoutIfNeeded() }
+        }
+        func split(_ v: NSView) -> NSSplitView? { (v as? NSSplitView) ?? v.subviews.lazy.compactMap(split).first }
+        func widths() -> [Int] {
+            guard let s = split(window.contentView!) else { return [] }
+            return s.arrangedSubviews.map { s.isSubviewCollapsed($0) || $0.isHidden ? 0 : Int($0.frame.width) }
+        }
+        window.setContentSize(NSSize(width: 1300, height: 800))   // the hosting controller sized it to fit first
+        settle()
+        print("columns at 1300:", widths())
+        XCTAssertEqual(widths().filter { $0 > 0 }.count, 3)
+        for width in [1000.0, 880, 760] {               // James's window was about 1000 wide
+            window.setContentSize(NSSize(width: width, height: 800))
+            settle()
+            print("columns at \(Int(width)):", widths())
+            XCTAssertGreaterThanOrEqual(widths().last ?? 0, 400, "at \(width) the thread keeps 400 pt")
+        }
+        XCTAssertEqual(widths().first, 0, "narrow: the sidebar has folded away")
+        window.setContentSize(NSSize(width: 1300, height: 800))
+        settle()
+        print("columns back at 1300:", widths())
+        XCTAssertEqual(widths().filter { $0 > 0 }.count, 3, "wide again: the sidebar is back")
+    }
+
+    func testWhatYouChoseStays() {
+        var fold = SidebarFold()
+        XCTAssertNil(fold.resized(to: 1300, showing: false))            // you hid it: never comes back on its own
+        XCTAssertNil(fold.resized(to: 800, showing: false))
+        XCTAssertNil(fold.resized(to: 1300, showing: false))
+        XCTAssertEqual(fold.resized(to: 800, showing: true), false)     // shown again, then narrowed: folds
+        fold.folded = false                                             // you opened it while narrow
+        XCTAssertNil(fold.resized(to: 820, showing: true))              // so it stays
+    }
+}
+
 /// ⌘K: what matches what's typed, best first (Jump, in JumpSheet.swift).
 final class JumpTests: XCTestCase {
     private func member(_ id: Int, _ handle: String, _ name: String, kind: String = "agent") -> Member {
