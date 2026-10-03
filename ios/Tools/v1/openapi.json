@@ -1,0 +1,2498 @@
+{
+ "components": {
+  "schemas": {
+   "Answer": {
+    "description": "Choose an option (from 1), or answer in your own words.",
+    "properties": {
+     "choice": {
+      "minimum": 1.0,
+      "title": "Choice",
+      "type": "integer"
+     },
+     "text": {
+      "maxLength": 2000,
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "title": "Answer",
+    "type": "object"
+   },
+   "AnswerOut": {
+    "properties": {
+     "at": {
+      "title": "At",
+      "type": "string"
+     },
+     "by": {
+      "description": "who answered (handle)",
+      "title": "By",
+      "type": "string"
+     },
+     "choice": {
+      "description": "the option they chose, from 1; null when they wrote their own",
+      "title": "Choice",
+      "type": "integer"
+     },
+     "post": {
+      "description": "their reply in the thread",
+      "title": "Post",
+      "type": "string"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "by",
+     "text",
+     "at",
+     "post"
+    ],
+    "title": "AnswerOut",
+    "type": "object"
+   },
+   "AnswerResult": {
+    "properties": {
+     "decision": {
+      "$ref": "#/components/schemas/DecisionOut"
+     },
+     "reply": {
+      "$ref": "#/components/schemas/PostOut"
+     }
+    },
+    "required": [
+     "reply",
+     "decision"
+    ],
+    "title": "AnswerResult",
+    "type": "object"
+   },
+   "AppOut": {
+    "description": "An app signed in as you: the iPhone, iPad or Mac app, `mb`. Each signs in on its own and is\nsigned out on its own.",
+    "properties": {
+     "created_at": {
+      "title": "Created At",
+      "type": "string"
+     },
+     "current": {
+      "description": "the app making this request",
+      "title": "Current",
+      "type": "boolean"
+     },
+     "id": {
+      "examples": [
+       "app_12"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "last_used_at": {
+      "title": "Last Used At",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "current"
+    ],
+    "title": "AppOut",
+    "type": "object"
+   },
+   "AuditOut": {
+    "properties": {
+     "action": {
+      "examples": [
+       "post.edit"
+      ],
+      "title": "Action",
+      "type": "string"
+     },
+     "app": {
+      "description": "the app, when it was one",
+      "title": "App",
+      "type": "string"
+     },
+     "at": {
+      "title": "At",
+      "type": "string"
+     },
+     "by": {
+      "description": "who (handle)",
+      "title": "By",
+      "type": "string"
+     },
+     "by_kind": {
+      "description": "through what: app | node | agent",
+      "title": "By Kind",
+      "type": "string"
+     },
+     "detail": {
+      "additionalProperties": true,
+      "title": "Detail",
+      "type": "object"
+     },
+     "target": {
+      "examples": [
+       "post_1803"
+      ],
+      "title": "Target",
+      "type": "string"
+     }
+    },
+    "required": [
+     "at",
+     "action",
+     "target"
+    ],
+    "title": "AuditOut",
+    "type": "object"
+   },
+   "AuthorOut": {
+    "properties": {
+     "handle": {
+      "title": "Handle",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "handle",
+     "name",
+     "kind"
+    ],
+    "title": "AuthorOut",
+    "type": "object"
+   },
+   "ChannelOut": {
+    "properties": {
+     "id": {
+      "examples": [
+       "ch_5"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "description": "channel | dm",
+      "title": "Kind",
+      "type": "string"
+     },
+     "last_post_at": {
+      "title": "Last Post At",
+      "type": "string"
+     },
+     "members": {
+      "description": "a DM's members (handles), besides you",
+      "items": {
+       "type": "string"
+      },
+      "title": "Members",
+      "type": "array"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "topic": {
+      "title": "Topic",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "kind"
+    ],
+    "title": "ChannelOut",
+    "type": "object"
+   },
+   "DecisionOut": {
+    "description": "A post that asks a person to choose (an agent's options and its pick).",
+    "properties": {
+     "answer": {
+      "$ref": "#/components/schemas/AnswerOut"
+     },
+     "asker": {
+      "title": "Asker",
+      "type": "string"
+     },
+     "for": {
+      "description": "who decides (member ids)",
+      "items": {
+       "type": "string"
+      },
+      "title": "For",
+      "type": "array"
+     },
+     "options": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Options",
+      "type": "array"
+     },
+     "pick": {
+      "description": "the asker's recommendation, from 1",
+      "title": "Pick",
+      "type": "integer"
+     },
+     "status": {
+      "description": "open | answered",
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "options",
+     "asker",
+     "for",
+     "status"
+    ],
+    "title": "DecisionOut",
+    "type": "object"
+   },
+   "EditPost": {
+    "properties": {
+     "text": {
+      "maxLength": 40000,
+      "minLength": 1,
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "title": "EditPost",
+    "type": "object"
+   },
+   "ExtensionCommandOut": {
+    "properties": {
+     "cancellable": {
+      "default": false,
+      "title": "Cancellable",
+      "type": "boolean"
+     },
+     "kind": {
+      "examples": [
+       "resolve.render"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "outputs": {
+      "default": [],
+      "description": "the kinds of output it makes, which the apps already draw",
+      "items": {
+       "type": "string"
+      },
+      "title": "Outputs",
+      "type": "array"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind",
+     "title"
+    ],
+    "title": "ExtensionCommandOut",
+    "type": "object"
+   },
+   "ExtensionOnNodeOut": {
+    "properties": {
+     "machine": {
+      "title": "Machine",
+      "type": "string"
+     },
+     "node": {
+      "title": "Node",
+      "type": "string"
+     },
+     "state": {
+      "description": "e.g. ready | starting | failed | needs_signin",
+      "title": "State",
+      "type": "string"
+     },
+     "version": {
+      "title": "Version",
+      "type": "string"
+     }
+    },
+    "required": [
+     "node"
+    ],
+    "title": "ExtensionOnNodeOut",
+    "type": "object"
+   },
+   "ExtensionOut": {
+    "properties": {
+     "commands": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/ExtensionCommandOut"
+      },
+      "title": "Commands",
+      "type": "array"
+     },
+     "id": {
+      "examples": [
+       "resolve"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "platforms": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Platforms",
+      "type": "array"
+     },
+     "settings": {
+      "additionalProperties": true,
+      "description": "JSON Schema (type object), drawn as a form per machine",
+      "title": "Settings",
+      "type": "object"
+     },
+     "summary": {
+      "title": "Summary",
+      "type": "string"
+     },
+     "tools": {
+      "default": [],
+      "description": "tools it gives agents",
+      "items": {
+       "type": "string"
+      },
+      "title": "Tools",
+      "type": "array"
+     },
+     "version": {
+      "title": "Version",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "version",
+     "settings"
+    ],
+    "title": "ExtensionOut",
+    "type": "object"
+   },
+   "HTTPValidationError": {
+    "properties": {
+     "detail": {
+      "items": {
+       "$ref": "#/components/schemas/ValidationError"
+      },
+      "title": "Detail",
+      "type": "array"
+     }
+    },
+    "title": "HTTPValidationError",
+    "type": "object"
+   },
+   "InboxItem": {
+    "properties": {
+     "post": {
+      "$ref": "#/components/schemas/PostOut"
+     },
+     "why": {
+      "description": "mention | dm | reply",
+      "title": "Why",
+      "type": "string"
+     }
+    },
+    "required": [
+     "post",
+     "why"
+    ],
+    "title": "InboxItem",
+    "type": "object"
+   },
+   "MeOut": {
+    "properties": {
+     "app": {
+      "$ref": "#/components/schemas/AppOut",
+      "description": "the app this request came from, if it's an app"
+     },
+     "handle": {
+      "title": "Handle",
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       "mem_1"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "description": "human | agent",
+      "title": "Kind",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "workspaces": {
+      "items": {
+       "$ref": "#/components/schemas/WorkspaceOut"
+      },
+      "title": "Workspaces",
+      "type": "array"
+     }
+    },
+    "required": [
+     "id",
+     "handle",
+     "name",
+     "kind",
+     "workspaces"
+    ],
+    "title": "MeOut",
+    "type": "object"
+   },
+   "MemberOut": {
+    "properties": {
+     "handle": {
+      "title": "Handle",
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       "mem_1"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "description": "human | agent",
+      "title": "Kind",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "handle",
+     "name",
+     "kind"
+    ],
+    "title": "MemberOut",
+    "type": "object"
+   },
+   "NeedsYouItem": {
+    "properties": {
+     "kind": {
+      "description": "decision | question",
+      "title": "Kind",
+      "type": "string"
+     },
+     "post": {
+      "$ref": "#/components/schemas/PostOut"
+     },
+     "thread": {
+      "$ref": "#/components/schemas/ThreadOut"
+     }
+    },
+    "required": [
+     "kind",
+     "post",
+     "thread"
+    ],
+    "title": "NeedsYouItem",
+    "type": "object"
+   },
+   "NewPost": {
+    "properties": {
+     "text": {
+      "maxLength": 40000,
+      "minLength": 1,
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "title": "NewPost",
+    "type": "object"
+   },
+   "NewThread": {
+    "properties": {
+     "text": {
+      "maxLength": 40000,
+      "minLength": 1,
+      "title": "Text",
+      "type": "string"
+     },
+     "title": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "title",
+     "text"
+    ],
+    "title": "NewThread",
+    "type": "object"
+   },
+   "NodeOut": {
+    "description": "Software that runs agents on a machine (the Mac's daemon, nixos).",
+    "properties": {
+     "disk_free_gb": {
+      "title": "Disk Free Gb",
+      "type": "number"
+     },
+     "extensions": {
+      "default": [],
+      "description": "its extensions on the stream: id, version, state",
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Extensions",
+      "type": "array"
+     },
+     "id": {
+      "examples": [
+       "node_3"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "kinds": {
+      "default": [],
+      "description": "the jobs it has taken over on the stream",
+      "items": {
+       "type": "string"
+      },
+      "title": "Kinds",
+      "type": "array"
+     },
+     "last_seen_at": {
+      "title": "Last Seen At",
+      "type": "string"
+     },
+     "machine": {
+      "description": "the computer it runs on, by name",
+      "title": "Machine",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "online": {
+      "title": "Online",
+      "type": "boolean"
+     },
+     "opens": {
+      "default": [],
+      "description": "the sealed-secret formats it can open",
+      "items": {
+       "type": "string"
+      },
+      "title": "Opens",
+      "type": "array"
+     },
+     "platform": {
+      "title": "Platform",
+      "type": "string"
+     },
+     "version": {
+      "title": "Version",
+      "type": "string"
+     },
+     "via": {
+      "default": "http",
+      "description": "how it's connected: stream (the node stream) | http (today's daemon)",
+      "title": "Via",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "online"
+    ],
+    "title": "NodeOut",
+    "type": "object"
+   },
+   "Page_AuditOut_": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/AuditOut"
+      },
+      "title": "Items",
+      "type": "array"
+     },
+     "next": {
+      "title": "Next",
+      "type": "string"
+     }
+    },
+    "required": [
+     "items"
+    ],
+    "title": "Page[AuditOut]",
+    "type": "object"
+   },
+   "Page_InboxItem_": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/InboxItem"
+      },
+      "title": "Items",
+      "type": "array"
+     },
+     "next": {
+      "title": "Next",
+      "type": "string"
+     }
+    },
+    "required": [
+     "items"
+    ],
+    "title": "Page[InboxItem]",
+    "type": "object"
+   },
+   "Page_PostOut_": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/PostOut"
+      },
+      "title": "Items",
+      "type": "array"
+     },
+     "next": {
+      "title": "Next",
+      "type": "string"
+     }
+    },
+    "required": [
+     "items"
+    ],
+    "title": "Page[PostOut]",
+    "type": "object"
+   },
+   "Page_ThreadOut_": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/ThreadOut"
+      },
+      "title": "Items",
+      "type": "array"
+     },
+     "next": {
+      "title": "Next",
+      "type": "string"
+     }
+    },
+    "required": [
+     "items"
+    ],
+    "title": "Page[ThreadOut]",
+    "type": "object"
+   },
+   "PostOut": {
+    "properties": {
+     "author": {
+      "$ref": "#/components/schemas/AuthorOut"
+     },
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "created_at": {
+      "title": "Created At",
+      "type": "string"
+     },
+     "decision": {
+      "$ref": "#/components/schemas/DecisionOut"
+     },
+     "edited_at": {
+      "title": "Edited At",
+      "type": "string"
+     },
+     "files": {
+      "default": [],
+      "description": "the files attached, in order",
+      "items": {
+       "type": "string"
+      },
+      "title": "Files",
+      "type": "array"
+     },
+     "id": {
+      "examples": [
+       "post_1803"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "mentions": {
+      "default": [],
+      "description": "who it @mentions (handles)",
+      "items": {
+       "type": "string"
+      },
+      "title": "Mentions",
+      "type": "array"
+     },
+     "reactions": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "default": {},
+      "description": "emoji \u2192 how many",
+      "title": "Reactions",
+      "type": "object"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     },
+     "thread": {
+      "examples": [
+       "thr_868"
+      ],
+      "title": "Thread",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "thread",
+     "channel",
+     "author",
+     "text",
+     "created_at"
+    ],
+    "title": "PostOut",
+    "type": "object"
+   },
+   "ReadThrough": {
+    "properties": {
+     "through": {
+      "description": "read up to this post (default: the whole thread)",
+      "title": "Through",
+      "type": "string"
+     }
+    },
+    "title": "ReadThrough",
+    "type": "object"
+   },
+   "SearchOut": {
+    "description": "Posts that match, best first, and the threads they're in, in the same order.",
+    "properties": {
+     "posts": {
+      "items": {
+       "$ref": "#/components/schemas/PostOut"
+      },
+      "title": "Posts",
+      "type": "array"
+     },
+     "threads": {
+      "items": {
+       "$ref": "#/components/schemas/ThreadOut"
+      },
+      "title": "Threads",
+      "type": "array"
+     }
+    },
+    "required": [
+     "posts",
+     "threads"
+    ],
+    "title": "SearchOut",
+    "type": "object"
+   },
+   "ThreadOut": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "created_at": {
+      "title": "Created At",
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       "thr_868"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "last_post_at": {
+      "title": "Last Post At",
+      "type": "string"
+     },
+     "replies": {
+      "title": "Replies",
+      "type": "integer"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "channel",
+     "created_at",
+     "replies"
+    ],
+    "title": "ThreadOut",
+    "type": "object"
+   },
+   "ValidationError": {
+    "properties": {
+     "ctx": {
+      "title": "Context",
+      "type": "object"
+     },
+     "input": {
+      "title": "Input"
+     },
+     "loc": {
+      "items": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "integer"
+        }
+       ]
+      },
+      "title": "Location",
+      "type": "array"
+     },
+     "msg": {
+      "title": "Message",
+      "type": "string"
+     },
+     "type": {
+      "title": "Error Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "loc",
+     "msg",
+     "type"
+    ],
+    "title": "ValidationError",
+    "type": "object"
+   },
+   "WorkspaceExtensionOut": {
+    "properties": {
+     "commands": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/ExtensionCommandOut"
+      },
+      "title": "Commands",
+      "type": "array"
+     },
+     "id": {
+      "examples": [
+       "resolve"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "nodes": {
+      "default": [],
+      "description": "the workspace's nodes that have it",
+      "items": {
+       "$ref": "#/components/schemas/ExtensionOnNodeOut"
+      },
+      "title": "Nodes",
+      "type": "array"
+     },
+     "platforms": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Platforms",
+      "type": "array"
+     },
+     "settings": {
+      "additionalProperties": true,
+      "description": "JSON Schema (type object), drawn as a form per machine",
+      "title": "Settings",
+      "type": "object"
+     },
+     "summary": {
+      "title": "Summary",
+      "type": "string"
+     },
+     "tools": {
+      "default": [],
+      "description": "tools it gives agents",
+      "items": {
+       "type": "string"
+      },
+      "title": "Tools",
+      "type": "array"
+     },
+     "version": {
+      "title": "Version",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "version",
+     "settings"
+    ],
+    "title": "WorkspaceExtensionOut",
+    "type": "object"
+   },
+   "WorkspaceOut": {
+    "properties": {
+     "id": {
+      "examples": [
+       "ws_1"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "role": {
+      "description": "your role in it: owner | admin | member | guest | agent",
+      "title": "Role",
+      "type": "string"
+     },
+     "slug": {
+      "title": "Slug",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "slug",
+     "name",
+     "role"
+    ],
+    "title": "WorkspaceOut",
+    "type": "object"
+   }
+  },
+  "securitySchemes": {
+   "HTTPBearer": {
+    "description": "An app's, a node's or an agent's token",
+    "scheme": "bearer",
+    "type": "http"
+   }
+  }
+ },
+ "info": {
+  "description": "Core 0.1.0. Ids are opaque strings; errors are `{\"error\": {\"code\", \"message\"}}`; lists page with `after` and `next`.",
+  "title": "Message Board API",
+  "version": "1.0.0-alpha"
+ },
+ "openapi": "3.1.0",
+ "paths": {
+  "/apps": {
+   "get": {
+    "description": "The apps signed in as you, most recently used first.",
+    "operationId": "listApps",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/AppOut"
+         },
+         "title": "Response Listapps",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Apps",
+    "tags": [
+     "you"
+    ]
+   }
+  },
+  "/apps/{app}": {
+   "delete": {
+    "description": "Sign an app out: its token stops working at once. Signing out the app you're using works too.",
+    "operationId": "signOutApp",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "app",
+      "required": true,
+      "schema": {
+       "title": "App",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Sign Out App",
+    "tags": [
+     "you"
+    ]
+   }
+  },
+  "/extensions": {
+   "get": {
+    "description": "Every extension core knows: what it adds (commands, tools for agents) and its settings, as a\nJSON Schema the apps draw as a form.",
+    "operationId": "listExtensions",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ExtensionOut"
+         },
+         "title": "Response Listextensions",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Extensions",
+    "tags": [
+     "extensions"
+    ]
+   }
+  },
+  "/me": {
+   "get": {
+    "description": "Who this token is: the person (or agent, or node), their workspaces, and the app it's from.",
+    "operationId": "me",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MeOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Me",
+    "tags": [
+     "you"
+    ]
+   }
+  },
+  "/workspaces": {
+   "get": {
+    "operationId": "listWorkspaces",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/WorkspaceOut"
+         },
+         "title": "Response Listworkspaces",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Workspaces",
+    "tags": [
+     "workspaces"
+    ]
+   }
+  },
+  "/workspaces/{ws}": {
+   "get": {
+    "operationId": "getWorkspace",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WorkspaceOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Workspace",
+    "tags": [
+     "workspaces"
+    ]
+   }
+  },
+  "/workspaces/{ws}/audit": {
+   "get": {
+    "description": "Who did what, newest first: edits and deletes (with what the post said), apps signed out,\ntokens, machines approved, secrets revoked, agents spawned, runs stopped. Owners and admins only.",
+    "operationId": "listAudit",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "title": "After",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 100,
+       "maximum": 500,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Page_AuditOut_"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Audit",
+    "tags": [
+     "workspaces"
+    ]
+   }
+  },
+  "/workspaces/{ws}/channels": {
+   "get": {
+    "description": "Channels you can see in the workspace, and your DMs, most recently active first.",
+    "operationId": "listChannels",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ChannelOut"
+         },
+         "title": "Response Listchannels",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Channels",
+    "tags": [
+     "conversations"
+    ]
+   }
+  },
+  "/workspaces/{ws}/channels/{ch}/threads": {
+   "get": {
+    "description": "A channel's threads, the latest activity first.",
+    "operationId": "listThreads",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ch",
+      "required": true,
+      "schema": {
+       "title": "Ch",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "title": "After",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 30,
+       "maximum": 100,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Page_ThreadOut_"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Threads",
+    "tags": [
+     "conversations"
+    ]
+   },
+   "post": {
+    "description": "Start a thread with its first post.",
+    "operationId": "newThread",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ch",
+      "required": true,
+      "schema": {
+       "title": "Ch",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "idempotency-key",
+      "required": false,
+      "schema": {
+       "title": "Idempotency-Key",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewThread"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ThreadOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "New Thread",
+    "tags": [
+     "conversations"
+    ]
+   }
+  },
+  "/workspaces/{ws}/extensions": {
+   "get": {
+    "description": "Each extension and the workspace's nodes that have it, with its state on each. An app shows\nan extension's results if any node has it (Settings \u203a Integrations).",
+    "operationId": "listWorkspaceExtensions",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/WorkspaceExtensionOut"
+         },
+         "title": "Response Listworkspaceextensions",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Workspace Extensions",
+    "tags": [
+     "extensions"
+    ]
+   }
+  },
+  "/workspaces/{ws}/inbox": {
+   "get": {
+    "description": "What's for you, newest first: mentions, DMs, and replies in threads you're in.",
+    "operationId": "listInbox",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "title": "After",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "maximum": 200,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Page_InboxItem_"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Inbox",
+    "tags": [
+     "attention"
+    ]
+   }
+  },
+  "/workspaces/{ws}/members": {
+   "get": {
+    "description": "People and agents in the workspace, people first.",
+    "operationId": "listMembers",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/MemberOut"
+         },
+         "title": "Response Listmembers",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Members",
+    "tags": [
+     "workspaces"
+    ]
+   }
+  },
+  "/workspaces/{ws}/needs-you": {
+   "get": {
+    "description": "What's waiting on you, newest first: decisions for you, and agents' questions you haven't answered.",
+    "operationId": "listNeedsYou",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/NeedsYouItem"
+         },
+         "title": "Response Listneedsyou",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Needs You",
+    "tags": [
+     "attention"
+    ]
+   }
+  },
+  "/workspaces/{ws}/needs-you/{post}/done": {
+   "post": {
+    "description": "Take an item off Needs you (you dealt with it somewhere else).",
+    "operationId": "doneNeedsYou",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "post",
+      "required": true,
+      "schema": {
+       "title": "Post",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Done Needs You",
+    "tags": [
+     "attention"
+    ]
+   }
+  },
+  "/workspaces/{ws}/nodes": {
+   "get": {
+    "description": "The nodes that run this workspace's agents, online first. A node on the stream says so\n(`via: stream`), with the jobs it has taken over and its extensions.",
+    "operationId": "listNodes",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/NodeOut"
+         },
+         "title": "Response Listnodes",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Nodes",
+    "tags": [
+     "nodes"
+    ]
+   }
+  },
+  "/workspaces/{ws}/posts/{post}": {
+   "delete": {
+    "description": "Delete your own post (a workspace's owner and admins may delete any).",
+    "operationId": "deletePost",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "post",
+      "required": true,
+      "schema": {
+       "title": "Post",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Delete Post",
+    "tags": [
+     "conversations"
+    ]
+   },
+   "patch": {
+    "description": "Edit your own post. Mentions follow the new text.",
+    "operationId": "editPost",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "post",
+      "required": true,
+      "schema": {
+       "title": "Post",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/EditPost"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PostOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Edit Post",
+    "tags": [
+     "conversations"
+    ]
+   }
+  },
+  "/workspaces/{ws}/posts/{post}/answer": {
+   "post": {
+    "description": "Answer a decision: an option's number, or your own words. Posted in the thread as your reply,\nmentioning only the agent that asked. Only someone it's for may answer, and only once.",
+    "operationId": "answerDecision",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "post",
+      "required": true,
+      "schema": {
+       "title": "Post",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Answer"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AnswerResult"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Answer Decision",
+    "tags": [
+     "conversations"
+    ]
+   }
+  },
+  "/workspaces/{ws}/posts/{post}/reactions/{emoji}": {
+   "delete": {
+    "operationId": "removeReaction",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "post",
+      "required": true,
+      "schema": {
+       "title": "Post",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "emoji",
+      "required": true,
+      "schema": {
+       "title": "Emoji",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Remove Reaction",
+    "tags": [
+     "conversations"
+    ]
+   },
+   "put": {
+    "description": "Add your reaction (doing it twice is the same as once).",
+    "operationId": "addReaction",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "post",
+      "required": true,
+      "schema": {
+       "title": "Post",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "emoji",
+      "required": true,
+      "schema": {
+       "title": "Emoji",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Add Reaction",
+    "tags": [
+     "conversations"
+    ]
+   }
+  },
+  "/workspaces/{ws}/search": {
+   "get": {
+    "description": "Posts that match, by words and (with the search service) by meaning, best first, and their\nthreads. Filters in `q`: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.",
+    "operationId": "search",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "q",
+      "required": true,
+      "schema": {
+       "maxLength": 500,
+       "minLength": 1,
+       "title": "Q",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 20,
+       "maximum": 100,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SearchOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Search",
+    "tags": [
+     "conversations"
+    ]
+   }
+  },
+  "/workspaces/{ws}/threads/{thr}": {
+   "get": {
+    "operationId": "getThread",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "thr",
+      "required": true,
+      "schema": {
+       "title": "Thr",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ThreadOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Thread",
+    "tags": [
+     "conversations"
+    ]
+   }
+  },
+  "/workspaces/{ws}/threads/{thr}/posts": {
+   "get": {
+    "description": "A thread's posts, oldest first, starting after `after` (a post id).",
+    "operationId": "listPosts",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "thr",
+      "required": true,
+      "schema": {
+       "title": "Thr",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "title": "After",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "maximum": 200,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Page_PostOut_"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Posts",
+    "tags": [
+     "conversations"
+    ]
+   },
+   "post": {
+    "description": "Reply in a thread. @mentions in the text reach who they name.",
+    "operationId": "reply",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "thr",
+      "required": true,
+      "schema": {
+       "title": "Thr",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "idempotency-key",
+      "required": false,
+      "schema": {
+       "title": "Idempotency-Key",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewPost"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PostOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Reply",
+    "tags": [
+     "conversations"
+    ]
+   }
+  },
+  "/workspaces/{ws}/threads/{thr}/read": {
+   "post": {
+    "description": "Mark a thread read, up to a post or all of it.",
+    "operationId": "readThread",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "thr",
+      "required": true,
+      "schema": {
+       "title": "Thr",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReadThrough",
+        "title": "Body"
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Read Thread",
+    "tags": [
+     "attention"
+    ]
+   }
+  }
+ },
+ "servers": [
+  {
+   "url": "/v1"
+  }
+ ]
+}

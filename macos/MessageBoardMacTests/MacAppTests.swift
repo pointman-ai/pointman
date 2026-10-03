@@ -1451,6 +1451,22 @@ final class NodesTests: XCTestCase {
         XCTAssertEqual(machines[0].nodes.map(\.node), ["mac"])
     }
 
+    func testNodesFromAPIv1() throws {
+        let json = #"""
+        [{"id": "node_2", "name": "mac", "machine": "studio", "version": "0.3.1", "online": true, "via": "http", "kinds": [],
+          "last_seen_at": "2026-10-03T14:20:00Z"},
+         {"id": "node_9", "name": "mac-rust", "machine": "studio", "version": "0.1.0", "online": true, "via": "stream",
+          "kinds": ["node_ping"], "last_seen_at": "2026-10-03T14:21:00Z"}]
+        """#
+        let v1 = try JSONDecoder().decode([BoardV1.Node].self, from: Data(json.utf8)).map(Nodes.node)
+        XCTAssertNil(v1[0].kinds)                                       // the Python node does the rest
+        XCTAssertEqual(v1[1].kinds, ["node_ping"])
+        let machines = Nodes.machines(status: try status([agent("mac", host: "studio")]), nodes: v1)
+        XCTAssertEqual(machines.count, 1)
+        XCTAssertEqual(machines[0].nodes.map(\.node), ["mac", "mac-rust"])  // not the Python node twice
+        XCTAssertEqual(machines[0].nodes.map { Nodes.role($0, on: machines[0]) }, ["everything else", "pings"])
+    }
+
     /// A machine with the Python node and a stream node, and one with only its Python node, light and dark.
     @MainActor func testRenderMachinesWithNodes() throws {
         let machines = Nodes.machines(status: try status([agent("mac", host: "studio"), agent("nixos", host: "nixos")]),
@@ -1467,4 +1483,102 @@ final class NodesTests: XCTestCase {
             logPNG("nodes-\(scheme)", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
         }
     }
+}
+
+/// The apps' way into API v1 (Networking/V1/BoardV1.swift, over the client generated from core's
+/// spec) and Settings › Apps signed in as you (Support/SignedInApps.swift); shared with iOS.
+final class BoardV1Tests: XCTestCase {
+    private func board(_ answer: @escaping @Sendable (String, String, [String: String]) -> (Int, String)) -> BoardV1 {
+        BoardV1(base: URL(string: "https://board.example.com")!, token: "mb_app",
+                transport: StubTransport { method, path, headers in
+                    let (status, body) = answer(method, path, headers)
+                    return (status, Data(body.utf8))
+                })
+    }
+
+    func testEveryCallCarriesTheTokenAndReadsCore() async throws {
+        let seen = Seen()
+        let v1 = board { method, path, headers in
+            seen.record("\(method) \(path) \(headers["authorization"] ?? "-")")
+            return (200, #"[{"id": "app_12", "name": "iPhone", "created_at": "2026-10-01T02:00:00Z", "last_used_at": "2026-10-03T13:50:00.250Z", "current": true}, {"id": "app_3", "name": "mb", "created_at": null, "last_used_at": null, "current": false}]"#)
+        }
+        let apps = try await v1.apps()
+        XCTAssertEqual(seen.all, ["GET /v1/apps Bearer mb_app"])          // the base URL's path, then the route
+        XCTAssertEqual(apps.map(\.id), ["app_12", "app_3"])
+        XCTAssertEqual(BoardV1.seconds(apps[0].lastUsedAt) ?? 0, 1_791_035_400.25, accuracy: 0.01)
+        XCTAssertNil(apps[1].lastUsedAt)                                    // a null is an optional
+    }
+
+    func testCoresErrorsKeepTheirCode() async throws {
+        let v1 = board { _, _, _ in (404, #"{"error": {"code": "not_found", "message": "No such app."}}"#) }
+        do {
+            try await v1.signOut(app: "app_9")
+            XCTFail("signed out an app that isn't there")
+        } catch let e as BoardV1.Failure {
+            XCTAssertEqual(e, BoardV1.Failure(status: 404, code: "not_found", message: "No such app."))
+        }
+        let plain = board { _, _, _ in (502, "Bad gateway") }
+        do { _ = try await plain.me(); XCTFail("read a 502 as an answer") } catch let e as BoardV1.Failure { XCTAssertEqual(e.code, "http_502") }
+    }
+
+    /// Against a real core (TEST_RUNNER_MB_SERVER, TEST_RUNNER_MB_TOKEN: a person's app token): what
+    /// core sends decodes into the generated types.
+    func testAgainstACore() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let server = env["MB_SERVER"].flatMap(URL.init(string:)), let token = env["MB_TOKEN"] else {
+            throw XCTSkip("set TEST_RUNNER_MB_SERVER and TEST_RUNNER_MB_TOKEN")
+        }
+        let v1 = BoardV1(base: server, token: token)
+        let me = try await v1.me()
+        let ws = try XCTUnwrap(me.workspaces.first?.id)
+        let apps = try await v1.apps()
+        XCTAssertEqual(apps.filter(\.current).count, 1, "this token is one app, and it's current")
+        _ = try await v1.nodes(in: ws)
+        do {
+            _ = try await v1.nodes(in: "ws_999999")
+            XCTFail("another workspace's nodes")
+        } catch let e as BoardV1.Failure {
+            XCTAssertEqual(e.code, "not_found")                         // the workspace wall
+        }
+    }
+
+    func testSignedInAppsListThisAppFirstThenByLastUse() {
+        let apps = [BoardV1.App(createdAt: nil, current: false, id: "a1", lastUsedAt: "2026-10-01T00:00:00Z", name: "mb on studio"),
+                    BoardV1.App(createdAt: nil, current: false, id: "a2", lastUsedAt: "2026-10-03T00:00:00Z", name: "iPad"),
+                    BoardV1.App(createdAt: nil, current: true, id: "a3", lastUsedAt: nil, name: "Mac app"),
+                    BoardV1.App(createdAt: nil, current: false, id: "a4", lastUsedAt: nil, name: "old phone")]
+        XCTAssertEqual(SignedInApps.ordered(apps).map(\.id), ["a3", "a2", "a1", "a4"])
+        XCTAssertEqual(apps.map { SignedInApps.icon($0.name) }, ["terminal", "ipad", "laptopcomputer", "iphone"])
+        XCTAssertEqual(SignedInApps.detail(apps[2]), "This app")
+        XCTAssertEqual(SignedInApps.detail(apps[3]), "Never used")
+        XCTAssertTrue(SignedInApps.detail(apps[1]).hasPrefix("Last used "))
+    }
+
+    /// The section's rows, light and dark (the PNGs go to the log).
+    @MainActor func testRenderSignedInApps() throws {
+        let now = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-90))
+        let apps = [BoardV1.App(createdAt: nil, current: true, id: "a3", lastUsedAt: now, name: "Mac app"),
+                    BoardV1.App(createdAt: nil, current: false, id: "a2", lastUsedAt: "2026-10-03T00:00:00Z", name: "iPhone"),
+                    BoardV1.App(createdAt: nil, current: false, id: "a1", lastUsedAt: "2026-09-29T00:00:00Z", name: "mb on studio")]
+        for scheme in [ColorScheme.light, .dark] {
+            let view = VStack(alignment: .leading, spacing: 10) {
+                Text("APPS SIGNED IN AS YOU").font(.caption).foregroundStyle(.secondary)
+                ForEach(apps, id: \.id) { SignedInAppRow(app: $0) {}; Divider() }
+            }
+            .padding(16).frame(width: 440, alignment: .leading)
+            .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
+            logPNG("signed-in-\(scheme)", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
+        }
+    }
+}
+
+/// What a stub transport was asked, in order.
+private final class Seen: @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls: [String] = []
+    func record(_ s: String) { lock.lock(); calls.append(s); lock.unlock() }
+    var all: [String] { lock.lock(); defer { lock.unlock() }; return calls }
 }

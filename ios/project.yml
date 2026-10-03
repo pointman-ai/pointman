@@ -13,12 +13,23 @@ settings:
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
+packages:
+  # API v1's generated client (Networking/V1) runs on Apple's OpenAPI runtime
+  OpenAPIRuntime:
+    url: https://github.com/apple/swift-openapi-runtime
+    from: 1.12.2
+  OpenAPIURLSession:
+    url: https://github.com/apple/swift-openapi-urlsession
+    from: 1.3.2
 targets:
   MessageBoard:
     type: application
     platform: iOS
     sources:
       - path: MessageBoard
+    dependencies:
+      - package: OpenAPIRuntime
+      - package: OpenAPIURLSession
     settings:
       base:
         # kept from v1 (Dailies) so the app updates in place and stays paired

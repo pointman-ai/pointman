@@ -1,0 +1,6 @@
+# swift-openapi-generator's settings for the apps' API v1 client (ios/Tools/generate-v1-client.sh).
+generate:
+  - types
+  - client
+accessModifier: internal
+namingStrategy: idiomatic

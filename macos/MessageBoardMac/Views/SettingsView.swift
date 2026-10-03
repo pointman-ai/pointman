@@ -32,6 +32,7 @@ struct SettingsView: View {
             }
             ProfilePictureSection()
             MachinesSection()
+            SignedInAppsSection()
             VaultSection()
             Section("Notifications") {
                 Toggle("Banners for mentions, DMs and replies in your threads", isOn: $notify)

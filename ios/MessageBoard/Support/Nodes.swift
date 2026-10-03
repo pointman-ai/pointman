@@ -1,10 +1,10 @@
 import SwiftUI
 
 // Machines and their nodes (James's words, thread 1777 [1798]): a machine is the computer, and a
-// node is what runs agents on it. Today each machine has the Python node, which reports through
-// /api/status. Nodes on the stream (docs/dev/stream.md; boardsmith's Rust node) come from core's
-// list, GET /api/nodes, once core has it, and take over jobs one kind at a time, so a machine's row
-// says which node does what. Shared with the Mac.
+// node is what runs agents on it. Core lists them on API v1 (GET /v1/workspaces/{ws}/nodes): the
+// Python node, and nodes on the stream (docs/dev/stream.md; boardsmith's Rust node), which take
+// over jobs one kind at a time, so a machine's row says which node does what. A core without v1
+// leaves the Python nodes from /api/status. Shared with the Mac.
 
 /// One node, as core knows it.
 struct NodeInfo: Codable, Identifiable, Hashable {
@@ -63,6 +63,14 @@ enum Nodes {
 
     /// The machine a Python node runs on: the name it reports (its config's name), else its token's.
     static func machine(of a: AgentStatus) -> String { a.info.hostname ?? a.name }
+
+    /// A node from API v1 (GET /v1/workspaces/{ws}/nodes). A node not on the stream does every job
+    /// the others haven't taken, so its `kinds` are left out.
+    static func node(_ n: BoardV1.Node) -> NodeInfo {
+        let stream = n.via == "stream"
+        return NodeInfo(node: n.name, machine: n.machine ?? n.name, version: n.version, via: n.via ?? "http",
+                        kinds: stream ? (n.kinds ?? []) : nil, online: n.online, lastSeen: BoardV1.seconds(n.lastSeenAt))
+    }
 
     /// The Python node, from its heartbeat in /api/status.
     static func node(_ a: AgentStatus) -> NodeInfo {

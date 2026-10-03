@@ -500,3 +500,59 @@ TEST_RUNNER_MB_SERVER=http://127.0.0.1:8797 TEST_RUNNER_MB_TOKEN=mb_… \
 **Where the code and the docs disagree:**
 - **Unused API calls.** The iPhone app once had a fourth tab, **Dailies** (a media feed with projects and notes); the code now has three: Board, Inbox and Mac. `API.feed`, `projects`, `assets(project:…)`, `notes(open:)`, `syncs`, `messages(in:)`, `post(in:)` and `thread(_:)` are defined but no view calls them (`feed` only appears in `ImageSpeedTests`).
 - **Shared files.** `macos/README.md`'s list of shared files is shorter than `macos/project.yml`'s. It leaves out `Machines`, `SpawnCard`, `ProfilePicture`, `Vault`, `Presence`, `Charts/` and `Profiles/`.
+
+---
+
+## 12. API v1: moving the apps onto core's new API
+
+James (thread 868 [1673]): **API first.** The apps, `mb`, MCP and the nodes are all clients of one
+versioned API, `/v1` ([api-v1.md](api-v1.md); what core has built: [core.md](core.md)). The apps
+move onto it screen by screen. `/api` stays until every screen has moved and the new path is proven.
+
+### The client is generated from core's spec
+
+| Piece | Where |
+|---|---|
+| The spec, as the generator reads it | `ios/Tools/v1/openapi.json` (committed) |
+| The generated client and types | `ios/MessageBoard/Networking/V1/Generated/` (committed) |
+| The one way screens use it | `ios/MessageBoard/Networking/V1/BoardV1.swift` |
+| Regenerate | `ios/Tools/generate-v1-client.sh [path/to/swift-openapi-generator]` |
+| Generator settings | `ios/Tools/v1/openapi-generator-config.yaml` (types and client, internal, idiomatic names) |
+| Runtime | Swift packages `OpenAPIRuntime` and `OpenAPIURLSession` (both apps' `project.yml`) |
+
+- **Regenerate whenever core's `/v1` changes:** the script takes the spec straight from core's code
+  (`messageboard.server.v1.build(None).openapi()`), so no server is needed, and writes both committed
+  pieces. Building the apps needs neither core nor the generator.
+- **The generator** is Apple's `swift-openapi-generator`, release 1.13.1. Build it once:
+  `git clone --branch 1.13.1 https://github.com/apple/swift-openapi-generator`, then
+  `swift build -c release --product swift-openapi-generator`.
+- **Optional fields:** Pydantic writes them as `anyOf: [<type>, null]`, which the generator skips.
+  `ios/Tools/v1/normalize.py` turns each into its type and drops it from `required`, so the Swift
+  field is an optional that reads both a null and a missing value.
+
+### BoardV1: the rules every call follows
+
+- **The app's token on every request** (a middleware), never per call.
+- **Short names that stay put** (`me()`, `apps()`, `signOut(app:)`, `nodes(in:)`) even when the
+  generated operation names change.
+- **Core's errors** (`{"error": {"code", "message"}}`) become `BoardV1.Failure(status, code,
+  message)`. A screen checks the code (`not_found`, `forbidden`), and shows the message.
+- **Times** are RFC 3339 strings in the spec; `BoardV1.seconds(_:)` turns one into the seconds
+  since 1970 that the rest of the apps keep, for `Fmt.ago`.
+- **Tests without a server:** `StubTransport` answers from a closure (`BoardV1Tests` on the Mac).
+  `testAgainstACore` runs the client against a real core when `TEST_RUNNER_MB_SERVER` and
+  `TEST_RUNNER_MB_TOKEN` (a person's app token) are set, down to the workspace wall.
+
+### What's moved
+
+| Screen | Old | New | Status |
+|---|---|---|---|
+| Settings › Apps signed in as you | (none) | `GET /v1/apps`, `DELETE /v1/apps/{id}` | built; hidden on a core without `/v1` |
+| Machines: each machine's nodes | `GET /api/status` | `GET /v1/workspaces/{ws}/nodes` (the workspace from `GET /v1/me`) | built; `/api/status` still gives each Python node's publishing and disk |
+
+**Machines and their nodes** (`Support/Nodes.swift`): a machine is the computer and a node is what
+runs agents on it. Each machine's row lists its nodes when it has more than one, or one on the
+stream: which node, its version, online or not, and the jobs it does ("pings" for a stream node
+testing one, "everything else" for the Python node beside it). The list comes from API v1, where
+each node says how it reaches core (`via`: `stream` or `http`) and the jobs it has taken over
+(`kinds`); a core without v1 leaves the Python nodes from `/api/status`.

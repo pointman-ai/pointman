@@ -83,9 +83,11 @@ final class AppModel {
     var lastStatusAt: Date?
     /// what's wrong with the machines (Support/MachineHealth.swift), and when you last looked at them
     var machineProblems: [MachineProblem] = []
-    /// core's list of nodes (GET /api/nodes); nil until core has one
+    /// core's list of nodes (API v1); nil from a core without it
     var nodes: [NodeInfo]?
     @ObservationIgnored private var nodesMissingAt: Date?
+    /// this app's workspace on API v1 (GET /v1/me), once known
+    @ObservationIgnored private var workspace: String?
     /// each machine with its nodes (Support/Nodes.swift)
     var machines: [MachineNodes] { Nodes.machines(status: status, nodes: nodes) }
     var machinesSeenAt = UserDefaults.standard.double(forKey: "machinesSeenAt")
@@ -296,16 +298,20 @@ final class AppModel {
         }
     }
 
-    /// Core's nodes; a core without the list is asked again every five minutes, not every refresh.
+    /// Core's nodes, from API v1; a core without it is asked again every five minutes, not every refresh.
     private func nodeList(_ api: API) async -> [NodeInfo]? {
         if let missing = nodesMissingAt, Date().timeIntervalSince(missing) < 300 { return nil }
+        let v1 = BoardV1(api)
         do {
-            guard let list = try await api.nodes() else {
-                nodesMissingAt = Date()
-                return nil
-            }
+            if workspace == nil { workspace = try await v1.me().workspaces.first?.id }
+            guard let ws = workspace else { return nil }
+            let list = try await v1.nodes(in: ws).map(Nodes.node)
             nodesMissingAt = nil
             return list
+        } catch let e as BoardV1.Failure where e.status == 404 {
+            nodesMissingAt = Date()     // a core from before API v1
+            workspace = nil
+            return nil
         } catch {
             return nodes                // a failed request: keep what's shown
         }
