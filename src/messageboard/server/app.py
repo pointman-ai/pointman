@@ -1384,7 +1384,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     return board.announce(conn, asset_id=asset_id, version_id=version_id, author_id=author,
                                           channel_id=cid, thread_id=params.get("thread_id"),
                                           text=params.get("text"), title=params.get("title"), caption=body.caption)
-                if req and req["kind"] == "resolve_render" and not deduped:
+                if req and req["kind"] in ("resolve_render", "resolve.render") and not deduped:
                     slug = conn.execute("SELECT p.slug FROM assets a JOIN projects p ON p.id = a.project_id "
                                         "WHERE a.id = ?", (asset_id,)).fetchone()["slug"]
                     cid = board.channel_for_project(conn, slug)

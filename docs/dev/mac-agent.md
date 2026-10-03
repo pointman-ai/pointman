@@ -23,6 +23,7 @@ covers one area per file.
 | `sequences.py` | Numbered frame sequences published as one video |
 | `blender.py`, `blender_job.py` | 3D: headless Blender renders a preview and exports a USDZ |
 | `resolve.py` | `ResolveBridge`: DaVinci Resolve's scripting API |
+| `extensions.py` | `ResolveViaExtension`: the same calls, answered by the Resolve extension's process (`extensions = ["resolve"]`) |
 | `wake.py` | `Waker`: starts Claude Code / Codex / Gemini runs for mentioned agents; `wake.toml` |
 | `sessions.py` | Live Claude Code sessions, and finding the session behind a tool call |
 | `usage.py` | Token use and working time read from transcripts |
@@ -136,6 +137,8 @@ The timers in the main loop are only a safety net. A share from the app gets cla
 | `upload_parallel` | 16 | Presigned parts in flight per upload |
 | `upload_part_mb` | 8 | Part size in MiB |
 | `light_workers` | 6 | Light publishing threads |
+| `extensions` | `[]` | Extensions run in their own process instead of built-in code: `["resolve"]` moves the Resolve bridge out ([Extensions](extensions.md#on-the-python-node-today)) |
+| `extensions_dir` | `~/.local/share/message-board/extensions` | Where they're installed, one folder per extension |
 
 `DEFAULT_IGNORE` skips dotfiles and dot-folders, `__pycache__`, `node_modules`, `*.egg-info`, `site-packages`, app and
 project bundles (`*.app`, `*.fcpbundle`, `*.logicx`, `*.cmproj`, …), Blender backups (`*.blend1`, `*.blend@`), `~*`
@@ -289,6 +292,8 @@ failure. The heartbeat carries the 5 latest failures.
 - `resolve = true` and dailies on, on a Mac.
 
 Every call happens on the single `resolve` thread, because the API isn't safe across threads.
+With `extensions = ["resolve"]`, the same calls go to the Resolve extension's process, which keeps
+them on its own single `resolve` lane ([Extensions](extensions.md)).
 
 | Job | Trigger | Steps |
 |---|---|---|

@@ -1,0 +1,90 @@
+"""The Blender extension (extensions/blender), with the real Blender headless on a tiny scene.
+Skipped where Blender isn't installed."""
+
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+from messageboard.extensions.host import ExtensionError, ExtensionHost
+
+ROOT = Path(__file__).resolve().parents[1]
+BLENDER = "/Applications/Blender.app/Contents/MacOS/Blender"
+pytestmark = pytest.mark.skipif(not Path(BLENDER).exists(), reason="Blender isn't installed")
+
+MAKE = """
+import bpy, sys
+scene = bpy.context.scene
+scene.render.engine = "BLENDER_WORKBENCH"
+scene.render.resolution_x, scene.render.resolution_y = 64, 36
+scene.frame_start, scene.frame_end = 1, int(sys.argv[-2])
+scene.render.image_settings.file_format = "PNG"
+scene.render.filepath = "//frames/####"
+bpy.ops.wm.save_as_mainfile(filepath=sys.argv[-1])
+"""
+
+
+def make_blend(folder: Path, frames: int) -> Path:
+    blend = folder / "tiny.blend"
+    subprocess.run([BLENDER, "-b", "--factory-startup", "--python-expr", MAKE, "--", str(frames), str(blend)],
+                   check=True, capture_output=True, timeout=120)
+    return blend
+
+
+@pytest.fixture
+def blender(tmp_path):
+    host = ExtensionHost(ROOT / "extensions" / "blender", node="studio", machine="studio",
+                         state_dir=tmp_path / "state", settings={"blender_path": BLENDER})
+    host.start()
+    assert host.wait_ready(), host.error
+    yield host
+    host.stop()
+
+
+def test_render_keeps_frames_already_there(blender, tmp_path):
+    blend = make_blend(tmp_path, 4)
+    seen = []
+    res = blender.run("blender.render", {"file": str(blend)}, timeout=300,
+                      progress=lambda f, stage, d: seen.append(d))
+    folder = tmp_path / "frames"
+    assert sorted(p.name for p in folder.iterdir()) == ["0001.png", "0002.png", "0003.png", "0004.png"]
+    assert res.result["rendered"] == 4 and res.result["kept"] == 0 and res.result["missing"] == []
+    out = res.main("sequence")
+    assert out.path == folder and out.meta["frames"] == [1, 2, 3, 4]
+    assert seen and seen[-1]["frames_total"] == 4
+
+    # frame 3 rendered elsewhere meanwhile is kept; a stale empty placeholder counts as claimed
+    (folder / "0002.png").unlink()
+    (folder / "0004.png").write_bytes(b"")
+    again = blender.run("blender.render", {"file": str(blend), "frames": "1-4"}, timeout=300).result
+    assert again["rendered"] == 1 and again["kept"] == 2 and again["claimed_elsewhere"] == [4]
+
+
+def test_render_into_a_folder_and_frames(blender, tmp_path):
+    blend = make_blend(tmp_path, 10)
+    out = tmp_path / "out"
+    res = blender.run("blender.render", {"file": str(blend), "frames": "2,5-6", "output": str(out)}, timeout=300)
+    assert sorted(p.name for p in out.iterdir()) == ["0002.png", "0005.png", "0006.png"]
+    assert res.result["device"] == "BLENDER_WORKBENCH"
+
+
+def test_cancel_clears_its_placeholder(blender, tmp_path):
+    blend = make_blend(tmp_path, 5000)
+    t0 = time.monotonic()
+    with pytest.raises(ExtensionError) as e:
+        blender.run("blender.render", {"file": str(blend)}, timeout=300,
+                    cancelled=lambda: time.monotonic() - t0 > 5)
+    assert e.value.cancelled
+    frames = list((tmp_path / "frames").iterdir())
+    assert frames and all(p.stat().st_size > 0 for p in frames)      # no empty claim left behind
+
+
+def test_status_and_mistakes(blender, tmp_path):
+    deadline = time.monotonic() + 60
+    while "blender.status" not in blender.events and time.monotonic() < deadline:
+        time.sleep(0.2)
+    st = blender.events["blender.status"]
+    assert st["installed"] and st["version"] and st["path"] == BLENDER
+    with pytest.raises(ExtensionError, match="no file"):
+        blender.run("blender.render", {"file": str(tmp_path / "missing.blend")})

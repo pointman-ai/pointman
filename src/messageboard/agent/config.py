@@ -88,6 +88,10 @@ class AgentConfig:
     upload_part_mb: int = 8
     light_workers: int = 6       # images, audio, pages published side by side (video/3D: one at a time);
                                  # 1 -> 6 at once: 0.27 -> 1.7 MB/s for a folder of images (bench/results)
+    # extensions run in their own processes instead of the node's built-in code (docs/dev/extensions.md):
+    # ["resolve"] moves the Resolve bridge out. Each is a folder <extensions_dir>/<id> with extension.toml
+    extensions: list[str] = field(default_factory=list)
+    extensions_dir: str = "~/.local/share/message-board/extensions"
 
     # ---------------------------------------------------------------- rules
 
@@ -133,7 +137,8 @@ def load(path: Path = CONFIG_PATH) -> AgentConfig:
     cfg.name = d.get("name", os.uname().nodename.split(".")[0])
     cfg.video = base
     for key in ("stable_seconds", "scan_interval", "notes_file", "min_free_gb", "resolve", "blender", "keep_awake", "dailies",
-                "auto_render_idle_minutes", "upload_parallel", "upload_part_mb", "admin_token", "light_workers"):
+                "auto_render_idle_minutes", "upload_parallel", "upload_part_mb", "admin_token", "light_workers",
+                "extensions", "extensions_dir"):
         if key in d:
             setattr(cfg, key, d[key])
     if "ignore" in d:

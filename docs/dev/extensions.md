@@ -149,7 +149,7 @@ and the extension's process.
 | Method | Direction | Params | Answer |
 |---|---|---|---|
 | `initialize` | node → ext | `protocol`, `node`, `machine`, `settings`, `work_dir`, `state_dir` | `{version, status}` |
-| `command.start` | node → ext | `id`, `kind`, `params`, `checkpoint` (when resuming) | `{accepted: true}`, at once |
+| `command.start` | node → ext | `id`, `kind`, `params`, `work` (its folder), `checkpoint` (when resuming) | `{accepted: true}`, at once; the same `id` again is the same command |
 | `command.cancel` | node → ext | `id` | `{}` |
 | `settings.changed` | node → ext | `settings` | `{}` |
 | `secret.get` | ext → node | `name` (one of `permissions.secrets`) | `{value}`, opened through a one-use ticket; any other name is refused |
@@ -170,6 +170,53 @@ and the extension's process.
 - **Resuming:** the node keeps each running command's last checkpoint in its state folder. After a
   restart, core sends the command again (the stream replays running commands) and the node starts
   it with that checkpoint.
+- **A crash** fails the commands in flight with `retry`, and the node starts the process again
+  after 1 s, doubling to a minute while it keeps failing. A command asked for while it's restarting
+  waits for it.
+- **The environment** is the node's `PATH`, `HOME`, `USER`, language and temp settings, never its
+  tokens. A Python extension also gets `mb_extension`, the runtime below, on its path.
+
+### Writing one in Python
+
+[`mb_extension`](../../src/messageboard/extensions/sdk/mb_extension.py) is the extension side, standard
+library only, shipped by the node:
+
+```python
+from mb_extension import Extension, Retry
+
+ext = Extension()            # reads extension.toml beside the package
+
+@ext.command("resolve.still")
+def still(job):              # job.params, job.work, job.checkpoint, job.cancelled
+    path, info = bridge.still(job.work)
+    job.output(path, kind="image", meta=info)
+    return info              # -> done; raise Retry("Resolve isn't open") -> failed, worth retrying
+
+ext.every(10, poll_status, lane="resolve")   # between the lane's commands, on its thread
+ext.run()
+```
+
+`job.progress(fraction, stage, **detail)`, `job.save(state)` (a checkpoint) and
+`ext.event(name, data)` (sent only when it changed) are the rest.
+
+## On the Python node today
+
+The Mac's Python node can run the Resolve extension instead of its built-in bridge, behind a switch,
+until the Rust node takes extensions over
+([`agent/extensions.py`](../../src/messageboard/agent/extensions.py),
+[`extensions/host.py`](../../src/messageboard/extensions/host.py)).
+
+- **The switch:** `extensions = ["resolve"]` in `agent.toml`. The daemon's Resolve thread, requests
+  from the phone, auto renders, publishing and markers all work as before; only the calls into
+  Resolve go to the extension's process. If the extension can't be found, the node logs why and
+  keeps the built-in bridge.
+- **Installing it (until signed packages):** link the package into the extensions folder,
+  `ln -s ~/Documents/message-board-deploy/extensions/resolve ~/.local/share/message-board/extensions/resolve`
+  (`extensions_dir` in `agent.toml` moves the folder).
+- **Its log and state:** `~/Library/Application Support/message-board/agent/extensions/resolve/`
+  (`extension.log`, checkpoints, work folders).
+- **Tests** run it against a stand-in for Resolve (`tests/fake_resolve`): status, renders, stills,
+  markers, cancelling, Resolve missing, crashes, restarts and resuming from a checkpoint.
 
 ### On the stream
 
@@ -217,8 +264,8 @@ shipwright's part; what it needs from the manifest:
 
 | Integration | Kind | Today | First step |
 |---|---|---|---|
-| **DaVinci Resolve** | `extension` | Built into the Mac's Python node: `agent/resolve.py` renders timeline previews and stills, mirrors notes as markers | Moves out first: the same bridge as an extension process, behind a switch, with the old path kept until it's proven |
-| **Blender** | `extension` | `agent/blender.py` turns 3D files into a preview and USDZ; scene's renders run by hand | `blender.preview` (today's code), then `blender.render`: background, resumable, split across machines, live progress per GPU, pause from the phone (scene, [1821]) |
+| **DaVinci Resolve** | `extension` | **Built** ([`extensions/resolve`](../../extensions/resolve)): the bridge from `agent/resolve.py` as its own process, with renders, stills, markers and a status event. The Python node runs it behind `extensions = ["resolve"]` and also takes the `resolve.render` and `resolve.still` kinds | Turn it on for the Mac with Resolve open and compare it with the built-in bridge; then the built-in bridge goes |
+| **Blender** | `extension` | **Built** ([`extensions/blender`](../../extensions/blender)): `blender.render` keeps frames already on disk, claims each frame with Blender's placeholder (so machines can share a range), resumes after a stop, cancels without leaving a claim behind, and reports frames, seconds a frame, ETA and device. `blender.preview` is today's preview and USDZ. `blender.status` lists GPUs and what else is using them | Core splits one render across machines; the phone's queue controls and a contact sheet per job (loupe); run on nixos (OptiX) |
 | **Spacesheep** | `mcp` | Sessions sign in at a terminal; woken runs don't get it | Sign-in through core (PRD step 5), and the node hands its servers to the agents granted them |
 | **Claude Design** | `login` | Comes with the claude.ai login; interactive sessions have Artifact and DesignSync, headless runs only DesignSync | The node reports it per session ("can make designs"); designs posted as pages. Shape with loupe |
 | **GitHub** | `service` | Links drawn as pills; `gh` on nodes with James's login | A GitHub App: signed webhooks into core post PRs, reviews, CI and releases into the threads that follow a repo; pills show live state |

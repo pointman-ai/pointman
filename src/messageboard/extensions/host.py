@@ -1,0 +1,378 @@
+"""The node's side of an extension (docs/dev/extensions.md, "Running an extension"): start its
+process, speak JSON-RPC to it over stdio, run commands, keep its latest events, and start it again
+if it dies.
+
+The Python node uses this behind a switch (agent.toml `extensions = ["resolve"]`); boardsmith's
+Rust node speaks the same protocol to the same extensions.
+"""
+
+from __future__ import annotations
+
+import itertools
+import json
+import logging
+import os
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from jsonschema import Draft202012Validator
+
+from .manifest import Manifest, load
+
+log = logging.getLogger(__name__)
+
+PROTOCOL = 1
+SDK = Path(__file__).with_name("sdk")
+# what an extension's process inherits from the node; never the board's tokens
+ENV_KEEP = ("PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "PYTHONUTF8")
+LOG_MAX = 5 << 20
+
+
+class ExtensionError(RuntimeError):
+    def __init__(self, message: str, *, retry: bool = False, cancelled: bool = False):
+        super().__init__(message)
+        self.retry = retry
+        self.cancelled = cancelled
+
+
+@dataclass
+class Output:
+    path: Path
+    kind: str
+    role: str = "main"
+    meta: dict = field(default_factory=dict)
+
+
+@dataclass
+class Result:
+    outputs: list[Output]
+    result: Any
+
+    def main(self, kind: str | None = None) -> Output:
+        for o in self.outputs:
+            if o.role == "main" and (kind is None or o.kind == kind):
+                return o
+        raise ExtensionError(f"the extension made no {kind or 'main'} output")
+
+
+@dataclass
+class _Run:
+    id: str
+    progress: Callable[[float | None, str | None, dict], None] | None
+    outputs: list[Output] = field(default_factory=list)
+    done: threading.Event = field(default_factory=threading.Event)
+    result: Any = None
+    error: ExtensionError | None = None
+    last_progress: float = 0.0
+
+
+def find(extensions_dir: Path, ext_id: str) -> Path:
+    """The installed extension's folder: `<dir>/<id>` holding extension.toml, or the newest
+    `<dir>/<id>/<version>`."""
+    base = Path(extensions_dir).expanduser() / ext_id
+    if (base / "extension.toml").exists():
+        return base
+    versions = sorted((p for p in base.glob("*") if (p / "extension.toml").exists()),
+                      key=lambda p: [int(x) if x.isdigit() else 0 for x in p.name.split(".")])
+    if not versions:
+        raise ExtensionError(f"extension {ext_id} isn't installed in {base.parent}")
+    return versions[-1]
+
+
+class ExtensionHost:
+    def __init__(self, root: Path, *, node: str, machine: str, state_dir: Path, settings: dict | None = None,
+                 env: dict[str, str] | None = None, on_event: Callable[[str, dict], None] | None = None,
+                 node_version: str = "0.1.0"):
+        self.root = Path(root)
+        self.manifest: Manifest = load(self.root)
+        self.id = self.manifest.extension.id
+        if not self.manifest.works_with(node_version):
+            raise ExtensionError(f"{self.id} needs node {self.manifest.extension.node}, this is {node_version}")
+        self.node, self.machine = node, machine
+        self.state_dir = Path(state_dir) / "extensions" / self.id
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.work_dir = self.state_dir / "work"
+        self.settings = settings or {}
+        self.extra_env = env or {}
+        self.on_event = on_event
+        self.events: dict[str, dict] = {}
+        self.state = "off"           # off | starting | running | failed
+        self.error: str | None = None
+        self._proc: subprocess.Popen | None = None
+        self._ids = itertools.count(1)
+        self._pending: dict[int, list] = {}      # request id -> [Event, result, error, stopped]
+        self._runs: dict[str, _Run] = {}
+        self._write = threading.Lock()
+        self._stop = threading.Event()
+        self._started = threading.Event()
+        self._checkpoints_path = self.state_dir / "checkpoints.json"
+        self._supervisor: threading.Thread | None = None
+        self._reader: threading.Thread | None = None
+
+    # ------------------------------------------------------------ the process
+
+    def _argv(self) -> list[str]:
+        argv = list(self.manifest.run.command)
+        if self.manifest.run.runtime.startswith("python") and argv[0] in ("python", "python3"):
+            argv[0] = sys.executable
+        return argv
+
+    def _env(self) -> dict[str, str]:
+        env = {k: os.environ[k] for k in ENV_KEEP if k in os.environ}
+        env["PYTHONUNBUFFERED"] = "1"
+        env["PYTHONPATH"] = os.pathsep.join([str(self.root), str(SDK)])
+        env.update(self.extra_env)
+        return env
+
+    def _log_file(self):
+        path = self.state_dir / "extension.log"
+        if path.exists() and path.stat().st_size > LOG_MAX:
+            path.replace(path.with_suffix(".log.1"))
+        return open(path, "ab")
+
+    def start(self) -> None:
+        """Start the process and keep it running until stop()."""
+        if self._supervisor is None:
+            self._supervisor = threading.Thread(target=self._supervise, name=f"ext-{self.id}", daemon=True)
+            self._supervisor.start()
+
+    def wait_ready(self, timeout: float = 20) -> bool:
+        return self._started.wait(timeout)
+
+    def _spawn(self) -> subprocess.Popen:
+        self.state = "starting"
+        with self._log_file() as errlog:
+            proc = subprocess.Popen(self._argv(), cwd=self.root, env=self._env(), stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=errlog)
+        self._proc = proc
+        self._reader = threading.Thread(target=self._read, args=(proc,), name=f"ext-{self.id}-read", daemon=True)
+        self._reader.start()
+        info = self._request("initialize", {
+            "protocol": PROTOCOL, "node": self.node, "machine": self.machine, "settings": self.settings,
+            "work_dir": str(self.work_dir), "state_dir": str(self.state_dir)}, timeout=20)
+        if info.get("protocol") != PROTOCOL:
+            raise ExtensionError(f"{self.id} speaks protocol {info.get('protocol')}, the node {PROTOCOL}")
+        self.state, self.error = "running", None
+        self._started.set()
+        log.info("extension %s %s running (pid %s)", self.id, info.get("version"), proc.pid)
+        return proc
+
+    def _supervise(self) -> None:
+        delay = 1.0
+        while not self._stop.is_set():
+            started = time.monotonic()
+            try:
+                proc = self._spawn()
+                proc.wait()
+                self._reader.join(5)      # what it said last (a checkpoint, done) is read before anything fails
+                if self._stop.is_set():
+                    break
+                self.error = f"exited with code {proc.returncode}"
+            except Exception as e:  # noqa: BLE001 - try again after a pause
+                self.error = str(e)
+                if self._proc and self._proc.poll() is None:
+                    self._proc.kill()
+            self.state = "failed"
+            self._started.clear()
+            self._fail_all(ExtensionError(f"{self.id} stopped: {self.error}", retry=True))
+            log.warning("extension %s stopped (%s); starting it again in %.0f s", self.id, self.error, delay)
+            delay = 1.0 if time.monotonic() - started > 60 else min(delay * 2, 60.0)
+            self._stop.wait(delay)
+        self.state = "off"
+
+    def stop(self, timeout: float = 5) -> None:
+        self._stop.set()
+        proc = self._proc
+        if proc and proc.poll() is None:
+            try:
+                self._request("shutdown", {}, timeout=2)
+            except ExtensionError:
+                pass
+            try:
+                proc.stdin.close()
+                proc.wait(timeout)
+            except (OSError, subprocess.TimeoutExpired):
+                proc.kill()
+        self._fail_all(ExtensionError(f"{self.id} was stopped", retry=True))
+
+    # ------------------------------------------------------------ JSON-RPC
+
+    def _send(self, obj: dict) -> None:
+        proc = self._proc
+        if proc is None or proc.poll() is not None:
+            raise ExtensionError(f"{self.id} isn't running", retry=True)
+        data = (json.dumps(obj, separators=(",", ":")) + "\n").encode()
+        with self._write:
+            try:
+                proc.stdin.write(data)
+                proc.stdin.flush()
+            except OSError as e:
+                raise ExtensionError(f"{self.id} isn't running: {e}", retry=True) from None
+
+    def _request(self, method: str, params: dict, timeout: float = 30) -> Any:
+        rid = next(self._ids)
+        slot = self._pending[rid] = [threading.Event(), None, None, False]
+        try:
+            self._send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
+            if not slot[0].wait(timeout):
+                raise ExtensionError(f"{self.id} didn't answer {method} in {timeout:.0f} s", retry=True)
+        finally:
+            self._pending.pop(rid, None)
+        if slot[3]:
+            raise ExtensionError(f"{self.id} stopped before answering {method}", retry=True)
+        if slot[2] is not None:
+            raise ExtensionError(f"{self.id}: {slot[2]}")
+        return slot[1]
+
+    def _read(self, proc: subprocess.Popen) -> None:
+        for raw in proc.stdout:
+            try:
+                msg = json.loads(raw)
+            except json.JSONDecodeError:
+                log.warning("extension %s wrote something that isn't JSON: %r", self.id, raw[:200])
+                continue
+            if "method" not in msg:
+                slot = self._pending.get(msg.get("id"))
+                if slot:
+                    slot[1] = msg.get("result")
+                    slot[2] = (msg.get("error") or {}).get("message") if "error" in msg else None
+                    slot[0].set()
+                continue
+            try:
+                self._notification(msg["method"], msg.get("params") or {})
+            except Exception:  # noqa: BLE001 - one bad message mustn't stop the reader
+                log.exception("extension %s: bad %s", self.id, msg.get("method"))
+        # gone: nothing more is sent to it, and run() waits for the restart
+        self._started.clear()
+        if not self._stop.is_set():
+            self.state = "failed"
+        for slot in list(self._pending.values()):
+            slot[3] = True
+            slot[0].set()
+
+    def _notification(self, method: str, p: dict) -> None:
+        if method == "event":
+            name = str(p.get("name", ""))
+            if not name.startswith(f"{self.id}."):
+                return
+            self.events[name] = p.get("data") or {}
+            if self.on_event:
+                self.on_event(name, self.events[name])
+            return
+        if method == "checkpoint":      # kept even if no one's waiting: the command resumes from it
+            self._save_checkpoint(str(p.get("id")), p.get("state"))
+            return
+        run = self._runs.get(str(p.get("id")))
+        if run is None:
+            return
+        if method == "progress":
+            now = time.monotonic()
+            if run.progress and now - run.last_progress >= 1.0:
+                run.last_progress = now
+                run.progress(p.get("fraction"), p.get("stage"), p.get("detail") or {})
+        elif method == "output":
+            run.outputs.append(Output(Path(p["path"]), p["kind"], p.get("role") or "main", p.get("meta") or {}))
+        elif method == "done":
+            run.result = p.get("result")
+            run.done.set()
+        elif method == "failed":
+            run.error = ExtensionError(p.get("error") or "failed", retry=bool(p.get("retry")),
+                                       cancelled=bool(p.get("cancelled")))
+            run.done.set()
+
+    def _fail_all(self, error: ExtensionError) -> None:
+        for run in list(self._runs.values()):
+            if not run.done.is_set():
+                run.error = error
+                run.done.set()
+
+    # ------------------------------------------------------------ checkpoints
+
+    def _checkpoints(self) -> dict:
+        try:
+            return json.loads(self._checkpoints_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def _save_checkpoint(self, cid: str, state: Any) -> None:
+        with self._write:
+            cps = self._checkpoints()
+            if state is None:
+                cps.pop(cid, None)
+            else:
+                cps[cid] = state
+            tmp = self._checkpoints_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(cps), encoding="utf-8")
+            tmp.replace(self._checkpoints_path)
+
+    # ------------------------------------------------------------ commands
+
+    def run(self, kind: str, params: dict | None = None, *, work: Path | None = None, cid: str | None = None,
+            progress: Callable[[float | None, str | None, dict], None] | None = None,
+            cancelled: Callable[[], bool] | None = None, timeout: float | None = None,
+            start_timeout: float = 30) -> Result:
+        """Run one command and wait for it. Raises ExtensionError (with `retry` when it's worth
+        asking again later, `cancelled` when it was)."""
+        command = self.manifest.command(kind)
+        if command is None:
+            raise ExtensionError(f"{kind} isn't a command of {self.id}")
+        problem = next(Draft202012Validator(command.params).iter_errors(params or {}), None)
+        if problem is not None:
+            raise ExtensionError(f"{kind}: {problem.message}")
+        if not self.wait_ready(start_timeout):
+            raise ExtensionError(f"{self.id} isn't running: {self.error or 'starting'}", retry=True)
+        cid = cid or f"local-{time.time_ns()}"
+        work = Path(work) if work else self.work_dir / cid
+        run = self._runs[cid] = _Run(cid, progress)
+        checkpoint = self._checkpoints().get(cid)
+        deadline = time.monotonic() + timeout if timeout else None
+        start = {"id": cid, "kind": kind, "params": params or {}, "work": str(work), "checkpoint": checkpoint}
+        try:
+            try:
+                self._request("command.start", start)
+            except ExtensionError as e:
+                # it died just before: once it's back, ask again (the id makes a repeat harmless)
+                if not e.retry or run.done.is_set() or not self._restarted(start_timeout):
+                    raise
+                self._request("command.start", start)
+            asked_cancel = False
+            while not run.done.wait(1.0):
+                if not asked_cancel and cancelled and cancelled():
+                    asked_cancel = True
+                    self._request("command.cancel", {"id": cid}, timeout=10)
+                if deadline and time.monotonic() > deadline:
+                    self._request("command.cancel", {"id": cid}, timeout=10)
+                    raise ExtensionError(f"{kind} took longer than {timeout:.0f} s", retry=True)
+        finally:
+            self._runs.pop(cid, None)
+        if run.error is not None:
+            if not run.error.retry:
+                self._save_checkpoint(cid, None)
+            raise run.error
+        self._save_checkpoint(cid, None)
+        return Result(run.outputs, run.result)
+
+    def _restarted(self, timeout: float) -> bool:
+        end = time.monotonic() + timeout
+        while time.monotonic() < end and not self._stop.is_set():
+            proc = self._proc
+            if self._started.is_set() and proc is not None and proc.poll() is None:
+                return True
+            time.sleep(0.05)
+        return False
+
+    def change_settings(self, settings: dict) -> None:
+        self.settings = settings
+        if self.state == "running":
+            self._request("settings.changed", {"settings": settings})
+
+    def status(self) -> dict:
+        """What the node reports for it: in `hello` and under the machine in the apps."""
+        return {"id": self.id, "version": self.manifest.extension.version, "state": self.state,
+                "error": self.error, "events": self.events}

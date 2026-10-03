@@ -30,12 +30,14 @@ from pathlib import Path
 import watchfiles
 
 from .. import __version__
+from ..extensions.host import ExtensionError
 from . import pages, sequences, vault
 from . import machine as agent_machine
 from . import sessions as agent_sessions
 from . import usage as agent_usage
 from .client import Client, ServerError
 from .config import CACHE_DIR, MAC, STATE_DIR, AgentConfig, kind_of
+from .extensions import ResolveViaExtension
 from .publisher import Publisher
 from .resolve import ResolveBridge, ResolveUnavailable, hid_idle_seconds, snapshot_digest
 from .state import State
@@ -83,6 +85,11 @@ class Agent:
         self.state = State(STATE_DIR / "state.db")
         self.publisher = Publisher(cfg, self.client, self.state)
         self.bridge = ResolveBridge() if cfg.resolve and ResolveBridge.installed() else None
+        if cfg.resolve and "resolve" in cfg.extensions:
+            try:
+                self.bridge = ResolveViaExtension(cfg, STATE_DIR)
+            except (ExtensionError, ValueError) as e:     # not installed, or a bad manifest
+                log.warning("the Resolve extension can't start (%s): using the built-in bridge", e)
         self.secret_key = None          # this machine's key for secrets (setup_secrets)
         self.stop = threading.Event()
         self.lock = threading.Lock()
@@ -556,7 +563,8 @@ class Agent:
     def poll_requests(self) -> None:
         kinds = ["publish", "rescan"] if self.cfg.dailies else []
         if self.bridge and self.resolve_status.get("connected"):
-            kinds += ["resolve_render", "resolve_still"]
+            # the apps' kinds, and the Resolve extension's own (its manifest's, as agents' tools ask)
+            kinds += ["resolve_render", "resolve_still", "resolve.render", "resolve.still"]
         if self.secret_key is not None:
             kinds += ["secret_read", "secret_save", "secret_reseal"]
         kinds += ["spawn", "despawn", "rename_agent"]
@@ -603,9 +611,9 @@ class Agent:
                 self.client.update_request(req["id"], message="queued on the Mac")
             else:
                 self._finish(req, "done", "Already being published; it'll show up on the board shortly")
-        elif kind in ("resolve_render", "resolve_still"):
+        elif kind in ("resolve_render", "resolve_still", "resolve.render", "resolve.still"):
             self.client.update_request(req["id"], message="waiting for Resolve")
-            self.enqueue(Job(kind, request=req, params=params))
+            self.enqueue(Job(kind.replace(".", "_"), request=req, params=params))
         elif kind in ("secret_read", "secret_save", "secret_reseal"):
             self.handle_secret(req)
         elif kind == "spawn":
@@ -1149,6 +1157,8 @@ class Agent:
                 pass
             if self._caffeinate:
                 self._caffeinate.terminate()
+            if hasattr(self.bridge, "close"):
+                self.bridge.close()
 
 
 def exit_after(seconds: float) -> threading.Timer:
