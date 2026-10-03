@@ -22,6 +22,7 @@ a thread of its own.
 
 from __future__ import annotations
 
+import itertools
 import json
 import queue
 import sys
@@ -93,6 +94,8 @@ class Extension:
         self._events: dict[str, str] = {}
         self._out = threading.Lock()
         self._stop = threading.Event()
+        self._calls = itertools.count(1)
+        self._answers: dict[str, list] = {}       # our request id -> [Event, result, error]
 
     # ------------------------------------------------------------ declaring
 
@@ -138,6 +141,24 @@ class Extension:
             return
         self._events[name] = key
         self.notify("event", name=name, data=data)
+
+    def secret(self, name: str, timeout: float = 30) -> str:
+        """A vault secret this extension may use (one of permissions.secrets), opened by the node
+        when it's needed. Never kept in settings or on disk."""
+        return self._call("secret.get", {"name": name}, timeout)["value"]
+
+    def _call(self, method: str, params: dict, timeout: float) -> dict:
+        rid = f"x{next(self._calls)}"
+        slot = self._answers[rid] = [threading.Event(), None, None]
+        try:
+            self._send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
+            if not slot[0].wait(timeout):
+                raise RuntimeError(f"the node didn't answer {method}")
+        finally:
+            self._answers.pop(rid, None)
+        if slot[2] is not None:
+            raise RuntimeError(slot[2])
+        return slot[1] or {}
 
     def log(self, *args) -> None:
         print(*args, file=sys.stderr, flush=True)
@@ -251,6 +272,13 @@ class Extension:
                 self.log(f"not JSON: {line[:200]}")
                 continue
             method, rid = msg.get("method"), msg.get("id")
+            if method is None:            # the node answering one of ours
+                slot = self._answers.get(str(rid))
+                if slot:
+                    slot[1] = msg.get("result")
+                    slot[2] = (msg.get("error") or {}).get("message") if "error" in msg else None
+                    slot[0].set()
+                continue
             fn = methods.get(method)
             if fn is None:
                 if rid is not None:

@@ -88,7 +88,7 @@ def find(extensions_dir: Path, ext_id: str) -> Path:
 class ExtensionHost:
     def __init__(self, root: Path, *, node: str, machine: str, state_dir: Path, settings: dict | None = None,
                  env: dict[str, str] | None = None, on_event: Callable[[str, dict], None] | None = None,
-                 node_version: str = "0.1.0"):
+                 secrets: Callable[[str], str] | None = None, node_version: str = "0.1.0"):
         self.root = Path(root)
         self.manifest: Manifest = load(self.root)
         self.id = self.manifest.extension.id
@@ -101,6 +101,7 @@ class ExtensionHost:
         self.settings = settings or {}
         self.extra_env = env or {}
         self.on_event = on_event
+        self.secrets = secrets           # opens a vault secret by name (the node's vault)
         self.events: dict[str, dict] = {}
         self.state = "off"           # off | starting | running | failed
         self.error: str | None = None
@@ -244,6 +245,9 @@ class ExtensionHost:
                     slot[2] = (msg.get("error") or {}).get("message") if "error" in msg else None
                     slot[0].set()
                 continue
+            if "id" in msg:              # the extension asking the node something
+                threading.Thread(target=self._answer, args=(msg,), daemon=True).start()
+                continue
             try:
                 self._notification(msg["method"], msg.get("params") or {})
             except Exception:  # noqa: BLE001 - one bad message mustn't stop the reader
@@ -255,6 +259,25 @@ class ExtensionHost:
         for slot in list(self._pending.values()):
             slot[3] = True
             slot[0].set()
+
+    def _answer(self, msg: dict) -> None:
+        method, p = msg["method"], msg.get("params") or {}
+        try:
+            if method != "secret.get":
+                raise ExtensionError(f"no method {method}")
+            name = str(p.get("name", ""))
+            if name not in self.manifest.permissions.secrets:
+                raise ExtensionError(f"{self.id} may not use the secret {name!r}: it isn't in its permissions")
+            if self.secrets is None:
+                raise ExtensionError("this node can't open secrets for extensions")
+            reply = {"result": {"value": self.secrets(name)}}
+            log.info("extension %s used the secret %s", self.id, name)
+        except Exception as e:  # noqa: BLE001 - the extension gets the reason, never a value
+            reply = {"error": {"code": -32000, "message": str(e)}}
+        try:
+            self._send({"jsonrpc": "2.0", "id": msg["id"], **reply})
+        except ExtensionError:
+            pass
 
     def _notification(self, method: str, p: dict) -> None:
         if method == "event":

@@ -165,6 +165,14 @@ title = "Echo"
 params = { type = "object" }
 lane = "one"
 
+[permissions]
+secrets = ["demo_token"]
+
+[[commands]]
+kind = "demo.secret"
+title = "Secret"
+params = { type = "object", properties = { name = { type = "string" } } }
+
 [[commands]]
 kind = "demo.crash"
 title = "Crash"
@@ -191,6 +199,10 @@ ticks = [0]
 def echo(job):
     return {"params": job.params, "greeting": ext.settings["greeting"], "lane": threading.current_thread().name,
             "has_token": any("TOKEN" in k for k in os.environ)}
+
+@ext.command("demo.secret")
+def secret(job):
+    return {"value": ext.secret(job.params["name"])}
 
 @ext.command("demo.crash")
 def crash(job):
@@ -224,7 +236,8 @@ def demo(tmp_path, monkeypatch):
     monkeypatch.setenv("MB_TEST_TOKEN", "secret")
     events = []
     host = ExtensionHost(root, node="n", machine="m", state_dir=tmp_path / "state",
-                         on_event=lambda name, data: events.append((name, data)))
+                         on_event=lambda name, data: events.append((name, data)),
+                         secrets=lambda name: f"sealed-{name}")
     host.start()
     assert host.wait_ready(), host.error
     yield host, events
@@ -238,6 +251,13 @@ def test_runtime_basics(demo):
     assert wait_for(lambda: len(events) >= 2)
     time.sleep(0.5)
     assert events == [("demo.ticks", {"n": 1}), ("demo.ticks", {"n": 2})]    # only when it changed
+
+
+def test_secrets_by_name_and_only_its_own(demo):
+    host, _ = demo
+    assert host.run("demo.secret", {"name": "demo_token"}).result == {"value": "sealed-demo_token"}
+    with pytest.raises(ExtensionError, match="isn't in its permissions"):
+        host.run("demo.secret", {"name": "github_token"})
 
 
 def test_settings_change(demo):

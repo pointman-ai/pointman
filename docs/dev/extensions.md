@@ -196,8 +196,9 @@ ext.every(10, poll_status, lane="resolve")   # between the lane's commands, on i
 ext.run()
 ```
 
-`job.progress(fraction, stage, **detail)`, `job.save(state)` (a checkpoint) and
-`ext.event(name, data)` (sent only when it changed) are the rest.
+`job.progress(fraction, stage, **detail)`, `job.save(state)` (a checkpoint),
+`ext.event(name, data)` (sent only when it changed) and `ext.secret(name)` (`secret.get`; the host
+refuses names not in `permissions.secrets`, and logs each use) are the rest.
 
 ## On the Python node today
 
