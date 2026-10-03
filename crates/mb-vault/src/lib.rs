@@ -10,6 +10,8 @@
 //!
 //! No error here ever carries a secret's value.
 
+pub mod jobs;
+
 use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
