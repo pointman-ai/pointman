@@ -5,7 +5,7 @@ import sqlite3
 
 import pytest
 
-from messageboard.server import agent_registry, board, db, github, pg, pgcopy, waking
+from messageboard.server import agent_registry, board, db, github, oauth, pg, pgcopy, waking
 
 pytestmark = pytest.mark.skipif(not db.postgres(), reason="needs Postgres: pytest --postgres")
 
@@ -18,6 +18,7 @@ def sqlite_board(path, monkeypatch, fill=None):
         db.init(path)
         github.migrate(path)
         agent_registry.migrate(path)
+        oauth.migrate(path)
         c = db.connect(path)
         waking.migrate(c)
         c.close()

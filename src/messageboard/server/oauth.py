@@ -51,9 +51,11 @@ class OAuthError(Exception):
 
 
 def migrate(db_path) -> None:
+    """SQLite's table (Postgres has it in pg.SCHEMA)."""
     conn = db.connect(db_path)
     try:
-        conn.executescript(SCHEMA)
+        if not db.is_postgres(conn):
+            conn.executescript(SCHEMA)
     finally:
         conn.close()
 
@@ -97,8 +99,12 @@ def register(conn, *, state: str, extension: str, machine: str, person_id: int, 
         raise OAuthError("a state must be at least 16 characters")
     t = db.now()
     conn.execute("DELETE FROM oauth_states WHERE expires_at < ?", (t - 86400,))
-    conn.execute("""INSERT OR REPLACE INTO oauth_states (state_hash, extension, machine, person_id, started_by,
-                                                         created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+    conn.execute("""INSERT INTO oauth_states (state_hash, extension, machine, person_id, started_by, created_at,
+                                             expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (state_hash) DO UPDATE SET extension = excluded.extension, machine = excluded.machine,
+                        person_id = excluded.person_id, started_by = excluded.started_by,
+                        created_at = excluded.created_at, expires_at = excluded.expires_at, request_id = NULL,
+                        used_at = NULL""",
                  (_hash(state), check_extension(extension), machine, person_id, started_by, t, t + STATE_SECONDS))
 
 
@@ -117,9 +123,9 @@ def callback(conn, state: str, code: str, iss: str | None = None) -> dict:
     t = db.now()
     person = board.member(conn, row["person_id"])
     rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at, updated_at)
-                          VALUES ('oauth_code', ?, ?, ?, ?, ?, ?)""",
+                          VALUES ('oauth_code', ?, ?, ?, ?, ?, ?) RETURNING id""",
                        (db.dumps({"extension": row["extension"], "state": state, "person": person["handle"]}),
-                        person["handle"], person["id"], row["machine"], t, t)).lastrowid
+                        person["handle"], person["id"], row["machine"], t, t)).fetchone()[0]
     conn.execute("UPDATE oauth_states SET used_at = ?, request_id = ? WHERE state_hash = ?", (t, rid, row["state_hash"]))
     with _lock:
         for k, v in list(_codes.items()):
@@ -172,6 +178,6 @@ def forget_old_versions(conn, extension: str, person_id: int, keep: int = 2) -> 
     """A refresh makes a new version each time: only the newest few keep their seals."""
     name = item_name(extension, board.member(conn, person_id)["handle"])
     old = [r["id"] for r in conn.execute("SELECT id FROM secrets WHERE item = ? AND status = 'ready' "
-                                         "ORDER BY version DESC LIMIT -1 OFFSET ?", (name, keep))]
+                                         "ORDER BY version DESC NULLS LAST", (name,))][keep:]
     if old:
         conn.execute(f"DELETE FROM secret_seals WHERE secret_id IN ({','.join('?' * len(old))})", old)

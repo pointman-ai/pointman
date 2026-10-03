@@ -1885,9 +1885,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 t = db.now()
                 with db.transaction(c):
                     return c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at,
-                                                              updated_at) VALUES ('oauth_start', ?, ?, ?, ?, ?, ?)""",
+                                                              updated_at) VALUES ('oauth_start', ?, ?, ?, ?, ?, ?)
+                                        RETURNING id""",
                                      (db.dumps({"extension": extension, "person": p.handle, "started_by": p.handle}),
-                                      p.handle, p.member_id, body.machine, t, t)).lastrowid
+                                      p.handle, p.member_id, body.machine, t, t)).fetchone()[0]
             finally:
                 c.close()
 

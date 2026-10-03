@@ -963,6 +963,19 @@ CREATE OR REPLACE TRIGGER events_run_changed AFTER UPDATE OF status, activity, s
                        OR new.summary IS DISTINCT FROM old.summary OR new.error IS DISTINCT FROM old.error))
     EXECUTE FUNCTION events_run();
 
+-- sign-ins under way for integrations (oauth.py), by their state
+CREATE TABLE IF NOT EXISTS oauth_states (
+    state_hash text PRIMARY KEY,
+    extension text NOT NULL,
+    machine text NOT NULL,
+    person_id bigint NOT NULL REFERENCES members(id),
+    started_by bigint REFERENCES members(id),
+    request_id bigint,
+    created_at double precision NOT NULL,
+    expires_at double precision NOT NULL,
+    used_at double precision
+);
+
 -- core waking resident agents (waking.py): what each node says its resident sessions are doing, the
 -- session each agent has for each thread, how far core has woken each agent
 CREATE TABLE IF NOT EXISTS resident_sessions (

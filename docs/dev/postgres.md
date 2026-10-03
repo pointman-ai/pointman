@@ -52,8 +52,8 @@ MB_DATABASE_URL=postgresql://board@db.internal/board mb serve
 5. Checks every table: the same row count, and every row column by column by primary key. Any
    difference stops it with the row named.
 
-On a copy of the real board from 2026-10-03 (6 MB: 21,447 rows in 49 tables, 1,298 posts): copied
-and every row checked in 0.9 s, 1.8 s for the whole command; nothing broke. On a 3,000-post
+On a copy of the real board from 2026-10-03 (6 MB: 21,447 rows in 53 tables, 1,298 posts): copied
+and every row checked in 0.8 s, 1.7 s for the whole command; nothing broke. On a 3,000-post
 synthetic board, the copy was then served through `MB_DATABASE_URL`: changes, search, a new post (its
 id after the copied ones) and `/v1` events from a cursor taken before the copy all worked.
 
@@ -116,6 +116,7 @@ db.transaction(conn)` for hand-written `BEGIN`/`COMMIT`.
 - No bare columns beside an aggregate; group by the primary key if you select its row's columns.
 - Flags are integers: `deleted = 0`, `wake = 1`; sum a condition with `CASE`.
 - A parameter used only in `? IS NULL` needs a cast: `CAST(? AS BIGINT) IS NULL`.
+- `a IS DISTINCT FROM b`, not SQLite's `a IS NOT b`; no `LIMIT -1` (slice in Python instead).
 - JSON fields through `db.json_text`; case-insensitive matching through `db.contains`.
 - Transactions through `db.transaction` (writes) or `db.snapshot` (consistent reads), never
   `conn.execute("BEGIN")`.
@@ -206,7 +207,7 @@ with the schema, dropped after its test (`tests/conftest.py`). Two tests are mar
 `secrets` table) and are skipped there; `tests/test_postgres.py` (schema parity with SQLite, a whole board copied across
 and used) runs only there.
 
-On 2026-10-03 (after rebasing on main at e0a6597): **SQLite 270 passed, 2 skipped; Postgres 270
+On 2026-10-03 (after rebasing on main at 3a1ed64): **SQLite 284 passed, 2 skipped; Postgres 284
 passed, 2 skipped.**
 
 ## Speed
