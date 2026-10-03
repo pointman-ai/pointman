@@ -54,9 +54,11 @@ CREATE TABLE IF NOT EXISTS github_ci (           -- each workflow's last result 
 
 
 def migrate(db_path) -> None:
+    """SQLite's tables (Postgres has them in pg.SCHEMA, where a repo is matched by LOWER(repo))."""
     conn = db.connect(db_path)
     try:
-        conn.executescript(SCHEMA)
+        if not db.is_postgres(conn):
+            conn.executescript(SCHEMA)
     finally:
         conn.close()
 
@@ -199,8 +201,8 @@ def render_ci(conn, payload: dict) -> list[Post]:
     key = f"{repo}:{run.get('workflow_id')}:{branch}"
     row = conn.execute("SELECT conclusion FROM github_ci WHERE key = ?", (key,)).fetchone()
     if conclusion in FAILED or conclusion == "success":
-        conn.execute("INSERT OR REPLACE INTO github_ci (key, conclusion, at) VALUES (?, ?, ?)",
-                     (key, conclusion, db.now()))
+        conn.execute("INSERT INTO github_ci (key, conclusion, at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE "
+                     "SET conclusion = excluded.conclusion, at = excluded.at", (key, conclusion, db.now()))
     name = quiet(run.get("name") or "CI")
     sha = (run.get("head_sha") or "")[:7]
     if conclusion in FAILED:
@@ -230,8 +232,8 @@ def member(conn) -> int:
 
 def _thread(conn, channel_id: int, author: int, p: Post) -> tuple[int | None, bool]:
     """The thread for p's series in this channel, made the first time: (id, whether p opened it)."""
-    row = conn.execute("""SELECT id FROM messages WHERE channel_id = ? AND thread_id IS NULL AND deleted = 0
-                          AND json_extract(meta, '$.series') = ? ORDER BY id DESC LIMIT 1""",
+    row = conn.execute(f"""SELECT id FROM messages WHERE channel_id = ? AND thread_id IS NULL AND deleted = 0
+                          AND {db.json_text('meta', 'series')} = ? ORDER BY id DESC LIMIT 1""",
                        (channel_id, p.series)).fetchone()
     if row:
         return row["id"], False
@@ -243,13 +245,13 @@ def deliver(conn, event: str, delivery: str | None, payload: dict) -> list[int]:
     """Post a verified delivery in every channel following its repo. Returns the posts made."""
     if delivery:
         conn.execute("DELETE FROM github_deliveries WHERE at < ?", (db.now() - KEEP_DELIVERIES,))
-        if conn.execute("INSERT OR IGNORE INTO github_deliveries (id, at) VALUES (?, ?)",
+        if conn.execute("INSERT INTO github_deliveries (id, at) VALUES (?, ?) ON CONFLICT DO NOTHING",
                         (delivery, db.now())).rowcount == 0:
             return []
     repo = (payload.get("repository") or {}).get("full_name")
     if not repo:
         return []
-    follows = conn.execute("SELECT channel_id FROM github_follows WHERE repo = ?", (repo,)).fetchall()
+    follows = conn.execute("SELECT channel_id FROM github_follows WHERE LOWER(repo) = LOWER(?)", (repo,)).fetchall()
     if not follows:
         return []
     posts = render_ci(conn, payload) if event == "workflow_run" else render(event, payload)
@@ -270,7 +272,7 @@ def deliver(conn, event: str, delivery: str | None, payload: dict) -> list[int]:
 def follow(conn, workspace_id: int, repo: str, channel_id: int, by: int) -> int:
     if not REPO.match(repo):
         raise board.BoardError("a repo looks like owner/name")
-    conn.execute("""INSERT OR IGNORE INTO github_follows (workspace_id, repo, channel_id, created_by, created_at)
-                    VALUES (?, ?, ?, ?, ?)""", (workspace_id, repo, channel_id, by, db.now()))
-    return conn.execute("SELECT id FROM github_follows WHERE repo = ? AND channel_id = ?",
+    conn.execute("""INSERT INTO github_follows (workspace_id, repo, channel_id, created_by, created_at)
+                    VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING""", (workspace_id, repo, channel_id, by, db.now()))
+    return conn.execute("SELECT id FROM github_follows WHERE LOWER(repo) = LOWER(?) AND channel_id = ?",
                         (repo, channel_id)).fetchone()["id"]

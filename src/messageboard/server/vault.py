@@ -229,8 +229,8 @@ def may_use_item(conn, name: str, member_id: int) -> bool:
 
 def current(conn, name: str) -> sqlite3.Row | None:
     """An item's newest version that's ready (whether or not it has expired)."""
-    return conn.execute("SELECT * FROM secrets WHERE item = ? AND status = 'ready' ORDER BY version DESC LIMIT 1",
-                        (name,)).fetchone()
+    return conn.execute("SELECT * FROM secrets WHERE item = ? AND status = 'ready' "
+                        "ORDER BY version DESC NULLS LAST LIMIT 1", (name,)).fetchone()
 
 
 def store(conn, *, name: str, member_id: int, machine: str, grant: list[int], hours: float | None, note: str,
@@ -420,7 +420,7 @@ def item_out(conn, name: str, *, log_limit: int = 50) -> dict:
     if it is None:
         raise board.BoardError(f"there's no {name} in the vault")
     handle = lambda mid: board.member(conn, mid)["handle"] if mid else None  # noqa: E731
-    versions = conn.execute("SELECT * FROM secrets WHERE item = ? ORDER BY version DESC", (name,)).fetchall()
+    versions = conn.execute("SELECT * FROM secrets WHERE item = ? ORDER BY version DESC NULLS LAST", (name,)).fetchall()
     cur = next((v for v in versions if v["status"] == "ready"), None)
     info = db.loads(cur["info"], {}) if cur else {}
     entries = conn.execute("""SELECT l.*, s.version FROM vault_log l LEFT JOIN secrets s ON s.id = l.secret_id

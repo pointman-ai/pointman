@@ -5,7 +5,7 @@ import sqlite3
 
 import pytest
 
-from messageboard.server import board, db, pg, pgcopy
+from messageboard.server import board, db, github, pg, pgcopy
 
 pytestmark = pytest.mark.skipif(not db.postgres(), reason="needs Postgres: pytest --postgres")
 
@@ -16,6 +16,7 @@ def sqlite_board(path, monkeypatch, fill=None):
         m.setattr(db, "postgres_url_for", None)
         m.delenv("MB_DATABASE_URL", raising=False)
         db.init(path)
+        github.migrate(path)
         if fill:
             conn = db.connect(path)
             fill(conn)
@@ -62,7 +63,7 @@ def test_a_sqlite_board_copies_into_postgres_whole(tmp_path, monkeypatch):
     s = sqlite3.connect(src)
     for t, n in counts.items():
         assert n == s.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0], t
-    assert counts["messages"] == 4 and counts["reactions"] == 1
+    assert counts["messages"] == 3 and counts["reactions"] == 1
 
     conn = db.connect(tmp_path / "p" / "board.db")
     james = board.member_by_handle(conn, "james")["id"]

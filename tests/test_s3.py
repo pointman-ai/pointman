@@ -73,6 +73,7 @@ def test_push_s3_copies_local_blobs_once(tmp_path, monkeypatch, capsys):
         assert "5 of 5 blobs already in the bucket; uploading 0" in capsys.readouterr().out
 
 
+@pytest.mark.sqlite_only
 def test_backup_snapshots_the_database(s3_env, capsys):
     import gzip
     import sqlite3

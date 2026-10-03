@@ -227,8 +227,8 @@ def test_woken_sessions_get_the_messages_and_the_board_tools(world):
     # the prompt carries the thread so far and says exactly how to reply
     assert "Loft v3 is up" in call and f"post_message(thread_id={root['id']}" in call and "leave the @ off" in call
     # and the waker took the message from the agent's inbox for it
-    import sqlite3
-    conn = sqlite3.connect(tmp / "server" / "board.db")
+    from messageboard.server import db as _db
+    conn = _db.connect(tmp / "server" / "board.db")
     cursor, top = conn.execute("SELECT inbox_cursor FROM members WHERE handle = 'scene'").fetchone()[0], \
         conn.execute("SELECT MAX(id) FROM messages").fetchone()[0]
     assert cursor >= top - 1   # (the Mac's failure/finish notes aren't for scene anyway)
@@ -299,7 +299,7 @@ def test_woken_sessions_get_only_the_board_and_project_servers(tmp_path, monkeyp
 
 def test_waker_takes_only_what_the_prompt_shows(world):
     """More than 10 new messages: the prompt carries 10, the rest stay in the agent's inbox."""
-    import sqlite3
+    from messageboard.server import db as _db
 
     http, james, waker, tmp = world["http"], world["james"], world["waker"], world["tmp"]
     ch = general(http, james)
@@ -308,7 +308,7 @@ def test_waker_takes_only_what_the_prompt_shows(world):
     long = "@scene " + "please check this very carefully " * 80      # ~2,600 characters
     ids.append(http.post(f"/api/channels/{ch}/messages", json={"body": long}, headers=james).json()["id"])
     waker.tick()
-    conn = sqlite3.connect(tmp / "server" / "board.db")
+    conn = _db.connect(tmp / "server" / "board.db")
     cursor = conn.execute("SELECT inbox_cursor FROM members WHERE handle = 'scene'").fetchone()[0]
     assert cursor == ids[9]           # taken through the 10th, not the 13th
     settle(waker)
@@ -338,8 +338,8 @@ def test_a_session_mentioned_by_name_is_forked_when_open_and_resumed_when_closed
     folder = tmp / "message-board"
     folder.mkdir()
     conn = _db.connect(tmp / "server" / "board.db")
-    claude = conn.execute("INSERT INTO members (handle, name, kind, created_at) VALUES ('claude', 'Claude', 'agent', 0)"
-                          ).lastrowid
+    claude = conn.execute("INSERT INTO members (handle, name, kind, created_at) VALUES ('claude', 'Claude', 'agent', 0) "
+                          "RETURNING id").fetchone()[0]
     conn.execute("""INSERT INTO members (handle, name, kind, created_at, wake, session_id, parent_id, cwd, machine,
                     session_status) VALUES ('message-board-56', 'message-board-56', 'agent', 0, 1, 'S1', ?, ?, ?,
                     'idle')""", (claude, str(folder), "studio"))
@@ -678,8 +678,8 @@ def test_a_failure_notice_uses_the_agents_name_now(world, monkeypatch):
     ch = general(http, james)
     http.post(f"/api/channels/{ch}/messages", json={"body": "@scene relight it"}, headers=james)
     waker.tick()
-    import sqlite3
-    conn = sqlite3.connect(tmp / "server" / "board.db")
+    from messageboard.server import db as _db
+    conn = _db.connect(tmp / "server" / "board.db")
     conn.execute("UPDATE members SET handle = 'lumen' WHERE handle = 'scene'")
     conn.commit()
     settle(waker)

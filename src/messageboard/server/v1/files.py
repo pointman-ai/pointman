@@ -113,8 +113,8 @@ def list_files(request: Request, kind: str | None = None, project: str | None = 
         where.append("p.slug = ?")
         params.append(project)
     if q and q.strip():
-        where.append("(a.title LIKE ? OR a.path LIKE ?)")
-        params += [f"%{q.strip()}%"] * 2
+        where.append(f"({core_db.contains('a.title')} OR {core_db.contains('a.path')})")
+        params += [f"%{core_db.like_escape(q.strip())}%"] * 2
     if after:
         m = re.fullmatch(r"cur_([0-9.e+-]+)_(\d+)", after)
         if not m:
@@ -259,9 +259,9 @@ def done(sha: str, size: int) -> UploadOut:
 
 
 def grant(c: sqlite3.Connection, w: Workspace, up: sqlite3.Row) -> None:
-    c.execute("INSERT OR IGNORE INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?)",
+    c.execute("INSERT INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
               (up["sha256"], up["size"], up["mime"], core_db.now()))
-    c.execute("INSERT OR IGNORE INTO workspace_blobs (workspace_id, sha256, created_at) VALUES (?, ?, ?)",
+    c.execute("INSERT INTO workspace_blobs (workspace_id, sha256, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
               (w.id, up["sha256"], core_db.now()))
     c.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
 

@@ -17,6 +17,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query, Request
 
+from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, workspace
 from .conversations import actor, posts_out
 from .models import EventOut, EventPage
@@ -37,21 +38,19 @@ def cursor_of(value: str | None) -> int | None:
 
 def newest(c: sqlite3.Connection) -> int:
     """The last event id ever given (it never goes back, even once the log is pruned)."""
-    return c.execute("""SELECT COALESCE((SELECT MAX(id) FROM events),
-                                        (SELECT seq FROM sqlite_sequence WHERE name = 'events'), 0)""").fetchone()[0]
+    return core_db.last_event_id(c)
 
 
 def read(c: sqlite3.Connection, ctx, member_id: int, workspace_ids: list[int], after: int | None,
          limit: int = 100) -> tuple[list[EventOut], int, bool]:
     """(events, next cursor, gap) after `after`, as `member_id` may see them, in one snapshot."""
-    c.execute("BEGIN")
-    try:
+    with core_db.snapshot(c):
         last = newest(c)
         if after is None:
             return [], last, False
         oldest = c.execute("SELECT MIN(id) FROM events").fetchone()[0]
         pruned = after < last and (oldest is None or after < oldest - 1)
-        behind = c.execute("SELECT COUNT(*) FROM (SELECT 1 FROM events WHERE id > ? LIMIT ?)",
+        behind = c.execute("SELECT COUNT(*) FROM (SELECT 1 FROM events WHERE id > ? LIMIT ?) AS e",
                            (after, GAP_AFTER + 1)).fetchone()[0]
         if after > last or pruned or behind > GAP_AFTER:
             return [], last, True
@@ -66,8 +65,6 @@ def read(c: sqlite3.Connection, ctx, member_id: int, workspace_ids: list[int], a
                          (after, *workspace_ids, member_id, member_id, limit)).fetchall()
         events = render(c, ctx, member_id, rows)
         return events, rows[-1]["id"] if len(rows) == limit else last, False
-    finally:
-        c.execute("COMMIT")
 
 
 def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row]) -> list[EventOut]:

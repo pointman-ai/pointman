@@ -90,7 +90,7 @@ def list_machines(conn) -> list[dict]:
     """The computers agent sessions run on, and how many sessions each has had."""
     return [dict(r) for r in conn.execute("""SELECT machine AS name, COUNT(*) AS sessions, MAX(session_seen) AS seen
                                              FROM members WHERE machine IS NOT NULL
-                                             GROUP BY machine ORDER BY seen DESC""")]
+                                             GROUP BY machine ORDER BY seen DESC NULLS LAST""")]
 
 
 def rename_machine(conn, old: str, new: str) -> int:

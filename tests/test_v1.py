@@ -131,7 +131,7 @@ def test_search_and_the_workspace_wall(env):
     conn.execute("DELETE FROM workspace_members WHERE member_id = ?", (outsider,))
     conn.execute("INSERT INTO workspace_members VALUES (2, ?, 'owner', 0)", (outsider,))
     secret = conn.execute("INSERT INTO channels (name, kind, created_at, workspace_id) VALUES ('acme-plans', "
-                          "'channel', 0, 2)").lastrowid
+                          "'channel', 0, 2) RETURNING id").fetchone()[0]
     olive = make_token(env["data"], "olive", "member", "human")
     assert [w["id"] for w in c.get("/v1/me", headers=olive).json()["workspaces"]] == ["ws_2"]
     assert c.get("/v1/workspaces/ws_1/channels", headers=olive).json()["error"]["code"] == "not_found"
@@ -392,8 +392,8 @@ def test_files_stay_in_their_workspace(env):
     olive_id = db.ensure_member(conn, "olive", "Olive", "human", None)
     conn.execute("DELETE FROM workspace_members WHERE member_id = ?", (olive_id,))
     conn.execute("INSERT INTO workspace_members VALUES (2, ?, 'owner', 0)", (olive_id,))
-    acme = conn.execute("INSERT INTO channels (name, kind, created_at, workspace_id) VALUES ('acme', 'channel', 0, 2)"
-                        ).lastrowid
+    acme = conn.execute("INSERT INTO channels (name, kind, created_at, workspace_id) VALUES ('acme', 'channel', 0, 2) "
+                        "RETURNING id").fetchone()[0]
     olive = make_token(env["data"], "olive", "member", "human")
     assert c.get(f"/v1/workspaces/ws_2/files/{f['id']}", headers=olive).status_code == 404
     # knowing the hash isn't having the bytes: another workspace sends them itself

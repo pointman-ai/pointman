@@ -929,8 +929,10 @@ def migrate_events(conn) -> None:
     when it's read: the channel's viewers, or only `member_id` when that's set.
 
     Ids only go up (AUTOINCREMENT, never reused after pruning) and SQLite commits one writer at a
-    time, so ids are in commit order and a cursor never skips an event. (Postgres commits side by
-    side: there, a reader must stop at the oldest transaction still open.)"""
+    time, so ids are in commit order and a cursor never skips an event. Postgres commits side by
+    side, so there (pg.SCHEMA) every statement that can write an event first takes the event log's
+    lock, held until its transaction ends, and ids come from a counter row in the same transaction:
+    in commit order, without gaps (docs/dev/postgres.md)."""
     channel_ws = "(SELECT workspace_id FROM channels WHERE id = {})"
     # jobs the apps show: not core's own commands to a node (a wake, a secret's, a sign-in's)
     shown_job = ("substr({0}.kind, 1, 6) != 'agent.' AND substr({0}.kind, 1, 7) != 'secret_' "
@@ -1028,6 +1030,33 @@ def ensure_member(conn, handle: str, name: str, kind: str, description: str | No
         return row["id"]
     return conn.execute("INSERT INTO members (handle, name, kind, description, created_at) VALUES (?, ?, ?, ?, ?) "
                         "RETURNING id", (handle, name, kind, description, now())).fetchone()[0]
+
+
+@contextmanager
+def snapshot(conn):
+    """Reads that see the database at one moment, whatever commits meanwhile (a deferred BEGIN on
+    SQLite; a repeatable-read, read-only transaction on Postgres). Writes inside it fail on Postgres."""
+    if is_postgres(conn):
+        conn.begin(write=False)
+        try:
+            yield conn
+        finally:
+            conn.commit()
+        return
+    conn.execute("BEGIN")
+    try:
+        yield conn
+    finally:
+        conn.execute("COMMIT")
+
+
+def last_event_id(conn) -> int:
+    """The last event id ever given (migrate_events), even once the log is pruned. Read it in the
+    same snapshot as the events."""
+    if is_postgres(conn):
+        return conn.execute("SELECT last FROM events_head").fetchone()[0]
+    return conn.execute("""SELECT COALESCE((SELECT MAX(id) FROM events),
+                                           (SELECT seq FROM sqlite_sequence WHERE name = 'events'), 0)""").fetchone()[0]
 
 
 @contextmanager
