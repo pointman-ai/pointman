@@ -123,6 +123,8 @@ def test_signatures_retries_and_unfollowed_repos(gh):
     other = {"repository": {"full_name": "someone/else", "default_branch": "main"}}
     assert send("pull_request", {"action": "opened", "pull_request": PR, **other}).json()["posted"] == 0
     assert send("ping", {"zen": "Keep it logically awesome."}).json() == {"ok": True, "posted": 0}
+    big = gh["client"].post("/v1/hooks/github", content=b"x" * (6 << 20), headers={"X-GitHub-Event": "push"})
+    assert big.status_code == 413
 
 
 def test_not_connected_without_a_secret(env, monkeypatch):  # noqa: F811

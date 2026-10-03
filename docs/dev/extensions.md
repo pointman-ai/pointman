@@ -174,7 +174,8 @@ and the extension's process.
   it with that checkpoint.
 - **A crash** fails the commands in flight with `retry`, and the node starts the process again
   after 1 s, doubling to a minute while it keeps failing. A command asked for while it's restarting
-  waits for it.
+  waits for it, and one whose process died before saying it had it is sent again, from its last
+  checkpoint, once the process is back.
 - **The environment** is the node's `PATH`, `HOME`, `USER`, language and temp settings, never its
   tokens. A Python extension also gets `mb_extension`, the runtime below, on its path.
 - **Files only where the node allows:** `roots` are the folders an extension may read and write,
@@ -386,7 +387,9 @@ Everything is built and core is deployed. These steps need James, or a restart h
    link the extensions, `for e in resolve blender spacesheep; do ln -s <worktree>/extensions/$e
    ~/.local/share/message-board/extensions/$e; done`. Add `extensions = ["resolve", "blender",
    "spacesheep"]` to `agent.toml`, and restart with `mb launchd install --agent`. Instead of
-   linking, an owner can tap **Add** in Settings › Integrations once the new node is running.
+   linking, an owner can tap **Add** in Settings › Integrations once the new node is running, for
+   the ones the Mac's own `~/.config/message-board/node-allow.toml` lists
+   (`extensions = ["resolve", "blender", "spacesheep"]`); with no list, the node refuses every install.
    **Check:** `GET /v1/workspaces/ws_1/integrations` shows Blender and Spacesheep `ready` on the Mac.
 2. **Resolve** (James, Resolve open, External scripting: Local): `resolve.status` shows the open
    project. Render a preview from the phone and compare it with the built-in bridge's. If anything's

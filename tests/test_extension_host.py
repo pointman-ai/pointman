@@ -278,11 +278,15 @@ def test_crash_restarts(demo):
 
 def test_resume_from_checkpoint(demo):
     host, _ = demo
-    with pytest.raises(ExtensionError) as e:
-        host.run("demo.steps", {}, cid="job-1")
-    assert e.value.retry
-    # asked again straight away: it waits for the restart, then carries on from the checkpoint
-    assert host.run("demo.steps", {}, cid="job-1").result == {"resumed_from": 2}
+    try:
+        # if it dies before saying it has the command, the host asks again once it's back
+        result = host.run("demo.steps", {}, cid="job-1").result
+    except ExtensionError as e:
+        # if it dies after, the command fails, worth retrying; asked again straight away, it
+        # waits for the restart
+        assert e.retry
+        result = host.run("demo.steps", {}, cid="job-1").result
+    assert result == {"resumed_from": 2}            # either way, from the checkpoint
     assert host._checkpoints() == {}
 
 

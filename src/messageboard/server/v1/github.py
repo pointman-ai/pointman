@@ -53,9 +53,17 @@ async def github_hook(request: Request):
     secret = github.webhook_secret()
     if not secret:
         raise ApiError(503, "not_connected", "GitHub isn't connected to this core")
-    body = await request.body()
-    if len(body) > MAX_BODY:
+    # never more than MAX_BODY in memory, whatever Content-Length says (or doesn't)
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > MAX_BODY:
         raise ApiError(413, "too_large", "that delivery is too large")
+    chunks, size = [], 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > MAX_BODY:
+            raise ApiError(413, "too_large", "that delivery is too large")
+        chunks.append(chunk)
+    body = b"".join(chunks)
     if not github.verify(secret, body, request.headers.get("x-hub-signature-256")):
         limited(("github", request.client.host if request.client else "?"), *BAD_SIGNATURES, "unsigned deliveries")
         raise ApiError(401, "unauthenticated", "the signature doesn't match")

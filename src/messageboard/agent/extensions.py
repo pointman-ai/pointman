@@ -29,7 +29,7 @@ from PIL import Image
 
 from ..env import env
 from ..extensions.host import ExtensionError, ExtensionHost, Output, find
-from ..extensions.manifest import load
+from ..extensions.manifest import VERSION, load
 from . import media, sequences
 from .config import AgentConfig
 from .resolve import ResolveUnavailable
@@ -231,6 +231,8 @@ class NodeExtensions:
         if sha != r.headers.get("x-mb-sha256"):
             raise ExtensionError("the package doesn't match its hash; not installed")
         version = r.headers.get("x-mb-version") or version
+        if not re.fullmatch(VERSION, version):          # it names a folder: never a path
+            raise ExtensionError(f"core gave a version that isn't one: {version!r}")
         base = Path(self.cfg.extensions_dir).expanduser() / ext_id
         dest = base / version
         tmp = base / f".{version}.partial"

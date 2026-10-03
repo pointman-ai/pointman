@@ -141,7 +141,8 @@ def render(job):
         raise RuntimeError(f"there's no file at {blend}")
     cp = job.checkpoint or {}
     _clear_placeholder(cp.get("current_path"))
-    argv = [exe, "-b", str(blend)]
+    # -Y: a .blend's own scripts never run, whatever Blender's preferences say
+    argv = [exe, "-b", "-Y", str(blend)]
     if p.get("scene"):
         argv += ["-S", p["scene"]]
     roots = [*(ext.node.get("roots") or []), ext.node.get("work_dir"), ext.node.get("state_dir")]
@@ -285,7 +286,7 @@ def preview(job):
         raise RuntimeError(f"there's no file at {src}")
     out = job.work / "blender"
     ext_ = src.suffix.lower()
-    cmd = [exe, "-b", "--factory-startup"]
+    cmd = [exe, "-b", "-Y", "--factory-startup"]
     cmd += [str(src)] if ext_ == ".blend" else []
     cmd += ["--python", str(HERE / "preview_job.py"), "--", "--out", str(out)]
     if ext_ != ".blend":

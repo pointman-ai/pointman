@@ -179,3 +179,28 @@ def test_taken_off_the_list_it_doesnt_start_again(env, tmp_path, monkeypatch):  
                           finish=lambda *a, **k: None, cancelled=lambda rid: False)
     jobs._detect = (time.monotonic(), {"blender": {PLATFORM: [str(tmp_path)]}, "other": {PLATFORM: [str(tmp_path)]}})
     assert jobs.detected() == ["blender"]
+
+
+def test_a_version_never_names_a_path(env, tmp_path, monkeypatch):  # noqa: F811
+    c, mac = env["client"], env["mac"]
+    allow(tmp_path, monkeypatch, 'extensions = ["blender"]')
+
+    class Lying(NodeClient):
+        def __init__(self):
+            super().__init__(c, mac)
+            real = self.http
+
+            class Http:
+                def get(self, url, timeout=None):
+                    r = real.get(url)
+                    r.headers["x-mb-version"] = "../../../escaped"
+                    return r
+            self.http = Http()
+
+    cfg = AgentConfig(server="http://x", token="t", root=tmp_path, name="studio",
+                      extensions_dir=str(tmp_path / "installed"))
+    jobs = NodeExtensions(cfg, tmp_path / "state", Lying(), publisher=None, finish=lambda *a, **k: None,
+                          cancelled=lambda rid: False)
+    with pytest.raises(Exception, match="isn't one"):
+        jobs.install("blender", "0.1.0")
+    assert not (tmp_path / "escaped").exists()

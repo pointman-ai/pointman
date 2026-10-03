@@ -369,9 +369,16 @@ class ExtensionHost:
             try:
                 self._request("command.start", start)
             except ExtensionError as e:
-                # it died just before: once it's back, ask again (the id makes a repeat harmless)
-                if not e.retry or run.done.is_set() or not self._restarted(start_timeout):
+                # it died before saying it had the command: once it's back, ask again (the id makes a
+                # repeat harmless), from wherever it got to. The old attempt died with the old
+                # process, so it gets a new one, unless it finished before dying
+                finished = run.done.is_set() and run.error is None
+                if not e.retry or finished or not self._restarted(start_timeout):
+                    if finished:
+                        return self._result(cid, run)
                     raise
+                run = self._runs[cid] = _Run(cid, progress)
+                start["checkpoint"] = self._checkpoints().get(cid)
                 self._request("command.start", start)
             asked_cancel = False
             while not run.done.wait(1.0):
@@ -383,6 +390,9 @@ class ExtensionHost:
                     raise ExtensionError(f"{kind} took longer than {timeout:.0f} s", retry=True)
         finally:
             self._runs.pop(cid, None)
+        return self._result(cid, run)
+
+    def _result(self, cid: str, run: _Run) -> Result:
         if run.error is not None:
             if not run.error.retry:
                 self._save_checkpoint(cid, None)
