@@ -606,6 +606,32 @@ def test_woken_runs_reach_the_board_through_mb_mcp(tmp_path, monkeypatch):
     assert oct(over.stat().st_mode)[-3:] == "600"
 
 
+def test_woken_runs_can_reach_the_board_through_the_rust_node(tmp_path, monkeypatch):
+    """board_mcp = "node": runs use `mb-node mcp` (one stream for every session) when the node is
+    running here, and fall back to `mb mcp` when it isn't."""
+    import json
+
+    claude_json = tmp_path / "claude.json"
+    claude_json.write_text(json.dumps({"mcpServers": {"message-board": {
+        "type": "http", "url": "https://b/mcp", "headers": {"Authorization": "Bearer scene"}}}}))
+    monkeypatch.setattr(wake, "MCP_DIR", tmp_path / "mcp")
+    node_bin, sock = tmp_path / "mb-node", tmp_path / "node.sock"
+    node_bin.write_text("")
+    monkeypatch.setattr(wake, "node_command", lambda: str(node_bin))
+    monkeypatch.setattr(wake, "NODE_SOCKET", sock)
+    agent = wake.WakeAgent("scene", tmp_path)
+
+    def board():
+        path = wake.board_mcp_config(agent, claude_json, session_id="S1", machine="studio", local=True, via="node")
+        return json.loads(path.read_text())["mcpServers"]["message-board"]
+
+    assert board()["args"] == ["mcp"] and board()["command"] != str(node_bin)     # no node running: mb mcp
+    sock.write_text("")                                                           # the node's socket is up
+    entry = board()
+    assert entry == {"type": "stdio", "command": str(node_bin), "args": ["mcp"],
+                     "env": {"MB_TOKEN": "scene", "MB_SESSION": "S1", "MB_MACHINE": "studio"}}
+
+
 def test_a_run_with_every_server_still_gets_the_local_board(world, monkeypatch, tmp_path):
     """The run's command: strict config for "board" agents, and for "all" agents the user's servers plus
     an --mcp-config that puts `mb mcp` in place of the remote board."""

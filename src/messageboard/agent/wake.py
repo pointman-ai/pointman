@@ -149,7 +149,7 @@ def save(cfg: WakeConfig, path: Path = WAKE_PATH) -> None:
         f"prompt = {q(cfg.prompt)}             # wake prompt version (bench/agents compares them)",
         f"allowed_tools = {json.dumps(cfg.allowed_tools)}   # skip the permission check for these",
         f"live_runs = {str(cfg.live_runs).lower()}   # a post in a running session's thread goes into it, not after it",
-        f"board_mcp = {q(cfg.board_mcp)}   # local: runs reach the board through `mb mcp`; remote: its /mcp",
+        f"board_mcp = {q(cfg.board_mcp)}   # local: runs reach the board through `mb mcp`; node: through the Rust node's stream (`mb-node mcp`, else `mb mcp`); remote: its /mcp",
         "",
     ]
     for a in cfg.agents:
@@ -297,14 +297,31 @@ def mb_command() -> str:
     return str(here) if here.exists() else (shutil.which("mb") or str(Path.home() / ".local/bin/mb"))
 
 
-def local_board(board: dict, session_id: str | None, machine: str | None) -> dict | None:
+NODE_SOCKET = Path.home() / ".local/state/message-board/node.sock"
+
+
+def node_command() -> str | None:
+    """The Rust node's binary (`mb-node`, docs/dev/stream.md), if this machine has one."""
+    found = shutil.which("mb-node") or str(Path.home() / ".local/bin/mb-node")
+    return found if Path(found).exists() else None
+
+
+def local_board(board: dict, session_id: str | None, machine: str | None, via: str = "local") -> dict | None:
     """The board as `mb mcp` on this machine (a stdio server, PRD step 1) in place of its remote
     /mcp, with the same address and token: starting it needs no network, so a run can't be left with
     its board "still connecting" for its whole life (loupe's run 454, thread 868 [1210]), and it
-    names the run's session itself."""
+    names the run's session itself. via="node": through the Rust node's stream instead (`mb-node
+    mcp`, one open connection for every session), when the node is running here; else `mb mcp`."""
     found = board_of(board)
     if found is None or not found[0]:
         return None
+    if via == "node" and (node := node_command()) and NODE_SOCKET.exists():
+        env_ = {"MB_TOKEN": found[1]}
+        if session_id:
+            env_["MB_SESSION"] = session_id
+        if machine:
+            env_["MB_MACHINE"] = machine
+        return {"type": "stdio", "command": node, "args": ["mcp"], "env": env_}
     env_ = {"MB_BOARD_URL": found[0], "MB_BOARD_TOKEN": found[1]}
     if session_id:
         env_["MB_SESSION"] = session_id
@@ -327,12 +344,12 @@ def _read_claude_json(claude_json: Path | None) -> dict | None:
 
 
 def board_override(agent: WakeAgent, claude_json: Path | None = None, session_id: str | None = None,
-                   machine: str | None = None) -> Path | None:
+                   machine: str | None = None, via: str = "local") -> Path | None:
     """For a run with every MCP server (mcp = "all"): an --mcp-config with just the board as `mb mcp`,
     which takes the place of the user's remote message-board server of the same name."""
     d = _read_claude_json(claude_json)
     board = _board(agent, d)[0] if d is not None else None
-    entry = local_board(board, session_id, machine) if board else None
+    entry = local_board(board, session_id, machine, via) if board else None
     if entry is None:
         return None
     MCP_DIR.mkdir(parents=True, exist_ok=True)
@@ -343,7 +360,7 @@ def board_override(agent: WakeAgent, claude_json: Path | None = None, session_id
 
 
 def board_mcp_config(agent: WakeAgent, claude_json: Path | None = None, session_id: str | None = None,
-                     machine: str | None = None, local: bool = False) -> Path | None:
+                     machine: str | None = None, local: bool = False, via: str = "local") -> Path | None:
     """An --mcp-config file for a woken session with only the board (as this agent; through `mb mcp`
     when `local`) and the project's own servers (its .mcp.json and local-scope ones), or None if the
     agent's board connection can't be found (then the session gets everything, as before)."""
@@ -363,7 +380,7 @@ def board_mcp_config(agent: WakeAgent, claude_json: Path | None = None, session_
     found = board_of(board)
     remote = {"type": "http", "url": f"{found[0]}/mcp", "headers": {"Authorization": f"Bearer {found[1]}", **extra}} \
         if found and found[0] else board
-    servers["message-board"] = (local and local_board(board, session_id, machine)) or remote
+    servers["message-board"] = (local and local_board(board, session_id, machine, via)) or remote
     MCP_DIR.mkdir(parents=True, exist_ok=True)
     path = MCP_DIR / f"{agent.handle}.json"
     path.write_text(json.dumps({"mcpServers": servers}), encoding="utf-8")
@@ -780,12 +797,13 @@ class Waker:
                 cmd += ["--max-budget-usd", str(self.cfg.max_budget_usd)]
             if self.cfg.allowed_tools:
                 cmd += ["--allowedTools", *self.cfg.allowed_tools]
-            local = self.cfg.board_mcp == "local"
+            via = self.cfg.board_mcp
+            local = via in ("local", "node")
             if agent.mcp != "all" and (mcp := board_mcp_config(agent, session_id=session_id, machine=self.machine,
-                                                                local=local)):
+                                                                local=local, via=via)):
                 cmd += ["--strict-mcp-config", "--mcp-config", str(mcp)]
             elif agent.mcp == "all" and local and (mcp := board_override(agent, session_id=session_id,
-                                                                         machine=self.machine)):
+                                                                         machine=self.machine, via=via)):
                 cmd += ["--mcp-config", str(mcp)]
             cmd += how
             if model:
