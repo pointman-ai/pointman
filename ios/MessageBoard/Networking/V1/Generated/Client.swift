@@ -231,8 +231,7 @@ internal struct Client: APIProtocol {
     }
     /// Github Status
     ///
-    /// Whether GitHub is connected, and what to give GitHub to connect a repo (the secret is core's
-    /// own, on its data volume, and never sent).
+    /// Whether GitHub is connected, and what to give GitHub to connect a repo.
     ///
     /// - Remark: HTTP `GET /github`.
     /// - Remark: Generated from `#/paths//github/get(githubStatus)`.
@@ -2740,7 +2739,8 @@ internal struct Client: APIProtocol {
     }
     /// List Members
     ///
-    /// People and agents in the workspace, people first.
+    /// People and agents in the workspace, people first, each with their role and whether they're
+    /// here now. Agents taken away (/despawn) aren't listed.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/members`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/members/get(listMembers)`.

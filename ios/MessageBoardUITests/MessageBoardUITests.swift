@@ -640,6 +640,28 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "search-5-thread")
     }
 
+    /// An agent's profile shows how it runs, and an owner edits it. Needs an agent @scene on the board
+    /// and an owner's token (DAILIES_TOKEN).
+    func testAgentSettingsOnItsProfile() throws {
+        let app = try launch()
+        XCTAssertTrue(app.tabBars.buttons["Board"].waitForExistence(timeout: 15))
+        app.open(URL(string: "messageboard://member/scene")!)
+        let edit = app.buttons["Edit how it runs"]
+        XCTAssertTrue(scroll(app, to: edit), "an owner can edit how it runs")
+        shot(app, "agent-1-profile")
+        edit.tap()
+        let keep = app.switches["Keep its session open"]
+        XCTAssertTrue(keep.waitForExistence(timeout: 5))
+        shot(app, "agent-2-editor")
+        XCTAssertFalse(app.buttons["Save"].isEnabled, "nothing changed yet")
+        keep.switches.firstMatch.tap()
+        XCTAssertTrue(app.buttons["Save"].isEnabled)
+        app.buttons["Save"].tap()
+        let saved = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Stays open between posts'")).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 10), "saved, and back on the profile")
+        shot(app, "agent-3-saved")
+    }
+
     /// The Machines tab lists the machines; the Mac's row opens its page (Resolve, requests, files).
     private func openMac(_ app: XCUIApplication) {
         let row = app.buttons["open-mac"]

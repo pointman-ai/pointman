@@ -16,6 +16,8 @@ struct BoardV1 {
     typealias Workspace = Components.Schemas.WorkspaceOut
     typealias Node = Components.Schemas.NodeOut
     typealias Integration = Components.Schemas.IntegrationOut
+    typealias Agent = Components.Schemas.AgentOut
+    typealias AgentChanges = Components.Schemas.AgentChanges
     typealias Event = Components.Schemas.EventOut
     typealias Post = Components.Schemas.PostOut
 
@@ -95,6 +97,26 @@ struct BoardV1 {
         switch try await client.listNodes(path: .init(ws: ws)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a workspace's id.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// How an agent runs (core's registry): its machine, folder, client, model, tools, whether it's
+    /// resident, its limits, and where those came from.
+    func agent(_ handle: String, in ws: String) async throws -> Agent {
+        switch try await client.getAgent(path: .init(handle: handle, ws: ws)) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't an agent.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Changes how an agent runs (owners and admins; audited). Only the fields given change; the
+    /// agent's machine still checks every wake against its own allowed folders and clients.
+    func editAgent(_ handle: String, in ws: String, _ changes: AgentChanges) async throws -> Agent {
+        switch try await client.editAgent(path: .init(handle: handle, ws: ws), body: .json(changes)) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't take those settings.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }

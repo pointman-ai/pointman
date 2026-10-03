@@ -92,12 +92,20 @@ final class AppModel {
     var arrived: [Int: [Message]] = [:]
     @ObservationIgnored private var eventCursor: String?
 
-    /// This app's workspace on API v1: asked of core once (GET /v1/me), then kept.
+    /// your role in it: owner | admin | member | guest
+    @ObservationIgnored private(set) var workspaceRole: String?
+
+    /// This app's workspace on API v1: asked of core once (GET /v1/me), then kept, with your role in it.
     func workspaceID(_ v1: BoardV1) async throws -> String? {
         if let workspace { return workspace }
-        workspace = try await v1.me().workspaces.first?.id
+        let first = try await v1.me().workspaces.first
+        workspace = first?.id
+        workspaceRole = first?.role
         return workspace
     }
+
+    /// Owners and admins change how agents run.
+    var canEditAgents: Bool { ["owner", "admin"].contains(workspaceRole ?? "") }
     /// each machine with its nodes (Support/Nodes.swift)
     var machines: [MachineNodes] { Nodes.machines(status: status, nodes: nodes) }
     var machinesSeenAt = UserDefaults.standard.double(forKey: "machinesSeenAt")

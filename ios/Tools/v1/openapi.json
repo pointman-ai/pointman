@@ -290,6 +290,15 @@
       "title": "Page Url",
       "type": "string"
      },
+     "renditions": {
+      "default": [],
+      "description": "every file of that version (the original, thumb, poster, proxy, waveform\u2026), each with its sha256 for caches",
+      "items": {
+       "$ref": "#/components/schemas/RenditionOut"
+      },
+      "title": "Renditions",
+      "type": "array"
+     },
      "role": {
       "description": "its main rendition's role",
       "title": "Role",
@@ -924,7 +933,7 @@
    "GitHubStatus": {
     "properties": {
      "connected": {
-      "description": "a repo is followed, so GitHub's deliveries post somewhere",
+      "description": "core has a webhook secret, so it accepts GitHub's deliveries",
       "title": "Connected",
       "type": "boolean"
      },
@@ -1230,8 +1239,23 @@
       "title": "Kind",
       "type": "string"
      },
+     "last_seen_at": {
+      "title": "Last Seen At",
+      "type": "string"
+     },
      "name": {
       "title": "Name",
+      "type": "string"
+     },
+     "online": {
+      "default": false,
+      "description": "a person with an app on the stream now, or anyone active in the last 10 minutes",
+      "title": "Online",
+      "type": "boolean"
+     },
+     "role": {
+      "description": "in the workspace: owner | admin | member | guest | agent",
+      "title": "Role",
       "type": "string"
      },
      "workspaces": {
@@ -1270,8 +1294,23 @@
       "title": "Kind",
       "type": "string"
      },
+     "last_seen_at": {
+      "title": "Last Seen At",
+      "type": "string"
+     },
      "name": {
       "title": "Name",
+      "type": "string"
+     },
+     "online": {
+      "default": false,
+      "description": "a person with an app on the stream now, or anyone active in the last 10 minutes",
+      "title": "Online",
+      "type": "boolean"
+     },
+     "role": {
+      "description": "in the workspace: owner | admin | member | guest | agent",
+      "title": "Role",
       "type": "string"
      }
     },
@@ -2694,7 +2733,7 @@
   },
   "/github": {
    "get": {
-    "description": "Whether GitHub is connected, and what to give GitHub to connect a repo (the secret is core's\nown, on its data volume, and never sent).",
+    "description": "Whether GitHub is connected, and what to give GitHub to connect a repo.",
     "operationId": "githubStatus",
     "responses": {
      "200": {
@@ -4309,7 +4348,7 @@
   },
   "/workspaces/{ws}/members": {
    "get": {
-    "description": "People and agents in the workspace, people first.",
+    "description": "People and agents in the workspace, people first, each with their role and whether they're\nhere now. Agents taken away (/despawn) aren't listed.",
     "operationId": "listMembers",
     "parameters": [
      {

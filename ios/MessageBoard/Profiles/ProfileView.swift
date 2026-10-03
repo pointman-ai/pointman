@@ -35,6 +35,9 @@ struct ProfileView: View {
                 } header: {
                     Text("About")
                 }
+                if p.member.isAgent && !p.member.isSession {
+                    AgentSettingsSection(handle: p.member.handle)
+                }
                 Section {
                     if posts.isEmpty {
                         Text("No posts you can see yet.").foregroundStyle(.secondary)

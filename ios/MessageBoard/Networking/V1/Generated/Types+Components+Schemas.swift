@@ -386,6 +386,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AttachedFileOut/page_url`.
             internal var pageUrl: Swift.String?
+            /// every file of that version (the original, thumb, poster, proxy, waveform…), each with its sha256 for caches
+            ///
+            /// - Remark: Generated from `#/components/schemas/AttachedFileOut/renditions`.
+            internal var renditions: [Components.Schemas.RenditionOut]?
             /// its main rendition's role
             ///
             /// - Remark: Generated from `#/components/schemas/AttachedFileOut/role`.
@@ -421,6 +425,7 @@ extension Components {
             ///   - name:
             ///   - number: that version's number
             ///   - pageUrl: a page (HTML): where it opens, sandboxed
+            ///   - renditions: every file of that version (the original, thumb, poster, proxy, waveform…), each with its sha256 for caches
             ///   - role: its main rendition's role
             ///   - size:
             ///   - streamUrl: big media in the bucket: straight from it
@@ -437,6 +442,7 @@ extension Components {
                 name: Swift.String,
                 number: Swift.Int? = nil,
                 pageUrl: Swift.String? = nil,
+                renditions: [Components.Schemas.RenditionOut]? = nil,
                 role: Swift.String? = nil,
                 size: Swift.Int? = nil,
                 streamUrl: Swift.String? = nil,
@@ -453,6 +459,7 @@ extension Components {
                 self.name = name
                 self.number = number
                 self.pageUrl = pageUrl
+                self.renditions = renditions
                 self.role = role
                 self.size = size
                 self.streamUrl = streamUrl
@@ -470,6 +477,7 @@ extension Components {
                 case name
                 case number
                 case pageUrl = "page_url"
+                case renditions
                 case role
                 case size
                 case streamUrl = "stream_url"
@@ -1241,7 +1249,7 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/GitHubStatus`.
         internal struct GitHubStatus: Codable, Hashable, Sendable {
-            /// a repo is followed, so GitHub's deliveries post somewhere
+            /// core has a webhook secret, so it accepts GitHub's deliveries
             ///
             /// - Remark: Generated from `#/components/schemas/GitHubStatus/connected`.
             internal var connected: Swift.Bool
@@ -1256,7 +1264,7 @@ extension Components {
             /// Creates a new `GitHubStatus`.
             ///
             /// - Parameters:
-            ///   - connected: a repo is followed, so GitHub's deliveries post somewhere
+            ///   - connected: core has a webhook secret, so it accepts GitHub's deliveries
             ///   - events: the events worth sending
             ///   - hookUrl: where a repo webhook or a GitHub App sends its events (content type JSON)
             internal init(
@@ -1642,8 +1650,18 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/MeOut/kind`.
             internal var kind: Swift.String
+            /// - Remark: Generated from `#/components/schemas/MeOut/last_seen_at`.
+            internal var lastSeenAt: Swift.String?
             /// - Remark: Generated from `#/components/schemas/MeOut/name`.
             internal var name: Swift.String
+            /// a person with an app on the stream now, or anyone active in the last 10 minutes
+            ///
+            /// - Remark: Generated from `#/components/schemas/MeOut/online`.
+            internal var online: Swift.Bool?
+            /// in the workspace: owner | admin | member | guest | agent
+            ///
+            /// - Remark: Generated from `#/components/schemas/MeOut/role`.
+            internal var role: Swift.String?
             /// - Remark: Generated from `#/components/schemas/MeOut/workspaces`.
             internal var workspaces: [Components.Schemas.WorkspaceOut]
             /// Creates a new `MeOut`.
@@ -1653,21 +1671,30 @@ extension Components {
             ///   - handle:
             ///   - id:
             ///   - kind: human | agent
+            ///   - lastSeenAt:
             ///   - name:
+            ///   - online: a person with an app on the stream now, or anyone active in the last 10 minutes
+            ///   - role: in the workspace: owner | admin | member | guest | agent
             ///   - workspaces:
             internal init(
                 app: Components.Schemas.AppOut? = nil,
                 handle: Swift.String,
                 id: Swift.String,
                 kind: Swift.String,
+                lastSeenAt: Swift.String? = nil,
                 name: Swift.String,
+                online: Swift.Bool? = nil,
+                role: Swift.String? = nil,
                 workspaces: [Components.Schemas.WorkspaceOut]
             ) {
                 self.app = app
                 self.handle = handle
                 self.id = id
                 self.kind = kind
+                self.lastSeenAt = lastSeenAt
                 self.name = name
+                self.online = online
+                self.role = role
                 self.workspaces = workspaces
             }
             internal enum CodingKeys: String, CodingKey {
@@ -1675,7 +1702,10 @@ extension Components {
                 case handle
                 case id
                 case kind
+                case lastSeenAt = "last_seen_at"
                 case name
+                case online
+                case role
                 case workspaces
             }
         }
@@ -1689,31 +1719,53 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/MemberOut/kind`.
             internal var kind: Swift.String
+            /// - Remark: Generated from `#/components/schemas/MemberOut/last_seen_at`.
+            internal var lastSeenAt: Swift.String?
             /// - Remark: Generated from `#/components/schemas/MemberOut/name`.
             internal var name: Swift.String
+            /// a person with an app on the stream now, or anyone active in the last 10 minutes
+            ///
+            /// - Remark: Generated from `#/components/schemas/MemberOut/online`.
+            internal var online: Swift.Bool?
+            /// in the workspace: owner | admin | member | guest | agent
+            ///
+            /// - Remark: Generated from `#/components/schemas/MemberOut/role`.
+            internal var role: Swift.String?
             /// Creates a new `MemberOut`.
             ///
             /// - Parameters:
             ///   - handle:
             ///   - id:
             ///   - kind: human | agent
+            ///   - lastSeenAt:
             ///   - name:
+            ///   - online: a person with an app on the stream now, or anyone active in the last 10 minutes
+            ///   - role: in the workspace: owner | admin | member | guest | agent
             internal init(
                 handle: Swift.String,
                 id: Swift.String,
                 kind: Swift.String,
-                name: Swift.String
+                lastSeenAt: Swift.String? = nil,
+                name: Swift.String,
+                online: Swift.Bool? = nil,
+                role: Swift.String? = nil
             ) {
                 self.handle = handle
                 self.id = id
                 self.kind = kind
+                self.lastSeenAt = lastSeenAt
                 self.name = name
+                self.online = online
+                self.role = role
             }
             internal enum CodingKeys: String, CodingKey {
                 case handle
                 case id
                 case kind
+                case lastSeenAt = "last_seen_at"
                 case name
+                case online
+                case role
             }
         }
         /// - Remark: Generated from `#/components/schemas/NeedsYouItem`.

@@ -1699,3 +1699,61 @@ final class RequestTitleTests: XCTestCase {
         XCTAssertEqual(try request("rescan").title, "Rescan the Mac")
     }
 }
+
+/// How an agent runs, on its profile (Profiles/AgentSettings.swift, shared with iOS; 1809 [1865]).
+final class AgentSettingsTests: XCTestCase {
+    private func agent(_ json: String) throws -> BoardV1.Agent {
+        try JSONDecoder().decode(BoardV1.Agent.self, from: Data(json.utf8))
+    }
+
+    private var scene: BoardV1.Agent {
+        get throws {
+            try agent(#"""
+            {"id": "mem_12", "handle": "scene", "name": "Scene", "machine": "studio", "folder": "~/Documents/youtube/scene",
+             "client": "claude", "model": "opus", "mcp": "all", "resident": false, "source": "node", "wakes": true,
+             "limits": {"max_minutes": 0, "max_runs_per_hour": 0, "max_budget_usd": 0}}
+            """#)
+        }
+    }
+
+    func testSettingsReadAsWords() throws {
+        let rows = AgentSettings.rows(try scene)
+        XCTAssertEqual(rows.map(\.0), ["Machine", "Folder", "Runs in", "Tools", "Session", "Limits"])
+        XCTAssertEqual(rows.map(\.1), ["studio", "~/Documents/youtube/scene", "Claude Code · model opus", "Every connector",
+                                       "A new run each time it's woken", "No limits"])
+        XCTAssertEqual(AgentSettings.source(try scene), "As its machine's wake.toml says, until someone edits it here.")
+        XCTAssertEqual(AgentSettings.limits(.init(maxBudgetUsd: 5, maxMinutes: 90, maxRunsPerHour: 10)),
+                       "Stops after 90 min · 10 runs an hour · $5 a run")
+    }
+
+    func testOnlyWhatChangedIsSent() throws {
+        let a = try scene
+        XCTAssertNil(AgentSettings.changes(from: a, machine: "studio", folder: "~/Documents/youtube/scene", client: "claude",
+                                           model: "opus", mcp: "all", resident: false, minutes: 0, runsPerHour: 0, budget: 0))
+        let c = try XCTUnwrap(AgentSettings.changes(from: a, machine: "studio", folder: " ~/Documents/youtube/scene ",
+                                                    client: "claude", model: "opus", mcp: "all", resident: true,
+                                                    minutes: 0, runsPerHour: 0, budget: 0))
+        XCTAssertEqual(c.resident, true)
+        XCTAssertNil(c.folder)                                           // the same folder, give or take spaces
+        XCTAssertNil(c.limits)
+        XCTAssertNil(c.machine)
+    }
+
+    /// Against a real core (TEST_RUNNER_MB_SERVER, TEST_RUNNER_MB_TOKEN: an owner's app token, and an
+    /// agent @scene on that board): read its settings, make it resident, and put it back.
+    func testEditAgainstACore() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let server = env["MB_SERVER"].flatMap(URL.init(string:)), let token = env["MB_TOKEN"] else {
+            throw XCTSkip("set TEST_RUNNER_MB_SERVER and TEST_RUNNER_MB_TOKEN")
+        }
+        let v1 = BoardV1(base: server, token: token)
+        let me = try await v1.me()
+        let ws = try XCTUnwrap(me.workspaces.first?.id)
+        let before = try await v1.agent("scene", in: ws)
+        let after = try await v1.editAgent("scene", in: ws, .init(resident: !(before.resident ?? false)))
+        XCTAssertEqual(after.resident, !(before.resident ?? false))
+        XCTAssertEqual(after.source, "core")
+        XCTAssertNotNil(after.updatedBy)
+        _ = try await v1.editAgent("scene", in: ws, .init(resident: before.resident ?? false))
+    }
+}

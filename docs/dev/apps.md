@@ -533,11 +533,12 @@ move onto it screen by screen. `/api` stays until every screen has moved and the
 ### BoardV1: the rules every call follows
 
 - **The app's token on every request** (a middleware), never per call.
-- **Short names that stay put** (`me()`, `apps()`, `signOut(app:)`, `nodes(in:)`, `integrations(in:)`) even when the
+- **Short names that stay put** (`me()`, `apps()`, `signOut(app:)`, `nodes(in:)`, `integrations(in:)`, `agent(_:in:)`, `editAgent(_:in:_:)`, `events(in:after:wait:)`) even when the
   generated operation names change.
 - **Core's errors** (`{"error": {"code", "message"}}`) become `BoardV1.Failure(status, code,
   message)`. A screen checks the code (`not_found`, `forbidden`), and shows the message.
-- **The workspace** comes from `GET /v1/me` once, and `AppModel.workspaceID(_:)` keeps it.
+- **The workspace** comes from `GET /v1/me` once, and `AppModel.workspaceID(_:)` keeps it, with
+  your role in it (`canEditAgents` for owners and admins).
 - **Times** are RFC 3339 strings in the spec; `BoardV1.seconds(_:)` turns one into the seconds
   since 1970 that the rest of the apps keep, for `Fmt.ago`.
 - **Tests without a server:** `StubTransport` answers from a closure (`BoardV1Tests` on the Mac).
@@ -550,6 +551,7 @@ move onto it screen by screen. `/api` stays until every screen has moved and the
 |---|---|---|---|
 | Settings › Apps signed in as you | (none) | `GET /v1/apps`, `DELETE /v1/apps/{id}` | built; hidden on a core without `/v1` |
 | Machines: each machine's nodes | `GET /api/status` | `GET /v1/workspaces/{ws}/nodes` (the workspace from `GET /v1/me`) | built; `/api/status` still gives each Python node's publishing and disk |
+| An agent's profile: how it runs | (none) | `GET`/`PATCH /v1/workspaces/{ws}/agents/{handle}` | built: machine, folder, client and model, tools, resident, limits, and where they came from; owners and admins edit them on a pushed form that sends only what changed (`Profiles/AgentSettings.swift`) |
 | A thread's new posts (live) | `/api/changes`, then the thread again | `GET /v1/workspaces/{ws}/events` | built: shown at once (below) |
 | Settings › Integrations | (none) | `GET /v1/workspaces/{ws}/integrations` (patchbay's one list) | built: extensions, services (GitHub), login features (Claude Design) and MCP servers (Spacesheep); where each is, and in red first what needs you (not connected, failing on a node); hidden on a core without `/v1` |
 
