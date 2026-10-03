@@ -378,9 +378,9 @@ class PushRegisterIn(BaseModel):
 
 
 class ChangeWatcher:
-    """Wakes long-polls (/api/changes) the moment the database changes. SQLite's
-    data_version moves whenever any other connection commits, from this process or
-    another (the CLI, backups), so nothing has to remember to announce its writes."""
+    """Wakes long-polls (/api/changes) the moment the database changes (db.changes): any
+    other connection's commit, from this process or another (the CLI, backups), so nothing
+    has to remember to announce its writes."""
 
     def __init__(self, db_path: Path, interval: float = 0.1):
         self.db_path = db_path
@@ -397,24 +397,15 @@ class ChangeWatcher:
         return self._cond
 
     async def watch(self) -> None:
-        conn = db.connect(self.db_path)
-        try:
-            last = conn.execute("PRAGMA data_version").fetchone()[0]
-            while True:
-                await asyncio.sleep(self.interval)
-                now = conn.execute("PRAGMA data_version").fetchone()[0]
-                if now != last:
-                    last = now
-                    async with self.cond:
-                        self.version += 1
-                        self.cond.notify_all()
-                    for callback in self.on_change:
-                        try:
-                            await asyncio.to_thread(callback)     # (it reads the database)
-                        except Exception:  # noqa: BLE001 - a callback mustn't stop the watcher
-                            log.exception("change callback failed")
-        finally:
-            conn.close()
+        async for _ in db.changes(self.db_path, self.interval):     # (Postgres: LISTEN, no polling)
+            async with self.cond:
+                self.version += 1
+                self.cond.notify_all()
+            for callback in self.on_change:
+                try:
+                    await asyncio.to_thread(callback)     # (it reads the database)
+                except Exception:  # noqa: BLE001 - a callback mustn't stop the watcher
+                    log.exception("change callback failed")
 
     async def wait(self, seen: int, timeout: float) -> int:
         """Until the version passes `seen` (or the timeout, or shutdown); returns the version.
@@ -989,11 +980,11 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if parent is not None:
             # files directly inside this folder (not in subfolders)
             base = parent.strip("/") + "/"
-            where.append("substr(a.path, 1, ?) = ? AND instr(substr(a.path, ?), '/') = 0")
+            where.append("substr(a.path, 1, CAST(? AS INTEGER)) = ? AND substr(a.path, CAST(? AS INTEGER)) NOT LIKE '%/%'")
             args += [len(base), base, len(base) + 1]
         if prefix:
             # not LIKE: underscores are common in file names
-            where.append("substr(a.path, 1, ?) = ?")
+            where.append("substr(a.path, 1, CAST(? AS INTEGER)) = ?")
             args += [len(prefix), prefix]
         if project:
             where.append("p.slug = ?")
@@ -1002,8 +993,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             where.append("a.kind = ?")
             args.append(kind)
         if q:
-            where.append("(a.title LIKE ? OR a.path LIKE ?)")
-            args += [f"%{q}%", f"%{q}%"]
+            where.append(f"({db.contains('a.title')} OR {db.contains('a.path')})")
+            args += [f"%{db.like_escape(q)}%"] * 2
         sql = ASSET_SELECT + (" WHERE " + " AND ".join(where) if where else "")
         sql += " ORDER BY a.updated_at DESC LIMIT ?"
         return assets_out(conn, conn.execute(sql, args + [limit]).fetchall())
@@ -1257,7 +1248,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 raise HTTPException(400, "the bytes don't match that sha256")
             if not await asyncio.to_thread(storage.has, sha):      # a bucket request: off the event loop
                 await asyncio.to_thread(storage.put_file, sha, tmp, mime)
-            conn.execute("INSERT OR IGNORE INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?)",
+            conn.execute("INSERT INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?) "
+                         "ON CONFLICT DO NOTHING",
                          (sha, size, mime, db.now()))
             return {"sha256": sha, "size": size}
         finally:
@@ -1268,7 +1260,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         row = conn.execute("SELECT 1 FROM blobs WHERE sha256 = ?", (body.sha256,)).fetchone()
         if storage.has(body.sha256):
             if row is None:   # stored (e.g. by mb storage push-s3) but not recorded yet
-                conn.execute("INSERT OR IGNORE INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?)",
+                conn.execute("INSERT INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?) "
+                             "ON CONFLICT DO NOTHING",
                              (body.sha256, body.size, body.mime, db.now()))
             return {"exists": True}
         if body.direct and storage.kind == "s3" and body.size > 0:
@@ -1355,7 +1348,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             storage.delete(up["sha256"])
             conn.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
             raise HTTPException(400, "upload doesn't match its sha256; start again")
-        conn.execute("INSERT OR IGNORE INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?)",
+        conn.execute("INSERT INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?) "
+                     "ON CONFLICT DO NOTHING",
                      (up["sha256"], up["size"], up["mime"], db.now()))
         conn.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
         return {"sha256": up["sha256"]}
@@ -1402,7 +1396,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             conn.execute("DELETE FROM uploads WHERE id = ?", (uid,))
             raise HTTPException(400, "upload doesn't match its sha256; start again")
         storage.put_file(up["sha256"], part, up["mime"])
-        conn.execute("INSERT OR IGNORE INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?)",
+        conn.execute("INSERT INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?) "
+                     "ON CONFLICT DO NOTHING",
                      (up["sha256"], up["size"], up["mime"], db.now()))
         conn.execute("DELETE FROM uploads WHERE id = ?", (uid,))
         return {"sha256": up["sha256"]}
@@ -1455,7 +1450,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         a = conn.execute("SELECT * FROM assets WHERE project_id = ? AND path = ?", (project_id, path)).fetchone()
         if a is None:
             asset_id = conn.execute("""INSERT INTO assets (project_id, path, title, kind, created_at, updated_at)
-                                       VALUES (?, ?, ?, ?, ?, ?)""", (project_id, path, title, kind, t, t)).lastrowid
+                                       VALUES (?, ?, ?, ?, ?, ?) RETURNING id""", (project_id, path, title, kind, t, t)).fetchone()[0]
             latest = None
         else:
             asset_id = a["id"]
@@ -1466,9 +1461,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                   or 0) + 1
         version_id = conn.execute("""
             INSERT INTO versions (asset_id, number, created_at, caption, source, meta, fingerprint, published_by)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
             (asset_id, number, t, body.caption, db.dumps(body.source), db.dumps(body.meta or {}),
-             fingerprint, body.by or p.handle)).lastrowid
+             fingerprint, body.by or p.handle)).fetchone()[0]
         for role, f in zip(roles, body.files):
             conn.execute("""INSERT INTO files (version_id, role, sha256, name, path, mime, size, width, height, duration)
                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -1605,8 +1600,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             raise HTTPException(400, f"unknown request kind {body.kind!r}")
         t = db.now()
         rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, created_at, updated_at)
-                              VALUES (?, ?, ?, ?, ?, ?)""",
-                           (body.kind, db.dumps(body.params), p.handle, p.member_id, t, t)).lastrowid
+                              VALUES (?, ?, ?, ?, ?, ?) RETURNING id""",
+                           (body.kind, db.dumps(body.params), p.handle, p.member_id, t, t)).fetchone()[0]
         return request_out(conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone(), p)
 
     @app.get("/api/requests")
@@ -2144,8 +2139,8 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                                  version_ids).fetchall()
             versions = {v["id"]: v for v in versions_out(conn, vrows)}
         reactions: dict[int, list] = {}
-        for r in conn.execute(f"""SELECT r.message_id, r.emoji, COUNT(*) n, GROUP_CONCAT(m.handle) handles,
-                                         MAX(r.member_id = ?) mine
+        for r in conn.execute(f"""SELECT r.message_id, r.emoji, COUNT(*) n, {db.group_concat('m.handle')} handles,
+                                         MAX(CASE WHEN r.member_id = ? THEN 1 ELSE 0 END) mine
                                   FROM reactions r JOIN members m ON m.id = r.member_id
                                   WHERE r.message_id IN ({marks}) GROUP BY r.message_id, r.emoji
                                   ORDER BY MIN(r.created_at)""", [viewer_id] + ids):
@@ -2754,8 +2749,9 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                 threads[tid] = {"id": tid, "title": root["title"], "channel_id": root["channel_id"], "post_ids": []}
             threads[tid]["post_ids"].append(r["id"])
         text, _ = board.search_filters(q)
-        found = conn.execute(ASSET_SELECT + " WHERE a.title LIKE ? OR a.path LIKE ? ORDER BY a.updated_at DESC LIMIT ?",
-                             (f"%{text.strip()}%", f"%{text.strip()}%", limit)).fetchall() if text.strip() else []
+        like = f"%{db.like_escape(text.strip())}%"
+        found = conn.execute(ASSET_SELECT + f" WHERE {db.contains('a.title')} OR {db.contains('a.path')} "
+                             "ORDER BY a.updated_at DESC LIMIT ?", (like, like, limit)).fetchall() if text.strip() else []
         return {"messages": messages_out(conn, rows, p.member_id, attachment_limit=4),
                 "threads": list(threads.values()), "assets": assets_out(conn, found)}
 
@@ -2788,7 +2784,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         speaks_for(conn, p, machine)
         with db.transaction(conn):
             conn.execute("UPDATE members SET wake = 0, wake_machine = NULL WHERE session_id IS NULL "
-                         "AND wake_machine IS ?", (machine,))
+                         "AND wake_machine IS NOT DISTINCT FROM ?", (machine,))
             for h in body.handles:
                 conn.execute("UPDATE members SET wake = 1, wake_machine = ? WHERE handle = ? AND kind = 'agent'",
                              (machine, h.lower()))
@@ -2954,11 +2950,12 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         thread_id = trigger["thread_id"] or trigger["id"]
         with db.transaction(conn):
             rid = conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, trigger_message_id, status,
-                                  session_id, started_at) VALUES (?, ?, ?, ?, 'running', ?, ?)""",
+                                  session_id, started_at) VALUES (?, ?, ?, ?, 'running', ?, ?) RETURNING id""",
                                (m["id"], trigger["channel_id"], thread_id, trigger["id"], body.session_id,
-                                db.now())).lastrowid
+                                db.now())).fetchone()[0]
             # 👀 from the agent: it's on it
-            conn.execute("INSERT OR IGNORE INTO reactions (message_id, member_id, emoji, created_at) VALUES (?, ?, ?, ?)",
+            conn.execute("INSERT INTO reactions (message_id, member_id, emoji, created_at) VALUES (?, ?, ?, ?) "
+                         "ON CONFLICT DO NOTHING",
                          (trigger["id"], m["id"], "👀", db.now()))
             if body.taken_through:
                 board.advance_inbox(conn, m["id"], body.taken_through)
@@ -2981,8 +2978,8 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
             with db.transaction(conn):
                 board.advance_inbox(conn, r["member_id"], max(taken))
                 for mid in taken:
-                    conn.execute("INSERT OR IGNORE INTO reactions (message_id, member_id, emoji, created_at) "
-                                 "VALUES (?, ?, '👀', ?)", (mid, r["member_id"], db.now()))
+                    conn.execute("INSERT INTO reactions (message_id, member_id, emoji, created_at) "
+                                 "VALUES (?, ?, '👀', ?) ON CONFLICT DO NOTHING", (mid, r["member_id"], db.now()))
         if fields.get("status") in ("done", "failed", "cancelled"):
             fields["finished_at"] = db.now()
         if "activity" in fields or "steps" in fields:

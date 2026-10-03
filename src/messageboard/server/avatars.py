@@ -64,6 +64,6 @@ def store(conn, storage, member_id: int, webp: bytes) -> None:
         path.write_bytes(webp)
         storage.put_file(sha, path, "image/webp")
     with db.transaction(conn):
-        conn.execute("INSERT OR IGNORE INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?)",
+        conn.execute("INSERT INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
                      (sha, len(webp), "image/webp", db.now()))
         conn.execute("UPDATE members SET avatar_sha = ? WHERE id = ?", (sha, member_id))

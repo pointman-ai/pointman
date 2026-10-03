@@ -73,9 +73,13 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
     with db.transaction(conn):
         conn.execute("DELETE FROM machine_sessions WHERE machine = ?", (machine,))
         for s in sessions:
-            conn.execute("""INSERT OR REPLACE INTO machine_sessions
+            conn.execute("""INSERT INTO machine_sessions
                             (machine, session_id, name, cwd, pid, status, kind, version, started_at, seen_at)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            ON CONFLICT (machine, session_id) DO UPDATE SET name = excluded.name, cwd = excluded.cwd,
+                                pid = excluded.pid, status = excluded.status, kind = excluded.kind,
+                                version = excluded.version, started_at = excluded.started_at,
+                                seen_at = excluded.seen_at""",
                          (machine, s["session_id"], s.get("name"), s.get("cwd"), s.get("pid"), s.get("status"),
                           s.get("kind"), s.get("version"), s.get("started_at"), t))
         live = {s["session_id"]: s for s in sessions}
@@ -137,17 +141,17 @@ def create(conn, session_id: str, parent_id: int, name: str | None, cwd: str | N
         return conn.execute(
             """INSERT INTO members (handle, name, kind, description, created_at, wake, session_id, parent_id, cwd,
                                     machine, session_status, session_seen)
-               VALUES (?, ?, 'agent', ?, ?, 1, ?, ?, ?, ?, ?, ?)""",
+               VALUES (?, ?, 'agent', ?, ?, 1, ?, ?, ?, ?, ?, ?) RETURNING id""",
             (handle, name or handle, f"A {parent['name']} session{where}{on}", db.now(), session_id, parent_id, cwd,
-             machine, status, db.now())).lastrowid
+             machine, status, db.now())).fetchone()[0]
 
 
 def ask(conn, tool_use_id: str, member_id: int) -> None:
     """Queue the question "which session made this call?" for the Macs."""
     t = db.now()
     conn.execute("DELETE FROM session_lookups WHERE created_at < ?", (t - 3600,))
-    conn.execute("INSERT OR IGNORE INTO session_lookups (tool_use_id, member_id, created_at) VALUES (?, ?, ?)",
-                 (tool_use_id, member_id, t))
+    conn.execute("INSERT INTO session_lookups (tool_use_id, member_id, created_at) VALUES (?, ?, ?) "
+                 "ON CONFLICT DO NOTHING", (tool_use_id, member_id, t))
 
 
 def answer(conn, machine: str, tool_use_id: str, session_id: str | None) -> None:

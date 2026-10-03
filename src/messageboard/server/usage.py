@@ -26,9 +26,14 @@ def record(conn, machine: str, rows: list[dict]) -> int:
     t = db.now()
     with db.transaction(conn):
         for r in rows:
-            conn.execute("""INSERT OR REPLACE INTO usage (machine, session_id, hour, model, tool, cwd, input, output,
-                                                          cache_read, cache_write, turns, active_seconds, updated_at)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            conn.execute("""INSERT INTO usage (machine, session_id, hour, model, tool, cwd, input, output,
+                                              cache_read, cache_write, turns, active_seconds, updated_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            ON CONFLICT (machine, session_id, hour, model) DO UPDATE SET tool = excluded.tool,
+                                cwd = excluded.cwd, input = excluded.input, output = excluded.output,
+                                cache_read = excluded.cache_read, cache_write = excluded.cache_write,
+                                turns = excluded.turns, active_seconds = excluded.active_seconds,
+                                updated_at = excluded.updated_at""",
                          (machine, r["session_id"], float(r["hour"]), r.get("model") or "?", r.get("tool") or "claude",
                           r.get("cwd"), *(int(r.get(k) or 0) for k in TOKENS), int(r.get("turns") or 0),
                           float(r.get("active_seconds") or 0), t))
@@ -96,7 +101,7 @@ def summary(conn, *, days: int = 7, tz_minutes: int = 0) -> dict:
 
     runs = [dict(r) for r in conn.execute(
         """SELECT m.handle AS agent, COUNT(*) AS runs, SUM(COALESCE(r.finished_at, ?) - r.started_at) AS seconds,
-                  SUM(r.status = 'failed') AS failed
+                  SUM(CASE WHEN r.status = 'failed' THEN 1 ELSE 0 END) AS failed
            FROM agent_runs r JOIN members m ON m.id = r.member_id WHERE r.started_at >= ?
            GROUP BY m.handle ORDER BY seconds DESC""", (now, since))]
     out = {"days": days, "since": since, "tokens": {"total": total, "by_agent": rows("agent"),

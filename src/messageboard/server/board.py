@@ -74,10 +74,14 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
                                  "GROUP BY author_id", args).fetchall())
     # where each was last seen posting in a channel (not DMs): helps choose where to ask them
     last_public = {r["author_id"]: dict(r) for r in conn.execute(
-        """SELECT m.author_id, MAX(m.created_at) AS at, m.channel_id, c.name AS channel, COALESCE(m.thread_id, m.id) AS thread_id,
-                  (SELECT title FROM messages WHERE id = COALESCE(m.thread_id, m.id)) AS title
-           FROM messages m JOIN channels c ON c.id = m.channel_id
-           WHERE m.deleted = 0 AND c.kind = 'channel' GROUP BY m.author_id""")}
+        """SELECT author_id, at, channel_id, channel, thread_id,
+                  (SELECT title FROM messages WHERE id = thread_id) AS title
+           FROM (SELECT m.author_id, m.created_at AS at, m.channel_id, c.name AS channel,
+                        COALESCE(m.thread_id, m.id) AS thread_id,
+                        ROW_NUMBER() OVER (PARTITION BY m.author_id ORDER BY m.created_at DESC, m.id DESC) AS n
+                 FROM messages m JOIN channels c ON c.id = m.channel_id
+                 WHERE m.deleted = 0 AND c.kind = 'channel') AS newest
+           WHERE n = 1""")}
     in_thread = last_posts("(id = ? OR thread_id = ?)", (thread_id, thread_id)) if thread_id else {}
     in_channel = last_posts("channel_id = ?", (channel_id,)) if channel_id else {}
     anywhere = last_posts("1", ())
@@ -193,8 +197,8 @@ def create_channel(conn, name: str, topic: str | None, creator_id: int | None,
     if conn.execute("SELECT 1 FROM channels WHERE name = ?", (name,)).fetchone():
         raise BoardError(f"#{name} already exists")
     return conn.execute("""INSERT INTO channels (name, kind, topic, project_slug, created_by, created_at)
-                           VALUES (?, 'channel', ?, ?, ?, ?)""",
-                        (name, topic, project_slug, creator_id, db.now())).lastrowid
+                           VALUES (?, 'channel', ?, ?, ?, ?) RETURNING id""",
+                        (name, topic, project_slug, creator_id, db.now())).fetchone()[0]
 
 
 def channel_for_project(conn, slug: str) -> int:
@@ -219,11 +223,11 @@ def dm(conn, member_ids: list[int]) -> int:
     row = conn.execute("SELECT id FROM channels WHERE dm_key = ?", (key,)).fetchone()
     if row:
         return row["id"]
-    cid = conn.execute("INSERT INTO channels (kind, dm_key, created_at) VALUES ('dm', ?, ?)",
-                       (key, db.now())).lastrowid
+    cid = conn.execute("INSERT INTO channels (kind, dm_key, created_at) VALUES ('dm', ?, ?) RETURNING id",
+                       (key, db.now())).fetchone()[0]
     for mid in ids:
-        conn.execute("INSERT OR IGNORE INTO channel_members (channel_id, member_id, joined_at) VALUES (?, ?, ?)",
-                     (cid, mid, db.now()))
+        conn.execute("INSERT INTO channel_members (channel_id, member_id, joined_at) VALUES (?, ?, ?) "
+                     "ON CONFLICT DO NOTHING", (cid, mid, db.now()))
     return cid
 
 
@@ -309,7 +313,7 @@ def threads(conn, channel_id: int, member_id: int, *, before: int | None = None,
                 AND r.id > COALESCE(tr.last_read, 0)) AS mentioned
         FROM messages t LEFT JOIN thread_reads tr ON tr.thread_id = t.id AND tr.member_id = :me
         WHERE t.channel_id = :cid AND t.thread_id IS NULL AND t.deleted = 0
-              AND (:before IS NULL OR t.last_post_id < :before)
+              AND (CAST(:before AS BIGINT) IS NULL OR t.last_post_id < :before)
         ORDER BY t.last_post_id DESC LIMIT :limit""",
                         {"me": member_id, "cid": channel_id, "before": before, "limit": limit}).fetchall()
     return [dict(r) for r in rows]
@@ -320,8 +324,9 @@ def mark_thread_read(conn, thread_id: int, member_id: int, message_id: int | Non
     root = message(conn, thread_id)
     root_id = root["thread_id"] or root["id"]
     upto = message_id or conn.execute("SELECT last_post_id FROM messages WHERE id = ?", (root_id,)).fetchone()[0]
-    conn.execute("""INSERT INTO thread_reads (member_id, thread_id, last_read) VALUES (?, ?, ?)
-                    ON CONFLICT(member_id, thread_id) DO UPDATE SET last_read = MAX(last_read, excluded.last_read)""",
+    conn.execute(f"""INSERT INTO thread_reads (member_id, thread_id, last_read) VALUES (?, ?, ?)
+                    ON CONFLICT(member_id, thread_id) DO UPDATE
+                    SET last_read = {db.greatest("thread_reads.last_read", "excluded.last_read")}""",
                  (member_id, root_id, upto or root_id))
 
 
@@ -345,13 +350,16 @@ def change_summary(conn, member_id: int, *, feed_since: float | None, online_sec
     something visible to this member changed. `rev` per channel moves with new messages,
     thread replies, edits, in-place updates (live charts), deletions, reactions and agent runs."""
     revs: dict[int, list] = {}
-    for r in conn.execute("""SELECT channel_id, MAX(id), MAX(MAX(COALESCE(edited_at, 0), COALESCE(updated_at, 0))), SUM(deleted), COUNT(*)
-                             FROM messages GROUP BY channel_id"""):
+    for r in conn.execute(f"""SELECT channel_id, MAX(id),
+                                     MAX({db.greatest("COALESCE(edited_at, 0)", "COALESCE(updated_at, 0)")}),
+                                     SUM(deleted), COUNT(*)
+                              FROM messages GROUP BY channel_id"""):
         revs[r[0]] = [r[1], r[2], r[3], r[4], 0, 0, 0, 0]
     for r in conn.execute("""SELECT m.channel_id, COUNT(*), MAX(x.created_at) FROM reactions x
                              JOIN messages m ON m.id = x.message_id GROUP BY m.channel_id"""):
         revs.setdefault(r[0], [0] * 8)[4:6] = [r[1], r[2]]
-    for r in conn.execute("""SELECT channel_id, MAX(id), SUM(status = 'running'), MAX(COALESCE(activity_at, 0))
+    for r in conn.execute("""SELECT channel_id, MAX(id), SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END),
+                                    MAX(COALESCE(activity_at, 0))
                              FROM agent_runs WHERE channel_id IS NOT NULL GROUP BY channel_id"""):
         revs.setdefault(r[0], [0] * 8)[6:8] = [r[1], f"{r[2]}-{r[3]}"]     # runs, and what they're doing
     channels = [{"id": c["id"], "unread": c["unread"], "mentions": c["mentioned"],
@@ -368,9 +376,9 @@ def change_summary(conn, member_id: int, *, feed_since: float | None, online_sec
 
 
 def mark_read(conn, channel_id: int, member_id: int, message_id: int) -> None:
-    conn.execute("""INSERT INTO channel_members (channel_id, member_id, last_read, joined_at) VALUES (?, ?, ?, ?)
+    conn.execute(f"""INSERT INTO channel_members (channel_id, member_id, last_read, joined_at) VALUES (?, ?, ?, ?)
                     ON CONFLICT(channel_id, member_id) DO UPDATE SET
-                        last_read = MAX(channel_members.last_read, excluded.last_read)""",
+                        last_read = {db.greatest("channel_members.last_read", "excluded.last_read")}""",
                  (channel_id, member_id, message_id, db.now()))
 
 
@@ -425,15 +433,16 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
         machine = conn.execute("SELECT machine FROM members WHERE id = ?", (author_id,)).fetchone()["machine"]
     mid = conn.execute("""INSERT INTO messages (channel_id, author_id, thread_id, body, kind, meta, created_at, title,
                                                 machine)
-                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                       (channel_id, author_id, thread_id, body, kind, db.dumps(meta), t, title, machine)).lastrowid
+                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                       (channel_id, author_id, thread_id, body, kind, db.dumps(meta), t, title, machine)).fetchone()[0]
     for i, (asset_id, version_id) in enumerate(attachments):
         conn.execute("INSERT INTO message_attachments (message_id, position, asset_id, version_id) VALUES (?, ?, ?, ?)",
                      (mid, i, asset_id, version_id))
     for handle in mentioned_handles(body):
         m = member_by_handle(conn, handle)
         if m and m["id"] != author_id:
-            conn.execute("INSERT OR IGNORE INTO mentions (message_id, member_id) VALUES (?, ?)", (mid, m["id"]))
+            conn.execute("INSERT INTO mentions (message_id, member_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
+                         (mid, m["id"]))
     if thread_id is not None:
         conn.execute("UPDATE messages SET reply_count = reply_count + 1, last_reply_at = ?, last_post_id = ? "
                      "WHERE id = ?", (t, mid, thread_id))
@@ -475,8 +484,9 @@ def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[
         conn.execute("UPDATE members SET handle = ?, name = ?, renamed_at = ? WHERE id = ?",
                      (new, display, db.now(), member_id))
         mention = re.compile(rf"(?<![\w@/.])@{re.escape(old)}(?![a-z0-9_-])", re.IGNORECASE)
-        for r in conn.execute("SELECT id, body, title FROM messages WHERE body LIKE ? OR title LIKE ?",
-                              (f"%@{old}%", f"%@{old}%")).fetchall():
+        like = f"%@{db.like_escape(old)}%"
+        for r in conn.execute(f"SELECT id, body, title FROM messages WHERE {db.contains('body')} OR {db.contains('title')}",
+                              (like, like)).fetchall():
             body = mention.sub(f"@{new}", r["body"] or "")
             title = mention.sub(f"@{new}", r["title"]) if r["title"] else r["title"]
             if body != (r["body"] or "") or title != r["title"]:
@@ -512,7 +522,8 @@ def has_own_description(m) -> bool:
 def member_posts(conn, member_id: int, viewer_id: int, *, before: int | None = None, limit: int = 30) -> list:
     """A member's posts that the viewer can see (channels, and DMs the viewer is in), newest first."""
     return conn.execute("""SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id
-                           WHERE m.author_id = :who AND m.deleted = 0 AND (:before IS NULL OR m.id < :before)
+                           WHERE m.author_id = :who AND m.deleted = 0
+                             AND (CAST(:before AS BIGINT) IS NULL OR m.id < :before)
                              AND (c.kind = 'channel'
                                   OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = :me))
                            ORDER BY m.id DESC LIMIT :limit""",
@@ -526,7 +537,7 @@ def profile_stats(conn, member_id: int, viewer_id: int) -> dict:
                  WHERE m.author_id = :who AND m.deleted = 0
                    AND (c.kind = 'channel' OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = :me))"""
     args = {"who": member_id, "me": viewer_id}
-    r = conn.execute(f"""SELECT COUNT(*) AS posts, SUM(m.thread_id IS NULL) AS threads,
+    r = conn.execute(f"""SELECT COUNT(*) AS posts, SUM(CASE WHEN m.thread_id IS NULL THEN 1 ELSE 0 END) AS threads,
                                 MIN(m.created_at) AS first, MAX(m.created_at) AS last {visible}""", args).fetchone()
     top = conn.execute(f"""SELECT c.name, COUNT(*) AS n {visible} AND c.kind = 'channel'
                            GROUP BY c.id ORDER BY n DESC LIMIT 5""", args).fetchall()
@@ -585,7 +596,8 @@ def edit(conn, message_id: int, member_id: int, body: str, *, admin: bool = Fals
     for handle in mentioned_handles(body):
         other = member_by_handle(conn, handle)
         if other and other["id"] != m["author_id"]:
-            conn.execute("INSERT OR IGNORE INTO mentions (message_id, member_id) VALUES (?, ?)", (message_id, other["id"]))
+            conn.execute("INSERT INTO mentions (message_id, member_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
+                         (message_id, other["id"]))
 
 
 def _chart(spec: dict) -> tuple[dict, list[str]]:
@@ -674,7 +686,7 @@ def history(conn, channel_id: int, *, before: int | None = None, after: int | No
         return conn.execute("""SELECT * FROM messages WHERE channel_id = ? AND thread_id IS NULL AND id > ?
                                ORDER BY id LIMIT ?""", (channel_id, after, limit)).fetchall()
     rows = conn.execute("""SELECT * FROM messages WHERE channel_id = ? AND thread_id IS NULL
-                           AND (? IS NULL OR id < ?) ORDER BY id DESC LIMIT ?""",
+                           AND (CAST(? AS BIGINT) IS NULL OR id < ?) ORDER BY id DESC LIMIT ?""",
                         (channel_id, before, before, limit)).fetchall()
     return rows[::-1]
 
@@ -710,7 +722,8 @@ def inbox(conn, member_id: int, *, since: int | None = None, limit: int = 50, ne
 
 
 def advance_inbox(conn, member_id: int, message_id: int) -> None:
-    conn.execute("UPDATE members SET inbox_cursor = MAX(inbox_cursor, ?) WHERE id = ?", (message_id, member_id))
+    conn.execute(f"UPDATE members SET inbox_cursor = {db.greatest('inbox_cursor', 'CAST(? AS BIGINT)')} WHERE id = ?",
+                 (message_id, member_id))
 
 
 def unread_inbox(conn, member_id: int) -> int:
@@ -732,15 +745,16 @@ def search_filters(query: str) -> tuple[str, dict[str, str]]:
 
 
 def _fts_query(text: str, any_word: bool) -> str | None:
-    """The words as an FTS5 query: every word (each a prefix, for typing as you go), or any of the
-    words that aren't stopwords (for a question asked in a sentence). "Phrases" stay whole."""
+    """The words as the full-text index's query (db.fts_query): every word (each a prefix, for typing
+    as you go), or any of the words that aren't stopwords (for a question asked in a sentence).
+    "Phrases" stay whole."""
     terms = []
     for phrase, word in SEARCH_WORD.findall(text):
         if phrase:
-            terms.append('"' + phrase.replace('"', "") + '"')
+            terms.append(("phrase", phrase))
         elif not (any_word and word.lower() in STOPWORDS):
-            terms.append('"' + word.replace('"', "") + '"*')
-    return (" OR " if any_word else " ").join(terms) or None
+            terms.append(("word", word))
+    return db.fts_query(terms, any_word) if terms else None
 
 
 def search_where(member_id: int, filters: dict[str, str], workspace_id: int | None = None) -> tuple[str, list]:
@@ -760,7 +774,7 @@ def search_where(member_id: int, filters: dict[str, str], workspace_id: int | No
     if filters.get("has", "").lower() in ("file", "files", "attachment"):
         where.append("EXISTS (SELECT 1 FROM message_attachments a WHERE a.message_id = m.id)")
     if filters.get("is", "").lower() == "decision":
-        where.append("json_extract(m.meta, '$.decision') IS NOT NULL")
+        where.append(f"{db.json_text('m.meta', 'decision')} IS NOT NULL")
     dates = search_dates(filters)
     for key, op in (("before", "<"), ("after", ">=")):
         if key in dates:
@@ -803,13 +817,8 @@ def search(conn, member_id: int, query: str, limit: int = 20, per_thread: int | 
         if fts is None or len(found) >= limit * 3:
             break
         try:
-            rows = conn.execute(f"""SELECT m.*, -bm25(messages_fts, 2.0, 1.0) AS relevance
-                                    FROM messages_fts f JOIN messages m ON m.id = f.rowid
-                                    JOIN channels c ON c.id = m.channel_id
-                                    WHERE messages_fts MATCH ? AND {cond}
-                                    ORDER BY bm25(messages_fts, 2.0, 1.0) LIMIT ?""",
-                                (fts, *args, limit * 10)).fetchall()
-        except sqlite3.OperationalError:          # something FTS5 can't parse: match it as written below
+            rows = conn.execute(db.fts_search(cond), (fts, *args, limit * 10)).fetchall()
+        except db.OperationalError:          # something FTS5 can't parse: match it as written below
             rows = []
         for r in rows:
             if r["id"] not in found:
@@ -817,8 +826,8 @@ def search(conn, member_id: int, query: str, limit: int = 20, per_thread: int | 
                 found[r["id"]] = (r["relevance"] * (1 + 0.5 * 0.5 ** (age / RECENT_DAYS)), r)
     if not found and text.strip():
         for r in conn.execute(f"""SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id
-                                  WHERE m.body LIKE ? AND {cond} ORDER BY m.id DESC LIMIT ?""",
-                              (f"%{text.strip()}%", *args, limit)):
+                                  WHERE {db.contains('m.body')} AND {cond} ORDER BY m.id DESC LIMIT ?""",
+                              (f"%{db.like_escape(text.strip())}%", *args, limit)):
             found[r["id"]] = (0.0, r)
     elif not text.strip() and filters:          # filters alone: the newest that match
         for r in conn.execute(f"SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id "
@@ -871,8 +880,8 @@ def add_note(conn, asset_id: int, author_id: int, author_handle: str, body: str,
     version_id = version_id or a["latest_version_id"]
     t = db.now()
     nid = conn.execute("""INSERT INTO notes (asset_id, version_id, body, timecode, x, y, author, created_at, updated_at)
-                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                       (asset_id, version_id, body, timecode, x, y, author_handle, t, t)).lastrowid
+                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                       (asset_id, version_id, body, timecode, x, y, author_handle, t, t)).fetchone()[0]
     mentioned = [h for h in mentioned_handles(body) if member_by_handle(conn, h)]
     if mentioned:
         number = conn.execute("SELECT number FROM versions WHERE id = ?", (version_id,)).fetchone()
@@ -990,8 +999,8 @@ def channel_take(conn, member_id: int, after: int) -> tuple[int, list[dict]]:
         with db.transaction(conn):
             advance_inbox(conn, member_id, max(i["id"] for i in items))
             for i in items:
-                conn.execute("INSERT OR IGNORE INTO reactions (message_id, member_id, emoji, created_at) "
-                             "VALUES (?, ?, '👀', ?)", (i["id"], member_id, db.now()))
+                conn.execute("INSERT INTO reactions (message_id, member_id, emoji, created_at) "
+                             "VALUES (?, ?, '👀', ?) ON CONFLICT DO NOTHING", (i["id"], member_id, db.now()))
     return (rows[-1][0]["id"] if rows else after), items
 
 
@@ -1075,8 +1084,8 @@ def add_sync(conn, path: str, member_id: int, *, channel_id: int, thread_id: int
         post(conn, channel_id, member_id, f"↻ Auto-syncing `{path}` into this thread from now on.",
              thread_id=thread_id, kind="sync", meta={"sync_path": path})
     return conn.execute("""INSERT INTO syncs (path, channel_id, thread_id, created_by, created_at, include_existing)
-                           VALUES (?, ?, ?, ?, ?, ?)""",
-                        (path, channel_id, thread_id, member_id, db.now(), int(include_existing))).lastrowid
+                           VALUES (?, ?, ?, ?, ?, ?) RETURNING id""",
+                        (path, channel_id, thread_id, member_id, db.now(), int(include_existing))).fetchone()[0]
 
 
 def remove_sync(conn, sync_id: int, member_id: int) -> dict:
@@ -1129,8 +1138,8 @@ def sync_post(conn, sync_id: int, asset_id: int, version_id: int, author_id: int
 def series_thread(conn, channel_id: int, author_id: int, series: str, title: str) -> int:
     """The thread a recurring kind of post goes to (e.g. Resolve previews for a project),
     made the first time."""
-    row = conn.execute("""SELECT id FROM messages WHERE channel_id = ? AND thread_id IS NULL AND deleted = 0
-                          AND json_extract(meta, '$.series') = ? ORDER BY id DESC LIMIT 1""",
+    row = conn.execute(f"""SELECT id FROM messages WHERE channel_id = ? AND thread_id IS NULL AND deleted = 0
+                          AND {db.json_text('meta', 'series')} = ? ORDER BY id DESC LIMIT 1""",
                        (channel_id, series)).fetchone()
     if row:
         return row["id"]

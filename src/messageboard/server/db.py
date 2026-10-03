@@ -1,16 +1,25 @@
-"""SQLite schema and a few helpers. One connection per request; WAL lets the
-agent's uploads and the phone's reads run side by side.
+"""The database: SQLite (the default), or Postgres when MB_DATABASE_URL is set (pg.py,
+docs/dev/postgres.md). One connection per request; on SQLite, WAL lets the agent's uploads and the
+phone's reads run side by side.
 
 Two halves: the board (members, channels, messages, mentions, reactions) and
-the dailies (projects, assets, versions, files, notes) that messages attach."""
+the dailies (projects, assets, versions, files, notes) that messages attach.
+
+Core's SQL is written once, in what both databases take. Where they differ, a function here gives
+the SQL for the database in use: json_text/json_number (JSON in a text column), greatest/least
+(SQLite's scalar MAX/MIN), group_concat, trunc, the full-text search (fts_query, fts_search),
+the change feed (changes), transactions (transaction), and the schema (init/migrate)."""
 
 import json
 import re
 import os
+from collections.abc import AsyncIterator, Callable
 from contextlib import contextmanager
 import sqlite3
 import time
 from pathlib import Path
+
+from ..env import env
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS projects (
@@ -402,7 +411,35 @@ CREATE TABLE IF NOT EXISTS push_devices (
 """
 
 
-def connect(path: Path) -> sqlite3.Connection:
+# ---------------------------------------------------------------- which database
+
+# tests (tests/pgplugin.py): a database per board, from the board's path
+postgres_url_for: Callable[[Path], str] | None = None
+
+
+def postgres_url(path: Path | None = None) -> str | None:
+    """The Postgres database core uses (MB_DATABASE_URL), or None: SQLite, the file at `path`."""
+    if postgres_url_for is not None:
+        return postgres_url_for(Path(path) if path is not None else Path("board.db"))
+    return env("DATABASE_URL") or None
+
+
+def postgres() -> bool:
+    """Whether core's database is Postgres (the SQL functions below give its SQL)."""
+    return postgres_url_for is not None or bool(env("DATABASE_URL"))
+
+
+def connect(path: Path):
+    """The board's database: a sqlite3.Connection, or on Postgres a pg.Connection that behaves like
+    one (execute, rows by name and position, autocommit, transaction())."""
+    if url := postgres_url(path):
+        from . import pg
+
+        return pg.connect(url)
+    return connect_sqlite(path)
+
+
+def connect_sqlite(path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(path, timeout=30, isolation_level=None, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
@@ -414,17 +451,162 @@ def connect(path: Path) -> sqlite3.Connection:
 def init(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = connect(path)
-    conn.executescript(SCHEMA)
-    migrate(conn)
-    conn.close()
+    try:
+        if not is_postgres(conn):
+            conn.executescript(SCHEMA)
+        migrate(conn)
+    finally:
+        conn.close()
+
+
+def is_postgres(conn) -> bool:
+    return not isinstance(conn, sqlite3.Connection)
+
+
+# ---------------------------------------------------------------- SQL that differs
+
+def json_text(col: str, path: str) -> str:
+    """SQL: the value at `path` ("decision.status") in a column of JSON text, as text (an object or
+    array as its JSON; NULL when it isn't there). The expression the partial indexes use."""
+    if postgres():
+        return f"({col}::jsonb #>> '{{{path.replace('.', ',')}}}')"
+    return f"json_extract({col}, '$.{path}')"
+
+
+def json_number(col: str, path: str) -> str:
+    """SQL: the number at `path` in a column of JSON text (NULL when it isn't a number)."""
+    if postgres():
+        p = "{" + path.replace(".", ",") + "}"
+        return (f"(CASE WHEN jsonb_typeof({col}::jsonb #> '{p}') = 'number' "
+                f"THEN ({col}::jsonb #>> '{p}')::double precision END)")
+    return f"json_extract({col}, '$.{path}')"
+
+
+def greatest(*exprs: str) -> str:
+    """SQL: the largest of the values (SQLite's scalar MAX(a, b); give non-NULL values: a NULL
+    makes SQLite's NULL and Postgres's the largest of the rest)."""
+    return f"{'GREATEST' if postgres() else 'MAX'}({', '.join(exprs)})"
+
+
+def least(*exprs: str) -> str:
+    return f"{'LEAST' if postgres() else 'MIN'}({', '.join(exprs)})"
+
+
+def group_concat(expr: str, sep: str = ",") -> str:
+    """SQL: an aggregate joining the group's values with `sep`."""
+    if postgres():
+        return f"string_agg(CAST({expr} AS TEXT), '{sep}')"
+    return f"GROUP_CONCAT({expr}, '{sep}')"
+
+
+def trunc(expr: str) -> str:
+    """SQL: a number with its fraction dropped (toward zero), as an integer on SQLite."""
+    return f"trunc({expr})" if postgres() else f"CAST({expr} AS INTEGER)"
+
+
+def like_escape(text: str) -> str:
+    """Text to find as written inside a LIKE pattern (with ESCAPE '\\'): %, _ and \\ taken literally."""
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def contains(expr: str) -> str:
+    """SQL: `expr` contains a parameter's text (pass `like_escape`d text wrapped in %), any case.
+    SQLite's LIKE ignores (ASCII) case; Postgres's doesn't; LOWER on both sides is the same on both."""
+    return f"LOWER({expr}) LIKE LOWER(?) ESCAPE '\\'"
+
+
+def fts_query(terms: list[tuple[str, str]], any_word: bool) -> str:
+    """The search words as the full-text index's query: ("word", w) a prefix, ("phrase", p) its
+    words in order; all of them, or (any_word) any."""
+    if postgres():
+        from . import pg
+
+        return pg.fts_query(terms, any_word)
+    out = ['"' + text.replace('"', "") + '"' + ("*" if kind == "word" else "") for kind, text in terms]
+    return (" OR " if any_word else " ").join(out)
+
+
+def fts_search(cond: str) -> str:
+    """SQL: posts matching an fts_query (the first parameter) and `cond` (over messages m JOIN
+    channels c, its parameters next), best first, each with its `relevance` (higher is better: a
+    title counts double), at most the last parameter's number of them."""
+    if postgres():
+        from . import pg
+
+        return pg.fts_search(cond)
+    return f"""SELECT m.*, -bm25(messages_fts, 2.0, 1.0) AS relevance
+               FROM messages_fts f JOIN messages m ON m.id = f.rowid
+               JOIN channels c ON c.id = m.channel_id
+               WHERE messages_fts MATCH ? AND {cond}
+               ORDER BY bm25(messages_fts, 2.0, 1.0) LIMIT ?"""
+
+
+def _errors(name: str) -> tuple:
+    out = (getattr(sqlite3, name),)
+    try:
+        import psycopg
+
+        out += ({"OperationalError": psycopg.errors.SyntaxErrorOrAccessRuleViolation,
+                 "IntegrityError": psycopg.errors.IntegrityError}[name],)
+    except ImportError:
+        pass
+    return out
+
+
+# for `except`: a statement the database couldn't run as written (a search query FTS5 can't parse),
+# and a constraint it broke, on either database
+OperationalError = _errors("OperationalError")
+IntegrityError = _errors("IntegrityError")
+
+
+# ---------------------------------------------------------------- the change feed
+
+async def changes(path: Path, interval: float = 0.1) -> AsyncIterator[None]:
+    """Yields each time another connection commits a change to the board (from this process or
+    another: the CLI, a backup). SQLite: PRAGMA data_version, checked every `interval` seconds.
+    Postgres: LISTEN, woken by the commit itself (pg.changes)."""
+    import asyncio
+
+    if url := postgres_url(path):
+        from . import pg
+
+        async for _ in pg.changes(url):
+            yield
+        return
+    conn = connect_sqlite(path)
+    try:
+        last = conn.execute("PRAGMA data_version").fetchone()[0]
+        while True:
+            await asyncio.sleep(interval)
+            now = conn.execute("PRAGMA data_version").fetchone()[0]
+            if now != last:
+                last = now
+                yield
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------- the schema
 
 
 def _columns(conn, table: str) -> set[str]:
     return {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
 
 
-def migrate(conn: sqlite3.Connection) -> None:
-    """Bring a dailies (v1) database up to the Message Board schema."""
+def migrate(conn) -> None:
+    """Bring the database up to the current schema (on SQLite, from a dailies (v1) database on),
+    then the data steps both databases share."""
+    if is_postgres(conn):
+        from . import pg
+
+        pg.create_schema(conn)
+    else:
+        _migrate_sqlite(conn)
+    _migrate_data(conn)
+
+
+def _migrate_sqlite(conn: sqlite3.Connection) -> None:
+    """SQLite's schema, column by column as it grew (old boards are upgraded in place)."""
     if "member_id" not in _columns(conn, "tokens"):
         conn.execute("ALTER TABLE tokens ADD COLUMN member_id INTEGER REFERENCES members(id)")
     if "member_id" not in _columns(conn, "requests"):
@@ -570,6 +752,26 @@ def migrate(conn: sqlite3.Connection) -> None:
         END;""")
     migrate_workspaces(conn)
     migrate_events(conn)
+
+
+def _migrate_data(conn) -> None:
+    """What every start does after the schema, on either database: rows a newer version expects."""
+    # workspaces (migrate_workspaces): every token says what it is, a board is its owner's workspace
+    # (named after its owner when there is one; a new board names it when its owner first appears)
+    conn.execute(f"UPDATE tokens SET kind = {TOKEN_KIND_OF} WHERE kind IS NULL")
+    if conn.execute("SELECT COUNT(*) FROM workspaces").fetchone()[0] == 0:
+        row = conn.execute("SELECT handle, name FROM members WHERE kind = 'human' ORDER BY id LIMIT 1").fetchone()
+        slug, name = (row["handle"], f"{row['name']}'s board") if row else ("board", "Board")
+        conn.execute("INSERT INTO workspaces (id, slug, name, created_at) VALUES (1, ?, ?, ?)", (slug, name, now()))
+        reset_id_sequence(conn, "workspaces")
+    if conn.execute("SELECT COUNT(*) FROM members").fetchone()[0] > 0:
+        owner = owner_member(conn)
+        # everyone on a one-workspace board belongs to it: its owner, the other people, the agents
+        conn.execute("""INSERT INTO workspace_members (workspace_id, member_id, role, joined_at)
+                        SELECT 1, id, CASE WHEN id = ? THEN 'owner' WHEN kind = 'agent' THEN 'agent' ELSE 'member' END,
+                               COALESCE(created_at, ?)
+                        FROM members WHERE true
+                        ON CONFLICT DO NOTHING""", (owner, now()))
     # v1 roles: viewer (phones) -> member, agent (the Mac) -> daemon
     conn.execute("UPDATE tokens SET role = 'member' WHERE role = 'viewer'")
     conn.execute("UPDATE tokens SET role = 'daemon' WHERE role = 'agent'")
@@ -586,9 +788,17 @@ def migrate(conn: sqlite3.Connection) -> None:
                      ("Anything that isn't about one project", now()))
     # members made from a woken run's own session (named "board @x thread N" by the Mac) are retired:
     # the run speaks as its agent, and these got woken in their own right (sessions.is_run)
-    if "despawned_at" in _columns(conn, "members"):
-        conn.execute("""UPDATE members SET wake = 0, despawned_at = ? WHERE session_id IS NOT NULL
-                        AND name LIKE 'board @%' AND despawned_at IS NULL""", (now(),))
+    conn.execute("""UPDATE members SET wake = 0, despawned_at = ? WHERE session_id IS NOT NULL
+                    AND LOWER(name) LIKE 'board @%' AND despawned_at IS NULL""", (now(),))
+
+
+def reset_id_sequence(conn, table: str) -> None:
+    """After rows went in with ids of their own: new rows' ids carry on after the largest (Postgres
+    numbers them from a sequence; SQLite needs nothing)."""
+    if is_postgres(conn):
+        from . import pg
+
+        pg.reset_id_sequence(conn, table)
 
 
 def owner_name() -> str:
@@ -616,13 +826,19 @@ def blob_in_use(conn, sha: str) -> bool:
 
 WORKSPACE_ROLES = ("owner", "admin", "member", "guest", "agent")
 TOKEN_KINDS = ("app", "node", "agent")
+# a token's kind, from who holds it: the Macs' and Linux's daemons are nodes, an agent member's
+# token is the agent's own, and the rest are apps signed in as a person (pg.py's tokens_kind too)
+TOKEN_KIND_OF = """CASE WHEN role = 'daemon' THEN 'node'
+                        WHEN member_id IN (SELECT id FROM members WHERE kind = 'agent') THEN 'agent'
+                        ELSE 'app' END"""
 
 
 def migrate_workspaces(conn) -> None:
     """Workspaces (API v1, docs/dev/api-v1.md): every channel and project belongs to one, and people
     and agents are members of it with a role. A board from before workspaces becomes its owner's
-    workspace, whole: same rows, same ids, nothing renumbered. Every token says what it is: an app
-    (signed in as a person), a node (runs agents), or an agent's own."""
+    workspace, whole: same rows, same ids, nothing renumbered (the rows: _migrate_data). Every token
+    says what it is: an app (signed in as a person), a node (runs agents), or an agent's own.
+    SQLite's tables and triggers; Postgres has them in pg.SCHEMA."""
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS workspaces (
             id INTEGER PRIMARY KEY,
@@ -684,28 +900,10 @@ def migrate_workspaces(conn) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS channels_workspace ON channels(workspace_id, id)")
     if "kind" not in _columns(conn, "tokens"):
         conn.execute("ALTER TABLE tokens ADD COLUMN kind TEXT")
-    # a token's kind, from who holds it: the Macs' and Linux's daemons are nodes, an agent member's
-    # token is the agent's own, and the rest are apps signed in as a person
-    kind_of = """CASE WHEN role = 'daemon' THEN 'node'
-                      WHEN member_id IN (SELECT id FROM members WHERE kind = 'agent') THEN 'agent'
-                      ELSE 'app' END"""
-    conn.execute(f"UPDATE tokens SET kind = {kind_of} WHERE kind IS NULL")
-    # and every token made after, by whatever makes it (pairing, mb member add, a spawn)
+    # every token made, by whatever makes it (pairing, mb member add, a spawn), gets its kind
     conn.execute(f"""CREATE TRIGGER IF NOT EXISTS tokens_kind AFTER INSERT ON tokens WHEN new.kind IS NULL BEGIN
-                         UPDATE tokens SET kind = {kind_of} WHERE id = new.id;
+                         UPDATE tokens SET kind = {TOKEN_KIND_OF} WHERE id = new.id;
                      END""")
-    if conn.execute("SELECT COUNT(*) FROM workspaces").fetchone()[0] == 0:
-        # named after its owner when there is one; a new board names it when its owner first appears
-        row = conn.execute("SELECT handle, name FROM members WHERE kind = 'human' ORDER BY id LIMIT 1").fetchone()
-        slug, name = (row["handle"], f"{row['name']}'s board") if row else ("board", "Board")
-        conn.execute("INSERT INTO workspaces (id, slug, name, created_at) VALUES (1, ?, ?, ?)", (slug, name, now()))
-    if conn.execute("SELECT COUNT(*) FROM members").fetchone()[0] > 0:
-        owner = owner_member(conn)
-        # everyone on a one-workspace board belongs to it: its owner, the other people, the agents
-        conn.execute("""INSERT OR IGNORE INTO workspace_members (workspace_id, member_id, role, joined_at)
-                        SELECT 1, id, CASE WHEN id = ? THEN 'owner' WHEN kind = 'agent' THEN 'agent' ELSE 'member' END,
-                               COALESCE(created_at, ?)
-                        FROM members""", (owner, now()))
     # until a second workspace exists, a new member joins the one there is (the trigger checks)
     # (and on a new board, the first person is its owner, and it takes their name)
     conn.execute("""CREATE TRIGGER IF NOT EXISTS members_join_the_workspace AFTER INSERT ON members
@@ -828,13 +1026,24 @@ def ensure_member(conn, handle: str, name: str, kind: str, description: str | No
     row = conn.execute("SELECT id FROM members WHERE handle = ?", (handle,)).fetchone()
     if row:
         return row["id"]
-    return conn.execute("INSERT INTO members (handle, name, kind, description, created_at) VALUES (?, ?, ?, ?, ?)",
-                        (handle, name, kind, description, now())).lastrowid
+    return conn.execute("INSERT INTO members (handle, name, kind, description, created_at) VALUES (?, ?, ?, ?, ?) "
+                        "RETURNING id", (handle, name, kind, description, now())).fetchone()[0]
 
 
 @contextmanager
-def transaction(conn: sqlite3.Connection):
-    """BEGIN IMMEDIATE ... COMMIT, or ROLLBACK on error (connections are in autocommit mode)."""
+def transaction(conn):
+    """BEGIN IMMEDIATE ... COMMIT, or ROLLBACK on error (connections are in autocommit mode). On
+    Postgres: BEGIN and the board's writer lock (pg.Connection.begin), so here too one write
+    transaction runs at a time and what it read stays true until it commits."""
+    if is_postgres(conn):
+        conn.begin()
+        try:
+            yield conn
+        except BaseException:
+            conn.rollback()
+            raise
+        conn.commit()
+        return
     conn.execute("BEGIN IMMEDIATE")
     try:
         yield conn

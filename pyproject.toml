@@ -41,6 +41,8 @@ filterwarnings = ["ignore::DeprecationWarning"]
 [dependency-groups]
 dev = [
     "moto[s3,server]>=5.2.3",
+    "pgserver>=0.1.4",
+    "psycopg[binary]>=3.3.6",
     "pytest>=9.1.1",
     "qdrant-client==1.19.1",
 ]

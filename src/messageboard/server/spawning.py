@@ -152,10 +152,10 @@ def spawn(conn, spawner_id: int, name: str, kind: str, *, machine: str | None = 
     thread_id = thread_id or mid
     t = db.now()
     rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at, updated_at)
-                          VALUES ('spawn', ?, ?, ?, ?, ?, ?)""",
+                          VALUES ('spawn', ?, ?, ?, ?, ?, ?) RETURNING id""",
                        (db.dumps({"handle": handle, "type": kind, "dir": folder, "thread_id": thread_id,
                                   "channel_id": channel_id, "spawned_by": spawner_id, "card_id": mid}),
-                        spawner["handle"], spawner_id, machine, t, t)).lastrowid
+                        spawner["handle"], spawner_id, machine, t, t)).fetchone()[0]
     return {"handle": handle, "type": kind, "label": label, "machine": machine, "dir": folder,
             "thread_id": thread_id, "message_id": mid, "request_id": rid}
 
@@ -213,7 +213,7 @@ def despawn(conn, actor_id: int, name: str, *, thread_id: int | None = None, cha
         root = board.message(conn, thread_id)
         thread_id, channel_id = root["thread_id"] or root["id"], root["channel_id"]
     else:
-        spawned = conn.execute("SELECT params FROM requests WHERE kind = 'spawn' AND json_extract(params, '$.handle') = ? "
+        spawned = conn.execute(f"SELECT params FROM requests WHERE kind = 'spawn' AND {db.json_text('params', 'handle')} = ? "
                                "ORDER BY id DESC LIMIT 1", (handle,)).fetchone()
         p = db.loads(spawned["params"], {}) if spawned else {}
         thread_id, channel_id = p.get("thread_id"), p.get("channel_id")
@@ -228,7 +228,7 @@ def despawn(conn, actor_id: int, name: str, *, thread_id: int | None = None, cha
                      thread_id=thread_id, kind="spawn", meta={"spawn": card},
                      title=None if thread_id else f"Despawned: {handle}")
     rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at, updated_at)
-                          VALUES ('despawn', ?, ?, ?, ?, ?, ?)""",
-                       (db.dumps({"handle": handle}), actor["handle"], actor_id, m["spawned_machine"], t, t)).lastrowid
+                          VALUES ('despawn', ?, ?, ?, ?, ?, ?) RETURNING id""",
+                       (db.dumps({"handle": handle}), actor["handle"], actor_id, m["spawned_machine"], t, t)).fetchone()[0]
     return {"handle": handle, "machine": m["spawned_machine"], "message_id": mid, "request_id": rid,
             "thread_id": thread_id or mid}

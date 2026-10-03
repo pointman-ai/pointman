@@ -104,7 +104,7 @@ def _machine_panels(conn, since: float, days: int, tz: timezone) -> dict[str, di
     # about 96 points over the period, on whole minutes
     bucket = max(60, int(days * 86400 / 96) // 60 * 60)
     unit = "minute" if bucket < 3600 else "hour"
-    series = conn.execute("""SELECT machine, CAST(t / ? AS INTEGER) * ? AS at, AVG(cpu) AS cpu, AVG(mem_used) AS mem,
+    series = conn.execute(f"""SELECT machine, {db.trunc('t / ?')} * ? AS at, AVG(cpu) AS cpu, AVG(mem_used) AS mem,
                                     AVG(gpu) AS gpu, AVG(temp) AS temp
                              FROM machine_metrics WHERE t >= ? GROUP BY machine, at ORDER BY at""",
                           (bucket, bucket, since)).fetchall()

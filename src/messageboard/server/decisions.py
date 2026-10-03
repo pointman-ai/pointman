@@ -111,8 +111,8 @@ def needs_you(conn, member_id: int, limit: int = 50) -> list[tuple[dict, str]]:
     """(message row, "decision" | "question"), newest first."""
     done = {r[0] for r in conn.execute("SELECT message_id FROM needs_you_done WHERE member_id = ?", (member_id,))}
     items: dict[int, tuple] = {}
-    for r in conn.execute("""SELECT * FROM messages WHERE deleted = 0
-                             AND json_extract(meta, '$.decision.status') = 'open' ORDER BY id DESC LIMIT 200"""):
+    for r in conn.execute(f"""SELECT * FROM messages WHERE deleted = 0
+                             AND {db.json_text('meta', 'decision.status')} = 'open' ORDER BY id DESC LIMIT 200"""):
         if r["id"] not in done and member_id in (db.loads(r["meta"], {}).get("decision") or {}).get("for", []):
             items[r["id"]] = (r, "decision")
     since = db.now() - QUESTION_DAYS * 86400
@@ -130,7 +130,7 @@ def needs_you(conn, member_id: int, limit: int = 50) -> list[tuple[dict, str]]:
 
 
 def mark_done(conn, member_id: int, message_id: int) -> None:
-    conn.execute("INSERT OR IGNORE INTO needs_you_done (member_id, message_id, at) VALUES (?, ?, ?)",
+    conn.execute("INSERT INTO needs_you_done (member_id, message_id, at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
                  (member_id, message_id, db.now()))
 
 

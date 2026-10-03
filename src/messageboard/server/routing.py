@@ -109,8 +109,12 @@ def shadow_once(db_path, url: str, cursor: int | None, http: httpx.Client) -> in
                 pick, scores, ms = ask_model(url, p["state"], p["labels"], http)
             except Exception as e:                      # the service is down or slow: log the rest anyway
                 error = f"{type(e).__name__}: {e}"[:300]
-            conn.execute("""INSERT OR REPLACE INTO routing_log (message_id, created_at, today, rules, candidates,
-                            model, scores, model_ms, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            conn.execute("""INSERT INTO routing_log (message_id, created_at, today, rules, candidates,
+                            model, scores, model_ms, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            ON CONFLICT (message_id) DO UPDATE SET created_at = excluded.created_at,
+                                today = excluded.today, rules = excluded.rules, candidates = excluded.candidates,
+                                model = excluded.model, scores = excluded.scores, model_ms = excluded.model_ms,
+                                error = excluded.error""",
                          (mid, db.now(), json.dumps(p["today"]), json.dumps(p["rules"]), json.dumps(p["candidates"]),
                           pick, json.dumps(scores), ms, error))
             log.info("routing (shadow) [%d]: today %s, rules %s, model %s (%.0f ms)%s", mid, p["today"], p["rules"],

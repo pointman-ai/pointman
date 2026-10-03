@@ -1,0 +1,955 @@
+"""Core on Postgres (docs/dev/postgres.md): the connection db.connect gives when MB_DATABASE_URL is
+set, the schema, and what Postgres does differently from SQLite.
+
+The rest of core doesn't know which database it's on: it calls conn.execute(sql, params) and reads
+rows by name or position, exactly as with sqlite3. The SQL is written once, in the SQL both databases
+take (ON CONFLICT, RETURNING, COALESCE, explicit casts); where they truly differ (JSON, full-text
+search, the change feed, triggers) db.py has a small function per difference, and this module holds
+the Postgres side of each. The one mechanical step here is the placeholder: `?` becomes `%s`, so
+parameters are bound on the server and repeated statements are prepared.
+
+A Connection holds no Postgres connection of its own: each statement borrows one from the pool and
+gives it back, so a request that waits (a long poll, 55 s) holds nothing. db.transaction() pins one
+for the transaction's length and takes the board's writer lock first, as SQLite's BEGIN IMMEDIATE
+does: one write transaction at a time, so code written against SQLite keeps its guarantees."""
+
+from __future__ import annotations
+
+import logging
+import re
+import threading
+from collections.abc import AsyncIterator
+
+import psycopg
+from psycopg import adapt, pq
+from psycopg.types.numeric import NumericLoader
+
+log = logging.getLogger("messageboard.pg")
+
+WRITER_LOCK = 0x6D62      # pg_advisory_xact_lock key: "mb", the board's one-writer lock (db.transaction)
+CHANNEL = "mb_changes"     # what every commit that changed a table NOTIFYs (db.changes)
+
+
+# ---------------------------------------------------------------- rows
+
+
+class Row(tuple):
+    """A row as sqlite3.Row gives it: by position, by column name (any case), keys(), dict(row)."""
+
+    __slots__ = ()
+    _keys: tuple[str, ...] = ()
+    _index: dict[str, int] = {}
+
+    def __getitem__(self, k):
+        if isinstance(k, str):
+            i = self._index.get(k)
+            if i is None:
+                i = self._index.get(k.lower())
+                if i is None:
+                    raise IndexError("No item with that key")
+            return tuple.__getitem__(self, i)
+        return tuple.__getitem__(self, k)
+
+    def keys(self) -> list[str]:
+        return list(self._keys)
+
+    def __repr__(self) -> str:
+        return f"<Row {dict(zip(self._keys, self))}>"
+
+
+_row_classes: dict[tuple[str, ...], type] = {}
+
+
+def _row_factory(cursor):
+    desc = cursor.description
+    if desc is None:
+        return tuple
+    names = tuple(d.name for d in desc)
+    cls = _row_classes.get(names)
+    if cls is None:
+        index: dict[str, int] = {}
+        for i, n in enumerate(names):
+            index.setdefault(n, i)
+            index.setdefault(n.lower(), i)
+        cls = _row_classes[names] = type("Row", (Row,), {"__slots__": (), "_keys": names, "_index": index})
+    return cls
+
+
+# ---------------------------------------------------------------- types
+
+
+class _BoolAsInt(adapt.Dumper):
+    """The board's flags are integers (0/1) on both databases, so the API's JSON stays the same: a
+    Python bool binds as one."""
+
+    oid = psycopg.postgres.types["int8"].oid
+
+    def dump(self, obj):
+        return b"1" if obj else b"0"
+
+
+class _Number(NumericLoader):
+    """numeric (SUM of a bigint, AVG, ROUND) as SQLite gives it: an int when whole, else a float."""
+
+    def load(self, data):
+        s = bytes(data)
+        return float(s) if b"." in s or b"e" in s or b"N" in s or b"I" in s else int(s)
+
+
+def _configure(raw: psycopg.Connection) -> None:
+    raw.adapters.register_dumper(bool, _BoolAsInt)
+    raw.adapters.register_loader("numeric", _Number)
+    raw.row_factory = _row_factory
+    raw.prepared_max = 1000      # every statement core runs, prepared once per connection
+
+
+# ---------------------------------------------------------------- placeholders
+
+_TOKENS = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|--[^\n]*|\?|(?<![:\w]):([A-Za-z_]\w*)|%")
+_converted: dict[str, str] = {}
+
+
+def placeholders(sql: str) -> str:
+    """`?` -> `%s` and `:name` -> `%(name)s` outside quotes and comments (and every % -> %%, which
+    psycopg reads everywhere): the placeholder syntax, the only thing about a statement this module
+    changes."""
+    out = _converted.get(sql)
+    if out is None:
+        def sub(m: re.Match) -> str:
+            t = m.group(0)
+            if t == "?":
+                return "%s"
+            if m.group(1):
+                return f"%({m.group(1)})s"
+            return t.replace("%", "%%")
+        out = _converted[sql] = _TOKENS.sub(sub, sql)
+    return out
+
+
+# ---------------------------------------------------------------- the pool
+
+
+class Pool:
+    """Connections to one database, reused newest first (so the busy few keep their prepared
+    statements). At most `size` are lent at once; idle ones are kept."""
+
+    def __init__(self, url: str, size: int = 32):
+        self.url = url
+        self._idle: list[psycopg.Connection] = []
+        self._lock = threading.Lock()
+        self._slots = threading.BoundedSemaphore(size)
+
+    def _new(self) -> psycopg.Connection:
+        raw = psycopg.connect(self.url, autocommit=True, prepare_threshold=1)
+        _configure(raw)
+        return raw
+
+    def get(self) -> psycopg.Connection:
+        if not self._slots.acquire(timeout=30):
+            raise psycopg.OperationalError("no database connection free in 30 s")
+        try:
+            while True:
+                with self._lock:
+                    raw = self._idle.pop() if self._idle else None
+                if raw is None:
+                    return self._new()
+                if not raw.closed and not raw.broken:
+                    return raw
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def put(self, raw: psycopg.Connection) -> None:
+        try:
+            if raw.closed or raw.broken:
+                return
+            if raw.info.transaction_status != pq.TransactionStatus.IDLE:
+                try:
+                    raw.rollback()
+                except psycopg.Error:
+                    raw.close()
+                    return
+            with self._lock:
+                self._idle.append(raw)
+        finally:
+            self._slots.release()
+
+    def close(self) -> None:
+        with self._lock:
+            idle, self._idle = self._idle, []
+        for raw in idle:
+            raw.close()
+
+
+_pools: dict[str, Pool] = {}
+_pools_lock = threading.Lock()
+
+
+def pool(url: str) -> Pool:
+    p = _pools.get(url)
+    if p is None:
+        with _pools_lock:
+            p = _pools.get(url)
+            if p is None:
+                from ..env import env
+
+                p = _pools[url] = Pool(url, int(env("DATABASE_POOL", "32")))
+    return p
+
+
+def close_pools() -> None:
+    with _pools_lock:
+        pools = list(_pools.values())
+        _pools.clear()
+    for p in pools:
+        p.close()
+
+
+# ---------------------------------------------------------------- connections
+
+
+class Connection:
+    """What db.connect returns on Postgres: execute()/executemany()/executescript()/close() as
+    sqlite3.Connection has them, in autocommit mode. execute() returns psycopg's cursor (fetchone,
+    fetchall, iteration, rowcount); rows are Row."""
+
+    def __init__(self, url: str):
+        self.url = url
+        self._pool = pool(url)
+        self._tx: psycopg.Connection | None = None
+
+    def execute(self, sql: str, params=None):
+        if params:
+            sql = placeholders(sql)
+        else:
+            params = None
+        raw = self._tx
+        if raw is not None:
+            return raw.execute(sql, params)
+        raw = self._pool.get()
+        try:
+            return raw.execute(sql, params)
+        finally:
+            self._pool.put(raw)
+
+    def executemany(self, sql: str, seq) -> None:
+        sql = placeholders(sql)
+        raw = self._tx or self._pool.get()
+        try:
+            with raw.cursor() as cur:
+                cur.executemany(sql, list(seq))
+        finally:
+            if raw is not self._tx:
+                self._pool.put(raw)
+
+    def executescript(self, sql: str) -> None:
+        """Statements without parameters, in one round trip."""
+        self.execute(sql)
+
+    # db.transaction: BEGIN with the writer lock (SQLite's BEGIN IMMEDIATE), COMMIT or ROLLBACK
+    def begin(self) -> None:
+        if self._tx is not None:
+            raise psycopg.ProgrammingError("cannot start a transaction within a transaction")
+        raw = self._pool.get()
+        try:
+            raw.execute("BEGIN")
+            raw.execute(f"SELECT pg_advisory_xact_lock({WRITER_LOCK})")
+        except BaseException:
+            self._pool.put(raw)
+            raise
+        self._tx = raw
+
+    def commit(self) -> None:
+        raw, self._tx = self._tx, None
+        if raw is not None:
+            try:
+                raw.execute("COMMIT")
+            finally:
+                self._pool.put(raw)
+
+    def rollback(self) -> None:
+        raw, self._tx = self._tx, None
+        if raw is not None:
+            try:
+                raw.execute("ROLLBACK")
+            finally:
+                self._pool.put(raw)
+
+    @property
+    def in_transaction(self) -> bool:
+        return self._tx is not None
+
+    def close(self) -> None:
+        if self._tx is not None:
+            self.rollback()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc) -> None:
+        pass
+
+
+def connect(url: str) -> Connection:
+    return Connection(url)
+
+
+# ---------------------------------------------------------------- the change feed
+
+
+async def changes(url: str) -> AsyncIterator[None]:
+    """Yields each time a commit changed the board (a statement trigger on every table NOTIFYs
+    mb_changes, delivered at commit). A burst of commits yields once. Reconnects if the server
+    goes away."""
+    import asyncio
+
+    while True:
+        try:
+            async with await psycopg.AsyncConnection.connect(url, autocommit=True) as aconn:
+                await aconn.execute(f"LISTEN {CHANNEL}")
+                while True:
+                    async for _ in aconn.notifies(stop_after=1):
+                        pass
+                    async for _ in aconn.notifies(timeout=0):      # the rest of a burst: one wake
+                        pass
+                    yield
+        except psycopg.OperationalError as e:
+            log.warning("change feed lost its connection (%s); reconnecting in 1 s", e)
+            await asyncio.sleep(1)
+
+
+# ---------------------------------------------------------------- full-text search
+
+# FTS5's 'porter unicode61 remove_diacritics 2' on Postgres: English stems (Snowball), no stopwords
+# dropped (FTS5 keeps them: "the" finds posts with "the"), diacritics folded by mb_unaccent
+TS_CONFIG = "mb_search"
+
+
+def fts_query(terms: list[tuple[str, str]], any_word: bool) -> str:
+    """The words as a tsquery for to_tsquery(): every word a prefix ('word':*), every phrase whole
+    (its words in order), joined by & (every word) or | (any)."""
+    out = []
+    for kind, text in terms:
+        quoted = "'" + text.replace("\\", "\\\\").replace("'", "''") + "'"
+        out.append(quoted + (":*" if kind == "word" else ""))
+    return (" | " if any_word else " & ").join(out)
+
+
+def fts_search(cond: str) -> str:
+    """Posts matching a tsquery (the first parameter) and `cond`, best first, with their relevance:
+    a thread's title counts double (weight A against the body's B), longer posts a little less."""
+    return f"""SELECT m.*, ts_rank('{{0, 0, 0.5, 1.0}}', f.doc, q.q, 1) AS relevance
+               FROM to_tsquery('{TS_CONFIG}', mb_unaccent(?)) AS q(q)
+               JOIN messages_fts f ON f.doc @@ q.q
+               JOIN messages m ON m.id = f.message_id
+               JOIN channels c ON c.id = m.channel_id
+               WHERE {cond}
+               ORDER BY relevance DESC LIMIT ?"""
+
+
+# ---------------------------------------------------------------- the schema
+
+# Types: ids and counts bigint (an id is an identity column: Postgres numbers new rows, a copied
+# board keeps its own), times double precision (Unix seconds, as on SQLite), flags integer 0/1,
+# JSON text (read with db.json_text), blobs bytea. Columns are in SQLite's order (the parity test,
+# tests/test_postgres.py, checks every table against a migrated SQLite board).
+SCHEMA = r"""
+CREATE TABLE IF NOT EXISTS workspaces (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    slug text NOT NULL UNIQUE,
+    name text NOT NULL,
+    created_at double precision NOT NULL
+);
+CREATE TABLE IF NOT EXISTS members (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    handle text NOT NULL UNIQUE,
+    name text NOT NULL,
+    kind text NOT NULL DEFAULT 'agent',
+    description text,
+    created_at double precision NOT NULL,
+    last_seen double precision,
+    inbox_cursor bigint NOT NULL DEFAULT 0,
+    wake integer NOT NULL DEFAULT 0,
+    session_id text,
+    parent_id bigint REFERENCES members(id),
+    cwd text,
+    machine text,
+    session_status text,
+    session_seen double precision,
+    channel_until double precision,
+    renamed_at double precision,
+    avatar_sha text,
+    spawned_by bigint REFERENCES members(id),
+    spawned_machine text,
+    despawned_at double precision,
+    wake_machine text
+);
+CREATE UNIQUE INDEX IF NOT EXISTS members_session ON members(session_id) WHERE session_id IS NOT NULL;
+CREATE TABLE IF NOT EXISTS projects (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    slug text NOT NULL UNIQUE,
+    name text NOT NULL,
+    created_at double precision NOT NULL,
+    updated_at double precision NOT NULL,
+    workspace_id bigint NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS assets (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    project_id bigint NOT NULL REFERENCES projects(id),
+    path text NOT NULL,
+    title text NOT NULL,
+    kind text NOT NULL,
+    created_at double precision NOT NULL,
+    updated_at double precision NOT NULL,
+    latest_version_id bigint,
+    UNIQUE (project_id, path)
+);
+CREATE TABLE IF NOT EXISTS versions (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    asset_id bigint NOT NULL REFERENCES assets(id),
+    number bigint NOT NULL,
+    created_at double precision NOT NULL,
+    caption text,
+    source text,
+    meta text,
+    fingerprint text,
+    published_by text,
+    UNIQUE (asset_id, number)
+);
+CREATE INDEX IF NOT EXISTS versions_created ON versions(created_at);
+CREATE TABLE IF NOT EXISTS blobs (
+    sha256 text PRIMARY KEY,
+    size bigint NOT NULL,
+    mime text,
+    created_at double precision NOT NULL
+);
+CREATE TABLE IF NOT EXISTS files (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    version_id bigint NOT NULL REFERENCES versions(id),
+    role text NOT NULL,
+    sha256 text NOT NULL REFERENCES blobs(sha256),
+    name text NOT NULL,
+    path text,
+    mime text,
+    size bigint,
+    width bigint,
+    height bigint,
+    duration double precision
+);
+CREATE INDEX IF NOT EXISTS files_version ON files(version_id);
+CREATE TABLE IF NOT EXISTS channels (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    name text UNIQUE,
+    kind text NOT NULL DEFAULT 'channel',
+    topic text,
+    project_slug text,
+    dm_key text UNIQUE,
+    created_by bigint REFERENCES members(id),
+    created_at double precision NOT NULL,
+    last_message_at double precision,
+    archived integer NOT NULL DEFAULT 0,
+    workspace_id bigint NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS channels_workspace ON channels(workspace_id, id);
+CREATE TABLE IF NOT EXISTS messages (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    channel_id bigint NOT NULL REFERENCES channels(id),
+    author_id bigint NOT NULL REFERENCES members(id),
+    thread_id bigint REFERENCES messages(id),
+    body text NOT NULL DEFAULT '',
+    kind text NOT NULL DEFAULT 'message',
+    meta text,
+    created_at double precision NOT NULL,
+    edited_at double precision,
+    deleted integer NOT NULL DEFAULT 0,
+    reply_count bigint NOT NULL DEFAULT 0,
+    last_reply_at double precision,
+    title text,
+    last_post_id bigint,
+    updated_at double precision,
+    machine text
+);
+CREATE INDEX IF NOT EXISTS messages_channel ON messages(channel_id, id);
+CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id, id);
+CREATE INDEX IF NOT EXISTS messages_threads ON messages(channel_id, last_post_id) WHERE thread_id IS NULL;
+CREATE INDEX IF NOT EXISTS messages_revs ON messages(channel_id, id, edited_at, updated_at, deleted);
+CREATE INDEX IF NOT EXISTS messages_author ON messages(author_id, thread_id, id);
+CREATE INDEX IF NOT EXISTS messages_open_decisions ON messages(id)
+    WHERE (meta::jsonb #>> '{decision,status}') = 'open';
+CREATE TABLE IF NOT EXISTS notes (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    asset_id bigint NOT NULL REFERENCES assets(id),
+    version_id bigint REFERENCES versions(id),
+    body text NOT NULL,
+    timecode double precision,
+    x double precision,
+    y double precision,
+    author text,
+    resolved integer NOT NULL DEFAULT 0,
+    deleted integer NOT NULL DEFAULT 0,
+    created_at double precision NOT NULL,
+    updated_at double precision NOT NULL,
+    synced_at double precision,
+    sync_info text,
+    message_id bigint REFERENCES messages(id)
+);
+CREATE INDEX IF NOT EXISTS notes_updated ON notes(updated_at);
+CREATE TABLE IF NOT EXISTS requests (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    kind text NOT NULL,
+    params text NOT NULL DEFAULT '{}',
+    status text NOT NULL DEFAULT 'queued',
+    progress double precision,
+    message text,
+    result text,
+    created_by text,
+    claimed_by text,
+    created_at double precision NOT NULL,
+    updated_at double precision NOT NULL,
+    member_id bigint REFERENCES members(id),
+    machine text
+);
+CREATE TABLE IF NOT EXISTS agents (
+    name text PRIMARY KEY,
+    last_seen double precision NOT NULL,
+    info text
+);
+CREATE TABLE IF NOT EXISTS file_index (
+    agent text PRIMARY KEY,
+    updated_at double precision NOT NULL,
+    root text,
+    data bytea NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tokens (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    name text NOT NULL,
+    role text NOT NULL,
+    token_hash text NOT NULL UNIQUE,
+    created_at double precision NOT NULL,
+    last_used double precision,
+    member_id bigint REFERENCES members(id),
+    kind text
+);
+CREATE TABLE IF NOT EXISTS uploads (
+    id text PRIMARY KEY,
+    sha256 text NOT NULL,
+    size bigint NOT NULL,
+    mime text,
+    received bigint NOT NULL DEFAULT 0,
+    created_at double precision NOT NULL,
+    s3_upload_id text,
+    part_size bigint
+);
+CREATE TABLE IF NOT EXISTS channel_members (
+    channel_id bigint NOT NULL REFERENCES channels(id),
+    member_id bigint NOT NULL REFERENCES members(id),
+    last_read bigint NOT NULL DEFAULT 0,
+    joined_at double precision NOT NULL,
+    PRIMARY KEY (channel_id, member_id)
+);
+CREATE TABLE IF NOT EXISTS syncs (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    path text NOT NULL,
+    channel_id bigint NOT NULL REFERENCES channels(id),
+    thread_id bigint NOT NULL REFERENCES messages(id),
+    created_by bigint REFERENCES members(id),
+    created_at double precision NOT NULL,
+    include_existing integer NOT NULL DEFAULT 0,
+    backfilled_at double precision,
+    paused integer NOT NULL DEFAULT 0,
+    last_synced_at double precision
+);
+CREATE TABLE IF NOT EXISTS thread_reads (
+    member_id bigint NOT NULL REFERENCES members(id),
+    thread_id bigint NOT NULL REFERENCES messages(id),
+    last_read bigint NOT NULL,
+    PRIMARY KEY (member_id, thread_id)
+);
+CREATE TABLE IF NOT EXISTS message_attachments (
+    message_id bigint NOT NULL REFERENCES messages(id),
+    position bigint NOT NULL,
+    asset_id bigint NOT NULL REFERENCES assets(id),
+    version_id bigint REFERENCES versions(id),
+    PRIMARY KEY (message_id, position)
+);
+CREATE INDEX IF NOT EXISTS attachments_asset ON message_attachments(asset_id);
+CREATE TABLE IF NOT EXISTS mentions (
+    message_id bigint NOT NULL REFERENCES messages(id),
+    member_id bigint NOT NULL REFERENCES members(id),
+    PRIMARY KEY (message_id, member_id)
+);
+CREATE INDEX IF NOT EXISTS mentions_member ON mentions(member_id, message_id);
+CREATE TABLE IF NOT EXISTS reactions (
+    message_id bigint NOT NULL REFERENCES messages(id),
+    member_id bigint NOT NULL REFERENCES members(id),
+    emoji text NOT NULL,
+    created_at double precision NOT NULL,
+    PRIMARY KEY (message_id, member_id, emoji)
+);
+CREATE TABLE IF NOT EXISTS agent_runs (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    member_id bigint NOT NULL REFERENCES members(id),
+    channel_id bigint REFERENCES channels(id),
+    thread_id bigint REFERENCES messages(id),
+    trigger_message_id bigint REFERENCES messages(id),
+    status text NOT NULL DEFAULT 'running',
+    session_id text,
+    started_at double precision NOT NULL,
+    finished_at double precision,
+    cost_usd double precision,
+    error text,
+    summary text,
+    activity text,
+    steps bigint,
+    activity_at double precision
+);
+CREATE INDEX IF NOT EXISTS agent_runs_status ON agent_runs(status);
+CREATE TABLE IF NOT EXISTS usage (
+    machine text NOT NULL,
+    session_id text NOT NULL,
+    hour double precision NOT NULL,
+    model text NOT NULL,
+    tool text NOT NULL DEFAULT 'claude',
+    cwd text,
+    input bigint NOT NULL DEFAULT 0,
+    output bigint NOT NULL DEFAULT 0,
+    cache_read bigint NOT NULL DEFAULT 0,
+    cache_write bigint NOT NULL DEFAULT 0,
+    turns bigint NOT NULL DEFAULT 0,
+    active_seconds double precision NOT NULL DEFAULT 0,
+    updated_at double precision NOT NULL,
+    PRIMARY KEY (machine, session_id, hour, model)
+);
+CREATE INDEX IF NOT EXISTS usage_hour ON usage(hour);
+CREATE TABLE IF NOT EXISTS machine_metrics (
+    machine text NOT NULL,
+    t double precision NOT NULL,
+    cpu double precision,
+    mem_used double precision,
+    mem_total double precision,
+    gpu double precision,
+    temp double precision,
+    thermal text,
+    load double precision
+);
+CREATE INDEX IF NOT EXISTS machine_metrics_t ON machine_metrics(machine, t);
+CREATE TABLE IF NOT EXISTS telemetry_layout (
+    id bigint PRIMARY KEY CHECK (id = 1),
+    panels text NOT NULL,
+    updated_at double precision NOT NULL,
+    updated_by text
+);
+CREATE TABLE IF NOT EXISTS machine_sessions (
+    machine text NOT NULL,
+    session_id text NOT NULL,
+    name text,
+    cwd text,
+    pid bigint,
+    status text,
+    kind text,
+    version text,
+    started_at double precision,
+    seen_at double precision NOT NULL,
+    PRIMARY KEY (machine, session_id)
+);
+CREATE TABLE IF NOT EXISTS session_lookups (
+    tool_use_id text PRIMARY KEY,
+    member_id bigint NOT NULL,
+    created_at double precision NOT NULL,
+    session_id text,
+    machine text,
+    misses bigint NOT NULL DEFAULT 0,
+    answered_at double precision
+);
+CREATE TABLE IF NOT EXISTS machine_keys (
+    machine text PRIMARY KEY,
+    public_key text NOT NULL,
+    token_name text NOT NULL,
+    updated_at double precision NOT NULL,
+    approved_key text,
+    approved_at double precision,
+    approved_by text,
+    opens text NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS secrets (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    name text,
+    info text,
+    shared_by bigint NOT NULL REFERENCES members(id),
+    machine text NOT NULL,
+    recipients text NOT NULL,
+    channel_id bigint REFERENCES channels(id),
+    thread_id bigint REFERENCES messages(id),
+    title text,
+    text text,
+    message_id bigint REFERENCES messages(id),
+    status text NOT NULL DEFAULT 'reading',
+    created_at double precision NOT NULL,
+    expires_at double precision,
+    item text,
+    version bigint
+);
+CREATE TABLE IF NOT EXISTS secret_seals (
+    secret_id bigint NOT NULL REFERENCES secrets(id),
+    machine text NOT NULL,
+    sealed text NOT NULL,
+    PRIMARY KEY (secret_id, machine)
+);
+CREATE TABLE IF NOT EXISTS vault_items (
+    name text PRIMARY KEY,
+    created_by bigint NOT NULL REFERENCES members(id),
+    created_at double precision NOT NULL,
+    note text,
+    revoked_at double precision,
+    revoked_by text
+);
+CREATE TABLE IF NOT EXISTS vault_access (
+    item text NOT NULL REFERENCES vault_items(name),
+    member_id bigint NOT NULL REFERENCES members(id),
+    granted_by bigint REFERENCES members(id),
+    granted_at double precision NOT NULL,
+    PRIMARY KEY (item, member_id)
+);
+CREATE TABLE IF NOT EXISTS vault_log (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    secret_id bigint REFERENCES secrets(id),
+    item text,
+    action text NOT NULL,
+    member_id bigint REFERENCES members(id),
+    machine text,
+    detail text,
+    at double precision NOT NULL
+);
+CREATE INDEX IF NOT EXISTS vault_log_item ON vault_log(item, id);
+CREATE TABLE IF NOT EXISTS vault_tickets (
+    ticket_hash text PRIMARY KEY,
+    secret_id bigint NOT NULL REFERENCES secrets(id),
+    member_id bigint NOT NULL REFERENCES members(id),
+    machine text NOT NULL,
+    created_at double precision NOT NULL,
+    expires_at double precision NOT NULL,
+    used_at double precision
+);
+CREATE TABLE IF NOT EXISTS thread_presence (
+    thread_id bigint NOT NULL REFERENCES messages(id),
+    member_id bigint NOT NULL REFERENCES members(id),
+    seen_at double precision NOT NULL,
+    doing text,
+    PRIMARY KEY (thread_id, member_id)
+);
+CREATE TABLE IF NOT EXISTS thread_pins (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    thread_id bigint NOT NULL REFERENCES messages(id),
+    url text NOT NULL,
+    title text NOT NULL,
+    pinned_by bigint NOT NULL REFERENCES members(id),
+    created_at double precision NOT NULL,
+    UNIQUE (thread_id, url)
+);
+CREATE TABLE IF NOT EXISTS routing_log (
+    message_id bigint PRIMARY KEY REFERENCES messages(id),
+    created_at double precision NOT NULL,
+    today text NOT NULL,
+    rules text NOT NULL,
+    candidates text NOT NULL,
+    model text,
+    scores text,
+    model_ms double precision,
+    error text
+);
+CREATE TABLE IF NOT EXISTS needs_you_done (
+    member_id bigint NOT NULL REFERENCES members(id),
+    message_id bigint NOT NULL REFERENCES messages(id),
+    at double precision NOT NULL,
+    PRIMARY KEY (member_id, message_id)
+);
+CREATE TABLE IF NOT EXISTS push_devices (
+    token text PRIMARY KEY,
+    device_name text,
+    environment text NOT NULL DEFAULT 'development',
+    created_at double precision NOT NULL,
+    member_id bigint REFERENCES members(id)
+);
+CREATE TABLE IF NOT EXISTS search_outbox (
+    message_id bigint PRIMARY KEY,
+    queued_at double precision NOT NULL
+);
+CREATE TABLE IF NOT EXISTS workspace_members (
+    workspace_id bigint NOT NULL REFERENCES workspaces(id),
+    member_id bigint NOT NULL REFERENCES members(id),
+    role text NOT NULL,
+    joined_at double precision NOT NULL,
+    PRIMARY KEY (workspace_id, member_id)
+);
+CREATE INDEX IF NOT EXISTS workspace_members_member ON workspace_members(member_id);
+CREATE TABLE IF NOT EXISTS audit (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    at double precision NOT NULL,
+    workspace_id bigint NOT NULL,
+    member_id bigint NOT NULL,
+    token_id bigint,
+    token_kind text,
+    action text NOT NULL,
+    target text NOT NULL,
+    detail text
+);
+CREATE INDEX IF NOT EXISTS audit_workspace ON audit(workspace_id, id);
+CREATE TABLE IF NOT EXISTS idempotency (
+    member_id bigint NOT NULL,
+    key text NOT NULL,
+    response text NOT NULL,
+    created_at double precision NOT NULL,
+    PRIMARY KEY (member_id, key)
+);
+
+-- full-text search (board.search): each post's title and body as a tsvector, kept by a trigger
+-- (FTS5's external-content table on SQLite). Its own table, so SELECT m.* doesn't carry it.
+CREATE OR REPLACE FUNCTION mb_unaccent(t text) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT translate(t,
+        'ÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖØÙÚÛÜÝàáâãäåçèéêëìíîïñòóôõöøùúûüýÿĀāĂăĄąĆćĈĉĊċČčĎďĐđĒēĔĕĖėĘęĚěĜĝĞğĠġĢģĤĥĦħĨĩĪīĬĭĮįİıĴĵĶķĹĺĻļĽľĿŀŁłŃńŅņŇňŌōŎŏŐőŔŕŖŗŘřŚśŜŝŞşŠšŢţŤťŦŧŨũŪūŬŭŮůŰűŲųŴŵŶŷŸŹźŻżŽžſƠơƯưǍǎǏǐǑǒǓǔǕǖǗǘǙǚǛǜǞǟǠǡǦǧǨǩǪǫǬǭǰǴǵǸǹǺǻȀȁȂȃȄȅȆȇȈȉȊȋȌȍȎȏȐȑȒȓȔȕȖȗȘșȚțȞȟȦȧȨȩȪȫȬȭȮȯȰȱȲȳ',
+        'AAAAAACEEEEIIIINOOOOOOUUUUYaaaaaaceeeeiiiinoooooouuuuyyAaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIiJjKkLlLlLlLlLlNnNnNnOoOoOoRrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzsOoUuAaIiOoUuUuUuUuUuAaAaGgKkOoOojGgNnAaAaAaEeEeIiIiOoOoRrRrUuUuSsTtHhAaEeOoOoOoOoYy')
+$$;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_ts_dict WHERE dictname = 'mb_english_stem') THEN
+        CREATE TEXT SEARCH DICTIONARY mb_english_stem (TEMPLATE = snowball, Language = english);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_ts_config WHERE cfgname = 'mb_search') THEN
+        CREATE TEXT SEARCH CONFIGURATION mb_search (COPY = english);
+        ALTER TEXT SEARCH CONFIGURATION mb_search ALTER MAPPING
+            FOR asciiword, asciihword, hword_asciipart, word, hword, hword_part WITH mb_english_stem;
+    END IF;
+END $$;
+CREATE OR REPLACE FUNCTION mb_search_doc(title text, body text) RETURNS tsvector LANGUAGE sql IMMUTABLE AS $$
+    SELECT setweight(to_tsvector('mb_search', mb_unaccent(coalesce(title, ''))), 'A')
+        || setweight(to_tsvector('mb_search', mb_unaccent(coalesce(body, ''))), 'B')
+$$;
+CREATE TABLE IF NOT EXISTS messages_fts (
+    message_id bigint PRIMARY KEY,
+    doc tsvector NOT NULL
+);
+CREATE INDEX IF NOT EXISTS messages_fts_doc ON messages_fts USING gin (doc);
+CREATE OR REPLACE FUNCTION messages_fts_keep() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        DELETE FROM messages_fts WHERE message_id = old.id;
+    ELSE
+        INSERT INTO messages_fts (message_id, doc) VALUES (new.id, mb_search_doc(new.title, new.body))
+            ON CONFLICT (message_id) DO UPDATE SET doc = excluded.doc;
+    END IF;
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER messages_fts_insert AFTER INSERT ON messages
+    FOR EACH ROW EXECUTE FUNCTION messages_fts_keep();
+CREATE OR REPLACE TRIGGER messages_fts_update AFTER UPDATE OF title, body ON messages
+    FOR EACH ROW WHEN (old.title IS DISTINCT FROM new.title OR old.body IS DISTINCT FROM new.body)
+    EXECUTE FUNCTION messages_fts_keep();
+CREATE OR REPLACE TRIGGER messages_fts_delete AFTER DELETE ON messages
+    FOR EACH ROW EXECUTE FUNCTION messages_fts_keep();
+
+-- the search service's outbox (search.py): every post that's new, edited, deleted or renamed
+CREATE OR REPLACE FUNCTION search_outbox_queue() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    t double precision := extract(epoch FROM clock_timestamp());
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        INSERT INTO search_outbox (message_id, queued_at) VALUES (old.id, t)
+            ON CONFLICT (message_id) DO UPDATE SET queued_at = excluded.queued_at;
+        RETURN NULL;
+    END IF;
+    INSERT INTO search_outbox (message_id, queued_at) VALUES (new.id, t)
+        ON CONFLICT (message_id) DO UPDATE SET queued_at = excluded.queued_at;
+    IF TG_OP = 'UPDATE' AND old.title IS DISTINCT FROM new.title THEN
+        -- a thread's new title is part of every reply's text in the index
+        INSERT INTO search_outbox (message_id, queued_at) SELECT id, t FROM messages WHERE thread_id = new.id
+            ON CONFLICT (message_id) DO UPDATE SET queued_at = excluded.queued_at;
+    END IF;
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER search_outbox_insert AFTER INSERT ON messages
+    FOR EACH ROW EXECUTE FUNCTION search_outbox_queue();
+CREATE OR REPLACE TRIGGER search_outbox_update AFTER UPDATE OF title, body, deleted, channel_id ON messages
+    FOR EACH ROW EXECUTE FUNCTION search_outbox_queue();
+CREATE OR REPLACE TRIGGER search_outbox_delete AFTER DELETE ON messages
+    FOR EACH ROW EXECUTE FUNCTION search_outbox_queue();
+
+-- a token's kind, from who holds it (db.migrate_workspaces): every token made, by whatever makes it
+CREATE OR REPLACE FUNCTION tokens_kind() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE tokens SET kind = CASE WHEN role = 'daemon' THEN 'node'
+                                  WHEN member_id IN (SELECT id FROM members WHERE kind = 'agent') THEN 'agent'
+                                  ELSE 'app' END
+        WHERE id = new.id;
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER tokens_kind AFTER INSERT ON tokens
+    FOR EACH ROW WHEN (new.kind IS NULL) EXECUTE FUNCTION tokens_kind();
+
+-- until a second workspace exists, a new member joins the one there is; on a new board the first
+-- person is its owner, and it takes their name
+CREATE OR REPLACE FUNCTION members_join_the_workspace() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF (SELECT COUNT(*) FROM workspaces) = 1 THEN
+        INSERT INTO workspace_members (workspace_id, member_id, role, joined_at)
+            VALUES (1, new.id, CASE WHEN new.kind = 'agent' THEN 'agent'
+                WHEN NOT EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = 1
+                                 AND role = 'owner') THEN 'owner'
+                ELSE 'member' END, new.created_at)
+            ON CONFLICT DO NOTHING;
+        UPDATE workspaces SET slug = new.handle, name = new.name || '''s board'
+            WHERE id = 1 AND slug = 'board' AND new.kind = 'human';
+    END IF;
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER members_join_the_workspace AFTER INSERT ON members
+    FOR EACH ROW EXECUTE FUNCTION members_join_the_workspace();
+
+-- the change feed (db.changes): a commit that changed any table wakes the long polls (NOTIFY is sent
+-- at commit, once per transaction); SQLite's PRAGMA data_version does this there
+CREATE OR REPLACE FUNCTION mb_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM pg_notify('mb_changes', '');
+    RETURN NULL;
+END $$;
+DO $$
+DECLARE t text;
+BEGIN
+    FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = current_schema() LOOP
+        EXECUTE format('CREATE OR REPLACE TRIGGER mb_changed AFTER INSERT OR UPDATE OR DELETE ON %I '
+                       'FOR EACH STATEMENT EXECUTE FUNCTION mb_changed()', t);
+    END LOOP;
+END $$;
+"""
+
+
+def create_schema(conn: Connection) -> None:
+    """Every table, index and trigger, if not there yet (idempotent: runs on every start). A column
+    added later goes in SCHEMA's table and as an ALTER TABLE ... ADD COLUMN IF NOT EXISTS here."""
+    raw = conn._pool.get()
+    try:
+        # one board's schema at a time (two servers starting together)
+        raw.execute("BEGIN")
+        raw.execute(f"SELECT pg_advisory_xact_lock({WRITER_LOCK})")
+        raw.execute(SCHEMA)
+        raw.execute("COMMIT")
+    finally:
+        conn._pool.put(raw)
+
+
+def tables(conn) -> list[str]:
+    return [r[0] for r in conn.execute(
+        "SELECT tablename FROM pg_tables WHERE schemaname = current_schema() ORDER BY tablename")]
+
+
+def columns(conn, table: str) -> list[str]:
+    return [r[0] for r in conn.execute(
+        """SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema()
+           AND table_name = ? ORDER BY ordinal_position""", (table,))]
+
+
+def reset_id_sequence(conn, table: str) -> None:
+    """After rows went in with their own ids (a copied board, workspace 1): the next new row's id
+    follows the largest there is."""
+    if conn.execute("""SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema()
+                       AND table_name = ? AND column_name = 'id' AND is_identity = 'YES'""", (table,)).fetchone():
+        conn.execute(f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), "
+                     f"COALESCE((SELECT MAX(id) FROM {table}), 0) + 1, false)")

@@ -814,8 +814,8 @@ def build(ctx) -> MCPServer:
             params = {"path": rel, "channel_id": ch["id"], "thread_id": thread_id, "text": text,
                       "title": title if thread_id is None else None, **({"as_is": True} if as_is else {})}
             rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, created_at, updated_at)
-                                  VALUES ('publish', ?, ?, ?, ?, ?)""",
-                               (db.dumps(params), p.handle, p.member_id, t, t)).lastrowid
+                                  VALUES ('publish', ?, ?, ?, ?, ?) RETURNING id""",
+                               (db.dumps(params), p.handle, p.member_id, t, t)).fetchone()[0]
             agent = conn.execute("SELECT last_seen FROM agents ORDER BY last_seen DESC LIMIT 1").fetchone()
             mac_online = bool(agent and db.now() - agent["last_seen"] < 90)
             label = channel_label(conn, ch, p.member_id)
@@ -868,8 +868,8 @@ def build(ctx) -> MCPServer:
     def queue_on(conn, machine: str, kind: str, params: dict, p) -> int:
         t = db.now()
         return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at,
-                                                     updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                            (kind, db.dumps(params), p.handle, p.member_id, machine, t, t)).lastrowid
+                                                     updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                            (kind, db.dumps(params), p.handle, p.member_id, machine, t, t)).fetchone()[0]
 
     async def finished(rid: int, wait_seconds: int):
         """The request once its Mac has finished it, or as it stands after wait_seconds."""
@@ -1251,8 +1251,9 @@ def build(ctx) -> MCPServer:
         async with session(context) as (conn, p, url):
             rows = hybrid.search(conn, p.member_id, query, max(1, min(limit, 100)), ctx.search_service)
             text = board.search_filters(query)[0].strip()
-            assets = conn.execute("SELECT id, kind, path FROM assets WHERE title LIKE ? OR path LIKE ? "
-                                  "ORDER BY updated_at DESC LIMIT ?", (f"%{text}%", f"%{text}%", limit)).fetchall() \
+            like = f"%{db.like_escape(text)}%"
+            assets = conn.execute(f"SELECT id, kind, path FROM assets WHERE {db.contains('title')} OR {db.contains('path')} "
+                                  "ORDER BY updated_at DESC LIMIT ?", (like, like, limit)).fetchall() \
                 if text else []
             parts = []
             if rows:

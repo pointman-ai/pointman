@@ -15,7 +15,6 @@ every post (a new model, an empty index).
 from __future__ import annotations
 
 import logging
-import sqlite3
 
 import httpx
 
@@ -66,12 +65,12 @@ def fuse(rankings: dict[str, list[int]]) -> list[int]:
 def visible_channels(conn, member_id: int, workspace_id: int | None = None) -> list[int]:
     return [r[0] for r in conn.execute("""SELECT id FROM channels WHERE (kind = 'channel'
                                           OR id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))
-                                          AND (? IS NULL OR workspace_id = ?)""",
+                                          AND (CAST(? AS BIGINT) IS NULL OR workspace_id = ?)""",
                                        (member_id, workspace_id, workspace_id))]
 
 
 def search(conn, member_id: int, query: str, limit: int = 20, service: Service | None = None,
-           workspace_id: int | None = None) -> list[sqlite3.Row]:
+           workspace_id: int | None = None) -> list:
     """Posts that match by words and, with the service, by meaning, best first (see the module), in
     the workspace if one is given."""
     words = board.search(conn, member_id, query, max(limit, CANDIDATES), workspace_id=workspace_id)
@@ -106,7 +105,7 @@ def search(conn, member_id: int, query: str, limit: int = 20, service: Service |
 # ---------------------------------------------------------------- keeping the index current
 
 
-def doc(conn, r: sqlite3.Row) -> dict:
+def doc(conn, r) -> dict:
     root = r["thread_id"] or r["id"]
     title = r["title"] if r["thread_id"] is None else conn.execute(
         "SELECT title FROM messages WHERE id = ?", (root,)).fetchone()[0]
@@ -134,6 +133,6 @@ def drain(conn, service: Service, batch: int = BATCH) -> int:
 
 def rebuild(conn) -> int:
     """Queue every post, for an empty index or a new model."""
-    conn.execute("INSERT OR REPLACE INTO search_outbox (message_id, queued_at) SELECT id, ? FROM messages",
-                 (db.now(),))
+    conn.execute("INSERT INTO search_outbox (message_id, queued_at) SELECT id, ? FROM messages WHERE true "
+                 "ON CONFLICT (message_id) DO UPDATE SET queued_at = excluded.queued_at", (db.now(),))
     return conn.execute("SELECT COUNT(*) FROM search_outbox").fetchone()[0]

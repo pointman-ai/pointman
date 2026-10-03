@@ -33,9 +33,9 @@ def create(conn, *, shared_by: int, machine: str, recipients: list[int], channel
     t = db.now()
     return conn.execute("""INSERT INTO secrets (shared_by, machine, recipients, channel_id, thread_id, title,
                                                 text, created_at, expires_at, item, version)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                         (shared_by, machine, db.dumps(recipients), channel_id, thread_id, title, text, t,
-                         t + max(0.05, hours) * 3600 if hours else None, item, version)).lastrowid
+                         t + max(0.05, hours) * 3600 if hours else None, item, version)).fetchone()[0]
 
 
 def get(conn, secret_id: int) -> sqlite3.Row | None:
@@ -162,7 +162,8 @@ def ready(conn, secret_id: int, seals: dict[str, str], info: dict) -> int:
         raise board.BoardError(f"no seal for {', '.join(sorted(allowed))}")
     name = s["item"] or str(info.get("name") or "secret")[:200]
     for machine, sealed in kept.items():
-        conn.execute("INSERT OR REPLACE INTO secret_seals (secret_id, machine, sealed) VALUES (?, ?, ?)",
+        conn.execute("INSERT INTO secret_seals (secret_id, machine, sealed) VALUES (?, ?, ?) "
+                     "ON CONFLICT (secret_id, machine) DO UPDATE SET sealed = excluded.sealed",
                      (secret_id, machine, sealed))
     info = {k: info[k] for k in ("kind", "bytes", "keys", "name") if k in info}
     conn.execute("UPDATE secrets SET status = 'ready', name = ?, info = ? WHERE id = ?",
@@ -263,8 +264,8 @@ def give(conn, name: str, member_id: int, by: int) -> bool:
     """Put someone on an item's access list. True if they weren't on it."""
     if member_id in access(conn, name):
         return False
-    conn.execute("INSERT OR IGNORE INTO vault_access (item, member_id, granted_by, granted_at) VALUES (?, ?, ?, ?)",
-                 (name, member_id, by, db.now()))
+    conn.execute("INSERT INTO vault_access (item, member_id, granted_by, granted_at) VALUES (?, ?, ?, ?) "
+                 "ON CONFLICT DO NOTHING", (name, member_id, by, db.now()))
     log(conn, "granted", item=name, member_id=by, detail="@" + board.member(conn, member_id)["handle"])
     return True
 
@@ -325,7 +326,7 @@ def online(conn, machine: str) -> bool:
     """There to do a job now: its node is on the stream taking reseals, or it sent a heartbeat lately."""
     if "secret_reseal" in stream_kinds(machine):
         return True
-    return conn.execute("SELECT 1 FROM agents WHERE last_seen > ? AND json_extract(info, '$.hostname') = ?",
+    return conn.execute(f"SELECT 1 FROM agents WHERE last_seen > ? AND {db.json_text('info', 'hostname')} = ?",
                         (db.now() - 120, machine)).fetchone() is not None
 
 
@@ -343,13 +344,13 @@ def add_seals(conn, secret_id: int, seals: dict[str, str]) -> list[str]:
     if s is None or s["status"] != "ready":
         raise board.BoardError(f"secret {secret_id} isn't ready")
     asked = {m for r in conn.execute("SELECT params FROM requests WHERE kind = 'secret_reseal' AND status = 'running' "
-                                     "AND json_extract(params, '$.secret_id') = ?", (secret_id,))
+                                     f"AND {db.json_number('params', 'secret_id')} = ?", (secret_id,))
              for m in (db.loads(r["params"], {}) or {}).get("machines") or []}
     allowed = (set(machines(conn, s)) | asked) & set(machine_keys(conn, list(seals)))
     for machine in allowed & set(seals):
         # never over a seal that's there: anyone with a machine's public key can seal to it, so a
         # reseal adds seals for machines without one and replaces none (security review, 4 October)
-        conn.execute("INSERT OR IGNORE INTO secret_seals (secret_id, machine, sealed) VALUES (?, ?, ?)",
+        conn.execute("INSERT INTO secret_seals (secret_id, machine, sealed) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
                      (secret_id, machine, seals[machine]))
     return sorted(allowed & set(seals))
 

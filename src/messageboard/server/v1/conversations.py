@@ -246,8 +246,9 @@ def once(c: sqlite3.Connection, p, key: str | None, make):
     with core_db.transaction(c):
         out = make()
         if key:
-            c.execute("INSERT OR REPLACE INTO idempotency (member_id, key, response, created_at) VALUES (?, ?, ?, ?)",
-                      (p.member_id, key[:200], json.dumps(out), core_db.now()))
+            c.execute("INSERT INTO idempotency (member_id, key, response, created_at) VALUES (?, ?, ?, ?) "
+                      "ON CONFLICT (member_id, key) DO UPDATE SET response = excluded.response, "
+                      "created_at = excluded.created_at", (p.member_id, key[:200], json.dumps(out), core_db.now()))
     return out
 
 
