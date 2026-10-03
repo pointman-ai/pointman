@@ -1,5 +1,18 @@
 import SwiftUI
 
+extension View {
+    /// A thread that wasn't fetched ahead is laid out empty, and its posts then arrived below the
+    /// window, leaving it blank until you scrolled (thread 1018): once they're in, start at the
+    /// newest post, unless it opens at a post you were sent to or at the first unread.
+    func keepsNewestInViewOnOpen(posts: [Message], focus: Int?, firstUnread: Int?, proxy: ScrollViewProxy,
+                                 bottomID: String = "bottom") -> some View {
+        onChange(of: posts.isEmpty) { wasEmpty, isEmpty in
+            guard wasEmpty, !isEmpty, focus == nil, firstUnread == nil else { return }
+            Task { @MainActor in proxy.scrollTo(bottomID, anchor: .bottom) }
+        }
+    }
+}
+
 /// Slack's "jump to latest" for a thread: once you scroll up from the newest post, a button floats
 /// above the composer, counting the posts that arrived since you were last at the bottom, and one
 /// tap scrolls back down. Shared with the Mac (SwiftUI only).

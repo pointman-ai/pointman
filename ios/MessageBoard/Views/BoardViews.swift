@@ -490,6 +490,8 @@ struct ThreadView: View {
     @State private var newCount = 0
     /// the agents' rows above the reply box, opened from their one line
     @State private var workingOpen = false
+    /// the keyboard is coming up while you're at the newest post: it mustn't cover it
+    @State private var keyboardAtBottom = false
 
     private var mine: Bool { thread?.author?.id == model.me?.id }
 
@@ -524,9 +526,8 @@ struct ThreadView: View {
                                     onDelete: { _ = model.unqueue(post.id, in: threadId) })
                             .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                     }
-                    Color.clear.frame(height: 1).id("bottom")
+                    Color.clear.frame(height: 9).id("bottom")     // the margin below the posts: scrolling to it is the very end
                 }
-                .padding(.bottom, 8)
             }
             .defaultScrollAnchor(focus == nil ? .bottom : .top)
             .scrollDismissesKeyboard(.interactively)        // drag the thread down to put the keyboard away (Messages),
@@ -549,6 +550,17 @@ struct ThreadView: View {
             .onScrollGeometryChange(for: Bool.self) { g in    // at the newest post (as JumpToLatest measures)
                 g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY < 120
             } action: { _, now in atBottom = now }
+            // The keyboard takes room from below without moving the posts, so at the newest post the last
+            // ones went behind it (thread 1018): while it comes up, keep the newest in view (Messages).
+            .onScrollGeometryChange(for: CGFloat.self) { g in g.contentInsets.bottom } action: { old, new in
+                guard keyboardAtBottom, new > old + 1 else { return }
+                proxy.scrollTo("bottom", anchor: .bottom)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                keyboardAtBottom = atBottom                  // before the room it takes reaches the layout
+                Task { try? await Task.sleep(for: .seconds(1)); keyboardAtBottom = false }   // it's up by then
+            }
+            .keepsNewestInViewOnOpen(posts: posts, focus: focus, firstUnread: firstUnread, proxy: proxy)
             .onChange(of: posts.last?.id) { old, _ in         // at the bottom, follow new posts down
                 guard old != nil, atBottom else { return }
                 withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo("bottom", anchor: .bottom) }

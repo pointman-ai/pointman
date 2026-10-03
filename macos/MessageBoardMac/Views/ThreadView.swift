@@ -68,9 +68,8 @@ struct ThreadView: View {
                                     onEdit: { edit(post) },
                                     onDelete: { _ = model.unqueue(post.id, in: threadId) })
                     }
-                    Color.clear.frame(height: 1).id("bottom")
+                    Color.clear.frame(height: 9).id("bottom")     // the margin below the posts: scrolling to it is the very end
                 }
-                .padding(.bottom, 8)
             }
             .defaultScrollAnchor(focus == nil ? .bottom : .top)
             .task(id: focus) {
@@ -86,6 +85,7 @@ struct ThreadView: View {
                 }
             }
             .jumpToLatest(posts: posts, proxy: proxy)
+            .keepsNewestInViewOnOpen(posts: posts, focus: focus, firstUnread: firstUnread, proxy: proxy)
             .background {                              // takes the keys only when you move to the posts
                 Color.clear.frame(width: 1, height: 1)
                     .focusable()

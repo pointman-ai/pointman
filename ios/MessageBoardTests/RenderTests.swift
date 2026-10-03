@@ -235,3 +235,57 @@ final class RenderTests: XCTestCase {
         try render("uploads", view)
     }
 }
+
+/// The real thread view on a long thread, in a window: at the newest post, the keyboard coming up
+/// mustn't cover it (thread 1018: the last posts stayed behind the keyboard).
+@MainActor
+final class ThreadKeyboardTests: XCTestCase {
+    private func scrollView(in view: UIView) -> UIScrollView? {
+        var best: UIScrollView?
+        func walk(_ v: UIView) {
+            if let s = v as? UIScrollView, !(s is UITextView), s.contentSize.height > (best?.contentSize.height ?? 0) { best = s }
+            v.subviews.forEach(walk)
+        }
+        walk(view)
+        return best
+    }
+
+    /// How much of the thread is below the visible part (behind the reply box or the keyboard).
+    private func hiddenBelow(_ s: UIScrollView) -> CGFloat {
+        s.contentSize.height - (s.contentOffset.y + s.bounds.height - s.adjustedContentInset.bottom)
+    }
+
+    func testKeyboardKeepsTheNewestPostInView() async throws {
+        let now = Date().timeIntervalSince1970
+        let author: [String: Any] = ["id": 3, "handle": "shipwright", "name": "Shipwright", "kind": "agent"]
+        let posts: [[String: Any]] = (1...200).map { i in
+            ["id": i, "channel_id": 1, "thread_id": 1, "author": author,
+             "body": String(repeating: "Post \(i), long enough to wrap onto a few lines. ", count: 1 + i % 4),
+             "kind": "message", "meta": [:], "created_at": now - Double(200 - i) * 60, "deleted": false,
+             "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [], "mentions": []]
+        }
+        let thread: [String: Any] = ["id": 1, "channel_id": 1, "title": "A long thread", "created_at": now - 86400,
+                                     "kind": "message", "last_post_at": now, "reply_count": 199, "unread": 0, "mentions": 0, "preview": "",
+                                     "attachments": [], "attachment_count": 0]
+        let detail = try API.decoder.decode(ThreadDetail.self, from: JSONSerialization.data(
+            withJSONObject: ["thread": thread, "posts": posts]))
+        let model = AppModel()
+        model.threadCache[1] = detail
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert + 1
+        let host = UIHostingController(rootView: NavigationStack { ThreadView(threadId: 1) }.environment(model))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .seconds(1.5))
+        let scroll = try XCTUnwrap(scrollView(in: window))
+        XCTAssertLessThan(hiddenBelow(scroll), 2, "opens at the newest post")
+
+        // the keyboard, as SwiftUI sees it (the simulator shows none): announced, then room taken from below
+        NotificationCenter.default.post(name: UIResponder.keyboardWillShowNotification, object: nil)
+        UIView.animate(withDuration: 0.3) { host.additionalSafeAreaInsets.bottom = 336; host.view.layoutIfNeeded() }
+        try await Task.sleep(for: .seconds(1.5))
+        XCTAssertLessThan(hiddenBelow(scroll), 2, "the newest post stays above the keyboard")
+    }
+}
