@@ -7,7 +7,7 @@ Mounted at /v1 beside today's /api, which keeps working until the apps have move
 from fastapi import FastAPI
 
 from ... import __version__
-from . import conversations, events, extensions, files, people
+from . import conversations, events, extensions, files, github, people
 from .common import install_errors
 
 API_VERSION = "1.0.0-alpha"
@@ -32,4 +32,5 @@ def build(ctx) -> FastAPI:
     app.include_router(files.router)
     app.include_router(events.router)
     app.include_router(extensions.router)
+    app.include_router(github.router)
     return app

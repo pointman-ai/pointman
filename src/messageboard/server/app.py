@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, audit, avatars, board, commands, db, decisions, mcp_tools, pins, push, registry, routing, search, sessions, skill, spawning, stream, telemetry, usage, v1, vault
+from . import admin, audit, avatars, board, commands, db, decisions, github, mcp_tools, pins, push, registry, routing, search, sessions, skill, spawning, stream, telemetry, usage, v1, vault
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -450,6 +450,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     db_path = data_dir / "board.db"
     AGENT_REST = env("AGENT_REST", "0") == "1"     # agent tokens on the REST API (off: MCP only)
     db.init(db_path)
+    github.migrate(db_path)     # repos channels follow, deliveries handled (github.py)
     storage = from_env(data_dir)
     secret = load_secret(data_dir)
     upload_dir = data_dir / "uploads"
