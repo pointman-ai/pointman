@@ -27,7 +27,9 @@ def test_the_spec_is_served_and_names_every_route(env):
               "/workspaces/{ws}/channels", "/workspaces/{ws}/channels/{ch}/threads", "/workspaces/{ws}/threads/{thr}",
               "/workspaces/{ws}/threads/{thr}/posts", "/workspaces/{ws}/search", "/workspaces/{ws}/members",
               "/workspaces/{ws}/files", "/workspaces/{ws}/files/{file}", "/workspaces/{ws}/files/{file}/versions",
-              "/workspaces/{ws}/uploads", "/workspaces/{ws}/uploads/{upl}", "/workspaces/{ws}/uploads/{upl}/complete"):
+              "/workspaces/{ws}/uploads", "/workspaces/{ws}/uploads/{upl}", "/workspaces/{ws}/uploads/{upl}/complete",
+              "/workspaces/{ws}/events", "/workspaces/{ws}/available", "/workspaces/{ws}/runs",
+              "/workspaces/{ws}/runs/{run}", "/workspaces/{ws}/runs/{run}/stop"):
         assert p in paths, p
 
 
@@ -558,3 +560,49 @@ def test_events_follow_what_happens(env):
     gone = c.get("/v1/workspaces/ws_1/events", params={"after": start["next"]}, headers=james).json()
     assert gone["gap"] and gone["items"] == [] and gone["next"] == live["next"]
     assert c.get("/v1/workspaces/ws_1/events", params={"after": "nope"}, headers=james).status_code == 400
+
+
+def test_agents_available_runs_and_stopping_one(env):
+    c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
+                   if ch["name"] == "general")
+    t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Loft", "text": "relight @scene"},
+               headers=james).json()
+    c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": "on it"}, headers=scene)
+    start = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]
+    # the node starts a run for the mention, and reports what it's doing
+    root = int(t["id"][4:])
+    rid = c.post("/api/runs", json={"handle": "scene", "message_id": root, "session_id": "s1"}, headers=mac).json()["id"]
+    c.patch(f"/api/runs/{rid}", json={"activity": "Rendering frame 12", "steps": 4}, headers=mac)
+    runs = c.get("/v1/workspaces/ws_1/runs", params={"active": True}, headers=james).json()["items"]
+    assert [(r["id"], r["agent"]["handle"], r["status"], r["activity"]) for r in runs] == [
+        (f"run_{rid}", "scene", "running", "Rendering frame 12")]
+    assert runs[0]["thread"] == t["id"] and runs[0]["trigger"] == t["id"].replace("thr", "post")
+    # who's available: scene first (in the thread), working, and on what
+    avail = c.get("/v1/workspaces/ws_1/available", params={"thread": t["id"]}, headers=james).json()
+    assert avail[0]["member"]["handle"] == "scene" and avail[0]["status"] == "working"
+    assert avail[0]["activity"] == "Rendering frame 12" and avail[0]["in_thread_at"]
+    assert all(a["member"]["handle"] != "james" for a in avail)
+    # only a person stops a run, and it's audited
+    assert c.post(f"/v1/workspaces/ws_1/runs/run_{rid}/stop", headers=scene).status_code == 403
+    stopped = c.post(f"/v1/workspaces/ws_1/runs/run_{rid}/stop", headers=james).json()
+    assert stopped["status"] == "cancelling"
+    audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]
+    assert audit[0]["action"] == "run.stop" and audit[0]["target"] == f"run_{rid}"
+    c.patch(f"/api/runs/{rid}", json={"status": "cancelled"}, headers=mac)
+    assert c.get(f"/v1/workspaces/ws_1/runs/run_{rid}", headers=james).json()["finished_at"]
+    # each change is an event, with the run as it is now
+    events = c.get("/v1/workspaces/ws_1/events", params={"after": start}, headers=james).json()["items"]
+    runs_seen = [e for e in events if e["type"] == "run.updated"]
+    assert len(runs_seen) == 4 and all(e["run"]["id"] == f"run_{rid}" for e in runs_seen)
+    assert runs_seen[-1]["run"]["status"] == "cancelled" and runs_seen[0]["thread"] == t["id"]
+    # a run in a DM is seen only by its members
+    c.post("/api/dms", json={"handle": "scene"}, headers=james)
+    dm = next(ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json() if ch["kind"] == "dm")
+    d = c.post(f"/v1/workspaces/ws_1/channels/{dm['id']}/threads", json={"title": "psst", "text": "@scene x"},
+               headers=james).json()
+    private = c.post("/api/runs", json={"handle": "scene", "message_id": int(d["id"][4:])}, headers=mac).json()["id"]
+    assert c.get(f"/v1/workspaces/ws_1/runs/run_{private}", headers=james).status_code == 200
+    assert c.get(f"/v1/workspaces/ws_1/runs/run_{private}", headers=env["editor"]).status_code == 404
+    assert f"run_{private}" not in {r["id"] for r in c.get("/v1/workspaces/ws_1/runs",
+                                                             headers=env["editor"]).json()["items"]}

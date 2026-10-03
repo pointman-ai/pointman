@@ -298,7 +298,8 @@ class EventOut(BaseModel):
     cursor: str = Field(examples=["evt_90210"], description="pass back as `after` to continue from here")
     type: str = Field(examples=["post.created"],
                       description="thread.created | post.created | post.edited | post.deleted | reaction.changed | "
-                                  "thread.read (yours, from another app)")
+                                  "thread.read (yours, from another app) | run.updated (an agent's run started, "
+                                  "changed or finished)")
     at: str
     workspace: str
     channel: str | None = None
@@ -306,6 +307,7 @@ class EventOut(BaseModel):
     post_id: str | None = Field(None, description="the post it's about (thread.read: none)")
     post: PostOut | None = None
     read_through: str | None = Field(None, description="thread.read: read up to this post")
+    run: "RunOut | None" = Field(None, description="run.updated: the run as it is now")
 
 
 class EventPage(BaseModel):
@@ -313,3 +315,45 @@ class EventPage(BaseModel):
     next: str = Field(description="the cursor to continue from")
     gap: bool = Field(False, description="too far behind to replay (or the log was pruned): reload what you show, "
                                          "then continue from `next`")
+
+
+class RunOut(BaseModel):
+    """An agent's run: a session woken for a post, from start to finish."""
+    id: str = Field(examples=["run_412"])
+    agent: AuthorOut
+    status: str = Field(description="running | cancelling | done | failed | cancelled")
+    channel: str
+    thread: str | None = None
+    trigger: str | None = Field(None, description="the post that woke it")
+    started_at: str
+    finished_at: str | None = None
+    activity: str | None = Field(None, description="what it's doing now, while it runs")
+    steps: int | None = None
+    summary: str | None = None
+    error: str | None = None
+    cost_usd: float | None = None
+
+
+class LastPostOut(BaseModel):
+    channel: str
+    thread: str
+    title: str | None = None
+    at: str
+
+
+class AvailableOut(BaseModel):
+    """Someone you could @mention, and whether they'd answer now."""
+    member: AuthorOut
+    status: str | None = Field(None, description="working (on something now) | live (using the board) | "
+                                                  "wakes (a node starts it when mentioned) | none: away")
+    activity: str | None = Field(None, description="working: what on")
+    description: str | None = None
+    machine: str | None = Field(None, description="an agent session's machine")
+    last_active_at: str | None = None
+    in_thread_at: str | None = Field(None, description="last posted in the thread you asked about")
+    in_channel_at: str | None = Field(None, description="last posted in the channel you asked about")
+    last_post: LastPostOut | None = Field(None, description="where they last posted in a channel")
+
+
+EventOut.model_rebuild()
+EventPage.model_rebuild()

@@ -719,8 +719,8 @@ EVENT_DAYS = 7      # how long the event log keeps what happened (an app away lo
 
 def migrate_events(conn) -> None:
     """What happened, in order, for the apps to follow live (API v1's events, v1/events.py): new
-    threads and posts, edits, deletes, reactions, and reading a thread (seen only by its reader, so
-    their other apps clear it too). Triggers write it, so every surface (/api, /v1, MCP, the CLI)
+    threads and posts, edits, deletes, reactions, reading a thread (seen only by its reader, so
+    their other apps clear it too), and agents' runs starting, changing and finishing. Triggers write it, so every surface (/api, /v1, MCP, the CLI)
     records the same events in the same transaction as the change. Who may see an event is decided
     when it's read: the channel's viewers, or only `member_id` when that's set.
 
@@ -772,6 +772,16 @@ def migrate_events(conn) -> None:
             INSERT INTO events (at, workspace_id, channel_id, member_id, kind, subject)
             SELECT unixepoch('subsec'), c.workspace_id, c.id, new.member_id, 'thread.read', new.thread_id
             FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.id = new.thread_id;
+        END;
+        CREATE TRIGGER IF NOT EXISTS events_run_started AFTER INSERT ON agent_runs WHEN new.channel_id IS NOT NULL BEGIN
+            INSERT INTO events (at, workspace_id, channel_id, kind, subject)
+            VALUES (unixepoch('subsec'), {channel_ws.format("new.channel_id")}, new.channel_id, 'run.updated', new.id);
+        END;
+        CREATE TRIGGER IF NOT EXISTS events_run_changed AFTER UPDATE OF status, activity, steps, summary, error ON agent_runs
+        WHEN new.channel_id IS NOT NULL AND (new.status IS NOT old.status OR new.activity IS NOT old.activity
+             OR new.steps IS NOT old.steps OR new.summary IS NOT old.summary OR new.error IS NOT old.error) BEGIN
+            INSERT INTO events (at, workspace_id, channel_id, kind, subject)
+            VALUES (unixepoch('subsec'), {channel_ws.format("new.channel_id")}, new.channel_id, 'run.updated', new.id);
         END;""")
 
 

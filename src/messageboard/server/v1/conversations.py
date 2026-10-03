@@ -275,7 +275,8 @@ def answer_decision(post: str, body: Answer, w: Workspace = Depends(workspace), 
     row = post_row(c, w, p, post)
     with core_db.transaction(c):
         reply_id = decisions.answer(c, row["id"], p.member_id, body.choice, body.text)
-        audit.by(c, p, "decision.answer", encode("post", row["id"]), {"choice": body.choice, "text": body.text})
+        audit.by(c, p, "decision.answer", encode("post", row["id"]), {"choice": body.choice, "text": body.text},
+                 w.id)
     reply = posts_out(c, [board.message(c, reply_id)])[0]
     return AnswerResult(reply=reply, decision=decision_out(board.message(c, row["id"])))
 

@@ -17,12 +17,12 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .common import ApiError, Workspace, conn, encode, iso, workspace
+from .common import ApiError, Workspace, conn, decode, encode, iso, workspace
 from .conversations import actor, posts_out
 from .models import EventOut, EventPage
 
 router = APIRouter()
-GAP_AFTER = 1000
+GAP_AFTER = 5000      # (runs' progress makes many events: an hour away mustn't mean a reload)
 POSTS = {"thread.created", "post.created", "post.edited", "reaction.changed"}
 
 
@@ -83,6 +83,9 @@ def render(c: sqlite3.Connection, member_id: int, rows: list[sqlite3.Row]) -> li
         reads = {r["thread_id"]: r["last_read"] for r in c.execute(
             f"SELECT thread_id, last_read FROM thread_reads WHERE member_id = ? AND thread_id IN "
             f"({','.join('?' * len(threads))})", (member_id, *threads))}
+    from .agents import runs_by_id
+
+    runs = runs_by_id(c, list({r["subject"] for r in rows if r["kind"] == "run.updated"}))
     roots = {}
     for r in rows:      # deleted posts' threads, which their post no longer gives
         if r["kind"] == "post.deleted":
@@ -91,8 +94,11 @@ def render(c: sqlite3.Connection, member_id: int, rows: list[sqlite3.Row]) -> li
     out = []
     for r in rows:
         post = posts.get(r["subject"]) if r["kind"] in POSTS else None
+        run = runs.get(r["subject"]) if r["kind"] == "run.updated" else None
         if r["kind"] == "thread.read":
             thread = r["subject"]
+        elif r["kind"] == "run.updated":
+            thread = decode("thread", run.thread) if run and run.thread else None
         elif post is not None:
             thread = int(post.thread[4:])
         elif r["kind"] == "post.deleted" and roots.get(r["subject"]):
@@ -102,7 +108,8 @@ def render(c: sqlite3.Connection, member_id: int, rows: list[sqlite3.Row]) -> li
         out.append(EventOut(cursor=encode("event", r["id"]), type=r["kind"], at=iso(r["at"]),
                             workspace=encode("workspace", r["workspace_id"]), channel=encode("channel", r["channel_id"]),
                             thread=encode("thread", thread), post=post,
-                            post_id=None if r["kind"] == "thread.read" else encode("post", r["subject"]),
+                            post_id=None if r["kind"] in ("thread.read", "run.updated") else encode("post", r["subject"]),
+                            run=run,
                             read_through=encode("post", reads.get(r["subject"])) if r["kind"] == "thread.read"
                             else None))
     return out

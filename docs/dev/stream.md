@@ -167,7 +167,7 @@ has one connection for everything: its calls, and what happens, pushed.
   is the way to follow without the stream (a long poll), and documented in `docs/dev/core.md`.
   Without `after`, events start from now: `welcome.cursor` is where it starts, so an app loads what
   it shows, then applies what comes.
-- **gap:** its cursor is older than the log keeps (a week) or more than 1,000 events behind. It
+- **gap:** its cursor is older than the log keeps (a week) or more than 5,000 events behind. It
   reloads what it shows, then follows from the gap's cursor. Nothing is replayed in bulk.
 - **Calls** run with the app's own token, so the same checks apply as over HTTPS. At most 64 in
   flight on an app's stream. A call to `/mcp` never carries `X-MB-Node`: an app vouches for no one.

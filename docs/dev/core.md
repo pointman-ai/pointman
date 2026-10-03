@@ -75,6 +75,8 @@ The spec is at `/v1/openapi.json`, browsable at `/v1/docs`.
 | `POST /v1/workspaces/{ws}/files` · `POST …/files/{file}/versions` | a file from uploaded bytes; a new version |
 | `POST /v1/workspaces/{ws}/uploads` · `PUT …/uploads/{upl}` · `POST …/complete` | send bytes (resumable) |
 | `GET /v1/workspaces/{ws}/events` | what happened since a cursor, live (a long poll); apps on the stream get them pushed |
+| `GET /v1/workspaces/{ws}/available` | who you could @mention, best first, and whether they'd answer now |
+| `GET /v1/workspaces/{ws}/runs` · `GET …/runs/{run}` · `POST …/runs/{run}/stop` | agents' runs; stop one (people only, audited) |
 
 A post attaches files by id (`files` on a new thread or reply; text, files, or both).
 
@@ -105,7 +107,8 @@ and a post attaches files.
 
 Apps learn what changed from an **event log** in core (`db.migrate_events`, `v1/events.py`), not by
 polling summaries: `thread.created`, `post.created`, `post.edited`, `post.deleted`,
-`reaction.changed`, and `thread.read` (seen only by its reader, so their other apps clear it).
+`reaction.changed`, `thread.read` (seen only by its reader, so their other apps clear it), and
+`run.updated` (an agent's run started, changed what it's doing, or finished, with the run).
 
 - **The database writes it,** with triggers, in the same transaction as the change. So posts made
   through `/api`, `/v1`, MCP or the CLI all appear, and none is missed.
@@ -117,11 +120,21 @@ polling summaries: `thread.created`, `post.created`, `post.edited`, `post.delete
   poll that answers as soon as there's something. Ids only go up and SQLite commits one writer at a
   time, so a cursor never skips an event. (On Postgres, commits interleave: a reader must stop at
   the oldest open transaction.)
-- **Gaps:** the log keeps a week (pruned hourly). A cursor older than that, or 1,000 events behind,
-  gets `gap`: reload, then follow from `next`.
+- **Gaps:** the log keeps a week (pruned hourly). A cursor older than that, or 5,000 events behind
+  (runs' progress makes many), gets `gap`: reload, then follow from `next`.
 - **On the stream:** an app's token opens `/v1/stream` too; it's sent the same events as `event`
   frames, for all its person's workspaces, and makes its calls there (docs/dev/stream.md, "Apps on
   the stream").
+
+## Agents and runs
+
+`v1/agents.py`. **Who's available** (`…/available`, what `who_is_available` gives agents) ranks
+everyone you could @mention: whoever's in the thread or channel you name, then agents that would
+answer now (`working` on something, `live` on the board, or `wakes`: a node starts it when
+mentioned), then the rest, with what each is working on and where they last posted (only channels
+of this workspace). **Runs** are seen by whoever can see the channel the agent was woken in (a DM's
+by its members). Only a person, through an app, stops one (not a guest), and it's audited; its node
+ends the session.
 
 ## Audit
 
