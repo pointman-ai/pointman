@@ -2710,6 +2710,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         # place in its OpenAPI spec anyway; docs/dev/stream.md is the stream's contract)
         app.include_router(stream_router, prefix="/v1")
     app.state.streams = streams
+    ctx.streams = streams      # for /v1's nodes: who's on the stream now (Streams.list())
 
     @app.get("/api/nodes")
     def nodes(p: Principal = Depends(viewer), conn=Depends(get_db)):
