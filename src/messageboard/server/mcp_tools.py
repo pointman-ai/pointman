@@ -20,7 +20,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import avatars, board, charts, db, decisions, pins, sessions, spawning, vault
+from . import avatars, board, charts, db, decisions, node_binding, pins, sessions, spawning, vault
 from . import search as hybrid
 from . import telemetry as telemetry_board
 from . import usage as telemetry
@@ -849,7 +849,12 @@ def build(ctx) -> MCPServer:
             return m["machine"], m["cwd"]
         headers = context.headers or {}
         started = headers.get("x-mb-session")
-        machine = sessions.clean_machine(headers.get("x-mb-machine"))
+        # the machine is the one the vouching node is bound to (node_binding.py), never a header: an
+        # agent knows its own token and session, and could otherwise point a share or save at another
+        # machine (security review, 4 October, H4)
+        node = ctx.principal_for_token(conn, headers.get("x-mb-node") or "")
+        machine = node_binding.machine_of(conn, getattr(node, "token_id", None)) \
+            if node is not None and node_binding.is_node(node) else None
         if started and machine and sessions.run_member(conn, started) == p.member_id:
             row = conn.execute("SELECT cwd FROM machine_sessions WHERE session_id = ? ORDER BY seen_at DESC LIMIT 1",
                                (started,)).fetchone()
