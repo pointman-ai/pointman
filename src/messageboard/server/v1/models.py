@@ -375,7 +375,8 @@ class EventOut(BaseModel):
     type: str = Field(examples=["post.created"],
                       description="thread.created | post.created | post.edited | post.deleted | reaction.changed | "
                                   "thread.read (yours, from another app) | run.updated (an agent's run started, "
-                                  "changed or finished) | agent.updated (an agent's settings)")
+                                  "changed or finished) | agent.updated (an agent's settings) | job.updated (a job "
+                                  "for a machine queued, moved on or finished)")
     at: str
     workspace: str
     channel: str | None = None
@@ -385,6 +386,7 @@ class EventOut(BaseModel):
     read_through: str | None = Field(None, description="thread.read: read up to this post")
     run: "RunOut | None" = Field(None, description="run.updated: the run as it is now")
     agent: "AgentOut | None" = Field(None, description="agent.updated: its settings as they are now")
+    job: "JobOut | None" = Field(None, description="job.updated: the job as it is now")
 
 
 class EventPage(BaseModel):
@@ -569,6 +571,30 @@ class MachineKeyOut(BaseModel):
 class MachineDecision(BaseModel):
     fingerprint: str = Field(min_length=4, max_length=200, description="the fingerprint you compared with what "
                                                                        "the machine shows: only that key is approved")
+
+
+class JobOut(BaseModel):
+    """Work for a machine: a render, a still, a preview, an extension's command. Its node reports
+    progress and the result (a render's is the file it published)."""
+    id: str = Field(examples=["job_412"])
+    kind: str = Field(examples=["blender.render"])
+    params: dict = {}
+    status: str = Field(description="queued | running | done | failed | cancelled")
+    progress: float | None = Field(None, description="0..100")
+    message: str | None = Field(None, description="what it says now (frames done, time left, the device)")
+    result: dict | None = None
+    file: str | None = Field(None, description="the file it published, when it did")
+    machine: str | None = Field(None, description="the machine it's for (none: any that can)")
+    requested_by: str | None = Field(None, description="handle")
+    taken_by: str | None = Field(None, description="the node doing it")
+    created_at: str
+    updated_at: str
+
+
+class NewJob(BaseModel):
+    kind: str = Field(min_length=1, max_length=80)
+    params: dict = {}
+    machine: str | None = Field(None, max_length=64)
 
 
 EventOut.model_rebuild()

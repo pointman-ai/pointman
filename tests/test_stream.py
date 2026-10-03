@@ -218,6 +218,15 @@ def events(ws, n):
     return out
 
 
+def first(ws, kind, limit=20):
+    """The next event frame of this type (other events and replies pass by)."""
+    for _ in range(limit):
+        m = ws.receive_json()
+        if m["t"] == "event" and m["type"] == kind:
+            return m
+    raise AssertionError(f"no {kind} event")
+
+
 def test_an_app_gets_events_live_and_makes_calls(core):
     c, james, scene = core["c"], core["james"], core["scene"]
     general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
@@ -246,8 +255,8 @@ def test_an_app_gets_events_live_and_makes_calls(core):
     # back after a while: from its cursor, what it missed
     c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": "warmer"}, headers=scene)
     with connect(c, james, {**APP, "after": cursor}) as (ws, _):
-        missed = events(ws, 1)[0]
-        assert missed["type"] == "post.created" and missed["data"]["post"]["text"] == "warmer"
+        missed = first(ws, "post.created")
+        assert missed["data"]["post"]["text"] == "warmer"
     # too far back (the log was pruned): a gap, then live from there
     from messageboard.server import db
 

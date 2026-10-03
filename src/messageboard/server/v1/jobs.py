@@ -1,0 +1,111 @@
+"""Jobs: work for a machine (a render, a still, a preview, an extension's command), as core's request
+log keeps it. Anyone in the workspace but a guest asks for one; its node reports progress and the
+result; whoever asked, or a person, cancels it. Every change is an event (`job.updated`).
+
+Core's own commands to a node (a wake, a secret's, a sign-in's) are jobs too, but never shown here:
+what they carry is only the node's.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+
+from fastapi import APIRouter, Depends, Header, Query, Request
+
+from .. import db as core_db
+from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
+from .conversations import actor, once
+from .models import JobOut, NewJob, Page
+
+router = APIRouter()
+HIDDEN = ("agent.", "secret_", "oauth_")
+SHOWN = "substr(kind, 1, 6) != 'agent.' AND substr(kind, 1, 7) != 'secret_' AND substr(kind, 1, 6) != 'oauth_'"
+OPEN = ("queued", "running")
+
+
+def job_out(r: sqlite3.Row) -> JobOut:
+    result = core_db.loads(r["result"])
+    asset = result.get("asset_id") if isinstance(result, dict) else None
+    return JobOut(id=encode("job", r["id"]), kind=r["kind"], params=core_db.loads(r["params"], {}) or {},
+                  status=r["status"], progress=r["progress"], message=r["message"], result=result,
+                  file=encode("file", asset) if isinstance(asset, int) else None, machine=r["machine"],
+                  requested_by=r["created_by"], taken_by=r["claimed_by"], created_at=iso(r["created_at"]),
+                  updated_at=iso(r["updated_at"]))
+
+
+def jobs_by_id(c: sqlite3.Connection, ids: list[int]) -> dict[int, JobOut]:
+    if not ids:
+        return {}
+    return {r["id"]: job_out(r) for r in c.execute(
+        f"SELECT * FROM requests WHERE id IN ({','.join('?' * len(ids))}) AND {SHOWN}", ids)}
+
+
+def job_row(c: sqlite3.Connection, w: Workspace, job: str) -> sqlite3.Row:
+    row = c.execute(f"SELECT * FROM requests WHERE id = ? AND workspace_id = ? AND {SHOWN}",
+                    (decode("job", job), w.id)).fetchone()
+    if row is None:
+        raise not_found("job")
+    return row
+
+
+@router.get("/workspaces/{ws}/jobs", response_model=Page[JobOut], tags=["jobs"])
+def list_jobs(status: str | None = Query(None, description="open (queued or running), or one status"),
+              kind: str | None = None, after: str | None = None, limit: int = Query(30, ge=1, le=200),
+              w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """The workspace's jobs, the newest first."""
+    where, args = [f"workspace_id = ? AND {SHOWN}"], [w.id]
+    if status == "open":
+        where.append("status IN ('queued', 'running')")
+    elif status:
+        where.append("status = ?")
+        args.append(status)
+    if kind:
+        where.append("kind = ?")
+        args.append(kind)
+    if after:
+        where.append("id < ?")
+        args.append(decode("job", after))
+    rows = c.execute(f"SELECT * FROM requests WHERE {' AND '.join(where)} ORDER BY id DESC LIMIT ?",
+                     (*args, limit + 1)).fetchall()
+    more = len(rows) > limit
+    rows = rows[:limit]
+    return Page[JobOut](items=[job_out(r) for r in rows], next=encode("job", rows[-1]["id"]) if more else None)
+
+
+@router.get("/workspaces/{ws}/jobs/{job}", response_model=JobOut, tags=["jobs"])
+def get_job(job: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    return job_out(job_row(c, w, job))
+
+
+@router.post("/workspaces/{ws}/jobs", response_model=JobOut, status_code=201, tags=["jobs"])
+def new_job(body: NewJob, request: Request, idempotency_key: str | None = Header(None),
+            w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """Ask for work: a built-in kind, or a command of an extension core knows (`GET /v1/extensions`).
+    For a machine, or (without one) any that can."""
+    ctx = request.app.state.ctx
+    if w.role == "guest":
+        raise ApiError(403, "forbidden", "guests can't ask machines for work")
+    if body.kind.startswith(HIDDEN) or (body.kind not in ctx.request_kinds
+                                        and body.kind not in ctx.registry.command_kinds()):
+        raise ApiError(400, "invalid_request", f"unknown kind {body.kind!r}: see GET /v1/extensions")
+
+    def make():
+        t = core_db.now()
+        rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+                                                 created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                        (body.kind, core_db.dumps(body.params), p.handle, p.member_id, body.machine, w.id, t,
+                         t)).lastrowid
+        return job_out(c.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()).model_dump()
+    return once(c, p, idempotency_key, make)
+
+
+@router.post("/workspaces/{ws}/jobs/{job}/cancel", response_model=JobOut, tags=["jobs"])
+def cancel_job(job: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """Stop it: its node hears at once (on the stream) or at its next look. Whoever asked for it, or
+    any person but a guest. Cancelling one that's finished changes nothing."""
+    row = job_row(c, w, job)
+    if not (row["member_id"] == p.member_id or (p.token_kind == "app" and w.role != "guest")):
+        raise ApiError(403, "forbidden", "whoever asked for it, or a person, cancels a job")
+    c.execute("UPDATE requests SET status = 'cancelled', updated_at = ? WHERE id = ? AND status IN ('queued', 'running')",
+              (core_db.now(), row["id"]))
+    return job_out(job_row(c, w, job))

@@ -33,7 +33,9 @@ def test_the_spec_is_served_and_names_every_route(env):
               "/workspaces/{ws}/agents/{handle}", "/workspaces/{ws}/dms", "/workspaces/{ws}/threads/{thr}/pins",
               "/workspaces/{ws}/files/{file}/notes", "/workspaces/{ws}/notes/{note}", "/workspaces/{ws}/secrets",
               "/workspaces/{ws}/secrets/{name}", "/workspaces/{ws}/secrets/{name}/revoke",
-              "/workspaces/{ws}/secrets/{name}/access/{handle}"):
+              "/workspaces/{ws}/secrets/{name}/access/{handle}", "/workspaces/{ws}/jobs", "/workspaces/{ws}/jobs/{job}",
+              "/workspaces/{ws}/jobs/{job}/cancel", "/workspaces/{ws}/machines",
+              "/workspaces/{ws}/machines/{machine}/approve"):
         assert p in paths, p
 
 
@@ -819,3 +821,37 @@ def test_machines_approved_by_their_fingerprint(env, tmp_path):
         r = c.post("/v1/workspaces/ws_1/machines/studio/reject", headers=who)
         assert r.status_code == 403, who
     assert c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"][0]["action"] == "machine.approve"
+
+
+def test_jobs_for_machines(env):
+    c, james, scene, mac, editor = env["client"], env["james"], env["scene"], env["mac"], env["editor"]
+    start = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]
+    job = c.post("/v1/workspaces/ws_1/jobs", json={"kind": "node_ping", "params": {"n": 1}, "machine": "studio"},
+                 headers={**scene, "Idempotency-Key": "j1"})
+    assert job.status_code == 201
+    job = job.json()
+    assert job["id"].startswith("job_") and job["status"] == "queued" and job["requested_by"] == "scene"
+    assert c.post("/v1/workspaces/ws_1/jobs", json={"kind": "node_ping"}, headers={**scene, "Idempotency-Key": "j1"}
+                  ).json()["id"] == job["id"]
+    # unknown kinds, and core's own commands, can't be asked for
+    for kind in ("rm_rf", "agent.wake", "secret_read"):
+        assert c.post("/v1/workspaces/ws_1/jobs", json={"kind": kind}, headers=james).status_code == 400, kind
+    # the node takes it and reports: only a node reports progress, an app can only cancel
+    rid = int(job["id"][4:])
+    claimed = c.post("/api/requests/claim", json={"kinds": ["node_ping"], "machine": "studio"}, headers=mac).json()
+    assert claimed["id"] == rid
+    assert c.patch(f"/api/requests/{rid}", json={"status": "done"}, headers=james).status_code == 403
+    c.patch(f"/api/requests/{rid}", json={"progress": 50, "message": "half way"}, headers=mac)
+    assert c.get(f"/v1/workspaces/ws_1/jobs/{job['id']}", headers=james).json()["message"] == "half way"
+    # whoever asked, or a person, cancels; another agent can't
+    assert c.post(f"/v1/workspaces/ws_1/jobs/{job['id']}/cancel", headers=editor).status_code == 403
+    assert c.post(f"/v1/workspaces/ws_1/jobs/{job['id']}/cancel", headers=james).json()["status"] == "cancelled"
+    assert [j["id"] for j in c.get("/v1/workspaces/ws_1/jobs", params={"status": "open"}, headers=james).json()["items"]] == []
+    # every change is an event; core's own commands never show
+    conn = db.connect(env["data"] / "board.db")
+    conn.execute("INSERT INTO requests (kind, params, created_at, updated_at) VALUES ('agent.wake', '{\"prompt\": \"x\"}', 0, 0)")
+    events = [e for e in c.get("/v1/workspaces/ws_1/events", params={"after": start}, headers=james).json()["items"]
+              if e["type"] == "job.updated"]
+    assert len(events) == 4 and all(e["job"]["id"] == job["id"] for e in events)    # asked, taken, progress, cancelled
+    assert events[-1]["job"]["status"] == "cancelled"
+    assert all(j["kind"] != "agent.wake" for j in c.get("/v1/workspaces/ws_1/jobs", headers=james).json()["items"])

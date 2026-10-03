@@ -508,6 +508,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     ctx = SimpleNamespace(db_path=db_path, data_dir=data_dir, storage=storage, changes=None)
     # the extensions core knows, from their manifests (registry.py): their command kinds are request kinds
     ctx.registry = registry.Registry()
+    ctx.request_kinds = REQUEST_KINDS
     # meaning as well as words, when the search service is set (search.py, deploy/search)
     ctx.search_service = search.Service(env("SEARCH_URL")) if env("SEARCH_URL") else None
 
@@ -1651,9 +1652,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         r = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
         if r is None:
             raise HTTPException(404, "no such request")
-        if ROLES[p.role] < ROLES["agent"] and (body.status != "cancelled" or body.progress is not None
-                                               or body.result is not None):
-            raise HTTPException(403, "the phone can only cancel requests")
+        if not node_binding.is_node(p) and (body.status != "cancelled" or body.progress is not None
+                                            or body.result is not None):
+            # only a node reports a job's progress and result: an app (whatever its role) can cancel
+            raise HTTPException(403, "an app can only cancel requests")
         if r["status"] == "cancelled" and body.status not in (None, "cancelled"):
             return request_out(r, p)  # the phone cancelled it; the agent should stop
         conn.execute("""UPDATE requests SET status = ?, progress = ?, message = ?, result = ?, updated_at = ?

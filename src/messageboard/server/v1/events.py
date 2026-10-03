@@ -85,9 +85,11 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row]) 
             f"SELECT thread_id, last_read FROM thread_reads WHERE member_id = ? AND thread_id IN "
             f"({','.join('?' * len(threads))})", (member_id, *threads))}
     from .agents import agents_by_id, runs_by_id
+    from .jobs import jobs_by_id
 
     runs = runs_by_id(c, list({r["subject"] for r in rows if r["kind"] == "run.updated"}))
     agents = agents_by_id(c, list({r["subject"] for r in rows if r["kind"] == "agent.updated"}))
+    jobs = jobs_by_id(c, list({r["subject"] for r in rows if r["kind"] == "job.updated"}))
     roots = {}
     for r in rows:      # deleted posts' threads, which their post no longer gives
         if r["kind"] == "post.deleted":
@@ -110,9 +112,10 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row]) 
         out.append(EventOut(cursor=encode("event", r["id"]), type=r["kind"], at=iso(r["at"]),
                             workspace=encode("workspace", r["workspace_id"]), channel=encode("channel", r["channel_id"]),
                             thread=encode("thread", thread), post=post,
-                            post_id=None if r["kind"] in ("thread.read", "run.updated", "agent.updated")
+                            post_id=None if r["kind"] in ("thread.read", "run.updated", "agent.updated", "job.updated")
                             else encode("post", r["subject"]),
                             run=run, agent=agents.get(r["subject"]) if r["kind"] == "agent.updated" else None,
+                            job=jobs.get(r["subject"]) if r["kind"] == "job.updated" else None,
                             read_through=encode("post", reads.get(r["subject"])) if r["kind"] == "thread.read"
                             else None))
     return out

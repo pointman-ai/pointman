@@ -668,6 +668,9 @@ def migrate_workspaces(conn) -> None:
             PRIMARY KEY (workspace_id, sha256)
         );
         CREATE INDEX IF NOT EXISTS files_sha ON files(sha256);""")
+    if "workspace_id" not in _columns(conn, "requests"):
+        # jobs belong to a workspace too (all of today's to the first)
+        conn.execute("ALTER TABLE requests ADD COLUMN workspace_id INTEGER NOT NULL DEFAULT 1")
     if "workspace_id" not in _columns(conn, "vault_items"):
         # the vault's items belong to a workspace too (all of today's to the first)
         conn.execute("ALTER TABLE vault_items ADD COLUMN workspace_id INTEGER NOT NULL DEFAULT 1")
@@ -731,6 +734,9 @@ def migrate_events(conn) -> None:
     time, so ids are in commit order and a cursor never skips an event. (Postgres commits side by
     side: there, a reader must stop at the oldest transaction still open.)"""
     channel_ws = "(SELECT workspace_id FROM channels WHERE id = {})"
+    # jobs the apps show: not core's own commands to a node (a wake, a secret's, a sign-in's)
+    shown_job = ("substr({0}.kind, 1, 6) != 'agent.' AND substr({0}.kind, 1, 7) != 'secret_' "
+                 "AND substr({0}.kind, 1, 6) != 'oauth_'")
     conn.executescript(f"""
         CREATE TABLE IF NOT EXISTS events (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -775,6 +781,17 @@ def migrate_events(conn) -> None:
             INSERT INTO events (at, workspace_id, channel_id, member_id, kind, subject)
             SELECT unixepoch('subsec'), c.workspace_id, c.id, new.member_id, 'thread.read', new.thread_id
             FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.id = new.thread_id;
+        END;
+        CREATE TRIGGER IF NOT EXISTS events_job_new AFTER INSERT ON requests
+        WHEN {shown_job.format("new")} BEGIN
+            INSERT INTO events (at, workspace_id, kind, subject)
+            VALUES (unixepoch('subsec'), new.workspace_id, 'job.updated', new.id);
+        END;
+        CREATE TRIGGER IF NOT EXISTS events_job_changed AFTER UPDATE OF status, progress, message, result ON requests
+        WHEN {shown_job.format("new")} AND (new.status IS NOT old.status OR new.progress IS NOT old.progress
+             OR new.message IS NOT old.message OR new.result IS NOT old.result) BEGIN
+            INSERT INTO events (at, workspace_id, kind, subject)
+            VALUES (unixepoch('subsec'), new.workspace_id, 'job.updated', new.id);
         END;
         CREATE TRIGGER IF NOT EXISTS events_run_started AFTER INSERT ON agent_runs WHEN new.channel_id IS NOT NULL BEGIN
             INSERT INTO events (at, workspace_id, channel_id, kind, subject)

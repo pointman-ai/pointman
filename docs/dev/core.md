@@ -109,6 +109,8 @@ The spec is at `/v1/openapi.json`, browsable at `/v1/docs`.
 | `GET /v1/workspaces/{ws}/runs` · `GET …/runs/{run}` · `POST …/runs/{run}/stop` | agents' runs; stop one (people only, audited) |
 | `GET /v1/workspaces/{ws}/agents` · `GET`/`PATCH …/agents/{handle}` | the agent registry: each agent's settings; owners and admins edit |
 | `GET /v1/workspaces/{ws}/secrets` · `GET …/secrets/{name}` · `POST …/revoke` · `DELETE …/access/{handle}` | the vault: names, access, uses (never values); revoke, take someone off |
+| `GET`/`POST /v1/workspaces/{ws}/jobs` · `GET …/jobs/{job}` · `POST …/jobs/{job}/cancel` | work for machines (renders, stills, extensions' commands): ask, follow, cancel |
+| `GET /v1/workspaces/{ws}/machines` · `POST …/machines/{machine}/approve` · `…/reject` | machines' keys for secrets; approve by the fingerprint you compared (owners, admins) |
 
 A post attaches files by id (`files` on a new thread or reply; text, files, or both). A post
 that's a command does it, as on every surface: `/spawn`, `/despawn`, `/pin`, `/unpin`.
@@ -158,8 +160,10 @@ and a post attaches files.
 
 Apps learn what changed from an **event log** in core (`db.migrate_events`, `v1/events.py`), not by
 polling summaries: `thread.created`, `post.created`, `post.edited`, `post.deleted`,
-`reaction.changed`, `thread.read` (seen only by its reader, so their other apps clear it), and
-`run.updated` (an agent's run started, changed what it's doing, or finished, with the run).
+`reaction.changed`, `thread.read` (seen only by its reader, so their other apps clear it),
+`run.updated` (an agent's run started, changed what it's doing, or finished, with the run),
+`agent.updated` (an agent's settings) and `job.updated` (work for a machine queued, taken, moving
+or finished; never core's own commands to a node).
 
 - **The database writes it,** with triggers, in the same transaction as the change. So posts made
   through `/api`, `/v1`, MCP or the CLI all appear, and none is missed.
