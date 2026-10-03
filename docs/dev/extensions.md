@@ -1,7 +1,7 @@
 # Extensions and integrations
 
-**Status:** draft for boardsmith (the node) and shipwright (core's registry) to agree · **Owner:**
-patchbay · **PRD:** *Extensions: what a node can add*, step 5 *Integrations and sign-in from the
+**Status:** the node's side agreed with boardsmith (thread 1832 [1833]); core's registry for
+shipwright to agree · **Owner:** patchbay · **PRD:** *Extensions: what a node can add*, step 5 *Integrations and sign-in from the
 apps* · **Model:** [`messageboard/extensions/manifest.py`](../../src/messageboard/extensions/manifest.py),
 examples in [`extensions/`](../../extensions)
 
@@ -100,7 +100,7 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | | `runtime` | yes | `python3.12` etc. (the node makes a uv environment from the package's lockfile, so extensions never share dependencies) or `binary` |
 | `detect` | per platform | no | Paths whose presence means the machine could use it. Only for suggestions; never installs anything |
 | `permissions` | `drives_apps`, `network`, `gpu`, `secrets`, `folders` | no | Shown when someone adds it. `secrets` are vault names; the node opens only those, for this extension, through the vault's one-use tickets |
-| `settings` | | no | A JSON Schema object. Per machine; the apps draw the form; changes reach the running extension |
+| `settings` | | no | A JSON Schema object. Per machine; the apps draw the form; changes reach the running extension. Nothing secret is ever a setting's value: a setting names a vault secret (one of `permissions.secrets`), and the extension asks the node for it with `secret.get` |
 | `commands[]` | `kind` | yes | `<id>.<verb>`. What core's request log and the stream's `command` carry |
 | | `title` | yes | What the apps show on the job |
 | | `params` | yes | JSON Schema for the parameters |
@@ -152,6 +152,7 @@ and the extension's process.
 | `command.start` | node → ext | `id`, `kind`, `params`, `checkpoint` (when resuming) | `{accepted: true}`, at once |
 | `command.cancel` | node → ext | `id` | `{}` |
 | `settings.changed` | node → ext | `settings` | `{}` |
+| `secret.get` | ext → node | `name` (one of `permissions.secrets`) | `{value}`, opened through a one-use ticket; any other name is refused |
 | `shutdown` | node → ext | | `{}`, then it exits |
 | `progress` | ext → node, notification | `id`, `fraction`, `stage`, `detail` (frames, ETA, GPU) | |
 | `checkpoint` | ext → node, notification | `id`, `state` (small JSON) | |
@@ -164,9 +165,22 @@ and the extension's process.
   command, and core stores only the latest.
 - **Events** are sent when something changes, not on a timer. The node keeps the latest of each and
   sends it with its inventory.
+- **Secrets** never travel in `initialize` or `settings`: those carry vault names only, and the
+  node resolves a name when the extension asks with `secret.get`.
 - **Resuming:** the node keeps each running command's last checkpoint in its state folder. After a
   restart, core sends the command again (the stream replays running commands) and the node starts
   it with that checkpoint.
+
+### On the stream
+
+How the node passes the process's life on to core ([`stream.md`](stream.md)):
+
+| Stream message | Direction | What the node does |
+|---|---|---|
+| `hello` | node → core | Carries `extensions: [{id, version, state}]`, and `kinds` includes each running extension's command kinds |
+| `command` | core → node | Starts it in the extension that has the kind, as `command.start` |
+| `cancel` | core → node | Passes it on as `command.cancel` |
+| `update` | node → core | Sent when an extension starts, stops or fails: the new `kinds` and `extensions`, without reconnecting. Core sends the new kinds' jobs at once |
 
 ## Core: the registry and routing
 
@@ -174,10 +188,13 @@ shipwright's part; what it needs from the manifest:
 
 - **The catalogue:** every signed extension version core knows, from its `extension.toml`.
 - **Per node:** each extension installed, its version, state (`installing`, `running`, `failed`,
-  `off`), settings, and its latest events. The node reports these in `hello` and on change.
+  `off`), settings, and its latest events. The node reports these in `hello`, then in `update`
+  when one changes; `/api/nodes` shows them.
 - **Routing:** the stream's `hello` gains `extensions: [{id, version, state}]`, and its `kinds` include
   each running extension's command kinds. Core sends a command only to a node that has it running,
-  is on the machine the request names (if it names one), and meets `ready_when`.
+  is on the machine the request names (if it names one), and meets `ready_when`. The stream already
+  takes any kind a node declares; only `POST /api/requests` checks a fixed set (`REQUEST_KINDS` in
+  `app.py`), which should come to include the registered manifests' command kinds.
 - **Agent tools:** core serves each extension's tools over MCP to an agent whose integrations
   include it (step 2), and each call becomes a request in core's log like any other: logged, with a
   person behind it.
