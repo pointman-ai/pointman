@@ -256,9 +256,15 @@ shipwright's part; what it needs from the manifest:
   catalogue's commands and their params (checked against the manifest), and `request_status(id)`.
   Once integrations are per agent (step 2), an agent granted an extension gets its manifest's own
   tools (`blender_render`…) instead.
-- **For the apps** (loupe): the workspace's integrations with their kind, which nodes have each,
-  their state and sign-in, what each node could add (from `detect`), and each extension's settings
-  schema and output kinds.
+- **For the apps** (loupe): `GET /v1/workspaces/{ws}/integrations`
+  ([`v1/integrations.py`](../../src/messageboard/server/v1/integrations.py)) lists all four kinds
+  in one list, for Settings › Integrations. Each entry has its `kind`, a `state` (`ready`,
+  `available`, `not_connected`, `unknown`), and the `nodes` running it: from the stream, and from
+  the Python nodes' heartbeats with each one's latest status event (Blender's GPU users, Resolve's
+  open project). It also has `outputs` (the kinds it makes), `files` (types it understands, what
+  opens them, what previews them), and a `detail` per kind (an extension's settings schema;
+  GitHub's follows and hook URL). Still to come: sign-in state for `mcp` integrations, and what
+  each node could add (from `detect`).
 
 ## Packaging and trust
 
