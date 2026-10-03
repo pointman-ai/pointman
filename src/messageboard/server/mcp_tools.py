@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import PurePosixPath
 
 import anyio
+from jsonschema import Draft202012Validator
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
@@ -1401,5 +1402,85 @@ def build(ctx) -> MCPServer:
             m = conn.execute("SELECT message_id FROM notes WHERE id = ?", (nid,)).fetchone()["message_id"]
             return f"Added note {nid} on asset {asset_id}." + (
                 f" It @mentions someone, so it's also on the board as message [{m}]." if m else "")
+
+    # ------------------------------------------------------------ extensions (docs/dev/extensions.md)
+
+    registry = getattr(ctx, "registry", None)
+    commands = {c.kind: (m, c) for m in (registry.manifests.values() if registry else []) for c in m.commands}
+
+    def machines_with(conn, ext_id: str) -> list[str]:
+        """Machines whose node reported this extension running in the last two minutes."""
+        out = []
+        for r in conn.execute("SELECT info FROM agents WHERE last_seen > ?", (db.now() - 120,)):
+            info = db.loads(r["info"], {}) or {}
+            running = any(e.get("id") == ext_id and e.get("state") == "running" for e in info.get("extensions") or [])
+            if running or (ext_id == "resolve" and (info.get("resolve") or {}).get("connected")):
+                out.append(info.get("hostname") or "?")
+        return out
+
+    def command_lines() -> str:
+        lines = []
+        for kind, (m, c) in commands.items():
+            params = ", ".join(c.params.get("properties", {}))
+            lines.append(f"- {kind}: {c.title} ({m.extension.name}). params: {params or 'none'}")
+        return "\n".join(lines) or "- (none: core has no extensions)"
+
+    async def run_on_machine(command: str, context: Context, params: dict | None = None, machine: str | None = None,
+                             thread_id: int | None = None) -> str:
+        async with session(context) as (conn, p, url):
+            if command not in commands:
+                raise ToolError(f"there's no command {command!r}. These are:\n{command_lines()}")
+            m, c = commands[command]
+            params = dict(params or {})
+            if thread_id is not None:
+                board.message(conn, thread_id)            # a thread that exists, or a BoardError
+                params["thread_id"] = thread_id
+            problem = next(Draft202012Validator(c.params).iter_errors(params), None)
+            if problem is not None:
+                raise ToolError(f"{command}: {problem.message}")
+            where = machines_with(conn, m.extension.id)
+            if machine and machine not in where:
+                raise ToolError(f"{machine} isn't running {m.extension.name} right now. "
+                                f"Machines that are: {', '.join(where) or 'none'}")
+            with db.transaction(conn):
+                t = db.now()
+                rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at,
+                                      updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                                   (command, db.dumps(params), p.handle, p.member_id, machine, t, t)).lastrowid
+            on = (f"on {machine}" if machine else f"on the first free of: {', '.join(where)}" if where
+                  else f"once a machine running {m.extension.name} is online (none is now)")
+            posts = f" Its result will be posted in thread {thread_id}." if thread_id else ""
+            return f"Request {rid}: {command} queued, to run {on}.{posts} request_status({rid}) shows its progress."
+
+    run_on_machine.__doc__ = (
+        "Ask a machine's extension to do something: render, grab a still, make a 3D preview. It runs in "
+        "the background on a machine that has the extension (Blender on the RTX box, Resolve on the Mac); "
+        "give machine to choose one. Pass thread_id to have the result posted in that thread. Returns a "
+        "request id at once; request_status(id) shows its progress (frames, ETA) and result.\n"
+        "Commands:\n" + command_lines())
+    mcp.tool()(run_on_machine)
+
+    @mcp.tool()
+    async def request_status(request_id: int, context: Context) -> str:
+        """A request's state (queued, running, done, failed, cancelled), progress, what it says now,
+        and its result: for a render, the file it published."""
+        async with session(context) as (conn, p, url):
+            r = conn.execute("SELECT * FROM requests WHERE id = ?", (request_id,)).fetchone()
+            if r is None:
+                raise ToolError(f"no request {request_id}")
+            line = f"Request {r['id']} · {r['kind']} · {r['status']}"
+            if r["progress"] is not None and r["status"] == "running":
+                line += f" · {r['progress']:.0f}%"
+            if r["claimed_by"]:
+                line += f" · on {r['claimed_by']}"
+            out = [line]
+            if r["message"]:
+                out.append(r["message"])
+            result = db.loads(r["result"])
+            if isinstance(result, dict) and result.get("asset_id"):
+                out.append(f"published: messageboard://asset/{result['asset_id']} (get_asset({result['asset_id']}))")
+            elif result:
+                out.append(f"result: {json.dumps(result)[:800]}")
+            return "\n".join(out)
 
     return mcp

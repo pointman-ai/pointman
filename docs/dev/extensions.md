@@ -250,9 +250,12 @@ shipwright's part; what it needs from the manifest:
   is on the machine the request names (if it names one), and meets `ready_when`. The stream already
   takes any kind a node declares; only `POST /api/requests` checks a fixed set (`REQUEST_KINDS` in
   `app.py`), which should come to include the registered manifests' command kinds.
-- **Agent tools:** core serves each extension's tools over MCP to an agent whose integrations
-  include it (step 2), and each call becomes a request in core's log like any other: logged, with a
-  person behind it.
+- **Agent tools:** each call becomes a request in core's log like any other: logged, with a person
+  behind it. **Today** every agent has two tools for all extensions, so their tool lists don't grow
+  with each one: `run_on_machine(command, params, machine, thread_id)`, whose description lists the
+  catalogue's commands and their params (checked against the manifest), and `request_status(id)`.
+  Once integrations are per agent (step 2), an agent granted an extension gets its manifest's own
+  tools (`blender_render`…) instead.
 - **For the apps** (loupe): the workspace's integrations with their kind, which nodes have each,
   their state and sign-in, what each node could add (from `detect`), and each extension's settings
   schema and output kinds.

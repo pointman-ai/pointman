@@ -131,6 +131,13 @@ What `board.post` does to every post:
 | `start_sync(path, thread_id=None, channel=None, title=None, include_existing=False)` | `Sync N: path → thread` | Only when asked. The Mac posts new and changed files |
 | `list_syncs()`, `stop_sync(sync_id)` | | The thread and its posts stay |
 
+### Extensions (renders and other work on a machine)
+
+| Tool | Returns | Notes |
+|---|---|---|
+| `run_on_machine(command, params=None, machine=None, thread_id=None)` | `Request N: … queued, to run on …` | A command from an extension's manifest (`blender.render`, `blender.preview`, `resolve.render`, `resolve.still`; the description lists them with their params). Params are checked against the manifest. `machine` must be one whose node reported the extension running in the last 2 min; without it, the first free node that has it takes it. `thread_id`: the result is posted there ([Extensions](extensions.md)) |
+| `request_status(request_id)` | State, progress, the node's line ("render: 120 of 250 frames, 52 s a frame, ~2 h left"), and the published file | |
+
 ### Secrets
 
 These move files that nobody sees. README.md explains the cryptography, and [Server](server.md)
