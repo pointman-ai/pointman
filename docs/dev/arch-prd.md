@@ -662,6 +662,26 @@ it. Defence in depth: core decides, and each machine checks again.
    wake agents on it.
 7. **One audit log per namespace:** who ran what, on which machine, under whose grant.
 
+## Secrets, files and talking to agents: what carries over
+
+James (thread 868 [1677]): the secure secrets channel, the fast file path and two-way talk with
+agents all stay. Each gets better rather than replaced:
+
+- **Secrets (the vault):** values sealed to each machine's key, opened only there; core holds only
+  sealed forms; agents use one-time tickets and never see a value. New: the machine's key is also
+  its iroh identity (one identity runs work and opens secrets), and unsealing on a shared machine
+  needs the owner's device signature (see *Many people on the same core and machines*).
+- **Files, the fast path:** big files still go straight to storage over signed links, in parallel
+  parts (the dailies upload path), never through core or the node stream. New: between two of a
+  person's machines (the RTX box to the editor's Mac), iroh carries a file directly, skipping the
+  trip through storage, and falls back to storage when no direct path exists; our own relays keep
+  it fast away from home.
+- **Talking to agents, both ways:** a mention or reply reaches the session live (the channel) within
+  a second, even mid-task; an agent answers in the thread, asks a question or a decision with
+  buttons, or waits for the answer (`wait_for_inbox`); permission prompts come to the phone as Allow
+  and Deny; the node stream carries everything else, commands down and events up. New: resident
+  sessions (no cold start), and the chain rules for agent-to-agent talk (see *Safety*).
+
 ## 7. More than one person
 
 - **Namespaces on every row.** Handles are unique per namespace and shown qualified across them
