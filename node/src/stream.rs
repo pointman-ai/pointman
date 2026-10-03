@@ -1,0 +1,659 @@
+//! The stream: one WebSocket to core, kept open (docs/dev/stream.md).
+//!
+//! [`Stream`] holds the open connection, if there is one, and the calls waiting for their replies.
+//! Any task can [`Stream::call`] core; calls go out as `call` frames with their own ids and run side
+//! by side, and each reply finds its call by id, in whatever order core finishes them. [`Stream::run`]
+//! keeps the connection up: `hello`, `welcome`, pings, a deadline for silence, and reconnecting with
+//! a growing, jittered delay.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::{anyhow, bail, Context, Result};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::value::RawValue;
+use serde_json::Map;
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::{interval_at, sleep, timeout, timeout_at, Instant, MissedTickBehavior};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+use tokio_tungstenite::tungstenite::{self, Message};
+use tracing::{debug, info, warn};
+
+use crate::proto::{Call, Command, Hello, Incoming, Offer, OfferChange, Order, Update, PROTOCOL};
+
+/// How long a call waits for the stream to come (back) up before giving up.
+pub const WAIT_FOR_STREAM: Duration = Duration::from_secs(30);
+/// The longest a call waits for its reply (a tool call can wait on core for five minutes).
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(600);
+/// Ping every this often, unless `welcome` says otherwise.
+pub const DEFAULT_PING: Duration = Duration::from_secs(20);
+/// A peer silent for this many ping intervals is gone (60 s at 20 s).
+pub const DEAD_AFTER_PINGS: u32 = 3;
+/// Connecting, and waiting for `welcome`.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// The biggest frame core takes (stream.py's MAX_FRAME). A bigger one would make core close the
+/// whole stream, failing every call on it, so the node refuses it here instead.
+pub const MAX_FRAME: usize = 1 << 20;
+
+/// Core's answer to one call.
+#[derive(Debug)]
+pub struct Reply {
+    pub status: u16,
+    pub body: Option<Box<RawValue>>,
+}
+
+/// Why a call has no reply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallError {
+    /// The stream wasn't up, and didn't come up in time. Core never saw the call.
+    NotConnected,
+    /// The stream dropped after the call was handed to it: core may or may not have done it.
+    Lost,
+    /// No reply in [`CALL_TIMEOUT`].
+    TimedOut,
+    /// Over [`MAX_FRAME`]: never sent.
+    TooBig,
+}
+
+impl CallError {
+    /// The status the local socket answers with.
+    pub fn status(self) -> u16 {
+        match self {
+            CallError::NotConnected => 503,
+            CallError::Lost => 502,
+            CallError::TimedOut => 504,
+            CallError::TooBig => 413,
+        }
+    }
+
+    pub fn message(self) -> &'static str {
+        match self {
+            CallError::NotConnected => "The node isn't connected to core (it's reconnecting). Try again in a minute.",
+            CallError::Lost => {
+                "The node lost its connection to core before the answer came. It may or may not have been \
+                 done: check before trying again."
+            }
+            CallError::TimedOut => {
+                "Core didn't answer in time. It may or may not have been done: check before trying again."
+            }
+            CallError::TooBig => {
+                "The request is too big for the stream (over 1 MiB), so it wasn't sent. Big files go to the \
+                 bucket: share them as files."
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for CallError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            CallError::NotConnected => "stream not connected",
+            CallError::Lost => "stream lost before the reply",
+            CallError::TimedOut => "no reply in time",
+            CallError::TooBig => "over the stream's frame limit, not sent",
+        })
+    }
+}
+
+#[derive(Default)]
+struct State {
+    /// The open connection's outgoing frames; None while there's none.
+    tx: Option<mpsc::UnboundedSender<String>>,
+    /// Calls handed to the connection and waiting for their replies.
+    pending: HashMap<u64, oneshot::Sender<Reply>>,
+    /// What the node takes, said in `hello` and `update`; `offered` counts its changes.
+    offer: Offer,
+    offered: u64,
+}
+
+/// Who this node is, and where core is.
+#[derive(Debug, Clone)]
+pub struct Link {
+    pub url: String,
+    pub token: String,
+    pub name: String,
+    pub machine: String,
+    /// For `wss://`: built once, so a reconnect doesn't read the system's roots again.
+    pub tls: Option<Arc<rustls::ClientConfig>>,
+}
+
+/// TLS with the system's trusted roots (the keychain on a Mac), and ring for the cryptography.
+pub fn tls_config() -> Result<Arc<rustls::ClientConfig>> {
+    let found = rustls_native_certs::load_native_certs();
+    for e in &found.errors {
+        warn!("reading the system's root certificates: {e}");
+    }
+    let mut roots = rustls::RootCertStore::empty();
+    let (added, _) = roots.add_parsable_certificates(found.certs);
+    if added == 0 {
+        bail!("no trusted root certificates on this machine");
+    }
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Ok(Arc::new(config))
+}
+
+pub struct Stream {
+    state: Mutex<State>,
+    up: watch::Sender<bool>,
+    next_id: AtomicU64,
+    wait: Duration,
+}
+
+enum Ended {
+    Shutdown,
+    Lost,
+}
+
+impl Stream {
+    pub fn new(offer: Offer) -> Arc<Self> {
+        Self::with_wait(WAIT_FOR_STREAM, offer)
+    }
+
+    pub fn with_wait(wait: Duration, offer: Offer) -> Arc<Self> {
+        let state = State { offer, ..State::default() };
+        Arc::new(Stream { state: Mutex::new(state), up: watch::Sender::new(false), next_id: AtomicU64::new(0), wait })
+    }
+
+    /// Changes what the node takes. Core hears at once (`update`) when the stream is up, else in the
+    /// next `hello`. Returns the new offer, and whether it went to core now.
+    pub fn change_offer(&self, change: OfferChange) -> (Offer, bool) {
+        let mut st = self.state.lock().unwrap();
+        if let Some(k) = change.kinds {
+            st.offer.kinds = clean_kinds(k);
+        }
+        if let Some(e) = change.extensions {
+            st.offer.extensions = e;
+        }
+        st.offered += 1;
+        let frame = serde_json::to_string(&Update::new(&st.offer)).expect("an update always encodes");
+        let sent = st.tx.as_ref().is_some_and(|tx| tx.send(frame).is_ok());
+        info!("now taking {:?}{}", st.offer.kinds, if sent { "" } else { " (core hears at the next connect)" });
+        (st.offer.clone(), sent)
+    }
+
+    /// One request to core's HTTP API, over the stream. Waits for the stream if it's down.
+    pub async fn call(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &BTreeMap<String, String>,
+        body: Option<&RawValue>,
+    ) -> Result<Reply, CallError> {
+        let started = Instant::now();
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let query = Map::new();
+        let mut frame = serde_json::to_string(&Call { t: "call", id, method, path, query: &query, headers, body })
+            .expect("a call always encodes");
+        if frame.len() > MAX_FRAME {
+            warn!("{method} {path}: {} bytes, over the stream's {MAX_FRAME}; not sent", frame.len());
+            return Err(CallError::TooBig);
+        }
+        let deadline = started + self.wait;
+        let rx = loop {
+            match self.hand_over(id, frame) {
+                Ok(rx) => break rx,
+                Err(f) => frame = f,
+            }
+            debug!("{method} {path}: waiting for the stream");
+            let mut up = self.up.subscribe();
+            if timeout_at(deadline, up.wait_for(|u| *u)).await.is_err() {
+                warn!("{method} {path}: the stream didn't come up in {:?}", self.wait);
+                return Err(CallError::NotConnected);
+            }
+        };
+        let out = match timeout(CALL_TIMEOUT, rx).await {
+            Ok(Ok(reply)) => Ok(reply),
+            Ok(Err(_)) => Err(CallError::Lost),
+            Err(_) => {
+                self.state.lock().unwrap().pending.remove(&id);
+                Err(CallError::TimedOut)
+            }
+        };
+        let ms = started.elapsed().as_secs_f64() * 1000.0;
+        match &out {
+            Ok(r) => info!("{method} {path} {} {ms:.1} ms", r.status),
+            Err(e) => warn!("{method} {path} failed: {e} ({ms:.1} ms)"),
+        }
+        out
+    }
+
+    /// Queues a call on the open connection, or gives the frame back when there's none.
+    fn hand_over(&self, id: u64, frame: String) -> Result<oneshot::Receiver<Reply>, String> {
+        let mut st = self.state.lock().unwrap();
+        let Some(tx) = st.tx.as_ref() else { return Err(frame) };
+        let (otx, orx) = oneshot::channel();
+        tx.send(frame).map_err(|e| e.0)?;
+        st.pending.insert(id, otx);
+        Ok(orx)
+    }
+
+    /// The connection is up. If what the node takes changed since its `hello`, core hears now.
+    fn attach(&self, tx: mpsc::UnboundedSender<String>, said: u64) {
+        let mut st = self.state.lock().unwrap();
+        if st.offered != said {
+            let _ = tx.send(serde_json::to_string(&Update::new(&st.offer)).expect("an update always encodes"));
+        }
+        st.tx = Some(tx);
+        self.up.send_replace(true);
+    }
+
+    /// The connection is gone: calls waiting on it fail (their senders drop), new ones wait.
+    fn detach(&self) -> usize {
+        let mut st = self.state.lock().unwrap();
+        st.tx = None;
+        self.up.send_replace(false);
+        let n = st.pending.len();
+        st.pending.clear();
+        n
+    }
+
+    fn deliver(&self, id: u64, reply: Reply) -> bool {
+        let tx = self.state.lock().unwrap().pending.remove(&id);
+        tx.is_some_and(|tx| tx.send(reply).is_ok())
+    }
+
+    /// Keeps the stream up until `shutdown` turns true. What core asks (commands, cancels) goes to `orders`.
+    pub async fn run(
+        self: Arc<Self>,
+        link: Link,
+        orders: mpsc::UnboundedSender<Order>,
+        mut shutdown: watch::Receiver<bool>,
+    ) {
+        let mut backoff = Backoff::new(Duration::from_millis(500), Duration::from_secs(30));
+        loop {
+            let mut welcomed = false;
+            match self.session(&link, &orders, &mut shutdown, &mut welcomed).await {
+                Ok(Ended::Shutdown) => return,
+                Ok(Ended::Lost) => {}
+                Err(e) => warn!("stream: {e:#}"),
+            }
+            let failed = self.detach();
+            if failed > 0 {
+                warn!("{failed} call(s) in flight failed with the stream");
+            }
+            if welcomed {
+                backoff.reset();
+            }
+            let delay = backoff.next_delay();
+            info!("reconnecting in {:.1} s", delay.as_secs_f64());
+            tokio::select! {
+                _ = sleep(delay) => {}
+                _ = stop_requested(&mut shutdown) => return,
+            }
+        }
+    }
+
+    /// One connection, from connecting until it ends.
+    async fn session(
+        &self,
+        link: &Link,
+        orders: &mpsc::UnboundedSender<Order>,
+        shutdown: &mut watch::Receiver<bool>,
+        welcomed: &mut bool,
+    ) -> Result<Ended> {
+        let started = Instant::now();
+        let mut req = link.url.as_str().into_client_request().context("the stream URL")?;
+        let auth = HeaderValue::from_str(&format!("Bearer {}", link.token)).map_err(|_| anyhow!("bad token"))?;
+        req.headers_mut().insert("authorization", auth);
+        req.headers_mut()
+            .insert("user-agent", HeaderValue::from_static(concat!("mb-node/", env!("CARGO_PKG_VERSION"))));
+        let connector = link.tls.clone().map(tokio_tungstenite::Connector::Rustls);
+        let (ws, _) = match timeout(
+            CONNECT_TIMEOUT,
+            tokio_tungstenite::connect_async_tls_with_config(req, None, true, connector),
+        )
+        .await
+        {
+            Err(_) => bail!("connecting to {} timed out", link.url),
+            Ok(Err(tungstenite::Error::Http(resp))) => bail!("core refused the stream: HTTP {}", resp.status()),
+            Ok(Err(e)) => bail!("can't connect to {}: {e}", link.url),
+            Ok(Ok(x)) => x,
+        };
+        let (mut sink, mut source) = ws.split();
+        let (hello, said) = {
+            let st = self.state.lock().unwrap();
+            (serde_json::to_string(&Hello::new(&link.name, &link.machine, &st.offer))?, st.offered)
+        };
+        timeout(CONNECT_TIMEOUT, sink.send(Message::text(hello))).await.context("sending hello")??;
+
+        // welcome (or core's reason for not)
+        let welcome = timeout(CONNECT_TIMEOUT, async {
+            loop {
+                match source.next().await {
+                    Some(Ok(Message::Text(t))) => {
+                        let f: Incoming = serde_json::from_str(t.as_str()).context("a frame that isn't JSON")?;
+                        match f.t.as_str() {
+                            "welcome" => return Ok(f),
+                            "error" => bail!("core refused hello: {}", f.error.unwrap_or_default()),
+                            other => debug!("before welcome, ignoring a {other} frame"),
+                        }
+                    }
+                    Some(Ok(Message::Close(c))) => bail!("core closed the stream before welcome ({})", close_text(&c)),
+                    Some(Ok(_)) => {}
+                    Some(Err(e)) => bail!("before welcome: {e}"),
+                    None => bail!("core closed the stream before welcome"),
+                }
+            }
+        })
+        .await
+        .map_err(|_| anyhow!("no welcome from core in {CONNECT_TIMEOUT:?}"))??;
+
+        let ping =
+            welcome.ping.filter(|p| p.is_finite() && *p > 0.0).map(Duration::from_secs_f64).unwrap_or(DEFAULT_PING);
+        let dead = ping * DEAD_AFTER_PINGS;
+        if welcome.protocol.is_some_and(|p| p != PROTOCOL) {
+            warn!("core answered with protocol {:?}; this node speaks {PROTOCOL}", welcome.protocol);
+        }
+        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+        self.attach(tx, said);
+        *welcomed = true;
+        info!(
+            "connected to core {} as {} (machine {}, core {}, protocol {}, ping {:?}) in {:.0} ms",
+            link.url,
+            welcome.node.as_deref().unwrap_or(&link.name),
+            link.machine,
+            welcome.core.as_deref().unwrap_or("?"),
+            welcome.protocol.unwrap_or(PROTOCOL),
+            ping,
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+
+        let mut pings = interval_at(Instant::now() + ping, ping);
+        pings.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let silence = sleep(dead);
+        tokio::pin!(silence);
+        // a write can't wait longer than a silent peer is given: a dead peer's full TCP window
+        // would otherwise hold the loop (and the silence deadline) forever
+        macro_rules! write {
+            ($msg:expr) => {
+                match timeout(dead, sink.send($msg)).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => bail!("writing to core: {e}"),
+                    Err(_) => bail!("writing to core: stuck for {dead:?}"),
+                }
+            };
+        }
+        loop {
+            tokio::select! {
+                biased;
+                _ = stop_requested(shutdown) => {
+                    let close = CloseFrame { code: CloseCode::Normal, reason: "node stopping".into() };
+                    let _ = timeout(Duration::from_secs(1), sink.send(Message::Close(Some(close)))).await;
+                    return Ok(Ended::Shutdown);
+                }
+                msg = source.next() => {
+                    silence.as_mut().reset(Instant::now() + dead);
+                    match msg {
+                        Some(Ok(Message::Text(t))) => self.on_frame(t.as_str(), orders),
+                        Some(Ok(Message::Close(c))) => {
+                            info!("core closed the stream ({})", close_text(&c));
+                            return Ok(Ended::Lost);
+                        }
+                        Some(Ok(_)) => {}           // pings (answered by tungstenite), pongs
+                        Some(Err(e)) => bail!("reading from core: {e}"),
+                        None => bail!("core closed the connection"),
+                    }
+                }
+                out = rx.recv() => match out {
+                    Some(frame) => write!(Message::text(frame)),
+                    None => return Ok(Ended::Lost),
+                },
+                _ = pings.tick() => write!(Message::Ping(Vec::new().into())),
+                _ = &mut silence => {
+                    warn!("nothing from core for {dead:?}: the stream is dead");
+                    return Ok(Ended::Lost);
+                }
+            }
+        }
+    }
+
+    fn on_frame(&self, text: &str, orders: &mpsc::UnboundedSender<Order>) {
+        let f: Incoming = match serde_json::from_str(text) {
+            Ok(f) => f,
+            Err(e) => {
+                warn!("a frame from core that isn't one ({e})");
+                return;
+            }
+        };
+        match f.t.as_str() {
+            "reply" => {
+                let (Some(id), Some(status)) = (f.id, f.status) else {
+                    warn!("a reply without an id or status");
+                    return;
+                };
+                let known = u64::try_from(id).is_ok_and(|id| self.deliver(id, Reply { status, body: f.body }));
+                if !known {
+                    debug!("a reply to call {id}, which nobody is waiting for");
+                }
+            }
+            "command" => {
+                let (Some(id), Some(kind)) = (f.id, f.kind) else {
+                    warn!("a command without an id or kind");
+                    return;
+                };
+                let params = f.params.unwrap_or_default();
+                let _ = orders.send(Order::Run(Command { id, kind, params, machine: f.machine }));
+            }
+            "cancel" => match f.id {
+                Some(id) => {
+                    let _ = orders.send(Order::Cancel(id));
+                }
+                None => warn!("a cancel without an id"),
+            },
+            "error" => warn!("core: {}", f.error.unwrap_or_default()),
+            "welcome" => debug!("a second welcome"),
+            other => debug!("ignoring a {other} frame"),
+        }
+    }
+}
+
+/// Kinds as given, trimmed, without blanks or repeats.
+pub fn clean_kinds<I: IntoIterator<Item = String>>(kinds: I) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for k in kinds {
+        let k = k.trim().to_string();
+        if !k.is_empty() && !out.contains(&k) {
+            out.push(k);
+        }
+    }
+    out
+}
+
+/// Returns once `shutdown` turns true (or its sender is gone).
+async fn stop_requested(shutdown: &mut watch::Receiver<bool>) {
+    let _ = shutdown.wait_for(|s| *s).await;
+}
+
+fn close_text(c: &Option<CloseFrame>) -> String {
+    match c {
+        Some(c) if c.reason.is_empty() => format!("code {}", u16::from(c.code)),
+        Some(c) => format!("code {}: {}", u16::from(c.code), c.reason),
+        None => "no close code".into(),
+    }
+}
+
+/// Exponential backoff with "equal jitter": each delay is half the step plus a random part of the
+/// other half, so a core restart isn't met by every node at the same instant.
+pub struct Backoff {
+    base: Duration,
+    cap: Duration,
+    attempt: u32,
+    rng: u64,
+}
+
+impl Backoff {
+    pub fn new(base: Duration, cap: Duration) -> Self {
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(1)
+            ^ ((std::process::id() as u64) << 32);
+        Backoff { base, cap, attempt: 0, rng: seed | 1 }
+    }
+
+    pub fn reset(&mut self) {
+        self.attempt = 0;
+    }
+
+    pub fn next_delay(&mut self) -> Duration {
+        let step = self.base.saturating_mul(1u32 << self.attempt.min(16)).min(self.cap);
+        self.attempt = self.attempt.saturating_add(1);
+        // xorshift64*
+        self.rng ^= self.rng >> 12;
+        self.rng ^= self.rng << 25;
+        self.rng ^= self.rng >> 27;
+        let r = self.rng.wrapping_mul(0x2545_F491_4F6C_DD1D);
+        let frac = (r >> 11) as f64 / (1u64 << 53) as f64;
+        step / 2 + step.mul_f64(frac / 2.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    fn raw(s: &str) -> Box<RawValue> {
+        RawValue::from_string(s.to_string()).unwrap()
+    }
+
+    #[test]
+    fn backoff_grows_jitters_and_caps() {
+        let mut b = Backoff::new(Duration::from_millis(500), Duration::from_secs(30));
+        let d: Vec<Duration> = (0..12).map(|_| b.next_delay()).collect();
+        assert!(d[0] >= Duration::from_millis(250) && d[0] <= Duration::from_millis(500), "{:?}", d[0]);
+        assert!(d[3] >= Duration::from_secs(2) && d[3] <= Duration::from_secs(4), "{:?}", d[3]);
+        for x in &d {
+            assert!(*x <= Duration::from_secs(30));
+        }
+        assert!(d[11] >= Duration::from_secs(15));
+        b.reset();
+        assert!(b.next_delay() <= Duration::from_millis(500));
+    }
+
+    /// Calls in flight at once, answered out of order, each find their own reply.
+    #[tokio::test]
+    async fn replies_match_calls_out_of_order() {
+        let s = Stream::with_wait(Duration::from_secs(1), Offer::default());
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        s.attach(tx, 0);
+        let h = BTreeMap::new();
+        let mut calls = Vec::new();
+        for n in 0..3 {
+            let s = s.clone();
+            let h = h.clone();
+            calls.push(tokio::spawn(async move {
+                let body = raw(&format!("{{\"n\":{n}}}"));
+                s.call("POST", "/mcp", &h, Some(&body)).await
+            }));
+        }
+        // read the three frames, then answer them last-first, echoing each body
+        let mut frames = Vec::new();
+        for _ in 0..3 {
+            let f: Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+            assert_eq!(f["t"], "call");
+            frames.push(f);
+        }
+        for f in frames.iter().rev() {
+            let id = f["id"].as_u64().unwrap();
+            assert!(s.deliver(id, Reply { status: 200, body: Some(raw(&f["body"].to_string())) }));
+        }
+        for (n, c) in calls.into_iter().enumerate() {
+            let r = c.await.unwrap().unwrap();
+            let body: Value = serde_json::from_str(r.body.unwrap().get()).unwrap();
+            assert_eq!(body["n"], n);
+        }
+        // a reply nobody waits for is dropped
+        assert!(!s.deliver(999, Reply { status: 200, body: None }));
+    }
+
+    #[test]
+    fn offer_changes_go_to_core_now_or_at_the_next_hello() {
+        let s =
+            Stream::with_wait(Duration::from_secs(1), Offer { kinds: vec!["node_ping".into()], extensions: vec![] });
+        // not connected: kept for the next hello
+        let (offer, sent) = s.change_offer(OfferChange {
+            kinds: Some(vec![" node_ping".into(), "rescan".into(), "".into(), "rescan".into()]),
+            extensions: None,
+        });
+        assert_eq!((offer.kinds.as_slice(), sent), (&["node_ping".to_string(), "rescan".to_string()][..], false));
+        // a connection whose hello said the old offer hears the new one first thing
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        s.attach(tx, 0);
+        let f: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(f, serde_json::json!({"t": "update", "kinds": ["node_ping", "rescan"], "extensions": []}));
+        // connected: at once
+        let (_, sent) = s.change_offer(OfferChange { kinds: Some(vec![]), extensions: None });
+        assert!(sent);
+        let f: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(f["kinds"], serde_json::json!([]));
+    }
+
+    #[tokio::test]
+    async fn oversized_calls_are_refused_before_they_go() {
+        let s = Stream::with_wait(Duration::from_secs(1), Offer::default());
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        s.attach(tx, 0);
+        let big = raw(&format!("\"{}\"", "x".repeat(MAX_FRAME)));
+        assert_eq!(s.call("POST", "/mcp", &BTreeMap::new(), Some(&big)).await.unwrap_err(), CallError::TooBig);
+        assert!(rx.try_recv().is_err(), "nothing went out");
+    }
+
+    #[tokio::test]
+    async fn calls_fail_when_the_stream_drops() {
+        let s = Stream::with_wait(Duration::from_secs(1), Offer::default());
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        s.attach(tx, 0);
+        let c = {
+            let s = s.clone();
+            tokio::spawn(async move { s.call("GET", "/x", &BTreeMap::new(), None).await })
+        };
+        rx.recv().await.unwrap();
+        assert_eq!(s.detach(), 1);
+        assert_eq!(c.await.unwrap().unwrap_err(), CallError::Lost);
+    }
+
+    #[tokio::test]
+    async fn calls_wait_for_the_stream_then_give_up() {
+        let s = Stream::with_wait(Duration::from_millis(300), Offer::default());
+        let t = Instant::now();
+        assert_eq!(s.call("GET", "/x", &BTreeMap::new(), None).await.unwrap_err(), CallError::NotConnected);
+        assert!(t.elapsed() >= Duration::from_millis(300));
+
+        // and one that's waiting goes out as soon as the stream is up
+        let s = Stream::with_wait(Duration::from_secs(5), Offer::default());
+        let c = {
+            let s = s.clone();
+            tokio::spawn(async move { s.call("GET", "/x", &BTreeMap::new(), None).await })
+        };
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        s.attach(tx, 0);
+        let f: Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+        s.deliver(f["id"].as_u64().unwrap(), Reply { status: 204, body: None });
+        assert_eq!(c.await.unwrap().unwrap().status, 204);
+    }
+
+    #[test]
+    fn frames_route_replies_and_commands() {
+        let s = Stream::with_wait(Duration::from_secs(1), Offer::default());
+        let (ctx, mut crx) = mpsc::unbounded_channel();
+        s.on_frame(r#"{"t":"command","id":412,"kind":"node_ping","params":{},"machine":"studio"}"#, &ctx);
+        let Ok(Order::Run(c)) = crx.try_recv() else { panic!("a command") };
+        assert_eq!((c.id, c.kind.as_str()), (412, "node_ping"));
+        s.on_frame(r#"{"t":"cancel","id":412}"#, &ctx);
+        assert!(matches!(crx.try_recv(), Ok(Order::Cancel(412))));
+        s.on_frame(r#"{"t":"command","kind":"node_ping"}"#, &ctx); // no id: dropped
+        s.on_frame("not json", &ctx);
+        assert!(crx.try_recv().is_err());
+    }
+}

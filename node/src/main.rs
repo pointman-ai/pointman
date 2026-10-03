@@ -1,0 +1,200 @@
+//! mb-node: the Message Board node. One stream to core (docs/dev/stream.md), the jobs core sends
+//! it, and a local socket that carries the machine's sessions' MCP calls up that stream.
+
+mod bench;
+mod config;
+mod jobs;
+mod proto;
+mod relay;
+mod socket;
+mod stream;
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use anyhow::Result;
+use clap::{Args, Parser, Subcommand};
+use tokio::sync::{mpsc, watch};
+use tracing::{info, warn};
+use tracing_subscriber::filter::LevelFilter;
+
+#[derive(Parser)]
+#[command(name = "mb-node", version, about = "The Message Board node: one stream to core")]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Connect to core and stay connected: take jobs, and carry sessions' MCP calls from the socket.
+    Run(RunArgs),
+    /// A stdio MCP server for one Claude Code session, relaying to the node's socket.
+    Mcp(McpArgs),
+    /// Time requests through the node's socket (or `mb-node mcp`'s start-up, with --startup).
+    Bench(BenchArgs),
+    /// Change the job kinds a running node takes, without reconnecting (core hears an `update`).
+    Update(UpdateArgs),
+}
+
+#[derive(Args)]
+struct UpdateArgs {
+    /// The job kinds the node takes from now on (comma-separated; "" for none)
+    #[arg(long, value_delimiter = ',', required = true)]
+    kinds: Vec<String>,
+    /// The node's socket [default: ~/.local/state/message-board/node.sock]
+    #[arg(long)]
+    socket: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct RunArgs {
+    /// The node's config (server, token, name) [default: $MB_AGENT_CONFIG or ~/.config/message-board/agent.toml]
+    #[arg(long)]
+    config: Option<PathBuf>,
+    /// Core's URL, e.g. https://board.example (replaces the config's `server`)
+    #[arg(long)]
+    server: Option<String>,
+    /// A file holding the node's token (replaces the config's `token`)
+    #[arg(long)]
+    token_file: Option<PathBuf>,
+    /// The node's name [default: the config's `name`, else this computer's name]
+    #[arg(long)]
+    name: Option<String>,
+    /// The machine it runs on, as requests name it [default: the config's `name`, else this computer's name]
+    #[arg(long)]
+    machine: Option<String>,
+    /// The job kinds this node takes from core
+    #[arg(long, value_delimiter = ',', default_value = "node_ping")]
+    kinds: Vec<String>,
+    /// The local socket for sessions [default: ~/.local/state/message-board/node.sock]
+    #[arg(long)]
+    socket: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct McpArgs {
+    /// The node's socket [default: ~/.local/state/message-board/node.sock]
+    #[arg(long)]
+    socket: Option<PathBuf>,
+    /// Seconds to wait for the node's socket when it isn't there
+    #[arg(long, default_value_t = 30.0)]
+    wait: f64,
+}
+
+#[derive(Args)]
+struct BenchArgs {
+    /// The node's socket [default: ~/.local/state/message-board/node.sock]
+    #[arg(long)]
+    socket: Option<PathBuf>,
+    /// How many requests (or launches)
+    #[arg(long, default_value_t = 50)]
+    n: usize,
+    /// The JSON-RPC method to send (tools/list, ping, initialize)
+    #[arg(long, default_value = "tools/list")]
+    method: String,
+    /// Time `mb-node mcp` from launch to answering initialize, instead
+    #[arg(long)]
+    startup: bool,
+}
+
+/// Logs go to stderr. The level is `$MB_NODE_LOG` (error, warn, info, debug, trace), else `default`.
+fn logging(default: LevelFilter) {
+    let level = std::env::var("MB_NODE_LOG").ok().and_then(|l| l.parse().ok()).unwrap_or(default);
+    tracing_subscriber::fmt().with_writer(std::io::stderr).with_ansi(false).with_max_level(level).init();
+}
+
+fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread().enable_all().build()
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    match cli.cmd {
+        Cmd::Run(a) => {
+            logging(LevelFilter::INFO);
+            runtime()?.block_on(run(a))
+        }
+        Cmd::Mcp(a) => {
+            logging(LevelFilter::WARN);
+            let socket = a.socket.map(|p| config::expand(&p)).unwrap_or_else(config::default_socket);
+            runtime()?.block_on(relay::run(socket, Duration::from_secs_f64(a.wait.max(0.0))))
+        }
+        Cmd::Update(a) => {
+            logging(LevelFilter::WARN);
+            let socket = a.socket.map(|p| config::expand(&p)).unwrap_or_else(config::default_socket);
+            runtime()?.block_on(update(socket, a.kinds))
+        }
+        Cmd::Bench(a) => {
+            logging(LevelFilter::WARN);
+            let socket = a.socket.map(|p| config::expand(&p)).unwrap_or_else(config::default_socket);
+            runtime()?.block_on(bench::run(socket, a.n, a.method, a.startup))
+        }
+    }
+}
+
+async fn run(a: RunArgs) -> Result<()> {
+    let cfg = config::load(&config::Overrides {
+        config: a.config,
+        server: a.server,
+        token_file: a.token_file,
+        name: a.name,
+        machine: a.machine,
+    })?;
+    let offer = proto::Offer { kinds: stream::clean_kinds(a.kinds), extensions: vec![] };
+    let url = config::stream_url(&cfg.server)?;
+    let tls = if url.starts_with("wss://") { Some(stream::tls_config()?) } else { None };
+    let link = stream::Link { url, tls, token: cfg.token, name: cfg.name.clone(), machine: cfg.machine };
+    let socket_path = a.socket.map(|p| config::expand(&p)).unwrap_or_else(config::default_socket);
+    let listener = socket::bind(&socket_path)?;
+    info!("mb-node {} as {} on {}, taking {:?}", proto::VERSION, link.name, link.machine, offer.kinds);
+
+    let stream = stream::Stream::new(offer);
+    let (shutdown_tx, shutdown) = watch::channel(false);
+    let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+    let connection = tokio::spawn(stream.clone().run(link, cmd_tx, shutdown));
+    tokio::spawn(jobs::run(stream.clone(), cfg.name, cmd_rx));
+    tokio::spawn(socket::serve(listener, socket_path.clone(), stream));
+
+    stopped().await;
+    info!("stopping");
+    shutdown_tx.send_replace(true);
+    let _ = tokio::time::timeout(Duration::from_secs(2), connection).await;
+    if let Err(e) = std::fs::remove_file(&socket_path) {
+        warn!("removing {}: {e}", socket_path.display());
+    }
+    Ok(())
+}
+
+/// `mb-node update`: tells the running node, through its socket, what it takes now.
+async fn update(socket: PathBuf, kinds: Vec<String>) -> Result<()> {
+    use anyhow::Context;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let s = tokio::net::UnixStream::connect(&socket)
+        .await
+        .with_context(|| format!("no node on {} (is `mb-node run` running?)", socket.display()))?;
+    let (r, mut w) = s.into_split();
+    let change = proto::OfferChange { kinds: Some(stream::clean_kinds(kinds)), extensions: None };
+    let line = serde_json::json!({"id": 1, "update": change}).to_string() + "\n";
+    w.write_all(line.as_bytes()).await?;
+    let answer = BufReader::new(r).lines().next_line().await?.context("the node said nothing")?;
+    let v: serde_json::Value = serde_json::from_str(&answer)?;
+    let body = &v["body"];
+    let when = if body["sent"] == true { "core has been told" } else { "core hears when the stream is back" };
+    println!("the node takes {} now; {when}", body["kinds"]);
+    Ok(())
+}
+
+/// SIGINT or SIGTERM.
+async fn stopped() {
+    use tokio::signal::unix::{signal, SignalKind};
+    match (signal(SignalKind::interrupt()), signal(SignalKind::terminate())) {
+        (Ok(mut i), Ok(mut t)) => {
+            tokio::select! {
+                _ = i.recv() => {}
+                _ = t.recv() => {}
+            }
+        }
+        _ => std::future::pending().await,
+    }
+}

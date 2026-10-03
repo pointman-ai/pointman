@@ -1,0 +1,323 @@
+//! A small stand-in for core's `/v1/stream`, for tests: it checks the token, answers `hello`, answers
+//! calls the way core would (`/mcp` as JSON-RPC, `PATCH /api/requests/{id}`), and tells the test
+//! everything it sees. The test can send frames, close the connection, or make core go silent.
+
+#![allow(dead_code)]
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{json, Value};
+use tokio::net::TcpListener;
+use tokio::sync::mpsc;
+use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+use tokio_tungstenite::tungstenite::http::StatusCode;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+use tokio_tungstenite::tungstenite::Message;
+
+pub const TOKEN: &str = "node-test-token-0123456789";
+
+#[derive(Debug)]
+pub enum Event {
+    Rejected,
+    Hello { conn: usize, hello: Value, auth: Option<String>, ctl: mpsc::UnboundedSender<Ctl> },
+    Frame { conn: usize, frame: Value },
+    Ping { conn: usize },
+    Gone { conn: usize },
+}
+
+#[derive(Debug)]
+pub enum Ctl {
+    Send(Value),
+    Close,
+    /// Stop reading and writing (no pongs, no replies), as a dead peer would.
+    Silence,
+}
+
+#[derive(Clone)]
+pub struct Opts {
+    pub token: String,
+    pub ping: f64,
+    pub refuse_hello: bool,
+    /// Never answer the first `PATCH /api/requests/...` (as if the stream dropped before the reply).
+    pub hang_first_patch: Arc<AtomicBool>,
+}
+
+impl Default for Opts {
+    fn default() -> Self {
+        Opts {
+            token: TOKEN.into(),
+            ping: 20.0,
+            refuse_hello: false,
+            hang_first_patch: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
+pub struct Mock {
+    pub addr: SocketAddr,
+    pub events: mpsc::UnboundedReceiver<Event>,
+}
+
+impl Mock {
+    pub async fn start(opts: Opts) -> Mock {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        Self::serve(listener, opts)
+    }
+
+    pub async fn start_on(addr: SocketAddr, opts: Opts) -> Mock {
+        let listener = TcpListener::bind(addr).await.unwrap();
+        Self::serve(listener, opts)
+    }
+
+    fn serve(listener: TcpListener, opts: Opts) -> Mock {
+        let addr = listener.local_addr().unwrap();
+        let (tx, events) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let mut n = 0;
+            loop {
+                let (tcp, _) = listener.accept().await.unwrap();
+                n += 1;
+                tokio::spawn(connection(tcp, n, opts.clone(), tx.clone()));
+            }
+        });
+        Mock { addr, events }
+    }
+
+    pub fn url(&self) -> String {
+        format!("http://{}", self.addr)
+    }
+
+    /// The next event that `pick` takes, within `secs`.
+    pub async fn wait<T>(&mut self, secs: f64, mut pick: impl FnMut(Event) -> Option<T>) -> Option<T> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs_f64(secs);
+        loop {
+            match tokio::time::timeout_at(deadline, self.events.recv()).await {
+                Ok(Some(e)) => {
+                    if let Some(t) = pick(e) {
+                        return Some(t);
+                    }
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    pub async fn hello(&mut self, secs: f64) -> Option<(usize, Value, Option<String>, mpsc::UnboundedSender<Ctl>)> {
+        self.wait(secs, |e| match e {
+            Event::Hello { conn, hello, auth, ctl } => Some((conn, hello, auth, ctl)),
+            _ => None,
+        })
+        .await
+    }
+
+    /// The next call frame matching `want`.
+    pub async fn call(&mut self, secs: f64, mut want: impl FnMut(&Value) -> bool) -> Option<Value> {
+        self.wait(secs, |e| match e {
+            Event::Frame { frame, .. } if frame["t"] == "call" && want(&frame) => Some(frame),
+            _ => None,
+        })
+        .await
+    }
+}
+
+async fn connection(tcp: tokio::net::TcpStream, conn: usize, opts: Opts, events: mpsc::UnboundedSender<Event>) {
+    let mut auth = None;
+    let want = format!("Bearer {}", opts.token);
+    let ws = tokio_tungstenite::accept_hdr_async(tcp, |req: &Request, resp: Response| {
+        let got = req.headers().get("authorization").and_then(|v| v.to_str().ok()).map(str::to_string);
+        auth = got.clone();
+        if req.uri().path() != "/v1/stream" || got.as_deref() != Some(want.as_str()) {
+            let mut e = ErrorResponse::new(Some("no".into()));
+            *e.status_mut() = StatusCode::FORBIDDEN;
+            return Err(e);
+        }
+        Ok(resp)
+    })
+    .await;
+    let Ok(mut ws) = ws else {
+        let _ = events.send(Event::Rejected);
+        return;
+    };
+    let hello: Value = match ws.next().await {
+        Some(Ok(Message::Text(t))) => serde_json::from_str(t.as_str()).unwrap_or(Value::Null),
+        _ => return,
+    };
+    let (ctl_tx, mut ctl) = mpsc::unbounded_channel();
+    let _ = events.send(Event::Hello { conn, hello: hello.clone(), auth, ctl: ctl_tx });
+    if opts.refuse_hello {
+        let _ = ws.send(Message::text(json!({"t": "error", "error": "core speaks protocol [2]"}).to_string())).await;
+        let _ = ws.send(Message::Close(Some(CloseFrame { code: CloseCode::from(4400), reason: "".into() }))).await;
+        return;
+    }
+    let welcome = json!({"t": "welcome", "protocol": 1, "core": "mock", "node": hello["node"], "ping": opts.ping});
+    if ws.send(Message::text(welcome.to_string())).await.is_err() {
+        return;
+    }
+    let (out_tx, mut out) = mpsc::unbounded_channel::<String>();
+    loop {
+        tokio::select! {
+            msg = ws.next() => match msg {
+                Some(Ok(Message::Text(t))) => {
+                    let frame: Value = serde_json::from_str(t.as_str()).unwrap_or(Value::Null);
+                    if frame["t"] == "call" {
+                        let out_tx = out_tx.clone();
+                        let f = frame.clone();
+                        let hang = f["method"] == "PATCH" && opts.hang_first_patch.swap(false, Ordering::SeqCst);
+                        tokio::spawn(async move {
+                            if hang {
+                                return;
+                            }
+                            if let Some((delay, status, body)) = answer(&f) {
+                                tokio::time::sleep(delay).await;
+                                let _ = out_tx.send(json!({"t": "reply", "id": f["id"], "status": status, "body": body}).to_string());
+                            }
+                        });
+                    }
+                    let _ = events.send(Event::Frame { conn, frame });
+                }
+                Some(Ok(Message::Ping(_))) => { let _ = events.send(Event::Ping { conn }); }
+                Some(Ok(_)) => {}
+                _ => { let _ = events.send(Event::Gone { conn }); return; }
+            },
+            Some(line) = out.recv() => { if ws.send(Message::text(line)).await.is_err() { return; } }
+            // (a test that drops its handle leaves the connection be)
+            Some(c) = ctl.recv() => match c {
+                Ctl::Send(v) => { let _ = ws.send(Message::text(v.to_string())).await; }
+                Ctl::Close => {
+                    let _ = ws.send(Message::Close(Some(CloseFrame { code: CloseCode::Away, reason: "restarting".into() }))).await;
+                    return;
+                }
+                Ctl::Silence => {
+                    // hold the connection open and never touch it again
+                    std::future::pending::<()>().await;
+                }
+            },
+        }
+    }
+}
+
+/// What core would answer a call with: (delay, status, body), or None to never answer.
+fn answer(call: &Value) -> Option<(Duration, u16, Value)> {
+    let path = call["path"].as_str().unwrap_or("");
+    let method = call["method"].as_str().unwrap_or("");
+    let body = &call["body"];
+    if path == "/mcp" && method == "POST" {
+        let rpc = body["method"].as_str().unwrap_or("");
+        if body.get("id").is_none() {
+            return Some((Duration::ZERO, 202, Value::Null)); // a notification
+        }
+        let id = body["id"].clone();
+        let headers = call["headers"].clone();
+        let result = match rpc {
+            "initialize" => {
+                json!({"protocolVersion": body["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
+                                   "capabilities": {"tools": {"listChanged": true}},
+                                   "serverInfo": {"name": "mock-core", "version": "0"}})
+            }
+            "tools/list" => json!({"tools": [{"name": "echo"}], "headers": headers}),
+            "sleep" => {
+                let ms = body["params"]["ms"].as_u64().unwrap_or(0);
+                return Some((
+                    Duration::from_millis(ms),
+                    200,
+                    json!({"jsonrpc": "2.0", "id": id, "result": {"slept": ms, "headers": headers}}),
+                ));
+            }
+            "hang" => return None,
+            "refuse" => return Some((Duration::ZERO, 401, json!({"detail": "Not authenticated"}))),
+            other => json!({"method": other, "headers": headers}),
+        };
+        return Some((Duration::ZERO, 200, json!({"jsonrpc": "2.0", "id": id, "result": result})));
+    }
+    if method == "PATCH" && path.starts_with("/api/requests/") {
+        let id: i64 = path.rsplit('/').next().unwrap().parse().unwrap_or(0);
+        return Some((Duration::ZERO, 200, json!({"id": id, "status": body["status"]})));
+    }
+    Some((Duration::ZERO, 404, json!({"detail": "Not Found"})))
+}
+
+/// A scratch directory for one test, removed when dropped. Short, so a socket path fits (104 bytes).
+pub struct Scratch(pub PathBuf);
+
+impl Scratch {
+    pub fn new(tag: &str) -> Scratch {
+        let p = std::env::temp_dir().join(format!("mbn-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        Scratch(p)
+    }
+
+    pub fn path(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if std::env::var_os("MBN_KEEP").is_none() {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+}
+
+/// `mb-node run` against `server`, with a token file and socket in `dir`; its log in `dir/node.log`.
+pub struct Node {
+    pub child: Child,
+    pub socket: PathBuf,
+    pub log: PathBuf,
+}
+
+impl Node {
+    pub fn start(dir: &Scratch, server: &str, token: &str, extra: &[&str]) -> Node {
+        let token_file = dir.path("token");
+        std::fs::write(&token_file, format!("{token}\n")).unwrap();
+        let socket = dir.path("node.sock");
+        let log = dir.path("node.log");
+        let child = Command::new(env!("CARGO_BIN_EXE_mb-node"))
+            .args(["run", "--server", server, "--name", "testnode", "--socket"])
+            .arg(&socket)
+            .arg("--token-file")
+            .arg(&token_file)
+            .args(extra)
+            .env("MB_NODE_LOG", "debug")
+            .env_remove("MB_AGENT_CONFIG")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(std::fs::File::create(&log).unwrap())
+            .spawn()
+            .unwrap();
+        Node { child, socket, log }
+    }
+
+    pub fn log_text(&self) -> String {
+        std::fs::read_to_string(&self.log).unwrap_or_default()
+    }
+
+    pub async fn socket_ready(&self) {
+        for _ in 0..200 {
+            if tokio::net::UnixStream::connect(&self.socket).await.is_ok() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the node's socket never came up:\n{}", self.log_text());
+    }
+}
+
+impl Drop for Node {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+pub fn exists(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok()
+}

@@ -1,0 +1,505 @@
+//! The node end to end, against a mock core (tests/mock): the real binary, a real WebSocket, a real
+//! Unix socket. Run against a real local core with scripts/local_core.py (README).
+
+mod mock;
+
+use std::collections::HashSet;
+use std::os::unix::fs::PermissionsExt;
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+use mock::{Ctl, Event, Mock, Node, Opts, Scratch, TOKEN};
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
+
+struct Client {
+    lines: tokio::io::Lines<BufReader<tokio::net::unix::OwnedReadHalf>>,
+    w: tokio::net::unix::OwnedWriteHalf,
+}
+
+impl Client {
+    async fn connect(path: &std::path::Path) -> Client {
+        let (r, w) = UnixStream::connect(path).await.unwrap().into_split();
+        Client { lines: BufReader::new(r).lines(), w }
+    }
+
+    async fn send(&mut self, v: Value) {
+        self.w.write_all(format!("{v}\n").as_bytes()).await.unwrap();
+    }
+
+    async fn recv(&mut self, secs: f64) -> Value {
+        let line = tokio::time::timeout(Duration::from_secs_f64(secs), self.lines.next_line())
+            .await
+            .expect("an answer in time")
+            .unwrap()
+            .expect("a line");
+        serde_json::from_str(&line).unwrap()
+    }
+}
+
+fn rpc(id: Value, method: &str, params: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+}
+
+#[tokio::test]
+async fn hello_then_ping_jobs_are_done_and_reported() {
+    let dir = Scratch::new("ping");
+    let mut core = Mock::start(Opts::default()).await;
+    let node = Node::start(&dir, &core.url(), TOKEN, &[]);
+
+    let (_, hello, auth, ctl) = core.hello(5.0).await.expect("hello");
+    assert_eq!(auth.as_deref(), Some(format!("Bearer {TOKEN}").as_str()));
+    assert_eq!(hello["t"], "hello");
+    assert_eq!(hello["protocol"], 1);
+    assert_eq!(hello["node"], "testnode");
+    assert_eq!(hello["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(hello["kinds"], json!(["node_ping"]));
+    assert_eq!(hello["extensions"], json!([]));
+    assert!(hello["machine"].as_str().is_some_and(|m| !m.is_empty()));
+
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 412, "kind": "node_ping", "params": {}, "machine": "studio"})))
+        .unwrap();
+    let patch = core.call(5.0, |f| f["path"] == "/api/requests/412").await.expect("a report");
+    assert_eq!(patch["method"], "PATCH");
+    assert_eq!(patch["body"]["status"], "done");
+    assert_eq!(patch["body"]["message"], "pong from testnode");
+    assert_eq!(patch["body"]["result"], json!({"node": "testnode", "version": env!("CARGO_PKG_VERSION")}));
+    assert_eq!(patch["query"], json!({}));
+    assert_eq!(patch["headers"], json!({}), "a report uses the stream's own token");
+
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 413, "kind": "resolve_render", "params": {}}))).unwrap();
+    let patch = core.call(5.0, |f| f["path"] == "/api/requests/413").await.expect("a report");
+    assert_eq!(patch["body"]["status"], "failed");
+    assert!(patch["body"]["message"].as_str().unwrap().contains("resolve_render"));
+
+    // the token is never in the log
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let log = node.log_text();
+    assert!(!log.contains(TOKEN), "the token leaked into the log:\n{log}");
+    assert!(log.contains("PATCH /api/requests/412 200"), "{log}");
+}
+
+#[tokio::test]
+async fn kinds_flag_is_sent() {
+    let dir = Scratch::new("kinds");
+    let mut core = Mock::start(Opts::default()).await;
+    let _node = Node::start(&dir, &core.url(), TOKEN, &["--kinds", "node_ping,rescan"]);
+    let (_, hello, _, _) = core.hello(5.0).await.expect("hello");
+    assert_eq!(hello["kinds"], json!(["node_ping", "rescan"]));
+}
+
+#[tokio::test]
+async fn a_command_sent_again_after_a_reconnect_is_not_run_twice() {
+    let dir = Scratch::new("again");
+    let mut core = Mock::start(Opts::default()).await;
+    let node = Node::start(&dir, &core.url(), TOKEN, &[]);
+    let (c1, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let cmd = json!({"t": "command", "id": 7, "kind": "node_ping", "params": {}, "machine": null});
+    ctl.send(Ctl::Send(cmd.clone())).unwrap();
+    core.call(5.0, |f| f["path"] == "/api/requests/7").await.expect("the first report");
+    tokio::time::sleep(Duration::from_millis(200)).await; // its reply lands before core goes
+
+    // core restarts: the node reconnects and says hello again, and core sends the command again
+    ctl.send(Ctl::Close).unwrap();
+    let (c2, hello, _, ctl) = core.hello(5.0).await.expect("hello again");
+    assert_ne!(c1, c2);
+    assert_eq!(hello["node"], "testnode");
+    ctl.send(Ctl::Send(cmd)).unwrap();
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 8, "kind": "node_ping", "params": {}}))).unwrap();
+    let mut paths = Vec::new();
+    core.wait(1.5, |e| {
+        if let Event::Frame { frame, .. } = e {
+            paths.push(frame["path"].as_str().unwrap_or("").to_string());
+        }
+        None::<()>
+    })
+    .await;
+    assert_eq!(paths, ["/api/requests/8"], "command 7 must not run again");
+    let log = node.log_text();
+    assert!(log.contains("command 7 (node_ping) again"), "{log}");
+    assert_eq!(log.matches("command 7 (node_ping) done").count(), 1, "{log}");
+}
+
+#[tokio::test]
+async fn a_cancelled_job_is_stopped_and_reported() {
+    let dir = Scratch::new("cancel");
+    let mut core = Mock::start(Opts::default()).await;
+    let node = Node::start(&dir, &core.url(), TOKEN, &[]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 31, "kind": "node_ping", "params": {"delay_ms": 1500}}))).unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    ctl.send(Ctl::Send(json!({"t": "cancel", "id": 31}))).unwrap();
+    let patch = core.call(2.0, |f| f["path"] == "/api/requests/31").await.expect("a report");
+    assert_eq!(patch["body"]["status"], "cancelled");
+    assert_eq!(patch["body"]["message"], "cancelled; stopped on testnode");
+    // stopped: it never reports done
+    assert!(core.call(2.0, |f| f["path"] == "/api/requests/31").await.is_none());
+
+    // a cancel for a job that already finished sends nothing
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 32, "kind": "node_ping", "params": {}}))).unwrap();
+    let done = core.call(2.0, |f| f["path"] == "/api/requests/32").await.unwrap();
+    assert_eq!(done["body"]["status"], "done");
+    ctl.send(Ctl::Send(json!({"t": "cancel", "id": 32}))).unwrap();
+    assert!(core.call(1.0, |f| f["path"] == "/api/requests/32").await.is_none());
+    let log = node.log_text();
+    assert!(log.contains("command 31 cancelled: stopped"), "{log}");
+    assert!(log.contains("command 32 cancelled, but it isn't running here"), "{log}");
+    assert!(!log.contains("command 31 (node_ping) done"), "{log}");
+}
+
+#[tokio::test]
+async fn update_changes_kinds_without_reconnecting() {
+    let dir = Scratch::new("update");
+    let mut core = Mock::start(Opts::default()).await;
+    let node = Node::start(&dir, &core.url(), TOKEN, &[]);
+    let (c1, hello, _, ctl) = core.hello(5.0).await.unwrap();
+    assert_eq!(hello["kinds"], json!(["node_ping"]));
+    node.socket_ready().await;
+    let update = |kinds: &str| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_mb-node"))
+            .args(["update", "--kinds", kinds, "--socket"])
+            .arg(&node.socket)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let said = update("node_ping,rescan");
+    assert!(said.contains(r#"["node_ping","rescan"]"#) && said.contains("core has been told"), "{said}");
+    let frame = core
+        .wait(2.0, |e| match e {
+            Event::Frame { conn, frame } if frame["t"] == "update" => Some((conn, frame)),
+            _ => None,
+        })
+        .await
+        .expect("an update frame");
+    assert_eq!(frame, (c1, json!({"t": "update", "kinds": ["node_ping", "rescan"], "extensions": []})));
+
+    // the next hello says the new kinds
+    ctl.send(Ctl::Close).unwrap();
+    let (_, hello, _, _) = core.hello(5.0).await.unwrap();
+    assert_eq!(hello["kinds"], json!(["node_ping", "rescan"]));
+
+    // and none at all
+    update("");
+    let frame = core
+        .wait(2.0, |e| match e {
+            Event::Frame { frame, .. } if frame["t"] == "update" => Some(frame),
+            _ => None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(frame["kinds"], json!([]));
+}
+
+#[tokio::test]
+async fn a_lost_report_is_sent_again_but_the_job_is_not_redone() {
+    let dir = Scratch::new("lost");
+    let opts = Opts::default();
+    opts.hang_first_patch.store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut core = Mock::start(opts).await;
+    let node = Node::start(&dir, &core.url(), TOKEN, &[]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let cmd = json!({"t": "command", "id": 21, "kind": "node_ping", "params": {}});
+    ctl.send(Ctl::Send(cmd.clone())).unwrap();
+    core.call(5.0, |f| f["path"] == "/api/requests/21").await.expect("the report (never answered)");
+    // the stream drops before core answers it; core still has the job as running, so sends it again
+    ctl.send(Ctl::Close).unwrap();
+    let (_, _, _, ctl) = core.hello(5.0).await.expect("hello again");
+    ctl.send(Ctl::Send(cmd)).unwrap();
+    let again = core.call(5.0, |f| f["path"] == "/api/requests/21").await.expect("the report, sent again");
+    assert_eq!(again["body"]["status"], "done");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let log = node.log_text();
+    assert_eq!(log.matches("command 21 (node_ping) done").count(), 1, "{log}");
+    assert!(log.contains("command 21 (node_ping) again"), "{log}");
+    assert!(log.contains("PATCH /api/requests/21 200"), "{log}");
+}
+
+#[tokio::test]
+async fn socket_calls_run_side_by_side_and_answer_by_id() {
+    let dir = Scratch::new("sock");
+    let mut core = Mock::start(Opts::default()).await;
+    let node = Node::start(&dir, &core.url(), TOKEN, &[]);
+    core.hello(5.0).await.unwrap();
+    node.socket_ready().await;
+    let mode = std::fs::metadata(&node.socket).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+
+    let mut c = Client::connect(&node.socket).await;
+    let headers = json!({"Authorization": "Bearer session-token", "X-MB-Session": "sess-1", "Cookie": "c",
+                         "x-evil": "no", "Accept": "application/json, text/event-stream"});
+    let t = Instant::now();
+    c.send(json!({"id": "slow", "headers": headers, "body": rpc(json!(1), "sleep", json!({"ms": 600}))})).await;
+    c.send(json!({"id": 2, "headers": headers, "body": rpc(json!(2), "sleep", json!({"ms": 10}))})).await;
+    c.send(json!({"id": 3, "headers": headers, "body": rpc(json!(3), "sleep", json!({"ms": 300}))})).await;
+    let mut order = Vec::new();
+    for _ in 0..3 {
+        let a = c.recv(5.0).await;
+        assert_eq!(a["status"], 200);
+        // each answer is its own call's: the JSON-RPC id matches the line's
+        let want = match &a["id"] {
+            Value::String(s) if s == "slow" => 1,
+            Value::Number(n) => n.as_u64().unwrap(),
+            other => panic!("{other}"),
+        };
+        assert_eq!(a["body"]["id"], want);
+        let h = &a["body"]["result"]["headers"];
+        assert_eq!(
+            h,
+            &json!({"authorization": "Bearer session-token", "x-mb-session": "sess-1",
+                              "accept": "application/json, text/event-stream"})
+        );
+        order.push(a["id"].clone());
+    }
+    assert_eq!(order, [json!(2), json!(3), json!("slow")]);
+    // side by side: the three took about as long as the slowest, not the sum
+    assert!(t.elapsed() < Duration::from_millis(850), "{:?}", t.elapsed());
+
+    // a notification: core answers 202 with nothing
+    c.send(json!({"id": 4, "headers": {}, "body": {"jsonrpc": "2.0", "method": "notifications/initialized"}})).await;
+    let a = c.recv(5.0).await;
+    assert_eq!((a["id"].clone(), a["status"].clone(), a["body"].clone()), (json!(4), json!(202), Value::Null));
+
+    // a line that isn't one
+    c.send(json!("nonsense")).await;
+    let a = c.recv(5.0).await;
+    assert_eq!(a["status"], 400);
+
+    // and the call frames carried what the doc says
+    let f = core.call(1.0, |f| f["body"]["method"] == "sleep").await.unwrap();
+    assert_eq!((f["method"].as_str(), f["path"].as_str()), (Some("POST"), Some("/mcp")));
+    assert!(f["id"].is_u64());
+
+    let log = node.log_text();
+    assert!(!log.contains("session-token") && !log.contains("sess-1"), "secrets in the log:\n{log}");
+}
+
+#[tokio::test]
+async fn socket_requests_wait_for_the_stream() {
+    let dir = Scratch::new("wait");
+    // a port with nothing on it yet
+    let addr = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let node = Node::start(&dir, &format!("http://{addr}"), TOKEN, &[]);
+    node.socket_ready().await;
+    let mut c = Client::connect(&node.socket).await;
+    let t = Instant::now();
+    c.send(json!({"id": 1, "headers": {}, "body": rpc(json!(1), "tools/list", json!({}))})).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let mut core = Mock::start_on(addr, Opts::default()).await;
+    core.hello(10.0).await.expect("the node connects once core is up");
+    let a = c.recv(10.0).await;
+    assert_eq!(a["status"], 200);
+    assert_eq!(a["body"]["result"]["tools"][0]["name"], "echo");
+    assert!(t.elapsed() >= Duration::from_millis(1500));
+}
+
+#[tokio::test]
+async fn a_silent_core_is_dead_after_three_pings() {
+    let dir = Scratch::new("dead");
+    // welcome says ping every 0.5 s, so silence is death after 1.5 s
+    let mut core = Mock::start(Opts { ping: 0.5, ..Opts::default() }).await;
+    let node = Node::start(&dir, &core.url(), TOKEN, &[]);
+    let (c1, _, _, ctl) = core.hello(5.0).await.unwrap();
+    // pings come at the interval welcome asked for
+    core.wait(2.0, |e| matches!(e, Event::Ping { .. }).then_some(())).await.expect("a ping");
+    node.socket_ready().await;
+
+    // a call in flight when core goes silent fails, saying it may or may not have been done
+    let mut c = Client::connect(&node.socket).await;
+    c.send(json!({"id": 1, "headers": {}, "body": rpc(json!(1), "hang", json!({}))})).await;
+    core.call(2.0, |f| f["body"]["method"] == "hang").await.unwrap();
+    let t = Instant::now();
+    ctl.send(Ctl::Silence).unwrap();
+    let a = c.recv(10.0).await;
+    let dead_after = t.elapsed();
+    assert_eq!(a["status"], 502);
+    assert!(a["error"].as_str().unwrap().contains("may or may not"));
+    assert!(dead_after >= Duration::from_millis(1000) && dead_after < Duration::from_secs(4), "{dead_after:?}");
+
+    // and the node reconnects by itself
+    let (c2, _, _, _) = core.hello(5.0).await.expect("a reconnect");
+    assert_ne!(c1, c2);
+    assert!(node.log_text().contains("the stream is dead"));
+}
+
+#[tokio::test]
+async fn a_refused_token_or_protocol_is_retried_with_backoff() {
+    let dir = Scratch::new("refused");
+    let mut core = Mock::start(Opts::default()).await;
+    let node = Node::start(&dir, &core.url(), "wrong-token", &[]);
+    let t = Instant::now();
+    for _ in 0..3 {
+        core.wait(5.0, |e| matches!(e, Event::Rejected).then_some(())).await.expect("a try");
+    }
+    // 0.25-0.5 s, then 0.5-1 s between tries
+    assert!(t.elapsed() >= Duration::from_millis(700), "{:?}", t.elapsed());
+    assert!(node.log_text().contains("core refused the stream: HTTP 403"));
+    drop(node);
+
+    let dir = Scratch::new("proto");
+    let mut core = Mock::start(Opts { refuse_hello: true, ..Opts::default() }).await;
+    let node = Node::start(&dir, &core.url(), TOKEN, &[]);
+    core.hello(5.0).await.unwrap();
+    core.hello(5.0).await.expect("tries again");
+    assert!(node.log_text().contains("core refused hello: core speaks protocol [2]"));
+}
+
+/// `mb-node mcp` relays a session's JSON-RPC to the node and back.
+#[tokio::test]
+async fn mcp_relay_end_to_end() {
+    let dir = Scratch::new("mcp");
+    let mut core = Mock::start(Opts::default()).await;
+    let node = Node::start(&dir, &core.url(), TOKEN, &[]);
+    core.hello(5.0).await.unwrap();
+    node.socket_ready().await;
+
+    let mut relay = tokio::process::Command::new(env!("CARGO_BIN_EXE_mb-node"))
+        .arg("mcp")
+        .arg("--socket")
+        .arg(&node.socket)
+        .env("MB_TOKEN", "session-token-xyz")
+        .env("MB_SESSION", "sess-9")
+        .env("MB_MACHINE", "studio")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut stdin = relay.stdin.take().unwrap();
+    let mut out = BufReader::new(relay.stdout.take().unwrap()).lines();
+    let mut send = async |v: Value| stdin.write_all(format!("{v}\n").as_bytes()).await.unwrap();
+
+    send(rpc(
+        json!(1),
+        "initialize",
+        json!({"protocolVersion": "2025-06-18", "capabilities": {},
+                                            "clientInfo": {"name": "test", "version": "0"}}),
+    ))
+    .await;
+    let line = tokio::time::timeout(Duration::from_secs(5), out.next_line()).await.unwrap().unwrap().unwrap();
+    let v: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(v["id"], 1);
+    assert_eq!(v["result"]["protocolVersion"], "2025-06-18");
+
+    send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).await;
+    send(rpc(json!("two"), "tools/list", json!({}))).await;
+    send(rpc(json!(3), "refuse", json!({}))).await;
+    let mut got = HashSet::new();
+    for _ in 0..2 {
+        let line = tokio::time::timeout(Duration::from_secs(5), out.next_line()).await.unwrap().unwrap().unwrap();
+        let v: Value = serde_json::from_str(&line).unwrap();
+        if v["id"] == "two" {
+            assert_eq!(v["result"]["tools"][0]["name"], "echo");
+            assert_eq!(
+                v["result"]["headers"],
+                json!({"authorization": "Bearer session-token-xyz", "x-mb-session": "sess-9", "x-mb-machine": "studio",
+                       "accept": "application/json, text/event-stream", "content-type": "application/json",
+                       "mcp-protocol-version": "2025-06-18"})
+            );
+        } else {
+            // core refused without a JSON-RPC answer: the session still gets one
+            assert_eq!(v["id"], 3);
+            assert_eq!(v["error"]["message"], "the board answered 401: Not authenticated");
+        }
+        got.insert(v["id"].to_string());
+    }
+    assert_eq!(got.len(), 2);
+    // the notification went to core, and nothing came back for it
+    core.call(1.0, |f| f["body"]["method"] == "notifications/initialized").await.expect("relayed");
+
+    // stdin closes: the relay ends, having written nothing more
+    drop(stdin);
+    let status = tokio::time::timeout(Duration::from_secs(5), relay.wait()).await.unwrap().unwrap();
+    assert!(status.success());
+    assert_eq!(out.next_line().await.unwrap(), None);
+}
+
+/// The node restarts under a running session: the relay reconnects to its socket on the next request.
+#[tokio::test]
+async fn mcp_relay_survives_a_node_restart() {
+    let dir = Scratch::new("restart");
+    let mut core = Mock::start(Opts::default()).await;
+    let mut node = Node::start(&dir, &core.url(), TOKEN, &[]);
+    core.hello(5.0).await.unwrap();
+    node.socket_ready().await;
+    let mut relay = tokio::process::Command::new(env!("CARGO_BIN_EXE_mb-node"))
+        .arg("mcp")
+        .arg("--socket")
+        .arg(&node.socket)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut stdin = relay.stdin.take().unwrap();
+    let mut out = BufReader::new(relay.stdout.take().unwrap()).lines();
+    let line = |id: u64| format!("{}\n", rpc(json!(id), "tools/list", json!({})));
+    stdin.write_all(line(1).as_bytes()).await.unwrap();
+    let v: Value = serde_json::from_str(&out.next_line().await.unwrap().unwrap()).unwrap();
+    assert_eq!(v["id"], 1);
+
+    unsafe { libc::kill(node.child.id() as i32, libc::SIGTERM) };
+    node.child.wait().unwrap();
+    let node = Node::start(&dir, &core.url(), TOKEN, &[]);
+    core.hello(5.0).await.expect("the new node connects");
+    stdin.write_all(line(2).as_bytes()).await.unwrap();
+    let v: Value = serde_json::from_str(
+        &tokio::time::timeout(Duration::from_secs(10), out.next_line()).await.unwrap().unwrap().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(v["id"], 2);
+    assert_eq!(v["result"]["tools"][0]["name"], "echo");
+    drop(node);
+}
+
+#[tokio::test]
+async fn mcp_relay_without_a_node_answers_with_an_error() {
+    let dir = Scratch::new("nonode");
+    let mut relay = tokio::process::Command::new(env!("CARGO_BIN_EXE_mb-node"))
+        .args(["mcp", "--wait", "0.3", "--socket"])
+        .arg(dir.path("none.sock"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut stdin = relay.stdin.take().unwrap();
+    let t = Instant::now();
+    stdin.write_all(format!("{}\n", rpc(json!(1), "tools/list", json!({}))).as_bytes()).await.unwrap();
+    stdin.write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n").await.unwrap();
+    for i in 2..6 {
+        stdin.write_all(format!("{}\n", rpc(json!(i), "ping", json!({}))).as_bytes()).await.unwrap();
+    }
+    drop(stdin);
+    let out = tokio::time::timeout(Duration::from_secs(5), relay.wait_with_output()).await.unwrap().unwrap();
+    // the first waited (0.3 s); the rest didn't wait again, one after another
+    assert!(t.elapsed() < Duration::from_millis(1000), "{:?}", t.elapsed());
+    let text = String::from_utf8(out.stdout).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 5, "{text}");
+    for (n, line) in lines.iter().enumerate() {
+        let v: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(v["id"], if n == 0 { 1 } else { n as u64 + 1 });
+        assert!(v["error"]["message"].as_str().unwrap().contains("isn't running"));
+    }
+}
+
+#[tokio::test]
+async fn node_stops_cleanly_and_removes_its_socket() {
+    let dir = Scratch::new("stop");
+    let mut core = Mock::start(Opts::default()).await;
+    let mut node = Node::start(&dir, &core.url(), TOKEN, &[]);
+    core.hello(5.0).await.unwrap();
+    node.socket_ready().await;
+    unsafe { libc::kill(node.child.id() as i32, libc::SIGTERM) };
+    let gone = core.wait(3.0, |e| matches!(e, Event::Gone { .. }).then_some(())).await;
+    assert!(gone.is_some(), "core sees the node leave");
+    let status = node.child.wait().unwrap();
+    assert!(status.success());
+    assert!(!mock::exists(&node.socket));
+}

@@ -1,0 +1,176 @@
+//! The local socket: sessions' MCP servers reach core through the node (stream.md, "Sessions
+//! reach core through the node"). One JSON line in, `{"id", "headers", "body"}`, goes up the
+//! stream as a `call` to `POST /mcp`; one line back, `{"id", "status", "body"}`. A connection can
+//! have many lines in flight; each is answered when it finishes.
+
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use anyhow::{bail, Context, Result};
+use serde_json::value::RawValue;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::mpsc;
+use tracing::{debug, warn};
+
+use crate::proto::{allowed_headers, LocalReply, LocalRequest};
+use crate::stream::Stream;
+
+/// Binds the socket: its directory made if needed (0700), a stale file from an earlier run removed,
+/// and the socket itself 0600, so only this user can open it.
+pub fn bind(path: &Path) -> Result<UnixListener> {
+    if let Some(dir) = path.parent() {
+        if !dir.exists() {
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(dir)
+                .with_context(|| format!("making {}", dir.display()))?;
+        }
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_socket() => {
+            if std::os::unix::net::UnixStream::connect(path).is_ok() {
+                bail!("another node is already listening on {}", path.display());
+            }
+            std::fs::remove_file(path).with_context(|| format!("removing the stale {}", path.display()))?;
+        }
+        Ok(_) => bail!("{} exists and isn't a socket; not touching it", path.display()),
+        Err(_) => {}
+    }
+    // created 0600 from the start (no moment where another user could connect), then made sure of
+    // SAFETY: umask only changes the process's file mode mask; nothing else is creating files yet.
+    let old = unsafe { libc::umask(0o177) };
+    let bound = UnixListener::bind(path);
+    unsafe { libc::umask(old) };
+    let listener = bound.with_context(|| format!("listening on {}", path.display()))?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    Ok(listener)
+}
+
+pub async fn serve(listener: UnixListener, path: PathBuf, stream: Arc<Stream>) {
+    tracing::info!("sessions reach core on {}", path.display());
+    loop {
+        match listener.accept().await {
+            Ok((conn, _)) => {
+                tokio::spawn(connection(conn, stream.clone()));
+            }
+            Err(e) => {
+                warn!("accepting on {}: {e}", path.display());
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        }
+    }
+}
+
+async fn connection(conn: UnixStream, stream: Arc<Stream>) {
+    let (r, mut w) = conn.into_split();
+    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    let writer = tokio::spawn(async move {
+        while let Some(line) = rx.recv().await {
+            if w.write_all(line.as_bytes()).await.is_err() {
+                break;
+            }
+        }
+    });
+    let mut lines = BufReader::new(r).lines();
+    let mut n = 0u64;
+    loop {
+        match lines.next_line().await {
+            Ok(Some(line)) if line.trim().is_empty() => {}
+            Ok(Some(line)) => {
+                n += 1;
+                let stream = stream.clone();
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let mut out = answer(&line, &stream).await;
+                    out.push('\n');
+                    let _ = tx.send(out);
+                });
+            }
+            Ok(None) => break,
+            Err(e) => {
+                debug!("socket connection: {e}");
+                break;
+            }
+        }
+    }
+    debug!("socket connection closed after {n} request(s)");
+    // answers still in flight finish (and are written if the session is still reading)
+    drop(tx);
+    let _ = writer.await;
+}
+
+/// One socket line in, one out.
+pub async fn answer(line: &str, stream: &Stream) -> String {
+    let req: LocalRequest = match serde_json::from_str(line) {
+        Ok(r) => r,
+        Err(e) => {
+            return encode(None, 400, None, Some(format!("not a request line: {e}")));
+        }
+    };
+    if let Some(change) = req.update {
+        // not a call: what the node takes changed (`mb-node update`)
+        let (offer, sent) = stream.change_offer(change);
+        let body = serde_json::value::to_raw_value(&serde_json::json!({
+            "kinds": offer.kinds, "extensions": offer.extensions, "sent": sent,
+        }))
+        .expect("an offer always encodes");
+        return encode(req.id.as_deref(), 200, Some(&body), None);
+    }
+    let headers = allowed_headers(req.headers);
+    match stream.call("POST", "/mcp", &headers, req.body.as_deref()).await {
+        Ok(reply) => encode(req.id.as_deref(), reply.status, reply.body.as_deref(), None),
+        Err(e) => encode(req.id.as_deref(), e.status(), None, Some(e.message().to_string())),
+    }
+}
+
+fn encode(id: Option<&RawValue>, status: u16, body: Option<&RawValue>, error: Option<String>) -> String {
+    serde_json::to_string(&LocalReply { id, status, body, error }).expect("a reply always encodes")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stream::Stream;
+    use serde_json::Value;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn bad_lines_and_down_streams_get_answers() {
+        let s = Stream::with_wait(Duration::from_millis(50), crate::proto::Offer::default());
+        let v: Value = serde_json::from_str(&answer("nope", &s).await).unwrap();
+        assert_eq!((v["status"].as_u64(), v["id"].is_null()), (Some(400), true));
+        let v: Value = serde_json::from_str(&answer(r#"{"id": 5, "body": {"jsonrpc": "2.0"}}"#, &s).await).unwrap();
+        assert_eq!(v["id"], 5);
+        assert_eq!(v["status"], 503);
+        assert!(v["error"].as_str().unwrap().contains("isn't connected"));
+        let v: Value =
+            serde_json::from_str(&answer(r#"{"id": 6, "update": {"kinds": ["node_ping", "rescan"]}}"#, &s).await)
+                .unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"id": 6, "status": 200,
+                                         "body": {"kinds": ["node_ping", "rescan"], "extensions": [], "sent": false}})
+        );
+    }
+
+    #[test]
+    fn bind_is_private_and_replaces_stale_sockets() {
+        let dir = std::env::temp_dir().join(format!("mb-node-sock-{}", std::process::id()));
+        let path = dir.join("sub/node.sock");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let l = bind(&path).unwrap();
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+            // a live listener isn't replaced
+            assert!(bind(&path).is_err());
+            drop(l);
+            // a stale one is
+            let _l = bind(&path).unwrap();
+        });
+        std::fs::remove_dir_all(dir).ok();
+    }
+}
