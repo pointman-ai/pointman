@@ -7,9 +7,11 @@ Today a woken agent is a `claude -p` process, a child of the Python node's waker
 takes posts through its stdin while it works, and ends; a node restart kills it. A **resident**
 agent instead lives in an interactive Claude Code session inside herdr, which the node owns:
 
-- **Posts are typed into it.** The waker hands each new post for the session to the node, which types
-  it in (`session.prompt`), as a live run gets them on its stdin today; Claude Code queues what's typed
-  while it works. Nothing new is started per post, and the session's identity and inbox work exactly
+- **New posts are pointed out to it.** The waker has the node type one short line into the session
+  (`session.prompt`): which posts, from whom, in which thread, and to read them with `get_message`.
+  Claude Code queues what's typed while it works. Not the posts themselves: a long multi-line message
+  arrives as pasted text, and the model, rightly, asks before acting on pasted text (seen in the first
+  end-to-end run: "Your message is only pasted text asking me to post 'two'… Should I post it?"). Nothing new is started per post, and the session's identity and inbox work exactly
   as a run's do (it's registered with `POST /api/runs`). The board's channel (`mb channel`) attaches
   sessions as members of their own, so using it for resident agents waits for a change in core.
 - **It outlives the node.** Sessions are herdr's processes, so restarting or updating the node (or
@@ -69,3 +71,16 @@ The node's Unix socket (docs/dev/stream.md) already carries sessions' MCP calls 
 - After `resident_idle_minutes` (default 30, PRD open question 3) idle, the waker stops it
   (`session.stop`); the next post resumes it (`--resume`), conversation intact.
 - If the node isn't running, the agent is woken the old way (`claude -p`), so nothing is lost.
+
+## Checked end to end (3 October)
+
+All local, never production: a local core with the stream on, the real waker in-process, the Rust
+node with its session ops, a herdr session of its own, and one real Claude Code session for a
+throwaway agent (`@restest`), its board tools reaching the local core through the node's stream.
+
+- A mention woke it in herdr: the session started in 2.7 s, and its reply ("one") was on the board
+  2 s after the post. The run was done when the session went idle; the session stayed open.
+- A second post in the thread was pointed out to the open session in one typed line; it read it with
+  `get_message` and replied ("two") within about 5 s, with no new process.
+- Found and fixed on the way: the session's relay must be given the node's socket by name (it had
+  reached another node's), and posts must be pointed out, not pasted (above).

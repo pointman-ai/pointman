@@ -364,7 +364,8 @@ def local_board(board: dict, session_id: str | None, machine: str | None, via: s
             env_["MB_SESSION"] = session_id
         if machine:
             env_["MB_MACHINE"] = machine
-        return {"type": "stdio", "command": node, "args": ["mcp"], "env": env_}
+        # the socket by name: the session's relay must reach this node, whichever socket it listens on
+        return {"type": "stdio", "command": node, "args": ["mcp", "--socket", str(NODE_SOCKET)], "env": env_}
     env_ = {"MB_BOARD_URL": found[0], "MB_BOARD_TOKEN": found[1]}
     if session_id:
         env_["MB_SESSION"] = session_id
@@ -502,6 +503,17 @@ def live_prompt(items: list[dict]) -> str:
         lines.append("")
     lines.append("Take them into account as you go; reply in the thread as usual.")
     return "\n".join(lines)
+
+
+def resident_prompt(items: list[dict]) -> str:
+    """New posts for a resident session, as one short typed line: which posts, from whom, where. The
+    session reads them itself (get_message), as it would posts someone points it at. Typed, not pasted:
+    Claude Code shows a long paste as pasted text, and the model rightly asks before acting on one."""
+    said = "; ".join(f"[{i['id']}] {i.get('why', 'post')} from @{i['author']} in thread "
+                     f"{i.get('root') or i['thread_id'] or i['id']}" for i in items[:PROMPT_ITEMS])
+    more = f" (and {len(items) - PROMPT_ITEMS} more: check_inbox)" if len(items) > PROMPT_ITEMS else ""
+    return (f"New on the Message Board for you: {said}{more}. Read each with get_message(<id>) and reply in its "
+            "thread as usual.")
 
 
 def send_user(proc: subprocess.Popen, text: str) -> None:
@@ -894,8 +906,7 @@ class Waker:
         try:
             state = node_op("session.status", handle=agent.handle, thread=root, timeout=10).get("state")
             if state in ("working", "idle", "blocked"):
-                node_op("session.prompt", handle=agent.handle, thread=root,
-                        text=live_prompt(items) if existing else text, timeout=30)
+                node_op("session.prompt", handle=agent.handle, thread=root, text=resident_prompt(items), timeout=30)
                 kind = "open"
             else:
                 argv = [self.cfg.claude, text, "--permission-mode", self.cfg.permission_mode,
@@ -1033,7 +1044,7 @@ class Waker:
             return
         if r.resident:
             try:
-                node_op("session.prompt", handle=r.handle, thread=r.thread_id, text=live_prompt(items), timeout=30)
+                node_op("session.prompt", handle=r.handle, thread=r.thread_id, text=resident_prompt(items), timeout=30)
             except NodeError as e:
                 log.warning("wake: couldn't give @%s's resident session its posts: %s", r.handle, e)
                 return

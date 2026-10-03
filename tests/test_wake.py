@@ -630,7 +630,7 @@ def test_woken_runs_can_reach_the_board_through_the_rust_node(tmp_path, monkeypa
     assert board()["args"] == ["mcp"] and board()["command"] != str(node_bin)     # no node running: mb mcp
     sock.write_text("")                                                           # the node's socket is up
     entry = board()
-    assert entry == {"type": "stdio", "command": str(node_bin), "args": ["mcp"],
+    assert entry == {"type": "stdio", "command": str(node_bin), "args": ["mcp", "--socket", str(sock)],
                      "env": {"MB_TOKEN": "scene", "MB_SESSION": "S1", "MB_MACHINE": "studio"}}
 
 
@@ -773,7 +773,9 @@ def test_a_resident_agent_lives_in_a_session_the_node_keeps(world, monkeypatch):
 
     http.post(f"/api/channels/{ch}/messages", json={"body": "@scene a bit warmer", "thread_id": root}, headers=james)
     waker.tick()                       # the open session gets the post typed in, as a new run
-    assert len(s["prompts"]) == 1 and "a bit warmer" in s["prompts"][0] and "session.start" == node.ops[1]
+    assert len(s["prompts"]) == 1 and "session.start" == node.ops[1]
+    typed = s["prompts"][0]                                # one short line naming the post, not the post pasted
+    assert "\n" not in typed and "@james" in typed and f"thread {root}" in typed and "get_message" in typed
     assert node.ops.count("session.start") == 1 and waker.runs["scene"].resident
     waker.tick()                       # seen working on this turn
     s["state"] = "idle"
