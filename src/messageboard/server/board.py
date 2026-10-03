@@ -72,16 +72,16 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
     def last_posts(where: str, args: tuple) -> dict[int, float]:
         return dict(conn.execute(f"SELECT author_id, MAX(created_at) FROM messages WHERE deleted = 0 AND {where} "
                                  "GROUP BY author_id", args).fetchall())
-    # where each was last seen posting in a channel (not DMs): helps choose where to ask them
+    # where each was last seen posting in a channel (not DMs): helps choose where to ask them (each
+    # one's newest post there; ids follow time, and MAX(id) by author is as quick as SQLite's bare
+    # column beside MAX() was, on both databases)
     last_public = {r["author_id"]: dict(r) for r in conn.execute(
-        """SELECT author_id, at, channel_id, channel, thread_id,
-                  (SELECT title FROM messages WHERE id = thread_id) AS title
-           FROM (SELECT m.author_id, m.created_at AS at, m.channel_id, c.name AS channel,
-                        COALESCE(m.thread_id, m.id) AS thread_id,
-                        ROW_NUMBER() OVER (PARTITION BY m.author_id ORDER BY m.created_at DESC, m.id DESC) AS n
-                 FROM messages m JOIN channels c ON c.id = m.channel_id
-                 WHERE m.deleted = 0 AND c.kind = 'channel') AS newest
-           WHERE n = 1""")}
+        """SELECT m.author_id, m.created_at AS at, m.channel_id, c.name AS channel,
+                  COALESCE(m.thread_id, m.id) AS thread_id,
+                  (SELECT title FROM messages WHERE id = COALESCE(m.thread_id, m.id)) AS title
+           FROM messages m JOIN channels c ON c.id = m.channel_id
+           WHERE m.id IN (SELECT MAX(x.id) FROM messages x JOIN channels y ON y.id = x.channel_id
+                          WHERE x.deleted = 0 AND y.kind = 'channel' GROUP BY x.author_id)""")}
     in_thread = last_posts("(id = ? OR thread_id = ?)", (thread_id, thread_id)) if thread_id else {}
     in_channel = last_posts("channel_id = ?", (channel_id,)) if channel_id else {}
     anywhere = last_posts("1 = 1", ())

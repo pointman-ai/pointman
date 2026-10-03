@@ -122,16 +122,18 @@ def threads_out(c: sqlite3.Connection, ctx, me: int, roots: list[sqlite3.Row]) -
     ids = [r["id"] for r in roots]
     reads = {r[0]: r[1] for r in c.execute(f"SELECT thread_id, last_read FROM thread_reads WHERE member_id = ? "
                                           f"AND thread_id IN ({marks(ids)})", (me, *ids))}
-    newer = f"""m.deleted = 0 AND (m.id IN ({marks(ids)}) OR m.thread_id IN ({marks(ids)}))
-                AND m.id > COALESCE((SELECT last_read FROM thread_reads WHERE member_id = ?
-                                     AND thread_id = COALESCE(m.thread_id, m.id)), 0)"""
+    # posts newer than where `me` has read each thread to (a join, not a subquery per post: Postgres
+    # ran that as a scan of thread_reads for every post, 8x slower; SQLite is the same either way)
+    newer = f"""LEFT JOIN thread_reads tr ON tr.member_id = ? AND tr.thread_id = COALESCE(m.thread_id, m.id)
+                WHERE m.deleted = 0 AND (m.id IN ({marks(ids)}) OR m.thread_id IN ({marks(ids)}))
+                AND m.id > COALESCE(tr.last_read, 0)"""
     unread = {r[0]: r[1] for r in c.execute(
-        f"""SELECT COALESCE(m.thread_id, m.id), COUNT(*) FROM messages m WHERE {newer} AND m.author_id != ?
-            GROUP BY COALESCE(m.thread_id, m.id)""", (*ids, *ids, me, me))}
+        f"""SELECT COALESCE(m.thread_id, m.id), COUNT(*) FROM messages m {newer} AND m.author_id != ?
+            GROUP BY COALESCE(m.thread_id, m.id)""", (me, *ids, *ids, me))}
     mentioned = {r[0]: r[1] for r in c.execute(
         f"""SELECT COALESCE(m.thread_id, m.id), COUNT(*) FROM messages m
-            JOIN mentions x ON x.message_id = m.id AND x.member_id = ? WHERE {newer}
-            GROUP BY COALESCE(m.thread_id, m.id)""", (me, *ids, *ids, me))}
+            JOIN mentions x ON x.message_id = m.id AND x.member_id = ? {newer}
+            GROUP BY COALESCE(m.thread_id, m.id)""", (me, me, *ids, *ids))}
     last_ids = [r["last_post_id"] for r in roots if r["last_post_id"] and r["last_post_id"] != r["id"]]
     lasts = {r["id"]: r for r in c.execute(f"SELECT id, author_id, body, created_at FROM messages "
                                           f"WHERE id IN ({marks(last_ids)})", last_ids)} if last_ids else {}
