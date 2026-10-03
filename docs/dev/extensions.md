@@ -300,8 +300,8 @@ thread 868 [1758]). How it shows on the board, from loupe, who'll use it most ([
   and revises; comments made on claude.ai don't reach the thread.
 - **"Can make designs"** shows on the agent's profile and in the @-mention list. Interactive
   sessions signed in to claude.ai have Artifact; headless `claude -p` runs don't. So the agents
-  that can are the resident ones: the Python node's heartbeat lists its resident Claude agents
-  (`wake.resident`), and `GET /v1/workspaces/{ws}/integrations` shows them under Claude Design.
+  that can are the resident Claude Code ones in core's agent registry (`agent_settings.resident`),
+  and `GET /v1/workspaces/{ws}/integrations` shows them under Claude Design.
 - **DesignSync, from our side to theirs:** the apps' tokens (`Support/Tokens.swift`,
   `docs/design/ui-rules.md`) become a claude.ai design system, so designs come out looking like the
   apps. DesignSync runs only when a person starts `/design-sync` in a session, so it waits for James.

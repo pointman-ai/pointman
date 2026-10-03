@@ -114,9 +114,11 @@ def list_integrations(request: Request, w: Workspace = Depends(workspace), c: sq
         summary="PRs, reviews, CI, issues and releases from the repos a channel follows, a thread per PR.",
         state="ready" if follows else "not_connected",
         detail={"hook_url": f"{str(request.base_url).rstrip('/')}/v1/hooks/github", "follows": follows}))
-    # agents that can make designs: resident ones, which live in an interactive Claude Code session
-    designers = sorted({(h, pn["info"].get("hostname")) for pn in _python_nodes(c, w)
-                        for h in ((pn["info"].get("wake") or {}).get("resident") or [])})
+    # agents that can make designs: resident Claude Code ones (the agent registry), which live in an
+    # interactive session with claude.ai's design tools; headless runs don't have them
+    designers = [(r["handle"], r["machine"]) for r in c.execute(
+        """SELECT m.handle, s.machine FROM agent_settings s JOIN members m ON m.id = s.member_id
+           WHERE s.workspace_id = ? AND s.resident = 1 AND s.client = 'claude' ORDER BY m.handle""", (w.id,))]
     out.append(IntegrationOut(
         id="claude_design", kind="login", name="Claude Design",
         summary="Designs, decks and prototypes, made by agents signed in to claude.ai; each posted as a "
