@@ -7,7 +7,6 @@ import io
 import json
 import logging
 import shutil
-import sqlite3
 import tempfile
 import textwrap
 import threading
@@ -109,8 +108,13 @@ def follow_sign_in(up: Upstream, c: TestClient, url: str) -> str:
 
 
 def everything_stored(data: Path) -> str:
-    conn = sqlite3.connect(data / "board.db")
-    tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+    conn = db.connect(data / "board.db")
+    if db.is_postgres(conn):
+        from messageboard.server import pg
+
+        tables = pg.tables(conn)
+    else:
+        tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
     return "".join(str(row) for t in tables for row in conn.execute(f"SELECT * FROM {t}"))
 
 

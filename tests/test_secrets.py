@@ -638,14 +638,12 @@ def test_secrets_never_reach_keys_logins_or_startup_files(tmp_path):
 def test_a_session_cant_point_a_share_at_another_machine(board):
     """Security review (4 October, H4): the machine a secret moves on is the vouching node's, never
     the X-MB-Machine header, which an agent could set to any machine."""
-    import sqlite3
-
     c, s, home, tid = board["c"], board["s"], board["home"], board["tid"]
     board["agent"]()                                     # studio's node, bound to studio
     _env(home / "a" / ".env")
     lying = {**s["scene"], "X-MB-Machine": "laptop"}     # studio's node vouches; the header says laptop
     call(c, lying, "share_secret", path=str(home / "a" / ".env"), keys=["OPENAI_API_KEY"], to=["@editor"],
          thread_id=tid, wait_seconds=0)
-    machines = [r[0] for r in sqlite3.connect(board["data"] / "board.db").execute(
+    machines = [r[0] for r in db.connect(board["data"] / "board.db").execute(
         "SELECT machine FROM requests WHERE kind = 'secret_read'")]
     assert machines == ["studio"]
