@@ -64,7 +64,8 @@ enum Integrations {
 
     /// Where it is or how it's set up: "On studio and nixos", "Connected", "Not on a machine yet".
     static func place(_ i: BoardV1.Integration) -> String {
-        let at = (i.nodes ?? []).compactMap { $0.machine ?? $0.node }
+        var seen = Set<String>()                    // a machine with two nodes (Python and Rust) once
+        let at = (i.nodes ?? []).compactMap { $0.machine ?? $0.node }.filter { seen.insert($0).inserted }
         if i.kind == "extension" || !at.isEmpty {
             switch at.count {
             case 0: return "Not on a machine yet"
@@ -85,6 +86,17 @@ enum Integrations {
         if i.state == "not_connected" { return "Not connected" }
         let failing = (i.nodes ?? []).filter { $0.state == "failed" }.compactMap { $0.machine ?? $0.node }
         return failing.isEmpty ? nil : "Not working on " + failing.joined(separator: ", ")
+    }
+
+    /// Where to ask for a sign-in link, for one that signs in per person (Spacesheep), else nil.
+    static func signInPath(_ i: BoardV1.Integration) -> String? {
+        i.detail?.additionalProperties.value["sign_in"] as? String
+    }
+
+    /// The machines a sign-in can happen on: those whose node runs it.
+    static func signInMachines(_ i: BoardV1.Integration) -> [String] {
+        var seen = Set<String>()
+        return (i.nodes ?? []).filter { $0.state == "running" }.compactMap(\.machine).filter { seen.insert($0).inserted }
     }
 
     /// A symbol for a known integration, else one for its kind.
@@ -108,7 +120,11 @@ enum Integrations {
 
 struct IntegrationRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
     let integration: BoardV1.Integration
+    @State private var signingIn = false
+    @State private var signInProblem: String?
 
     var body: some View {
         HStack(alignment: .top, spacing: Space.m) {
@@ -122,8 +138,51 @@ struct IntegrationRow: View {
                 } else {
                     Text(Integrations.place(integration)).font(.caption).foregroundStyle(.secondary)
                 }
+                if let signInProblem {
+                    Text(signInProblem).font(.caption).foregroundStyle(Tone.needsYou)
+                }
+            }
+            Spacer(minLength: Space.s)
+            if let path = Integrations.signInPath(integration), !Integrations.signInMachines(integration).isEmpty {
+                signIn(path)
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
+    }
+
+    /// Sign In: on the one machine running it, or a choice of them. The node makes the link, which
+    /// opens in the browser; the page it ends on says how it went.
+    @ViewBuilder private func signIn(_ path: String) -> some View {
+        let machines = Integrations.signInMachines(integration)
+        if signingIn {
+            ProgressView().controlSize(.small)
+        } else if machines.count == 1 {
+            Button("Sign In") { Task { await start(path, on: machines[0]) } }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Sign in to \(integration.name)")
+        } else {
+            Menu("Sign In") {
+                ForEach(machines, id: \.self) { m in Button("On \(m)") { Task { await start(path, on: m) } } }
+            }
+            .menuStyle(.button).buttonStyle(.borderless).fixedSize()
+            .accessibilityLabel("Sign in to \(integration.name)")
+        }
+    }
+
+    private func start(_ path: String, on machine: String) async {
+        guard let api = model.api else { return }
+        signingIn = true
+        defer { signingIn = false }
+        do {
+            let started = try await api.startSignIn(path, machine: machine)
+            if let link = started.url.flatMap(URL.init(string:)) {
+                signInProblem = nil
+                openURL(link)
+            } else {
+                signInProblem = started.message ?? "\(machine) didn't make a sign-in link. Is its node running?"
+            }
+        } catch {
+            signInProblem = "Couldn't start signing in: \(error.localizedDescription)"
+        }
     }
 }

@@ -1596,7 +1596,11 @@ final class IntegrationsTests: XCTestCase {
                     {"machine": "nixos", "node": "nixos", "via": "heartbeat", "state": "failed"}]},
          {"id": "github", "kind": "service", "name": "GitHub", "summary": "PRs, CI and issues in their threads.", "state": "not_connected"},
          {"id": "claude-design", "kind": "login", "name": "Claude Design", "summary": "Designs from agents.", "state": "ready"},
-         {"id": "spacesheep", "kind": "mcp", "name": "Spacesheep", "summary": "Pages agents publish.", "state": "unknown"},
+         {"id": "spacesheep", "kind": "mcp", "name": "Spacesheep", "summary": "Pages agents publish.", "state": "unknown",
+          "detail": {"server": "https://spacesheep.dev/mcp", "sign_in": "/api/integrations/spacesheep/sign-in"},
+          "nodes": [{"machine": "studio", "node": "mac", "via": "heartbeat", "state": "running"},
+                    {"machine": "studio", "node": "mac-rust", "via": "stream", "state": "running"},
+                    {"machine": "nixos", "node": "nixos", "via": "heartbeat", "state": "off"}]},
          {"id": "comfy", "kind": "extension", "name": "ComfyUI", "summary": "Image pipelines.", "state": "available"}]
         """#
         return try JSONDecoder().decode([BoardV1.Integration].self, from: Data(json.utf8))
@@ -1607,7 +1611,15 @@ final class IntegrationsTests: XCTestCase {
         XCTAssertEqual(ordered.map(\.id), ["blender", "github", "claude-design", "resolve", "comfy", "spacesheep"])
         XCTAssertEqual(ordered.map(Integrations.problem), ["Not working on nixos", "Not connected", nil, nil, nil, nil])
         XCTAssertEqual(ordered.map(Integrations.place), ["On studio and nixos", "Not connected", "Comes with your claude.ai login",
-                                                         "On studio", "Not on a machine yet", "Not known yet"])
+                                                         "On studio", "Not on a machine yet", "On studio and nixos"])
+    }
+
+    func testSigningInIsOfferedWhereANodeRunsIt() throws {
+        let all = try list()
+        let spacesheep = try XCTUnwrap(all.first { $0.id == "spacesheep" })
+        XCTAssertEqual(Integrations.signInPath(spacesheep), "/api/integrations/spacesheep/sign-in")
+        XCTAssertEqual(Integrations.signInMachines(spacesheep), ["studio"])     // running, each machine once
+        XCTAssertNil(Integrations.signInPath(try XCTUnwrap(all.first { $0.id == "blender" })))
     }
 
     /// The section's rows, light and dark (the PNGs go to the log).
@@ -1618,7 +1630,7 @@ final class IntegrationsTests: XCTestCase {
                 Text("INTEGRATIONS").font(.caption).foregroundStyle(.secondary)
                 ForEach(rows, id: \.id) { IntegrationRow(integration: $0); Divider() }
             }
-            .padding(16).frame(width: 440, alignment: .leading)
+            .padding(16).frame(width: 440, alignment: .leading).environment(AppModel())
             .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
             let renderer = ImageRenderer(content: view)
             renderer.scale = 2

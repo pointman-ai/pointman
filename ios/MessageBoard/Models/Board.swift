@@ -522,6 +522,19 @@ struct InboxPage: Codable {
     let unread: Int
 }
 
+struct SignInBody: Encodable {
+    let machine: String
+    let wait: Double
+}
+
+/// POST /api/integrations/{id}/sign-in: the node's request, and the link to open once it's made.
+struct SignInStart: Codable {
+    let requestId: Int
+    let status: String
+    let message: String?
+    let url: String?
+}
+
 struct AnswerBody: Encodable {
     let choice: Int?
     let text: String?

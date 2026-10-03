@@ -269,6 +269,12 @@ struct API {
 
     // machines that hold secrets for their agents: approved by a person, after comparing fingerprints
     func machineKeys() async throws -> [MachineKey] { try await get("/api/machines") }
+
+    /// Starts signing in to an integration on a machine (Spacesheep): `path` is the integration's
+    /// `detail.sign_in` from core. Its node makes the link, which comes back as `url` to open.
+    func startSignIn(_ path: String, machine: String) async throws -> SignInStart {
+        try await send("POST", path, SignInBody(machine: machine, wait: 20))
+    }
     func approveMachine(_ machine: String, fingerprint: String) async throws -> MachineKey {
         try await send("POST", "/api/machines/approve", ["machine": machine, "fingerprint": fingerprint])
     }
