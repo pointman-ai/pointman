@@ -552,6 +552,20 @@ move onto it screen by screen. `/api` stays until every screen has moved and the
 | Machines: each machine's nodes | `GET /api/status` | `GET /v1/workspaces/{ws}/nodes` (the workspace from `GET /v1/me`) | built; `/api/status` still gives each Python node's publishing and disk |
 | Settings › Integrations | (none) | `GET /v1/workspaces/{ws}/extensions` | built: each integration, the machines it's on, and a sign-in or failure there in red; hidden on a core without `/v1` |
 
+### What each screen still needs from `/v1` before it can move
+
+A screen moves when `/v1` gives it everything it draws today, so nothing is lost on the way. As of
+2026-10-03, against core's spec:
+
+| Screen | Draws today | Missing on `/v1` |
+|---|---|---|
+| Channels (sidebar, Board tab) | unread and @-mention counts, the newest thread, thread count | all four on `ChannelOut` |
+| A channel's threads | unread and mentions per thread, the last post's author and words, first file's thumb, file count, who started it, auto-sync | all on `ThreadOut` (it has `replies` and `last_post_at`) |
+| A thread's posts | files with thumbnails and sizes, who reacted (and whether you did), charts, the machine an agent posted from, your read position | `files` are ids only; `reactions` are counts only; no `kind`/chart, `machine`, or read position |
+| Inbox | unread per item, the thread's title, the unread total | `InboxItem` has the post and why only |
+| Needs you | the channel's name | nothing that blocks it (the name comes from the channels list) |
+| Search | files by name | `SearchOut` has posts and threads, no files |
+
 **Machines and their nodes** (`Support/Nodes.swift`): a machine is the computer and a node is what
 runs agents on it. Each machine's row lists its nodes when it has more than one, or one on the
 stream: which node, its version, online or not, and the jobs it does ("pings" for a stream node
