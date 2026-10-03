@@ -75,6 +75,8 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Search.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/Nodes.swift
+        group: Shared
       - path: ../ios/MessageBoard/Viewers/PlayerModel.swift
         group: Shared
       - path: ../ios/MessageBoard/Viewers/TimelineStrip.swift

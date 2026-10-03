@@ -350,14 +350,12 @@ struct MachinesListView: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
 
-    private var agents: [AgentStatus] { model.status?.agents ?? [] }
-
     var body: some View {
         List {
             Section(model.machineProblems.isEmpty ? "Status" : "Needs attention") {
                 if model.machineProblems.isEmpty {
                     if model.status != nil {
-                        AllGoodRow(machines: agents.count)
+                        AllGoodRow(machines: model.machines.count)
                     } else if let error = model.statusError {
                         LoadFailedView(failure: LoadFailure(message: error, offline: false)) { await model.refreshStatus() }
                     }
@@ -372,10 +370,10 @@ struct MachinesListView: View {
                 }
             }
             Section("Machines") {
-                if agents.isEmpty && model.status != nil {
+                if model.machines.isEmpty && model.status != nil {
                     Text("No machine has checked in yet.").foregroundStyle(.secondary)
                 }
-                ForEach(agents) { MachineRow(agent: $0) }
+                ForEach(model.machines) { MachineNodesRow(machine: $0) }
             }
         }
         .listStyle(.inset)

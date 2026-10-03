@@ -83,6 +83,11 @@ final class AppModel {
     var lastStatusAt: Date?
     /// what's wrong with the machines (Support/MachineHealth.swift), and when you last looked at them
     var machineProblems: [MachineProblem] = []
+    /// core's list of nodes (GET /api/nodes); nil until core has one
+    var nodes: [NodeInfo]?
+    @ObservationIgnored private var nodesMissingAt: Date?
+    /// each machine with its nodes (Support/Nodes.swift)
+    var machines: [MachineNodes] { Nodes.machines(status: status, nodes: nodes) }
     var machinesSeenAt = UserDefaults.standard.double(forKey: "machinesSeenAt")
     /// red on the Machines tab: what's wrong now, and runs that failed since you last looked
     var machinesBadge: Int { MachineHealth.badge(machineProblems, seenAt: machinesSeenAt) }
@@ -277,7 +282,10 @@ final class AppModel {
         do {
             async let runs = try? api.recentRuns(limit: 30)
             async let keys = try? api.machineKeys()
+            async let listed = nodeList(api)
             let s = try await api.status()
+            let n = await listed
+            if n != nodes { nodes = n }
             status = s
             statusError = nil
             lastStatusAt = Date()
@@ -285,6 +293,21 @@ final class AppModel {
             if problems != machineProblems { machineProblems = problems }
         } catch {
             statusError = error.localizedDescription
+        }
+    }
+
+    /// Core's nodes; a core without the list is asked again every five minutes, not every refresh.
+    private func nodeList(_ api: API) async -> [NodeInfo]? {
+        if let missing = nodesMissingAt, Date().timeIntervalSince(missing) < 300 { return nil }
+        do {
+            guard let list = try await api.nodes() else {
+                nodesMissingAt = Date()
+                return nil
+            }
+            nodesMissingAt = nil
+            return list
+        } catch {
+            return nodes                // a failed request: keep what's shown
         }
     }
 

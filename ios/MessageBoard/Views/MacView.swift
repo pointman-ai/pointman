@@ -6,14 +6,12 @@ struct MachinesView: View {
     @Environment(AppModel.self) private var model
     @State private var onScreen = false
 
-    private var agents: [AgentStatus] { model.status?.agents ?? [] }
-
     var body: some View {
         List {
             Section {
                 if model.machineProblems.isEmpty {
                     if model.status != nil {
-                        AllGoodRow(machines: agents.count)
+                        AllGoodRow(machines: model.machines.count)
                     } else if let error = model.statusError {
                         LoadFailedView(failure: LoadFailure(message: error, offline: false)) { await model.refreshStatus() }
                     } else {
@@ -33,15 +31,15 @@ struct MachinesView: View {
                 Text(model.machineProblems.isEmpty ? "Status" : "Needs attention")
             }
             Section("Machines") {
-                if agents.isEmpty && model.status != nil {
+                if model.machines.isEmpty && model.status != nil {
                     Text("No machine has checked in yet.").foregroundStyle(.secondary)
                 }
-                ForEach(agents) { a in
-                    if a.id == model.agent?.id {
-                        NavigationLink { MacView() } label: { MachineRow(agent: a) }
+                ForEach(model.machines) { m in
+                    if let a = m.agent, a.id == model.agent?.id {
+                        NavigationLink { MacView() } label: { MachineNodesRow(machine: m) }
                             .accessibilityIdentifier("open-mac")
                     } else {
-                        MachineRow(agent: a)
+                        MachineNodesRow(machine: m)
                     }
                 }
             }

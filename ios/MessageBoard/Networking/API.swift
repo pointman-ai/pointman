@@ -269,6 +269,16 @@ struct API {
 
     // machines that hold secrets for their agents: approved by a person, after comparing fingerprints
     func machineKeys() async throws -> [MachineKey] { try await get("/api/machines") }
+
+    /// Core's nodes on every machine (Support/Nodes.swift), or nil from a core that doesn't list them yet.
+    func nodes() async throws -> [NodeInfo]? {
+        do {
+            let list: [NodeInfo] = try await get("/api/nodes")
+            return list
+        } catch APIError.http(404, _) {
+            return nil
+        }
+    }
     func approveMachine(_ machine: String, fingerprint: String) async throws -> MachineKey {
         try await send("POST", "/api/machines/approve", ["machine": machine, "fingerprint": fingerprint])
     }

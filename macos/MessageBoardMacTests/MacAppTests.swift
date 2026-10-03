@@ -1400,3 +1400,71 @@ final class SearchTests: XCTestCase {
         XCTAssertEqual(PostEntry.start(posts.filter { $0.id != 300 }, earliest: 300, keeping: []), 299)
     }
 }
+
+/// Machines and their nodes (Support/Nodes.swift, shared with iOS; thread 1777 [1798], 868 [1806]).
+final class NodesTests: XCTestCase {
+    private func status(_ agents: [[String: Any]]) throws -> ServerStatus {
+        let json: [String: Any] = ["server": ["version": "0.1.0", "storage": "s3", "time": 1_791_040_200],
+                                   "agents": agents,
+                                   "counts": ["assets": 0, "versions": 0, "open_notes": 0, "open_requests": 0, "stored_bytes": 0]]
+        return try API.decoder.decode(ServerStatus.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    private func agent(_ name: String, host: String, online: Bool = true) -> [String: Any] {
+        ["name": name, "last_seen": 1_791_040_100, "online": online,
+         "info": ["hostname": host, "version": "0.3.1", "disk_free_gb": 120]]
+    }
+
+    private func node(_ name: String, on machine: String, kinds: [String]? = ["node_ping"], online: Bool = true) throws -> NodeInfo {
+        var json: [String: Any] = ["node": name, "machine": machine, "version": "0.1.0", "via": "stream", "protocol": 1,
+                                   "online": online, "since": 1_791_040_000, "last_seen": 1_791_040_190]
+        if let kinds { json["kinds"] = kinds }
+        return try API.decoder.decode(NodeInfo.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    func testTodayEachMachineHasItsPythonNode() throws {
+        let machines = Nodes.machines(status: try status([agent("mac", host: "studio"), agent("nixos", host: "nixos", online: false)]),
+                                      nodes: nil)
+        XCTAssertEqual(machines.map(\.machine), ["studio", "nixos"])
+        XCTAssertEqual(machines.map { $0.nodes.map(\.via) }, [["http"], ["http"]])
+        XCTAssertEqual(machines.map(\.online), [true, false])
+        XCTAssertEqual(Nodes.role(machines[0].nodes[0], on: machines[0]), "every job")
+    }
+
+    func testAStreamNodeJoinsItsMachineAndTakesItsJobs() throws {
+        let machines = Nodes.machines(status: try status([agent("mac", host: "studio")]),
+                                      nodes: [try node("studio-rs", on: "studio"), try node("render", on: "render-box", kinds: [])])
+        XCTAssertEqual(machines.map(\.machine), ["studio", "render-box"])
+        let studio = machines[0]
+        XCTAssertEqual(studio.nodes.map(\.node), ["mac", "studio-rs"])            // the Python node first
+        XCTAssertEqual(studio.nodes.map { Nodes.role($0, on: studio) }, ["everything else", "pings"])
+        XCTAssertEqual(Nodes.title(studio.nodes[1]), "Stream node · v0.1.0")
+        XCTAssertNil(machines[1].agent)
+        XCTAssertEqual(Nodes.role(machines[1].nodes[0], on: machines[1]), "no jobs yet")
+    }
+
+    func testCoreListingThePythonNodeDoesNotShowItTwice() throws {
+        var python = try node("mac", on: "studio", kinds: nil)
+        python = NodeInfo(node: python.node, machine: python.machine, version: "0.3.1", via: "http", online: true)
+        let machines = Nodes.machines(status: try status([agent("mac", host: "studio")]), nodes: [python])
+        XCTAssertEqual(machines.count, 1)
+        XCTAssertEqual(machines[0].nodes.map(\.node), ["mac"])
+    }
+
+    /// A machine with the Python node and a stream node, and one with only its Python node, light and dark.
+    @MainActor func testRenderMachinesWithNodes() throws {
+        let machines = Nodes.machines(status: try status([agent("mac", host: "studio"), agent("nixos", host: "nixos")]),
+                                      nodes: [try node("studio-rs", on: "studio")])
+        for scheme in [ColorScheme.light, .dark] {
+            let view = VStack(alignment: .leading, spacing: 12) {
+                ForEach(machines) { MachineNodesRow(machine: $0); Divider() }
+            }
+            .padding(16).frame(width: 380, alignment: .leading)
+            .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
+            logPNG("nodes-\(scheme)", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
+        }
+    }
+}
