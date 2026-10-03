@@ -37,7 +37,7 @@ def me(p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
 
 
 @router.get("/apps", response_model=list[AppOut], tags=["you"])
-def apps(p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+def list_apps(p=Depends(person), c: sqlite3.Connection = Depends(conn)):
     """The apps signed in as you, most recently used first."""
     return [app_out(r, p.token_id) for r in c.execute(
         "SELECT * FROM tokens WHERE member_id = ? AND kind = 'app' ORDER BY COALESCE(last_used, created_at) DESC",
@@ -45,7 +45,7 @@ def apps(p=Depends(person), c: sqlite3.Connection = Depends(conn)):
 
 
 @router.delete("/apps/{app}", status_code=204, tags=["you"])
-def sign_out(app: str, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+def sign_out_app(app: str, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
     """Sign an app out: its token stops working at once. Signing out the app you're using works too."""
     n = c.execute("DELETE FROM tokens WHERE id = ? AND member_id = ? AND kind = 'app'",
                   (decode("app", app), p.member_id)).rowcount
@@ -65,7 +65,7 @@ def get_workspace(w: Workspace = Depends(workspace)):
 
 
 @router.get("/workspaces/{ws}/members", response_model=list[MemberOut], tags=["workspaces"])
-def members(w: Workspace = Depends(workspace), c: sqlite3.Connection = Depends(conn)):
+def list_members(w: Workspace = Depends(workspace), c: sqlite3.Connection = Depends(conn)):
     """People and agents in the workspace, people first."""
     return [MemberOut(id=encode("member", r["id"]), handle=r["handle"], name=r["name"], kind=r["kind"])
             for r in c.execute("""SELECT m.id, m.handle, m.name, m.kind FROM members m
@@ -74,7 +74,7 @@ def members(w: Workspace = Depends(workspace), c: sqlite3.Connection = Depends(c
 
 
 @router.get("/workspaces/{ws}/nodes", response_model=list[NodeOut], tags=["nodes"])
-def nodes(w: Workspace = Depends(workspace), c: sqlite3.Connection = Depends(conn)):
+def list_nodes(w: Workspace = Depends(workspace), c: sqlite3.Connection = Depends(conn)):
     """The nodes that run this workspace's agents, online first."""
     now = core_db.now()
     out = []

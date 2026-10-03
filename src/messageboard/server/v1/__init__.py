@@ -13,9 +13,17 @@ from .common import install_errors
 API_VERSION = "1.0.0-alpha"
 
 
+def operation_id(route) -> str:
+    """A route's function name in camelCase (list_threads -> listThreads): the generated clients'
+    method names."""
+    head, *rest = route.name.split("_")
+    return head + "".join(w.title() for w in rest)
+
+
 def build(ctx) -> FastAPI:
     app = FastAPI(title="Message Board API", version=API_VERSION, openapi_url="/openapi.json", docs_url="/docs",
-                  redoc_url=None, description=f"Core {__version__}. Ids are opaque strings; errors are "
+                  redoc_url=None, servers=[{"url": "/v1"}], root_path_in_servers=False,
+                  generate_unique_id_function=operation_id, description=f"Core {__version__}. Ids are opaque strings; errors are "
                   "`{\"error\": {\"code\", \"message\"}}`; lists page with `after` and `next`.")
     app.state.ctx = ctx
     install_errors(app)

@@ -16,7 +16,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from fastapi import Depends, FastAPI, Header, Request
+from fastapi import Depends, FastAPI, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -86,12 +87,15 @@ def conn(request: Request) -> Iterator[sqlite3.Connection]:
         c.close()
 
 
-def caller(request: Request, authorization: str | None = Header(default=None),
+bearer = HTTPBearer(auto_error=False, description="An app's, a node's or an agent's token")
+
+
+def caller(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
            c: sqlite3.Connection = Depends(conn)):
     """Whoever's token it is: an app, a node or an agent (Principal, with token_id and token_kind)."""
-    if not authorization or not authorization.lower().startswith("bearer "):
+    if credentials is None:
         raise ApiError(401, "unauthenticated", "send Authorization: Bearer <token>")
-    p = request.app.state.ctx.principal_for_token(c, authorization.split(" ", 1)[1].strip())
+    p = request.app.state.ctx.principal_for_token(c, credentials.credentials.strip())
     if p is None:
         raise ApiError(401, "unauthenticated", "that token isn't recognised (revoked?)")
     return p

@@ -129,3 +129,59 @@ def test_search_and_the_workspace_wall(env):
     names = {ch["name"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()}
     assert "acme-plans" not in names
     assert c.get(f"/v1/workspaces/ws_1/channels/ch_{secret}/threads", headers=james).status_code == 404
+
+
+def test_editing_deleting_reactions_and_dms(env):
+    c, james, scene = env["client"], env["james"], env["scene"]
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
+                   if ch["name"] == "general")
+    t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "T", "text": "first"},
+               headers=james).json()
+    post = c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": "hello @scene"}, headers=james).json()
+    assert post["mentions"] == ["scene"]
+    edited = c.patch(f"/v1/workspaces/ws_1/posts/{post['id']}", json={"text": "hello @editor"}, headers=james).json()
+    assert edited["text"] == "hello @editor" and edited["mentions"] == ["editor"] and edited["edited_at"]
+    # someone else's post: not yours to edit
+    assert c.patch(f"/v1/workspaces/ws_1/posts/{post['id']}", json={"text": "x"}, headers=scene).status_code == 400
+    for _ in range(2):          # twice is the same as once
+        assert c.put(f"/v1/workspaces/ws_1/posts/{post['id']}/reactions/👍", headers=scene).status_code == 204
+    posts = c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=james).json()["items"]
+    assert posts[-1]["reactions"] == {"👍": 1}
+    c.delete(f"/v1/workspaces/ws_1/posts/{post['id']}/reactions/👍", headers=scene)
+    assert c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=james).json()["items"][-1]["reactions"] == {}
+    assert c.delete(f"/v1/workspaces/ws_1/posts/{post['id']}", headers=james).status_code == 204
+    assert c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=james).json()["items"][-1]["text"] == "first"
+    # a DM says who it's with
+    c.post("/api/dms", json={"handle": "scene"}, headers=james)
+    dm = next(ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json() if ch["kind"] == "dm")
+    assert dm["members"] == ["scene"]
+
+
+def test_decisions_inbox_needs_you_and_read(env):
+    c, james, scene = env["client"], env["james"], env["scene"]
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
+                   if ch["name"] == "general")
+    t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Relight", "text": "go"},
+               headers=james).json()
+    asked = c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": "@james which model?"},
+                   headers=scene).json()
+    conn = db.connect(env["data"] / "board.db")
+    from messageboard.server import decisions
+    decisions.attach(conn, int(asked["id"].split("_")[1]), ["SDXL", "FLUX"], 2)
+    needs = c.get("/v1/workspaces/ws_1/needs-you", headers=james).json()
+    assert [(n["kind"], n["post"]["id"]) for n in needs] == [("decision", asked["id"])]
+    d = needs[0]["post"]["decision"]
+    me = c.get("/v1/me", headers=james).json()["id"]
+    assert d["options"] == ["SDXL", "FLUX"] and d["pick"] == 2 and d["status"] == "open" and d["for"] == [me]
+    inbox = c.get("/v1/workspaces/ws_1/inbox", headers=james).json()
+    assert inbox["items"][0]["post"]["id"] == asked["id"] and inbox["items"][0]["why"] == "mention"
+    r = c.post(f"/v1/workspaces/ws_1/posts/{asked['id']}/answer", json={"choice": 2}, headers=james)
+    assert r.status_code == 200
+    out = r.json()
+    assert out["reply"]["text"] == "@scene Option 2: FLUX" and out["decision"]["status"] == "answered"
+    assert out["decision"]["answer"]["by"] == "james" and out["decision"]["answer"]["choice"] == 2
+    assert c.get("/v1/workspaces/ws_1/needs-you", headers=james).json() == []
+    # twice: refused, saying who answered
+    again = c.post(f"/v1/workspaces/ws_1/posts/{asked['id']}/answer", json={"choice": 1}, headers=james)
+    assert again.status_code == 400 and "already answered" in again.json()["error"]["message"]
+    assert c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/read", json={}, headers=james).status_code == 204

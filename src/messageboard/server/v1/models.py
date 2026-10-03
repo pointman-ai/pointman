@@ -55,6 +55,8 @@ class NodeOut(BaseModel):
     last_seen_at: str | None = None
     disk_free_gb: float | None = None
     opens: list[str] = Field([], description="the sealed-secret formats it can open")
+    via: str = Field("http", description="how it's connected: stream (the node stream) | http (today's daemon)")
+    kinds: list[str] = Field([], description="the jobs it has taken over on the stream")
 
 
 class ChannelOut(BaseModel):
@@ -63,6 +65,7 @@ class ChannelOut(BaseModel):
     kind: str = Field(description="channel | dm")
     topic: str | None = None
     last_post_at: str | None = None
+    members: list[str] | None = Field(None, description="a DM's members (handles), besides you")
 
 
 class AuthorOut(BaseModel):
@@ -70,6 +73,26 @@ class AuthorOut(BaseModel):
     handle: str
     name: str
     kind: str
+
+
+class AnswerOut(BaseModel):
+    by: str = Field(description="who answered (handle)")
+    choice: int | None = Field(None, description="the option they chose, from 1; null when they wrote their own")
+    text: str
+    at: str
+    post: str = Field(description="their reply in the thread")
+
+
+class DecisionOut(BaseModel):
+    """A post that asks a person to choose (an agent's options and its pick)."""
+    options: list[str]
+    pick: int | None = Field(None, description="the asker's recommendation, from 1")
+    asker: str
+    for_: list[str] = Field(alias="for", description="who decides (member ids)")
+    status: str = Field(description="open | answered")
+    answer: AnswerOut | None = None
+
+    model_config = {"populate_by_name": True}
 
 
 class PostOut(BaseModel):
@@ -82,6 +105,8 @@ class PostOut(BaseModel):
     edited_at: str | None = None
     files: list[str] = Field([], description="the files attached, in order")
     reactions: dict[str, int] = Field({}, description="emoji → how many")
+    mentions: list[str] = Field([], description="who it @mentions (handles)")
+    decision: DecisionOut | None = None
 
 
 class ThreadOut(BaseModel):
@@ -106,3 +131,33 @@ class SearchOut(BaseModel):
     """Posts that match, best first, and the threads they're in, in the same order."""
     posts: list[PostOut]
     threads: list[ThreadOut]
+
+
+class EditPost(BaseModel):
+    text: str = Field(min_length=1, max_length=40_000)
+
+
+class Answer(BaseModel):
+    """Choose an option (from 1), or answer in your own words."""
+    choice: int | None = Field(None, ge=1)
+    text: str | None = Field(None, max_length=2000)
+
+
+class AnswerResult(BaseModel):
+    reply: PostOut
+    decision: DecisionOut
+
+
+class InboxItem(BaseModel):
+    post: PostOut
+    why: str = Field(description="mention | dm | reply")
+
+
+class NeedsYouItem(BaseModel):
+    kind: str = Field(description="decision | question")
+    post: PostOut
+    thread: ThreadOut
+
+
+class ReadThrough(BaseModel):
+    through: str | None = Field(None, description="read up to this post (default: the whole thread)")
