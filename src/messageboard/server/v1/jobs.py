@@ -92,9 +92,10 @@ def new_job(body: NewJob, request: Request, idempotency_key: str | None = Header
     def make():
         t = core_db.now()
         rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
-                                                 created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                                                 created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                           RETURNING id""",
                         (body.kind, core_db.dumps(body.params), p.handle, p.member_id, body.machine, w.id, t,
-                         t)).lastrowid
+                         t)).fetchone()[0]
         return job_out(c.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()).model_dump()
     return once(c, p, idempotency_key, make)
 

@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import agent_registry, db, github, oauth, pg, waking
+from . import agent_registry, db, github, node_binding, oauth, pg, waking
 
 SQLITE_ONLY = ("sqlite_sequence", "sqlite_stat1", "sqlite_stat4")
 
@@ -91,6 +91,7 @@ def copy_board(sqlite_path: Path, url: str, *, replace: bool = False,
         src.executescript(agent_registry.SCHEMA)
         waking.migrate(src)
         src.executescript(oauth.SCHEMA)
+        src.executescript(node_binding.SCHEMA)
         log(f"snapshot of {sqlite_path} taken and brought up to date")
 
         conn = pg.connect(url)

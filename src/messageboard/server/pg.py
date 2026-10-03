@@ -539,7 +539,8 @@ CREATE TABLE IF NOT EXISTS requests (
     created_at double precision NOT NULL,
     updated_at double precision NOT NULL,
     member_id bigint REFERENCES members(id),
-    machine text
+    machine text,
+    workspace_id bigint NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS agents (
     name text PRIMARY KEY,
@@ -868,6 +869,7 @@ CREATE TABLE IF NOT EXISTS github_ci (
 -- table above, in SQLite's order, and here)
 ALTER TABLE uploads ADD COLUMN IF NOT EXISTS workspace_id bigint;
 ALTER TABLE vault_items ADD COLUMN IF NOT EXISTS workspace_id bigint NOT NULL DEFAULT 1;
+ALTER TABLE requests ADD COLUMN IF NOT EXISTS workspace_id bigint NOT NULL DEFAULT 1;
 
 CREATE OR REPLACE FUNCTION mb_now() RETURNS double precision LANGUAGE sql VOLATILE AS $$
     SELECT extract(epoch FROM clock_timestamp())::double precision
@@ -964,6 +966,31 @@ CREATE OR REPLACE TRIGGER events_run_changed AFTER UPDATE OF status, activity, s
                        OR new.activity IS DISTINCT FROM old.activity OR new.steps IS DISTINCT FROM old.steps
                        OR new.summary IS DISTINCT FROM old.summary OR new.error IS DISTINCT FROM old.error))
     EXECUTE FUNCTION events_run();
+-- jobs the apps show (v1/jobs.py): not core's own commands to a node (a wake, a secret's, a sign-in's)
+CREATE OR REPLACE FUNCTION events_job() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO events (at, workspace_id, kind, subject) VALUES (mb_now(), new.workspace_id, 'job.updated', new.id);
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE ON requests
+    FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
+CREATE OR REPLACE TRIGGER events_job_new AFTER INSERT ON requests
+    FOR EACH ROW WHEN (substr(new.kind, 1, 6) <> 'agent.' AND substr(new.kind, 1, 7) <> 'secret_'
+                       AND substr(new.kind, 1, 6) <> 'oauth_')
+    EXECUTE FUNCTION events_job();
+CREATE OR REPLACE TRIGGER events_job_changed AFTER UPDATE OF status, progress, message, result ON requests
+    FOR EACH ROW WHEN (substr(new.kind, 1, 6) <> 'agent.' AND substr(new.kind, 1, 7) <> 'secret_'
+                       AND substr(new.kind, 1, 6) <> 'oauth_'
+                       AND (new.status IS DISTINCT FROM old.status OR new.progress IS DISTINCT FROM old.progress
+                            OR new.message IS DISTINCT FROM old.message OR new.result IS DISTINCT FROM old.result))
+    EXECUTE FUNCTION events_job();
+
+-- the machine each node token speaks for (node_binding.py)
+CREATE TABLE IF NOT EXISTS node_machines (
+    token_id bigint PRIMARY KEY REFERENCES tokens(id),
+    machine text NOT NULL,
+    bound_at double precision NOT NULL
+);
 
 -- sign-ins under way for integrations (oauth.py), by their state
 CREATE TABLE IF NOT EXISTS oauth_states (

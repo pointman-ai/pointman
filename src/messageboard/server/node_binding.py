@@ -39,11 +39,13 @@ def enforcing() -> bool:
 def migrate(db_path) -> None:
     conn = db.connect(db_path)
     try:
-        conn.executescript(SCHEMA)
+        if not db.is_postgres(conn):         # (Postgres has the table in pg.SCHEMA)
+            conn.executescript(SCHEMA)
         # seed: a node token that sent exactly one machine's key speaks for that machine
-        conn.execute("""INSERT OR IGNORE INTO node_machines (token_id, machine, bound_at)
+        conn.execute("""INSERT INTO node_machines (token_id, machine, bound_at)
                         SELECT t.id, MIN(k.machine), ? FROM tokens t JOIN machine_keys k ON k.token_name = t.name
-                        WHERE t.kind = 'node' GROUP BY t.id HAVING COUNT(DISTINCT k.machine) = 1""", (db.now(),))
+                        WHERE t.kind = 'node' GROUP BY t.id HAVING COUNT(DISTINCT k.machine) = 1
+                        ON CONFLICT DO NOTHING""", (db.now(),))
     finally:
         conn.close()
 
@@ -68,7 +70,7 @@ def check(conn, p, machine: str | None) -> None:
     machine = sessions.clean_machine(str(machine))
     bound = machine_of(conn, p.token_id)
     if bound is None:
-        conn.execute("INSERT OR IGNORE INTO node_machines (token_id, machine, bound_at) VALUES (?, ?, ?)",
+        conn.execute("INSERT INTO node_machines (token_id, machine, bound_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
                      (p.token_id, machine, db.now()))
         return
     if bound == machine:
