@@ -1,0 +1,129 @@
+"""Events: what happened in a workspace, in order, for apps to follow live (docs/dev/core.md).
+
+The database writes the log itself (db.migrate_events), so posts made through /api, /v1, MCP or the
+CLI all show up. Who sees an event is decided here, when it's read: the channel's viewers (a DM's
+members), and a `thread.read` only its reader. Each event carries the post as it is now, so an app
+applies it without fetching.
+
+Start without a cursor: no events, and the cursor to follow from (load what you show first). An app
+too far behind (more than GAP_AFTER events, or past what the log keeps) gets `gap`: reload, then
+follow from `next`. The same events go to apps on the stream (stream.py) as `event` frames.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+
+from fastapi import APIRouter, Depends, Query, Request
+
+from .common import ApiError, Workspace, conn, encode, iso, workspace
+from .conversations import actor, posts_out
+from .models import EventOut, EventPage
+
+router = APIRouter()
+GAP_AFTER = 1000
+POSTS = {"thread.created", "post.created", "post.edited", "reaction.changed"}
+
+
+def cursor_of(value: str | None) -> int | None:
+    if value is None:
+        return None
+    prefix, _, n = value.partition("_")
+    if prefix != "evt" or not n.isdigit():
+        raise ApiError(400, "invalid_request", "after: pass the `next` (or an event's `cursor`) you were given")
+    return int(n)
+
+
+def newest(c: sqlite3.Connection) -> int:
+    """The last event id ever given (it never goes back, even once the log is pruned)."""
+    return c.execute("""SELECT COALESCE((SELECT MAX(id) FROM events),
+                                        (SELECT seq FROM sqlite_sequence WHERE name = 'events'), 0)""").fetchone()[0]
+
+
+def read(c: sqlite3.Connection, member_id: int, workspace_ids: list[int], after: int | None,
+         limit: int = 100) -> tuple[list[EventOut], int, bool]:
+    """(events, next cursor, gap) after `after`, as `member_id` may see them, in one snapshot."""
+    c.execute("BEGIN")
+    try:
+        last = newest(c)
+        if after is None:
+            return [], last, False
+        oldest = c.execute("SELECT MIN(id) FROM events").fetchone()[0]
+        pruned = after < last and (oldest is None or after < oldest - 1)
+        behind = c.execute("SELECT COUNT(*) FROM (SELECT 1 FROM events WHERE id > ? LIMIT ?)",
+                           (after, GAP_AFTER + 1)).fetchone()[0]
+        if after > last or pruned or behind > GAP_AFTER:
+            return [], last, True
+        marks = ",".join("?" * len(workspace_ids))
+        rows = c.execute(f"""SELECT e.* FROM events e JOIN channels ch ON ch.id = e.channel_id
+                             WHERE e.id > ? AND e.workspace_id IN ({marks})
+                               AND (e.member_id IS NULL OR e.member_id = ?)
+                               AND (ch.kind = 'channel'
+                                    OR ch.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))
+                             ORDER BY e.id LIMIT ?""",
+                         (after, *workspace_ids, member_id, member_id, limit)).fetchall()
+        events = render(c, member_id, rows)
+        return events, rows[-1]["id"] if len(rows) == limit else last, False
+    finally:
+        c.execute("COMMIT")
+
+
+def render(c: sqlite3.Connection, member_id: int, rows: list[sqlite3.Row]) -> list[EventOut]:
+    """In one query each for the posts and the read marks, however many events."""
+    ids = list({r["subject"] for r in rows if r["kind"] in POSTS})
+    posts = {}
+    if ids:
+        found = c.execute(f"SELECT * FROM messages WHERE id IN ({','.join('?' * len(ids))}) AND deleted = 0",
+                          ids).fetchall()
+        posts = {int(p.id[5:]): p for p in posts_out(c, found)}
+    threads = {r["subject"] for r in rows if r["kind"] == "thread.read"}
+    reads = {}
+    if threads:
+        reads = {r["thread_id"]: r["last_read"] for r in c.execute(
+            f"SELECT thread_id, last_read FROM thread_reads WHERE member_id = ? AND thread_id IN "
+            f"({','.join('?' * len(threads))})", (member_id, *threads))}
+    roots = {}
+    for r in rows:      # deleted posts' threads, which their post no longer gives
+        if r["kind"] == "post.deleted":
+            roots[r["subject"]] = c.execute("SELECT COALESCE(thread_id, id) FROM messages WHERE id = ?",
+                                            (r["subject"],)).fetchone()
+    out = []
+    for r in rows:
+        post = posts.get(r["subject"]) if r["kind"] in POSTS else None
+        if r["kind"] == "thread.read":
+            thread = r["subject"]
+        elif post is not None:
+            thread = int(post.thread[4:])
+        elif r["kind"] == "post.deleted" and roots.get(r["subject"]):
+            thread = roots[r["subject"]][0]
+        else:
+            thread = None
+        out.append(EventOut(cursor=encode("event", r["id"]), type=r["kind"], at=iso(r["at"]),
+                            workspace=encode("workspace", r["workspace_id"]), channel=encode("channel", r["channel_id"]),
+                            thread=encode("thread", thread), post=post,
+                            post_id=None if r["kind"] == "thread.read" else encode("post", r["subject"]),
+                            read_through=encode("post", reads.get(r["subject"])) if r["kind"] == "thread.read"
+                            else None))
+    return out
+
+
+@router.get("/workspaces/{ws}/events", response_model=EventPage, tags=["events"])
+async def list_events(request: Request, after: str | None = None,
+                      wait: float = Query(0, ge=0, le=55, description="seconds to wait for something new"),
+                      limit: int = Query(100, ge=1, le=500), w: Workspace = Depends(workspace),
+                      p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """What happened since `after`, oldest first. Without `after`: no events, just the cursor to
+    follow from. With `wait`, a long poll: it answers as soon as there's something. Apps on the
+    stream get the same events pushed (`event` frames)."""
+    changes = request.app.state.ctx.changes
+    start = cursor_of(after)
+    deadline = asyncio.get_running_loop().time() + wait
+    while True:
+        seen = changes.version
+        events, last, gap = await asyncio.to_thread(read, c, p.member_id, [w.id], start, limit)
+        left = deadline - asyncio.get_running_loop().time()
+        if events or gap or start is None or left <= 0 or changes.closing:
+            return EventPage(items=events, next=encode("event", last), gap=gap)
+        start = last          # invisible events move the cursor on too
+        await changes.wait(seen, min(left, 10))

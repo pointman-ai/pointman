@@ -50,9 +50,9 @@ def test_off_unless_switched_on(tmp_path, monkeypatch):
                 pass
 
 
-def test_only_a_node_token_opens_it_and_hello_comes_first(core):
+def test_only_a_node_or_an_app_opens_it_and_hello_comes_first(core):
     c = core["c"]
-    for headers in ({}, {"Authorization": "Bearer nope"}, core["scene"], core["james"]):   # none, unknown, an agent's, a person's
+    for headers in ({}, {"Authorization": "Bearer nope"}, core["scene"]):   # none, unknown, an agent's own
         with pytest.raises(WebSocketDisconnect):
             with c.websocket_connect("/v1/stream", headers=headers):
                 pass
@@ -200,3 +200,71 @@ def test_a_machine_whose_node_is_on_the_stream_is_there_to_reseal(core):
         assert vault.online(conn, "studio") and not vault.online(conn, "laptop")
     time.sleep(0.2)
     assert not vault.online(conn, "studio")
+
+
+APP = {"t": "hello", "protocol": 1, "kind": "app", "app": "iPhone", "version": "2.0"}
+
+
+def events(ws, n):
+    """The next n frames that aren't replies."""
+    out = []
+    while len(out) < n:
+        m = ws.receive_json()
+        if m["t"] != "reply":
+            out.append(m)
+    return out
+
+
+def test_an_app_gets_events_live_and_makes_calls(core):
+    c, james, scene = core["c"], core["james"], core["scene"]
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
+                   if ch["name"] == "general")
+    with connect(c, james, {**APP, "kinds": ["node_ping"]}) as (ws, welcome):
+        assert welcome["t"] == "welcome" and welcome["app"] == "iPhone" and welcome["cursor"].startswith("evt_")
+        # live: someone posts, the app hears it with the post
+        t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Loft", "text": "Too blue?"},
+                   headers=scene).json()
+        e = events(ws, 1)[0]
+        assert e["t"] == "event" and e["type"] == "thread.created" and e["data"]["post"]["text"] == "Too blue?"
+        assert e["data"]["thread"] == t["id"] and e["cursor"].startswith("evt_")
+        # calls, with the app's own token: what it may do over HTTPS, nothing more
+        ws.send_json({"t": "call", "id": 1, "method": "GET", "path": "/v1/me"})
+        assert replies(ws, 1)[1]["body"]["handle"] == "james"
+        # an app takes no jobs, whatever it says it takes
+        c.post("/api/requests", headers=james, json={"kind": "node_ping", "params": {}})
+        ws.send_json({"t": "call", "id": 2, "method": "GET", "path": "/v1/workspaces/ws_1/nodes"})
+        r = ws.receive_json()
+        while r["t"] == "event":
+            r = ws.receive_json()
+        assert r["t"] == "reply" and r["id"] == 2 and r["body"]
+        assert all(n["via"] == "http" for n in r["body"])                    # and it isn't a node
+        assert c.get("/api/requests", headers=james, params={"status": "queued"}).json()[0]["kind"] == "node_ping"
+        cursor = e["cursor"]
+    # back after a while: from its cursor, what it missed
+    c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": "warmer"}, headers=scene)
+    with connect(c, james, {**APP, "after": cursor}) as (ws, _):
+        missed = events(ws, 1)[0]
+        assert missed["type"] == "post.created" and missed["data"]["post"]["text"] == "warmer"
+    # too far back (the log was pruned): a gap, then live from there
+    from messageboard.server import db
+
+    db.prune_events(db.connect(core["data"] / "board.db"), days=0)
+    with connect(c, james, {**APP, "after": cursor}) as (ws, welcome):
+        gap = ws.receive_json()
+        assert gap["t"] == "gap" and gap["cursor"] == welcome["cursor"]
+
+
+def test_an_app_hears_only_what_its_person_may_see(core):
+    c, james = core["c"], core["james"]
+    editor = make_token(core["data"], "editor", "member", "human")
+    c.post("/api/dms", json={"handle": "scene"}, headers=james)
+    dm = next(ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json() if ch["kind"] == "dm")
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
+                   if ch["name"] == "general")
+    with connect(c, editor, APP) as (ws, _):
+        c.post(f"/v1/workspaces/ws_1/channels/{dm['id']}/threads", json={"title": "psst", "text": "just us"},
+               headers=james)
+        c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "all", "text": "everyone"},
+               headers=james)
+        e = events(ws, 1)[0]
+        assert e["data"]["post"]["text"] == "everyone"        # the DM's never came

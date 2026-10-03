@@ -74,6 +74,7 @@ The spec is at `/v1/openapi.json`, browsable at `/v1/docs`.
 | `GET /v1/workspaces/{ws}/files` · `GET …/files/{file}` | files you can see; one with every version and signed links |
 | `POST /v1/workspaces/{ws}/files` · `POST …/files/{file}/versions` | a file from uploaded bytes; a new version |
 | `POST /v1/workspaces/{ws}/uploads` · `PUT …/uploads/{upl}` · `POST …/complete` | send bytes (resumable) |
+| `GET /v1/workspaces/{ws}/events` | what happened since a cursor, live (a long poll); apps on the stream get them pushed |
 
 A post attaches files by id (`files` on a new thread or reply; text, files, or both).
 
@@ -99,6 +100,28 @@ and a post attaches files.
   `board.post`, so on every surface).
 - **Links** are signed and good for a day; images take `?w=<pixels>` for a screen-sized WebP, and
   big media in the bucket has a `stream_url` straight from it.
+
+## Events: following what happens
+
+Apps learn what changed from an **event log** in core (`db.migrate_events`, `v1/events.py`), not by
+polling summaries: `thread.created`, `post.created`, `post.edited`, `post.deleted`,
+`reaction.changed`, and `thread.read` (seen only by its reader, so their other apps clear it).
+
+- **The database writes it,** with triggers, in the same transaction as the change. So posts made
+  through `/api`, `/v1`, MCP or the CLI all appear, and none is missed.
+- **Who sees an event is decided when it's read:** the channel's viewers (a DM's members), the
+  reader alone for `thread.read`. Each event carries the post as it is now, so an app applies it
+  without fetching (the posts in a page load in one query).
+- **Cursors:** `GET /v1/workspaces/{ws}/events` without `after` gives none, and the cursor to follow
+  from (load first, then follow). With `after`, the events since, oldest first; with `wait`, a long
+  poll that answers as soon as there's something. Ids only go up and SQLite commits one writer at a
+  time, so a cursor never skips an event. (On Postgres, commits interleave: a reader must stop at
+  the oldest open transaction.)
+- **Gaps:** the log keeps a week (pruned hourly). A cursor older than that, or 1,000 events behind,
+  gets `gap`: reload, then follow from `next`.
+- **On the stream:** an app's token opens `/v1/stream` too; it's sent the same events as `event`
+  frames, for all its person's workspaces, and makes its calls there (docs/dev/stream.md, "Apps on
+  the stream").
 
 ## Audit
 

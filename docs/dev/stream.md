@@ -12,9 +12,10 @@ it, rides on it.
 
 ## Connecting
 
-- `GET /v1/stream`, upgraded to a WebSocket, with `Authorization: Bearer <token>`. Only a **node's**
-  token opens it (kind `node`; today that's the machine's token, the one the Python node uses). An
-  app's or an agent's token is refused before the upgrade.
+- `GET /v1/stream`, upgraded to a WebSocket, with `Authorization: Bearer <token>`. A **node's** token
+  opens it (kind `node`; today that's the machine's token, the one the Python node uses), and so does
+  an **app's** (kind `app`, signed in as a person; see [Apps on the stream](#apps-on-the-stream)). An
+  agent's own token is refused before the upgrade: its node carries its calls.
 - Core only offers the stream when it runs with `MB_STREAM=1`. Without it the route doesn't exist,
   so nothing changes for anyone until it's switched on.
 - Text frames only, one JSON object per frame. Every object has `t`, its type.
@@ -31,6 +32,8 @@ it, rides on it.
 | `cancel` | core → node | Someone cancelled one of this node's jobs: stop it. |
 | `update` | node → core | What it takes changed (an extension started or stopped). |
 | `error` | core → node | Why core is about to close the stream. |
+| `event` | core → app | Something happened in its person's workspaces (apps only). |
+| `gap` | core → app | Too far behind to replay: reload, then follow from its cursor (apps only). |
 
 ### hello and welcome
 
@@ -145,6 +148,32 @@ Calls answer as if they came to the address the node connected to (core sets `X-
 
 The Rust node: `node/` (`mb-node run`, `mb-node mcp`, `mb-node update`, `mb-node bench`); see its
 README for the measurements.
+
+## Apps on the stream
+
+An app (iPhone, iPad, the Mac app, a signed-in `mb`) opens the same stream with its own token, so it
+has one connection for everything: its calls, and what happens, pushed.
+
+```json
+{"t": "hello", "protocol": 1, "kind": "app", "app": "iPhone", "version": "2.0", "after": "evt_90210"}
+{"t": "welcome", "protocol": 1, "core": "0.1.0", "app": "iPhone", "cursor": "evt_90233", "ping": 20}
+{"t": "event", "cursor": "evt_90211", "type": "post.created", "data": {"at": "…", "workspace": "ws_1", "channel": "ch_5", "thread": "thr_868", "post_id": "post_1850", "post": {}}}
+{"t": "gap", "cursor": "evt_90233"}
+```
+
+- **Events:** from `after` (the last cursor it applied), then live, for every workspace its person is
+  in, as that person may see them: a DM's only to its members, a `thread.read` only to its reader
+  (so their other apps clear the badge). The same events as `GET /v1/workspaces/{ws}/events`, which
+  is the way to follow without the stream (a long poll), and documented in `docs/dev/core.md`.
+  Without `after`, events start from now: `welcome.cursor` is where it starts, so an app loads what
+  it shows, then applies what comes.
+- **gap:** its cursor is older than the log keeps (a week) or more than 1,000 events behind. It
+  reloads what it shows, then follows from the gap's cursor. Nothing is replayed in bulk.
+- **Calls** run with the app's own token, so the same checks apply as over HTTPS. At most 64 in
+  flight on an app's stream. A call to `/mcp` never carries `X-MB-Node`: an app vouches for no one.
+- **No commands:** an app takes no jobs, whatever `kinds` it sends, and isn't a node: `/api/nodes`,
+  `/v1/…/nodes` and the claim rules count only nodes. Core keeps apps on the stream in
+  `streams.apps`, for presence when `/v1` shows it.
 
 ## Which nodes are on it
 

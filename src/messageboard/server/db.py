@@ -569,6 +569,7 @@ def migrate(conn: sqlite3.Connection) -> None:
             INSERT OR REPLACE INTO search_outbox (message_id, queued_at) VALUES (old.id, unixepoch('subsec'));
         END;""")
     migrate_workspaces(conn)
+    migrate_events(conn)
     # v1 roles: viewer (phones) -> member, agent (the Mac) -> daemon
     conn.execute("UPDATE tokens SET role = 'member' WHERE role = 'viewer'")
     conn.execute("UPDATE tokens SET role = 'daemon' WHERE role = 'agent'")
@@ -711,6 +712,71 @@ def migrate_workspaces(conn) -> None:
                         UPDATE workspaces SET slug = new.handle, name = new.name || '''s board'
                             WHERE id = 1 AND slug = 'board' AND new.kind = 'human';
                     END""")
+
+
+EVENT_DAYS = 7      # how long the event log keeps what happened (an app away longer reloads)
+
+
+def migrate_events(conn) -> None:
+    """What happened, in order, for the apps to follow live (API v1's events, v1/events.py): new
+    threads and posts, edits, deletes, reactions, and reading a thread (seen only by its reader, so
+    their other apps clear it too). Triggers write it, so every surface (/api, /v1, MCP, the CLI)
+    records the same events in the same transaction as the change. Who may see an event is decided
+    when it's read: the channel's viewers, or only `member_id` when that's set.
+
+    Ids only go up (AUTOINCREMENT, never reused after pruning) and SQLite commits one writer at a
+    time, so ids are in commit order and a cursor never skips an event. (Postgres commits side by
+    side: there, a reader must stop at the oldest transaction still open.)"""
+    channel_ws = "(SELECT workspace_id FROM channels WHERE id = {})"
+    conn.executescript(f"""
+        CREATE TABLE IF NOT EXISTS events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            at REAL NOT NULL,
+            workspace_id INTEGER NOT NULL,
+            channel_id INTEGER,
+            member_id INTEGER,
+            kind TEXT NOT NULL,
+            subject INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS events_workspace ON events(workspace_id, id);
+        CREATE INDEX IF NOT EXISTS events_at ON events(at);
+        CREATE TRIGGER IF NOT EXISTS events_post_created AFTER INSERT ON messages BEGIN
+            INSERT INTO events (at, workspace_id, channel_id, kind, subject)
+            VALUES (unixepoch('subsec'), {channel_ws.format("new.channel_id")}, new.channel_id,
+                    CASE WHEN new.thread_id IS NULL THEN 'thread.created' ELSE 'post.created' END, new.id);
+        END;
+        CREATE TRIGGER IF NOT EXISTS events_post_changed AFTER UPDATE OF body, meta, title, deleted, updated_at ON messages
+        WHEN old.deleted = 0 AND (new.deleted != old.deleted OR new.body IS NOT old.body OR new.meta IS NOT old.meta
+                                  OR new.title IS NOT old.title OR new.updated_at IS NOT old.updated_at) BEGIN
+            INSERT INTO events (at, workspace_id, channel_id, kind, subject)
+            VALUES (unixepoch('subsec'), {channel_ws.format("new.channel_id")}, new.channel_id,
+                    CASE WHEN new.deleted THEN 'post.deleted' ELSE 'post.edited' END, new.id);
+        END;
+        CREATE TRIGGER IF NOT EXISTS events_reaction_added AFTER INSERT ON reactions BEGIN
+            INSERT INTO events (at, workspace_id, channel_id, kind, subject)
+            SELECT unixepoch('subsec'), c.workspace_id, c.id, 'reaction.changed', new.message_id
+            FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.id = new.message_id;
+        END;
+        CREATE TRIGGER IF NOT EXISTS events_reaction_removed AFTER DELETE ON reactions BEGIN
+            INSERT INTO events (at, workspace_id, channel_id, kind, subject)
+            SELECT unixepoch('subsec'), c.workspace_id, c.id, 'reaction.changed', old.message_id
+            FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.id = old.message_id;
+        END;
+        CREATE TRIGGER IF NOT EXISTS events_thread_read AFTER INSERT ON thread_reads BEGIN
+            INSERT INTO events (at, workspace_id, channel_id, member_id, kind, subject)
+            SELECT unixepoch('subsec'), c.workspace_id, c.id, new.member_id, 'thread.read', new.thread_id
+            FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.id = new.thread_id;
+        END;
+        CREATE TRIGGER IF NOT EXISTS events_thread_read_more AFTER UPDATE OF last_read ON thread_reads
+        WHEN new.last_read > old.last_read BEGIN
+            INSERT INTO events (at, workspace_id, channel_id, member_id, kind, subject)
+            SELECT unixepoch('subsec'), c.workspace_id, c.id, new.member_id, 'thread.read', new.thread_id
+            FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.id = new.thread_id;
+        END;""")
+
+
+def prune_events(conn, days: float = EVENT_DAYS) -> int:
+    return conn.execute("DELETE FROM events WHERE at < ?", (now() - days * 86400,)).rowcount
 
 
 def owner_member(conn) -> int:

@@ -291,3 +291,25 @@ class UploadOut(BaseModel):
     via: str = Field(description="core: PUT the bytes to the upload at `received` | bucket: PUT each part to its URL")
     part_size: int | None = None
     parts: list[UploadPartOut] = Field([], description="to the bucket: the parts still to send")
+
+
+class EventOut(BaseModel):
+    """Something that happened. `post` is the post as it is now (for new posts, edits and reactions)."""
+    cursor: str = Field(examples=["evt_90210"], description="pass back as `after` to continue from here")
+    type: str = Field(examples=["post.created"],
+                      description="thread.created | post.created | post.edited | post.deleted | reaction.changed | "
+                                  "thread.read (yours, from another app)")
+    at: str
+    workspace: str
+    channel: str | None = None
+    thread: str | None = None
+    post_id: str | None = Field(None, description="the post it's about (thread.read: none)")
+    post: PostOut | None = None
+    read_through: str | None = Field(None, description="thread.read: read up to this post")
+
+
+class EventPage(BaseModel):
+    items: list[EventOut]
+    next: str = Field(description="the cursor to continue from")
+    gap: bool = Field(False, description="too far behind to replay (or the log was pruned): reload what you show, "
+                                         "then continue from `next`")

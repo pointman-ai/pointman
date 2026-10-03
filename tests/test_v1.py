@@ -494,3 +494,67 @@ def test_big_uploads_go_to_the_bucket_staged(env):
                       headers=james).json()["done"]
     finally:
         ctx.storage = real
+
+
+def test_events_follow_what_happens(env):
+    c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
+    start = c.get("/v1/workspaces/ws_1/events", headers=james).json()
+    assert start["items"] == [] and start["next"].startswith("evt_") and not start["gap"]
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
+                   if ch["name"] == "general")
+    t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Loft", "text": "Too blue?"},
+               headers=james).json()
+    # through /api too: the database writes the log, whatever made the change
+    general_id = int(general[3:])
+    reply = c.post(f"/api/channels/{general_id}/messages", json={"body": "warmer", "thread_id": int(t["id"][4:])},
+                   headers=scene).json()
+    c.put(f"/v1/workspaces/ws_1/posts/post_{reply['id']}/reactions/👍", headers=james)
+    c.patch(f"/v1/workspaces/ws_1/posts/post_{reply['id']}", json={"text": "warmer, please"}, headers=scene)
+    c.delete(f"/v1/workspaces/ws_1/posts/post_{reply['id']}", headers=scene)
+    c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/read", json={}, headers=editor)
+    page = c.get("/v1/workspaces/ws_1/events", params={"after": start["next"]}, headers=james).json()
+    # (posting reads the thread for its author: their other apps hear it as a thread.read of their own)
+    assert [e["type"] for e in page["items"] if e["type"] == "thread.read"] == ["thread.read"]
+    events = [e for e in page["items"] if e["type"] != "thread.read"]
+    rid = f"post_{reply['id']}"
+    assert [(e["type"], e["post_id"]) for e in events] == [
+        ("thread.created", t["id"].replace("thr", "post")), ("post.created", rid), ("reaction.changed", rid),
+        ("post.edited", rid), ("post.deleted", rid)]
+    first = events[0]
+    assert first["post"]["text"] == "Too blue?" and first["thread"] == t["id"] and first["channel"] == general
+    # each event carries the post as it is now: deleted, it's gone
+    assert all(e["post"] is None for e in events[1:]) and events[-1]["thread"] == t["id"]
+    # editor's read is editor's alone
+    mine = c.get("/v1/workspaces/ws_1/events", params={"after": start["next"]}, headers=editor).json()["items"]
+    assert mine[-1]["type"] == "thread.read" and mine[-1]["thread"] == t["id"] and mine[-1]["read_through"]
+    # caught up: nothing new, and the cursor holds
+    again = c.get("/v1/workspaces/ws_1/events", params={"after": page["next"]}, headers=james).json()
+    assert again["items"] == [] and again["next"] == page["next"]
+    # a DM's events reach only its members
+    c.post("/api/dms", json={"handle": "scene"}, headers=james)
+    dm = next(ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json() if ch["kind"] == "dm")
+    c.post(f"/v1/workspaces/ws_1/channels/{dm['id']}/threads", json={"title": "psst", "text": "just us"}, headers=james)
+    assert [e["type"] for e in c.get("/v1/workspaces/ws_1/events", params={"after": page["next"]},
+                                     headers=scene).json()["items"]] == ["thread.created"]
+    assert [e["type"] for e in c.get("/v1/workspaces/ws_1/events", params={"after": page["next"]},
+                                     headers=james).json()["items"]] == ["thread.created", "thread.read"]
+    assert c.get("/v1/workspaces/ws_1/events", params={"after": page["next"]}, headers=editor).json()["items"] == []
+    # paging, and a long poll answers as soon as something happens
+    two = c.get("/v1/workspaces/ws_1/events", params={"after": start["next"], "limit": 2}, headers=james).json()
+    assert len(two["items"]) == 2 and two["next"] == two["items"][-1]["cursor"]
+    import threading
+
+    latest = c.get("/v1/workspaces/ws_1/events", params={"after": start["next"], "limit": 500},
+                   headers=james).json()["next"]
+    timer = threading.Timer(0.5, lambda: c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts",
+                                                json={"text": "live"}, headers=scene))
+    timer.start()
+    began = time.monotonic()
+    live = c.get("/v1/workspaces/ws_1/events", params={"after": latest, "wait": 10}, headers=james).json()
+    assert [e["post"]["text"] for e in live["items"]][:1] == ["live"] and time.monotonic() - began < 5
+    # far behind, or past what the log keeps: a gap, so the app reloads
+    conn = db.connect(env["data"] / "board.db")
+    db.prune_events(conn, days=0)
+    gone = c.get("/v1/workspaces/ws_1/events", params={"after": start["next"]}, headers=james).json()
+    assert gone["gap"] and gone["items"] == [] and gone["next"] == live["next"]
+    assert c.get("/v1/workspaces/ws_1/events", params={"after": "nope"}, headers=james).status_code == 400

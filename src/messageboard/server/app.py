@@ -487,6 +487,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                         log.info("dropped %d unfinished uploads", n)
                 except Exception:
                     log.exception("upload cleanup failed")
+                try:
+                    await asyncio.to_thread(prune_events)
+                except Exception:
+                    log.exception("event log pruning failed")
                 await asyncio.sleep(3600)
 
         async def shadow_routing():
@@ -1256,6 +1260,14 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             conn.close()
 
     app.state.clean_stale_uploads = clean_stale_uploads
+
+    def prune_events() -> int:
+        """The event log keeps a week (db.EVENT_DAYS): an app away longer reloads."""
+        conn = db.connect(db_path)
+        try:
+            return db.prune_events(conn)
+        finally:
+            conn.close()
 
     @app.post("/api/uploads/{uid}/complete")
     def complete_upload(uid: str, p: Principal = Depends(viewer), conn=Depends(get_db)):

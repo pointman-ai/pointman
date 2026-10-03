@@ -1,9 +1,11 @@
-"""The stream (docs/dev/stream.md, PRD step 4): one WebSocket per node, opened once and kept open.
+"""The stream (docs/dev/stream.md, PRD step 4): one WebSocket per node or app, opened once and kept open.
 
 A node says hello with what it will do; core sends it jobs from the request log as commands; and
 everything the node asks of core is a `call` to core's own HTTP API, run here in the process with the
-stream's token, so the stream is a transport and no endpoint has a second implementation. Off unless
-core runs with MB_STREAM=1.
+stream's token, so the stream is a transport and no endpoint has a second implementation. An app (a
+person's token) gets the same calls, takes no commands, and is sent events instead: what happens in
+its person's workspaces, from its cursor, then live (v1/events.py). Off unless core runs with
+MB_STREAM=1.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from .. import __version__
 from . import db
+from .v1 import events as v1_events
 
 log = logging.getLogger("messageboard.stream")
 
@@ -31,6 +34,8 @@ HELLO_SECONDS = 10                 # a node that doesn't say hello by then is cl
 MAX_FRAME = 1 << 20                # a frame over 1 MiB is refused: big files go to the bucket, never here
 MAX_REPLY = 8 << 20                # an answer bigger than this comes back as 413, not through the stream
 MAX_IN_FLIGHT = 512                # calls one stream may have running at once, so one node can't exhaust core
+APP_IN_FLIGHT = 64                 # an app's: a person's screens, not a machine's sessions
+EVENT_BATCH = 200                  # events read at once for an app
 CALL_HEADERS = {"authorization", "x-mb-session", "x-mb-machine", "accept", "content-type",
                 "mcp-protocol-version", "mcp-session-id"}
 
@@ -55,11 +60,23 @@ class Node:
                 "since": self.since, "last_seen": self.last_seen}
 
 
+@dataclass
+class App:
+    """An app on the stream: a person's, signed in with its own token."""
+    conn_id: str
+    name: str
+    member_id: int
+    version: str
+    since: float = field(default_factory=db.now)
+    last_seen: float = field(default_factory=db.now)
+
+
 class Streams:
-    """The nodes connected now, by connection."""
+    """The nodes and apps connected now, by connection. Only nodes take jobs or count as nodes."""
 
     def __init__(self) -> None:
         self.nodes: dict[str, Node] = {}
+        self.apps: dict[str, App] = {}
 
     def list(self) -> list[dict]:
         return [n.out() for n in sorted(self.nodes.values(), key=lambda n: (n.machine or "", n.name))]
@@ -80,9 +97,18 @@ def _extensions(value) -> list[dict]:
 
 
 def is_node(p) -> bool:
-    """A node's own token: kind 'node' (db.migrate_workspaces), or, made before kinds, the daemon role.
-    Apps and agents can't open a node's stream."""
+    """A node's own token: kind 'node' (db.migrate_workspaces), or, made before kinds, the daemon role."""
     return p.token_kind == "node" or (p.token_kind is None and p.role == "daemon")
+
+
+def is_app(p) -> bool:
+    """An app signed in as a person. (An agent's own token doesn't open the stream: its node does.)"""
+    return p.token_kind == "app"
+
+
+def _event(e) -> dict:
+    data = e.model_dump(exclude={"cursor", "type"})
+    return {"t": "event", "cursor": e.cursor, "type": e.type, "data": data}
 
 
 def _claim_sql(kinds: list[str], machine: str | None) -> tuple[str, list]:
@@ -121,7 +147,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
         auth = ws.headers.get("authorization") or ""
         token = auth.split(" ", 1)[1].strip() if auth.lower().startswith("bearer ") else ""
         p = await asyncio.to_thread(principal, token) if token else None
-        if p is None or not is_node(p):
+        if p is None or not (is_node(p) or is_app(p)):
             await ws.close(code=4401)            # before accepting: the handshake is refused (403)
             return
         await ws.accept()
@@ -148,19 +174,10 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             await send({"t": "error", "error": f"core speaks protocol {sorted(ACCEPTS)}; say hello with one of them"})
             await ws.close(code=4400)
             return
-        node = Node(conn_id=conn_id, name=str(hello.get("node") or p.name)[:64],
-                    machine=(str(hello["machine"])[:64] if hello.get("machine") else None),
-                    version=str(hello.get("version") or "")[:32], protocol=hello["protocol"],
-                    kinds=_kinds(hello.get("kinds")), token_name=p.name, extensions=_extensions(hello.get("extensions")))
-        streams.nodes[conn_id] = node
-        await send({"t": "welcome", "protocol": PROTOCOL, "core": __version__, "node": node.name,
-                    "ping": PING_SECONDS})
-        log.info("stream: %s (%s, %s) connected as %s; takes %s", node.name, node.machine, node.version, p.name,
-                 node.kinds or "nothing")
-
         calls: set[asyncio.Task] = set()
 
-        async def run_call(msg: dict) -> None:
+        async def run_call(msg: dict, name: str, vouch: bool) -> None:
+            """vouch: a node's, so /mcp calls carry X-MB-Node; an app's never do."""
             cid = msg.get("id")
             t0 = time.perf_counter()
             path = str(msg.get("path") or "")
@@ -170,7 +187,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 return
             headers = {k.lower(): str(v) for k, v in (msg.get("headers") or {}).items() if k.lower() in CALL_HEADERS}
             headers.setdefault("authorization", f"Bearer {token}")
-            if path == "/mcp" or path.startswith("/mcp/"):
+            if vouch and (path == "/mcp" or path.startswith("/mcp/")):
                 headers["x-mb-node"] = token     # the node vouches for the session, as `mb mcp` does over HTTPS
             # identify() caches a session's identity per client connection; every session shares this
             # one, so each gets its own key (Caddy sets this header for HTTPS callers)
@@ -194,10 +211,23 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     except ValueError:
                         body = raw.decode("utf-8", "replace")
             except Exception as e:  # noqa: BLE001 - one call failing mustn't take the stream down
-                log.exception("stream: %s %s %s failed", node.name, method, path)
+                log.exception("stream: %s %s %s failed", name, method, path)
                 status, body = 500, {"detail": f"core failed this call: {type(e).__name__}"}
             await send({"t": "reply", "id": cid, "status": status, "body": body})
-            log.info("stream: %s %s %s %d %.0f ms", node.name, method, path, status, (time.perf_counter() - t0) * 1000)
+            log.info("stream: %s %s %s %d %.0f ms", name, method, path, status, (time.perf_counter() - t0) * 1000)
+
+        if not is_node(p):
+            await serve_app(ws, p, hello, conn_id, send, run_call, calls)
+            return
+        node = Node(conn_id=conn_id, name=str(hello.get("node") or p.name)[:64],
+                    machine=(str(hello["machine"])[:64] if hello.get("machine") else None),
+                    version=str(hello.get("version") or "")[:32], protocol=hello["protocol"],
+                    kinds=_kinds(hello.get("kinds")), token_name=p.name, extensions=_extensions(hello.get("extensions")))
+        streams.nodes[conn_id] = node
+        await send({"t": "welcome", "protocol": PROTOCOL, "core": __version__, "node": node.name,
+                    "ping": PING_SECONDS})
+        log.info("stream: %s (%s, %s) connected as %s; takes %s", node.name, node.machine, node.version, p.name,
+                 node.kinds or "nothing")
 
         sent: set[int] = set()          # commands this stream has been sent and that are still running
         poke = asyncio.Event()          # what it takes changed: look again now
@@ -307,7 +337,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                         await send({"t": "reply", "id": msg.get("id"), "status": 429,
                                     "body": {"detail": f"at most {MAX_IN_FLIGHT} calls at once on one stream"}})
                         continue
-                    task = asyncio.create_task(run_call(msg))
+                    task = asyncio.create_task(run_call(msg, node.name, True))
                     calls.add(task)
                     task.add_done_callback(calls.discard)
         except WebSocketDisconnect:
@@ -318,5 +348,84 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 task.cancel()
             streams.nodes.pop(conn_id, None)
             log.info("stream: %s disconnected", node.name)
+
+    async def serve_app(ws: WebSocket, p, hello: dict, conn_id: str, send, run_call, calls: set) -> None:
+        """An app: its calls, as a node's (with its own token), and the events of its person's
+        workspaces pushed from its cursor (`after`), then as they happen. Far behind: a `gap`, so it
+        reloads rather than replay everything. No commands, whatever it says it takes."""
+        app_conn = App(conn_id=conn_id, name=str(hello.get("app") or p.name)[:64], member_id=p.member_id,
+                       version=str(hello.get("version") or "")[:32])
+
+        def batch(after: int | None) -> tuple[list, int, bool]:
+            conn = db.connect(db_path)
+            try:
+                spaces = [r[0] for r in conn.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ?",
+                                                     (p.member_id,))]
+                if not spaces:
+                    return [], v1_events.newest(conn), False
+                return v1_events.read(conn, p.member_id, spaces, after, EVENT_BATCH)
+            finally:
+                conn.close()
+
+        try:
+            after = v1_events.cursor_of(hello.get("after"))
+        except Exception:  # noqa: BLE001 - a cursor that isn't one: start from now, after a gap
+            after = -1
+        _, start, _ = await asyncio.to_thread(batch, None)
+        streams.apps[conn_id] = app_conn
+        await send({"t": "welcome", "protocol": PROTOCOL, "core": __version__, "app": app_conn.name,
+                    "cursor": f"evt_{start}", "ping": PING_SECONDS})
+        log.info("stream: app %s (%s) connected as %s", app_conn.name, app_conn.version, p.name)
+
+        async def push_events() -> None:
+            cursor = start if after is None else after
+            while True:
+                seen = changes.version
+                events, last, gap = await asyncio.to_thread(batch, cursor)
+                if gap:
+                    await send({"t": "gap", "cursor": f"evt_{last}"})
+                for e in events:
+                    await send(_event(e))
+                cursor = last
+                if len(events) == EVENT_BATCH:
+                    continue                 # more to come at once
+                if changes.closing:
+                    return
+                await changes.wait(seen, 25)
+
+        pusher = asyncio.create_task(push_events())
+        try:
+            while True:
+                message = await ws.receive()
+                if message.get("type") == "websocket.disconnect":
+                    break
+                text = message.get("text")
+                if text is None:
+                    continue
+                app_conn.last_seen = db.now()
+                if len(text) > MAX_FRAME:
+                    await send({"t": "error", "error": f"frames are at most {MAX_FRAME:,} bytes"})
+                    await ws.close(code=1009)
+                    return
+                try:
+                    msg = json.loads(text)
+                except ValueError:
+                    continue
+                if isinstance(msg, dict) and msg.get("t") == "call":
+                    if len(calls) >= APP_IN_FLIGHT:
+                        await send({"t": "reply", "id": msg.get("id"), "status": 429,
+                                    "body": {"detail": f"at most {APP_IN_FLIGHT} calls at once on an app's stream"}})
+                        continue
+                    task = asyncio.create_task(run_call(msg, app_conn.name, False))
+                    calls.add(task)
+                    task.add_done_callback(calls.discard)
+        except WebSocketDisconnect:
+            pass
+        finally:
+            pusher.cancel()
+            for task in list(calls):
+                task.cancel()
+            streams.apps.pop(conn_id, None)
+            log.info("stream: app %s disconnected", app_conn.name)
 
     return r, streams
