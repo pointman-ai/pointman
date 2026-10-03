@@ -79,6 +79,8 @@ def test_core_wakes_a_resident_agent_through_its_node(core):
         report = {"machine": "studio", "sessions": [{"handle": "scene", "thread": post["id"], "state": "working",
                                                      "session_id": p["session"]["id"]}]}
         assert c.post("/api/agent/resident", headers=mac, json=report).status_code == 200
+        shown = [n for n in c.get("/api/nodes", headers=james).json() if n["via"] == "stream"][0]["sessions"]
+        assert [(x["handle"], x["thread"], x["state"]) for x in shown] == [("scene", post["id"], "working")]
         c.patch(f"/api/runs/{p['run_id']}", headers=mac, json={"status": "done"})
         report["sessions"][0]["state"] = "idle"
         c.post("/api/agent/resident", headers=mac, json=report)

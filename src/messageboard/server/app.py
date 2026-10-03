@@ -3017,6 +3017,10 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         """Every node core knows: those on the stream now, and those that report over HTTPS (today's
         Python node, from its heartbeats). kinds: what a stream node takes; None takes everything else."""
         out = streams.list()
+        for n in out:                    # a stream node's resident sessions, as it last reported them
+            n["sessions"] = [dict(r) for r in conn.execute(
+                """SELECT handle, thread, state, session_id, since, state_since FROM resident_sessions
+                   WHERE machine = ? ORDER BY handle, thread""", (n["machine"] or "",))]
         for r in conn.execute("SELECT * FROM agents ORDER BY name"):
             info = db.loads(r["info"], {})
             out.append({"node": r["name"], "machine": info.get("hostname") or r["name"], "version": info.get("version"),

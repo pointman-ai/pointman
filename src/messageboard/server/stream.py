@@ -17,6 +17,7 @@ import logging
 import secrets
 import time
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 import httpx
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -131,6 +132,45 @@ def _command(row) -> dict:
 def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, Streams]:
     streams = Streams()
     r = APIRouter()
+
+    # Nodes wait for the job list to change, not for any change at all: one cheap look per database
+    # change, shared by every node, instead of each node's own claim query on every post and
+    # heartbeat (James: built to scale, thread 868 [1812]).
+    jobs = SimpleNamespace(version=0, cond=asyncio.Condition(), task=None)
+
+    def jobs_signature():
+        conn = db.connect(db_path)
+        try:
+            return tuple(conn.execute("SELECT COUNT(*), MAX(updated_at) FROM requests").fetchone())
+        finally:
+            conn.close()
+
+    async def watch_jobs() -> None:
+        last = None
+        try:
+            while not changes.closing:
+                seen = changes.version
+                sig = await asyncio.to_thread(jobs_signature)
+                if sig != last:
+                    last = sig
+                    async with jobs.cond:
+                        jobs.version += 1
+                        jobs.cond.notify_all()
+                await changes.wait(seen, 30)
+        finally:
+            async with jobs.cond:
+                jobs.version += 1                # let every node's wait end (shutdown)
+                jobs.cond.notify_all()
+            jobs.task = None
+
+    async def jobs_wait(seen: int, timeout: float) -> None:
+        if jobs.task is None:
+            jobs.task = asyncio.create_task(watch_jobs())
+        async with jobs.cond:
+            try:
+                await asyncio.wait_for(jobs.cond.wait_for(lambda: jobs.version > seen or changes.closing), timeout)
+            except asyncio.TimeoutError:
+                pass
     # calls go to this same app, in the process: the same routes, checks and answers as over HTTPS
     inner = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://stream.internal",
                               timeout=None)
@@ -278,7 +318,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
 
             replay = True
             while True:
-                seen = changes.version
+                seen = jobs.version
                 if replay:
                     for cmd in await asyncio.to_thread(mine):
                         sent.add(cmd["id"])
@@ -296,7 +336,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     continue
                 if changes.closing:
                     return
-                waiter = asyncio.create_task(changes.wait(seen, 25))
+                waiter = asyncio.create_task(jobs_wait(seen, 25))
                 poked = asyncio.create_task(poke.wait())
                 done, pending = await asyncio.wait({waiter, poked}, return_when=asyncio.FIRST_COMPLETED)
                 for task in pending:
