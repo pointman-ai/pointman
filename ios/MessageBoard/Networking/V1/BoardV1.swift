@@ -16,6 +16,16 @@ struct BoardV1 {
     typealias Workspace = Components.Schemas.WorkspaceOut
     typealias Node = Components.Schemas.NodeOut
     typealias Integration = Components.Schemas.WorkspaceExtensionOut
+    typealias Event = Components.Schemas.EventOut
+    typealias Post = Components.Schemas.PostOut
+
+    /// A page of events: what happened, oldest first, the cursor to follow on from, and whether
+    /// this app fell too far behind to catch up from events (then it reloads what it shows).
+    struct Events {
+        let items: [Event]
+        let next: String?
+        let gap: Bool
+    }
 
     /// What core said went wrong: its code (`not_found`, `forbidden`…) and words for people.
     struct Failure: LocalizedError, Equatable {
@@ -34,6 +44,22 @@ struct BoardV1 {
     }
 
     init(_ api: API) { self.init(base: api.baseURL, token: api.token) }
+
+    /// For long polls (`events`): a session whose requests may wait longer than the app's usual
+    /// 20 s, since core holds the request open until something happens.
+    static func following(_ api: API) -> BoardV1 {
+        BoardV1(base: api.baseURL, token: api.token, transport: URLSessionTransport(configuration: .init(session: longPoll)))
+    }
+
+    static let maxWait = 50.0
+
+    private static let longPoll: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = maxWait + 20
+        config.waitsForConnectivity = false
+        config.urlCache = nil
+        return URLSession(configuration: config)
+    }()
 
     // MARK: you
 
@@ -80,6 +106,28 @@ struct BoardV1 {
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a workspace's id.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
+    }
+
+    /// What happened in a workspace since `after`, waiting up to `wait` seconds (at most 55) for
+    /// something: a long poll that answers as soon as anything happens. Without `after`, no events,
+    /// only the cursor to follow from. Call it on `BoardV1.following(_:)`, whose requests may wait.
+    func events(in ws: String, after: String?, wait: Double) async throws -> Events {
+        switch try await client.listEvents(path: .init(ws: ws), query: .init(after: after, wait: wait)) {
+        case .ok(let ok):
+            let page = try ok.body.json
+            return Events(items: page.items, next: page.next, gap: page.gap ?? false)
+        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't read the cursor.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    // MARK: ids
+
+    /// The number in a /v1 id ("post_1803" -> 1803). A bridge while the rest of the apps keep
+    /// /api's integer ids; it goes once the screens have moved onto /v1, whose ids are opaque.
+    static func number(_ id: String?) -> Int? {
+        guard let id, let digits = id.split(separator: "_").last else { return nil }
+        return Int(digits)
     }
 
     // MARK: times

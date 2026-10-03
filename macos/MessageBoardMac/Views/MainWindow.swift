@@ -111,6 +111,7 @@ struct BoardSplitView: View {
         .searchFocused($searchFocused)
         .onReceive(NotificationCenter.default.publisher(for: .focusSearch)) { _ in searchFocused = true }
         .task { await live() }
+        .task { await model.followEvents() }        // others' posts the moment they're written
         .task { await Notifier.requestPermission() }
         .onChange(of: model.inboxUnread) { old, new in
             Notifier.badge(new)

@@ -550,7 +550,24 @@ move onto it screen by screen. `/api` stays until every screen has moved and the
 |---|---|---|---|
 | Settings › Apps signed in as you | (none) | `GET /v1/apps`, `DELETE /v1/apps/{id}` | built; hidden on a core without `/v1` |
 | Machines: each machine's nodes | `GET /api/status` | `GET /v1/workspaces/{ws}/nodes` (the workspace from `GET /v1/me`) | built; `/api/status` still gives each Python node's publishing and disk |
+| A thread's new posts (live) | `/api/changes`, then the thread again | `GET /v1/workspaces/{ws}/events` | built: shown at once (below) |
 | Settings › Integrations | (none) | `GET /v1/workspaces/{ws}/extensions` | built: each integration, the machines it's on, and a sign-in or failure there in red; hidden on a core without `/v1` |
+
+### Live posts from core's events
+
+`AppModel.followEvents()` follows `GET /v1/workspaces/{ws}/events` (a long poll, up to 50 s, on its
+own `URLSession`, since the app's usual one gives up after 20 s) while the app runs, beside
+`/api/changes`, which still carries the badges. Someone's new post goes into `AppModel.arrived`
+by thread, and the open thread shows it at once (`Support/LivePosts.swift`), without asking core
+for the thread again. Only posts that can be drawn whole from the event come this way (words, no
+files, no decision); the rest wait for the thread's reload, which still follows every change and
+fills in what an event leaves out. A core without events (404) stops the loop; `-MBLiveEvents NO`
+(or `defaults write … MBLiveEvents -bool NO`) switches it off.
+
+**Measured** on the simulator behind a 220 ms round trip (`/tmp/latency_proxy.py … 110`, Bali to
+Nuremberg), from a post written on core to it on screen, three posts each: through the reload
+503, 502 and 428 ms; through events 223, 201 and 210 ms. The timings are `MARK` lines in the perf
+log ("post N arrived on events", "thread shows post N from events" / "from the reload").
 
 ### What each screen still needs from `/v1` before it can move
 

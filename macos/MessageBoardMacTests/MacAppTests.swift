@@ -1624,3 +1624,46 @@ final class IntegrationsTests: XCTestCase {
         }
     }
 }
+
+/// Posts as they arrive on API v1's events (Support/LivePosts.swift, shared with iOS).
+final class LivePostsTests: XCTestCase {
+    private func event(_ type: String = "post.created", id: String = "post_1901", thread: String = "thr_868",
+                       files: [String] = [], decision: Bool = false) throws -> BoardV1.Event {
+        var post: [String: Any] = ["id": id, "thread": thread, "channel": "ch_3", "text": "The Rust node is live.",
+                                   "created_at": "2026-10-03T15:00:00Z", "files": files, "mentions": ["james"],
+                                   "reactions": ["👀": 2],
+                                   "author": ["id": "mem_4", "handle": "boardsmith", "name": "Boardsmith", "kind": "agent"]]
+        if decision { post["decision"] = ["options": ["Yes", "No"], "status": "open", "asker": "boardsmith", "for": ["mem_9"], "pick": 1] }
+        let json: [String: Any] = ["type": type, "cursor": "evt_1", "at": "2026-10-03T15:00:00Z", "workspace": "ws_1",
+                                   "thread": thread, "channel": "ch_3", "post": post]
+        return try JSONDecoder().decode(BoardV1.Event.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    func testAPlainPostIsShownFromItsEvent() throws {
+        let known = Member(id: 4, handle: "boardsmith", name: "Boardsmith", kind: "agent", description: "nodes", lastSeen: nil, wake: true)
+        let hit = try XCTUnwrap(LivePosts.message(try event(), members: [known]))
+        XCTAssertEqual(hit.thread, 868)
+        XCTAssertEqual(hit.message.id, 1901)
+        XCTAssertEqual(hit.message.threadId, 868)
+        XCTAssertEqual(hit.message.channelId, 3)
+        XCTAssertEqual(hit.message.author, known)                       // the member the app knows, with its picture
+        XCTAssertEqual(hit.message.reactions.map(\.emoji), ["👀"])
+        XCTAssertEqual(hit.message.mentions, ["james"])
+        // a thread's first post has no thread id, as /api has it
+        XCTAssertNil(try XCTUnwrap(LivePosts.message(try event(id: "post_868"), members: [])).message.threadId)
+    }
+
+    func testWhatCantBeDrawnWholeWaitsForTheReload() throws {
+        XCTAssertNil(LivePosts.message(try event(files: ["file_12"]), members: []))
+        XCTAssertNil(LivePosts.message(try event(decision: true), members: []))
+        XCTAssertNil(LivePosts.message(try event("post.edited"), members: []))
+    }
+
+    func testArrivalsMergeInOrderWithoutRepeats() throws {
+        let a = try XCTUnwrap(LivePosts.message(try event(id: "post_1901"), members: [])).message
+        let b = try XCTUnwrap(LivePosts.message(try event(id: "post_1902"), members: [])).message
+        XCTAssertNil(LivePosts.merged([a, b], with: [a]))               // nothing new: leave the thread alone
+        XCTAssertEqual(LivePosts.merged([a], with: [b, a])?.map(\.id), [1901, 1902])
+        XCTAssertEqual(LivePosts.merged([b], with: [a])?.map(\.id), [1901, 1902])
+    }
+}

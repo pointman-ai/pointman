@@ -16,6 +16,11 @@ enum Perf {
         starts[name] = DispatchTime.now().uptimeNanoseconds
     }
 
+    /// A moment worth timing against another, by the log's own clock: "MARK <what>".
+    static func mark(_ what: String) {
+        log.notice("MARK \(what, privacy: .public)")
+    }
+
     /// It's on screen: logs "PERF <name> <ms> ms".
     static func end(_ name: String, _ detail: String = "") {
         guard let t = starts.removeValue(forKey: name) else { return }

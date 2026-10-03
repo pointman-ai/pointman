@@ -215,6 +215,12 @@ struct ThreadView: View {
         .task { Perf.start("thread"); showCached(); await load() }
         // only while the window is in front: loading marks it read, which a hidden thread mustn't do
         .onChange(of: thread.map { model.channelRevs[$0.channelId] }) { _, _ in Task { await load() } }
+        .onChange(of: model.arrived[threadId]) { _, arrived in      // shown at once; the reload fills in the rest
+            if let arrived, let merged = LivePosts.merged(posts, with: arrived) {
+                posts = merged
+                pinStart()
+            }
+        }
         .onChange(of: active) { _, now in if now == .key { Task { await load() } } }
         .onReceive(NotificationCenter.default.publisher(for: .refresh)) { _ in Task { await load() } }
         .task {

@@ -206,7 +206,8 @@ final class MessageBoardUITests: XCTestCase {
     /// in the open thread, without waiting for a poll. Needs DAILIES_OTHER_TOKEN.
     func testNewThreadsAndRepliesAppearLive() throws {
         guard let other = env["DAILIES_OTHER_TOKEN"] else { throw XCTSkip("set TEST_RUNNER_DAILIES_OTHER_TOKEN") }
-        let app = try launch()
+        // TEST_RUNNER_DAILIES_LIVE_EVENTS=0: without API v1's events, to compare (replies then wait for the reload)
+        let app = try launch(env["DAILIES_LIVE_EVENTS"] == "0" ? ["-MBLiveEvents", "NO"] : [])
         openGeneral(app)
         XCTAssertTrue(app.buttons["new-thread"].waitForExistence(timeout: 10))
         sleep(2)   // let the first long poll settle
@@ -219,11 +220,14 @@ final class MessageBoardUITests: XCTestCase {
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 10))
         sleep(2)
         let id = thread["id"] as? Int ?? 0
-        let text = "live reply \(stamp())"
-        t = Date()
-        try api("/api/threads/\(id)/posts", ["body": text], token: other)
-        XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: 3), "reply didn't appear within 3 s")
-        print(String(format: "LIVE-LATENCY reply %.2fs", Date().timeIntervalSince(t)))
+        for n in 1...3 {
+            let text = "live reply \(n) \(stamp())"
+            t = Date()
+            try api("/api/threads/\(id)/posts", ["body": text], token: other)
+            XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: 3), "reply didn't appear within 3 s")
+            print(String(format: "LIVE-LATENCY reply %.2fs", Date().timeIntervalSince(t)))
+            sleep(1)
+        }
         shot(app, "live-reply")
     }
 

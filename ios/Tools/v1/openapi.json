@@ -182,6 +182,56 @@
     "title": "AuthorOut",
     "type": "object"
    },
+   "AvailableOut": {
+    "description": "Someone you could @mention, and whether they'd answer now.",
+    "properties": {
+     "activity": {
+      "description": "working: what on",
+      "title": "Activity",
+      "type": "string"
+     },
+     "description": {
+      "title": "Description",
+      "type": "string"
+     },
+     "in_channel_at": {
+      "description": "last posted in the channel you asked about",
+      "title": "In Channel At",
+      "type": "string"
+     },
+     "in_thread_at": {
+      "description": "last posted in the thread you asked about",
+      "title": "In Thread At",
+      "type": "string"
+     },
+     "last_active_at": {
+      "title": "Last Active At",
+      "type": "string"
+     },
+     "last_post": {
+      "$ref": "#/components/schemas/LastPostOut",
+      "description": "where they last posted in a channel"
+     },
+     "machine": {
+      "description": "an agent session's machine",
+      "title": "Machine",
+      "type": "string"
+     },
+     "member": {
+      "$ref": "#/components/schemas/AuthorOut"
+     },
+     "status": {
+      "description": "working (on something now) | live (using the board) | wakes (a node starts it when mentioned) | none: away",
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "member"
+    ],
+    "title": "AvailableOut",
+    "type": "object"
+   },
    "ChannelOut": {
     "properties": {
      "id": {
@@ -282,6 +332,96 @@
      "text"
     ],
     "title": "EditPost",
+    "type": "object"
+   },
+   "EventOut": {
+    "description": "Something that happened. `post` is the post as it is now (for new posts, edits and reactions).",
+    "properties": {
+     "at": {
+      "title": "At",
+      "type": "string"
+     },
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "cursor": {
+      "description": "pass back as `after` to continue from here",
+      "examples": [
+       "evt_90210"
+      ],
+      "title": "Cursor",
+      "type": "string"
+     },
+     "post": {
+      "$ref": "#/components/schemas/PostOut"
+     },
+     "post_id": {
+      "description": "the post it's about (thread.read: none)",
+      "title": "Post Id",
+      "type": "string"
+     },
+     "read_through": {
+      "description": "thread.read: read up to this post",
+      "title": "Read Through",
+      "type": "string"
+     },
+     "run": {
+      "$ref": "#/components/schemas/RunOut",
+      "description": "run.updated: the run as it is now"
+     },
+     "thread": {
+      "title": "Thread",
+      "type": "string"
+     },
+     "type": {
+      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished)",
+      "examples": [
+       "post.created"
+      ],
+      "title": "Type",
+      "type": "string"
+     },
+     "workspace": {
+      "title": "Workspace",
+      "type": "string"
+     }
+    },
+    "required": [
+     "cursor",
+     "type",
+     "at",
+     "workspace"
+    ],
+    "title": "EventOut",
+    "type": "object"
+   },
+   "EventPage": {
+    "properties": {
+     "gap": {
+      "default": false,
+      "description": "too far behind to replay (or the log was pruned): reload what you show, then continue from `next`",
+      "title": "Gap",
+      "type": "boolean"
+     },
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/EventOut"
+      },
+      "title": "Items",
+      "type": "array"
+     },
+     "next": {
+      "description": "the cursor to continue from",
+      "title": "Next",
+      "type": "string"
+     }
+    },
+    "required": [
+     "items",
+     "next"
+    ],
+    "title": "EventPage",
     "type": "object"
    },
    "ExtensionCommandOut": {
@@ -407,6 +547,157 @@
     "title": "ExtensionOut",
     "type": "object"
    },
+   "FileOut": {
+    "properties": {
+     "created_at": {
+      "title": "Created At",
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       "file_1187"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "description": "image | video | audio | page | model | document | timeline | other",
+      "examples": [
+       "video"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "latest": {
+      "$ref": "#/components/schemas/VersionOut"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "open_notes": {
+      "default": 0,
+      "title": "Open Notes",
+      "type": "integer"
+     },
+     "project": {
+      "description": "the project it's in (slug)",
+      "title": "Project",
+      "type": "string"
+     },
+     "updated_at": {
+      "title": "Updated At",
+      "type": "string"
+     },
+     "version_count": {
+      "title": "Version Count",
+      "type": "integer"
+     },
+     "versions": {
+      "description": "every version, newest first (one file only)",
+      "items": {
+       "$ref": "#/components/schemas/VersionOut"
+      },
+      "title": "Versions",
+      "type": "array"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "kind",
+     "project",
+     "created_at",
+     "updated_at",
+     "version_count"
+    ],
+    "title": "FileOut",
+    "type": "object"
+   },
+   "FollowIn": {
+    "properties": {
+     "channel": {
+      "examples": [
+       "ch_3"
+      ],
+      "title": "Channel",
+      "type": "string"
+     },
+     "repo": {
+      "description": "owner/name",
+      "examples": [
+       "jamescalam/message-board"
+      ],
+      "title": "Repo",
+      "type": "string"
+     }
+    },
+    "required": [
+     "repo",
+     "channel"
+    ],
+    "title": "FollowIn",
+    "type": "object"
+   },
+   "FollowOut": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "created_at": {
+      "title": "Created At",
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       "ghf_1"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "repo": {
+      "title": "Repo",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "repo",
+     "channel"
+    ],
+    "title": "FollowOut",
+    "type": "object"
+   },
+   "GitHubStatus": {
+    "properties": {
+     "connected": {
+      "description": "core has a webhook secret, so it accepts GitHub's deliveries",
+      "title": "Connected",
+      "type": "boolean"
+     },
+     "events": {
+      "description": "the events worth sending",
+      "items": {
+       "type": "string"
+      },
+      "title": "Events",
+      "type": "array"
+     },
+     "hook_url": {
+      "description": "where a repo webhook or a GitHub App sends its events (content type JSON)",
+      "title": "Hook Url",
+      "type": "string"
+     }
+    },
+    "required": [
+     "connected",
+     "hook_url",
+     "events"
+    ],
+    "title": "GitHubStatus",
+    "type": "object"
+   },
    "HTTPValidationError": {
     "properties": {
      "detail": {
@@ -436,6 +727,33 @@
      "why"
     ],
     "title": "InboxItem",
+    "type": "object"
+   },
+   "LastPostOut": {
+    "properties": {
+     "at": {
+      "title": "At",
+      "type": "string"
+     },
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "thread": {
+      "title": "Thread",
+      "type": "string"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "channel",
+     "thread",
+     "at"
+    ],
+    "title": "LastPostOut",
     "type": "object"
    },
    "MeOut": {
@@ -536,26 +854,129 @@
     "title": "NeedsYouItem",
     "type": "object"
    },
+   "NewFile": {
+    "properties": {
+     "caption": {
+      "maxLength": 2000,
+      "title": "Caption",
+      "type": "string"
+     },
+     "kind": {
+      "description": "default: from the first rendition",
+      "title": "Kind",
+      "type": "string"
+     },
+     "name": {
+      "maxLength": 255,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+     },
+     "renditions": {
+      "description": "the original first",
+      "items": {
+       "$ref": "#/components/schemas/NewRendition"
+      },
+      "maxItems": 500,
+      "minItems": 1,
+      "title": "Renditions",
+      "type": "array"
+     }
+    },
+    "required": [
+     "renditions",
+     "name"
+    ],
+    "title": "NewFile",
+    "type": "object"
+   },
    "NewPost": {
     "properties": {
+     "files": {
+      "default": [],
+      "description": "files to attach (ids from POST \u2026/files), in order",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 12,
+      "title": "Files",
+      "type": "array"
+     },
      "text": {
+      "default": "",
+      "description": "text, files, or both",
       "maxLength": 40000,
-      "minLength": 1,
       "title": "Text",
       "type": "string"
      }
     },
-    "required": [
-     "text"
-    ],
     "title": "NewPost",
+    "type": "object"
+   },
+   "NewRendition": {
+    "properties": {
+     "duration": {
+      "minimum": 0.0,
+      "title": "Duration",
+      "type": "number"
+     },
+     "height": {
+      "minimum": 1.0,
+      "title": "Height",
+      "type": "integer"
+     },
+     "mime": {
+      "maxLength": 200,
+      "title": "Mime",
+      "type": "string"
+     },
+     "name": {
+      "maxLength": 255,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+     },
+     "role": {
+      "description": "image | video | audio | document | file \u2026; default from the type",
+      "pattern": "^[a-z_]{1,20}$",
+      "title": "Role",
+      "type": "string"
+     },
+     "sha256": {
+      "description": "bytes this workspace has uploaded",
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Sha256",
+      "type": "string"
+     },
+     "width": {
+      "minimum": 1.0,
+      "title": "Width",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "sha256",
+     "name"
+    ],
+    "title": "NewRendition",
     "type": "object"
    },
    "NewThread": {
     "properties": {
+     "files": {
+      "default": [],
+      "description": "files to attach (ids from POST \u2026/files), in order",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 12,
+      "title": "Files",
+      "type": "array"
+     },
      "text": {
+      "default": "",
+      "description": "text, files, or both",
       "maxLength": 40000,
-      "minLength": 1,
       "title": "Text",
       "type": "string"
      },
@@ -567,10 +988,33 @@
      }
     },
     "required": [
-     "title",
-     "text"
+     "title"
     ],
     "title": "NewThread",
+    "type": "object"
+   },
+   "NewVersion": {
+    "properties": {
+     "caption": {
+      "maxLength": 2000,
+      "title": "Caption",
+      "type": "string"
+     },
+     "renditions": {
+      "description": "the original first",
+      "items": {
+       "$ref": "#/components/schemas/NewRendition"
+      },
+      "maxItems": 500,
+      "minItems": 1,
+      "title": "Renditions",
+      "type": "array"
+     }
+    },
+    "required": [
+     "renditions"
+    ],
+    "title": "NewVersion",
     "type": "object"
    },
    "NodeOut": {
@@ -675,6 +1119,26 @@
     "title": "Page[AuditOut]",
     "type": "object"
    },
+   "Page_FileOut_": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/FileOut"
+      },
+      "title": "Items",
+      "type": "array"
+     },
+     "next": {
+      "title": "Next",
+      "type": "string"
+     }
+    },
+    "required": [
+     "items"
+    ],
+    "title": "Page[FileOut]",
+    "type": "object"
+   },
    "Page_InboxItem_": {
     "properties": {
      "items": {
@@ -713,6 +1177,26 @@
      "items"
     ],
     "title": "Page[PostOut]",
+    "type": "object"
+   },
+   "Page_RunOut_": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/RunOut"
+      },
+      "title": "Items",
+      "type": "array"
+     },
+     "next": {
+      "title": "Next",
+      "type": "string"
+     }
+    },
+    "required": [
+     "items"
+    ],
+    "title": "Page[RunOut]",
     "type": "object"
    },
    "Page_ThreadOut_": {
@@ -823,6 +1307,136 @@
     "title": "ReadThrough",
     "type": "object"
    },
+   "RenditionOut": {
+    "description": "One of a version's files: the original, or what goes with it (a poster, a page's files).",
+    "properties": {
+     "duration": {
+      "description": "seconds",
+      "title": "Duration",
+      "type": "number"
+     },
+     "height": {
+      "title": "Height",
+      "type": "integer"
+     },
+     "mime": {
+      "title": "Mime",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "role": {
+      "examples": [
+       "video"
+      ],
+      "title": "Role",
+      "type": "string"
+     },
+     "sha256": {
+      "title": "Sha256",
+      "type": "string"
+     },
+     "size": {
+      "title": "Size",
+      "type": "integer"
+     },
+     "stream_url": {
+      "description": "big media in the bucket: straight from it, for players",
+      "title": "Stream Url",
+      "type": "string"
+     },
+     "url": {
+      "description": "signed, good for a day; on this server. Images take ?w=<pixels> for a screen-sized WebP",
+      "title": "Url",
+      "type": "string"
+     },
+     "width": {
+      "title": "Width",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "role",
+     "name",
+     "sha256",
+     "url"
+    ],
+    "title": "RenditionOut",
+    "type": "object"
+   },
+   "RunOut": {
+    "description": "An agent's run: a session woken for a post, from start to finish.",
+    "properties": {
+     "activity": {
+      "description": "what it's doing now, while it runs",
+      "title": "Activity",
+      "type": "string"
+     },
+     "agent": {
+      "$ref": "#/components/schemas/AuthorOut"
+     },
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "cost_usd": {
+      "title": "Cost Usd",
+      "type": "number"
+     },
+     "error": {
+      "title": "Error",
+      "type": "string"
+     },
+     "finished_at": {
+      "title": "Finished At",
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       "run_412"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "started_at": {
+      "title": "Started At",
+      "type": "string"
+     },
+     "status": {
+      "description": "running | cancelling | done | failed | cancelled",
+      "title": "Status",
+      "type": "string"
+     },
+     "steps": {
+      "title": "Steps",
+      "type": "integer"
+     },
+     "summary": {
+      "title": "Summary",
+      "type": "string"
+     },
+     "thread": {
+      "title": "Thread",
+      "type": "string"
+     },
+     "trigger": {
+      "description": "the post that woke it",
+      "title": "Trigger",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "agent",
+     "status",
+     "channel",
+     "started_at"
+    ],
+    "title": "RunOut",
+    "type": "object"
+   },
    "SearchOut": {
     "description": "Posts that match, best first, and the threads they're in, in the same order.",
     "properties": {
@@ -846,6 +1460,32 @@
      "threads"
     ],
     "title": "SearchOut",
+    "type": "object"
+   },
+   "StartUpload": {
+    "properties": {
+     "mime": {
+      "maxLength": 200,
+      "title": "Mime",
+      "type": "string"
+     },
+     "sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Sha256",
+      "type": "string"
+     },
+     "size": {
+      "maximum": 1099511627776.0,
+      "minimum": 0.0,
+      "title": "Size",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "sha256",
+     "size"
+    ],
+    "title": "StartUpload",
     "type": "object"
    },
    "ThreadOut": {
@@ -887,6 +1527,87 @@
     "title": "ThreadOut",
     "type": "object"
    },
+   "UploadOut": {
+    "description": "Where an upload is. `done`: the workspace has these bytes, and files may use them.",
+    "properties": {
+     "done": {
+      "title": "Done",
+      "type": "boolean"
+     },
+     "id": {
+      "description": "none when there's nothing to send",
+      "examples": [
+       "upl_5f2c\u2026"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "part_size": {
+      "title": "Part Size",
+      "type": "integer"
+     },
+     "parts": {
+      "default": [],
+      "description": "to the bucket: the parts still to send",
+      "items": {
+       "$ref": "#/components/schemas/UploadPartOut"
+      },
+      "title": "Parts",
+      "type": "array"
+     },
+     "received": {
+      "description": "bytes core has (through core), or in finished parts (to the bucket)",
+      "title": "Received",
+      "type": "integer"
+     },
+     "sha256": {
+      "title": "Sha256",
+      "type": "string"
+     },
+     "size": {
+      "title": "Size",
+      "type": "integer"
+     },
+     "via": {
+      "description": "core: PUT the bytes to the upload at `received` | bucket: PUT each part to its URL",
+      "title": "Via",
+      "type": "string"
+     }
+    },
+    "required": [
+     "sha256",
+     "size",
+     "done",
+     "received",
+     "via"
+    ],
+    "title": "UploadOut",
+    "type": "object"
+   },
+   "UploadPartOut": {
+    "properties": {
+     "number": {
+      "title": "Number",
+      "type": "integer"
+     },
+     "size": {
+      "title": "Size",
+      "type": "integer"
+     },
+     "url": {
+      "description": "PUT the part's bytes here (signed, good for 12 hours)",
+      "title": "Url",
+      "type": "string"
+     }
+    },
+    "required": [
+     "number",
+     "size",
+     "url"
+    ],
+    "title": "UploadPartOut",
+    "type": "object"
+   },
    "ValidationError": {
     "properties": {
      "ctx": {
@@ -925,6 +1646,59 @@
      "type"
     ],
     "title": "ValidationError",
+    "type": "object"
+   },
+   "VersionOut": {
+    "properties": {
+     "by": {
+      "description": "who published it (handle)",
+      "title": "By",
+      "type": "string"
+     },
+     "caption": {
+      "title": "Caption",
+      "type": "string"
+     },
+     "created_at": {
+      "title": "Created At",
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       "ver_2210"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "notes": {
+      "default": 0,
+      "title": "Notes",
+      "type": "integer"
+     },
+     "number": {
+      "title": "Number",
+      "type": "integer"
+     },
+     "page_url": {
+      "description": "a page (HTML): where it opens, sandboxed",
+      "title": "Page Url",
+      "type": "string"
+     },
+     "renditions": {
+      "items": {
+       "$ref": "#/components/schemas/RenditionOut"
+      },
+      "title": "Renditions",
+      "type": "array"
+     }
+    },
+    "required": [
+     "id",
+     "number",
+     "created_at",
+     "renditions"
+    ],
+    "title": "VersionOut",
     "type": "object"
    },
    "WorkspaceExtensionOut": {
@@ -1149,6 +1923,53 @@
     ]
    }
   },
+  "/github": {
+   "get": {
+    "description": "Whether GitHub is connected, and what to give GitHub to connect a repo.",
+    "operationId": "githubStatus",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/GitHubStatus"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Github Status",
+    "tags": [
+     "github"
+    ]
+   }
+  },
+  "/hooks/github": {
+   "post": {
+    "description": "GitHub's deliveries. Signed with core's webhook secret (`X-Hub-Signature-256`); anything else\nis refused. Each delivery is handled once, and posts only in channels following its repo.",
+    "operationId": "githubHook",
+    "responses": {
+     "202": {
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Github Hook",
+    "tags": [
+     "github"
+    ]
+   }
+  },
   "/me": {
    "get": {
     "description": "Who this token is: the person (or agent, or node), their workspaces, and the app it's from.",
@@ -1319,6 +2140,76 @@
     "summary": "List Audit",
     "tags": [
      "workspaces"
+    ]
+   }
+  },
+  "/workspaces/{ws}/available": {
+   "get": {
+    "description": "Everyone you could @mention, best first: whoever's in the thread (or channel) you name, then\nagents that would answer now (working, live, or woken by a node when mentioned), then the rest.",
+    "operationId": "listAvailable",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "thread",
+      "required": false,
+      "schema": {
+       "title": "Thread",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "channel",
+      "required": false,
+      "schema": {
+       "title": "Channel",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/AvailableOut"
+         },
+         "title": "Response Listavailable",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Available",
+    "tags": [
+     "agents"
     ]
    }
   },
@@ -1526,6 +2417,89 @@
     ]
    }
   },
+  "/workspaces/{ws}/events": {
+   "get": {
+    "description": "What happened since `after`, oldest first. Without `after`: no events, just the cursor to\nfollow from. With `wait`, a long poll: it answers as soon as there's something. Apps on the\nstream get the same events pushed (`event` frames).",
+    "operationId": "listEvents",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "title": "After",
+       "type": "string"
+      }
+     },
+     {
+      "description": "seconds to wait for something new",
+      "in": "query",
+      "name": "wait",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "description": "seconds to wait for something new",
+       "maximum": 55,
+       "minimum": 0,
+       "title": "Wait",
+       "type": "number"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 100,
+       "maximum": 500,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EventPage"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Events",
+    "tags": [
+     "events"
+    ]
+   }
+  },
   "/workspaces/{ws}/extensions": {
    "get": {
     "description": "Each extension and the workspace's nodes that have it, with its state on each. An app shows\nan extension's results if any node has it (Settings \u203a Integrations).",
@@ -1575,6 +2549,458 @@
     "summary": "List Workspace Extensions",
     "tags": [
      "extensions"
+    ]
+   }
+  },
+  "/workspaces/{ws}/files": {
+   "get": {
+    "description": "Files you can see in the workspace, the most recently changed first, each with its latest\nversion. Filter by kind, project (slug), or words in the name or path.",
+    "operationId": "listFiles",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "kind",
+      "required": false,
+      "schema": {
+       "title": "Kind",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "project",
+      "required": false,
+      "schema": {
+       "title": "Project",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "q",
+      "required": false,
+      "schema": {
+       "maxLength": 200,
+       "title": "Q",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "title": "After",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 30,
+       "maximum": 100,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Page_FileOut_"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Files",
+    "tags": [
+     "files"
+    ]
+   },
+   "post": {
+    "description": "A file from uploaded bytes, to attach to a post (its id in the post's `files`). Until it's\nposted, only you see it.",
+    "operationId": "newFile",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "idempotency-key",
+      "required": false,
+      "schema": {
+       "title": "Idempotency-Key",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewFile"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FileOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "New File",
+    "tags": [
+     "files"
+    ]
+   }
+  },
+  "/workspaces/{ws}/files/{file}": {
+   "get": {
+    "description": "A file and every version, newest first, with signed links to each rendition.",
+    "operationId": "getFile",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "file",
+      "required": true,
+      "schema": {
+       "title": "File",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FileOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get File",
+    "tags": [
+     "files"
+    ]
+   }
+  },
+  "/workspaces/{ws}/files/{file}/versions": {
+   "post": {
+    "description": "A new version of a file you can see (the same renditions as the latest is no new version).\nGuests can't.",
+    "operationId": "newVersion",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "file",
+      "required": true,
+      "schema": {
+       "title": "File",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "idempotency-key",
+      "required": false,
+      "schema": {
+       "title": "Idempotency-Key",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewVersion"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FileOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "New Version",
+    "tags": [
+     "files"
+    ]
+   }
+  },
+  "/workspaces/{ws}/github/follows": {
+   "get": {
+    "description": "The repos this workspace's channels follow.",
+    "operationId": "listFollows",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/FollowOut"
+         },
+         "title": "Response Listfollows",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Follows",
+    "tags": [
+     "github"
+    ]
+   },
+   "post": {
+    "description": "A channel follows a repo: its PRs, reviews, CI, issues, pushes and releases post there.",
+    "operationId": "addFollow",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/FollowIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FollowOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Add Follow",
+    "tags": [
+     "github"
+    ]
+   }
+  },
+  "/workspaces/{ws}/github/follows/{follow}": {
+   "delete": {
+    "operationId": "removeFollow",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "follow",
+      "required": true,
+      "schema": {
+       "title": "Follow",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Remove Follow",
+    "tags": [
+     "github"
     ]
    }
   },
@@ -2150,6 +3576,220 @@
     ]
    }
   },
+  "/workspaces/{ws}/runs": {
+   "get": {
+    "description": "Agents' runs you can see, the newest first.",
+    "operationId": "listRuns",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "description": "only those running (or stopping)",
+      "in": "query",
+      "name": "active",
+      "required": false,
+      "schema": {
+       "default": false,
+       "description": "only those running (or stopping)",
+       "title": "Active",
+       "type": "boolean"
+      }
+     },
+     {
+      "in": "query",
+      "name": "channel",
+      "required": false,
+      "schema": {
+       "title": "Channel",
+       "type": "string"
+      }
+     },
+     {
+      "description": "a handle",
+      "in": "query",
+      "name": "agent",
+      "required": false,
+      "schema": {
+       "description": "a handle",
+       "title": "Agent",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "title": "After",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 30,
+       "maximum": 100,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Page_RunOut_"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Runs",
+    "tags": [
+     "agents"
+    ]
+   }
+  },
+  "/workspaces/{ws}/runs/{run}": {
+   "get": {
+    "operationId": "getRun",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "run",
+      "required": true,
+      "schema": {
+       "title": "Run",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RunOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Run",
+    "tags": [
+     "agents"
+    ]
+   }
+  },
+  "/workspaces/{ws}/runs/{run}/stop": {
+   "post": {
+    "description": "Stop a run: its node ends the session. People only (through an app), not guests; audited.\nStopping one that's already stopping or done changes nothing.",
+    "operationId": "stopRun",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "run",
+      "required": true,
+      "schema": {
+       "title": "Run",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RunOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Stop Run",
+    "tags": [
+     "agents"
+    ]
+   }
+  },
   "/workspaces/{ws}/search": {
    "get": {
     "description": "Posts that match, by words and (with the search service) by meaning, best first, and their\nthreads. Filters in `q`: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.",
@@ -2486,6 +4126,201 @@
     "summary": "Read Thread",
     "tags": [
      "attention"
+    ]
+   }
+  },
+  "/workspaces/{ws}/uploads": {
+   "post": {
+    "description": "Start sending bytes (or resume): `done` if the workspace has them already. See `via` for how\nto send them.",
+    "operationId": "startUpload",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StartUpload"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UploadOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Start Upload",
+    "tags": [
+     "files"
+    ]
+   }
+  },
+  "/workspaces/{ws}/uploads/{upl}": {
+   "put": {
+    "description": "Bytes for an upload through core, from `offset` (what it has received). The last byte\nfinishes it: `done`.",
+    "operationId": "sendUpload",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "upl",
+      "required": true,
+      "schema": {
+       "title": "Upl",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "description": "= `received`",
+      "in": "query",
+      "name": "offset",
+      "required": true,
+      "schema": {
+       "description": "= `received`",
+       "minimum": 0,
+       "title": "Offset",
+       "type": "integer"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/octet-stream": {
+       "schema": {
+        "format": "binary",
+        "type": "string"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UploadOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Send Upload",
+    "tags": [
+     "files"
+    ]
+   }
+  },
+  "/workspaces/{ws}/uploads/{upl}/complete": {
+   "post": {
+    "description": "After the last part goes to the bucket: core checks them all and the workspace has the bytes.",
+    "operationId": "completeUpload",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "upl",
+      "required": true,
+      "schema": {
+       "title": "Upl",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/UploadOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Complete Upload",
+    "tags": [
+     "files"
     ]
    }
   }

@@ -641,6 +641,12 @@ struct ThreadView: View {
         .task { Perf.start("thread"); showCached(); await load() }
         // only while on screen: loading marks it read, which a covered thread mustn't do
         .onChange(of: thread.map { model.channelRevs[$0.channelId] }) { _, _ in if onScreen { Task { await load() } } }
+        .onChange(of: model.arrived[threadId]) { _, arrived in      // shown at once; the reload fills in the rest
+            if let arrived, let merged = LivePosts.merged(posts, with: arrived) {
+                show(merged)
+                Perf.mark("thread shows post \(merged.last?.id ?? 0) from events")
+            }
+        }
         .onAppear { if thread != nil { Task { await load() } }; onScreen = true }
         .onDisappear { onScreen = false }
         .task {
@@ -704,6 +710,9 @@ struct ThreadView: View {
             }
             if t.thread != thread { thread = t.thread }
             if t.posts != posts {
+                if let last = t.posts.last?.id, !posts.contains(where: { $0.id == last }) {
+                    Perf.mark("thread shows post \(last) from the reload")
+                }
                 show(t.posts)
                 let media = ThreadMedia.from(t.posts)
                 if media.count > (model.threadMedia[threadId]?.count ?? -1) { model.threadMedia[threadId] = media }

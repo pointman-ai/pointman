@@ -82,6 +82,7 @@ struct MainTabs: View {
                 tick += 1
             }
         }
+        .task { await model.followEvents() }        // others' posts the moment they're written
         .onChange(of: phase) { _, new in
             if new == .active { Task { await model.refreshBoard() } }
         }

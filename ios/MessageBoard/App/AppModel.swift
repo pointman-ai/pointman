@@ -88,6 +88,9 @@ final class AppModel {
     @ObservationIgnored private var nodesMissingAt: Date?
     /// this app's workspace on API v1 (GET /v1/me), once known
     @ObservationIgnored private var workspace: String?
+    /// others' new posts as they arrive on API v1's events, by thread (Support/LivePosts.swift)
+    var arrived: [Int: [Message]] = [:]
+    @ObservationIgnored private var eventCursor: String?
 
     /// This app's workspace on API v1: asked of core once (GET /v1/me), then kept.
     func workspaceID(_ v1: BoardV1) async throws -> String? {
@@ -252,6 +255,42 @@ final class AppModel {
         } catch {
             if case APIError.http(404, _) = error { liveUpdates = false }   // an older server: poll instead
             return false
+        }
+    }
+
+    /// Follows API v1's events while the app runs: someone's new post goes to `arrived` the moment
+    /// it's written, for the open thread to show. Returns when this core has no events (an older one).
+    func followEvents() async {
+        // a switch to fall back to reloads alone (`defaults write … MBLiveEvents -bool NO`, or -MBLiveEvents NO)
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "MBLiveEvents") != nil && !defaults.bool(forKey: "MBLiveEvents") { return }
+        var pause = 2.0
+        while !Task.isCancelled {
+            guard let api else {
+                try? await Task.sleep(for: .seconds(5))
+                continue
+            }
+            let v1 = BoardV1.following(api)
+            do {
+                guard let ws = try await workspaceID(BoardV1(api)) else { return }
+                let page = try await v1.events(in: ws, after: eventCursor, wait: BoardV1.maxWait)
+                let starting = eventCursor == nil
+                eventCursor = page.next ?? eventCursor
+                pause = 2
+                if starting || page.gap { continue }     // from now on; a gap is caught up by the reloads
+                for e in page.items {
+                    guard let post = LivePosts.message(e, members: members), post.message.author?.id != me?.id else { continue }
+                    Perf.mark("post \(post.message.id) arrived on events")
+                    var list = arrived[post.thread] ?? []
+                    if !list.contains(where: { $0.id == post.message.id }) { list.append(post.message) }
+                    arrived[post.thread] = Array(list.suffix(LivePosts.keep))
+                }
+            } catch let e as BoardV1.Failure where e.status == 404 {
+                return                                   // a core without API v1
+            } catch {
+                try? await Task.sleep(for: .seconds(pause))
+                pause = min(pause * 2, 60)
+            }
         }
     }
 

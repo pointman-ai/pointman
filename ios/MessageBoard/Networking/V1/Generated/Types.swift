@@ -33,6 +33,21 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /extensions`.
     /// - Remark: Generated from `#/paths//extensions/get(listExtensions)`.
     func listExtensions(_ input: Operations.ListExtensions.Input) async throws -> Operations.ListExtensions.Output
+    /// Github Status
+    ///
+    /// Whether GitHub is connected, and what to give GitHub to connect a repo.
+    ///
+    /// - Remark: HTTP `GET /github`.
+    /// - Remark: Generated from `#/paths//github/get(githubStatus)`.
+    func githubStatus(_ input: Operations.GithubStatus.Input) async throws -> Operations.GithubStatus.Output
+    /// Github Hook
+    ///
+    /// GitHub's deliveries. Signed with core's webhook secret (`X-Hub-Signature-256`); anything else
+    /// is refused. Each delivery is handled once, and posts only in channels following its repo.
+    ///
+    /// - Remark: HTTP `POST /hooks/github`.
+    /// - Remark: Generated from `#/paths//hooks/github/post(githubHook)`.
+    func githubHook(_ input: Operations.GithubHook.Input) async throws -> Operations.GithubHook.Output
     /// Me
     ///
     /// Who this token is: the person (or agent, or node), their workspaces, and the app it's from.
@@ -58,6 +73,14 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/audit`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/audit/get(listAudit)`.
     func listAudit(_ input: Operations.ListAudit.Input) async throws -> Operations.ListAudit.Output
+    /// List Available
+    ///
+    /// Everyone you could @mention, best first: whoever's in the thread (or channel) you name, then
+    /// agents that would answer now (working, live, or woken by a node when mentioned), then the rest.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/available`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/available/get(listAvailable)`.
+    func listAvailable(_ input: Operations.ListAvailable.Input) async throws -> Operations.ListAvailable.Output
     /// List Channels
     ///
     /// Channels you can see in the workspace, and your DMs, most recently active first.
@@ -79,6 +102,15 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/channels/{ch}/threads`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/threads/post(newThread)`.
     func newThread(_ input: Operations.NewThread.Input) async throws -> Operations.NewThread.Output
+    /// List Events
+    ///
+    /// What happened since `after`, oldest first. Without `after`: no events, just the cursor to
+    /// follow from. With `wait`, a long poll: it answers as soon as there's something. Apps on the
+    /// stream get the same events pushed (`event` frames).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/events`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/events/get(listEvents)`.
+    func listEvents(_ input: Operations.ListEvents.Input) async throws -> Operations.ListEvents.Output
     /// List Workspace Extensions
     ///
     /// Each extension and the workspace's nodes that have it, with its state on each. An app shows
@@ -87,6 +119,56 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/extensions`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/get(listWorkspaceExtensions)`.
     func listWorkspaceExtensions(_ input: Operations.ListWorkspaceExtensions.Input) async throws -> Operations.ListWorkspaceExtensions.Output
+    /// List Files
+    ///
+    /// Files you can see in the workspace, the most recently changed first, each with its latest
+    /// version. Filter by kind, project (slug), or words in the name or path.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/files`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/get(listFiles)`.
+    func listFiles(_ input: Operations.ListFiles.Input) async throws -> Operations.ListFiles.Output
+    /// New File
+    ///
+    /// A file from uploaded bytes, to attach to a post (its id in the post's `files`). Until it's
+    /// posted, only you see it.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/files`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/post(newFile)`.
+    func newFile(_ input: Operations.NewFile.Input) async throws -> Operations.NewFile.Output
+    /// Get File
+    ///
+    /// A file and every version, newest first, with signed links to each rendition.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/files/{file}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/get(getFile)`.
+    func getFile(_ input: Operations.GetFile.Input) async throws -> Operations.GetFile.Output
+    /// New Version
+    ///
+    /// A new version of a file you can see (the same renditions as the latest is no new version).
+    /// Guests can't.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/files/{file}/versions`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/versions/post(newVersion)`.
+    func newVersion(_ input: Operations.NewVersion.Input) async throws -> Operations.NewVersion.Output
+    /// List Follows
+    ///
+    /// The repos this workspace's channels follow.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/github/follows`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/follows/get(listFollows)`.
+    func listFollows(_ input: Operations.ListFollows.Input) async throws -> Operations.ListFollows.Output
+    /// Add Follow
+    ///
+    /// A channel follows a repo: its PRs, reviews, CI, issues, pushes and releases post there.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/github/follows`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/follows/post(addFollow)`.
+    func addFollow(_ input: Operations.AddFollow.Input) async throws -> Operations.AddFollow.Output
+    /// Remove Follow
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/github/follows/{follow}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/follows/{follow}/delete(removeFollow)`.
+    func removeFollow(_ input: Operations.RemoveFollow.Input) async throws -> Operations.RemoveFollow.Output
     /// List Inbox
     ///
     /// What's for you, newest first: mentions, DMs, and replies in threads you're in.
@@ -157,6 +239,26 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /workspaces/{ws}/posts/{post}/reactions/{emoji}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/reactions/{emoji}/delete(removeReaction)`.
     func removeReaction(_ input: Operations.RemoveReaction.Input) async throws -> Operations.RemoveReaction.Output
+    /// List Runs
+    ///
+    /// Agents' runs you can see, the newest first.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/runs`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/runs/get(listRuns)`.
+    func listRuns(_ input: Operations.ListRuns.Input) async throws -> Operations.ListRuns.Output
+    /// Get Run
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/runs/{run}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/runs/{run}/get(getRun)`.
+    func getRun(_ input: Operations.GetRun.Input) async throws -> Operations.GetRun.Output
+    /// Stop Run
+    ///
+    /// Stop a run: its node ends the session. People only (through an app), not guests; audited.
+    /// Stopping one that's already stopping or done changes nothing.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/runs/{run}/stop`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/runs/{run}/stop/post(stopRun)`.
+    func stopRun(_ input: Operations.StopRun.Input) async throws -> Operations.StopRun.Output
     /// Search
     ///
     /// Posts that match, by words and (with the search service) by meaning, best first, and their
@@ -191,6 +293,29 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/threads/{thr}/read`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/read/post(readThread)`.
     func readThread(_ input: Operations.ReadThread.Input) async throws -> Operations.ReadThread.Output
+    /// Start Upload
+    ///
+    /// Start sending bytes (or resume): `done` if the workspace has them already. See `via` for how
+    /// to send them.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/uploads`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/uploads/post(startUpload)`.
+    func startUpload(_ input: Operations.StartUpload.Input) async throws -> Operations.StartUpload.Output
+    /// Send Upload
+    ///
+    /// Bytes for an upload through core, from `offset` (what it has received). The last byte
+    /// finishes it: `done`.
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/uploads/{upl}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/uploads/{upl}/put(sendUpload)`.
+    func sendUpload(_ input: Operations.SendUpload.Input) async throws -> Operations.SendUpload.Output
+    /// Complete Upload
+    ///
+    /// After the last part goes to the bucket: core checks them all and the workspace has the bytes.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/uploads/{upl}/complete`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/uploads/{upl}/complete/post(completeUpload)`.
+    func completeUpload(_ input: Operations.CompleteUpload.Input) async throws -> Operations.CompleteUpload.Output
 }
 
 /// Convenience overloads for operation inputs.
@@ -228,6 +353,25 @@ extension APIProtocol {
     /// - Remark: Generated from `#/paths//extensions/get(listExtensions)`.
     internal func listExtensions(headers: Operations.ListExtensions.Input.Headers = .init()) async throws -> Operations.ListExtensions.Output {
         try await listExtensions(Operations.ListExtensions.Input(headers: headers))
+    }
+    /// Github Status
+    ///
+    /// Whether GitHub is connected, and what to give GitHub to connect a repo.
+    ///
+    /// - Remark: HTTP `GET /github`.
+    /// - Remark: Generated from `#/paths//github/get(githubStatus)`.
+    internal func githubStatus(headers: Operations.GithubStatus.Input.Headers = .init()) async throws -> Operations.GithubStatus.Output {
+        try await githubStatus(Operations.GithubStatus.Input(headers: headers))
+    }
+    /// Github Hook
+    ///
+    /// GitHub's deliveries. Signed with core's webhook secret (`X-Hub-Signature-256`); anything else
+    /// is refused. Each delivery is handled once, and posts only in channels following its repo.
+    ///
+    /// - Remark: HTTP `POST /hooks/github`.
+    /// - Remark: Generated from `#/paths//hooks/github/post(githubHook)`.
+    internal func githubHook(headers: Operations.GithubHook.Input.Headers = .init()) async throws -> Operations.GithubHook.Output {
+        try await githubHook(Operations.GithubHook.Input(headers: headers))
     }
     /// Me
     ///
@@ -271,6 +415,24 @@ extension APIProtocol {
         headers: Operations.ListAudit.Input.Headers = .init()
     ) async throws -> Operations.ListAudit.Output {
         try await listAudit(Operations.ListAudit.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// List Available
+    ///
+    /// Everyone you could @mention, best first: whoever's in the thread (or channel) you name, then
+    /// agents that would answer now (working, live, or woken by a node when mentioned), then the rest.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/available`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/available/get(listAvailable)`.
+    internal func listAvailable(
+        path: Operations.ListAvailable.Input.Path,
+        query: Operations.ListAvailable.Input.Query = .init(),
+        headers: Operations.ListAvailable.Input.Headers = .init()
+    ) async throws -> Operations.ListAvailable.Output {
+        try await listAvailable(Operations.ListAvailable.Input(
             path: path,
             query: query,
             headers: headers
@@ -325,6 +487,25 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// List Events
+    ///
+    /// What happened since `after`, oldest first. Without `after`: no events, just the cursor to
+    /// follow from. With `wait`, a long poll: it answers as soon as there's something. Apps on the
+    /// stream get the same events pushed (`event` frames).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/events`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/events/get(listEvents)`.
+    internal func listEvents(
+        path: Operations.ListEvents.Input.Path,
+        query: Operations.ListEvents.Input.Query = .init(),
+        headers: Operations.ListEvents.Input.Headers = .init()
+    ) async throws -> Operations.ListEvents.Output {
+        try await listEvents(Operations.ListEvents.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
     /// List Workspace Extensions
     ///
     /// Each extension and the workspace's nodes that have it, with its state on each. An app shows
@@ -337,6 +518,120 @@ extension APIProtocol {
         headers: Operations.ListWorkspaceExtensions.Input.Headers = .init()
     ) async throws -> Operations.ListWorkspaceExtensions.Output {
         try await listWorkspaceExtensions(Operations.ListWorkspaceExtensions.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// List Files
+    ///
+    /// Files you can see in the workspace, the most recently changed first, each with its latest
+    /// version. Filter by kind, project (slug), or words in the name or path.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/files`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/get(listFiles)`.
+    internal func listFiles(
+        path: Operations.ListFiles.Input.Path,
+        query: Operations.ListFiles.Input.Query = .init(),
+        headers: Operations.ListFiles.Input.Headers = .init()
+    ) async throws -> Operations.ListFiles.Output {
+        try await listFiles(Operations.ListFiles.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// New File
+    ///
+    /// A file from uploaded bytes, to attach to a post (its id in the post's `files`). Until it's
+    /// posted, only you see it.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/files`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/post(newFile)`.
+    internal func newFile(
+        path: Operations.NewFile.Input.Path,
+        headers: Operations.NewFile.Input.Headers = .init(),
+        body: Operations.NewFile.Input.Body
+    ) async throws -> Operations.NewFile.Output {
+        try await newFile(Operations.NewFile.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Get File
+    ///
+    /// A file and every version, newest first, with signed links to each rendition.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/files/{file}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/get(getFile)`.
+    internal func getFile(
+        path: Operations.GetFile.Input.Path,
+        headers: Operations.GetFile.Input.Headers = .init()
+    ) async throws -> Operations.GetFile.Output {
+        try await getFile(Operations.GetFile.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// New Version
+    ///
+    /// A new version of a file you can see (the same renditions as the latest is no new version).
+    /// Guests can't.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/files/{file}/versions`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/versions/post(newVersion)`.
+    internal func newVersion(
+        path: Operations.NewVersion.Input.Path,
+        headers: Operations.NewVersion.Input.Headers = .init(),
+        body: Operations.NewVersion.Input.Body
+    ) async throws -> Operations.NewVersion.Output {
+        try await newVersion(Operations.NewVersion.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// List Follows
+    ///
+    /// The repos this workspace's channels follow.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/github/follows`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/follows/get(listFollows)`.
+    internal func listFollows(
+        path: Operations.ListFollows.Input.Path,
+        headers: Operations.ListFollows.Input.Headers = .init()
+    ) async throws -> Operations.ListFollows.Output {
+        try await listFollows(Operations.ListFollows.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Add Follow
+    ///
+    /// A channel follows a repo: its PRs, reviews, CI, issues, pushes and releases post there.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/github/follows`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/follows/post(addFollow)`.
+    internal func addFollow(
+        path: Operations.AddFollow.Input.Path,
+        headers: Operations.AddFollow.Input.Headers = .init(),
+        body: Operations.AddFollow.Input.Body
+    ) async throws -> Operations.AddFollow.Output {
+        try await addFollow(Operations.AddFollow.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Remove Follow
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/github/follows/{follow}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/follows/{follow}/delete(removeFollow)`.
+    internal func removeFollow(
+        path: Operations.RemoveFollow.Input.Path,
+        headers: Operations.RemoveFollow.Input.Headers = .init()
+    ) async throws -> Operations.RemoveFollow.Output {
+        try await removeFollow(Operations.RemoveFollow.Input(
             path: path,
             headers: headers
         ))
@@ -497,6 +792,52 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// List Runs
+    ///
+    /// Agents' runs you can see, the newest first.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/runs`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/runs/get(listRuns)`.
+    internal func listRuns(
+        path: Operations.ListRuns.Input.Path,
+        query: Operations.ListRuns.Input.Query = .init(),
+        headers: Operations.ListRuns.Input.Headers = .init()
+    ) async throws -> Operations.ListRuns.Output {
+        try await listRuns(Operations.ListRuns.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Get Run
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/runs/{run}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/runs/{run}/get(getRun)`.
+    internal func getRun(
+        path: Operations.GetRun.Input.Path,
+        headers: Operations.GetRun.Input.Headers = .init()
+    ) async throws -> Operations.GetRun.Output {
+        try await getRun(Operations.GetRun.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Stop Run
+    ///
+    /// Stop a run: its node ends the session. People only (through an app), not guests; audited.
+    /// Stopping one that's already stopping or done changes nothing.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/runs/{run}/stop`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/runs/{run}/stop/post(stopRun)`.
+    internal func stopRun(
+        path: Operations.StopRun.Input.Path,
+        headers: Operations.StopRun.Input.Headers = .init()
+    ) async throws -> Operations.StopRun.Output {
+        try await stopRun(Operations.StopRun.Input(
+            path: path,
+            headers: headers
+        ))
+    }
     /// Search
     ///
     /// Posts that match, by words and (with the search service) by meaning, best first, and their
@@ -577,6 +918,59 @@ extension APIProtocol {
             path: path,
             headers: headers,
             body: body
+        ))
+    }
+    /// Start Upload
+    ///
+    /// Start sending bytes (or resume): `done` if the workspace has them already. See `via` for how
+    /// to send them.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/uploads`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/uploads/post(startUpload)`.
+    internal func startUpload(
+        path: Operations.StartUpload.Input.Path,
+        headers: Operations.StartUpload.Input.Headers = .init(),
+        body: Operations.StartUpload.Input.Body
+    ) async throws -> Operations.StartUpload.Output {
+        try await startUpload(Operations.StartUpload.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Send Upload
+    ///
+    /// Bytes for an upload through core, from `offset` (what it has received). The last byte
+    /// finishes it: `done`.
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/uploads/{upl}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/uploads/{upl}/put(sendUpload)`.
+    internal func sendUpload(
+        path: Operations.SendUpload.Input.Path,
+        query: Operations.SendUpload.Input.Query,
+        headers: Operations.SendUpload.Input.Headers = .init(),
+        body: Operations.SendUpload.Input.Body
+    ) async throws -> Operations.SendUpload.Output {
+        try await sendUpload(Operations.SendUpload.Input(
+            path: path,
+            query: query,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Complete Upload
+    ///
+    /// After the last part goes to the bucket: core checks them all and the workspace has the bytes.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/uploads/{upl}/complete`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/uploads/{upl}/complete/post(completeUpload)`.
+    internal func completeUpload(
+        path: Operations.CompleteUpload.Input.Path,
+        headers: Operations.CompleteUpload.Input.Headers = .init()
+    ) async throws -> Operations.CompleteUpload.Output {
+        try await completeUpload(Operations.CompleteUpload.Input(
+            path: path,
+            headers: headers
         ))
     }
 }
