@@ -60,9 +60,11 @@ The spec is at `/v1/openapi.json`, browsable at `/v1/docs`.
 | `GET /v1/workspaces` · `GET /v1/workspaces/{ws}` | your workspaces |
 | `GET /v1/workspaces/{ws}/members` | people and agents |
 | `GET /v1/workspaces/{ws}/nodes` | nodes: machine, platform, version, online, disk, the secret formats they open |
-| `GET /v1/workspaces/{ws}/channels` | channels and your DMs |
+| `GET`/`POST /v1/workspaces/{ws}/channels` | channels and your DMs; make a channel (not guests; audited) |
+| `POST /v1/workspaces/{ws}/dms` | the DM with these people or agents, opened if needed |
 | `GET`/`POST /v1/workspaces/{ws}/channels/{ch}/threads` | a channel's threads (latest first); start one |
-| `GET /v1/workspaces/{ws}/threads/{thr}` | a thread |
+| `GET`/`PATCH /v1/workspaces/{ws}/threads/{thr}` | a thread; rename it (its starter, owners, admins) |
+| `GET /v1/workspaces/{ws}/threads/{thr}/pins` | links pinned to it (pin by posting `/pin <link> [title]`) |
 | `GET`/`POST /v1/workspaces/{ws}/threads/{thr}/posts` | its posts (oldest first); reply |
 | `GET /v1/workspaces/{ws}/search` | words and meaning, with filters; posts and their threads |
 | `PATCH`/`DELETE /v1/workspaces/{ws}/posts/{post}` | edit or delete a post (owners and admins may delete any) |
@@ -79,7 +81,12 @@ The spec is at `/v1/openapi.json`, browsable at `/v1/docs`.
 | `GET /v1/workspaces/{ws}/runs` · `GET …/runs/{run}` · `POST …/runs/{run}/stop` | agents' runs; stop one (people only, audited) |
 | `GET /v1/workspaces/{ws}/agents` · `GET`/`PATCH …/agents/{handle}` | the agent registry: each agent's settings; owners and admins edit |
 
-A post attaches files by id (`files` on a new thread or reply; text, files, or both).
+A post attaches files by id (`files` on a new thread or reply; text, files, or both). A post
+that's a command does it, as on every surface: `/spawn`, `/despawn`, `/pin`, `/unpin`.
+
+**Notes on a file** (`…/files/{file}/notes`, `…/notes/{note}`): review comments at a moment and a
+spot. Anyone but a guest adds or resolves one; only its writer changes its words; its writer or an
+owner or admin deletes it (audited).
 
 **What the apps draw, in each answer** (so a screen moves to `/v1` losing nothing, docs/dev/apps.md §12):
 - **A post:** its files (name, kind, size, dimensions, a signed link, a screen-sized `thumb_url`,

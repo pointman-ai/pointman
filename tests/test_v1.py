@@ -30,7 +30,8 @@ def test_the_spec_is_served_and_names_every_route(env):
               "/workspaces/{ws}/uploads", "/workspaces/{ws}/uploads/{upl}", "/workspaces/{ws}/uploads/{upl}/complete",
               "/workspaces/{ws}/events", "/workspaces/{ws}/available", "/workspaces/{ws}/runs",
               "/workspaces/{ws}/runs/{run}", "/workspaces/{ws}/runs/{run}/stop", "/workspaces/{ws}/agents",
-              "/workspaces/{ws}/agents/{handle}"):
+              "/workspaces/{ws}/agents/{handle}", "/workspaces/{ws}/dms", "/workspaces/{ws}/threads/{thr}/pins",
+              "/workspaces/{ws}/files/{file}/notes", "/workspaces/{ws}/notes/{note}"):
         assert p in paths, p
 
 
@@ -696,3 +697,54 @@ def test_the_agent_registry(env):
     events = c.get("/v1/workspaces/ws_1/events", params={"after": start}, headers=olive).json()["items"]
     agent_events = [e for e in events if e["type"] == "agent.updated"]
     assert len(agent_events) == 2 and agent_events[-1]["agent"]["resident"] and agent_events[-1]["channel"] is None
+
+
+def test_channels_dms_renaming_pins_and_commands(env):
+    c, james, scene = env["client"], env["james"], env["scene"]
+    ch = c.post("/v1/workspaces/ws_1/channels", json={"name": "lookdev", "topic": "how things look"}, headers=james)
+    assert ch.status_code == 201 and ch.json()["name"] == "lookdev" and ch.json()["kind"] == "channel"
+    assert c.post("/v1/workspaces/ws_1/channels", json={"name": "lookdev"}, headers=james).status_code == 400
+    dm = c.post("/v1/workspaces/ws_1/dms", json={"with": ["scene"]}, headers=james).json()
+    assert dm["kind"] == "dm" and dm["members"] == ["scene"]
+    assert c.post("/v1/workspaces/ws_1/dms", json={"with": ["scene"]}, headers=james).json()["id"] == dm["id"]
+    assert c.post("/v1/workspaces/ws_1/dms", json={"with": ["nobody"]}, headers=james).status_code == 404
+    t = c.post(f"/v1/workspaces/ws_1/channels/{ch.json()['id']}/threads", json={"title": "Grade", "text": "warm?"},
+               headers=james).json()
+    # renaming: whoever started it (or an owner or admin)
+    assert c.patch(f"/v1/workspaces/ws_1/threads/{t['id']}", json={"title": "x"}, headers=scene).status_code == 400
+    assert c.patch(f"/v1/workspaces/ws_1/threads/{t['id']}", json={"title": "Grade, take 2"},
+                   headers=james).json()["title"] == "Grade, take 2"
+    # commands work as posts, as on every surface: /pin pins, and the post says so
+    pin = c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts",
+                 json={"text": "/pin https://example.com/lut LUT notes"}, headers=james)
+    assert pin.status_code == 201 and "Pinned" in pin.json()["text"]
+    pins = c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/pins", headers=scene).json()
+    assert pins == [{"url": "https://example.com/lut", "title": "LUT notes", "pinned_by": "james",
+                     "pinned_at": pins[0]["pinned_at"]}]
+    bad = c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": "/pin not-a-link"}, headers=james)
+    assert bad.status_code == 400 and bad.json()["error"]["code"] == "invalid_request"
+
+
+def test_notes_on_files(env):
+    c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
+    up = upload(c, james, png())
+    f = c.post("/v1/workspaces/ws_1/files", json={"name": "shot.png", "renditions": [{"sha256": up["sha256"],
+               "name": "shot.png"}]}, headers=james).json()
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
+                   if ch["name"] == "general")
+    c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Shot", "files": [f["id"]]}, headers=james)
+    n = c.post(f"/v1/workspaces/ws_1/files/{f['id']}/notes", json={"text": "too dark here", "x": 0.4, "y": 0.6},
+               headers=scene)
+    assert n.status_code == 201 and n.json()["author"] == "scene" and n.json()["version"] == f["latest"]["id"]
+    later = c.post(f"/v1/workspaces/ws_1/files/{f['id']}/notes", json={"text": "at 2s", "timecode": 2.0},
+                   headers=james).json()
+    assert [x["text"] for x in c.get(f"/v1/workspaces/ws_1/files/{f['id']}/notes", headers=editor).json()] == \
+        ["at 2s", "too dark here"]
+    # anyone resolves; only the writer changes the words; the writer or an owner deletes
+    assert c.patch(f"/v1/workspaces/ws_1/notes/{n.json()['id']}", json={"resolved": True},
+                   headers=james).json()["resolved"]
+    assert c.patch(f"/v1/workspaces/ws_1/notes/{n.json()['id']}", json={"text": "fine"},
+                   headers=james).status_code == 403
+    assert c.delete(f"/v1/workspaces/ws_1/notes/{later['id']}", headers=scene).status_code == 403
+    assert c.delete(f"/v1/workspaces/ws_1/notes/{n.json()['id']}", headers=james).status_code == 204
+    assert c.get(f"/v1/workspaces/ws_1/files/{f['id']}/notes", headers=editor).json()[0]["text"] == "at 2s"

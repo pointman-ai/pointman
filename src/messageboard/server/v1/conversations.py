@@ -12,12 +12,12 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
-from .. import audit, board, db as core_db, decisions, search as core_search
+from .. import audit, board, db as core_db, decisions, pins, search as core_search, spawning
 from ..renditions import RESIZABLE
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, workspace
 from .models import (Answer, AnswerOut, AnswerResult, AttachedFileOut, AuthorOut, ChannelOut, DecisionOut, EditPost,
-                     InboxItem, InboxPage, LastPostOut, NeedsYouItem, NewPost, NewThread, Page, PostOut, ReactionOut,
-                     ReadThrough, SearchOut, SyncOut, ThreadOut, ThreadRef)
+                     InboxItem, InboxPage, LastPostOut, NeedsYouItem, NewChannel, NewDM, NewPost, NewThread, Page, PinOut,
+                     PostOut, ReactionOut, ReadThrough, SearchOut, SyncOut, ThreadChanges, ThreadOut, ThreadRef)
 
 router = APIRouter()
 IDEMPOTENT_SECONDS = 86400
@@ -222,6 +222,19 @@ def attachable(c: sqlite3.Connection, request: Request, w: Workspace, p, files: 
     return [(file_row(c, request.app.state.ctx, w, p, f)["id"], None) for f in dict.fromkeys(files)]
 
 
+def command(c: sqlite3.Connection, p, text: str, thread_id: int | None, channel_id: int) -> int | None:
+    """A post that's a command does that instead, as on every surface: `/spawn` and `/despawn`
+    (spawning.py), `/pin` and `/unpin` (pins.py). Returns the post it makes, or None for an ordinary
+    post. Inside the caller's transaction."""
+    if spawning.parse_quietly(text) is not None:
+        return spawning.run(c, p.member_id, text, thread_id=thread_id, channel_id=channel_id)
+    if pins.parse(text) is not None:
+        if thread_id is None:
+            raise ApiError(400, "invalid_request", "/pin and /unpin go in a thread: reply with them")
+        return pins.run(c, p.member_id, text, thread_id=thread_id)
+    return None
+
+
 def once(c: sqlite3.Connection, p, key: str | None, make):
     """make() once per Idempotency-Key: a retry with the same key gets the first answer."""
     if key:
@@ -261,6 +274,43 @@ def list_channels(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite
                        if r["latest_thread_id"] else None) for r in rows]
 
 
+def channel_listing(c: sqlite3.Connection, w: Workspace, p, channel_id: int) -> ChannelOut:
+    return next(ch for ch in list_channels(w, p, c) if ch.id == encode("channel", channel_id))
+
+
+@router.post("/workspaces/{ws}/channels", response_model=ChannelOut, status_code=201, tags=["conversations"])
+def new_channel(body: NewChannel, w: Workspace = Depends(workspace), p=Depends(actor),
+                c: sqlite3.Connection = Depends(conn)):
+    """A new channel in the workspace (not for guests)."""
+    if w.role == "guest":
+        raise ApiError(403, "forbidden", "guests can't make channels")
+    with core_db.transaction(c):
+        cid = board.create_channel(c, body.name, body.topic, p.member_id)
+        c.execute("UPDATE channels SET workspace_id = ? WHERE id = ?", (w.id, cid))
+        audit.by(c, p, "channel.create", encode("channel", cid), {"name": body.name}, w.id)
+    return channel_listing(c, w, p, cid)
+
+
+@router.post("/workspaces/{ws}/dms", response_model=ChannelOut, tags=["conversations"])
+def open_dm(body: NewDM, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """The DM with these people or agents (and you), opened if it isn't yet. Everyone in it must be
+    in the workspace."""
+    handles = {h.lstrip("@").lower() for h in body.with_}
+    rows = c.execute(f"""SELECT m.id FROM members m JOIN workspace_members wm ON wm.member_id = m.id
+                         WHERE wm.workspace_id = ? AND m.handle IN ({marks(handles)})""",
+                     (w.id, *handles)).fetchall()
+    if len(rows) != len(handles):
+        raise not_found("member")
+    with core_db.transaction(c):
+        cid = board.dm(c, [p.member_id, *[r[0] for r in rows]])
+        made = c.execute("SELECT workspace_id, created_at FROM channels WHERE id = ?", (cid,)).fetchone()
+        if made["workspace_id"] != w.id:
+            if c.execute("SELECT COUNT(*) FROM messages WHERE channel_id = ?", (cid,)).fetchone()[0]:
+                raise ApiError(409, "conflict", "that DM is in another workspace")
+            c.execute("UPDATE channels SET workspace_id = ? WHERE id = ?", (w.id, cid))
+    return channel_listing(c, w, p, cid)
+
+
 @router.get("/workspaces/{ws}/channels/{ch}/threads", response_model=Page[ThreadOut], tags=["conversations"])
 def list_threads(ch: str, after: str | None = None, limit: int = Query(30, ge=1, le=100),
                  w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
@@ -287,8 +337,10 @@ def new_thread(ch: str, body: NewThread, request: Request, idempotency_key: str 
     attachments = attachable(c, request, w, p, body.files)
 
     def make():
-        mid = board.post(c, channel["id"], p.member_id, body.text, title=body.title, attachments=attachments)
-        return thread_out(c, x, p.member_id, board.message(c, mid)).model_dump()
+        mid = command(c, p, body.text, None, channel["id"]) or board.post(
+            c, channel["id"], p.member_id, body.text, title=body.title, attachments=attachments)
+        root = board.message(c, mid)
+        return thread_out(c, x, p.member_id, board.message(c, root["thread_id"] or root["id"])).model_dump()
     return once(c, p, idempotency_key, make)
 
 
@@ -297,6 +349,25 @@ def get_thread(thr: str, w: Workspace = Depends(workspace), p=Depends(actor), c:
                x=Depends(core)):
     """A thread, with what's unread for you and where you've read to."""
     return thread_out(c, x, p.member_id, thread_row(c, w, p, thr))
+
+
+@router.patch("/workspaces/{ws}/threads/{thr}", response_model=ThreadOut, tags=["conversations"])
+def rename_thread(thr: str, body: ThreadChanges, w: Workspace = Depends(workspace), p=Depends(actor),
+                  c: sqlite3.Connection = Depends(conn), x=Depends(core)):
+    """Rename a thread: whoever started it, or the workspace's owners and admins."""
+    root = thread_row(c, w, p, thr)
+    with core_db.transaction(c):
+        board.rename_thread(c, root["id"], p.member_id, body.title, admin=w.role in ("owner", "admin"))
+    return thread_out(c, x, p.member_id, board.message(c, root["id"]))
+
+
+@router.get("/workspaces/{ws}/threads/{thr}/pins", response_model=list[PinOut], tags=["conversations"])
+def list_pins(thr: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """Links pinned to the thread, first first. Pin one by posting `/pin <link> [title]` in it, and
+    take it off with `/unpin <link or title>`, so the thread shows who did."""
+    root = thread_row(c, w, p, thr)
+    return [PinOut(url=x["url"], title=x["title"], pinned_by=x["pinned_by"], pinned_at=iso(x["pinned_at"]))
+            for x in pins.listing(c, root["id"])]
 
 
 @router.get("/workspaces/{ws}/threads/{thr}/posts", response_model=Page[PostOut], tags=["conversations"])
@@ -323,8 +394,8 @@ def reply(thr: str, body: NewPost, request: Request, idempotency_key: str | None
     attachments = attachable(c, request, w, p, body.files)
 
     def make():
-        mid = board.post(c, root["channel_id"], p.member_id, body.text, thread_id=root["id"],
-                         attachments=attachments)
+        mid = command(c, p, body.text, root["id"], root["channel_id"]) or board.post(
+            c, root["channel_id"], p.member_id, body.text, thread_id=root["id"], attachments=attachments)
         return posts_out(c, x, p.member_id, [board.message(c, mid)])[0].model_dump()
     return once(c, p, idempotency_key, make)
 

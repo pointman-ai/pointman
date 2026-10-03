@@ -463,6 +463,56 @@ class AgentChanges(BaseModel):
     limits: AgentLimits | None = None
 
 
+class NewChannel(BaseModel):
+    name: str = Field(min_length=1, max_length=80, description="lower case, dashes for spaces")
+    topic: str | None = Field(None, max_length=500)
+
+
+class NewDM(BaseModel):
+    with_: list[str] = Field(alias="with", min_length=1, max_length=8, description="who it's with (handles), "
+                                                                                  "besides you")
+    model_config = {"populate_by_name": True}
+
+
+class ThreadChanges(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+
+
+class PinOut(BaseModel):
+    url: str
+    title: str | None = None
+    pinned_by: str = Field(description="handle")
+    pinned_at: str
+
+
+class NoteOut(BaseModel):
+    """A note on a file: a review comment, at a moment (timecode) and a spot (x, y), if it has them."""
+    id: str = Field(examples=["note_77"])
+    file: str
+    version: str | None = None
+    text: str
+    timecode: float | None = Field(None, description="seconds into a video or audio")
+    x: float | None = Field(None, description="0..1 across")
+    y: float | None = Field(None, description="0..1 down")
+    author: str | None = Field(None, description="handle")
+    resolved: bool = False
+    created_at: str
+    updated_at: str
+
+
+class NewNote(BaseModel):
+    text: str = Field(min_length=1, max_length=10_000)
+    version: str | None = Field(None, description="the version it's about (default: none in particular)")
+    timecode: float | None = Field(None, ge=0)
+    x: float | None = Field(None, ge=0, le=1)
+    y: float | None = Field(None, ge=0, le=1)
+
+
+class NoteChanges(BaseModel):
+    text: str | None = Field(None, min_length=1, max_length=10_000)
+    resolved: bool | None = None
+
+
 EventOut.model_rebuild()
 EventPage.model_rebuild()
 SearchOut.model_rebuild()

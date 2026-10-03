@@ -33,13 +33,14 @@ import sqlite3
 import time
 import uuid
 
-from fastapi import APIRouter, Depends, Header, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
+from .. import audit, board
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, once
-from .models import (FileOut, NewFile, NewVersion, Page, RenditionOut, StartUpload, UploadOut, UploadPartOut,
-                     VersionOut)
+from .models import (FileOut, NewFile, NewNote, NewVersion, NoteChanges, NoteOut, Page, RenditionOut, StartUpload,
+                     UploadOut, UploadPartOut, VersionOut)
 
 router = APIRouter()
 MiB = 1 << 20
@@ -405,3 +406,74 @@ def complete_upload(upl: str, request: Request, w: Workspace = Depends(workspace
     with core_db.transaction(c):
         grant(c, w, up)
     return done(up["sha256"], up["size"])
+
+
+# ---------------------------------------------------------------- notes (review comments on a file)
+
+
+def note_out(n: sqlite3.Row) -> NoteOut:
+    return NoteOut(id=encode("note", n["id"]), file=encode("file", n["asset_id"]), version=encode("version", n["version_id"]),
+                   text=n["body"], timecode=n["timecode"], x=n["x"], y=n["y"], author=n["author"],
+                   resolved=bool(n["resolved"]), created_at=iso(n["created_at"]), updated_at=iso(n["updated_at"]))
+
+
+def note_row(c: sqlite3.Connection, ctx, w: Workspace, p, note: str) -> sqlite3.Row:
+    n = c.execute("SELECT * FROM notes WHERE id = ? AND deleted = 0", (decode("note", note),)).fetchone()
+    if n is None:
+        raise not_found("note")
+    file_row(c, ctx, w, p, encode("file", n["asset_id"]))      # a note is seen where its file is
+    return n
+
+
+@router.get("/workspaces/{ws}/files/{file}/notes", response_model=list[NoteOut], tags=["files"])
+def list_notes(file: str, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
+               c: sqlite3.Connection = Depends(conn)):
+    """A file's notes, in time order (those without a timecode last)."""
+    a = file_row(c, request.app.state.ctx, w, p, file)
+    return [note_out(n) for n in c.execute("""SELECT * FROM notes WHERE asset_id = ? AND deleted = 0
+                                              ORDER BY timecode IS NULL, timecode, created_at""", (a["id"],))]
+
+
+@router.post("/workspaces/{ws}/files/{file}/notes", response_model=NoteOut, status_code=201, tags=["files"])
+def new_note(file: str, body: NewNote, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
+             c: sqlite3.Connection = Depends(conn)):
+    """A note on a file: at a moment and a spot, if you give them. The machine with the project
+    (Resolve) adds it as a marker."""
+    if w.role == "guest":
+        raise ApiError(403, "forbidden", "guests can't add notes")
+    a = file_row(c, request.app.state.ctx, w, p, file)
+    version = decode("version", body.version) if body.version else None
+    if version and not c.execute("SELECT 1 FROM versions WHERE id = ? AND asset_id = ?", (version, a["id"])).fetchone():
+        raise not_found("version")
+    with core_db.transaction(c):
+        nid = board.add_note(c, a["id"], p.member_id, p.handle, body.text, version_id=version, timecode=body.timecode,
+                             x=body.x, y=body.y)
+    return note_out(c.execute("SELECT * FROM notes WHERE id = ?", (nid,)).fetchone())
+
+
+@router.patch("/workspaces/{ws}/notes/{note}", response_model=NoteOut, tags=["files"])
+def edit_note(note: str, body: NoteChanges, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
+              c: sqlite3.Connection = Depends(conn)):
+    """Resolve a note (or open it again): anyone but a guest. Change its words: whoever wrote it."""
+    n = note_row(c, request.app.state.ctx, w, p, note)
+    if w.role == "guest":
+        raise ApiError(403, "forbidden", "guests can't change notes")
+    if body.text is not None and n["author"] != p.handle:
+        raise ApiError(403, "forbidden", "only whoever wrote a note changes its words")
+    c.execute("UPDATE notes SET body = ?, resolved = ?, updated_at = ? WHERE id = ?",
+              (body.text.strip() if body.text is not None else n["body"],
+               int(body.resolved) if body.resolved is not None else n["resolved"], core_db.now(), n["id"]))
+    return note_out(c.execute("SELECT * FROM notes WHERE id = ?", (n["id"],)).fetchone())
+
+
+@router.delete("/workspaces/{ws}/notes/{note}", status_code=204, tags=["files"])
+def delete_note(note: str, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
+                c: sqlite3.Connection = Depends(conn)):
+    """Delete a note: whoever wrote it, or the workspace's owners and admins."""
+    n = note_row(c, request.app.state.ctx, w, p, note)
+    if n["author"] != p.handle and w.role not in ("owner", "admin"):
+        raise ApiError(403, "forbidden", "only whoever wrote a note (or an owner or admin) deletes it")
+    with core_db.transaction(c):
+        c.execute("UPDATE notes SET deleted = 1, updated_at = ? WHERE id = ?", (core_db.now(), n["id"]))
+        audit.by(c, p, "note.delete", note, {"text": n["body"]}, w.id)
+    return Response(status_code=204)
