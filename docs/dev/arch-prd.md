@@ -422,6 +422,15 @@ The skill, the woken runs' `--allowedTools` and everyone's saved permissions kee
 
 ## 2. The agent registry and waking move to core
 
+**Built (3 October; docs/dev/sessions.md, "Next: core wakes resident agents").** The registry is in
+core (shipwright: `agent_settings`, `/v1/workspaces/{ws}/agents`, seeded from each machine's
+`wake.toml`, edited and audited in the apps). For resident agents, core decides the wake
+(`waking.py`, off unless `MB_CORE_WAKES=1`), makes the run and the prompt, and sends the agent's node
+`agent.wake`, `agent.prompt` or `agent.stop` over the stream; the Python waker isn't given those
+agents. The node is the last word: its own allowlist of folders and clients, and argv built from
+checked fields, never a command line from core. Checked end to end with a real session and no Python
+waker: a mention answered in 4.6 s, a reply into the open session in 5.1 s. Not on in production yet.
+
 - Each agent in core carries: node, client, folder, model, **integrations** and limits. The app
   edits it; `mb wake add` becomes a thin call to core. Existing `wake.toml` entries are imported
   once.
