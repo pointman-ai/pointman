@@ -2,7 +2,9 @@
 
 import os
 import stat
+import json
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -684,3 +686,109 @@ def test_a_failure_notice_uses_the_agents_name_now(world, monkeypatch):
     thread = http.get(f"/api/messages/{http.get('/api/runs', headers=james).json()[0]['trigger_message_id']}/thread",
                       headers=james).json()
     assert any(p["body"].startswith("lumen couldn't finish this") for p in thread["replies"])
+
+
+class FakeNode:
+    """The Rust node's session ops on a real Unix socket (docs/dev/sessions.md), with states a test sets."""
+
+    def __init__(self):
+        import socket as socket_
+        import tempfile
+        import threading
+
+        self.dir = tempfile.mkdtemp(dir="/tmp")            # a short path: Unix socket paths are limited
+        self.path = Path(self.dir) / "node.sock"
+        self.sessions: dict[tuple, dict] = {}
+        self.ops: list[str] = []
+        self.server = socket_.socket(socket_.AF_UNIX, socket_.SOCK_STREAM)
+        self.server.bind(str(self.path))
+        self.server.listen()
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        import json as json_
+        while True:
+            try:
+                conn, _ = self.server.accept()
+            except OSError:
+                return
+            with conn:
+                req = json_.loads(conn.makefile().readline())
+                self.ops.append(req["op"])
+                key = (req.get("handle"), req.get("thread"))
+                s = self.sessions.get(key)
+                if req["op"] == "session.status":
+                    out = {"state": s["state"] if s else "missing"}
+                elif req["op"] == "session.start":
+                    self.sessions[key] = {"state": "working", "argv": req["argv"], "env": req["env"], "prompts": []}
+                    out = {"pane": "w1:p1", "state": "working"}
+                elif req["op"] == "session.prompt":
+                    s["prompts"].append(req["text"])
+                    s["state"] = "working"
+                    out = {"state": "working"}
+                elif req["op"] == "session.stop":
+                    self.sessions.pop(key, None)
+                    out = {}
+                conn.sendall((json_.dumps({"id": req["id"], "ok": True, **out}) + "\n").encode())
+
+    def close(self):
+        self.server.close()
+        self.path.unlink(missing_ok=True)
+
+
+def test_a_resident_agent_lives_in_a_session_the_node_keeps(world, monkeypatch):
+    """resident = true: the waker has the node start the agent's session in herdr (no claude -p),
+    types later posts in, counts the run done when the session goes idle after working, keeps the
+    session open for the next post, and puts it away when it's been idle long enough."""
+    http, james, waker, tmp, cfg_path = world["http"], world["james"], world["waker"], world["tmp"], world["cfg"]
+    node = FakeNode()
+    monkeypatch.setattr(wake, "NODE_SOCKET", node.path)
+    monkeypatch.setattr(wake, "node_command", lambda: "/usr/local/bin/mb-node")
+    monkeypatch.setattr(wake, "MCP_DIR", tmp / "mcp")
+    monkeypatch.setattr(wake, "_read_claude_json", lambda path=None: {"mcpServers": {"message-board": {
+        "type": "http", "url": "https://b/mcp", "headers": {"Authorization": "Bearer scene"}}}})
+    cfg = wake.load(cfg_path)
+    cfg.agents[0].resident = True
+    wake.save(cfg, cfg_path)
+    assert wake.load(cfg_path).agents[0].resident
+    ch = general(http, james)
+    msg = http.post(f"/api/channels/{ch}/messages", json={"body": "@scene relight the loft"}, headers=james).json()
+    waker.tick()
+    root = msg["id"]
+    s = node.sessions[("scene", root)]
+    assert waker.runs["scene"].resident and not (tmp / "calls.log").exists()       # no claude -p
+    argv = s["argv"]
+    assert "relight the loft" in argv[1] and "-p" not in argv and f"board @scene thread {root}" in argv
+    assert "--session-id" in argv and s["env"]["MB_RUN_ID"]
+    mcp = json.loads(Path(argv[argv.index("--mcp-config") + 1]).read_text())["mcpServers"]["message-board"]
+    assert mcp["command"] == "/usr/local/bin/mb-node"                              # tool calls ride the stream
+
+    waker.tick()                       # still working: the run goes on
+    assert "scene" in waker.runs and waker.runs["scene"].seen_working
+    s["state"] = "idle"
+    waker.tick()                       # idle after working: the run is done, the session stays open
+    assert "scene" not in waker.runs and ("scene", root) in node.sessions
+    assert http.get("/api/runs", headers=james).json()[0]["status"] == "done"
+
+    http.post(f"/api/channels/{ch}/messages", json={"body": "@scene a bit warmer", "thread_id": root}, headers=james)
+    waker.tick()                       # the open session gets the post typed in, as a new run
+    assert len(s["prompts"]) == 1 and "a bit warmer" in s["prompts"][0] and "session.start" == node.ops[1]
+    assert node.ops.count("session.start") == 1 and waker.runs["scene"].resident
+    waker.tick()                       # seen working on this turn
+    s["state"] = "idle"
+    waker.tick()
+    assert "scene" not in waker.runs
+
+    cfg = wake.load(cfg_path)
+    cfg.resident_idle_minutes = 0      # idle long enough: put away; the next post resumes it
+    wake.save(cfg, cfg_path)
+    time.sleep(0.05)
+    waker.tick()
+    assert ("scene", root) not in node.sessions and not waker.resident_open
+
+    node.close()                       # no node running: woken the old way
+    http.post(f"/api/channels/{ch}/messages", json={"body": "@scene and again", "thread_id": root}, headers=james)
+    waker.tick()
+    assert not waker.runs["scene"].resident
+    settle(waker)
+    assert (tmp / "calls.log").exists()                                            # claude -p, as before

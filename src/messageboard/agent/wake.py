@@ -16,6 +16,7 @@ import logging
 import os
 import signal
 import shutil
+import socket
 import sys
 import subprocess
 import time
@@ -47,6 +48,9 @@ class WakeAgent:
     # cache holds: measured 4 s/$0.004 vs 6 s/$0.08 with every claude.ai connector); "all": everything
     mcp: str = "board"
     type: str = "claude"      # which CLI runs it: claude (Claude Code), codex (Codex CLI), gemini (Gemini CLI)
+    # lives in an interactive Claude Code session in herdr, through the Rust node, instead of a
+    # `claude -p` run per wake (docs/dev/sessions.md); woken the old way when the node isn't running
+    resident: bool = False
 
 
 # what each agent type is called, and the CLI that runs it headless (each on its own subscription login)
@@ -95,6 +99,8 @@ class WakeConfig:
     # "local": a woken Claude Code run reaches the board through `mb mcp` on this machine (stdio, no
     # network to connect); "remote": the board's /mcp directly, as before
     board_mcp: str = "local"
+    # a resident session idle this long is put away; the next post resumes it (PRD open question 3)
+    resident_idle_minutes: int = 30
     agents: list[WakeAgent] = field(default_factory=list)
 
     def agent(self, handle: str) -> WakeAgent | None:
@@ -123,12 +129,12 @@ def load(path: Path = WAKE_PATH) -> WakeConfig:
         return cfg
     d = tomllib.loads(path.read_text(encoding="utf-8"))
     for key in ("claude", "codex", "gemini", "permission_mode", "max_minutes", "max_budget_usd", "max_concurrent",
-                "max_runs_per_hour", "prompt", "allowed_tools", "live_runs", "board_mcp"):
+                "max_runs_per_hour", "prompt", "allowed_tools", "live_runs", "board_mcp", "resident_idle_minutes"):
         if d.get(key) not in (None, ""):
             setattr(cfg, key, d[key])
     cfg.model = d.get("model") or None
     cfg.agents = [WakeAgent(a["handle"].lstrip("@").lower(), Path(a["dir"]).expanduser(), a.get("model") or None,
-                            a.get("mcp", "board"), a.get("type", "claude"))
+                            a.get("mcp", "board"), a.get("type", "claude"), bool(a.get("resident", False)))
                   for a in d.get("agents", [])]
     return cfg
 
@@ -150,6 +156,7 @@ def save(cfg: WakeConfig, path: Path = WAKE_PATH) -> None:
         f"allowed_tools = {json.dumps(cfg.allowed_tools)}   # skip the permission check for these",
         f"live_runs = {str(cfg.live_runs).lower()}   # a post in a running session's thread goes into it, not after it",
         f"board_mcp = {q(cfg.board_mcp)}   # local: runs reach the board through `mb mcp`; node: through the Rust node's stream (`mb-node mcp`, else `mb mcp`); remote: its /mcp",
+        f"resident_idle_minutes = {cfg.resident_idle_minutes}   # a resident session idle this long is put away",
         "",
     ]
     for a in cfg.agents:
@@ -160,6 +167,8 @@ def save(cfg: WakeConfig, path: Path = WAKE_PATH) -> None:
             lines.append(f"mcp = {q(a.mcp)}   # all: every MCP server; board: the board + the project's own")
         if a.type != "claude":
             lines.append(f"type = {q(a.type)}   # {AGENT_TYPES.get(a.type, a.type)}")
+        if a.resident:
+            lines.append("resident = true   # lives in herdr through the Rust node (docs/dev/sessions.md)")
         lines.append("")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines), encoding="utf-8")
@@ -190,6 +199,7 @@ def prompt(handle: str, items: list[dict]) -> str:
 
 
 PROMPT_ITEMS = 10      # messages a wake prompt carries; the rest stay in the inbox for check_inbox
+RESIDENT_GRACE = 30    # seconds: a resident session idle this long after starting without herdr seeing it work is done
 PROMPT_BODY = 1500     # characters of each message in the prompt (longer: get_message has the rest)
 
 
@@ -298,6 +308,39 @@ def mb_command() -> str:
 
 
 NODE_SOCKET = Path.home() / ".local/state/message-board/node.sock"
+
+
+class NodeError(RuntimeError):
+    """The Rust node didn't do what it was asked (or isn't running here)."""
+
+
+def node_op(op: str, *, timeout: float = 30, socket_path: Path | None = None, **params) -> dict:
+    """One request to the Rust node over its local socket (docs/dev/sessions.md): its answer, or
+    NodeError. Never says what's in params (a prompt, a token)."""
+    path = socket_path or NODE_SOCKET
+    if not path.exists():
+        raise NodeError("the node isn't running here")
+    rid = uuid.uuid4().int & 0xFFFFFFFF
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(timeout)
+            s.connect(str(path))
+            s.sendall((json.dumps({"id": rid, "op": op, **params}) + "\n").encode())
+            buf = b""
+            while True:
+                chunk = s.recv(65536)
+                if not chunk:
+                    raise NodeError(f"the node closed the connection during {op}")
+                buf += chunk
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    msg = json.loads(line)
+                    if msg.get("id") == rid:
+                        if msg.get("error"):
+                            raise NodeError(f"{op}: {msg['error']}")
+                        return msg
+    except (OSError, ValueError) as e:
+        raise NodeError(f"{op}: {e}") from None
 
 
 def node_command() -> str | None:
@@ -601,8 +644,12 @@ class Running:
     # the session's cost before this run: Claude Code reports a resumed session's running total,
     # so this run's own cost is the total less this (None: not known, so the cost isn't either)
     cost_base: float | None = 0.0
+    resident: bool = False             # an interactive session in herdr, through the node (docs/dev/sessions.md)
+    seen_working: bool = False         # its turn has started (herdr said working), so idle means done
 
     def alive(self) -> bool:
+        if self.resident:
+            return True                # the node says how it is (Waker._reap_resident)
         if self.proc is not None:
             return self.proc.poll() is None
         try:
@@ -631,6 +678,8 @@ class Waker:
         self.finder = Finder()               # finds a run's transcript, to say what it's doing
         self._followers: dict[int, Follower] = {}
         RUN_LOGS.mkdir(parents=True, exist_ok=True)
+        # resident sessions open in herdr with no run going: "handle:thread" -> when it went idle
+        self.resident_open: dict[str, float] = json.loads(self.state.get("wake_resident", "{}"))
         self._adopt()
 
     def wait_for_work(self, timeout: float) -> bool:
@@ -671,6 +720,7 @@ class Waker:
     def tick(self) -> None:
         self.reload()
         self.reap()
+        self.put_away_idle()
         if self.runs:
             self.check_cancellations()
             self.report_activity()
@@ -783,6 +833,11 @@ class Waker:
         for var in API_KEY_VARS:
             environ.pop(var, None)
         text = make_prompt(agent.handle, items)
+        if agent.resident and agent.type == "claude" and not session and \
+                self._start_resident(agent, items, run, root, session_id, how, bool(existing), text, model, trigger):
+            if not session:
+                self.state.set(key, session_id)
+            return
         if agent.type == "codex":
             cmd = codex_command(self.cfg.codex or "codex", agent, text, session_id, self.machine, model)
             environ["MB_BOARD_TOKEN"] = read_token(agent.handle) or ""
@@ -831,6 +886,91 @@ class Waker:
         log.info("wake: started @%s for message %s (run %s, %s session %s)", agent.handle, trigger["id"],
                  run["id"], kind, session_id)
 
+    def _start_resident(self, agent: WakeAgent, items: list[dict], run: dict, root: int, session_id: str,
+                        how: list[str], existing: bool, text: str, model: str | None, trigger: dict) -> bool:
+        """A resident agent: its session for this thread, in herdr through the node. One that's open
+        gets the new posts typed in; otherwise it's started (or resumed) with the prompt as its first
+        message. False when the node can't: then it's woken the old way."""
+        try:
+            state = node_op("session.status", handle=agent.handle, thread=root, timeout=10).get("state")
+            if state in ("working", "idle", "blocked"):
+                node_op("session.prompt", handle=agent.handle, thread=root,
+                        text=live_prompt(items) if existing else text, timeout=30)
+                kind = "open"
+            else:
+                argv = [self.cfg.claude, text, "--permission-mode", self.cfg.permission_mode,
+                        "--name", f"board @{agent.handle} thread {root}"]
+                if self.cfg.allowed_tools:
+                    argv += ["--allowedTools", *self.cfg.allowed_tools]
+                if agent.mcp != "all" and (mcp := board_mcp_config(agent, session_id=session_id, machine=self.machine,
+                                                                    local=True, via="node")):
+                    argv += ["--strict-mcp-config", "--mcp-config", str(mcp)]
+                elif agent.mcp == "all" and (mcp := board_override(agent, session_id=session_id, machine=self.machine,
+                                                                   via="node")):
+                    argv += ["--mcp-config", str(mcp)]
+                argv += how
+                if model:
+                    argv += ["--model", model]
+                node_op("session.start", handle=agent.handle, thread=root, folder=str(agent.dir), argv=argv,
+                        env={"MB_RUN_ID": str(run["id"])}, label=f"@{agent.handle} · #{root}", timeout=90)
+                kind = "resumed" if existing else "new"
+        except NodeError as e:
+            log.warning("wake: @%s is resident, but %s: waking it the old way", agent.handle, e)
+            return False
+        self.resident_open.pop(f"{agent.handle}:{root}", None)
+        self._save_resident()
+        self.runs[agent.handle] = Running(run["id"], agent.handle, 0, time.time(), "", "", trigger["channel_id"], root,
+                                          None, session_id, "claude", False,
+                                          self._cost_total(session_id) if existing else 0.0, resident=True)
+        self._persist()
+        log.info("wake: @%s's resident session for thread %s (%s) has message %s (run %s)", agent.handle, root, kind,
+                 trigger["id"], run["id"])
+        return True
+
+    def _reap_resident(self, r: Running) -> None:
+        """A resident run is done when its session goes idle after working; the session stays open
+        for the next post. One that closed before it started work failed."""
+        try:
+            state = node_op("session.status", handle=r.handle, thread=r.thread_id, timeout=10).get("state")
+        except NodeError as e:
+            log.warning("wake: can't see @%s's resident session: %s", r.handle, e)
+            return
+        if state in ("working", "blocked"):
+            if not r.seen_working:
+                r.seen_working = True
+                self._persist()
+            return
+        if state == "idle" and (r.seen_working or time.time() - r.started > RESIDENT_GRACE):
+            self._finish(r, "done")
+            self.resident_open[f"{r.handle}:{r.thread_id}"] = time.time()
+            self._save_resident()
+        elif state in ("exited", "missing") and time.time() - r.started > 5:
+            self._finish(r, "done" if r.seen_working else "failed",
+                         error=None if r.seen_working else "its session closed before it started work")
+
+    def put_away_idle(self) -> None:
+        """Resident sessions idle past resident_idle_minutes are stopped; the next post resumes them."""
+        limit = self.cfg.resident_idle_minutes * 60
+        for key, since in list(self.resident_open.items()):
+            handle, _, thread = key.rpartition(":")
+            if handle in self.runs and self.runs[handle].thread_id == int(thread):
+                continue
+            if time.time() - since < limit:
+                continue
+            try:
+                node_op("session.stop", handle=handle, thread=int(thread), timeout=30)
+                log.info("wake: put @%s's resident session for thread %s away (idle %d min)", handle, thread,
+                         (time.time() - since) // 60)
+            except NodeError as e:
+                log.warning("wake: couldn't put @%s's session for thread %s away: %s", handle, thread, e)
+                if "isn't running" not in str(e):
+                    continue
+            self.resident_open.pop(key, None)
+            self._save_resident()
+
+    def _save_resident(self) -> None:
+        self.state.set("wake_resident", json.dumps(self.resident_open))
+
     def report_activity(self) -> None:
         """Tell the board what each running session is doing, when that changes: the app shows it
         under "… is working on this", and who_is_available shows it to agents."""
@@ -855,6 +995,9 @@ class Waker:
 
     def reap(self) -> None:
         for handle, r in list(self.runs.items()):
+            if r.resident:
+                self._reap_resident(r)
+                continue
             if r.alive():
                 if self.cfg.max_minutes and time.time() - r.started > self.cfg.max_minutes * 60:
                     self._kill(r)
@@ -884,14 +1027,21 @@ class Waker:
         they go into that session now (it sees them at its next step) and leave the inbox, as a run's
         prompt does. A post from another thread waits for the run to end, as before, and so does
         everything when the run can't take more (not live, or its turn is over)."""
-        if not r.live or r.proc is None or r.proc.stdin is None or r.proc.stdin.closed or not r.alive():
-            return
         if any((i.get("root") or i["thread_id"] or i["id"]) != r.thread_id for i in items):
             return
-        try:
-            send_user(r.proc, live_prompt(items))
-        except (OSError, ValueError):
+        if r.resident:
+            try:
+                node_op("session.prompt", handle=r.handle, thread=r.thread_id, text=live_prompt(items), timeout=30)
+            except NodeError as e:
+                log.warning("wake: couldn't give @%s's resident session its posts: %s", r.handle, e)
+                return
+        elif not r.live or r.proc is None or r.proc.stdin is None or r.proc.stdin.closed or not r.alive():
             return
+        else:
+            try:
+                send_user(r.proc, live_prompt(items))
+            except (OSError, ValueError):
+                return
         through = max(i["id"] for i in items)
         self.state.set(f"wake_last:{r.handle}", through)
         try:
@@ -938,6 +1088,14 @@ class Waker:
                 self._finish(r, "cancelled", error="stopped from the app")
 
     def _kill(self, r: Running) -> None:
+        if r.resident:
+            try:
+                node_op("session.stop", handle=r.handle, thread=r.thread_id, timeout=30)
+            except NodeError as e:
+                log.warning("wake: couldn't stop @%s's resident session: %s", r.handle, e)
+            self.resident_open.pop(f"{r.handle}:{r.thread_id}", None)
+            self._save_resident()
+            return
         for sig in (signal.SIGTERM, signal.SIGKILL):
             try:
                 os.killpg(r.pid, sig)
@@ -981,7 +1139,7 @@ class Waker:
     def _persist(self) -> None:
         self.state.set("wake_runs", json.dumps([
             {k: getattr(r, k) for k in ("run_id", "handle", "pid", "started", "out", "err", "channel_id", "thread_id",
-                                        "session_id", "type", "live", "cost_base")}
+                                        "session_id", "type", "live", "cost_base", "resident", "seen_working")}
             for r in self.runs.values()]))
 
     def _adopt(self) -> None:
