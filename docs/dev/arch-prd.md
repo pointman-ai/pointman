@@ -215,6 +215,13 @@ Hosting means many customers, so **namespaces (step 7) come before a hosted laun
     gateway we control on the machine accepts iroh connections and forwards them to core's local
     port, and the apps use iroh's Swift bindings (`iroh-ffi`, which n0 maintains less than the
     Rust core). On iOS the connection lasts while the app is open.
+  - **Measured** (spike, thread 1613): on one router, the direct LAN path was found in 54–92 ms
+    and ran at Wi-Fi speed (45–78 Mbit/s). Over the internet to our server, iroh never went direct:
+    UDP to a random port doesn't reach the server (most likely Hetzner's network firewall), so n0's
+    public relay carried it at ~8 Mbit/s, where TCP on the same path did 28.6. Both home machines
+    sit behind symmetric NAT, so between homes the relay will often carry the traffic. Hence: **we
+    run our own relays near people (Singapore, Europe) with real bandwidth, give iroh a fixed UDP
+    port on our servers and open it,** and time out a dead peer ourselves (iroh waits 30 s).
   - **Why not Tailscale built in** (the comparison is in thread 868 [1552]): it would need a tailnet
     identity per device and a coordination server (Tailscale's, per device, or our own Headscale),
     and it opens a whole network where we need one connection to core. Tailscale is more mature and
