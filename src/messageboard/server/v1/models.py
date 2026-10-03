@@ -60,6 +60,18 @@ class NodeOut(BaseModel):
     extensions: list[dict] = Field([], description="its extensions on the stream: id, version, state")
 
 
+class AuthorOut(BaseModel):
+    id: str
+    handle: str
+    name: str
+    kind: str
+
+
+class ThreadRef(BaseModel):
+    id: str
+    title: str | None = None
+
+
 class ChannelOut(BaseModel):
     id: str = Field(examples=["ch_5"])
     name: str | None
@@ -67,13 +79,37 @@ class ChannelOut(BaseModel):
     topic: str | None = None
     last_post_at: str | None = None
     members: list[str] | None = Field(None, description="a DM's members (handles), besides you")
+    unread: int = Field(0, description="threads with posts from others you haven't read")
+    mentions: int = Field(0, description="unread posts that @mention you")
+    thread_count: int = 0
+    latest_thread: ThreadRef | None = Field(None, description="the thread with the newest post")
 
 
-class AuthorOut(BaseModel):
-    id: str
-    handle: str
+class AttachedFileOut(BaseModel):
+    """A file on a post, with what the post shows of it. GET …/files/{id} has every version."""
+    id: str = Field(examples=["file_1187"])
     name: str
-    kind: str
+    kind: str = Field(description="image | video | audio | page | model | document | timeline | other")
+    version: str | None = Field(None, description="the version attached (the latest, unless the post named one)")
+    number: int | None = Field(None, description="that version's number")
+    role: str | None = Field(None, description="its main rendition's role")
+    mime: str | None = None
+    size: int | None = None
+    width: int | None = None
+    height: int | None = None
+    duration: float | None = None
+    url: str | None = Field(None, description="the main rendition, signed (good for a day)")
+    thumb_url: str | None = Field(None, description="a screen-sized image to show: the image itself, or a "
+                                  "video's poster")
+    stream_url: str | None = Field(None, description="big media in the bucket: straight from it")
+    page_url: str | None = Field(None, description="a page (HTML): where it opens, sandboxed")
+
+
+class ReactionOut(BaseModel):
+    emoji: str
+    count: int
+    by: list[str] = Field(description="who reacted (handles), first first")
+    mine: bool = Field(description="you're one of them")
 
 
 class AnswerOut(BaseModel):
@@ -104,10 +140,25 @@ class PostOut(BaseModel):
     text: str
     created_at: str
     edited_at: str | None = None
-    files: list[str] = Field([], description="the files attached, in order")
-    reactions: dict[str, int] = Field({}, description="emoji → how many")
+    kind: str = Field("message", description="message | chart | … (the apps draw a chart from `chart`)")
+    files: list[AttachedFileOut] = Field([], description="the files attached, in order")
+    reactions: list[ReactionOut] = Field([], description="in the order they were first added")
     mentions: list[str] = Field([], description="who it @mentions (handles)")
     decision: DecisionOut | None = None
+    chart: dict | None = Field(None, description="a chart post's spec (charts.md)")
+    machine: str | None = Field(None, description="the computer an agent posted from")
+
+
+class LastPostOut(BaseModel):
+    author: AuthorOut
+    text: str = Field(description="the start of its words")
+    at: str
+
+
+class SyncOut(BaseModel):
+    """A folder or file on a node that posts into this thread whenever it changes."""
+    path: str
+    paused: bool
 
 
 class ThreadOut(BaseModel):
@@ -117,6 +168,15 @@ class ThreadOut(BaseModel):
     created_at: str
     last_post_at: str | None = None
     replies: int
+    started_by: AuthorOut | None = None
+    preview: str | None = Field(None, description="the start of the first post's words")
+    unread: int = Field(0, description="posts from others you haven't read")
+    mentions: int = Field(0, description="unread posts that @mention you")
+    read_through: str | None = Field(None, description="the last post you've read: open at the one after")
+    last_post: LastPostOut | None = Field(None, description="the newest reply (none until there's one)")
+    file_count: int = Field(0, description="files on the first post")
+    first_file: AttachedFileOut | None = None
+    sync: SyncOut | None = None
 
 
 class NewPost(BaseModel):
@@ -135,9 +195,11 @@ class NewThread(NewPost):
 
 
 class SearchOut(BaseModel):
-    """Posts that match, best first, and the threads they're in, in the same order."""
+    """Posts that match, best first, the threads they're in, in the same order, and files whose
+    name or path matches the words."""
     posts: list[PostOut]
     threads: list[ThreadOut]
+    files: list["FileOut"] = []
 
 
 class EditPost(BaseModel):
@@ -158,6 +220,14 @@ class AnswerResult(BaseModel):
 class InboxItem(BaseModel):
     post: PostOut
     why: str = Field(description="mention | dm | reply")
+    unread: bool = Field(description="newer than what you've seen of your inbox")
+    thread_title: str | None = None
+
+
+class InboxPage(BaseModel):
+    items: list[InboxItem]
+    next: str | None = None
+    unread: int = Field(description="unread items in your inbox, in every workspace")
 
 
 class NeedsYouItem(BaseModel):
@@ -334,7 +404,7 @@ class RunOut(BaseModel):
     cost_usd: float | None = None
 
 
-class LastPostOut(BaseModel):
+class LastSeenOut(BaseModel):
     channel: str
     thread: str
     title: str | None = None
@@ -352,8 +422,9 @@ class AvailableOut(BaseModel):
     last_active_at: str | None = None
     in_thread_at: str | None = Field(None, description="last posted in the thread you asked about")
     in_channel_at: str | None = Field(None, description="last posted in the channel you asked about")
-    last_post: LastPostOut | None = Field(None, description="where they last posted in a channel")
+    last_post: LastSeenOut | None = Field(None, description="where they last posted in a channel")
 
 
 EventOut.model_rebuild()
 EventPage.model_rebuild()
+SearchOut.model_rebuild()

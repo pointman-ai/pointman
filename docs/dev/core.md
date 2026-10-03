@@ -80,6 +80,20 @@ The spec is at `/v1/openapi.json`, browsable at `/v1/docs`.
 
 A post attaches files by id (`files` on a new thread or reply; text, files, or both).
 
+**What the apps draw, in each answer** (so a screen moves to `/v1` losing nothing, docs/dev/apps.md §12):
+- **A post:** its files (name, kind, size, dimensions, a signed link, a screen-sized `thumb_url`,
+  the version), reactions (who, and whether you), `kind` and a chart's spec, the machine an agent
+  posted from, mentions and a decision.
+- **A thread:** who started it, the start of its words, unread posts and mentions for you,
+  `read_through` (open at the post after), the newest reply (who, the start of it), the first
+  post's files (count and the first), and a sync.
+- **A channel:** unread threads and mentions for you, its thread count, and the newest thread.
+- **The inbox:** whether each item is unread and its thread's title, with the unread total.
+- **Search:** files whose name or path has the words, besides posts and threads.
+
+Measured on a copy of the live board, in process: channels 4 ms, a channel's threads 3 ms, a
+thread's posts 2.5 ms, the inbox 6 ms, files 5 ms, who's available 4 ms (medians).
+
 ## Files
 
 Bytes and files are separate (`v1/files.py`). An **upload** sends bytes, named by their sha256; a

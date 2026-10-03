@@ -552,6 +552,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             watcher.cancel()
 
     app = FastAPI(title="Message Board", version=__version__, lifespan=lifespan)
+    app.state.ctx = ctx          # (the stream serves apps /v1's events, which draw posts with it)
     app.add_middleware(TimeMCP)
     app.state.data_dir = data_dir
     changes = ChangeWatcher(db_path)

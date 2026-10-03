@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, Query
 from .. import audit, board
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, thread_row, visible
-from .models import AuthorOut, AvailableOut, LastPostOut, Page, RunOut
+from .models import AuthorOut, AvailableOut, LastSeenOut, Page, RunOut
 
 router = APIRouter()
 RUN_SELECT = """SELECT r.*, m.handle, m.name, m.kind AS member_kind FROM agent_runs r
@@ -70,7 +70,7 @@ def list_available(thread: str | None = None, channel: str | None = None, w: Wor
             status=m["status"], activity=m["activity"], description=m.get("description"),
             machine=m.get("machine") if m.get("session_id") else None, last_active_at=iso(m["last_active"]),
             in_thread_at=iso(m["last_in_thread"]), in_channel_at=iso(m["last_in_channel"]),
-            last_post=LastPostOut(channel=encode("channel", last["channel_id"]), thread=encode("thread", last["thread_id"]),
+            last_post=LastSeenOut(channel=encode("channel", last["channel_id"]), thread=encode("thread", last["thread_id"]),
                                   title=last["title"], at=iso(last["at"]))
             if last and last["channel_id"] in channels else None))
     return out

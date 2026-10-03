@@ -41,7 +41,7 @@ def newest(c: sqlite3.Connection) -> int:
                                         (SELECT seq FROM sqlite_sequence WHERE name = 'events'), 0)""").fetchone()[0]
 
 
-def read(c: sqlite3.Connection, member_id: int, workspace_ids: list[int], after: int | None,
+def read(c: sqlite3.Connection, ctx, member_id: int, workspace_ids: list[int], after: int | None,
          limit: int = 100) -> tuple[list[EventOut], int, bool]:
     """(events, next cursor, gap) after `after`, as `member_id` may see them, in one snapshot."""
     c.execute("BEGIN")
@@ -63,20 +63,20 @@ def read(c: sqlite3.Connection, member_id: int, workspace_ids: list[int], after:
                                     OR ch.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))
                              ORDER BY e.id LIMIT ?""",
                          (after, *workspace_ids, member_id, member_id, limit)).fetchall()
-        events = render(c, member_id, rows)
+        events = render(c, ctx, member_id, rows)
         return events, rows[-1]["id"] if len(rows) == limit else last, False
     finally:
         c.execute("COMMIT")
 
 
-def render(c: sqlite3.Connection, member_id: int, rows: list[sqlite3.Row]) -> list[EventOut]:
+def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row]) -> list[EventOut]:
     """In one query each for the posts and the read marks, however many events."""
     ids = list({r["subject"] for r in rows if r["kind"] in POSTS})
     posts = {}
     if ids:
         found = c.execute(f"SELECT * FROM messages WHERE id IN ({','.join('?' * len(ids))}) AND deleted = 0",
                           ids).fetchall()
-        posts = {int(p.id[5:]): p for p in posts_out(c, found)}
+        posts = {int(p.id[5:]): p for p in posts_out(c, ctx, member_id, found)}
     threads = {r["subject"] for r in rows if r["kind"] == "thread.read"}
     reads = {}
     if threads:
@@ -128,7 +128,7 @@ async def list_events(request: Request, after: str | None = None,
     deadline = asyncio.get_running_loop().time() + wait
     while True:
         seen = changes.version
-        events, last, gap = await asyncio.to_thread(read, c, p.member_id, [w.id], start, limit)
+        events, last, gap = await asyncio.to_thread(read, c, request.app.state.ctx, p.member_id, [w.id], start, limit)
         left = deadline - asyncio.get_running_loop().time()
         if events or gap or start is None or left <= 0 or changes.closing:
             return EventPage(items=events, next=encode("event", last), gap=gap)

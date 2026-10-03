@@ -61,10 +61,14 @@ def take(key: tuple, rate: float, burst: float) -> float:
     return 0.0
 
 
+def reset_limits() -> None:
+    _buckets.clear()
+
+
 def limited(key: tuple, rate: float, burst: float, what: str) -> None:
     wait = take(key, rate, burst)
     if wait:
-        raise ApiError(429, "rate_limited", f"too many {what}: try again in {wait:.1f} s",
+        raise ApiError(429, "rate_limited", f"too many {what}: try again in {max(wait, 0.1):.1f} s",
                        {"Retry-After": str(max(1, round(wait)))})
 
 

@@ -8,6 +8,7 @@ from fastapi import FastAPI
 
 from ... import __version__
 from . import agents, conversations, events, extensions, files, github, people
+from . import common
 from .common import install_errors
 
 API_VERSION = "1.0.0-alpha"
@@ -26,6 +27,7 @@ def build(ctx) -> FastAPI:
                   generate_unique_id_function=operation_id, description=f"Core {__version__}. Ids are opaque strings; errors are "
                   "`{\"error\": {\"code\", \"message\"}}`; lists page with `after` and `next`.")
     app.state.ctx = ctx
+    common.reset_limits()        # a new core starts with full buckets (tests make many, with the same token ids)
     install_errors(app)
     app.include_router(people.router)
     app.include_router(conversations.router)

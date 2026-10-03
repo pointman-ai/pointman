@@ -150,9 +150,9 @@ def test_editing_deleting_reactions_and_dms(env):
     for _ in range(2):          # twice is the same as once
         assert c.put(f"/v1/workspaces/ws_1/posts/{post['id']}/reactions/👍", headers=scene).status_code == 204
     posts = c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=james).json()["items"]
-    assert posts[-1]["reactions"] == {"👍": 1}
+    assert posts[-1]["reactions"] == [{"emoji": "👍", "count": 1, "by": ["scene"], "mine": False}]
     c.delete(f"/v1/workspaces/ws_1/posts/{post['id']}/reactions/👍", headers=scene)
-    assert c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=james).json()["items"][-1]["reactions"] == {}
+    assert c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=james).json()["items"][-1]["reactions"] == []
     assert c.delete(f"/v1/workspaces/ws_1/posts/{post['id']}", headers=james).status_code == 204
     assert c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=james).json()["items"][-1]["text"] == "first"
     # a DM says who it's with
@@ -336,7 +336,10 @@ def test_files_uploads_and_posting_them(env):
     t = c.post(f"/v1/workspaces/ws_1/channels/{dm['id']}/threads", json={"title": "Look", "files": [f["id"]]},
                headers=james).json()
     post = c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=scene).json()["items"][0]
-    assert post["files"] == [f["id"]] and post["text"] == ""
+    assert [x["id"] for x in post["files"]] == [f["id"]] and post["text"] == ""
+    shown = post["files"][0]
+    assert shown["kind"] == "image" and shown["size"] == len(data) and shown["thumb_url"].endswith("&w=640")
+    assert shown["name"] == "loft.png" and shown["number"] == 1 and shown["url"].startswith("/media/")
     assert c.get(f"/v1/workspaces/ws_1/files/{f['id']}", headers=scene).json()["name"] == "loft.png"
     assert c.get(f"/v1/workspaces/ws_1/files/{f['id']}", headers=editor).status_code == 404
     # nobody attaches a file they can't see
@@ -606,3 +609,53 @@ def test_agents_available_runs_and_stopping_one(env):
     assert c.get(f"/v1/workspaces/ws_1/runs/run_{private}", headers=env["editor"]).status_code == 404
     assert f"run_{private}" not in {r["id"] for r in c.get("/v1/workspaces/ws_1/runs",
                                                              headers=env["editor"]).json()["items"]}
+
+
+def test_what_the_apps_draw(env):
+    """Everything a channel list, a thread list, a thread and the inbox show, so the apps can move."""
+    c, james, scene = env["client"], env["james"], env["scene"]
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
+                   if ch["name"] == "general")
+    up = upload(c, james, png())
+    f = c.post("/v1/workspaces/ws_1/files", json={"name": "loft-key.png", "renditions": [{"sha256": up["sha256"],
+               "name": "loft-key.png"}]}, headers=james).json()
+    t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads",
+               json={"title": "Loft", "text": "**Too** blue?", "files": [f["id"]]}, headers=james).json()
+    assert t["started_by"]["handle"] == "james" and t["preview"] == "Too blue?" and t["file_count"] == 1
+    assert t["first_file"]["id"] == f["id"] and t["unread"] == 0 and t["read_through"]
+    first = c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": "warmer, @james?"},
+                   headers=scene).json()
+    c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": "or cooler"}, headers=scene)
+    c.put(f"/v1/workspaces/ws_1/posts/{first['id']}/reactions/👍", headers=james)
+    # the channel's threads: what's new for james, and the newest reply
+    listed = c.get(f"/v1/workspaces/ws_1/channels/{general}/threads", headers=james).json()["items"][0]
+    assert listed["id"] == t["id"] and listed["unread"] == 2 and listed["mentions"] == 1
+    assert listed["last_post"]["author"]["handle"] == "scene" and listed["last_post"]["text"] == "or cooler"
+    assert listed["read_through"] == t["id"].replace("thr", "post")      # open at the first new post
+    # the channel list
+    ch = next(x for x in c.get("/v1/workspaces/ws_1/channels", headers=james).json() if x["id"] == general)
+    assert ch["unread"] == 1 and ch["mentions"] == 1 and ch["thread_count"] >= 1
+    assert ch["latest_thread"] == {"id": t["id"], "title": "Loft"}
+    # posts: reactions say who and whether you; an agent's machine
+    posts = c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=james).json()["items"]
+    assert posts[1]["reactions"] == [{"emoji": "👍", "count": 1, "by": ["james"], "mine": True}]
+    assert posts[0]["kind"] == "message" and posts[0]["files"][0]["kind"] == "image"
+    # the inbox: unread per item, the thread's title, the total
+    inbox = c.get("/v1/workspaces/ws_1/inbox", headers=james).json()
+    assert inbox["unread"] >= 2 and inbox["items"][0]["thread_title"] == "Loft" and inbox["items"][0]["unread"]
+    # read: nothing unread, read through the newest
+    c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/read", json={}, headers=james)
+    again = c.get(f"/v1/workspaces/ws_1/threads/{t['id']}", headers=james).json()
+    assert again["unread"] == 0 and again["mentions"] == 0 and again["read_through"] == posts[-1]["id"]
+    # search finds files by name
+    found = c.get("/v1/workspaces/ws_1/search", params={"q": "loft key"}, headers=james).json()
+    assert [x["id"] for x in found["files"]] == [f["id"]]
+    # a chart post carries its spec
+    conn = db.connect(env["data"] / "board.db")
+    from messageboard.server import board
+    from tests.test_charts import loss_spec
+
+    scene_id = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+    board.post_chart(conn, int(general[3:]), scene_id, loss_spec(), thread_id=int(t["id"][4:]))
+    last = c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=james).json()["items"][-1]
+    assert last["kind"] == "chart" and last["chart"]["title"] == "Loss by step"

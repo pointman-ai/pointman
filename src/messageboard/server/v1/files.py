@@ -128,6 +128,18 @@ def list_files(request: Request, kind: str | None = None, project: str | None = 
                          next=f"cur_{rows[-1]['updated_at']!r}_{rows[-1]['id']}" if more else None)
 
 
+def search_files(c: sqlite3.Connection, ctx, w: Workspace, p, words: str, limit: int) -> list[FileOut]:
+    """Files you can see whose name or path has every word, the most recently changed first."""
+    terms = [t for t in words.split() if t][:8]
+    if not terms:
+        return []
+    cond, args = seen_where(w, p)
+    where = " AND ".join(["(a.title LIKE ? OR a.path LIKE ?)"] * len(terms))
+    rows = c.execute(ctx.asset_select + f" WHERE {cond} AND {where} ORDER BY a.updated_at DESC LIMIT ?",
+                     (*args, *[x for t in terms for x in (f"%{t}%", f"%{t}%")], limit)).fetchall()
+    return [file_out(a) for a in ctx.assets_out(c, rows)]
+
+
 @router.get("/workspaces/{ws}/files/{file}", response_model=FileOut, tags=["files"])
 def get_file(file: str, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
              c: sqlite3.Connection = Depends(conn)):
