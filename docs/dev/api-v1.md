@@ -17,8 +17,8 @@ clients of one API. This is the shape before building it. It goes with accounts 
 1. **One API, `/v1`, its OpenAPI spec the contract.** A feature exists when it's in the spec. The
    apps, `mb`, MCP and the nodes are all clients of it; none gets a private route. On a machine,
    `mb` and MCP reach it through their node (a local socket, then the node's one stream), so agents
-   hold no token; devices with no node (the phones, a browser, the Mac app) call core directly with
-   their own key (James, thread 868 [1686]).
+   hold no token (James, thread 868 [1686]). The apps are people's nodes on the same device stream
+   (principle 6).
 2. **Generated clients:** Swift for the apps, Python for `mb` and the nodes, so no client
    hand-copies a shape.
 3. **MCP is an adapter:** each tool is one or two API calls, so its logic lives behind the API.
@@ -29,7 +29,9 @@ clients of one API. This is the shape before building it. It goes with accounts 
    enrolled the same way (pairing, their own key), keep one connection to core, and speak one
    protocol. What differs is what each can do. *Agent nodes* run sessions, hold files, open secrets
    for their agents and run extensions. *Human nodes* (the apps) show the board, notify, take
-   answers and approvals, and open the secrets their person may see.
+   answers and approvals, and open the secrets their person may see. A computer with both, like
+   James's Mac, is two nodes, the app and the daemon, each with its own key, so no agent can reach
+   the key that signs as the person (PRD, *Two kinds of node*).
 7. **Control goes through core; data may go direct.** Core decides every request. A big file
    between two online devices moves straight between them over iroh, on a short-lived ticket core
    issues and records, falling back to the bucket.
