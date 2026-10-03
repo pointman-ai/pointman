@@ -397,13 +397,18 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
         if root is None or root["channel_id"] != channel_id:
             raise BoardError(f"message {thread_id} isn't in this channel")
         thread_id = root["thread_id"] or root["id"]   # replying to a reply joins the same thread
+    # a file attaches only in its own workspace: neither an id nor a link carries one across the wall
+    def here(asset_id: int) -> bool:
+        return conn.execute("SELECT 1 FROM assets a JOIN projects p ON p.id = a.project_id "
+                            "WHERE a.id = ? AND p.workspace_id = ?", (asset_id, ch["workspace_id"])).fetchone() is not None
+
     for asset_id, _ in attachments:
-        if conn.execute("SELECT 1 FROM assets WHERE id = ?", (asset_id,)).fetchone() is None:
+        if not here(asset_id):
             raise BoardError(f"no asset {asset_id}")
     # a pasted link to a file attaches it, so everyone (agents too) sees exactly what's meant
     attached = {a for a, _ in attachments}
     for asset_id, version_id in linked_assets(conn, body):
-        if asset_id not in attached and len(attachments) < 12:
+        if asset_id not in attached and len(attachments) < 12 and here(asset_id):
             attachments.append((asset_id, version_id))
             attached.add(asset_id)
     t = db.now()

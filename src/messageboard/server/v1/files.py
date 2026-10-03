@@ -1,0 +1,395 @@
+"""Files in a workspace: reading them (versions, and each version's renditions with signed links),
+making them from uploaded bytes, and the uploads.
+
+Bytes and files are separate. An upload sends bytes, named by their sha256; a file is a named thing
+with versions, each made of one or more of those bytes (the original first, then a poster, a
+page's files). A post attaches files by id.
+
+**Uploads.** Start one with the bytes' sha256 and size, and it says how to send them:
+- `via: core` (up to 16 MiB, or any size when storage is on core's own disk): PUT the bytes to the
+  upload at `received`, in one go or in pieces. The last byte finishes it.
+- `via: bucket` (bigger, with bucket storage): PUT each part to its signed URL, in parallel, then
+  complete. The bytes never pass through core. They land on a key of the upload's own, and become
+  the blob only once core has checked them against the sha256, so an upload can never overwrite or
+  delete bytes already stored.
+Starting the same upload again resumes it: what's there is kept, and missing parts get fresh URLs.
+
+**Who may use which bytes.** Blobs are stored once by content, whichever workspace sent them, so a
+workspace may use bytes only once it has sent them itself (or a file there already uses them).
+Otherwise, knowing a file's hash would be enough to get the file.
+
+**Who sees a file:** a file attached to a post is seen by whoever can see one of its posts. A file
+published to the workspace (the dailies) and never posted is seen by its members. An upload not yet
+posted is seen only by whoever uploaded it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import mimetypes
+import re
+import sqlite3
+import time
+import uuid
+
+from fastapi import APIRouter, Depends, Header, Query, Request
+
+from .. import db as core_db
+from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
+from .conversations import actor, once
+from .models import (FileOut, NewFile, NewVersion, Page, RenditionOut, StartUpload, UploadOut, UploadPartOut,
+                     VersionOut)
+
+router = APIRouter()
+MiB = 1 << 20
+THROUGH_CORE = 16 * MiB        # bigger than this, with bucket storage: straight to the bucket
+PART_URL_TTL = 12 * 3600
+UPLOADS = "board/uploads/"     # where uploads live in a workspace's "board" project (as /api/attachments)
+KINDS = {"video", "image", "audio", "page", "model", "document", "timeline", "other"}
+KIND_OF_ROLE = {"image": "image", "video": "video", "audio": "audio", "document": "document"}
+
+
+# ---------------------------------------------------------------- reading
+
+
+def seen_where(w: Workspace, p) -> tuple[str, tuple]:
+    """The files `p` may see in `w` (see the module), as SQL over assets `a` and projects `p`."""
+    mine = f"{UPLOADS}{p.handle}/"
+    return ("""p.workspace_id = ? AND (substr(a.path, 1, ?) = ?
+               OR EXISTS (SELECT 1 FROM message_attachments x JOIN messages m ON m.id = x.message_id
+                          JOIN channels c ON c.id = m.channel_id
+                          WHERE x.asset_id = a.id AND m.deleted = 0 AND (c.kind = 'channel'
+                                OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?)))
+               OR (substr(a.path, 1, ?) != ? AND NOT EXISTS (SELECT 1 FROM message_attachments x
+                                                            WHERE x.asset_id = a.id)))""",
+            (w.id, len(mine), mine, p.member_id, len(UPLOADS), UPLOADS))
+
+
+def file_row(c: sqlite3.Connection, ctx, w: Workspace, p, file: str) -> sqlite3.Row:
+    cond, args = seen_where(w, p)
+    row = c.execute(ctx.asset_select + f" WHERE a.id = ? AND {cond}", (decode("file", file), *args)).fetchone()
+    if row is None:
+        raise not_found("file")
+    return row
+
+
+def version_out(v: dict) -> VersionOut:
+    return VersionOut(id=encode("version", v["id"]), number=v["number"], created_at=iso(v["created_at"]),
+                      caption=v["caption"], by=v["published_by"], notes=v["note_count"], page_url=v["page_url"],
+                      renditions=[RenditionOut(**{k: f.get(k) for k in RenditionOut.model_fields})
+                                  for f in v["files"]])
+
+
+def file_out(a: dict, versions: list[dict] | None = None) -> FileOut:
+    return FileOut(id=encode("file", a["id"]), name=a["title"], kind=a["kind"], project=a["project"]["slug"],
+                   created_at=iso(a["created_at"]), updated_at=iso(a["updated_at"]),
+                   version_count=a["version_count"], open_notes=a["open_notes"] or 0,
+                   latest=version_out(a["latest"]) if a["latest"] else None,
+                   versions=[version_out(v) for v in versions] if versions is not None else None)
+
+
+def one_file(c: sqlite3.Connection, ctx, row: sqlite3.Row) -> FileOut:
+    versions = ctx.versions_out(c, c.execute("SELECT * FROM versions WHERE asset_id = ? ORDER BY number DESC",
+                                              (row["id"],)).fetchall())
+    return file_out(ctx.assets_out(c, [row])[0], versions)
+
+
+@router.get("/workspaces/{ws}/files", response_model=Page[FileOut], tags=["files"])
+def list_files(request: Request, kind: str | None = None, project: str | None = None,
+               q: str | None = Query(None, max_length=200), after: str | None = None,
+               limit: int = Query(30, ge=1, le=100), w: Workspace = Depends(workspace), p=Depends(actor),
+               c: sqlite3.Connection = Depends(conn)):
+    """Files you can see in the workspace, the most recently changed first, each with its latest
+    version. Filter by kind, project (slug), or words in the name or path."""
+    ctx = request.app.state.ctx
+    cond, args = seen_where(w, p)
+    where, params = [cond], list(args)
+    if kind:
+        where.append("a.kind = ?")
+        params.append(kind)
+    if project:
+        where.append("p.slug = ?")
+        params.append(project)
+    if q and q.strip():
+        where.append("(a.title LIKE ? OR a.path LIKE ?)")
+        params += [f"%{q.strip()}%"] * 2
+    if after:
+        m = re.fullmatch(r"cur_([0-9.e+-]+)_(\d+)", after)
+        if not m:
+            raise ApiError(400, "invalid_request", "after: pass the `next` of the page before")
+        where.append("(a.updated_at < ? OR (a.updated_at = ? AND a.id < ?))")
+        params += [float(m[1]), float(m[1]), int(m[2])]
+    rows = c.execute(ctx.asset_select + " WHERE " + " AND ".join(where) +
+                     " ORDER BY a.updated_at DESC, a.id DESC LIMIT ?", (*params, limit + 1)).fetchall()
+    more = len(rows) > limit
+    rows = rows[:limit]
+    return Page[FileOut](items=[file_out(a) for a in ctx.assets_out(c, rows)],
+                         next=f"cur_{rows[-1]['updated_at']!r}_{rows[-1]['id']}" if more else None)
+
+
+@router.get("/workspaces/{ws}/files/{file}", response_model=FileOut, tags=["files"])
+def get_file(file: str, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
+             c: sqlite3.Connection = Depends(conn)):
+    """A file and every version, newest first, with signed links to each rendition."""
+    ctx = request.app.state.ctx
+    return one_file(c, ctx, file_row(c, ctx, w, p, file))
+
+
+# ---------------------------------------------------------------- making files
+
+
+def has_bytes(c: sqlite3.Connection, workspace_id: int, sha: str) -> bool:
+    """The workspace has sent these bytes, or one of its files already uses them (and they're stored)."""
+    return c.execute("""SELECT 1 FROM blobs WHERE sha256 = ? AND (
+                            EXISTS (SELECT 1 FROM workspace_blobs WHERE workspace_id = ? AND sha256 = ?)
+                            OR EXISTS (SELECT 1 FROM files f JOIN versions v ON v.id = f.version_id
+                                       JOIN assets a ON a.id = v.asset_id JOIN projects p ON p.id = a.project_id
+                                       WHERE f.sha256 = ? AND p.workspace_id = ?))""",
+                     (sha, workspace_id, sha, sha, workspace_id)).fetchone() is not None
+
+
+def renditions_in(c: sqlite3.Connection, w: Workspace, body: NewVersion) -> list[dict]:
+    """The version's files as core stores them: each one's bytes must be the workspace's, and its
+    size is what was stored, whatever the client says."""
+    out = []
+    for r in body.renditions:
+        if not has_bytes(c, w.id, r.sha256):
+            raise ApiError(400, "invalid_request", f"upload {r.sha256[:12]}… to this workspace first")
+        blob = c.execute("SELECT size, mime FROM blobs WHERE sha256 = ?", (r.sha256,)).fetchone()
+        mime = r.mime or blob["mime"] or mimetypes.guess_type(r.name)[0]
+        role = r.role or next((k for k in ("image", "video", "audio") if (mime or "").startswith(k + "/")),
+                              "document" if mime == "application/pdf" else "file")
+        out.append({"role": role, "sha256": r.sha256, "name": re.sub(r"[/\\:]", "-", r.name.strip()) or "file",
+                    "mime": mime, "size": blob["size"], "width": r.width, "height": r.height,
+                    "duration": r.duration})
+    return out
+
+
+def uploads_project(c: sqlite3.Connection, w: Workspace) -> str:
+    """The workspace's "board" project, where uploads go (made the first time). Project slugs are
+    unique across workspaces, so the first workspace's is `board` and another's `board-<slug>`."""
+    slug = "board" if w.id == 1 else f"board-{w.slug}"
+    t = core_db.now()
+    c.execute("""INSERT INTO projects (slug, name, created_at, updated_at, workspace_id) VALUES (?, ?, ?, ?, ?)
+                 ON CONFLICT(slug) DO NOTHING""", (slug, "Board uploads", t, t, w.id))
+    if c.execute("SELECT workspace_id FROM projects WHERE slug = ?", (slug,)).fetchone()[0] != w.id:
+        raise ApiError(409, "conflict", f"project {slug} belongs to another workspace")
+    return slug
+
+
+def warm(ctx, files: list[dict]) -> None:
+    images = [f["sha256"] for f in files if f["role"] == "image"]
+    if images:
+        ctx.warm_renditions(images)
+
+
+@router.post("/workspaces/{ws}/files", response_model=FileOut, status_code=201, tags=["files"])
+def new_file(body: NewFile, request: Request, idempotency_key: str | None = Header(None),
+             w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """A file from uploaded bytes, to attach to a post (its id in the post's `files`). Until it's
+    posted, only you see it."""
+    ctx = request.app.state.ctx
+    files = renditions_in(c, w, body)
+    kind = body.kind or KIND_OF_ROLE.get(files[0]["role"], "other")
+    if kind not in KINDS:
+        raise ApiError(400, "invalid_request", f"kind: one of {', '.join(sorted(KINDS))}")
+    name = files[0]["name"] if body.name.strip() == "" else re.sub(r"[/\\:]", "-", body.name.strip())
+    path = f"{UPLOADS}{p.handle}/{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}-{uuid.uuid4().hex[:6]}-{name}"
+
+    def make():
+        asset_id, _, _, _ = ctx.add_version(c, uploads_project(c, w), path, name, kind, files, p, body.caption)
+        return one_file(c, ctx, c.execute(ctx.asset_select + " WHERE a.id = ?", (asset_id,)).fetchone()).model_dump()
+    out = once(c, p, idempotency_key, make)
+    warm(ctx, files)
+    return out
+
+
+@router.post("/workspaces/{ws}/files/{file}/versions", response_model=FileOut, status_code=201, tags=["files"])
+def new_version(file: str, body: NewVersion, request: Request, idempotency_key: str | None = Header(None),
+                w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """A new version of a file you can see (the same renditions as the latest is no new version).
+    Guests can't."""
+    ctx = request.app.state.ctx
+    if w.role == "guest":
+        raise ApiError(403, "forbidden", "guests can't change files")
+    a = file_row(c, ctx, w, p, file)
+    files = renditions_in(c, w, body)
+
+    def make():
+        ctx.add_version(c, a["project_slug"], a["path"], a["title"], a["kind"], files, p, body.caption)
+        return one_file(c, ctx, c.execute(ctx.asset_select + " WHERE a.id = ?", (a["id"],)).fetchone()).model_dump()
+    out = once(c, p, idempotency_key, make)
+    warm(ctx, files)
+    return out
+
+
+# ---------------------------------------------------------------- uploads
+
+
+def upload_id(upl: str) -> str:
+    m = re.fullmatch(r"upl_([0-9a-f]{32})", upl or "")
+    if not m:
+        raise not_found("upload")
+    return m[1]
+
+
+def upload_row(c: sqlite3.Connection, w: Workspace, upl: str) -> sqlite3.Row:
+    row = c.execute("SELECT * FROM uploads WHERE id = ? AND workspace_id = ?", (upload_id(upl), w.id)).fetchone()
+    if row is None:
+        raise ApiError(404, "not_found", "no such upload (finished? start it again: it says if it's done)")
+    return row
+
+
+def done(sha: str, size: int) -> UploadOut:
+    return UploadOut(sha256=sha, size=size, done=True, received=size, via="core")
+
+
+def grant(c: sqlite3.Connection, w: Workspace, up: sqlite3.Row) -> None:
+    c.execute("INSERT OR IGNORE INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?)",
+              (up["sha256"], up["size"], up["mime"], core_db.now()))
+    c.execute("INSERT OR IGNORE INTO workspace_blobs (workspace_id, sha256, created_at) VALUES (?, ?, ?)",
+              (w.id, up["sha256"], core_db.now()))
+    c.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
+
+
+def part_length(up, n: int) -> int:
+    return min(up["part_size"], up["size"] - (n - 1) * up["part_size"])
+
+
+def to_bucket(c: sqlite3.Connection, ctx, w: Workspace, body: StartUpload) -> UploadOut:
+    """Start or resume an upload straight to the bucket: URLs for the parts it hasn't got."""
+    from botocore.exceptions import ClientError
+
+    from ..app import choose_part_size
+
+    storage = ctx.storage
+    up = c.execute("""SELECT * FROM uploads WHERE workspace_id = ? AND sha256 = ? AND size = ?
+                      AND s3_upload_id IS NOT NULL""", (w.id, body.sha256, body.size)).fetchone()
+    finished: list[dict] = []
+    if up is not None:
+        try:
+            finished = storage.uploaded_parts(up["sha256"], up["s3_upload_id"], storage.staging_key(up["id"]))
+        except ClientError:          # aborted or expired in the bucket: start over
+            c.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
+            up = None
+    if up is None:
+        uid = uuid.uuid4().hex
+        c.execute("""INSERT INTO uploads (id, sha256, size, mime, created_at, s3_upload_id, part_size, workspace_id)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                  (uid, body.sha256, body.size, body.mime, core_db.now(),
+                   storage.start_multipart(body.sha256, body.mime, storage.staging_key(uid)),
+                   choose_part_size(body.size, None), w.id))
+        up = c.execute("SELECT * FROM uploads WHERE id = ?", (uid,)).fetchone()
+    count = -(-up["size"] // up["part_size"])
+    have = {d["PartNumber"] for d in finished if d["Size"] == part_length(up, d["PartNumber"])}
+    missing = [n for n in range(1, count + 1) if n not in have]
+    urls = storage.part_urls(up["sha256"], up["s3_upload_id"], missing, PART_URL_TTL, storage.staging_key(up["id"]))
+    received = sum(part_length(up, n) for n in have)
+    c.execute("UPDATE uploads SET received = ? WHERE id = ?", (received, up["id"]))
+    return UploadOut(id=f"upl_{up['id']}", sha256=up["sha256"], size=up["size"], done=False, received=received,
+                     via="bucket", part_size=up["part_size"],
+                     parts=[UploadPartOut(number=n, size=part_length(up, n), url=urls[n]) for n in missing])
+
+
+@router.post("/workspaces/{ws}/uploads", response_model=UploadOut, tags=["files"])
+def start_upload(body: StartUpload, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
+                 c: sqlite3.Connection = Depends(conn)):
+    """Start sending bytes (or resume): `done` if the workspace has them already. See `via` for how
+    to send them."""
+    ctx = request.app.state.ctx
+    if has_bytes(c, w.id, body.sha256):
+        return done(body.sha256, body.size)
+    if ctx.storage.kind == "s3" and body.size > THROUGH_CORE:
+        return to_bucket(c, ctx, w, body)
+    up = c.execute("""SELECT * FROM uploads WHERE workspace_id = ? AND sha256 = ? AND size = ?
+                      AND s3_upload_id IS NULL""", (w.id, body.sha256, body.size)).fetchone()
+    if up is None:
+        uid = uuid.uuid4().hex
+        c.execute("""INSERT INTO uploads (id, sha256, size, mime, created_at, workspace_id)
+                     VALUES (?, ?, ?, ?, ?, ?)""", (uid, body.sha256, body.size, body.mime, core_db.now(), w.id))
+        (ctx.upload_dir / f"{uid}.part").touch()
+        up = c.execute("SELECT * FROM uploads WHERE id = ?", (uid,)).fetchone()
+    part = ctx.upload_dir / f"{up['id']}.part"
+    received = part.stat().st_size if part.exists() else 0
+    return UploadOut(id=f"upl_{up['id']}", sha256=up["sha256"], size=up["size"], done=False, received=received,
+                     via="core")
+
+
+def finish_through_core(c: sqlite3.Connection, ctx, w: Workspace, up: sqlite3.Row) -> UploadOut:
+    """Every byte is here: check them against the sha256, store them, and the workspace has them."""
+    part = ctx.upload_dir / f"{up['id']}.part"
+    h = hashlib.sha256()
+    with open(part, "rb") as f:
+        while data := f.read(1 << 22):
+            h.update(data)
+    if h.hexdigest() != up["sha256"]:
+        part.unlink(missing_ok=True)
+        c.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
+        raise ApiError(400, "invalid_request", "the bytes don't match the sha256: start again")
+    if not ctx.storage.has(up["sha256"]):
+        ctx.storage.put_file(up["sha256"], part, up["mime"])
+    part.unlink(missing_ok=True)
+    with core_db.transaction(c):
+        grant(c, w, up)
+    return done(up["sha256"], up["size"])
+
+
+@router.put("/workspaces/{ws}/uploads/{upl}", response_model=UploadOut, tags=["files"],
+            openapi_extra={"requestBody": {"required": True, "content": {
+                "application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}})
+async def send_upload(upl: str, request: Request, offset: int = Query(ge=0, description="= `received`"),
+                      w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """Bytes for an upload through core, from `offset` (what it has received). The last byte
+    finishes it: `done`."""
+    ctx = request.app.state.ctx
+    up = upload_row(c, w, upl)
+    if up["s3_upload_id"]:
+        raise ApiError(409, "conflict", "this upload goes to the bucket: PUT its parts to their URLs")
+    part = ctx.upload_dir / f"{up['id']}.part"
+    size = part.stat().st_size if part.exists() else 0
+    if offset != size:
+        raise ApiError(409, "conflict", f"core has {size} bytes of this upload: send from offset={size}")
+    with open(part, "ab") as f:
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > up["size"]:
+                break
+            f.write(chunk)
+    if size > up["size"]:
+        part.unlink(missing_ok=True)
+        c.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
+        raise ApiError(400, "invalid_request", f"more bytes than the {up['size']} declared: start again")
+    if size == up["size"]:
+        return await asyncio.to_thread(finish_through_core, c, ctx, w, up)
+    c.execute("UPDATE uploads SET received = ? WHERE id = ?", (size, up["id"]))
+    return UploadOut(id=upl, sha256=up["sha256"], size=up["size"], done=False, received=size, via="core")
+
+
+@router.post("/workspaces/{ws}/uploads/{upl}/complete", response_model=UploadOut, tags=["files"])
+def complete_upload(upl: str, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
+                    c: sqlite3.Connection = Depends(conn)):
+    """After the last part goes to the bucket: core checks them all and the workspace has the bytes."""
+    ctx = request.app.state.ctx
+    up = upload_row(c, w, upl)
+    if not up["s3_upload_id"]:
+        part = ctx.upload_dir / f"{up['id']}.part"
+        if (part.stat().st_size if part.exists() else 0) != up["size"]:
+            raise ApiError(409, "conflict", "not every byte is here yet: PUT the rest first")
+        return finish_through_core(c, ctx, w, up)
+    storage = ctx.storage
+    key = storage.staging_key(up["id"])
+    parts = storage.uploaded_parts(up["sha256"], up["s3_upload_id"], key)
+    numbers = {d["PartNumber"] for d in parts}
+    missing = [n for n in range(1, -(-up["size"] // up["part_size"]) + 1) if n not in numbers]
+    if missing or sum(d["Size"] for d in parts) != up["size"]:
+        raise ApiError(409, "conflict", f"parts missing: {missing[:20]} (start it again for their URLs)")
+    storage.finish_multipart(up["sha256"], up["s3_upload_id"], parts, key)
+    if storage.key_sha256(key) != up["sha256"]:
+        storage.delete_key(key)
+        c.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
+        raise ApiError(400, "invalid_request", "the bytes don't match the sha256: start again")
+    storage.adopt(key, up["sha256"])
+    with core_db.transaction(c):
+        grant(c, w, up)
+    return done(up["sha256"], up["size"])

@@ -1153,7 +1153,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             return {"exists": True}
         if body.direct and storage.kind == "s3" and body.size > 0:
             return start_direct_upload(conn, body)
-        up = conn.execute("SELECT * FROM uploads WHERE sha256 = ? AND size = ? AND s3_upload_id IS NULL",
+        up = conn.execute("SELECT * FROM uploads WHERE sha256 = ? AND size = ? AND s3_upload_id IS NULL "
+                          "AND workspace_id IS NULL",
                           (body.sha256, body.size)).fetchone()
         if up:
             part = upload_dir / f"{up['id']}.part"
@@ -1194,7 +1195,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         again resumes (only the missing parts get URLs, and fresh ones)."""
         from botocore.exceptions import ClientError
 
-        up = conn.execute("SELECT * FROM uploads WHERE sha256 = ? AND size = ? AND s3_upload_id IS NOT NULL",
+        up = conn.execute("SELECT * FROM uploads WHERE sha256 = ? AND size = ? AND s3_upload_id IS NOT NULL "
+                          "AND workspace_id IS NULL",
                           (body.sha256, body.size)).fetchone()
         done: list[dict] = []
         if up is not None:
@@ -1244,8 +1246,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         try:
             rows = conn.execute("SELECT * FROM uploads WHERE created_at < ?", (db.now() - STALE_UPLOAD,)).fetchall()
             for up in rows:
-                if up["s3_upload_id"] and storage.kind == "s3":
-                    storage.abort_multipart(up["sha256"], up["s3_upload_id"])
+                if up["s3_upload_id"] and storage.kind == "s3":     # (/v1's are staged: their own key)
+                    storage.abort_multipart(up["sha256"], up["s3_upload_id"],
+                                            storage.staging_key(up["id"]) if up["workspace_id"] else None)
                 (upload_dir / f"{up['id']}.part").unlink(missing_ok=True)
                 conn.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
             return len(rows)
@@ -1347,6 +1350,14 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                      (version_id, t, title, kind, asset_id))
         conn.execute("UPDATE projects SET updated_at = ? WHERE id = ?", (t, project_id))
         return asset_id, version_id, number, False
+
+    def add_version(conn, slug: str, path: str, title: str, kind: str, files: list[dict], p: Principal,
+                    caption: str | None = None) -> tuple[int, int, int, bool]:
+        """insert_version for /v1 (v1/files.py), which has its own models."""
+        return insert_version(conn, PublishIn(project={"slug": slug}, asset={"path": path, "title": title, "kind": kind},
+                                              caption=caption, files=[FileIn(**f) for f in files]), p)
+
+    ctx.add_version, ctx.warm_renditions, ctx.upload_dir = add_version, warm_renditions, upload_dir
 
     def announce_publish(conn, asset_id: int, version_id: int, p: Principal, body: PublishIn,
                          deduped: bool) -> int | None:

@@ -65,10 +65,68 @@ The spec is at `/v1/openapi.json`, browsable at `/v1/docs`.
 | `GET /v1/workspaces/{ws}/threads/{thr}` | a thread |
 | `GET`/`POST /v1/workspaces/{ws}/threads/{thr}/posts` | its posts (oldest first); reply |
 | `GET /v1/workspaces/{ws}/search` | words and meaning, with filters; posts and their threads |
+| `PATCH`/`DELETE /v1/workspaces/{ws}/posts/{post}` | edit or delete a post (owners and admins may delete any) |
+| `PUT`/`DELETE …/posts/{post}/reactions/{emoji}` | react, or take it back (twice is the same as once) |
+| `POST …/posts/{post}/answer` | answer a decision |
+| `GET /v1/workspaces/{ws}/inbox` · `…/needs-you` · `POST …/threads/{thr}/read` | what's for you; mark a thread read |
+| `GET /v1/workspaces/{ws}/audit` | who did what (owners and admins) |
+| `GET /v1/extensions` · `GET /v1/workspaces/{ws}/extensions` | the extensions core knows; which nodes have each |
+| `GET /v1/workspaces/{ws}/files` · `GET …/files/{file}` | files you can see; one with every version and signed links |
+| `POST /v1/workspaces/{ws}/files` · `POST …/files/{file}/versions` | a file from uploaded bytes; a new version |
+| `POST /v1/workspaces/{ws}/uploads` · `PUT …/uploads/{upl}` · `POST …/complete` | send bytes (resumable) |
+
+A post attaches files by id (`files` on a new thread or reply; text, files, or both).
+
+## Files
+
+Bytes and files are separate (`v1/files.py`). An **upload** sends bytes, named by their sha256; a
+**file** has versions, each made of one or more of those (the original, a poster, a page's files),
+and a post attaches files.
+
+- **Uploads say how to send the bytes.** Up to 16 MiB (or any size when storage is on core's disk):
+  `via: core`, PUT them at `received`, in one go or in pieces; the last byte finishes it. Bigger,
+  with the bucket: `via: bucket`, each part PUT to its own signed URL, in parallel, then complete.
+  The bytes never pass through core. Starting the same upload again resumes either way.
+- **Bucket uploads are staged.** Parts land on a key of the upload's own (`staging/<id>`), and
+  become the blob only once core has checked them against the sha256. An upload can't overwrite or
+  delete bytes already stored (`/api`'s direct uploads write to the blob's key itself).
+- **Knowing a hash isn't having the bytes.** Blobs are stored once by content, across workspaces,
+  so a workspace may use bytes only once it has sent them itself (`workspace_blobs`) or one of its
+  files already does. Otherwise a file's hash would be enough to get the file.
+- **Who sees a file:** one attached to a post, whoever can see one of its posts. One published to
+  the workspace (the dailies) and never posted, its members. An upload not yet posted, only
+  whoever uploaded it. A file attaches only in its own workspace, by id or by a pasted link (in
+  `board.post`, so on every surface).
+- **Links** are signed and good for a day; images take `?w=<pixels>` for a screen-sized WebP, and
+  big media in the bucket has a `stream_url` straight from it.
+
+## Audit
+
+`audit.py` records who did what, with the token and its kind, per workspace: edits and deletes
+(keeping the old text), signing an app out, tokens made or revoked, machines approved or refused,
+secrets revoked or taken away, agents spawned and despawned, runs stopped, decisions answered.
+Owners and admins read it at `GET /v1/workspaces/{ws}/audit`, newest first.
+
+## Rate limits
+
+Per token, a bucket that refills: apps and agents 10 a second (bursts of 60), nodes 50 (bursts of
+200). Requests without a valid token, per address: one every two seconds (bursts of 20), so
+tokens can't be guessed by trying many. Over the limit: `429 rate_limited` with `Retry-After`.
+In memory, so per core process (enough while core runs one).
+
+## Extensions and nodes
+
+`registry.py` loads every `extensions/*/extension.toml` (the manifests, patchbay's): their command
+kinds (`resolve.render`, `blender.render`, …) are accepted as request kinds. A node on the stream
+(`/v1/stream`, boardsmith's, docs/dev/stream.md) says which extensions it has; `GET
+/v1/workspaces/{ws}/nodes` and `…/extensions` show them, and a node is online while it's on the
+stream (or its heartbeat is under 90 s old).
 
 **Speed:** each response is a fixed number of queries, however many posts (authors, files and
 reactions load in one query each). Membership and channel checks use indexes.
 
 **Tests:** `tests/test_v1.py`: the spec names every route, the error shape, apps and signing out,
-nodes (and that a node can't read or post), threads, paging and idempotency, search, and the wall
-between two workspaces.
+nodes (and that a node can't read or post), threads, paging and idempotency, search, the wall
+between two workspaces, edits, reactions, decisions, the inbox, the audit, the stream, extensions,
+rate limits, and files: uploads through core in pieces, who sees a file, files staying in their
+workspace, and bucket uploads staged (in memory, and in `tests/test_s3.py` against moto's S3).

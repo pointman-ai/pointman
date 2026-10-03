@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Generic, TypeVar
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 T = TypeVar("T")
 
@@ -120,12 +120,18 @@ class ThreadOut(BaseModel):
 
 
 class NewPost(BaseModel):
-    text: str = Field(min_length=1, max_length=40_000)
+    text: str = Field("", max_length=40_000, description="text, files, or both")
+    files: list[str] = Field([], max_length=12, description="files to attach (ids from POST …/files), in order")
+
+    @model_validator(mode="after")
+    def says_something(self):
+        if not self.text.strip() and not self.files:
+            raise ValueError("a post needs text or files")
+        return self
 
 
-class NewThread(BaseModel):
+class NewThread(NewPost):
     title: str = Field(min_length=1, max_length=200)
-    text: str = Field(min_length=1, max_length=40_000)
 
 
 class SearchOut(BaseModel):
@@ -201,3 +207,87 @@ class ExtensionOnNodeOut(BaseModel):
 
 class WorkspaceExtensionOut(ExtensionOut):
     nodes: list[ExtensionOnNodeOut] = Field([], description="the workspace's nodes that have it")
+
+
+class RenditionOut(BaseModel):
+    """One of a version's files: the original, or what goes with it (a poster, a page's files)."""
+    role: str = Field(examples=["video"])
+    name: str
+    mime: str | None = None
+    size: int | None = None
+    width: int | None = None
+    height: int | None = None
+    duration: float | None = Field(None, description="seconds")
+    sha256: str
+    url: str = Field(description="signed, good for a day; on this server. Images take ?w=<pixels> for a "
+                     "screen-sized WebP")
+    stream_url: str | None = Field(None, description="big media in the bucket: straight from it, for players")
+
+
+class VersionOut(BaseModel):
+    id: str = Field(examples=["ver_2210"])
+    number: int
+    created_at: str
+    caption: str | None = None
+    by: str | None = Field(None, description="who published it (handle)")
+    notes: int = 0
+    renditions: list[RenditionOut]
+    page_url: str | None = Field(None, description="a page (HTML): where it opens, sandboxed")
+
+
+class FileOut(BaseModel):
+    id: str = Field(examples=["file_1187"])
+    name: str
+    kind: str = Field(examples=["video"], description="image | video | audio | page | model | document | timeline | other")
+    project: str = Field(description="the project it's in (slug)")
+    created_at: str
+    updated_at: str
+    version_count: int
+    open_notes: int = 0
+    latest: VersionOut | None = None
+    versions: list[VersionOut] | None = Field(None, description="every version, newest first (one file only)")
+
+
+class NewRendition(BaseModel):
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$", description="bytes this workspace has uploaded")
+    name: str = Field(min_length=1, max_length=255)
+    role: str | None = Field(None, pattern=r"^[a-z_]{1,20}$",
+                             description="image | video | audio | document | file …; default from the type")
+    mime: str | None = Field(None, max_length=200)
+    width: int | None = Field(None, ge=1)
+    height: int | None = Field(None, ge=1)
+    duration: float | None = Field(None, ge=0)
+
+
+class NewVersion(BaseModel):
+    renditions: list[NewRendition] = Field(min_length=1, max_length=500, description="the original first")
+    caption: str | None = Field(None, max_length=2000)
+
+
+class NewFile(NewVersion):
+    name: str = Field(min_length=1, max_length=255)
+    kind: str | None = Field(None, description="default: from the first rendition")
+
+
+class StartUpload(BaseModel):
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    size: int = Field(ge=0, le=1 << 40)
+    mime: str | None = Field(None, max_length=200)
+
+
+class UploadPartOut(BaseModel):
+    number: int
+    size: int
+    url: str = Field(description="PUT the part's bytes here (signed, good for 12 hours)")
+
+
+class UploadOut(BaseModel):
+    """Where an upload is. `done`: the workspace has these bytes, and files may use them."""
+    id: str | None = Field(None, examples=["upl_5f2c…"], description="none when there's nothing to send")
+    sha256: str
+    size: int
+    done: bool
+    received: int = Field(description="bytes core has (through core), or in finished parts (to the bucket)")
+    via: str = Field(description="core: PUT the bytes to the upload at `received` | bucket: PUT each part to its URL")
+    part_size: int | None = None
+    parts: list[UploadPartOut] = Field([], description="to the bucket: the parts still to send")

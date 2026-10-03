@@ -298,3 +298,48 @@ def test_big_files_come_with_a_direct_stream_url(s3_env):
     files = {f["role"]: f for f in client.get("/api/feed", headers=viewer).json()["items"][0]["version"]["files"]}
     assert "X-Amz-Signature" in files["video"]["stream_url"] and "dailies-test" in files["video"]["stream_url"]
     assert "stream_url" not in files["poster"]          # small: served by the board itself
+
+
+def test_v1_uploads_to_the_bucket_are_staged_and_checked(s3_http):
+    """API v1: parts go to the upload's own key, and become the blob only once they match the
+    sha256, so a wrong upload of stored bytes (another workspace's) can't overwrite or delete them."""
+    import hashlib
+    import os
+
+    import httpx
+
+    web, _, s3, app = s3_http
+    james = make_token(app.state.data_dir, "james", "member", "human")
+    data = os.urandom(18 * 1024 * 1024)
+    sha = hashlib.sha256(data).hexdigest()
+    blob = f"blobs/{sha[:2]}/{sha}"
+    s3.put_object(Bucket="direct-test", Key=blob, Body=data)        # stored already, for another workspace
+    ask = {"sha256": sha, "size": len(data), "mime": "video/mp4"}
+    up = web.post("/v1/workspaces/ws_1/uploads", json=ask, headers=james).json()
+    assert up["via"] == "bucket" and [p["size"] for p in up["parts"]] == [8 << 20, 8 << 20, 2 << 20]
+    for p in up["parts"]:
+        assert httpx.put(p["url"], content=os.urandom(p["size"])).status_code == 200
+    r = web.post(f"/v1/workspaces/ws_1/uploads/{up['id']}/complete", headers=james)
+    assert r.status_code == 400
+    assert s3.get_object(Bucket="direct-test", Key=blob)["Body"].read() == data
+    assert not s3.list_objects_v2(Bucket="direct-test", Prefix="staging/").get("Contents")
+    up = web.post("/v1/workspaces/ws_1/uploads", json=ask, headers=james).json()
+    at = 0
+    for p in up["parts"]:
+        assert httpx.put(p["url"], content=data[at:at + p["size"]]).status_code == 200
+        at += p["size"]
+    assert web.post(f"/v1/workspaces/ws_1/uploads/{up['id']}/complete", headers=james).json()["done"]
+    assert s3.get_object(Bucket="direct-test", Key=blob)["Body"].read() == data
+    assert not s3.list_objects_v2(Bucket="direct-test", Prefix="staging/").get("Contents")
+    # a new blob: copied out of staging with its type
+    data2 = os.urandom(17 * 1024 * 1024)
+    sha2 = hashlib.sha256(data2).hexdigest()
+    up = web.post("/v1/workspaces/ws_1/uploads", json={"sha256": sha2, "size": len(data2), "mime": "video/mp4"},
+                  headers=james).json()
+    at = 0
+    for p in up["parts"]:
+        httpx.put(p["url"], content=data2[at:at + p["size"]])
+        at += p["size"]
+    assert web.post(f"/v1/workspaces/ws_1/uploads/{up['id']}/complete", headers=james).json()["done"]
+    got = s3.get_object(Bucket="direct-test", Key=f"blobs/{sha2[:2]}/{sha2}")
+    assert got["Body"].read() == data2 and got["ContentType"] == "video/mp4"

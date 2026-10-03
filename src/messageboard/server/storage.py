@@ -97,37 +97,60 @@ class S3Storage:
 
     # ---- direct uploads: the client PUTs parts straight to the bucket with presigned URLs
 
-    def start_multipart(self, sha: str, mime: str | None) -> str:
-        extra = {"ContentType": mime} if mime else {}
-        return self.client.create_multipart_upload(Bucket=self.bucket, Key=self._key(sha), **extra)["UploadId"]
+    # (key: a staged upload's own key, API v1's; without one, the parts go straight to the blob)
 
-    def part_urls(self, sha: str, upload_id: str, numbers: list[int], expires: int) -> dict[int, str]:
+    def start_multipart(self, sha: str, mime: str | None, key: str | None = None) -> str:
+        extra = {"ContentType": mime} if mime else {}
+        return self.client.create_multipart_upload(Bucket=self.bucket, Key=key or self._key(sha), **extra)["UploadId"]
+
+    def part_urls(self, sha: str, upload_id: str, numbers: list[int], expires: int,
+                  key: str | None = None) -> dict[int, str]:
         return {n: self.client.generate_presigned_url(
                     "upload_part", ExpiresIn=expires,
-                    Params={"Bucket": self.bucket, "Key": self._key(sha), "UploadId": upload_id, "PartNumber": n})
+                    Params={"Bucket": self.bucket, "Key": key or self._key(sha), "UploadId": upload_id,
+                            "PartNumber": n})
                 for n in numbers}
 
-    def uploaded_parts(self, sha: str, upload_id: str) -> list[dict]:
+    def uploaded_parts(self, sha: str, upload_id: str, key: str | None = None) -> list[dict]:
         """[{PartNumber, ETag, Size}] received so far; raises if the upload is gone."""
         parts = []
-        for page in self.client.get_paginator("list_parts").paginate(Bucket=self.bucket, Key=self._key(sha),
+        for page in self.client.get_paginator("list_parts").paginate(Bucket=self.bucket, Key=key or self._key(sha),
                                                                       UploadId=upload_id):
             parts.extend(page.get("Parts", []))
         return parts
 
-    def finish_multipart(self, sha: str, upload_id: str, parts: list[dict]) -> None:
+    def finish_multipart(self, sha: str, upload_id: str, parts: list[dict], key: str | None = None) -> None:
         self.client.complete_multipart_upload(
-            Bucket=self.bucket, Key=self._key(sha), UploadId=upload_id,
+            Bucket=self.bucket, Key=key or self._key(sha), UploadId=upload_id,
             MultipartUpload={"Parts": [{"PartNumber": p["PartNumber"], "ETag": p["ETag"]}
                                        for p in sorted(parts, key=lambda p: p["PartNumber"])]})
 
-    def abort_multipart(self, sha: str, upload_id: str) -> None:
+    def abort_multipart(self, sha: str, upload_id: str, key: str | None = None) -> None:
         from botocore.exceptions import ClientError
 
         try:
-            self.client.abort_multipart_upload(Bucket=self.bucket, Key=self._key(sha), UploadId=upload_id)
+            self.client.abort_multipart_upload(Bucket=self.bucket, Key=key or self._key(sha), UploadId=upload_id)
         except ClientError:
             pass
+
+    # ---- staged uploads (API v1): an upload's parts go to a key of its own, and only bytes that
+    # match their sha256 become the blob, so no upload can overwrite or delete a stored blob
+
+    def staging_key(self, upload_id: str) -> str:
+        return f"staging/{upload_id}"
+
+    def key_sha256(self, key: str) -> str:
+        h = hashlib.sha256()
+        for chunk in self.client.get_object(Bucket=self.bucket, Key=key)["Body"].iter_chunks(8 << 20):
+            h.update(chunk)
+        return h.hexdigest()
+
+    def adopt(self, key: str, sha: str) -> None:
+        """A staged upload that matched its sha256 becomes the blob (copied inside the bucket),
+        unless the blob is stored already; the staged copy goes either way."""
+        if not self.has(sha):
+            self.client.copy({"Bucket": self.bucket, "Key": key}, self.bucket, self._key(sha))
+        self.delete_key(key)
 
     def sha256_of(self, sha: str) -> str:
         """Hash what's actually stored (fast: the server sits next to the bucket)."""

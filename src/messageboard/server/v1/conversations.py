@@ -105,6 +105,13 @@ def cursor(value: str | None) -> int | None:
     return int(n)
 
 
+def attachable(c: sqlite3.Connection, request: Request, w: Workspace, p, files: list[str]) -> list[tuple[int, None]]:
+    """The files a post attaches: each must be one the poster can see in this workspace."""
+    from .files import file_row
+
+    return [(file_row(c, request.app.state.ctx, w, p, f)["id"], None) for f in dict.fromkeys(files)]
+
+
 def once(c: sqlite3.Connection, p, key: str | None, make):
     """make() once per Idempotency-Key: a retry with the same key gets the first answer."""
     if key:
@@ -155,13 +162,14 @@ def list_threads(ch: str, after: str | None = None, limit: int = Query(30, ge=1,
 
 @router.post("/workspaces/{ws}/channels/{ch}/threads", response_model=ThreadOut, status_code=201,
              tags=["conversations"])
-def new_thread(ch: str, body: NewThread, idempotency_key: str | None = Header(None),
+def new_thread(ch: str, body: NewThread, request: Request, idempotency_key: str | None = Header(None),
                w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """Start a thread with its first post."""
     channel = visible(c, w, p, decode("channel", ch))
+    attachments = attachable(c, request, w, p, body.files)
 
     def make():
-        mid = board.post(c, channel["id"], p.member_id, body.text, title=body.title)
+        mid = board.post(c, channel["id"], p.member_id, body.text, title=body.title, attachments=attachments)
         return thread_out(board.message(c, mid)).model_dump()
     return once(c, p, idempotency_key, make)
 
@@ -185,13 +193,15 @@ def list_posts(thr: str, after: str | None = None, limit: int = Query(50, ge=1, 
 
 
 @router.post("/workspaces/{ws}/threads/{thr}/posts", response_model=PostOut, status_code=201, tags=["conversations"])
-def reply(thr: str, body: NewPost, idempotency_key: str | None = Header(None),
+def reply(thr: str, body: NewPost, request: Request, idempotency_key: str | None = Header(None),
           w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """Reply in a thread. @mentions in the text reach who they name."""
     root = thread_row(c, w, p, thr)
+    attachments = attachable(c, request, w, p, body.files)
 
     def make():
-        mid = board.post(c, root["channel_id"], p.member_id, body.text, thread_id=root["id"])
+        mid = board.post(c, root["channel_id"], p.member_id, body.text, thread_id=root["id"],
+                         attachments=attachments)
         return posts_out(c, [board.message(c, mid)])[0].model_dump()
     return once(c, p, idempotency_key, make)
 

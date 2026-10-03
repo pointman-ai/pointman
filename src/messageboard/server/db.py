@@ -657,7 +657,19 @@ def migrate_workspaces(conn) -> None:
             response TEXT NOT NULL,
             created_at REAL NOT NULL,
             PRIMARY KEY (member_id, key)
-        );""")
+        );
+        -- bytes a workspace has sent (an upload through /v1 that finished): its files may use them.
+        -- Blobs are shared by content, so without this, knowing a hash would be enough to get a file.
+        CREATE TABLE IF NOT EXISTS workspace_blobs (
+            workspace_id INTEGER NOT NULL,
+            sha256 TEXT NOT NULL,
+            created_at REAL NOT NULL,
+            PRIMARY KEY (workspace_id, sha256)
+        );
+        CREATE INDEX IF NOT EXISTS files_sha ON files(sha256);""")
+    if "workspace_id" not in _columns(conn, "uploads"):
+        # an upload through /v1 belongs to its workspace (one through /api has none)
+        conn.execute("ALTER TABLE uploads ADD COLUMN workspace_id INTEGER")
     for table in ("channels", "projects"):
         if "workspace_id" not in _columns(conn, table):
             # existing rows, and rows made by code from before workspaces, belong to the first one
