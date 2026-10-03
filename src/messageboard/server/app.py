@@ -2739,6 +2739,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         app.include_router(stream_router, prefix="/v1")
     app.state.streams = streams
     ctx.streams = streams      # for /v1's nodes: who's on the stream now (Streams.list())
+    vault.stream_kinds = streams.kinds_on   # a machine whose node is on the stream is there to reseal
 
     @app.get("/api/nodes")
     def nodes(p: Principal = Depends(viewer), conn=Depends(get_db)):

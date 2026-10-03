@@ -316,7 +316,15 @@ def holders(conn, secret_id: int) -> list[str]:
                                                (secret_id,))]
 
 
+# the request kinds stream nodes on a machine take now (app.py sets it to Streams.kinds_on): a machine
+# whose node is on the stream sends no heartbeats, but is there to reseal (docs/dev/stream.md)
+stream_kinds = lambda machine: set()  # noqa: E731
+
+
 def online(conn, machine: str) -> bool:
+    """There to do a job now: its node is on the stream taking reseals, or it sent a heartbeat lately."""
+    if "secret_reseal" in stream_kinds(machine):
+        return True
     return conn.execute("SELECT 1 FROM agents WHERE last_seen > ? AND json_extract(info, '$.hostname') = ?",
                         (db.now() - 120, machine)).fetchone() is not None
 

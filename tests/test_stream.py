@@ -187,3 +187,16 @@ def test_a_node_can_change_what_it_takes_and_hears_of_cancels(core):
         assert node["extensions"] == [{"id": "resolve", "version": "1", "state": "running"}]
         c.patch(f"/api/requests/{rid}", headers=james, json={"status": "cancelled"})
         assert ws.receive_json() == {"t": "cancel", "id": rid}      # the phone cancelled it: stop
+
+
+def test_a_machine_whose_node_is_on_the_stream_is_there_to_reseal(core):
+    """The Python node says it's online with heartbeats; a node on the stream instead counts while it
+    takes reseals, so a secret only it holds can still go to another machine."""
+    from messageboard.server import db, vault
+
+    conn = db.connect(core["data"] / "board.db")
+    assert not vault.online(conn, "studio")
+    with connect(core["c"], core["mac"], {**HELLO, "kinds": ["secret_reseal"]}) as (ws, _):
+        assert vault.online(conn, "studio") and not vault.online(conn, "laptop")
+    time.sleep(0.2)
+    assert not vault.online(conn, "studio")
