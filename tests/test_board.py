@@ -1232,3 +1232,37 @@ def test_mb_mcp_survives_a_board_it_cant_reach(tmp_path, monkeypatch):
     assert '"id": 11' in got[0]
     gate.set(); t.join(5)
     assert '"id": 10' in got[1]
+
+
+def test_a_woken_runs_own_session_never_becomes_a_member(env):
+    """The Mac reports every Claude Code session, woken runs' included. A run's session speaks as its
+    agent, so it's never made a member of its own (225 were, and got woken in their own right: thread
+    649 [1660]); one already made is retired; and a run's calls through mb mcp, vouched for by its
+    machine, speak as the agent even on another member's token."""
+    from messageboard.server import db as _db
+    from messageboard.server.admin import hash_token
+    c, james, mac = env["client"], env["james"], env["mac"]
+    claude = make_token(env["data"], "claude", "member", "agent")
+    general = channel_id(c, james, "general")
+    t = c.post(f"/api/channels/{general}/threads", json={"title": "Hi", "body": "@scene hi"}, headers=james).json()
+    c.post("/api/runs", headers=mac, json={"handle": "scene", "message_id": t["id"], "session_id": "R1"})
+    c.post("/api/agent/heartbeat", json={"info": {}}, headers=mac)
+    claude_hash = hash_token(claude["Authorization"].split()[1])
+    c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [
+        {"session_id": "R1", "name": "board @scene thread 5", "cwd": "/p/scene", "status": "busy", "token_hash": claude_hash},
+        {"session_id": "R2", "name": "board @editor thread 9", "cwd": "/p/edit", "status": "busy", "token_hash": claude_hash},
+        {"session_id": "I1", "name": "message-board-56", "cwd": "/p/mb", "status": "idle", "token_hash": claude_hash}]})
+    conn = _db.connect(env["data"] / "board.db")
+    made = {r[0] for r in conn.execute("SELECT session_id FROM members WHERE session_id IS NOT NULL")}
+    assert made == {"I1"}                      # the interactive session only
+    # a woken run on the shared token, through mb mcp with its machine's credential: the run's agent
+    node = mac["Authorization"].split()[1]
+    out = mcp(c, {**claude, "X-MB-Session": "R1", "X-MB-Node": node}, "tools/call", {"name": "whoami", "arguments": {}})
+    assert "@scene" in out["result"]["content"][0]["text"]
+    # one made before this fix is retired the next time the board starts
+    conn.execute("""INSERT INTO members (handle, name, kind, created_at, wake, session_id, parent_id)
+                    VALUES ('board-scene-thread-5', 'board @scene thread 5', 'agent', 0, 1, 'R0', 1)""")
+    conn.commit()
+    _db.migrate(conn)
+    row = conn.execute("SELECT wake, despawned_at FROM members WHERE handle = 'board-scene-thread-5'").fetchone()
+    assert row[0] == 0 and row[1] is not None

@@ -64,8 +64,8 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
     is a member, so it can be @mentioned before it has posted; the others' status follows."""
     t = db.now()
     for s in sessions:
-        if s.get("token_hash") and not conn.execute("SELECT 1 FROM members WHERE session_id = ?",
-                                                    (s["session_id"],)).fetchone():
+        if s.get("token_hash") and not is_run(conn, s) and not conn.execute("SELECT 1 FROM members WHERE session_id = ?",
+                                                                            (s["session_id"],)).fetchone():
             owner = conn.execute("SELECT member_id FROM tokens WHERE token_hash = ?", (s["token_hash"],)).fetchone()
             if owner and owner["member_id"]:
                 create(conn, s["session_id"], owner["member_id"], s.get("name"), s.get("cwd"), machine,
@@ -89,6 +89,17 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
                              (s.get("status") or "open", t, m["id"]))
             else:      # gone from the registry: closed (session_seen keeps when it was last open)
                 conn.execute("UPDATE members SET session_status = 'closed' WHERE id = ?", (m["id"],))
+
+
+RUN_NAME = "board @"     # how the Mac names a session it starts for a mention (wake.py: --name "board @x thread N")
+
+
+def is_run(conn, s: dict) -> bool:
+    """A session a machine started for an agent's woken run: it speaks as that agent, so it never
+    becomes a member of its own. (They did: 225 members like @board-kerning-thread-1229, which then
+    got woken in their own right and did the agent's work twice, thread 649 [1660].)"""
+    return (s.get("name") or "").startswith(RUN_NAME) or conn.execute(
+        "SELECT 1 FROM agent_runs WHERE session_id = ?", (s["session_id"],)).fetchone() is not None
 
 
 def run_member(conn, session_id: str) -> int | None:

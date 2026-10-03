@@ -579,6 +579,11 @@ def migrate(conn: sqlite3.Connection) -> None:
     if conn.execute("SELECT COUNT(*) FROM channels").fetchone()[0] == 0:
         conn.execute("INSERT INTO channels (name, kind, topic, created_at) VALUES ('general', 'channel', ?, ?)",
                      ("Anything that isn't about one project", now()))
+    # members made from a woken run's own session (named "board @x thread N" by the Mac) are retired:
+    # the run speaks as its agent, and these got woken in their own right (sessions.is_run)
+    if "despawned_at" in _columns(conn, "members"):
+        conn.execute("""UPDATE members SET wake = 0, despawned_at = ? WHERE session_id IS NOT NULL
+                        AND name LIKE 'board @%' AND despawned_at IS NULL""", (now(),))
 
 
 def owner_name() -> str:

@@ -215,6 +215,8 @@ def build(ctx) -> MCPServer:
             # the local MCP server (mb mcp, PRD step 1) says which session it serves, with its machine's
             # own credential: taken when a machine reported that session under this token's member
             node = ctx.principal_for_token(conn, (context.headers or {}).get("x-mb-node") or "")
+            if node is not None and node.role == "daemon" and mid:
+                return as_member(conn, p, mid)    # a run its machine started: the run's agent, whatever token it has
             if node is not None and node.role == "daemon":
                 deadline = time.monotonic() + REPORT_WAIT
                 while True:
