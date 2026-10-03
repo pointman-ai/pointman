@@ -56,9 +56,11 @@ END;
 
 
 def migrate(db_path) -> None:
+    """SQLite's table and triggers (Postgres has them in pg.SCHEMA)."""
     conn = db.connect(db_path)
     try:
-        conn.executescript(SCHEMA)
+        if not db.is_postgres(conn):
+            conn.executescript(SCHEMA)
     finally:
         conn.close()
 
@@ -129,10 +131,12 @@ def import_from_node(conn, machine: str | None, agents: list[dict]) -> int:
                ON CONFLICT(member_id) DO UPDATE SET machine = excluded.machine, folder = excluded.folder,
                    client = excluded.client, model = excluded.model, mcp = excluded.mcp, resident = excluded.resident,
                    updated_at = excluded.updated_at
-               WHERE agent_settings.source = 'node' AND (agent_settings.machine IS NOT excluded.machine
-                   OR agent_settings.folder IS NOT excluded.folder OR agent_settings.client IS NOT excluded.client
-                   OR agent_settings.model IS NOT excluded.model OR agent_settings.mcp IS NOT excluded.mcp
-                   OR agent_settings.resident IS NOT excluded.resident)""",
+               WHERE agent_settings.source = 'node' AND (agent_settings.machine IS DISTINCT FROM excluded.machine
+                   OR agent_settings.folder IS DISTINCT FROM excluded.folder
+                   OR agent_settings.client IS DISTINCT FROM excluded.client
+                   OR agent_settings.model IS DISTINCT FROM excluded.model
+                   OR agent_settings.mcp IS DISTINCT FROM excluded.mcp
+                   OR agent_settings.resident IS DISTINCT FROM excluded.resident)""",
             (m["id"], ws[0] if ws else 1, row["machine"], row["folder"], row["client"], row["model"], row["mcp"],
              row["resident"], db.now())).rowcount
     return changed

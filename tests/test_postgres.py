@@ -5,7 +5,7 @@ import sqlite3
 
 import pytest
 
-from messageboard.server import board, db, github, pg, pgcopy
+from messageboard.server import agent_registry, board, db, github, pg, pgcopy
 
 pytestmark = pytest.mark.skipif(not db.postgres(), reason="needs Postgres: pytest --postgres")
 
@@ -17,6 +17,7 @@ def sqlite_board(path, monkeypatch, fill=None):
         m.delenv("MB_DATABASE_URL", raising=False)
         db.init(path)
         github.migrate(path)
+        agent_registry.migrate(path)
         if fill:
             conn = db.connect(path)
             fill(conn)

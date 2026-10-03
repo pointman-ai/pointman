@@ -963,6 +963,40 @@ CREATE OR REPLACE TRIGGER events_run_changed AFTER UPDATE OF status, activity, s
                        OR new.summary IS DISTINCT FROM old.summary OR new.error IS DISTINCT FROM old.error))
     EXECUTE FUNCTION events_run();
 
+-- the agent registry (agent_registry.py): each agent's settings, and an agent.updated event (a
+-- workspace's, in no channel) when they change
+CREATE TABLE IF NOT EXISTS agent_settings (
+    member_id bigint PRIMARY KEY REFERENCES members(id),
+    workspace_id bigint NOT NULL,
+    machine text,
+    folder text,
+    client text NOT NULL DEFAULT 'claude',
+    model text,
+    mcp text NOT NULL DEFAULT 'board',
+    resident integer NOT NULL DEFAULT 0,
+    limits text,
+    source text NOT NULL,
+    updated_at double precision NOT NULL,
+    updated_by bigint
+);
+CREATE INDEX IF NOT EXISTS agent_settings_workspace ON agent_settings(workspace_id);
+CREATE OR REPLACE FUNCTION events_agent() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO events (at, workspace_id, kind, subject) VALUES (mb_now(), new.workspace_id, 'agent.updated',
+                                                                 new.member_id);
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE ON agent_settings
+    FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
+CREATE OR REPLACE TRIGGER events_agent_settings_new AFTER INSERT ON agent_settings
+    FOR EACH ROW EXECUTE FUNCTION events_agent();
+CREATE OR REPLACE TRIGGER events_agent_settings_changed AFTER UPDATE ON agent_settings
+    FOR EACH ROW WHEN (new.machine IS DISTINCT FROM old.machine OR new.folder IS DISTINCT FROM old.folder
+                       OR new.client IS DISTINCT FROM old.client OR new.model IS DISTINCT FROM old.model
+                       OR new.mcp IS DISTINCT FROM old.mcp OR new.resident IS DISTINCT FROM old.resident
+                       OR new.limits IS DISTINCT FROM old.limits)
+    EXECUTE FUNCTION events_agent();
+
 -- full-text search (board.search): each post's title and body as a tsvector, kept by a trigger
 -- (FTS5's external-content table on SQLite). Its own table, so SELECT m.* doesn't carry it.
 CREATE OR REPLACE FUNCTION mb_unaccent(t text) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
