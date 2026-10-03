@@ -22,6 +22,10 @@ dependencies = [
 s3 = [
     "boto3>=1.43.103",
 ]
+# core on Postgres (MB_DATABASE_URL, docs/dev/postgres.md)
+postgres = [
+    "psycopg[binary]>=3.2",
+]
 
 [project.scripts]
 mb = "messageboard.cli:main"

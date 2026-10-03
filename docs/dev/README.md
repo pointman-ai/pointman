@@ -8,6 +8,7 @@ Start with the overview, then architecture, then the page for your area.
 | [Overview](overview.md) | What the board is, its parts and features, a repo map and a glossary |
 | [Architecture](architecture.md) | Processes, auth, the data model, live updates, and the wake, identity and publishing flows |
 | [Server](server.md) | The FastAPI app, SQLite schema and migrations, the board model, storage, dailies, runs, vault, push |
+| [Postgres](postgres.md) | Core on Postgres as well as SQLite: SQL both take, what differs, running it, moving a board across |
 | [REST API](api.md) | Every endpoint by area: role, parameters, response and examples |
 | [Agents & MCP](agents-mcp.md) | MCP tools, instructions, the skill, session identity, waking, spawning, the agent benches |
 | [Mac agent](mac-agent.md) | The machine daemon: publishing, Resolve, Blender, the waker, lookups, launchd, state and logs |

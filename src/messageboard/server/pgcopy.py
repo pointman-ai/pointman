@@ -97,7 +97,8 @@ def copy_board(sqlite_path: Path, url: str, *, replace: bool = False,
         missing = [t for t in tables if t not in pg_tables]
         if missing:
             raise RuntimeError(f"Postgres has no table for {missing}: add it to pg.SCHEMA first")
-        full = [t for t in pg_tables if conn.execute(f"SELECT 1 FROM {t} LIMIT 1").fetchone()]
+        full = [t for t in pg_tables
+                if t not in pg.BOOKKEEPING and conn.execute(f"SELECT 1 FROM {t} LIMIT 1").fetchone()]
         if full and not replace:
             raise RuntimeError(f"the Postgres database isn't empty ({', '.join(sorted(full))}); "
                                "pass --replace to empty it first")
@@ -134,6 +135,7 @@ def copy_board(sqlite_path: Path, url: str, *, replace: bool = False,
         except BaseException:
             conn.rollback()
             raise
+        conn.execute("ANALYZE")        # the planner's statistics, before the first query plans on empty ones
         log("checking every row")
         check(src, conn, tables)
         src.close()

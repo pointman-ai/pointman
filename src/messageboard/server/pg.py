@@ -29,6 +29,7 @@ log = logging.getLogger("messageboard.pg")
 WRITER_LOCK = 0x6D62      # pg_advisory_xact_lock key: "mb", the board's one-writer lock (db.transaction)
 EVENTS_LOCK = 0x6D6265    # "mbe": the event log's, so its ids are in commit order (SCHEMA: events)
 CHANNEL = "mb_changes"     # what every commit that changed a table NOTIFYs (db.changes)
+BOOKKEEPING = ("events_head", "messages_fts")      # tables of its own, filled by Postgres itself
 
 
 # ---------------------------------------------------------------- rows
@@ -334,7 +335,7 @@ async def changes(url: str) -> AsyncIterator[None]:
                         if not more:
                             break
                     yield
-        except psycopg.OperationalError as e:
+        except psycopg.Error as e:
             log.warning("change feed lost its connection (%s); reconnecting in 1 s", e)
             await asyncio.sleep(1)
 

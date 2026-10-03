@@ -1,5 +1,9 @@
 # Postgres for every core: the port and its speed (thread 868)
 
+> **The real port followed** ([docs/dev/postgres.md](../../docs/dev/postgres.md)): core's SQL runs on
+> both, `pytest --postgres` runs the suite on Postgres, and `port_bench.py` times the ported code on
+> both. The shim and plugin below are the experiment that came before; nothing imports them.
+
 The architecture PRD moves every core from SQLite to Postgres (hosted, self-hosted and the Mac app's
 own private one). This experiment measures what that costs before anyone ports anything:
 

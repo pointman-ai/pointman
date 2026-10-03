@@ -148,9 +148,13 @@ to the v1 "dailies" schema).
 3. To change a column's constraints, rebuild the table, as the `secrets` NOT NULL migration does:
    create `secrets_new` from the `SCHEMA` text, copy, drop, rename, with `foreign_keys=OFF` so
    `secret_seals` keeps pointing at it.
+4. Core also runs on Postgres ([postgres.md](postgres.md)): add the column to its table in
+   `pg.SCHEMA` too, in the same place in the column order, plus an `ALTER TABLE ... ADD COLUMN IF
+   NOT EXISTS` line there. `pytest --postgres` checks every table matches (`tests/test_postgres.py`).
 
-`migrate()` also renames v1 roles (`viewer→member`, `agent→daemon`), attaches orphan tokens to
-members (daemon tokens go to `@mac`), and creates `#general` if there are no channels yet.
+`_migrate_data()` (both databases) also renames v1 roles (`viewer→member`, `agent→daemon`), attaches
+orphan tokens to members (daemon tokens go to `@mac`), and creates `#general` if there are no
+channels yet.
 
 ## 3. The board model
 

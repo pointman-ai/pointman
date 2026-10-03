@@ -25,6 +25,7 @@ subcommand, wired up in `main()` with argparse.
 | [`mb setup-local`](#mb-setup-local) | a Mac (first run) | Local server token, `agent.toml` and next steps |
 | [`mb backup`](#mb-backup) | the server | Database snapshot into the bucket |
 | [`mb storage stats\|verify\|push-s3`](#mb-storage) | the server | Blob storage checks and migration |
+| [`mb db migrate-to-postgres`](#mb-db-migrate-to-postgres) | the server | Copies the board's SQLite file into Postgres |
 
 `mb --help` and `mb <command> --help` print argparse's help, and the module docstring is the short overview.
 
@@ -338,7 +339,8 @@ mb status
 
 ### `mb backup`
 
-`mb backup [--data D] [--keep 30]`. Run it on the server, nightly. It needs `MB_STORAGE=s3`.
+`mb backup [--data D] [--keep 30]`. Run it on the server, nightly. It needs `MB_STORAGE=s3`. It
+backs up the SQLite file only: on Postgres (`MB_DATABASE_URL`) it refuses; use `pg_dump`.
 
 1. `sqlite3` `backup()` to a consistent copy, even mid-write, then gzip.
 2. Upload as `backups/board-<UTC stamp>.db.gz`, plus `backups/secret` (the media-link secret) if present.
@@ -359,6 +361,14 @@ mb storage verify          # on the server
 mb storage push-s3 --jobs 16
 ```
 
+### `mb db migrate-to-postgres`
+
+`mb db migrate-to-postgres URL [--data D] [--replace]`. Copies the board in `board.db` into the
+Postgres database at `URL`, every table with its ids, then checks every row on both sides
+([Postgres](postgres.md#moving-a-board-to-postgres)). It reads a snapshot and never writes the
+SQLite file. The database must be empty (`--replace` empties it). Stop the server first for the
+real move: posts made after the snapshot aren't copied.
+
 ---
 
 ## Environment
@@ -368,7 +378,8 @@ mb storage push-s3 --jobs 16
 | `MB_AGENT_CONFIG` | every command that reads `agent.toml` |
 | `MB_AGENT_STATE`, `MB_AGENT_CACHE` | `agent`, `push`, `vault run`, `machine fingerprint` |
 | `MB_WAKE_CONFIG` | `wake` |
-| `MB_DATA` | `serve`, `backup`, `storage`, `LocalAdmin` |
+| `MB_DATA` | `serve`, `backup`, `storage`, `db`, `LocalAdmin` |
+| `MB_DATABASE_URL`, `MB_DATABASE_POOL` | `serve` and everything that opens the board: Postgres instead of `board.db` ([Postgres](postgres.md)) |
 | `MB_STORAGE` (and the bucket settings) | `serve`, `backup`, `storage` (see [Server](server.md) and [Operations](operations.md)) |
 | `MB_BOARD_URL`, `MB_BOARD_TOKEN` | `channel` |
 | `PORT` | `serve` |

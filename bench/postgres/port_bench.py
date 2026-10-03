@@ -9,6 +9,7 @@ Nothing here reads a real board."""
 from __future__ import annotations
 
 import argparse
+import asyncio
 import os
 import random
 import statistics
@@ -32,6 +33,8 @@ def build(conn, posts: int, seed: int = 7) -> dict:
     for n in range(posts):
         author = rnd.choice(people + agents)
         text = " ".join(rnd.choice(WORDS) for _ in range(rnd.randint(5, 40)))
+        if rnd.random() < 0.003:
+            text += " kubernetes"           # a word few posts have, as most searches are
         if n == 0 or rnd.random() < 0.08:
             ch = rnd.choice(channels)
             mid = board.post(conn, ch, author, text, title=" ".join(rnd.sample(WORDS, 3)))
@@ -40,13 +43,16 @@ def build(conn, posts: int, seed: int = 7) -> dict:
             ch, root = roots[-1] if rnd.random() < 0.5 else rnd.choice(roots)
             if biggest is None and len(roots) > 3:
                 biggest = roots[2]
-            if rnd.random() < 0.15 and biggest:
+            if rnd.random() < 0.04 and biggest:
                 ch, root = biggest
             mid = board.post(conn, ch, author, text + (" @person0" if rnd.random() < 0.05 else ""), thread_id=root)
         if rnd.random() < 0.2:
             board.toggle_reaction(conn, mid, rnd.choice(people + agents), rnd.choice("👍👀🎉"))
         if rnd.random() < 0.1:
             board.mark_thread_read(conn, mid, rnd.choice(people))
+    for _, root in roots:                   # the person reads most threads, as people do
+        if rnd.random() < 0.95:
+            board.mark_thread_read(conn, root, people[0])
     return {"me": people[0], "thread": biggest[1]}
 
 
@@ -68,21 +74,42 @@ def run(path: Path, posts: int) -> dict[str, tuple[float, float]]:
     t = time.perf_counter()
     ids = build(conn, posts)
     built = time.perf_counter() - t
+    if db.is_postgres(conn):
+        conn.execute("ANALYZE")       # (autovacuum would, within a minute or so)
     me, thread = ids["me"], ids["thread"]
     rows = conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
     replies = len(board.thread(conn, thread)[1])
     print(f"  built {rows} posts in {built:.1f} s; the thread timed has {replies} replies")
-    eng = conn.execute("SELECT id FROM channels WHERE name = 'chan-0'").fetchone()[0]
+    eng = conn.execute("SELECT channel_id FROM messages WHERE id = ?", (thread,)).fetchone()[0]
     out = {
         "changes summary": timed(lambda: (board.change_summary(conn, me, feed_since=None, online_seconds=120),
                                           decisions.count(conn, me))),
         "a thread read": timed(lambda: board.thread(conn, thread)),
         "inbox": timed(lambda: board.inbox(conn, me, limit=50)),
-        "search": timed(lambda: board.search(conn, me, "postgres router", 20)),
+        "search, a rare word": timed(lambda: board.search(conn, me, "kubernetes", 20)),
+        "search, common words": timed(lambda: board.search(conn, me, "postgres router", 20)),
         "a post, committed": timed(lambda: board.post(conn, eng, me, "a timed post", thread_id=thread), 100),
     }
+    out["a post waking the long polls"] = asyncio.run(wake_latency(path, conn, eng, me, thread))
     conn.close()
     return out
+
+
+async def wake_latency(path, conn, channel: int, me: int, thread: int, n: int = 30) -> tuple[float, float]:
+    """From a post's last commit to the change feed waking (what ChangeWatcher hands the long polls)."""
+    feed = db.changes(path).__aiter__()
+    ts = []
+    for i in range(n + 2):
+        waiting = asyncio.ensure_future(feed.__anext__())
+        await asyncio.sleep(0.25)             # settled: nothing else pending
+        await asyncio.to_thread(board.post, conn, channel, me, "a post for the feed", thread_id=thread)
+        t = time.perf_counter()
+        await waiting
+        if i >= 2:
+            ts.append((time.perf_counter() - t) * 1000)
+    await feed.aclose()
+    ts.sort()
+    return statistics.median(ts), ts[int(len(ts) * 0.95)]
 
 
 def main() -> None:

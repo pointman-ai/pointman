@@ -744,7 +744,7 @@ def cmd_db(args) -> None:
         pgcopy.copy_board(path, args.url, replace=args.replace)
     except RuntimeError as e:
         sys.exit(f"stopped: {e}")
-    print(f"Done. Run the server with MB_DATABASE_URL={args.url} to use it.")
+    print("Done. Run the server with MB_DATABASE_URL set to that URL to use it.")
 
 
 def cmd_storage(args) -> None:
