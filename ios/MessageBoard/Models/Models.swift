@@ -150,8 +150,25 @@ struct ReviewRequest: Codable, Hashable, Identifiable {
         case "rescan": return "Rescan the Mac"
         case "secret_read": return "Seal a secret for sharing"
         case "secret_save": return "Save a secret"
-        default: return kind
+        // extensions' jobs (extensions/*/extension.toml)
+        case "blender.render": return "Render " + file
+        case "blender.preview": return "Preview " + file
+        case "resolve.render": return "Render " + (params["timeline"]?.string ?? "current timeline")
+        case "resolve.still": return "Grab current frame"
+        case "resolve.marker": return "Add a marker"
+        case "node_ping": return "Ping"
+        default:
+            // "comfy.run" -> "Comfy: run"
+            let parts = kind.split(separator: ".", maxSplits: 1).map { $0.replacingOccurrences(of: "_", with: " ") }
+            return parts.count == 2 ? parts[0].capitalized + ": " + parts[1] : kind
         }
+    }
+
+    /// The file a job works on, by name: a path's last part, or "a file" for a file id.
+    private var file: String {
+        guard let f = params["file"]?.string, !f.isEmpty else { return "a file" }
+        if f.hasPrefix("file_") || Int(f) != nil { return "a file" }
+        return String(f.split(separator: "/").last ?? Substring(f))
     }
 }
 

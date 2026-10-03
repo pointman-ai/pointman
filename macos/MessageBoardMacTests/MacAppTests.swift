@@ -1671,3 +1671,19 @@ final class LivePostsTests: XCTestCase {
         XCTAssertEqual(LivePosts.merged([b], with: [a])?.map(\.id), [1901, 1902])
     }
 }
+
+/// Jobs' titles, including extensions' kinds (ReviewRequest.title, shared with iOS).
+final class RequestTitleTests: XCTestCase {
+    private func request(_ kind: String, _ params: [String: Any] = [:]) throws -> ReviewRequest {
+        let json: [String: Any] = ["id": 1, "kind": kind, "params": params, "status": "running", "created_at": 0, "updated_at": 0]
+        return try API.decoder.decode(ReviewRequest.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    func testExtensionsJobsReadAsWords() throws {
+        XCTAssertEqual(try request("blender.render", ["file": "/Users/james/loft/loft_v3.blend"]).title, "Render loft_v3.blend")
+        XCTAssertEqual(try request("blender.preview", ["file": "file_1187"]).title, "Preview a file")
+        XCTAssertEqual(try request("resolve.render", ["timeline": "Opening"]).title, "Render Opening")
+        XCTAssertEqual(try request("comfy.run_graph").title, "Comfy: run graph")
+        XCTAssertEqual(try request("rescan").title, "Rescan the Mac")
+    }
+}

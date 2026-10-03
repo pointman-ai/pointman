@@ -292,7 +292,10 @@ struct RequestRow: View {
                 icon
                 Text(request.title).lineLimit(1)
                 Spacer()
-                Text(Fmt.ago(request.createdAt)).font(.caption2).foregroundStyle(.secondary)
+                // which node runs it, now that jobs run on several machines
+                Text([request.status == "running" ? request.claimedBy.map { "on \($0)" } : nil, Fmt.ago(request.createdAt)]
+                        .compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption2).foregroundStyle(.secondary)
             }
             if request.status == "running", let p = request.progress {
                 ProgressView(value: p / 100)
