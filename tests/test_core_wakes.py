@@ -131,3 +131,26 @@ def test_resident_agents_come_from_the_registry(tmp_path, monkeypatch):
     got = waking.resident_agents(conn)
     assert [a["handle"] for a in got] == ["scene"]
     assert got[0]["machine"] == "studio" and got[0]["max_runs_per_hour"] == 4 and got[0]["idle_minutes"] == 30
+
+
+
+def test_one_sessions_change_never_resets_anothers_idle_clock(tmp_path, monkeypatch):
+    """report() rewrites a machine's rows; each keeps when it last changed state (found by the node's
+    helper agent: a busy session kept every idle one from being put away)."""
+    from messageboard.server import db
+
+    monkeypatch.setenv("MB_STORAGE", "local")
+    create_app(tmp_path)
+    conn = db.connect(tmp_path / "board.db")
+    a = {"handle": "a", "thread": 1, "state": "idle", "session_id": "s1"}
+    b = {"handle": "b", "thread": 2, "state": "working", "session_id": "s2"}
+    waking.report(conn, "studio", [a, b])
+    conn.execute("UPDATE resident_sessions SET state_since = 100 WHERE handle = 'a'")   # idle for ages
+    waking.report(conn, "studio", [a, {**b, "state": "idle"}])                        # b changes, a doesn't
+    rows = dict(conn.execute("SELECT handle, state_since FROM resident_sessions").fetchall())
+    assert rows["a"] == 100 and rows["b"] > 100
+    waking.report(conn, "studio", [{**a, "state": "working", "state_since": 5000}, {**b, "state": "idle"}])
+    rows = dict(conn.execute("SELECT handle, state_since FROM resident_sessions").fetchall())
+    assert rows["a"] == 5000                                                         # the node's own clock
+    stops = waking.put_away(conn, {"b": {"handle": "b", "machine": "studio", "idle_minutes": 0}})
+    assert [h for h, _ in stops] == ["b"]

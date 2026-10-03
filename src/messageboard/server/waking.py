@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS resident_sessions (   -- what each node says its resi
     state TEXT NOT NULL,                         -- working | idle | blocked | exited | missing | stopping
     session_id TEXT,
     since REAL,
+    state_since REAL,                            -- when it last changed state (idle since when, say)
     updated_at REAL NOT NULL,
     PRIMARY KEY (machine, handle, thread)
 );
@@ -75,20 +76,30 @@ def resident_agents(conn) -> list[dict]:
 
 def migrate(conn) -> None:
     conn.executescript(SCHEMA)
+    if "state_since" not in {r["name"] for r in conn.execute("PRAGMA table_info(resident_sessions)")}:
+        conn.execute("ALTER TABLE resident_sessions ADD COLUMN state_since REAL")
 
 
 def report(conn, machine: str, sessions: list[dict]) -> None:
-    """A node's resident sessions, as it sees them now (POST /api/agent/resident): replaces its last report."""
+    """A node's resident sessions, as it sees them now (POST /api/agent/resident): replaces its last report.
+    Each keeps when it last changed state (the node's `state_since`, else when core first saw that
+    state), so one session's change never resets another's idle clock."""
     t = db.now()
+    before = {(r["handle"], r["thread"]): (r["state"], r["state_since"]) for r in conn.execute(
+        "SELECT handle, thread, state, state_since FROM resident_sessions WHERE machine = ?", (machine,))}
     with db.transaction(conn):
         conn.execute("DELETE FROM resident_sessions WHERE machine = ?", (machine,))
         for s in sessions[:500]:
             if not s.get("handle") or s.get("thread") is None:
                 continue
+            handle, thread, state = str(s["handle"])[:64], int(s["thread"]), str(s.get("state") or "missing")[:16]
+            was = before.get((handle, thread))
+            since = s.get("state_since") if isinstance(s.get("state_since"), (int, float)) else \
+                (was[1] if was and was[0] == state and was[1] else t)
             conn.execute("""INSERT OR REPLACE INTO resident_sessions (machine, handle, thread, state, session_id, since,
-                            updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                         (machine, str(s["handle"])[:64], int(s["thread"]), str(s.get("state") or "missing")[:16],
-                          (str(s["session_id"])[:64] if s.get("session_id") else None), s.get("since"), t))
+                            state_since, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                         (machine, handle, thread, state, (str(s["session_id"])[:64] if s.get("session_id") else None),
+                          s.get("since"), min(since, t), t))
 
 
 def core_woken(agents: list[dict], kinds_on) -> dict[str, dict]:
@@ -213,7 +224,7 @@ def put_away(conn, agents: dict[str, dict]) -> list[tuple[str, int]]:
         if a is None or a.get("machine") != s["machine"]:
             continue
         idle = float(a.get("idle_minutes") if a.get("idle_minutes") is not None else 30) * 60
-        if db.now() - s["updated_at"] < idle:
+        if db.now() - (s["state_since"] or s["updated_at"]) < idle:
             continue
         busy = conn.execute("""SELECT 1 FROM agent_runs r JOIN members m ON m.id = r.member_id WHERE m.handle = ?
                                AND r.thread_id = ? AND r.status IN ('running', 'cancelling')""",
