@@ -566,6 +566,19 @@ Its limits, and what we do about each ([session state](https://herdr.dev/docs/se
   refuse logins in an in-app web view, so those need the Mac.
 - **claude.ai connectors** (Gmail, Notion, Linear…) belong to the Anthropic account: they stay
   native to Claude, switched on per agent by name.
+- **Three kinds of integration in core's registry** (James asked about Claude Design, thread 868
+  [1754]; [1758]): MCP servers a node installs (Spacesheep, Figma); features that come with a
+  client's login (Claude Design, Claude Docs, Linear…); and extensions (Resolve, Blender, see
+  *Extensions*). The node reports which each session has and whether it's signed in, so the apps
+  can say "can make designs" per agent.
+- **Claude Design comes with the claude.ai login.** Tested on the Mac (3 October): an interactive
+  Claude Code session has both design tools (Artifact, which makes designs, decks and prototypes,
+  and DesignSync, which syncs a component library with a claude.ai design system). A headless
+  `claude -p` run, as woken today, has DesignSync and the claude.ai connectors but not Artifact,
+  and agents set to `mcp = "board"` lose the connectors too (`--strict-mcp-config`). Resident
+  interactive sessions (step 3) bring it to woken agents.
+- **On a shared machine, each person's agents use their own claude.ai login,** never the machine
+  owner's (see *Many people on the same core and machines*).
 - Every sign-in, grant and removal is logged, as the vault logs its uses.
 
 ## Reaching a machine from the apps (advanced)
@@ -613,6 +626,17 @@ accounts or second network to run. Until transfers become a bottleneck, core's r
   secrets. Fingerprints can still be compared in the app.
 - **Clients:** the node detects installed clients (Claude Code, Codex, Gemini) and installs its
   hooks and its `message-board` MCP entry into each, with your OK.
+- **Language: Rust for the node's core, Python where the tools are Python** (proposed, James asked
+  in [1756]; [1759]; core stays Python, shipwright [1757]). The node runs on people's machines,
+  inside the Mac app, always on, updating itself. Measured on the Mac: today's Python daemon holds
+  135 MB and `mb mcp` takes 84 ms to answer its first call (once per session); herdr, in Rust, holds
+  18–64 MB, starts in 3.6 ms and ships as one 20 MB file. One compiled program is one file to sign,
+  notarise and swap for a live update, and what the node talks to is Rust already (herdr, iroh, and
+  age, so the vault format carries over byte for byte). Resolve's and Blender's APIs are Python, so
+  those extensions stay Python, run by the node as their own processes; ffmpeg is a separate program
+  either way. The cost: two languages and slower changes than Python, for a node of about 5,200
+  lines today, smaller once waking and prompts move to core (step 2). The way there: build the node
+  stream (step 4) as the Rust node, with the Python daemon running alongside until it matches.
 
 ## Routing a post nobody was mentioned in (a decision model)
 
