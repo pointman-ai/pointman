@@ -13,8 +13,7 @@ from messageboard.server.app import create_app
 from tests.test_server import make_token
 
 AGENT = {"handle": "scene", "machine": "studio", "folder": "~/scene", "client": "claude", "model": None,
-         "mcp": "board", "permission_mode": "auto", "allowed_tools": ["mcp__message-board"], "idle_minutes": 30,
-         "max_runs_per_hour": 12}
+         "mcp": "board", "idle_minutes": 30, "max_runs_per_hour": 12}
 HELLO = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
          "kinds": ["agent.wake", "agent.prompt", "agent.stop"]}
 
@@ -31,7 +30,7 @@ def core(tmp_path, monkeypatch):
         james = make_token(tmp_path, "james", "admin")
         make_token(tmp_path, "scene", "member", "agent")
         c.put("/api/wake/agents", headers=mac, json={"handles": ["scene"], "machine": "studio"})
-        yield {"c": c, "mac": mac, "james": james, "agents": agents}
+        yield {"c": c, "mac": mac, "james": james, "agents": agents, "data": tmp_path}
 
 
 @contextmanager
@@ -69,6 +68,12 @@ def test_core_wakes_a_resident_agent_through_its_node(core):
         p = cmd["params"]
         assert p["handle"] == "scene" and p["thread"] == post["id"] and p["session"]["how"] == "new"
         assert "relight the loft" in p["prompt"] and p["folder"] == "~/scene" and "argv" not in p
+        assert "permission_mode" not in p and "allowed_tools" not in p           # the node's alone
+        c.patch(f"/api/requests/{cmd['id']}", headers=mac, json={"status": "done", "message": "started"})
+        import sqlite3
+        kept = sqlite3.connect(core["data"] / "board.db").execute(
+            "SELECT params FROM requests WHERE id = ?", (cmd["id"],)).fetchone()[0]
+        assert "relight" not in kept and str(post["id"]) in kept                  # done: the prompt's gone
         run = [r for r in c.get("/api/runs", headers=james).json() if r["id"] == p["run_id"]][0]
         assert run["status"] == "running" and run["handle"] == "scene"
         # the prompt (posts, DMs among them) goes only to the node: a listing shows who, where, which run

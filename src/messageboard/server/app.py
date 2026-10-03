@@ -611,18 +611,26 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
         task = asyncio.create_task(janitor())
         waker = asyncio.create_task(core_wakes())
+        jobs_watch = asyncio.create_task(streams.watch_jobs())     # the stream's job list (stream.py)
         router = asyncio.create_task(shadow_routing())
         indexer = asyncio.create_task(search_indexing())
         asyncio.get_running_loop().run_in_executor(None, adopt_plain_images)
         # the MCP app is mounted, and mounted apps don't get lifespan events: run its manager here
         try:
             async with app.state.mcp.session_manager.run():
-                yield
+                try:
+                    yield
+                finally:
+                    # shutting down: long polls answer now, and the stream's calls in flight finish
+                    # (a database read left running in a worker thread as the process exits crashes it)
+                    await changes.close()
+                    await streams.drain(5)
         finally:
             task.cancel()
             router.cancel()
             indexer.cancel()
             waker.cancel()
+            jobs_watch.cancel()
             watcher.cancel()
 
     app = FastAPI(title="Message Board", version=__version__, lifespan=lifespan)
@@ -1635,6 +1643,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                       body.progress if body.progress is not None else r["progress"],
                       body.message if body.message is not None else r["message"],
                       db.dumps(body.result) if body.result is not None else r["result"], db.now(), rid))
+        if r["kind"].startswith("agent.") and body.status in ("done", "failed", "cancelled"):
+            # a finished wake keeps no prompt (it can quote posts and DMs): only what it was for
+            kept = {k: v for k, v in (db.loads(r["params"], {}) or {}).items() if k in ("run_id", "handle", "thread")}
+            conn.execute("UPDATE requests SET params = ? WHERE id = ?", (db.dumps(kept), rid))
         row = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
         if r["kind"] == "spawn" and body.status == "failed" and r["status"] != "failed":
             spawning.failed(conn, row, body.message)

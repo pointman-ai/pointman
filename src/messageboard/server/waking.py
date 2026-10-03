@@ -54,9 +54,9 @@ CREATE TABLE IF NOT EXISTS core_wakes (          -- how far core has woken each 
 
 def resident_agents(conn) -> list[dict]:
     """The registry's resident agents (agent_registry.py): {handle, machine, folder, client, model, mcp,
-    permission_mode, allowed_tools, idle_minutes, max_runs_per_hour}. What the registry doesn't hold
-    (the permission mode, the tools allowed without asking, how long an idle session stays) is the
-    waker's default."""
+    idle_minutes, max_runs_per_hour}. How long an idle session stays is the registry's limit, else 30
+    minutes. The permission mode and the tools allowed without asking aren't core's at all: the node
+    sets them."""
     try:
         rows = conn.execute("""SELECT m.handle, s.machine, s.folder, s.client, s.model, s.mcp, s.limits
                                FROM agent_settings s JOIN members m ON m.id = s.member_id
@@ -68,7 +68,6 @@ def resident_agents(conn) -> list[dict]:
         limits = db.loads(r["limits"], {}) or {}
         out.append({"handle": r["handle"], "machine": r["machine"], "folder": r["folder"],
                     "client": r["client"] or "claude", "model": r["model"], "mcp": r["mcp"] or "board",
-                    "permission_mode": "auto", "allowed_tools": ["mcp__message-board"],
                     "idle_minutes": limits.get("idle_minutes", 30),
                     "max_runs_per_hour": limits.get("max_runs_per_hour") or 12})
     return out
@@ -201,8 +200,8 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
                 kind, params = "agent.wake", {
                     "run_id": run, "handle": handle, "thread": root, "folder": a.get("folder"),
                     "client": a.get("client") or "claude", "model": a.get("model"), "mcp": a.get("mcp") or "board",
-                    "permission_mode": a.get("permission_mode") or "auto",
-                    "allowed_tools": a.get("allowed_tools") or ["mcp__message-board"],
+                    # no permission mode or tools allowed without asking: those are the node's alone
+                    # (its allowlist file), so core can't widen what an agent does (shipwright, 1809 [1875])
                     "session": {"id": session_id, "how": "resume" if known else "new"},
                     "prompt": prompt_v4(handle, items)}
                 conn.execute("INSERT OR IGNORE INTO resident_threads (handle, thread, session_id) VALUES (?, ?, ?)",

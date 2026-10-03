@@ -75,9 +75,18 @@ class App:
 class Streams:
     """The nodes and apps connected now, by connection. Only nodes take jobs or count as nodes."""
 
+    async def watch_jobs(self) -> None:          # set by router(): the job list's watcher
+        return None
+
     def __init__(self) -> None:
+        self.inflight: set[asyncio.Task] = set()      # every stream call running now, for drain()
         self.nodes: dict[str, Node] = {}
         self.apps: dict[str, App] = {}
+
+    async def drain(self, timeout: float) -> None:
+        """Let calls in flight finish (core shutting down), at most `timeout` seconds."""
+        if self.inflight:
+            await asyncio.wait(set(self.inflight), timeout=timeout)
 
     def list(self) -> list[dict]:
         return [n.out() for n in sorted(self.nodes.values(), key=lambda n: (n.machine or "", n.name))]
@@ -136,7 +145,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
     # Nodes wait for the job list to change, not for any change at all: one cheap look per database
     # change, shared by every node, instead of each node's own claim query on every post and
     # heartbeat (James: built to scale, thread 868 [1812]).
-    jobs = SimpleNamespace(version=0, cond=asyncio.Condition(), task=None)
+    jobs = SimpleNamespace(version=0, cond=asyncio.Condition())
 
     def jobs_signature():
         conn = db.connect(db_path)
@@ -146,6 +155,9 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             conn.close()
 
     async def watch_jobs() -> None:
+        """Runs for core's whole life, started and stopped with it (app.py's lifespan), never from a
+        connection: a task left running past shutdown can be mid-read in a worker thread when the
+        process exits."""
         last = None
         try:
             while not changes.closing:
@@ -161,11 +173,11 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             async with jobs.cond:
                 jobs.version += 1                # let every node's wait end (shutdown)
                 jobs.cond.notify_all()
-            jobs.task = None
+
+    streams.watch_jobs = watch_jobs
 
     async def jobs_wait(seen: int, timeout: float) -> None:
-        if jobs.task is None:
-            jobs.task = asyncio.create_task(watch_jobs())
+        """Until the job list changes (watch_jobs), or the timeout: without the watcher, every timeout."""
         async with jobs.cond:
             try:
                 await asyncio.wait_for(jobs.cond.wait_for(lambda: jobs.version > seen or changes.closing), timeout)
@@ -197,10 +209,17 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
         origin = {"x-forwarded-proto": ws.headers.get("x-forwarded-proto") or ("https" if ws.url.scheme == "wss" else "http"),
                   "x-forwarded-host": ws.headers.get("x-forwarded-host") or ws.headers.get("host") or "localhost"}
         send_lock = asyncio.Lock()
+        gone = SimpleNamespace(closed=False)
 
         async def send(obj: dict) -> None:
+            """A frame to the node or app; once it's gone, nothing (a call finishing after a disconnect)."""
+            if gone.closed:
+                return
             async with send_lock:
-                await ws.send_text(json.dumps(obj, separators=(",", ":")))
+                try:
+                    await ws.send_text(json.dumps(obj, separators=(",", ":")))
+                except Exception:  # noqa: BLE001 - the other end went away mid-send
+                    gone.closed = True
 
         try:
             first = await asyncio.wait_for(ws.receive(), HELLO_SECONDS)
@@ -257,7 +276,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             log.info("stream: %s %s %s %d %.0f ms", name, method, path, status, (time.perf_counter() - t0) * 1000)
 
         if not is_node(p):
-            await serve_app(ws, p, hello, conn_id, send, run_call, calls)
+            await serve_app(ws, p, hello, conn_id, send, run_call, calls, gone)
             return
         node = Node(conn_id=conn_id, name=str(hello.get("node") or p.name)[:64],
                     machine=(str(hello["machine"])[:64] if hello.get("machine") else None),
@@ -380,16 +399,20 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     task = asyncio.create_task(run_call(msg, node.name, True))
                     calls.add(task)
                     task.add_done_callback(calls.discard)
+                    streams.inflight.add(task)
+                    task.add_done_callback(streams.inflight.discard)
         except WebSocketDisconnect:
             pass
         finally:
+            gone.closed = True
             pusher.cancel()
-            for task in list(calls):
-                task.cancel()
+            # calls in flight finish, as they would over HTTPS, and their answers are dropped: cancelling
+            # one mid-query can close its request's database connection while a worker thread still
+            # reads it, which crashes the process (seen in tests: a segfault in sqlite)
             streams.nodes.pop(conn_id, None)
             log.info("stream: %s disconnected", node.name)
 
-    async def serve_app(ws: WebSocket, p, hello: dict, conn_id: str, send, run_call, calls: set) -> None:
+    async def serve_app(ws: WebSocket, p, hello: dict, conn_id: str, send, run_call, calls: set, gone) -> None:
         """An app: its calls, as a node's (with its own token), and the events of its person's
         workspaces pushed from its cursor (`after`), then as they happen. Far behind: a `gap`, so it
         reloads rather than replay everything. No commands, whatever it says it takes."""
@@ -459,13 +482,14 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     task = asyncio.create_task(run_call(msg, app_conn.name, False))
                     calls.add(task)
                     task.add_done_callback(calls.discard)
+                    streams.inflight.add(task)
+                    task.add_done_callback(streams.inflight.discard)
         except WebSocketDisconnect:
             pass
         finally:
+            gone.closed = True
             pusher.cancel()
-            for task in list(calls):
-                task.cancel()
-            streams.apps.pop(conn_id, None)
+            streams.apps.pop(conn_id, None)          # its calls in flight finish, as a node's do
             log.info("stream: app %s disconnected", app_conn.name)
 
     return r, streams

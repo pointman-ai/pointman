@@ -87,15 +87,17 @@ def test_calls_are_core_api_with_the_streams_token(core):
 def test_a_slow_call_holds_up_nothing(core):
     c = core["c"]
     with connect(c, core["mac"]) as (ws, _):
+        ws.send_json({"t": "call", "id": "now", "method": "GET", "path": "/api/agent/next", "query": {"wait": 0}})
+        etag = replies(ws, 1)["now"]["body"]["etag"]
         t0 = time.monotonic()
+        # a long poll that really waits (nothing will change), then a quick call behind it
         ws.send_json({"t": "call", "id": "slow", "method": "GET", "path": "/api/agent/next",
-                      "query": {"after": "x", "wait": 3}})
-        ws.send_json({"t": "call", "id": "slow2", "method": "GET", "path": "/api/agent/next",
-                      "query": {"wait": 3}})
+                      "query": {"after": etag, "wait": 2}})
         ws.send_json({"t": "call", "id": "quick", "method": "GET", "path": "/api/status"})
         first = ws.receive_json()
-        assert first["id"] in ("quick", "slow") and time.monotonic() - t0 < 2.5
-
+        assert first["id"] == "quick" and time.monotonic() - t0 < 1.5
+        slow = ws.receive_json()                  # and the long poll answers in its own time
+        assert slow["id"] == "slow" and slow["status"] == 200 and time.monotonic() - t0 >= 1.5
 
 def test_tool_calls_reach_mcp_as_the_sessions_own(core):
     c = core["c"]

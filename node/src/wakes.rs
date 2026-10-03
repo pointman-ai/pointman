@@ -89,6 +89,13 @@ pub struct Allow {
     pub folders: Vec<String>,
     #[serde(default)]
     pub clients: Vec<String>,
+    /// How sessions here may act without asking, set on this node only, never by core (an app or a
+    /// stolen admin token could otherwise widen it; shipwright's review, thread 1809 [1875]).
+    #[serde(default)]
+    pub permission_mode: Option<String>,
+    /// The tools sessions here may use without asking; the board's own when unset.
+    #[serde(default)]
+    pub allowed_tools: Option<Vec<String>>,
     #[serde(skip)]
     file: PathBuf,
 }
@@ -111,6 +118,22 @@ impl Allow {
     /// The roots, resolved (`~`, symlinks); ones that don't exist here are left out.
     pub fn roots(&self) -> Vec<PathBuf> {
         self.folders.iter().filter_map(|f| expand(f).canonicalize().ok()).collect()
+    }
+
+    /// The node's own permission mode and tools for a wake, whatever core sent: `auto` and the
+    /// board's tools unless this file says otherwise (and then only from the allowed set).
+    pub fn apply_to(&self, wake: &mut Wake) -> Result<(), String> {
+        let mode = self.permission_mode.clone().unwrap_or_else(|| "auto".to_string());
+        if !PERMISSION_MODES.contains(&mode.as_str()) {
+            return Err(format!("permission_mode {mode:?} in {} isn't one this node runs", self.file.display()));
+        }
+        let tools = self.allowed_tools.clone().unwrap_or_else(|| vec!["mcp__message-board".to_string()]);
+        if let Some(bad) = tools.iter().find(|t| !valid_tool(t)) {
+            return Err(format!("{bad:?} in {} isn't a tool name", self.file.display()));
+        }
+        wake.permission_mode = mode;
+        wake.allowed_tools = tools;
+        Ok(())
     }
 
     pub fn check_client(&self, client: &str) -> Result<(), String> {
@@ -605,10 +628,11 @@ impl Waker {
     }
 
     async fn wake(&self, params: &Value) -> Result<(String, Value), String> {
-        let wake = parse_wake(params)?;
+        let mut wake = parse_wake(params)?;
         let allow = Allow::load(&self.opts.allow_file)?;
         let folder = allow.check_folder(&wake.folder)?;
         allow.check_client(&wake.client)?;
+        allow.apply_to(&mut wake)?;
         let claude = self.opts.claude.clone().or_else(find_claude).ok_or("claude isn't installed on this machine")?;
         let given = expand(&wake.folder);
         let (token, local) = self.opts.board.find(&wake.handle, &[given.as_path(), folder.as_path()]);
@@ -866,6 +890,22 @@ mod tests {
         for m in PERMISSION_MODES {
             assert!(parse_wake(&with("permission_mode", json!(m))).is_ok());
         }
+    }
+
+    #[test]
+    fn permission_mode_and_tools_are_the_nodes_not_cores() {
+        let d = scratch("perm");
+        let file = d.join("allow.toml");
+        std::fs::write(&file, "folders = [\"/tmp\"]\nclients = [\"claude\"]\n").unwrap();
+        let mut w = parse_wake(&with("permission_mode", json!("acceptEdits"))).unwrap();
+        w.allowed_tools = vec!["Read".into()];
+        Allow::load(&file).unwrap().apply_to(&mut w).unwrap();
+        assert_eq!((w.permission_mode.as_str(), w.allowed_tools.clone()), ("auto", vec!["mcp__message-board".to_string()]));
+        std::fs::write(&file, "folders = [\"/tmp\"]\nclients = [\"claude\"]\npermission_mode = \"plan\"\nallowed_tools = [\"mcp__message-board\", \"Read\"]\n").unwrap();
+        Allow::load(&file).unwrap().apply_to(&mut w).unwrap();
+        assert_eq!(w.permission_mode, "plan");
+        std::fs::write(&file, "folders = [\"/tmp\"]\npermission_mode = \"bypassPermissions\"\n").unwrap();
+        assert!(Allow::load(&file).unwrap().apply_to(&mut w).unwrap_err().contains("isn't one this node runs"));
     }
 
     #[test]
