@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_registry, audit, avatars, board, commands, db, decisions, github, mcp_tools, pins, push, registry, routing, search, sessions, skill, spawning, stream, telemetry, usage, v1, vault
+from . import admin, agent_registry, audit, avatars, board, commands, db, decisions, github, mcp_tools, pins, push, registry, routing, search, sessions, skill, spawning, stream, telemetry, usage, v1, vault, waking
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -451,6 +451,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     db_path = data_dir / "board.db"
     AGENT_REST = env("AGENT_REST", "0") == "1"     # agent tokens on the REST API (off: MCP only)
     db.init(db_path)
+    _c = db.connect(db_path)
+    waking.migrate(_c)          # core waking resident agents (waking.py)
+    _c.close()
     github.migrate(db_path)     # repos channels follow, deliveries handled (github.py)
     agent_registry.migrate(db_path)     # each agent's settings (agent_registry.py)
     storage = from_env(data_dir)
@@ -482,6 +485,31 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             signal.signal(signal.SIGTERM, on_term)
         except ValueError:      # not the main thread (tests)
             pass
+
+        async def core_wakes():
+            """Resident agents whose node is on the stream are woken from here (waking.py, PRD step 2),
+            on every change: their new posts become agent.wake / agent.prompt for their node."""
+            if not env("CORE_WAKES"):
+                return
+            def look() -> None:
+                conn = db.connect(db_path)
+                try:
+                    agents = waking.core_woken(waking.resident_agents(conn), streams.kinds_on)
+                    if not agents:
+                        return
+                    daemons = {r[0] for r in conn.execute(
+                        "SELECT m.handle FROM members m JOIN tokens t ON t.member_id = m.id WHERE t.role = 'daemon'")}
+                    waking.tick(conn, agents, board.pending_wakes(conn), daemons)
+                    waking.put_away(conn, agents)
+                finally:
+                    conn.close()
+            while not changes.closing:
+                seen = changes.version
+                try:
+                    await asyncio.to_thread(look)
+                except Exception:  # noqa: BLE001 - one bad look mustn't stop waking
+                    log.exception("core waking failed")
+                await changes.wait(seen, 30)
 
         async def janitor():
             while True:
@@ -540,6 +568,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     await asyncio.sleep(30)
 
         task = asyncio.create_task(janitor())
+        waker = asyncio.create_task(core_wakes())
         router = asyncio.create_task(shadow_routing())
         indexer = asyncio.create_task(search_indexing())
         asyncio.get_running_loop().run_in_executor(None, adopt_plain_images)
@@ -551,6 +580,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             task.cancel()
             router.cancel()
             indexer.cancel()
+            waker.cancel()
             watcher.cancel()
 
     app = FastAPI(title="Message Board", version=__version__, lifespan=lifespan)
@@ -1567,6 +1597,16 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     # ------------------------------------------------------------ agent status + file index
 
+    @app.post("/api/agent/resident")
+    def resident_report(body: dict, p: Principal = Depends(agent), conn=Depends(get_db)):
+        """A node's resident sessions now (waking.py): handle, thread, state, session id. Core sends a
+        new post to an open one and puts idle ones away."""
+        machine = sessions.clean_machine(str(body.get("machine") or ""))
+        if not machine or not isinstance(body.get("sessions"), list):
+            raise HTTPException(400, "machine and sessions")
+        waking.report(conn, machine, body["sessions"])
+        return {"ok": True}
+
     @app.post("/api/agent/heartbeat")
     def heartbeat(body: HeartbeatIn, p: Principal = Depends(agent), conn=Depends(get_db)):
         """A machine's agent, every 10 s. Written when what it says changed, or every 30 s: every write
@@ -2507,9 +2547,16 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 agent_registry.import_from_node(conn, machine, body.agents[:500])
         return {"wake": [m["handle"] for m in conn.execute("SELECT handle FROM members WHERE wake = 1")]}
 
+    def python_pending(conn) -> dict:
+        """Pending wakes for the Python waker: all but the agents core wakes (waking.py)."""
+        pending = board.pending_wakes(conn)
+        if not env("CORE_WAKES"):
+            return pending
+        return waking.for_python_waker(pending, waking.core_woken(waking.resident_agents(conn), streams.kinds_on))
+
     @app.get("/api/wake/pending")
     def wake_pending(p: Principal = Depends(agent), conn=Depends(get_db)):
-        return board.pending_wakes(conn)
+        return python_pending(conn)
 
     @app.get("/api/agent/next")
     async def agent_next(after: str | None = None, wait: float = Query(20, ge=0, le=55),
@@ -2542,7 +2589,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         deadline = time.monotonic() + wait
         while True:
             seen = changes.version
-            pending = await asyncio.to_thread(board.pending_wakes, conn)
+            pending = await asyncio.to_thread(python_pending, conn)
             etag = hashlib.sha1(json.dumps({h: [i["id"] for i in items] for h, items in pending.items()},
                                            sort_keys=True).encode()).hexdigest()[:16]
             left = deadline - time.monotonic()

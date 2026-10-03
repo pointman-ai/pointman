@@ -1,0 +1,113 @@
+"""Core wakes resident agents (waking.py, docs/dev/sessions.md): a post for a resident agent whose
+node is on the stream becomes agent.wake for that node; a post for one that's open, agent.prompt; an
+idle one is put away; and the Python waker isn't given those agents."""
+
+import time
+from contextlib import contextmanager
+
+import pytest
+from fastapi.testclient import TestClient
+
+from messageboard.server import waking
+from messageboard.server.app import create_app
+from tests.test_server import make_token
+
+AGENT = {"handle": "scene", "machine": "studio", "folder": "~/scene", "client": "claude", "model": None,
+         "mcp": "board", "permission_mode": "auto", "allowed_tools": ["mcp__message-board"], "idle_minutes": 30,
+         "max_runs_per_hour": 12}
+HELLO = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
+         "kinds": ["agent.wake", "agent.prompt", "agent.stop"]}
+
+
+@pytest.fixture
+def core(tmp_path, monkeypatch):
+    monkeypatch.setenv("MB_STORAGE", "local")
+    monkeypatch.setenv("MB_STREAM", "1")
+    monkeypatch.setenv("MB_CORE_WAKES", "1")
+    agents = [dict(AGENT)]
+    monkeypatch.setattr(waking, "resident_agents", lambda conn: agents)
+    with TestClient(create_app(tmp_path)) as c:
+        mac = make_token(tmp_path, "mac", "agent")
+        james = make_token(tmp_path, "james", "admin")
+        make_token(tmp_path, "scene", "member", "agent")
+        c.put("/api/wake/agents", headers=mac, json={"handles": ["scene"], "machine": "studio"})
+        yield {"c": c, "mac": mac, "james": james, "agents": agents}
+
+
+@contextmanager
+def node(c, headers):
+    with c.websocket_connect("/v1/stream", headers=headers) as ws:
+        ws.send_json(HELLO)
+        assert ws.receive_json()["t"] == "welcome"
+        yield ws
+
+
+def command(ws, timeout=5):
+    """The next command (calls' replies are skipped)."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        m = ws.receive_json()
+        if m["t"] == "command":
+            return m
+    raise AssertionError("no command")
+
+
+def general(c, h):
+    return next(ch["id"] for ch in c.get("/api/channels", headers=h).json() if ch.get("name") == "general")
+
+
+def test_core_wakes_a_resident_agent_through_its_node(core):
+    c, mac, james = core["c"], core["mac"], core["james"]
+    ch = general(c, james)
+    with node(c, mac) as ws:
+        c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "warming up"})   # first sight: baseline
+        time.sleep(0.3)
+        assert c.get("/api/wake/pending", headers=mac).json().get("scene") is None   # not the Python waker's now
+        post = c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene relight the loft"}).json()
+        cmd = command(ws)
+        assert cmd["kind"] == "agent.wake" and cmd["machine"] == "studio"
+        p = cmd["params"]
+        assert p["handle"] == "scene" and p["thread"] == post["id"] and p["session"]["how"] == "new"
+        assert "relight the loft" in p["prompt"] and p["folder"] == "~/scene" and "argv" not in p
+        run = [r for r in c.get("/api/runs", headers=james).json() if r["id"] == p["run_id"]][0]
+        assert run["status"] == "running" and run["handle"] == "scene"
+
+        # the node: the session's working, then idle; it reports and finishes the run
+        report = {"machine": "studio", "sessions": [{"handle": "scene", "thread": post["id"], "state": "working",
+                                                     "session_id": p["session"]["id"]}]}
+        assert c.post("/api/agent/resident", headers=mac, json=report).status_code == 200
+        c.patch(f"/api/runs/{p['run_id']}", headers=mac, json={"status": "done"})
+        report["sessions"][0]["state"] = "idle"
+        c.post("/api/agent/resident", headers=mac, json=report)
+
+        # a reply in its thread: pointed out to the open session, as a new run on the same session
+        c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene a bit warmer", "thread_id": post["id"]})
+        cmd = command(ws)
+        assert cmd["kind"] == "agent.prompt" and cmd["params"]["thread"] == post["id"]
+        assert "get_message" in cmd["params"]["text"] and "\n" not in cmd["params"]["text"]
+        runs = c.get("/api/runs", headers=james).json()
+        assert [r for r in runs if r["id"] == cmd["params"]["run_id"]][0]["session_id"] == p["session"]["id"]
+        c.patch(f"/api/runs/{cmd['params']['run_id']}", headers=mac, json={"status": "done"})
+
+        # idle past its limit: put away
+        core["agents"][0]["idle_minutes"] = 0
+        c.post("/api/agent/resident", headers=mac, json=report)
+        cmd = command(ws)
+        assert cmd["kind"] == "agent.stop" and cmd["params"] == {"handle": "scene", "thread": post["id"]}
+
+        # closed: the next post resumes the same session
+        report["sessions"] = []
+        c.post("/api/agent/resident", headers=mac, json=report)
+        core["agents"][0]["idle_minutes"] = 30
+        c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene one more", "thread_id": post["id"]})
+        cmd = command(ws)
+        assert cmd["kind"] == "agent.wake" and cmd["params"]["session"] == {"id": p["session"]["id"], "how": "resume"}
+
+
+def test_without_a_node_taking_wakes_the_python_waker_keeps_them(core):
+    c, mac, james = core["c"], core["mac"], core["james"]
+    ch = general(c, james)
+    c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene hello"})
+    time.sleep(0.3)
+    assert [i["body"] for i in c.get("/api/wake/pending", headers=mac).json()["scene"]] == ["@scene hello"]
+    assert not c.get("/api/requests", headers=james, params={"status": "queued"}).json()

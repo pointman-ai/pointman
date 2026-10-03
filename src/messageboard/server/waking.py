@@ -1,0 +1,212 @@
+"""Core wakes resident agents (docs/dev/sessions.md, "Next: core wakes resident agents"; PRD step 2).
+
+For an agent the registry marks resident, core decides when it wakes, makes the run, and sends the
+node on its machine a command over the stream: `agent.wake` to start or resume its session for a
+thread, `agent.prompt` to point new posts out to one that's open, `agent.stop` to put an idle one
+away. The node is the last word on what runs (its own allowlist) and builds the command line itself.
+
+Only for agents whose machine has a node on the stream taking `agent.wake`: the Python waker there
+stops being given them (`for_python_waker`), so the two never both wake one. Everything else is woken
+by the Python waker as before. Off unless core runs with MB_CORE_WAKES=1.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+import uuid
+
+from . import board, db
+
+log = logging.getLogger("messageboard.waking")
+
+KINDS = ("agent.wake", "agent.prompt", "agent.stop")
+NAMESPACE = uuid.UUID("6f1c2a52-3a0e-4c7e-9a35-8b1f0d2a9e11")   # the waker's, so ids look alike
+OPEN = ("working", "idle", "blocked")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS resident_sessions (   -- what each node says its resident sessions are doing
+    machine TEXT NOT NULL,
+    handle TEXT NOT NULL,
+    thread INTEGER NOT NULL,
+    state TEXT NOT NULL,                         -- working | idle | blocked | exited | missing | stopping
+    session_id TEXT,
+    since REAL,
+    updated_at REAL NOT NULL,
+    PRIMARY KEY (machine, handle, thread)
+);
+CREATE TABLE IF NOT EXISTS resident_threads (    -- the session each agent has for each thread
+    handle TEXT NOT NULL,
+    thread INTEGER NOT NULL,
+    session_id TEXT NOT NULL,
+    PRIMARY KEY (handle, thread)
+);
+CREATE TABLE IF NOT EXISTS core_wakes (          -- how far core has woken each agent, and when it did
+    handle TEXT PRIMARY KEY,
+    last_id INTEGER NOT NULL,
+    starts TEXT NOT NULL DEFAULT '[]'
+);
+"""
+
+
+def resident_agents(conn) -> list[dict]:
+    """The registry's resident agents: {handle, machine, folder, client, model, mcp, permission_mode,
+    allowed_tools, idle_minutes, max_runs_per_hour}. core's registry (shipwright, /v1 agents) sets
+    this; until it does, none, and nothing here wakes anyone."""
+    return []
+
+
+def migrate(conn) -> None:
+    conn.executescript(SCHEMA)
+
+
+def report(conn, machine: str, sessions: list[dict]) -> None:
+    """A node's resident sessions, as it sees them now (POST /api/agent/resident): replaces its last report."""
+    t = db.now()
+    with db.transaction(conn):
+        conn.execute("DELETE FROM resident_sessions WHERE machine = ?", (machine,))
+        for s in sessions[:500]:
+            if not s.get("handle") or s.get("thread") is None:
+                continue
+            conn.execute("""INSERT OR REPLACE INTO resident_sessions (machine, handle, thread, state, session_id, since,
+                            updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                         (machine, str(s["handle"])[:64], int(s["thread"]), str(s.get("state") or "missing")[:16],
+                          (str(s["session_id"])[:64] if s.get("session_id") else None), s.get("since"), t))
+
+
+def core_woken(agents: list[dict], kinds_on) -> dict[str, dict]:
+    """The resident agents core wakes now: their machine has a node on the stream taking agent.wake."""
+    return {a["handle"]: a for a in agents if "agent.wake" in kinds_on(a.get("machine"))}
+
+
+def for_python_waker(pending: dict, woken: dict) -> dict:
+    """What the Python waker is given: everything but the agents core wakes."""
+    return {h: items for h, items in pending.items() if h not in woken}
+
+
+def create_run(conn, member_id: int, trigger: dict, session_id: str, taken_through: int | None) -> int:
+    """A run, as POST /api/runs makes one: 👀 from the agent on the post that woke it, and what it was
+    given taken from its inbox."""
+    rid = conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, trigger_message_id, status,
+                          session_id, started_at) VALUES (?, ?, ?, ?, 'running', ?, ?)""",
+                       (member_id, trigger["channel_id"], trigger.get("root") or trigger["thread_id"] or trigger["id"],
+                        trigger["id"], session_id, db.now())).lastrowid
+    conn.execute("INSERT OR IGNORE INTO reactions (message_id, member_id, emoji, created_at) VALUES (?, ?, '👀', ?)",
+                 (trigger["id"], member_id, db.now()))
+    if taken_through:
+        board.advance_inbox(conn, member_id, taken_through)
+    return rid
+
+
+def _queue(conn, kind: str, params: dict, machine: str | None, member_id: int | None) -> int:
+    t = db.now()
+    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at, updated_at)
+                           VALUES (?, ?, 'core', ?, ?, ?, ?)""",
+                        (kind, json.dumps(params), member_id, machine, t, t)).lastrowid
+
+
+def _root(i: dict) -> int:
+    return i.get("root") or i["thread_id"] or i["id"]
+
+
+def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> list[tuple[str, str, int]]:
+    """One look: for each agent core wakes, what's new for it, and what to send its node. Returns what
+    it queued: (handle, kind, request id)."""
+    from ..agent.wake import PROMPT_ITEMS, prompt_v4, resident_prompt   # the waker's own prompts
+
+    done: list[tuple[str, str, int]] = []
+    now = time.time()
+    for handle, a in agents.items():
+        m = board.member_by_handle(conn, handle)
+        if m is None:
+            continue
+        row = conn.execute("SELECT last_id, starts FROM core_wakes WHERE handle = ?", (handle,)).fetchone()
+        waiting = pending.get(handle, [])
+        if row is None:            # first sight: only what arrives from now on wakes it, not a backlog
+            conn.execute("INSERT INTO core_wakes (handle, last_id) VALUES (?, ?)",
+                         (handle, max((i["id"] for i in waiting), default=0)))
+            continue
+        new = [i for i in waiting if i["id"] > row["last_id"] and i["author"] not in daemons]
+        items = [i for i in new if not i.get("thanks")]
+        if new and not items:
+            conn.execute("UPDATE core_wakes SET last_id = ? WHERE handle = ?", (max(i["id"] for i in new), handle))
+            continue
+        if not items:
+            continue
+        running = conn.execute("""SELECT id, thread_id, session_id FROM agent_runs WHERE member_id = ?
+                                  AND status IN ('running', 'cancelling') ORDER BY id DESC LIMIT 1""",
+                               (m["id"],)).fetchone()
+        if running:
+            # busy: posts in the thread it's on are pointed out to it now; others wait for it to finish
+            same = [i for i in items if _root(i) == running["thread_id"]]
+            if not same:
+                continue
+            through = max(i["id"] for i in same)
+            with db.transaction(conn):
+                board.advance_inbox(conn, m["id"], through)
+                rid = _queue(conn, "agent.prompt", {"run_id": running["id"], "handle": handle,
+                                                    "thread": running["thread_id"], "text": resident_prompt(same)},
+                             a.get("machine"), m["id"])
+                conn.execute("UPDATE core_wakes SET last_id = ? WHERE handle = ?", (through, handle))
+            done.append((handle, "agent.prompt", rid))
+            continue
+        starts = [t for t in json.loads(row["starts"] or "[]") if now - t < 3600]
+        if len(starts) >= int(a.get("max_runs_per_hour") or 12):
+            continue                  # waking each other in a loop: it waits (the Python waker posts why)
+        trigger = items[0]
+        root = _root(trigger)
+        through = max(i["id"] for i in items[:PROMPT_ITEMS])
+        open_ = conn.execute(f"""SELECT session_id FROM resident_sessions WHERE machine = ? AND handle = ? AND thread = ?
+                                 AND state IN ({','.join('?' * len(OPEN))})""",
+                             (a.get("machine"), handle, root, *OPEN)).fetchone()
+        known = conn.execute("SELECT session_id FROM resident_threads WHERE handle = ? AND thread = ?",
+                             (handle, root)).fetchone()
+        with db.transaction(conn):
+            if open_:
+                session_id = open_["session_id"] or (known["session_id"] if known else str(uuid.uuid4()))
+                run = create_run(conn, m["id"], trigger, session_id, through)
+                kind, params = "agent.prompt", {"run_id": run, "handle": handle, "thread": root,
+                                                "text": resident_prompt(items)}
+            else:
+                session_id = known["session_id"] if known else str(uuid.uuid5(NAMESPACE, f"{handle}:{root}:{now}"))
+                run = create_run(conn, m["id"], trigger, session_id, through)
+                kind, params = "agent.wake", {
+                    "run_id": run, "handle": handle, "thread": root, "folder": a.get("folder"),
+                    "client": a.get("client") or "claude", "model": a.get("model"), "mcp": a.get("mcp") or "board",
+                    "permission_mode": a.get("permission_mode") or "auto",
+                    "allowed_tools": a.get("allowed_tools") or ["mcp__message-board"],
+                    "session": {"id": session_id, "how": "resume" if known else "new"},
+                    "prompt": prompt_v4(handle, items)}
+                conn.execute("INSERT OR IGNORE INTO resident_threads (handle, thread, session_id) VALUES (?, ?, ?)",
+                             (handle, root, session_id))
+            rid = _queue(conn, kind, params, a.get("machine"), m["id"])
+            conn.execute("UPDATE core_wakes SET last_id = ?, starts = ? WHERE handle = ?",
+                         (through, json.dumps(starts + [now]), handle))
+        log.info("waking: @%s %s for thread %s (run %s, request %s)", handle, kind, root, run, rid)
+        done.append((handle, kind, rid))
+    return done
+
+
+def put_away(conn, agents: dict[str, dict]) -> list[tuple[str, int]]:
+    """Resident sessions idle past their agent's limit, with no run going, are stopped; the next post
+    resumes them."""
+    out = []
+    for s in conn.execute("SELECT * FROM resident_sessions WHERE state = 'idle'").fetchall():
+        a = agents.get(s["handle"])
+        if a is None or a.get("machine") != s["machine"]:
+            continue
+        idle = float(a.get("idle_minutes") if a.get("idle_minutes") is not None else 30) * 60
+        if db.now() - s["updated_at"] < idle:
+            continue
+        busy = conn.execute("""SELECT 1 FROM agent_runs r JOIN members m ON m.id = r.member_id WHERE m.handle = ?
+                               AND r.thread_id = ? AND r.status IN ('running', 'cancelling')""",
+                            (s["handle"], s["thread"])).fetchone()
+        if busy:
+            continue
+        with db.transaction(conn):
+            rid = _queue(conn, "agent.stop", {"handle": s["handle"], "thread": s["thread"]}, s["machine"], None)
+            conn.execute("UPDATE resident_sessions SET state = 'stopping' WHERE machine = ? AND handle = ? AND thread = ?",
+                         (s["machine"], s["handle"], s["thread"]))
+        out.append((s["handle"], rid))
+    return out
