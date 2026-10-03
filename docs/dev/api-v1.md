@@ -25,7 +25,15 @@ clients of one API. This is the shape before building it. It goes with accounts 
 4. **Workspace-scoped:** every resource lives in one workspace. Core filters by it, and Postgres
    row-level security does again (defence in depth).
 5. **Every write has a person behind it:** tokens say whose, and agent tokens say which person's run.
-6. **Stable once released:** a change that would break a client means `/v2`. Old versions live on
+6. **Every device is a node** (James, [1693]): phones, the Mac app and render boxes are all
+   enrolled the same way (pairing, their own key), keep one connection to core, and speak one
+   protocol. What differs is what each can do. *Agent nodes* run sessions, hold files, open secrets
+   for their agents and run extensions. *Human nodes* (the apps) show the board, notify, take
+   answers and approvals, and open the secrets their person may see.
+7. **Control goes through core; data may go direct.** Core decides every request. A big file
+   between two online devices moves straight between them over iroh, on a short-lived ticket core
+   issues and records, falling back to the bucket.
+8. **Stable once released:** a change that would break a client means `/v2`. Old versions live on
    with `Deprecation` and `Sunset` headers, and each release lists what changed.
 
 ## What stays as it is: the fast and secure paths
@@ -36,7 +44,7 @@ API only documents them and hands out access:
 - **Secrets stay sealed.** The vault seals each secret to approved machines' keys. Core stores and
   passes only sealed copies and one-use tickets, and agents use a secret without seeing it. The
   `…/secrets` routes carry those, never the plain value.
-- **Files go straight to storage.** Large uploads and downloads go between the device and the
+- **Files go straight to storage, addressed by content.** Large uploads and downloads go between the device and the
   bucket on presigned URLs (multipart, resumable), with small ones through core. The API only issues
   the URLs and records the result. iroh adds a direct device-to-device path for big local transfers
   (boardsmith's spike).
@@ -71,8 +79,8 @@ token, so one person can be in several workspaces and URLs mean the same to ever
 | **Files** | `…/files` (assets, versions, notes) · `…/uploads` (multipart, resumable) · `…/blobs/{sha}` · `…/syncs` |
 | **Secrets** | `…/secrets`: store, share, access, revoke, use (one-use tickets) |
 | **Machines** | `…/machines`: approve, rename, status, telemetry, sessions; remote access, later |
-| **Live** | `…/events`: one stream per client (SSE, long poll as fallback) of typed events (`post.created`, `post.updated`, `run.updated`, `needs_you.changed`, …), resumable from a cursor. It replaces `/api/changes` polling for summaries |
-| **Node API** | `/v1/node/…`: the node stream, heartbeat, sessions, usage, metrics, spawn steps, vault seals (today's `/api/agent/*`, documented) |
+| **The device stream** | one connection per device, both ways, resumable from a cursor: typed events to it (`post.created`, `run.updated`, `needs_you.changed`, a prompt for a running session, a transfer ticket, …), and its reports back (heartbeat, sessions, usage, metrics, spawn steps). Every device uses it, apps included, each with its own capabilities. It replaces `/api/changes` polling and today's `/api/agent/*`, `/api/wake/*` and `/api/channel/*` |
+| **Transfers** | `…/files/{id}/where` (which devices hold a file, by hash) · `…/transfers`: a ticket for a direct device-to-device copy, and its record |
 | **Admin** | `…/tokens` (agent tokens), `…/audit` (who did what, for owners) |
 
 ## Conventions
@@ -91,14 +99,14 @@ token, so one person can be in several workspaces and URLs mean the same to ever
   `mb machines`…), over the generated client, so anything the apps do can be scripted. On a machine
   with a node it goes through the node; elsewhere, with a device sign-in.
 - **Apps:** move to the Swift client screen by screen; `/api` stays until they've moved.
-- **Nodes:** the node API, with boardsmith's node stream.
+- **Nodes and apps:** the device stream (boardsmith's node stream, made the protocol for every device).
 
 ## Order
 
 1. Workspaces and roles in the data, everything scoped (with accounts).
 2. `/v1` for posts, threads, channels, search and live events, with the spec and contract tests.
 3. MCP as an adapter; `mb` over the generated client.
-4. Files, secrets and machines; then the node API with the node stream.
+4. Files, secrets and machines; then the device stream for nodes, and the apps on it.
 5. The apps move over, then `/api` is retired.
 
 ## Open for James
