@@ -16,6 +16,13 @@ enum Route: Hashable {
     case profile(String)                     // someone's profile and posts (by handle)
 }
 
+#if os(iOS)
+/// What the iPad's sidebar has picked: the list in its middle column (SplitView.swift).
+enum SidebarPick: Hashable {
+    case inbox, machines, channel(Int)
+}
+#endif
+
 @MainActor
 @Observable
 final class AppModel {
@@ -24,6 +31,20 @@ final class AppModel {
 
     var tab: Tab = .board
     var paths: [Tab: [Route]] = [.board: [], .inbox: [], .mac: []]
+
+    #if os(iOS)
+    // The iPad's columns (SplitView.swift), the Mac's way: while they show, open() goes to them,
+    // not to a tab. The right-hand column shows `detailRoot` (a thread, or a folder from Machines)
+    // with `detailPath` (files, profiles) opened on top of it.
+    var columns = false
+    var sidebarPick: SidebarPick? = .inbox {
+        didSet { if case .channel(let id)? = sidebarPick { lastChannel = id } }
+    }
+    /// the channel ⌘2 goes back to
+    var lastChannel: Int?
+    var detailRoot: Route?
+    var detailPath: [Route] = []
+    #endif
 
     // the board
     var me: Member?
@@ -270,6 +291,9 @@ final class AppModel {
     // MARK: navigation
 
     func open(_ route: Route, in tab: Tab? = nil) {
+        #if os(iOS)
+        if columns { return show(route, from: tab) }
+        #endif
         let t = tab ?? self.tab
         self.tab = t
         paths[t, default: []].append(route)
@@ -278,6 +302,60 @@ final class AppModel {
     func binding(for tab: Tab) -> Binding<[Route]> {
         Binding(get: { self.paths[tab] ?? [] }, set: { self.paths[tab] = $0 })
     }
+
+    #if os(iOS)
+    /// Opens a route in the iPad's columns: a channel in the middle (and its focus on the right),
+    /// a thread on the right, and anything else on top of what's open there. `replace`: a row in
+    /// the middle column (a folder from Machines) takes the right-hand column over instead.
+    func show(_ route: Route, from tab: Tab? = nil, replace: Bool = false) {
+        switch route {
+        case .channel(let id, let focus):
+            sidebarPick = .channel(id)
+            detailRoot = focus.map { .thread($0) }
+            detailPath = []
+        case .thread:
+            if tab == .inbox { sidebarPick = .inbox }
+            detailRoot = route
+            detailPath = []
+        default:
+            if replace || detailRoot == nil {
+                detailRoot = route
+                detailPath = []
+            } else {
+                detailPath.append(route)
+            }
+        }
+    }
+
+    /// Whether a middle-column row's route is what the right-hand column shows (its row is picked).
+    func isOpen(_ route: Route) -> Bool {
+        guard columns, let detailRoot else { return false }
+        if case .thread(let id, _) = route, case .thread(let open, _) = detailRoot { return id == open }
+        return route == detailRoot
+    }
+
+    /// The window changed between the iPhone's tabs and the iPad's columns (Split View, Stage
+    /// Manager): what's open stays open.
+    func useColumns(_ on: Bool) {
+        guard on != columns else { return }
+        if on {
+            let carried = paths[tab] ?? []
+            paths = [.board: [], .inbox: [], .mac: []]
+            sidebarPick = tab == .inbox ? .inbox : tab == .mac ? .machines : sidebarPick
+            columns = true
+            for route in carried { show(route, from: tab) }
+        } else {
+            var stack: [Route] = []
+            if case .channel(let id)? = sidebarPick { stack.append(.channel(id)) }
+            if let detailRoot { stack.append(detailRoot) }
+            tab = sidebarPick == .inbox ? .inbox : sidebarPick == .machines ? .mac : .board
+            paths[tab] = stack + detailPath
+            columns = false
+            detailRoot = nil
+            detailPath = []
+        }
+    }
+    #endif
 
     func handle(url: URL) -> (URL, String, String?)? {
         if let pairing = AppModel.parsePairing(url.absoluteString) { return pairing }

@@ -21,6 +21,7 @@ struct MessageBoardApp: App {
         .backgroundTask(.appRefresh(BackgroundRefresh.identifier)) {
             await BackgroundRefresh.run()
         }
+        .commands { GoCommands(model: model) }
     }
 }
 

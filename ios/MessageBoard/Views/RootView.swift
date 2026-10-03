@@ -53,24 +53,17 @@ struct RootView: View {
 struct MainTabs: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var phase
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var showSettings = false
 
+    /// The iPad's three columns (SplitView.swift), unless the window is narrow.
+    private var wantsColumns: Bool { UIDevice.current.userInterfaceIdiom == .pad && sizeClass == .regular }
+
     var body: some View {
-        @Bindable var model = model
-        TabView(selection: $model.tab) {
-            stack(.board) { BoardView() }
-                .tabItem { Label("Board", systemImage: "bubble.left.and.bubble.right.fill") }
-                .badge(model.boardBadge)
-                .tag(Tab.board)
-            stack(.inbox) { InboxView() }
-                .tabItem { Label("Inbox", systemImage: "tray.fill") }
-                .badge(model.inboxUnread)
-                .tag(Tab.inbox)
-            stack(.mac) { MachinesView() }
-                .tabItem { Label("Machines", systemImage: "desktopcomputer") }
-                .badge(model.machinesBadge)
-                .tag(Tab.mac)
+        Group {
+            if model.columns { SplitView() } else { tabs }
         }
+        .onChange(of: wantsColumns, initial: true) { _, on in model.useColumns(on) }
         .task {
             // keep the board, the Mac's status and the badges fresh while the app is open: a long poll
             // that answers the moment something changes, or plain polling against an older server
@@ -94,6 +87,24 @@ struct MainTabs: View {
         }
         .sheet(isPresented: $showSettings) { SettingsView() }
         .environment(\.showSettings, { showSettings = true })
+    }
+
+    private var tabs: some View {
+        @Bindable var model = model
+        return TabView(selection: $model.tab) {
+            stack(.board) { BoardView() }
+                .tabItem { Label("Board", systemImage: "bubble.left.and.bubble.right.fill") }
+                .badge(model.boardBadge)
+                .tag(Tab.board)
+            stack(.inbox) { InboxView() }
+                .tabItem { Label("Inbox", systemImage: "tray.fill") }
+                .badge(model.inboxUnread)
+                .tag(Tab.inbox)
+            stack(.mac) { MachinesView() }
+                .tabItem { Label("Machines", systemImage: "desktopcomputer") }
+                .badge(model.machinesBadge)
+                .tag(Tab.mac)
+        }
     }
 
     private func stack<Content: View>(_ tab: Tab, @ViewBuilder _ content: () -> Content) -> some View {

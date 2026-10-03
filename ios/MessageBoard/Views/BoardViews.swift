@@ -98,7 +98,7 @@ struct BoardSearchView: View {
                     if !hits.isEmpty {
                         Section {
                             ForEach(hits) { hit in
-                                NavigationLink(value: Route.thread(hit.thread, focus: hit.focus)) {
+                                RouteLink(route: .thread(hit.thread, focus: hit.focus)) {
                                     SearchHitRow(hit: hit, words: words, channel: channel(hit.channelId), me: model.me)
                                 }
                             }
@@ -109,7 +109,7 @@ struct BoardSearchView: View {
                     if let assets = results?.assets, !assets.isEmpty {
                         Section("Files") {
                             ForEach(assets) { a in
-                                NavigationLink(value: Route.asset(a.id)) { SearchFileRow(asset: a) }
+                                RouteLink(route: .asset(a.id)) { SearchFileRow(asset: a) }
                             }
                         }
                     }
@@ -253,8 +253,9 @@ struct CategoryView: View {
                     .listRowBackground(Color.clear)
             }
             ForEach(threads) { t in
-                NavigationLink(value: Route.thread(t.id)) { ThreadRow(thread: t) }
-                    .listRowBackground(t.id == focus ? Color.accentColor.opacity(0.08) : nil)
+                RouteLink(route: .thread(t.id)) { ThreadRow(thread: t) }
+                    .listRowBackground(model.isOpen(.thread(t.id)) ? Color.accentColor.opacity(Fill.chip)
+                                       : t.id == focus ? Color.accentColor.opacity(0.08) : nil)
                     .onAppear { if t.id == threads.first?.id { Perf.end("channel", "\(threads.count) threads") } }
             }
             if hasMore {
@@ -957,6 +958,7 @@ struct InboxView: View {
                     ForEach(needs) { item in
                         Button { open(item) } label: { NeedsYouRow(item: item) }
                             .buttonStyle(.plain)
+                            .listRowBackground(model.isOpen(.thread(item.thread.id)) ? Color.accentColor.opacity(Fill.chip) : nil)
                             .swipeActions(edge: .trailing) {
                                 Button { Task { await done(item) } } label: { Label("Done", systemImage: "checkmark") }
                                     .tint(.green)
@@ -970,6 +972,7 @@ struct InboxView: View {
                 ForEach(items) { item in
                     Button { open(item) } label: { InboxRow(item: item, channel: channelTitle(item.message.channelId)) }
                         .buttonStyle(.plain)
+                        .listRowBackground(model.isOpen(.thread(threadId(item))) ? Color.accentColor.opacity(Fill.chip) : nil)
                         .onAppear { if item.id == items.first?.id { Perf.end("inbox", "\(items.count) items") } }
                 }
             } header: {
@@ -989,7 +992,9 @@ struct InboxView: View {
             if loaded, let failure { StaleBanner(failure: failure) { await load() } }
         }
         .navigationTitle("Inbox")
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
+        .toolbar {                                  // the iPad's sidebar has it already
+            if !model.columns { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
+        }
         .refreshable { await load() }
         // only while on screen: loading marks the inbox seen (a covered inbox would eat new badges)
         .onChange(of: model.changeEtag) { _, _ in if onScreen { Task { await load() } } }
@@ -1035,9 +1040,10 @@ struct InboxView: View {
         } catch { failure = LoadFailure(error) }
     }
 
+    private func threadId(_ item: InboxItem) -> Int { item.threadId ?? item.message.threadId ?? item.message.id }
+
     private func open(_ item: InboxItem) {
-        let thread = item.threadId ?? item.message.threadId ?? item.message.id
-        model.open(.thread(thread, focus: item.message.id), in: .inbox)
+        model.open(.thread(threadId(item), focus: item.message.id), in: .inbox)
     }
 
     private func open(_ item: NeedsYouItem) {

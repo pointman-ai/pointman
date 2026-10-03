@@ -501,6 +501,38 @@ final class MessageBoardUITests: XCTestCase {
         app.buttons["Copy link"].tap()
     }
 
+    /// The iPad: three columns. Picking a channel lists its threads in the middle; picking a thread
+    /// opens it on the right; it holds in portrait. Run on an iPad simulator.
+    func testIPadColumns() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad only") }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch()
+        let channel = app.staticTexts["board-eng"]
+        XCTAssertTrue(channel.waitForExistence(timeout: 15), "the sidebar lists the channels")
+        XCTAssertTrue(app.descendants(matching: .any)["sidebar-inbox"].exists)
+        Thread.sleep(forTimeInterval: 1)
+        shot(app, "ipad-1-inbox")
+        channel.tap()
+        let thread = app.staticTexts["UI/UX"]
+        XCTAssertTrue(thread.waitForExistence(timeout: 10), "the channel's threads, in the middle")
+        thread.tap()
+        let composer = app.descendants(matching: .any)["composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 10), "the thread, on the right")
+        XCTAssertTrue(channel.exists, "the sidebar stays")
+        // ⌘1–3 (Go menu) aren't checked here: with the on-screen keyboard up the simulator drops the ⌘
+        XCUIDevice.shared.orientation = .portrait
+        Thread.sleep(forTimeInterval: 2)
+        shot(app, "ipad-2-portrait")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        Thread.sleep(forTimeInterval: 2)
+        // XCUITest's own screenshots come out clipped after a turn: DAILIES_HOLD keeps the app up for
+        // `xcrun simctl io <device> screenshot` (rotate it by 90°)
+        if let hold = env["DAILIES_HOLD"].flatMap(Double.init) {
+            print("ipad-hold: landscape")
+            Thread.sleep(forTimeInterval: hold)
+        }
+    }
+
     /// Several agents at work: one line above the reply box that opens their rows; typing closes
     /// it, and dragging the thread down puts the keyboard away. Needs a thread with 2+ running agents.
     func testSeveralAgentsWorking() throws {

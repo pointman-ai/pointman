@@ -1,0 +1,158 @@
+import SwiftUI
+
+// The iPad: the Mac's three columns. The sidebar picks Inbox, Machines or a channel; the middle
+// column lists it; the right-hand column shows the open thread, with files and profiles opened on
+// top of it. A narrow window (Slide Over, a third of Split View) gets the iPhone's tabs instead
+// (MainTabs). Where things open lives in AppModel (columns, sidebarPick, detailRoot, detailPath).
+
+struct SplitView: View {
+    @Environment(AppModel.self) private var model
+    @State private var visibility = NavigationSplitViewVisibility.all
+    @State private var query = ""
+
+    var body: some View {
+        NavigationSplitView(columnVisibility: $visibility) {
+            BoardSidebar()
+                .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 340)
+        } content: {
+            middle
+                .overlay { BoardSearchView(query: $query) }   // while searching: the results, over the list
+                .searchable(text: $query, prompt: "Search the board")
+                .navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 460)
+        } detail: {
+            @Bindable var model = model
+            NavigationStack(path: $model.detailPath) {
+                Group {
+                    if let root = model.detailRoot {
+                        RouteView(route: root).id(root)
+                    } else {
+                        ContentUnavailableView("No thread open", systemImage: "bubble.left.and.bubble.right",
+                                               description: Text("Pick a thread from the list."))
+                    }
+                }
+                .navigationDestination(for: Route.self) { RouteView(route: $0) }
+            }
+        }
+        .navigationSplitViewStyle(.balanced)
+    }
+
+    @ViewBuilder private var middle: some View {
+        switch model.sidebarPick {
+        case .inbox: InboxView()
+        case .machines: MachinesView()
+        case .channel(let id): CategoryView(channelId: id).id(id)
+        case nil: ContentUnavailableView("Nothing picked", systemImage: "sidebar.left")
+        }
+    }
+}
+
+/// The iPad's sidebar: Inbox and Machines, then the channels and DMs, with their counts.
+struct BoardSidebar: View {
+    @Environment(AppModel.self) private var model
+    @State private var newChannel = false
+    @State private var newDM = false
+    @State private var newThread = false
+
+    private var channels: [Channel] { model.channels.filter { !$0.isDM } }
+    private var dms: [Channel] { model.channels.filter(\.isDM) }
+
+    var body: some View {
+        @Bindable var model = model
+        List(selection: $model.sidebarPick) {
+            Label("Inbox", systemImage: "tray.fill")
+                .badge(model.inboxUnread)
+                .tag(SidebarPick.inbox)
+                .accessibilityIdentifier("sidebar-inbox")
+            Label("Machines", systemImage: "desktopcomputer")
+                .badge(model.machinesBadge)
+                .tag(SidebarPick.machines)
+                .accessibilityIdentifier("sidebar-machines")
+            Section("Channels") {
+                ForEach(channels) { c in
+                    ChannelRow(channel: c).tag(SidebarPick.channel(c.id))
+                }
+            }
+            Section("Direct messages") {
+                ForEach(dms) { c in
+                    ChannelRow(channel: c).tag(SidebarPick.channel(c.id))
+                }
+                Button { newDM = true } label: { Label("Message someone", systemImage: "square.and.pencil") }
+            }
+        }
+        .listStyle(.sidebar)
+        .overlay {                                  // nothing loaded: why, and Try Again
+            if model.channels.isEmpty, let error = model.boardError {
+                LoadFailedView(failure: LoadFailure(message: error, offline: false)) { await model.refreshBoard() }
+            } else if model.channels.isEmpty && model.me == nil {
+                LoadingView()
+            }
+        }
+        .navigationTitle("Board")
+        .refreshable { await model.refreshBoard() }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button { newThread = true } label: { Label("New thread", systemImage: "square.and.pencil") }
+                    Button { newChannel = true } label: { Label("New channel", systemImage: "number") }
+                    Button { newDM = true } label: { Label("New message", systemImage: "person.crop.circle.badge.plus") }
+                } label: { Image(systemName: "plus") }
+                .accessibilityIdentifier("board-add")
+                .accessibilityLabel("New thread, channel or message")
+            }
+            ToolbarItem(placement: .topBarTrailing) { SettingsButton() }
+        }
+        .sheet(isPresented: $newChannel) { NewChannelSheet() }
+        .sheet(isPresented: $newDM) { NewDMSheet() }
+        .sheet(isPresented: $newThread) {
+            if case .channel(let id)? = model.sidebarPick { NewThreadSheet(channelId: id) }
+            else { NewThreadSheet(channelId: channels.first?.id) }
+        }
+        .task { await model.refreshBoard() }
+    }
+}
+
+/// A row that opens something: on the iPhone, a push in its tab; in the iPad's middle column, the
+/// right-hand column shows it (and the row stays picked while it does, Mail's way).
+struct RouteLink<Label: View>: View {
+    @Environment(AppModel.self) private var model
+    let route: Route
+    @ViewBuilder var label: Label
+
+    var body: some View {
+        if model.columns {
+            Button { model.show(route, replace: true) } label: {
+                label.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .listRowBackground(model.isOpen(route) ? Color.accentColor.opacity(Fill.chip) : nil)
+        } else {
+            NavigationLink(value: route) { label }
+        }
+    }
+}
+
+/// ⌘1–3 (in the iPad's menu bar, and on a keyboard with the iPhone): Inbox, the channels, Machines.
+struct GoCommands: Commands {
+    let model: AppModel
+
+    var body: some Commands {
+        CommandMenu("Go") {
+            Button("Inbox") { model.go(.inbox) }.keyboardShortcut("1")
+            Button("Channels") { model.go(nil) }.keyboardShortcut("2")
+            Button("Machines") { model.go(.machines) }.keyboardShortcut("3")
+        }
+    }
+}
+
+extension AppModel {
+    /// ⌘1–3: Inbox, the channel you were last in (nil), Machines.
+    func go(_ pick: SidebarPick?) {
+        if columns {
+            if let pick { sidebarPick = pick; return }
+            if case .channel? = sidebarPick { return }
+            if let id = lastChannel ?? channels.first(where: { !$0.isDM })?.id { sidebarPick = .channel(id) }
+        } else {
+            tab = pick == .inbox ? .inbox : pick == .machines ? .mac : .board
+        }
+    }
+}

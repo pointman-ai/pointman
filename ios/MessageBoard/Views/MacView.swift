@@ -22,7 +22,7 @@ struct MachinesView: View {
                 }
                 ForEach(model.machineProblems) { p in
                     if let route = p.route {
-                        NavigationLink(value: route) { MachineProblemRow(problem: p) }
+                        RouteLink(route: route) { MachineProblemRow(problem: p) }
                     } else if p.machineLink, model.agent != nil {
                         NavigationLink { MacView() } label: { MachineProblemRow(problem: p) }
                     } else {
@@ -101,11 +101,11 @@ struct MacView: View {
                 }
                 ForEach(requests.prefix(8)) { r in RequestRow(request: r) }
                 if requests.count > 8 {
-                    NavigationLink("All requests", value: Route.requests)
+                    RouteLink(route: .requests) { Text("All requests") }
                 }
             }
             Section {
-                NavigationLink(value: Route.folder("")) {
+                RouteLink(route: .folder("")) {
                     Label("Files on the Mac", systemImage: "folder")
                 }
                 Button {
