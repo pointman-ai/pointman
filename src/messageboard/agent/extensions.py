@@ -21,11 +21,13 @@ import sys
 import tarfile
 import threading
 import time
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
 from PIL import Image
 
+from ..env import env
 from ..extensions.host import ExtensionError, ExtensionHost, Output, find
 from ..extensions.manifest import load
 from . import media, sequences
@@ -89,12 +91,30 @@ class ResolveViaExtension:
 PLATFORM = {"darwin": "macos", "linux": "linux", "win32": "windows"}.get(sys.platform, sys.platform)
 
 
+def allow_file() -> Path:
+    """The node's own allowlist, never core's: node-allow.toml, the file the Rust node reads for
+    wakes. Its `extensions` are the ids core may install here (shipwright, thread 1832 [1880])."""
+    return Path(env("NODE_ALLOW") or "~/.config/message-board/node-allow.toml").expanduser()
+
+
+def allowed() -> list[str]:
+    """The extensions core may install on this machine. Read for every install, so an edit counts
+    at once; a missing, unreadable or empty list allows none."""
+    try:
+        ids = tomllib.loads(allow_file().read_text(encoding="utf-8")).get("extensions")
+    except (OSError, ValueError):
+        return []
+    return [e for e in ids if isinstance(e, str)] if isinstance(ids, list) else []
+
+
 def wanted(cfg: AgentConfig, state_dir: Path) -> list[str]:
-    """The extensions this node runs: agent.toml's `extensions`, plus those added from the apps,
-    less those turned off there (kept in the node's state, extensions/enabled.json)."""
+    """The extensions this node runs: agent.toml's `extensions`, plus those added from the apps
+    that are still on the allowlist, less those turned off there (kept in the node's state,
+    extensions/enabled.json)."""
     turned = _turned(state_dir)
     out = [e for e in cfg.extensions if e not in turned.get("off", [])]
-    return out + [e for e in turned.get("on", []) if e not in out]
+    ok = allowed()
+    return out + [e for e in turned.get("on", []) if e not in out and e in ok]
 
 
 def _turned(state_dir: Path) -> dict:
@@ -196,6 +216,10 @@ class NodeExtensions:
         (<extensions_dir>/<id>/<version>), turn it on and start it."""
         if not re.fullmatch(r"[a-z][a-z0-9_]{1,31}", ext_id):
             raise ExtensionError(f"no extension {ext_id!r}")
+        # the node has the last word: whatever core or an owner's token asks, nothing is fetched or
+        # run unless this machine's own allowlist names it
+        if ext_id not in allowed():
+            raise ExtensionError(f"not allowed on this machine: add {ext_id} to extensions in {allow_file()}")
         r = self.client.http.get(f"/v1/extensions/{ext_id}/package", timeout=120)
         if r.status_code != 200:
             raise ExtensionError(f"core didn't give the package: {r.status_code} {r.text[:200]}")
@@ -239,7 +263,7 @@ class NodeExtensions:
 
     def detected(self) -> list[str]:
         """Extensions this machine could run, by their manifests' detect paths (core's catalogue,
-        asked for once an hour): what the apps offer to add."""
+        asked for once an hour), and that its allowlist lets core install: what the apps offer to add."""
         at, table = self._detect
         if time.monotonic() - at > 3600 or not at:
             try:
@@ -248,8 +272,9 @@ class NodeExtensions:
             except Exception:  # noqa: BLE001 - an old core, or offline: try again later
                 pass
             self._detect = (time.monotonic(), table)
+        ok = allowed()
         return sorted(i for i, d in (table or {}).items()
-                      if any(Path(x).exists() for x in (d or {}).get(PLATFORM, [])))
+                      if i in ok and any(Path(x).exists() for x in (d or {}).get(PLATFORM, [])))
 
     def submit(self, req: dict) -> None:
         host = self.host_for(req["kind"])

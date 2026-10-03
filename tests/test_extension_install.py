@@ -38,8 +38,18 @@ def wait(cond, timeout=30.0):
     return False
 
 
-def test_install_and_remove_from_the_apps(env, tmp_path):  # noqa: F811
+def allow(tmp_path, monkeypatch, text: str | None) -> Path:
+    """The node's own allowlist (node-allow.toml), or none at all."""
+    path = tmp_path / "node-allow.toml"
+    if text is not None:
+        path.write_text(text)
+    monkeypatch.setenv("MB_NODE_ALLOW", str(path))
+    return path
+
+
+def test_install_and_remove_from_the_apps(env, tmp_path, monkeypatch):  # noqa: F811
     c, mac, scene = env["client"], env["mac"], env["scene"]
+    allow(tmp_path, monkeypatch, 'folders = ["/tmp"]\nextensions = ["blender"]\n')
     james = app_token(env["data"], "james", "iPhone")
 
     # the package: the extension's folder, named by its hash
@@ -95,6 +105,7 @@ def test_install_and_remove_from_the_apps(env, tmp_path):  # noqa: F811
 
 def test_a_bad_package_is_refused(env, tmp_path, monkeypatch):  # noqa: F811
     c, mac = env["client"], env["mac"]
+    allow(tmp_path, monkeypatch, 'extensions = ["blender"]\n')
 
     class Tampered(NodeClient):
         def __init__(self):
@@ -115,3 +126,56 @@ def test_a_bad_package_is_refused(env, tmp_path, monkeypatch):  # noqa: F811
     with pytest.raises(Exception, match="doesn't match its hash"):
         jobs.install("blender", "0.1.0")
     assert not (tmp_path / "installed" / "blender" / "0.1.0").exists()
+
+
+@pytest.mark.parametrize("text", [None, "", 'folders = ["/tmp"]\n', "extensions = []\n", 'extensions = ["resolve"]\n',
+                                  "not toml ["])
+def test_the_node_installs_only_what_its_own_allowlist_names(env, tmp_path, monkeypatch, text):  # noqa: F811
+    """Whatever core or an owner's token asks: no list, an empty one, one that doesn't name it, or
+    one that can't be read, and nothing is fetched or run."""
+    c, mac = env["client"], env["mac"]
+    path = allow(tmp_path, monkeypatch, text)
+    fetched = []
+
+    class Watched(NodeClient):
+        def __init__(self):
+            super().__init__(c, mac)
+            real = self.http
+
+            class Http:
+                def get(self, url, timeout=None):
+                    fetched.append(url)
+                    return real.get(url)
+            self.http = Http()
+
+    cfg = AgentConfig(server="http://x", token="t", root=tmp_path, name="studio",
+                      extensions_dir=str(tmp_path / "installed"))
+    finished = []
+    jobs = NodeExtensions(cfg, tmp_path / "state", Watched(), publisher=None,
+                          finish=lambda req, status, message, result=None: finished.append((status, message)),
+                          cancelled=lambda rid: False)
+    jobs.manage({"id": 1, "kind": "extension.install", "params": {"id": "blender", "version": "0.1.0"}})
+    assert wait(lambda: finished)
+    assert finished == [("failed", f"not allowed on this machine: add blender to extensions in {path}")]
+    assert not any("/package" in u for u in fetched) and not (tmp_path / "installed").exists()
+    assert "blender" not in jobs.hosts and wanted(cfg, tmp_path / "state") == []
+    # nor offered: the apps' could_add comes from what the node reports
+    jobs._detect = (time.monotonic(), {"blender": {PLATFORM: [str(tmp_path)]}})
+    assert jobs.detected() == []
+
+
+def test_taken_off_the_list_it_doesnt_start_again(env, tmp_path, monkeypatch):  # noqa: F811
+    from messageboard.agent.extensions import _turn
+
+    path = allow(tmp_path, monkeypatch, 'extensions = ["blender"]\n')
+    cfg = AgentConfig(server="http://x", token="t", root=tmp_path, name="studio", extensions=["resolve"],
+                      extensions_dir=str(tmp_path / "installed"))
+    _turn(tmp_path / "state", "blender", True)                # added from the apps earlier
+    assert wanted(cfg, tmp_path / "state") == ["resolve", "blender"]
+    path.write_text("extensions = []\n")
+    assert wanted(cfg, tmp_path / "state") == ["resolve"]     # agent.toml's own still run
+    path.write_text('extensions = ["blender"]\n')
+    jobs = NodeExtensions(cfg, tmp_path / "state", NodeClient(env["client"], env["mac"]), publisher=None,
+                          finish=lambda *a, **k: None, cancelled=lambda rid: False)
+    jobs._detect = (time.monotonic(), {"blender": {PLATFORM: [str(tmp_path)]}, "other": {PLATFORM: [str(tmp_path)]}})
+    assert jobs.detected() == ["blender"]

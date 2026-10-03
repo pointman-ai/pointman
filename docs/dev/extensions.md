@@ -289,11 +289,25 @@ shipwright's part; what it needs from the manifest:
   `…/remove` stops it and turns it off. What's on is kept in the node's state
   (`extensions/enabled.json`), on top of `agent.toml`'s `extensions`, so it survives a restart.
   Both are audited. Resolve's takes over from the built-in bridge when the node next starts.
+- **The node has the last word** (shipwright, thread 1832 [1880]): core and an owner's token can
+  only ask. The node installs only extensions named in its own allowlist,
+  `~/.config/message-board/node-allow.toml` (the file the Rust node reads for wakes), read for
+  every install:
+
+  ```toml
+  extensions = ["blender", "resolve"]
+  ```
+
+  Missing or empty, every install is refused before anything is fetched, and the request says
+  why ("not allowed on this machine: add blender to extensions in …"). One added from the apps
+  that's later taken off the list doesn't start again. Removing needs no list: it only takes code
+  away. `agent.toml`'s own `extensions` are the machine's config already, so they need no entry.
 - **What a machine could add:** the node asks core for every extension's `detect` paths
-  (`GET /v1/extensions/detect`, once an hour), checks them, and reports `detected` in its heartbeat.
-  The integrations list shows `could_add`: "Blender is installed on studio: add it?"
+  (`GET /v1/extensions/detect`, once an hour), checks them, and reports in its heartbeat as
+  `detected` those found that its allowlist also names. The integrations list shows `could_add`:
+  "Blender is installed on studio: add it?"
 - **Not sandboxed at first:** an extension runs as the machine's user, like the node. Trust comes from
-  core (and later the signature), so only ours run. Declared permissions are shown at install, and
+  the node's allowlist and core (and later the signature), so only ours run. Declared permissions are shown at install, and
   the node enforces the ones it can (secrets, folders it hands out). A sandbox comes with
   third-party extensions.
 
