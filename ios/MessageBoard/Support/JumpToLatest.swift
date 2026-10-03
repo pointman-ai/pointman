@@ -41,6 +41,9 @@ private struct JumpToLatest: ViewModifier {
     let proxy: ScrollViewProxy
     let bottomID: String
     @State private var state = LatestState()
+    /// whether there's room for the button above the reply box (not when the keyboard and the
+    /// rows above the reply box leave only a sliver of thread)
+    @State private var room = true
 
     /// Within this many points of the end counts as at the bottom.
     private static let slack: CGFloat = 120
@@ -56,9 +59,10 @@ private struct JumpToLatest: ViewModifier {
                 withAnimation(.snappy(duration: 0.2)) { state.scrolled(atBottom: now, newest: ids.last) }
             }
             .onChange(of: ids.last, initial: true) { _, newest in state.loaded(newest: newest) }
+            .onScrollGeometryChange(for: Bool.self) { g in g.containerSize.height > 160 } action: { _, now in room = now }
 
             .overlay(alignment: .bottomTrailing) {
-                if !state.atBottom {
+                if !state.atBottom && room {
                     JumpToLatestButton(unseen: state.unseen(ids)) {
                         withAnimation(.snappy) { proxy.scrollTo(bottomID, anchor: .bottom) }
                     }

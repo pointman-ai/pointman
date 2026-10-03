@@ -488,6 +488,8 @@ struct ThreadView: View {
     /// where you'd read up to when the thread opened: the first post after it, and how many came after
     @State private var firstUnread: Int?
     @State private var newCount = 0
+    /// the agents' rows above the reply box, opened from their one line
+    @State private var workingOpen = false
 
     private var mine: Bool { thread?.author?.id == model.me?.id }
 
@@ -527,6 +529,10 @@ struct ThreadView: View {
                 .padding(.bottom, 8)
             }
             .defaultScrollAnchor(focus == nil ? .bottom : .top)
+            .scrollDismissesKeyboard(.interactively)        // drag the thread down to put the keyboard away (Messages),
+            .simultaneousGesture(TapGesture().onEnded {     // or tap it (WhatsApp)
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            })
             .task(id: focus) {
                 if let focus {
                     try? await Task.sleep(for: .milliseconds(400))
@@ -551,18 +557,15 @@ struct ThreadView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
                     if !runs.isEmpty {                // agents at work: just above the reply box, with Stop
-                        VStack(spacing: 6) {
-                            ForEach(runs) { run in
-                                WorkingRow(run: run, end: Estimate.end(of: run, posts: posts)) { Task { await stop(run) } }
-                            }
-                        }
+                        WorkingRuns(runs: runs, posts: posts, open: $workingOpen) { run in Task { await stop(run) } }
                         .padding(.top, 8)
                         .frame(maxWidth: .infinity)
                         .background(.bar)
                     }
                     Composer(text: $text, pending: $pending, placeholder: "Reply",
                              mentions: MentionContext(thread: threadId, channel: thread?.channelId), sending: false,
-                             focusTrigger: replyFocus) {
+                             focusTrigger: replyFocus,
+                             onFocus: { withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { workingOpen = false } }) {
                         var queued: UUID?
                         withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { queued = send() }
                         guard let id = queued else { return }

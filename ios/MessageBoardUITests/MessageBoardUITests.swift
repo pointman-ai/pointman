@@ -501,6 +501,41 @@ final class MessageBoardUITests: XCTestCase {
         app.buttons["Copy link"].tap()
     }
 
+    /// Several agents at work: one line above the reply box that opens their rows; typing closes
+    /// it, and dragging the thread down puts the keyboard away. Needs a thread with 2+ running agents.
+    func testSeveralAgentsWorking() throws {
+        let app = try launch(["-DailiesThread", env["DAILIES_THREAD"] ?? "1"])
+        let summary = app.buttons["working-summary"]
+        XCTAssertTrue(summary.waitForExistence(timeout: 15), "more than one agent: one line")
+        XCTAssertFalse(app.buttons["Stop"].exists, "their rows are closed")
+        let composer = app.descendants(matching: .any)["composer"]
+        let keyboard = app.keyboards.firstMatch
+        let thread = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))   // above the keyboard
+        composer.tap()
+        composer.typeText("O")                          // typing brings up the on-screen keyboard
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 0.8)
+        shot(app, "working-1-typing")
+        thread.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))   // into the keyboard
+        for _ in 0..<10 where keyboard.exists { Thread.sleep(forTimeInterval: 0.3) }
+        XCTAssertFalse(keyboard.exists, "dragging the thread down puts the keyboard away")
+        composer.tap()
+        composer.typeText("K")
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        thread.tap()
+        for _ in 0..<10 where keyboard.exists { Thread.sleep(forTimeInterval: 0.3) }
+        XCTAssertFalse(keyboard.exists, "so does tapping it")
+        summary.tap()
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 5), "a tap opens their rows, with Stop")
+        shot(app, "working-2-open")
+        composer.tap()
+        composer.typeText(" ")
+        for _ in 0..<10 where app.buttons["Stop"].exists { Thread.sleep(forTimeInterval: 0.3) }
+        XCTAssertFalse(app.buttons["Stop"].exists, "typing closes them again")
+        Thread.sleep(forTimeInterval: 0.8)
+        shot(app, "working-3-typing-again")
+    }
+
     /// Tables in a thread, at the default text size and the largest (where each row stacks).
     /// Needs a thread whose posts have markdown tables (DAILIES_THREAD).
     func testTablesInAThread() throws {

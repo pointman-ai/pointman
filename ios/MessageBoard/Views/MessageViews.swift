@@ -484,6 +484,8 @@ struct Composer: View {
     var sending: Bool
     /// bump it to put the cursor here (Reply on a post)
     var focusTrigger = 0
+    /// you've put the cursor in the box (the thread closes the agents' rows above it)
+    var onFocus: () -> Void = {}
     var onSend: () -> Void
     @State private var picks: [PhotosPickerItem] = []
     @State private var clipboardImage = false
@@ -552,7 +554,10 @@ struct Composer: View {
             picks = []
             for item in items { Uploader.start(item, api: api, into: $pending) }
         }
-        .onChange(of: focused) { _, _ in clipboardImage = UIPasteboard.general.hasImages }
+        .onChange(of: focused) { _, now in
+            clipboardImage = UIPasteboard.general.hasImages
+            if now { onFocus() }
+        }
         .onChange(of: focusTrigger) { _, _ in focused = true }
         .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
             clipboardImage = UIPasteboard.general.hasImages
@@ -816,6 +821,69 @@ struct WorkingRow: View {
         var bits = [pace.label]
         if let steps = run.steps, steps > 0 { bits.append(steps == 1 ? "1 step" : "\(steps) steps") }
         return bits.joined(separator: " · ")
+    }
+}
+
+/// Agents at work in a thread, just above the reply box. One agent gets its row; more get one
+/// line, "3 agents working" with their faces, that opens their rows (with Stop). The thread closes
+/// it again when you start typing, so the posts stay in view above the keyboard.
+struct WorkingRuns: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let runs: [AgentRun]
+    let posts: [Message]
+    @Binding var open: Bool
+    var onStop: (AgentRun) -> Void
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if runs.count == 1, let run = runs.first {
+                WorkingRow(run: run, end: Estimate.end(of: run, posts: posts)) { onStop(run) }
+            } else {
+                summary
+                if open {
+                    ForEach(runs) { run in
+                        WorkingRow(run: run, end: Estimate.end(of: run, posts: posts)) { onStop(run) }
+                            .transition(.opacity)
+                    }
+                }
+            }
+        }
+    }
+
+    private var names: [String] {
+        runs.map { run in model.members.first { $0.handle == run.handle }?.name ?? run.name }
+    }
+
+    private var summary: some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { open.toggle() }
+        } label: {
+            HStack(spacing: 10) {
+                HStack(spacing: -8) {                   // their faces, overlapping, like a group in Messages
+                    ForEach(runs.prefix(3)) { run in
+                        Avatar(member: model.members.first { $0.handle == run.handle }, size: 24)
+                            .background(Circle().fill(.background).padding(-1.5))
+                    }
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("\(runs.count) agents working").font(.subheadline.weight(.medium))
+                    Text(names.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(open ? 180 : 0))
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .statusCard(Tone.working)
+            .padding(.horizontal, 12)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(runs.count) agents working: \(names.joined(separator: ", "))")
+        .accessibilityHint(open ? "Hides them" : "Shows them, with Stop")
+        .accessibilityIdentifier("working-summary")
     }
 }
 
