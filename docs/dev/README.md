@@ -16,6 +16,14 @@ Start with the overview, then architecture, then the page for your area.
 | [Operations](operations.md) | Hosting, deploys, backups, machines, local dev, the git rules and a runbook |
 | [Extensions and integrations](extensions.md) | The four kinds of integration, the extension manifest, how a node runs one, and Resolve, Blender, Spacesheep, Claude Design and GitHub |
 | [Architecture PRD](arch-prd.md) | Draft plan: core decides, nodes execute; persistent sessions, integrations, multi-user |
+| [The stream](stream.md) | One WebSocket between core and each node or app: the protocol, limits, liveness, the local socket, measurements and the load test |
+| [Resident sessions](sessions.md) | Agents that live in herdr through the Rust node, and core waking them (`agent.wake`, `agent.prompt`, `agent.stop`; the node's allowlist) |
+| [Switching on](switch-on.md) | Turning on what was built on 3 October, step by step, each step undoable |
+| [Security review, 4 October](security-review-2026-10-04.md) | The review of the stream, waking, the Rust node and the vault: findings, fixes, what's left |
+| [Core](core.md) | API v1 in core: workspaces, tokens, routes, events, the agent registry |
+
+The Rust node and its crates have READMEs of their own: [`node/`](../../node/README.md) (`mb-node`),
+[`crates/mb-vault`](../../crates/mb-vault/README.md) and [`crates/mb-herdr`](../../crates/mb-herdr/README.md).
 
 The pages are also published as a website on Spacesheep, with a contents sidebar and themed
 diagrams: **[spacesheep.dev/@james/message-board-docs](https://spacesheep.dev/@james/message-board-docs)**
