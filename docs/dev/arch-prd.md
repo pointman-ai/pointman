@@ -668,7 +668,12 @@ James (thread 868 [1677]): the secure secrets channel, the fast file path and tw
 agents all stay. Each gets better rather than replaced:
 
 - **Secrets (the vault):** values sealed to each machine's key, opened only there; core holds only
-  sealed forms; agents use one-time tickets and never see a value. New: the machine's key is also
+  sealed forms; agents use one-time tickets and never see a value. How (thread 868 [1681]): each
+  machine's X25519 key is made on it and approved by fingerprint; a secret is sealed once per allowed
+  machine (an ephemeral X25519 agreement, HKDF-SHA256 salted with both public keys, ChaCha20-Poly1305
+  with the secret's id as associated data). Hardening in the new design: the private key moves out of
+  agents' reach (the Mac's Keychain; on Linux a file owned by the node's own user, with agents
+  sandboxed); the associated data also binds the namespace and version; keys rotate by resealing. New: the machine's key is also
   its iroh identity (one identity runs work and opens secrets), and unsealing on a shared machine
   needs the owner's device signature (see *Many people on the same core and machines*).
 - **Files, the fast path:** big files still go straight to storage over signed links, in parallel
