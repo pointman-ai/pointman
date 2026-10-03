@@ -680,7 +680,13 @@ agents all stay. Each gets better rather than replaced:
   data, so the secret's id, namespace and version go inside the payload and are checked on opening.
   sops isn't the vault (it shows values to whoever decrypts, with no tickets, access lists, expiry or
   log) but is worth supporting later as import/export, and node keys being age keys lets a
-  self-hoster's sops files (sops-nix, say) target a node directly. New: the machine's key is also
+  self-hoster's sops files (sops-nix, say) target a node directly. sops underneath with our layer on top
+  (thread 868 [1685], tried with sops 3.13): one sops file per secret, encrypted to the approved
+  machines' age keys, the value named by the secret's id (a value moved to another name won't
+  decrypt); opening takes 11 ms (a separate 50 MB program) against 0.13 ms in-process. It adds cloud
+  key services (KMS) as extra recipients; age alone already gives the exit path (a standard tool
+  opens it) and hardware keys. Plan: age now; sops when teams want KMS. The machine keys stay the
+  same either way. New: the machine's key is also
   its iroh identity (one identity runs work and opens secrets), and unsealing on a shared machine
   needs the owner's device signature (see *Many people on the same core and machines*).
 - **Files, the fast path:** big files still go straight to storage over signed links, in parallel
