@@ -171,8 +171,8 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
     authors = authors_of(c, [r["author_id"] for r in rows])
     files = attached(c, ctx, ids)
     reactions: dict[int, list[ReactionOut]] = {}
-    for r in c.execute(f"""SELECT r.message_id, r.emoji, COUNT(*) n, GROUP_CONCAT(m.handle) handles,
-                                  MAX(r.member_id = ?) mine
+    for r in c.execute(f"""SELECT r.message_id, r.emoji, COUNT(*) n, {core_db.group_concat('m.handle')} handles,
+                                  MAX(CASE WHEN r.member_id = ? THEN 1 ELSE 0 END) mine
                            FROM reactions r JOIN members m ON m.id = r.member_id
                            WHERE r.message_id IN ({marks(ids)}) GROUP BY r.message_id, r.emoji
                            ORDER BY MIN(r.created_at)""", (me, *ids)):

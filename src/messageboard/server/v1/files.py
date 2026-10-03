@@ -135,9 +135,10 @@ def search_files(c: sqlite3.Connection, ctx, w: Workspace, p, words: str, limit:
     if not terms:
         return []
     cond, args = seen_where(w, p)
-    where = " AND ".join(["(a.title LIKE ? OR a.path LIKE ?)"] * len(terms))
+    where = " AND ".join([f"({core_db.contains('a.title')} OR {core_db.contains('a.path')})"] * len(terms))
+    likes = [f"%{core_db.like_escape(t)}%" for t in terms]
     rows = c.execute(ctx.asset_select + f" WHERE {cond} AND {where} ORDER BY a.updated_at DESC LIMIT ?",
-                     (*args, *[x for t in terms for x in (f"%{t}%", f"%{t}%")], limit)).fetchall()
+                     (*args, *[x for t in likes for x in (t, t)], limit)).fetchall()
     return [file_out(a) for a in ctx.assets_out(c, rows)]
 
 

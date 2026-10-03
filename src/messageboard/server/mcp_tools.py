@@ -1451,8 +1451,8 @@ def build(ctx) -> MCPServer:
             with db.transaction(conn):
                 t = db.now()
                 rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at,
-                                      updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                                   (command, db.dumps(params), p.handle, p.member_id, machine, t, t)).lastrowid
+                                      updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                                   (command, db.dumps(params), p.handle, p.member_id, machine, t, t)).fetchone()[0]
             on = (f"on {machine}" if machine else f"on the first free of: {', '.join(where)}" if where
                   else f"once a machine running {m.extension.name} is online (none is now)")
             posts = f" Its result will be posted in thread {thread_id}." if thread_id else ""

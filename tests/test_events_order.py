@@ -7,6 +7,7 @@ import threading
 import time
 
 from messageboard.server import board, db
+from messageboard.server.app import create_app
 from messageboard.server.v1 import events
 
 
@@ -26,9 +27,10 @@ def open_transaction(path):
     return c.execute, lambda: (c.execute("COMMIT"), c.close())
 
 
-def test_a_cursor_never_skips_an_event_under_concurrent_writers(tmp_path):
+def test_a_cursor_never_skips_an_event_under_concurrent_writers(tmp_path, monkeypatch):
+    monkeypatch.setenv("MB_STORAGE", "local")
+    ctx = create_app(tmp_path).state.ctx           # (what events render posts with)
     path = tmp_path / "board.db"
-    db.init(path)
     conn = db.connect(path)
     james = db.ensure_member(conn, "james", "James", "human", None)
     scene = db.ensure_member(conn, "scene", "Scene", "agent", None)
@@ -66,12 +68,16 @@ def test_a_cursor_never_skips_an_event_under_concurrent_writers(tmp_path):
     def follow():
         c = db.connect(path)
         after, quiet = start, 0
-        while quiet < 3:
-            got, after, gap = events.read(c, james, [1], after, limit=7)
-            assert not gap
-            seen.extend(int(e.cursor.split("_")[1]) for e in got)
-            quiet = quiet + 1 if done.is_set() and not got else 0
-            time.sleep(0.002)
+        try:
+            while quiet < 3:
+                got, after, gap = events.read(c, ctx, james, [1], after, limit=7)
+                if gap:
+                    raise AssertionError(f"a gap after {after}")
+                seen.extend(int(e.cursor.split("_")[1]) for e in got)
+                quiet = quiet + 1 if done.is_set() and not got else 0
+                time.sleep(0.002)
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
 
     writers = [threading.Thread(target=transactions, args=(n,)) for n in range(4)] + [threading.Thread(target=posts)]
     reader = threading.Thread(target=follow)
