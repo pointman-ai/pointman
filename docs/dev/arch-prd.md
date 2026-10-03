@@ -690,7 +690,11 @@ agents all stay. Each gets better rather than replaced:
   opens it) and hardware keys. **Decided (James, [1688]): open secrets in-process, no sops
   underneath.** age as a library opens a secret in 0.14 ms (today's vault: 0.13 ms). age's hardware
   plugins are separate programs, so a hardware key unlocks the machine's key once when the node
-  starts, never per open. sops only as import/export, later. New: the machine's key is also
+  starts, never per open. sops only as import/export, later. **Built (James, [1690];
+  [7957027](https://github.com/jamescalam/message-board/commit/7957027)):** the vault seals as age
+  to each machine's existing key (no re-approval), opening in 0.07 ms; agents say which formats they
+  open and older ones keep getting v1, so machines update in any order. The `age` tool opens our
+  seals, and we open its. New: the machine's key is also
   its iroh identity (one identity runs work and opens secrets), and unsealing on a shared machine
   needs the owner's device signature (see *Many people on the same core and machines*).
 - **Files, the fast path:** big files still go straight to storage over signed links, in parallel
