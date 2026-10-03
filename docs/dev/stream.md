@@ -191,6 +191,26 @@ each machine's page.
 /api/requests`), a node that takes it answers with its name and version. `params.delay_ms` (up to 10
 minutes) makes it wait first, so cancelling can be tested end to end.
 
+## Under load
+
+A local core (one process, SQLite, this Mac) with N simulated nodes on the stream, each with its own
+node token and machine (`scripts/load_stream.py`, 4 October):
+
+| Nodes | Connect all | Core's memory | Idle CPU | Calls, 20 nodes at once (p50 / p99) | Same over HTTP keep-alive | A job to a node (p50 / p99) | CPU while 10 posts a second arrive |
+|---|---|---|---|---|---|---|---|
+| 1 | 0.01 s | 100 MB | 0.1% | 1.7 / 4.3 ms (one node) | 1.7 / 11.4 ms | 49 / 103 ms | 12.8% |
+| 50 | 0.2 s | 113 MB | 0.2% | 30.5 / 88.7 ms | | 4.7 / 82 ms | 6.4% |
+| 200 | 1.0 s | 126 MB | 0.1% | 31.0 / 66.7 ms | | 14.6 / 139 ms | 12.0% |
+| 500 | 2.9 s | 155 MB | 0.3% | 31.3 / 70.1 ms | 31.9 / 157 ms | 22.2 / 86 ms | 10.4% |
+
+- **A connected node costs about 0.1 MB and nothing at rest.** Idle CPU stays near zero whatever the
+  count, since nodes wait for the job list to change rather than for any change.
+- **The stream adds nothing to a call:** with 20 nodes calling at once, the median is core's own
+  (about 31 ms either way) and the stream's p99 is better than HTTP's. The limit there is core's work
+  per call (synchronous endpoints over SQLite), which the move to Postgres addresses, not the stream.
+- **Every job reached a node,** within about 0.1 s at p99 (the change watcher looks every 0.1 s).
+- **Posts don't cost more with more nodes:** the CPU while posts arrive is the posts' own work.
+
 ## Versions
 
 `protocol` is 1. Core accepts the current protocol and the one before it (PRD step 0), so nodes can
