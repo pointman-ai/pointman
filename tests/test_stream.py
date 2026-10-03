@@ -69,10 +69,11 @@ def test_calls_are_core_api_with_the_streams_token(core):
     with connect(c, core["mac"]) as (ws, _):
         ws.send_json({"t": "call", "id": 1, "method": "POST", "path": "/api/agent/heartbeat",
                       "body": {"info": {"hostname": "studio", "version": "0.1.0"}}})
+        got = replies(ws, 1)               # calls run side by side: the status after the heartbeat has landed
         ws.send_json({"t": "call", "id": 2, "method": "GET", "path": "/api/status"})
         ws.send_json({"t": "call", "id": 3, "method": "GET", "path": "/api/requests/999999"})
         ws.send_json({"t": "call", "id": 4, "method": "GET", "path": "https://elsewhere/api/status"})
-        got = replies(ws, 4)
+        got.update(replies(ws, 3))
         assert got[1]["status"] == 200
         assert got[2]["status"] == 200 and got[2]["body"]["agents"][0]["name"] == "mac"   # the heartbeat landed
         assert got[3]["status"] in (404, 405)
