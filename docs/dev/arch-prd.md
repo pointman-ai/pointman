@@ -67,9 +67,10 @@ integrations. Later, more than one person shares the board.
    safety rules on agent chains (who started a run, hops) decide what a run may touch, not how
    long it works. Today's Mac follows this since 2 October: `max_minutes` and `max_concurrent`
    are 0, "no limit"; the hourly cap per agent stays until the chain rules replace it.
-8. **The engine is the product** (James, thread 868 [1670]): core, nodes, accounts, files and
-   secrets are where the work goes. The apps are thin windows onto them: they draw what core sends
-   (charts, commands, capabilities) and hold no rules of their own.
+8. **The engine is the product, API first** (James, thread 868 [1670], [1673]): core, nodes,
+   accounts, files and secrets are where the work goes. Everything is an API first; the `mb` CLI is
+   built on that API, and the apps on top of it: thin windows that draw what core sends (charts,
+   commands, capabilities) and hold no rules of their own. Nothing is possible only in an app.
 
 ## Core (the server) owns
 
