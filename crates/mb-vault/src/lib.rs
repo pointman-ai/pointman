@@ -1,0 +1,565 @@
+//! The Message Board vault for the Rust node: the same formats and files as today's Python node
+//! (`src/messageboard/agent/vault.py`), so a secret sealed by either opens with the other.
+//!
+//! - **Sealing** is age (age-encryption.org/v1) to the machine's X25519 key, with the secret's id
+//!   inside what's sealed and checked on opening. Machines that don't say they open age get the
+//!   format before it ("v1": an ephemeral X25519 key agreed with the machine's key, HKDF-SHA256, then
+//!   ChaCha20-Poly1305 with the secret's id as associated data). Both open.
+//! - **Files:** what's sealed is a small JSON payload, a whole file or some variables from a `.env`
+//!   file, and writing one merges variables into a `.env` file without saying any value.
+//!
+//! No error here ever carries a secret's value.
+
+use std::collections::HashSet;
+use std::fs;
+use std::io::Write;
+use std::path::{Component, Path, PathBuf};
+use std::process::Command;
+use std::str::FromStr;
+
+use base64::engine::general_purpose::STANDARD as B64;
+use base64::Engine;
+use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
+use hkdf::Hkdf;
+use rand_core::{OsRng, RngCore};
+use regex::Regex;
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use x25519_dalek::{PublicKey, StaticSecret};
+
+/// A secret is at most this big.
+pub const MAX_BYTES: u64 = 64 * 1024;
+const INFO: &[u8] = b"messageboard secret v1";
+const AGE_HEADER: &[u8] = b"age-encryption.org/v1\n";
+
+/// Why a secret couldn't be read or written. Its message never carries a value.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct SecretError(pub String);
+
+fn err<T>(msg: impl Into<String>) -> Result<T> {
+    Err(SecretError(msg.into()))
+}
+
+pub type Result<T> = std::result::Result<T, SecretError>;
+
+// ------------------------------------------------------------------ this machine's key
+
+/// This machine's private key: base64 of 32 bytes in an owner-only file, made on first use.
+pub struct MachineKey {
+    secret: StaticSecret,
+}
+
+impl MachineKey {
+    pub fn load(path: &Path) -> Result<Self> {
+        if path.exists() {
+            let text = fs::read_to_string(path).map_err(|e| SecretError(format!("{}: {e}", path.display())))?;
+            let raw = B64
+                .decode(text.trim())
+                .map_err(|_| SecretError(format!("{} isn't a key", path.display())))?;
+            let bytes: [u8; 32] = raw
+                .try_into()
+                .map_err(|_| SecretError(format!("{} isn't a 32-byte key", path.display())))?;
+            return Ok(Self { secret: StaticSecret::from(bytes) });
+        }
+        let secret = StaticSecret::random_from_rng(OsRng);
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir).map_err(|e| SecretError(format!("{}: {e}", dir.display())))?;
+        }
+        let mut f = open_new_private(path)?;
+        f.write_all(B64.encode(secret.to_bytes()).as_bytes())
+            .map_err(|e| SecretError(format!("{}: {e}", path.display())))?;
+        Ok(Self { secret })
+    }
+
+    pub fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self { secret: StaticSecret::from(bytes) }
+    }
+
+    /// Its public half, base64, as core stores machine keys.
+    pub fn public_key(&self) -> String {
+        B64.encode(PublicKey::from(&self.secret).as_bytes())
+    }
+
+    fn age_identity(&self) -> Result<age::x25519::Identity> {
+        let text = bech32("age-secret-key-", &self.secret.to_bytes()).to_uppercase();
+        age::x25519::Identity::from_str(&text).map_err(|_| SecretError("this machine's key isn't an age key".into()))
+    }
+}
+
+#[cfg(unix)]
+fn open_new_private(path: &Path) -> Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(|e| SecretError(format!("{}: {e}", path.display())))
+}
+
+#[cfg(not(unix))]
+fn open_new_private(path: &Path) -> Result<fs::File> {
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| SecretError(format!("{}: {e}", path.display())))
+}
+
+/// A machine's public key, short enough to compare by eye before approving it: 3F2A-91C0-77DE-1B44.
+pub fn fingerprint(public: &str) -> Result<String> {
+    let raw = B64.decode(public).map_err(|_| SecretError("not an X25519 public key".into()))?;
+    if raw.len() != 32 {
+        return err("not an X25519 public key");
+    }
+    let h = hex_upper(&Sha256::digest(&raw)[..8]);
+    Ok(h.as_bytes().chunks(4).map(|c| std::str::from_utf8(c).unwrap()).collect::<Vec<_>>().join("-"))
+}
+
+fn hex_upper(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02X}")).collect()
+}
+
+/// The sealed formats this machine opens, for core to choose what to seal to it.
+pub fn opens() -> Vec<&'static str> {
+    vec!["v1", "age"]
+}
+
+fn bech32(hrp: &str, data: &[u8]) -> String {
+    let hrp = bech32::Hrp::parse(hrp).expect("a valid prefix");
+    bech32::encode::<bech32::Bech32>(hrp, data).expect("short enough")
+}
+
+/// A machine's public key (base64) as age writes it: age1…
+pub fn age_recipient(public: &str) -> Result<String> {
+    let raw = B64.decode(public).map_err(|_| SecretError("not an X25519 public key".into()))?;
+    if raw.len() != 32 {
+        return err("not an X25519 public key");
+    }
+    Ok(bech32("age", &raw))
+}
+
+fn bound(secret_id: i64) -> Vec<u8> {
+    format!("messageboard secret {secret_id}\n").into_bytes()
+}
+
+fn v1_cipher(shared: &[u8; 32], ephemeral: &[u8], recipient: &[u8]) -> ChaCha20Poly1305 {
+    let salt = [ephemeral, recipient].concat();
+    let mut okm = [0u8; 32];
+    Hkdf::<Sha256>::new(Some(&salt), shared).expand(INFO, &mut okm).expect("32 bytes is a valid length");
+    ChaCha20Poly1305::new(Key::from_slice(&okm))
+}
+
+/// payload, openable only with the private key behind `recipient` (a machine's public key, base64):
+/// as age when that machine opens it, otherwise the format before it.
+pub fn seal(payload: &[u8], recipient: &str, secret_id: i64, as_age: bool) -> Result<String> {
+    if as_age {
+        let r = age::x25519::Recipient::from_str(&age_recipient(recipient)?)
+            .map_err(|_| SecretError("not an X25519 public key".into()))?;
+        let sealed = age::encrypt(&r, &[bound(secret_id), payload.to_vec()].concat())
+            .map_err(|_| SecretError("couldn't seal it".into()))?;
+        return Ok(B64.encode(sealed));
+    }
+    let theirs: [u8; 32] = B64
+        .decode(recipient)
+        .ok()
+        .and_then(|r| r.try_into().ok())
+        .ok_or_else(|| SecretError("not an X25519 public key".into()))?;
+    let eph = StaticSecret::random_from_rng(OsRng);
+    let mine = PublicKey::from(&eph);
+    let shared = eph.diffie_hellman(&PublicKey::from(theirs));
+    let mut nonce = [0u8; 12];
+    OsRng.fill_bytes(&mut nonce);
+    let aad = secret_id.to_string();
+    let sealed = v1_cipher(shared.as_bytes(), mine.as_bytes(), &theirs)
+        .encrypt(Nonce::from_slice(&nonce), Payload { msg: payload, aad: aad.as_bytes() })
+        .map_err(|_| SecretError("couldn't seal it".into()))?;
+    Ok(B64.encode([mine.as_bytes().as_slice(), &nonce, &sealed].concat()))
+}
+
+/// What `sealed` holds, if this machine's key can open it and it's the secret `secret_id`.
+pub fn unseal(sealed: &str, key: &MachineKey, secret_id: i64) -> Result<Vec<u8>> {
+    let cant = || SecretError("this Mac's key can't open it (was the key replaced after it was shared?)".into());
+    let raw = B64.decode(sealed.trim()).map_err(|_| cant())?;
+    if raw.starts_with(AGE_HEADER) {
+        let opened = age::decrypt(&key.age_identity()?, &raw).map_err(|_| cant())?;
+        let b = bound(secret_id);
+        if !opened.starts_with(&b) {
+            return err("that sealed copy is for another secret");
+        }
+        return Ok(opened[b.len()..].to_vec());
+    }
+    if raw.len() < 44 + 16 {
+        return Err(cant());
+    }
+    let (eph, rest) = raw.split_at(32);
+    let (nonce, body) = rest.split_at(12);
+    let eph: [u8; 32] = eph.try_into().unwrap();
+    let shared = key.secret.diffie_hellman(&PublicKey::from(eph));
+    let mine = PublicKey::from(&key.secret);
+    let aad = secret_id.to_string();
+    v1_cipher(shared.as_bytes(), &eph, mine.as_bytes())
+        .decrypt(Nonce::from_slice(nonce), Payload { msg: body, aad: aad.as_bytes() })
+        .map_err(|_| cant())
+}
+
+// ------------------------------------------------------------------ files
+
+fn env_line() -> Regex {
+    Regex::new(r"^(\s*(?:export\s+)?)([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$").unwrap()
+}
+
+/// Where a session means: absolute, ~, or relative to its folder. Only under the home folder.
+pub fn resolve(path: &str, cwd: Option<&str>, home: &Path) -> Result<PathBuf> {
+    let home = canonical(home);
+    let path = path.trim();
+    let mut p = if path == "~" {
+        home.clone()
+    } else if let Some(rest) = path.strip_prefix("~/") {
+        home.join(rest)
+    } else {
+        PathBuf::from(path)
+    };
+    if !p.is_absolute() {
+        match cwd {
+            Some(c) if !c.is_empty() => p = Path::new(c).join(p),
+            _ => return err(format!("{path}: give an absolute path (the board doesn't know this session's folder)")),
+        }
+    }
+    let p = canonical(&p);
+    if !p.starts_with(&home) {
+        return err(format!("{} isn't under {}", p.display(), home.display()));
+    }
+    Ok(p)
+}
+
+/// Like Python's Path.resolve(strict=False): symlinks resolved for the part that exists, `..` and
+/// `.` removed from the rest.
+fn canonical(p: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            other => out.push(other.as_os_str()),
+        }
+        if let Ok(real) = fs::canonicalize(&out) {
+            out = real;
+        }
+    }
+    out
+}
+
+/// A .env file's variables, as written (quotes kept): the last definition wins, as in a shell.
+pub fn env_vars(text: &str) -> Vec<(String, String)> {
+    let re = env_line();
+    let mut out: Vec<(String, String)> = Vec::new();
+    for line in text.lines() {
+        if let Some(m) = re.captures(line) {
+            let (k, v) = (m[2].to_string(), m[3].to_string());
+            if let Some(slot) = out.iter_mut().find(|(name, _)| *name == k) {
+                slot.1 = v;
+            } else {
+                out.push((k, v));
+            }
+        }
+    }
+    out
+}
+
+/// The payload to seal, and what may be said about it (names and sizes). keys: just those
+/// variables from a .env file; otherwise the whole file.
+pub fn read(path: &Path, keys: &[String]) -> Result<(Vec<u8>, Value)> {
+    if !path.is_file() {
+        return err(format!("{} isn't a file", path.display()));
+    }
+    let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    if size > MAX_BYTES {
+        return err(format!("{} is {size} bytes; a secret is at most {} KB", path.display(), MAX_BYTES / 1024));
+    }
+    let data = fs::read(path).map_err(|e| SecretError(format!("{}: {e}", path.display())))?;
+    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    if keys.is_empty() {
+        let payload = json!({"kind": "file", "name": name, "data": B64.encode(&data)});
+        return Ok((payload.to_string().into_bytes(), json!({"kind": "file", "name": name, "bytes": data.len()})));
+    }
+    let text = String::from_utf8(data).map_err(|_| SecretError(format!("{name} isn't a text file of KEY=value lines")))?;
+    let found = env_vars(&text);
+    let get = |k: &str| found.iter().find(|(name, _)| name == k).map(|(_, v)| v.clone());
+    let missing: Vec<&str> = keys.iter().filter(|k| get(k).is_none()).map(|k| k.as_str()).collect();
+    if !missing.is_empty() {
+        let mut has: Vec<&str> = found.iter().map(|(k, _)| k.as_str()).collect();
+        has.sort();
+        let has = if has.is_empty() { String::new() } else { format!(" (it has {})", has.join(", ")) };
+        return err(format!("{name} doesn't set {}{has}", missing.join(", ")));
+    }
+    let mut vars = Map::new();
+    for k in keys {
+        let v = get(k).unwrap();
+        let first = v.chars().next();
+        if matches!(first, Some('"') | Some('\'')) && (v.len() < 2 || !v.ends_with(first.unwrap())) {
+            return err(format!("{k} runs over more than one line: share the whole file instead (no keys)"));
+        }
+        vars.insert(k.clone(), Value::String(v));
+    }
+    let payload = json!({"kind": "env", "vars": vars});
+    Ok((payload.to_string().into_bytes(), json!({"kind": "env", "name": keys.join(", "), "keys": keys})))
+}
+
+fn parse(payload: &[u8]) -> Result<Value> {
+    serde_json::from_slice(payload).map_err(|_| SecretError("the secret isn't one this node can read".into()))
+}
+
+/// Where write puts it: a folder gets the file's own name, or .env for variables.
+pub fn destination(payload: &[u8], target: &Path) -> Result<PathBuf> {
+    let p = parse(payload)?;
+    if !target.is_dir() {
+        return Ok(target.to_path_buf());
+    }
+    Ok(if p["kind"] == "file" {
+        target.join(p["name"].as_str().unwrap_or("secret"))
+    } else {
+        target.join(".env")
+    })
+}
+
+/// A variables payload as an environment for one command (`mb vault run`): values without the
+/// quotes they were written with in the .env file.
+pub fn environment(payload: &[u8]) -> Result<Vec<(String, String)>> {
+    let p = parse(payload)?;
+    if p["kind"] != "env" {
+        return err("that's a whole file, not variables");
+    }
+    Ok(p["vars"]
+        .as_object()
+        .map(|m| m.iter().map(|(k, v)| (k.clone(), unquote(v.as_str().unwrap_or("")))).collect())
+        .unwrap_or_default())
+}
+
+/// A whole-file payload's name and bytes.
+pub fn file_bytes(payload: &[u8]) -> Result<(String, Vec<u8>)> {
+    let p = parse(payload)?;
+    if p["kind"] != "file" {
+        return err("that's variables, not a file");
+    }
+    let data = B64
+        .decode(p["data"].as_str().unwrap_or(""))
+        .map_err(|_| SecretError("the secret isn't one this node can read".into()))?;
+    Ok((p["name"].as_str().unwrap_or("secret").to_string(), data))
+}
+
+fn unquote(v: &str) -> String {
+    let b = v.as_bytes();
+    if b.len() >= 2 && b[0] == b[b.len() - 1] && (b[0] == b'"' || b[0] == b'\'') {
+        let inner = &v[1..v.len() - 1];
+        return if b[0] == b'"' { inner.replace("\\\"", "\"").replace("\\n", "\n") } else { inner.to_string() };
+    }
+    v.to_string()
+}
+
+/// Replace target with data, readable only by its owner, never half-written.
+fn write_private(target: &Path, data: &[u8]) -> Result<()> {
+    let dir = target.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(dir).map_err(|e| SecretError(format!("{}: {e}", dir.display())))?;
+    let name = target.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let mut suffix = [0u8; 6];
+    OsRng.fill_bytes(&mut suffix);
+    let tmp = dir.join(format!(".{name}.{}", hex_upper(&suffix).to_lowercase()));
+    let result = (|| -> std::io::Result<()> {
+        #[cfg(unix)]
+        let mut f = {
+            use std::os::unix::fs::OpenOptionsExt;
+            fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?
+        };
+        #[cfg(not(unix))]
+        let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        f.write_all(data)?;
+        f.sync_all()?;
+        fs::rename(&tmp, target)
+    })();
+    if let Err(e) = result {
+        let _ = fs::remove_file(&tmp);
+        return err(format!("{}: {e}", target.display()));
+    }
+    Ok(())
+}
+
+/// True when target is in a git repository that doesn't ignore it (it could be committed).
+pub fn tracked_risk(target: &Path) -> bool {
+    let (Some(dir), Some(name)) = (target.parent(), target.file_name()) else { return false };
+    match Command::new("git").arg("-C").arg(dir).args(["check-ignore", "-q"]).arg(name).output() {
+        Ok(out) => out.status.code() == Some(1),
+        Err(_) => false,
+    }
+}
+
+/// Write an opened payload: a file as it was, or variables merged into a .env file (added, or
+/// replacing ones already set only with overwrite). Says what it did, without values.
+pub fn write(payload: &[u8], target: &Path, overwrite: bool) -> Result<String> {
+    let p = parse(payload)?;
+    let target = destination(payload, target)?;
+    let mut done;
+    if p["kind"] == "file" {
+        if target.exists() && !overwrite {
+            return err(format!("{} already exists (overwrite=True replaces it)", target.display()));
+        }
+        let (name, data) = file_bytes(payload)?;
+        write_private(&target, &data)?;
+        done = format!("Saved {name} to {} (owner-only)", target.display());
+    } else {
+        let new: Vec<(String, String)> = p["vars"]
+            .as_object()
+            .map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string())).collect())
+            .unwrap_or_default();
+        let existing = if target.exists() {
+            fs::read_to_string(&target).map_err(|e| SecretError(format!("{}: {e}", target.display())))?
+        } else {
+            String::new()
+        };
+        let lines: Vec<&str> = existing.lines().collect();
+        let new_value = |k: &str| new.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        let clash: Vec<String> = env_vars(&existing)
+            .into_iter()
+            .filter(|(k, v)| new_value(k).is_some_and(|nv| nv != *v))
+            .map(|(k, _)| k)
+            .collect();
+        if !clash.is_empty() && !overwrite {
+            let which = if clash.len() == 1 { "it" } else { "them" };
+            return err(format!("{} already sets {} (overwrite=True replaces {which})", target.display(), clash.join(", ")));
+        }
+        let re = env_line();
+        let mut out: Vec<String> = Vec::new();
+        let mut set: Vec<String> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        for line in lines {
+            if let Some(m) = re.captures(line) {
+                if let Some(v) = new_value(&m[2]) {
+                    if !seen.insert(m[2].to_string()) {
+                        continue; // a later definition would win over the new one
+                    }
+                    set.push(m[2].to_string());
+                    out.push(format!("{}{}={v}", &m[1], &m[2]));
+                    continue;
+                }
+            }
+            out.push(line.to_string());
+        }
+        let added: Vec<String> = new.iter().filter(|(k, _)| !seen.contains(k)).map(|(k, _)| k.clone()).collect();
+        for k in &added {
+            out.push(format!("{k}={}", new_value(k).unwrap()));
+        }
+        write_private(&target, format!("{}\n", out.join("\n")).as_bytes())?;
+        set.sort();
+        let mut parts = Vec::new();
+        if !added.is_empty() {
+            parts.push(format!("added {}", added.join(", ")));
+        }
+        if !set.is_empty() {
+            parts.push(format!("set {}", set.join(", ")));
+        }
+        done = format!("Saved to {} (owner-only): {}", target.display(), parts.join("; "));
+    }
+    if tracked_risk(&target) {
+        let name = target.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        done += &format!(". ⚠ git doesn't ignore {name} here: add it to .gitignore before committing");
+    }
+    Ok(done)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KEY: &str = "sk-live-0123456789abcdef";
+
+    #[test]
+    fn sealed_for_one_machine_and_one_secret_in_both_formats() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = MachineKey::load(&dir.path().join("k")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(dir.path().join("k")).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        let again = MachineKey::load(&dir.path().join("k")).unwrap();
+        assert_eq!(again.public_key(), key.public_key()); // made once
+        let other = MachineKey::load(&dir.path().join("other")).unwrap();
+        for as_age in [false, true] {
+            let sealed = seal(b"payload", &key.public_key(), 7, as_age).unwrap();
+            assert!(!String::from_utf8_lossy(&B64.decode(&sealed).unwrap()).contains("payload"));
+            assert_eq!(B64.decode(&sealed).unwrap().starts_with(AGE_HEADER), as_age);
+            assert_eq!(unseal(&sealed, &key, 7).unwrap(), b"payload");
+            assert!(unseal(&sealed, &key, 8).is_err()); // not another secret's seal
+            assert!(unseal(&sealed, &other, 7).is_err()); // nor another machine's
+        }
+    }
+
+    #[test]
+    fn fingerprints_and_age_spellings() {
+        let key = MachineKey::from_bytes([7u8; 32]);
+        let fp = fingerprint(&key.public_key()).unwrap();
+        assert_eq!(fp.len(), 19);
+        assert_eq!(fp.matches('-').count(), 3);
+        let recipient = age_recipient(&key.public_key()).unwrap();
+        assert!(recipient.starts_with("age1"));
+        assert_eq!(key.age_identity().unwrap().to_public().to_string(), recipient);
+        assert!(fingerprint("AAAA").is_err());
+    }
+
+    #[test]
+    fn env_variables_are_read_and_merged_without_saying_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join(".env");
+        fs::write(&src, format!("# keys\nexport OPENAI_API_KEY={KEY}\nOTHER='x y'\nMULTI=\"a\n")).unwrap();
+        let (payload, info) = read(&src, &["OPENAI_API_KEY".to_string()]).unwrap();
+        assert_eq!(info, json!({"kind": "env", "name": "OPENAI_API_KEY", "keys": ["OPENAI_API_KEY"]}));
+        let e = read(&src, &["ANTHROPIC_API_KEY".to_string()]).unwrap_err().to_string();
+        assert!(e.contains("doesn't set ANTHROPIC_API_KEY") && e.contains("OPENAI_API_KEY") && !e.contains(KEY));
+        assert!(read(&src, &["MULTI".to_string()]).unwrap_err().to_string().contains("more than one line"));
+
+        let dest = dir.path().join("b").join(".env");
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(&dest, "A=1\nexport OPENAI_API_KEY=old\nOPENAI_API_KEY=older\n").unwrap();
+        let e = write(&payload, &dest, false).unwrap_err().to_string();
+        assert!(e.contains("already sets OPENAI_API_KEY") && !e.contains(KEY));
+        let done = write(&payload, dest.parent().unwrap(), true).unwrap(); // a folder gets .env
+        assert!(!done.contains(KEY) && done.contains("set OPENAI_API_KEY"));
+        assert_eq!(fs::read_to_string(&dest).unwrap(), format!("A=1\nexport OPENAI_API_KEY={KEY}\n"));
+        assert_eq!(environment(&payload).unwrap(), vec![("OPENAI_API_KEY".to_string(), KEY.to_string())]);
+    }
+
+    #[test]
+    fn whole_files_round_trip_and_stay_owner_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("creds.json");
+        fs::write(&src, b"{\"k\": 1}").unwrap();
+        let (payload, info) = read(&src, &[]).unwrap();
+        assert_eq!(info, json!({"kind": "file", "name": "creds.json", "bytes": 8}));
+        let out = dir.path().join("out");
+        fs::create_dir_all(&out).unwrap();
+        write(&payload, &out, false).unwrap();
+        assert_eq!(fs::read(out.join("creds.json")).unwrap(), b"{\"k\": 1}");
+        assert!(write(&payload, &out, false).is_err()); // it exists: only with overwrite
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(out.join("creds.json")).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+    }
+
+    #[test]
+    fn paths_stay_under_home() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        fs::create_dir_all(h.join("a")).unwrap();
+        assert_eq!(resolve("~/a/.env", None, h).unwrap(), canonical(&h.join("a/.env")));
+        assert_eq!(resolve(".env", Some(h.join("a").to_str().unwrap()), h).unwrap(), canonical(&h.join("a/.env")));
+        assert!(resolve(".env", None, h).is_err()); // relative, with no folder to be relative to
+        assert!(resolve("/etc/passwd", None, h).is_err());
+        assert!(resolve("~/a/../../x", None, h).is_err());
+    }
+}

@@ -15,3 +15,6 @@ deploy/.env
 ios/MessageBoard.xcodeproj/xcuserdata/
 ios/MessageBoard.xcodeproj/project.xcworkspace/xcuserdata/
 bench/results/transcripts/
+
+# Rust builds (node/, crates/)
+target/
