@@ -1,0 +1,267 @@
+"""An extension's `extension.toml`: what it runs, the commands, agent tools and events it adds, its
+settings, and the kinds of output it makes (docs/dev/extensions.md).
+
+Core's registry, the node and the apps all read the same file. `load()` parses and checks one;
+`json_schema()` is the shape for clients in other languages (the Rust node).
+
+    python -m messageboard.extensions.manifest check extensions/*/extension.toml
+    python -m messageboard.extensions.manifest schema > manifest.schema.json
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+import tomllib
+from pathlib import Path
+from typing import Literal
+
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+
+ID = r"^[a-z][a-z0-9_]{1,31}$"
+VERSION = r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$"
+RANGE_PART = re.compile(r"^(>=|<=|>|<|==)\s*(\d+(?:\.\d+){0,2})$")
+
+Platform = Literal["macos-arm64", "macos-x86_64", "linux-x86_64", "linux-arm64", "windows-x86_64"]
+# What the apps already draw. A new kind is a change to the apps, never to an extension.
+OutputKind = Literal["image", "video", "sequence", "model", "page", "audio", "document", "progress"]
+
+
+class ManifestError(ValueError):
+    pass
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+def _schema_object(value: dict, where: str) -> dict:
+    """A JSON Schema for an object: what settings and command params must be."""
+    try:
+        Draft202012Validator.check_schema(value)
+    except SchemaError as e:
+        raise ValueError(f"{where} isn't a valid JSON Schema: {e.message}") from None
+    if value.get("type") != "object":
+        raise ValueError(f'{where} must be a JSON Schema with type = "object"')
+    return value
+
+
+def _version_tuple(v: str) -> tuple[int, int, int]:
+    nums = [int(x) for x in v.split("-")[0].split("+")[0].split(".")]
+    return tuple((nums + [0, 0, 0])[:3])  # type: ignore[return-value]
+
+
+def in_range(version: str, spec: str) -> bool:
+    """Whether a node version meets a range like ">=0.1,<1"."""
+    v = _version_tuple(version)
+    for part in spec.split(","):
+        m = RANGE_PART.match(part.strip())
+        if not m:
+            raise ManifestError(f"bad version range {spec!r}")
+        op, bound = m.group(1), _version_tuple(m.group(2))
+        ok = {">=": v >= bound, "<=": v <= bound, ">": v > bound, "<": v < bound, "==": v == bound}[op]
+        if not ok:
+            return False
+    return True
+
+
+class Extension(_Strict):
+    id: str = Field(pattern=ID, description="prefixes every command kind, tool name and event name")
+    name: str = Field(min_length=1, max_length=60)
+    version: str = Field(pattern=VERSION)
+    publisher: str = Field(pattern=ID, description="only `aurelio` is trusted until third-party extensions have a trust model")
+    summary: str = Field(min_length=1, max_length=200)
+    node: str = Field(description='node API versions it works with, as ">=0.1,<1"')
+    platforms: list[Platform] = Field(min_length=1)
+
+    @field_validator("node")
+    @classmethod
+    def _range(cls, v: str) -> str:
+        in_range("0.0.0", v)   # raises on a malformed range
+        return v
+
+
+class Run(_Strict):
+    command: list[str] = Field(min_length=1, description="argv, run from the package's folder")
+    runtime: str = Field(pattern=r"^(python3\.\d+|binary)$",
+                         description="python3.x: a uv environment made from the package's lockfile; or binary")
+
+
+class Detect(_Strict):
+    """Paths whose presence means a machine could use the extension. Suggestions only."""
+    macos: list[str] = []
+    linux: list[str] = []
+    windows: list[str] = []
+
+
+class Permissions(_Strict):
+    drives_apps: list[str] = Field(default=[], description="other apps on the machine it controls")
+    network: bool = False
+    gpu: bool = False
+    secrets: list[str] = Field(default=[], description="vault secrets it may use, by name")
+    folders: list[str] = Field(default=[], description="folders it reads or writes beyond its own work folder")
+
+
+class Command(_Strict):
+    kind: str = Field(description="<extension id>.<verb>")
+    title: str = Field(min_length=1, max_length=60)
+    params: dict = Field(description="JSON Schema (type object) for the parameters")
+    lane: str | None = Field(default=None, description="commands sharing a lane run one at a time on a node")
+    cancellable: bool = False
+    resumable: bool = Field(default=False, description="saves checkpoints and continues after a node restart")
+    ready_when: str | None = Field(default=None, description="a status field that must be true for core to send it")
+    outputs: list[OutputKind] = []
+
+    @field_validator("params")
+    @classmethod
+    def _params(cls, v: dict) -> dict:
+        return _schema_object(v, "params")
+
+
+class Tool(_Strict):
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]{1,63}$", description="<extension id>_<what it does>")
+    command: str = Field(description="the command kind a call makes a request of")
+    description: str = Field(min_length=1, max_length=1000)
+    returns: Literal["accepted", "result"] = Field(
+        default="accepted", description="accepted: the request's id at once; result: wait for the result")
+
+
+class Event(_Strict):
+    name: str = Field(description="<extension id>.<noun>")
+    description: str = Field(min_length=1)
+
+
+class Files(_Strict):
+    extensions: list[str] = Field(min_length=1)
+    open_with: str | None = Field(default=None, description="the app a Mac opens them in")
+    preview: str | None = Field(default=None, description="the command that makes something every app can show")
+
+    @field_validator("extensions")
+    @classmethod
+    def _dotted(cls, v: list[str]) -> list[str]:
+        for ext in v:
+            if not re.fullmatch(r"\.[a-z0-9]+", ext):
+                raise ValueError(f"file extension {ext!r} must look like .blend")
+        return v
+
+
+class Manifest(_Strict):
+    extension: Extension
+    run: Run
+    detect: Detect = Detect()
+    permissions: Permissions = Permissions()
+    settings: dict = Field(default_factory=lambda: {"type": "object", "properties": {}},
+                           description="JSON Schema (type object); drawn as a form, per machine")
+    commands: list[Command] = []
+    tools: list[Tool] = []
+    events: list[Event] = []
+    files: list[Files] = []
+
+    @field_validator("settings")
+    @classmethod
+    def _settings(cls, v: dict) -> dict:
+        _schema_object(v, "settings")
+        for key, prop in (v.get("properties") or {}).items():
+            if "default" in prop:
+                errors = list(Draft202012Validator(prop).iter_errors(prop["default"]))
+                if errors:
+                    raise ValueError(f"settings.{key}'s default doesn't fit its schema: {errors[0].message}")
+        return v
+
+    @model_validator(mode="after")
+    def _names(self) -> Manifest:
+        ext = self.extension.id
+        kinds = [c.kind for c in self.commands]
+        for kind in kinds:
+            if not re.fullmatch(rf"{ext}\.[a-z][a-z0-9_]*", kind):
+                raise ValueError(f"command {kind!r} must be {ext}.<verb>")
+        _unique(kinds, "command kind")
+        for c in self.commands:
+            if c.ready_when and not re.fullmatch(r"[a-z][a-z0-9_]*", c.ready_when):
+                raise ValueError(f"{c.kind}: ready_when must name one status field")
+        for t in self.tools:
+            if not t.name.startswith(f"{ext}_"):
+                raise ValueError(f"tool {t.name!r} must start with {ext}_")
+            if t.command not in kinds:
+                raise ValueError(f"tool {t.name!r} calls {t.command!r}, which isn't one of its commands")
+        _unique([t.name for t in self.tools], "tool name")
+        for e in self.events:
+            if not re.fullmatch(rf"{ext}\.[a-z][a-z0-9_]*", e.name):
+                raise ValueError(f"event {e.name!r} must be {ext}.<noun>")
+        _unique([e.name for e in self.events], "event name")
+        for f in self.files:
+            if f.preview and f.preview not in kinds:
+                raise ValueError(f"files preview {f.preview!r} isn't one of its commands")
+        return self
+
+    # ------------------------------------------------------------ for core and the node
+
+    def command(self, kind: str) -> Command | None:
+        return next((c for c in self.commands if c.kind == kind), None)
+
+    def tool_specs(self) -> list[dict]:
+        """MCP tool definitions for the agents granted this extension: the command's params are the
+        tool's input."""
+        return [{"name": t.name, "description": t.description, "inputSchema": self.command(t.command).params}
+                for t in self.tools]
+
+    def works_with(self, node_version: str) -> bool:
+        return in_range(node_version, self.extension.node)
+
+
+def _unique(names: list[str], what: str) -> None:
+    seen = set()
+    for n in names:
+        if n in seen:
+            raise ValueError(f"{what} {n!r} appears twice")
+        seen.add(n)
+
+
+def parse(text: str, source: str = "extension.toml") -> Manifest:
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise ManifestError(f"{source}: {e}") from None
+    try:
+        return Manifest.model_validate(data)
+    except ValidationError as e:
+        first = e.errors()[0]
+        where = ".".join(str(p) for p in first["loc"]) or "manifest"
+        raise ManifestError(f"{source}: {where}: {first['msg']}") from None
+
+
+def load(path: str | Path) -> Manifest:
+    path = Path(path)
+    if path.is_dir():
+        path = path / "extension.toml"
+    return parse(path.read_text(encoding="utf-8"), str(path))
+
+
+def json_schema() -> dict:
+    return Manifest.model_json_schema()
+
+
+def main(argv: list[str]) -> int:
+    if argv[:1] == ["schema"]:
+        print(json.dumps(json_schema(), indent=2))
+        return 0
+    if argv[:1] == ["check"] and argv[1:]:
+        bad = 0
+        for p in argv[1:]:
+            try:
+                m = load(p)
+                print(f"ok  {m.extension.id} {m.extension.version}: {len(m.commands)} commands, "
+                      f"{len(m.tools)} tools, {len(m.events)} events")
+            except (ManifestError, OSError) as e:
+                print(f"bad {e}")
+                bad += 1
+        return 1 if bad else 0
+    print("usage: python -m messageboard.extensions.manifest check PATH... | schema", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

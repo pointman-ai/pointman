@@ -1,0 +1,207 @@
+# Extensions and integrations
+
+**Status:** draft for boardsmith (the node) and shipwright (core's registry) to agree · **Owner:**
+patchbay · **PRD:** *Extensions: what a node can add*, step 5 *Integrations and sign-in from the
+apps* · **Model:** [`messageboard/extensions/manifest.py`](../../src/messageboard/extensions/manifest.py),
+examples in [`extensions/`](../../extensions)
+
+James (thread 868 [1820]): from day one, strong integrations for **Blender, DaVinci Resolve,
+Spacesheep, Claude Design and GitHub**. This page says what an integration is to core, the manifest
+an extension ships with, how a node runs one, and where each of the five stands.
+
+## Four kinds of integration
+
+Core's registry holds every integration in the workspace, with one of four kinds. Only the first
+runs code we ship on a node.
+
+| Kind | What it is | Where it runs | Signed in by | Day one |
+|---|---|---|---|---|
+| `extension` | A package of ours a node installs: commands, agent tools, events, settings, outputs | Its own process on a node | Nothing, or a vault secret it's granted | Resolve, Blender |
+| `mcp` | An MCP server a node adds to its clients' configs | The client, or the node as MCP client | OAuth through core (PRD step 5) | Spacesheep |
+| `login` | A feature that comes with a client's own login | Inside the client | The client (claude.ai) | Claude Design |
+| `service` | An outside service connected to the workspace once | Core | OAuth or an app install, kept in core | GitHub |
+
+`service` is new: the PRD had three kinds. GitHub's events (a PR opened, CI failed) arrive at core
+whether or not any node is on, so they can't belong to a node.
+
+## The extension manifest
+
+Every extension ships an `extension.toml` at the root of its package. Core's registry, the node and
+the apps all read the same file: the node to run it, core to route to it, and the apps to draw its
+settings and results. [`extensions/resolve/extension.toml`](../../extensions/resolve/extension.toml)
+is a full one.
+
+```toml
+[extension]
+id = "resolve"                      # lowercase; prefixes every command, tool and event
+name = "DaVinci Resolve"
+version = "0.1.0"                   # semver; the package's own
+publisher = "aurelio"               # only ours, signed, at first
+summary = "Preview renders, stills and review markers from DaVinci Resolve Studio."
+node = ">=0.1,<1"                   # node API versions it works with
+platforms = ["macos-arm64", "windows-x86_64", "linux-x86_64"]
+
+[run]
+command = ["python", "-m", "mb_resolve"]   # started in the package's own environment
+runtime = "python3.12"                     # python3.x (a uv environment from its lockfile) or "binary"
+
+[detect]                            # "DaVinci Resolve found on this Mac: add it?"
+macos = ["/Applications/DaVinci Resolve/DaVinci Resolve.app"]
+linux = ["/opt/resolve/bin/resolve"]
+
+[permissions]                       # shown when someone adds it; the node enforces what it can
+drives_apps = ["DaVinci Resolve"]
+network = false
+gpu = true
+secrets = []                        # vault secrets it may use, by name
+
+[settings]                          # JSON Schema; the apps draw it as a form, per machine
+type = "object"
+[settings.properties.preview_height]
+type = "integer"
+title = "Preview height"
+enum = [480, 720, 1080]
+default = 720
+
+[[commands]]
+kind = "resolve.render"
+title = "Render a preview"
+params = { type = "object", properties = { timeline = { type = "string" } } }
+lane = "resolve"                    # one command at a time per lane, per node
+cancellable = true
+outputs = ["video"]
+
+[[tools]]                           # agent tools, served by core over MCP
+name = "resolve_render"
+command = "resolve.render"
+description = "Render the open (or named) Resolve timeline to a small preview and post it."
+returns = "accepted"                # "accepted": the request's id now; "result": wait for it
+
+[[events]]
+name = "resolve.status"
+description = "Connected or not, the open project, timeline and page, and whether it's rendering."
+
+[[files]]                           # file types it understands: the apps suggest it for them
+extensions = [".drp"]
+open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
+```
+
+### Fields
+
+| Table | Field | Required | Meaning |
+|---|---|---|---|
+| `extension` | `id` | yes | `^[a-z][a-z0-9_]{1,31}$`, unique in the catalogue. Every command `kind`, tool `name` and event `name` starts with it |
+| | `name`, `summary` | yes | What the apps show |
+| | `version` | yes | Semver. A node runs one version of each extension at a time |
+| | `publisher` | yes | `aurelio` until third-party extensions have a trust model (PRD) |
+| | `node` | yes | The node API range, as `>=0.1,<1`. A node outside it won't start the extension |
+| | `platforms` | yes | Any of `macos-arm64`, `macos-x86_64`, `linux-x86_64`, `linux-arm64`, `windows-x86_64` |
+| `run` | `command` | yes | argv, run from the package's folder |
+| | `runtime` | yes | `python3.12` etc. (the node makes a uv environment from the package's lockfile, so extensions never share dependencies) or `binary` |
+| `detect` | per platform | no | Paths whose presence means the machine could use it. Only for suggestions; never installs anything |
+| `permissions` | `drives_apps`, `network`, `gpu`, `secrets`, `folders` | no | Shown when someone adds it. `secrets` are vault names; the node opens only those, for this extension, through the vault's one-use tickets |
+| `settings` | | no | A JSON Schema object. Per machine; the apps draw the form; changes reach the running extension |
+| `commands[]` | `kind` | yes | `<id>.<verb>`. What core's request log and the stream's `command` carry |
+| | `title` | yes | What the apps show on the job |
+| | `params` | yes | JSON Schema for the parameters |
+| | `lane` | no | Commands in the same lane run one at a time on a node (Resolve's API is single-threaded; one GPU render at a time). No lane: as many as come |
+| | `cancellable`, `resumable` | no | `resumable`: the command saves checkpoints and continues after a node restart (hours-long renders) |
+| | `ready_when` | no | A field of the extension's status (`connected`): core routes the command only to nodes where it's true, and holds it otherwise ("waiting for Resolve") |
+| | `outputs` | no | The output kinds it may produce (below) |
+| `tools[]` | `name`, `command`, `description` | yes | An agent tool that makes a request of `command`. Its input schema is the command's `params` |
+| | `returns` | no | `accepted` (default) gives the request's id at once, for long jobs; `result` waits for the result, for quick ones (a still) |
+| `events[]` | `name`, `description` | yes | `<id>.<noun>`. Status the extension reports. The latest of each per node is kept in core and shown under the machine |
+| `files[]` | `extensions` | yes | File types it understands, as `.blend` |
+| | `open_with` | no | The app a Mac opens them in ("Open in Blender") |
+| | `preview` | no | The command that turns such a file into something every app can show (`blender.preview`) |
+
+### Outputs: the viewing half is data
+
+An extension never ships code to the apps (App Store rule 2.5.2, and safer). Its results are files
+of kinds the apps already draw, published like any other file:
+
+| Output kind | What the apps draw | Today's code |
+|---|---|---|
+| `image` | An image, with thumb | `media.py` |
+| `video` | A proxy, poster and thumb. With `meta.timeline` (a Resolve snapshot), the timeline strip under it | `media.py`, `TimelineStrip.swift` |
+| `sequence` | Frames (EXR, PNG) as a video proxy plus a contact sheet | `sequences.py` |
+| `model` | A USDZ, opened in 3D and AR, with a preview still | `blender.py` |
+| `page` | A self-contained HTML page | `pages.py` |
+| `audio`, `document` | As today | `media.py` |
+| `progress` | A job card: stage, fraction, ETA, items done (frames), per GPU | new: loupe draws it |
+
+A new kind is a change to the apps, so it goes through loupe, never through an extension.
+
+## Running an extension: the node and the process
+
+boardsmith's node owns installing, starting and supervising. This is the contract between the node
+and the extension's process.
+
+- **One process per extension per node,** started when it's turned on for the machine, restarted
+  with a growing delay if it exits. A crash or a heavy render never takes the node down.
+- **JSON-RPC 2.0 over stdin and stdout,** one object per line. stderr is the extension's log, which
+  the node keeps and rotates. Like MCP and LSP, so any language can be an extension, but with
+  commands that outlive a call: hours-long, resumable, cancellable, reporting progress.
+- **Files go through the node:** the extension writes outputs in the work folder it's given and
+  names them; the node uploads them by hash (or offers them direct over iroh) and publishes them. The
+  extension never holds a board token.
+
+| Method | Direction | Params | Answer |
+|---|---|---|---|
+| `initialize` | node → ext | `protocol`, `node`, `machine`, `settings`, `work_dir`, `state_dir` | `{version, status}` |
+| `command.start` | node → ext | `id`, `kind`, `params`, `checkpoint` (when resuming) | `{accepted: true}`, at once |
+| `command.cancel` | node → ext | `id` | `{}` |
+| `settings.changed` | node → ext | `settings` | `{}` |
+| `shutdown` | node → ext | | `{}`, then it exits |
+| `progress` | ext → node, notification | `id`, `fraction`, `stage`, `detail` (frames, ETA, GPU) | |
+| `checkpoint` | ext → node, notification | `id`, `state` (small JSON) | |
+| `output` | ext → node, notification | `id`, `path`, `kind`, `role` (`main`, `proxy`, `poster`, `thumb`, `contact_sheet`), `meta` | |
+| `done` | ext → node, notification | `id`, `result` | |
+| `failed` | ext → node, notification | `id`, `error`, `retry` (worth trying again later) | |
+| `event` | ext → node, notification | `name`, `data` | |
+
+- **Progress** is sent as often as the extension likes; the node passes on at most one a second per
+  command, and core stores only the latest.
+- **Events** are sent when something changes, not on a timer. The node keeps the latest of each and
+  sends it with its inventory.
+- **Resuming:** the node keeps each running command's last checkpoint in its state folder. After a
+  restart, core sends the command again (the stream replays running commands) and the node starts
+  it with that checkpoint.
+
+## Core: the registry and routing
+
+shipwright's part; what it needs from the manifest:
+
+- **The catalogue:** every signed extension version core knows, from its `extension.toml`.
+- **Per node:** each extension installed, its version, state (`installing`, `running`, `failed`,
+  `off`), settings, and its latest events. The node reports these in `hello` and on change.
+- **Routing:** the stream's `hello` gains `extensions: [{id, version, state}]`, and its `kinds` include
+  each running extension's command kinds. Core sends a command only to a node that has it running,
+  is on the machine the request names (if it names one), and meets `ready_when`.
+- **Agent tools:** core serves each extension's tools over MCP to an agent whose integrations
+  include it (step 2), and each call becomes a request in core's log like any other: logged, with a
+  person behind it.
+- **For the apps** (loupe): the workspace's integrations with their kind, which nodes have each,
+  their state and sign-in, what each node could add (from `detect`), and each extension's settings
+  schema and output kinds.
+
+## Packaging and trust
+
+- **A package** is the extension's folder (manifest, code, lockfile) as a `.tar.zst`, named by its
+  SHA-256. The catalogue entry carries the hash and an Ed25519 signature over it, made by our
+  release key. The node checks both before unpacking, and refuses anything else.
+- **Installed** under the node's data folder, `extensions/<id>/<version>/`, with its own environment.
+  Updating installs the new version beside the old, then switches; a failed start goes back.
+- **Not sandboxed at first:** an extension runs as the machine's user, like the node. Trust comes from
+  the signature, so only ours run. Declared permissions are shown at install, and the node enforces
+  the ones it can (secrets, folders it hands out). A sandbox comes with third-party extensions.
+
+## The five, day one
+
+| Integration | Kind | Today | First step |
+|---|---|---|---|
+| **DaVinci Resolve** | `extension` | Built into the Mac's Python node: `agent/resolve.py` renders timeline previews and stills, mirrors notes as markers | Moves out first: the same bridge as an extension process, behind a switch, with the old path kept until it's proven |
+| **Blender** | `extension` | `agent/blender.py` turns 3D files into a preview and USDZ; scene's renders run by hand | `blender.preview` (today's code), then `blender.render`: background, resumable, split across machines, live progress per GPU, pause from the phone (scene, [1821]) |
+| **Spacesheep** | `mcp` | Sessions sign in at a terminal; woken runs don't get it | Sign-in through core (PRD step 5), and the node hands its servers to the agents granted them |
+| **Claude Design** | `login` | Comes with the claude.ai login; interactive sessions have Artifact and DesignSync, headless runs only DesignSync | The node reports it per session ("can make designs"); designs posted as pages. Shape with loupe |
+| **GitHub** | `service` | Links drawn as pills; `gh` on nodes with James's login | A GitHub App: signed webhooks into core post PRs, reviews, CI and releases into the threads that follow a repo; pills show live state |
