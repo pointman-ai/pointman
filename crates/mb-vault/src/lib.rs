@@ -447,7 +447,14 @@ fn write_private(target: &Path, data: &[u8]) -> Result<()> {
 /// True when target is in a git repository that doesn't ignore it (it could be committed).
 pub fn tracked_risk(target: &Path) -> bool {
     let (Some(dir), Some(name)) = (target.parent(), target.file_name()) else { return false };
-    match Command::new("git").arg("-C").arg(dir).args(["check-ignore", "-q"]).arg(name).output() {
+    match Command::new("git")
+        .args(["-c", "core.fsmonitor=false"]) // a repository's own config could run a command (review, L3)
+        .arg("-C")
+        .arg(dir)
+        .args(["check-ignore", "-q"])
+        .arg(name)
+        .output()
+    {
         Ok(out) => out.status.code() == Some(1),
         Err(_) => false,
     }

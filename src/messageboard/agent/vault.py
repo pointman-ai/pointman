@@ -246,8 +246,9 @@ def _write_private(target: Path, data: bytes) -> None:
 def tracked_risk(target: Path) -> bool:
     """True when target is in a git repository that doesn't ignore it (it could be committed)."""
     try:
-        r = subprocess.run(["git", "-C", str(target.parent), "check-ignore", "-q", target.name],
-                           capture_output=True, timeout=5)
+        # core.fsmonitor off: a repository's own config could otherwise run a command (security review, L3)
+        r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(target.parent), "check-ignore", "-q",
+                            target.name], capture_output=True, timeout=5)
     except (OSError, subprocess.TimeoutExpired):
         return False
     return r.returncode == 1
