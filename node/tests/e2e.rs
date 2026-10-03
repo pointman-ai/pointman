@@ -193,6 +193,74 @@ async fn update_changes_kinds_without_reconnecting() {
     assert_eq!(frame["kinds"], json!([]));
 }
 
+/// The vault's jobs through the stream: the key goes to core, a share is sealed, a save opens it and
+/// writes it, a bad path fails, and no value is in any report or the log.
+#[tokio::test]
+async fn vault_jobs_share_and_save_without_saying_a_value() {
+    const VALUE: &str = "sk-live-0123456789abcdef";
+    let dir = Scratch::new("vault");
+    let home = dir.path("home");
+    std::fs::create_dir_all(home.join("a")).unwrap();
+    std::fs::create_dir_all(home.join("b")).unwrap();
+    std::fs::write(home.join("a/.env"), format!("OPENAI_API_KEY={VALUE}\nOTHER=1\n")).unwrap();
+    std::fs::write(home.join("b/.env"), "EXISTING=1\n").unwrap();
+    let key_file = dir.path("state/secret.key");
+    let opts = Opts::default();
+    let vault = opts.vault.clone();
+    let mut core = Mock::start(opts).await;
+    let key_arg = key_file.to_string_lossy().to_string();
+    let node = Node::start_with_env(
+        &dir,
+        &core.url(),
+        TOKEN,
+        &["--machine", "studio", "--kinds", "node_ping,secret_read,secret_save,secret_reseal", "--key-file", &key_arg],
+        &[("HOME", home.as_path())],
+    );
+    let (_, hello, _, ctl) = core.hello(5.0).await.unwrap();
+    assert_eq!(hello["machine"], "studio");
+    // the key goes to core first, as the Python node sends it
+    let put = core.call(5.0, |f| f["path"] == "/api/agent/machine-key").await.expect("the machine key");
+    assert_eq!(put["method"], "PUT");
+    assert_eq!(put["body"]["machine"], "studio");
+    assert_eq!(put["body"]["opens"], json!(["v1", "age"]));
+    assert_eq!(std::fs::metadata(&key_file).unwrap().permissions().mode() & 0o777, 0o600);
+
+    let share = json!({"secret_id": 5, "path": "~/a/.env", "keys": ["OPENAI_API_KEY"], "machines": ["studio"]});
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 51, "kind": "secret_read", "params": share}))).unwrap();
+    let done = core.call(5.0, |f| f["path"] == "/api/requests/51").await.expect("a report");
+    assert_eq!(
+        done["body"],
+        json!({"status": "done", "message": "Shared OPENAI_API_KEY", "progress": 100, "result": {"message_id": 99}})
+    );
+    assert!(!vault.lock().unwrap().seals[&(5, "studio".to_string())].contains(VALUE));
+
+    let save = json!({"secret_id": 5, "path": "~/b"});
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 52, "kind": "secret_save", "params": save}))).unwrap();
+    let done = core.call(5.0, |f| f["path"] == "/api/requests/52").await.expect("a report");
+    assert_eq!(done["body"]["status"], "done", "{done}");
+    assert!(done["body"]["message"].as_str().unwrap().contains("added OPENAI_API_KEY"));
+    assert_eq!(std::fs::read_to_string(home.join("b/.env")).unwrap(), format!("EXISTING=1\nOPENAI_API_KEY={VALUE}\n"));
+    assert_eq!(std::fs::metadata(home.join("b/.env")).unwrap().permissions().mode() & 0o777, 0o600);
+
+    // nothing leaves home; and a secret not sealed for this machine fails, saying why
+    let out = json!({"secret_id": 5, "path": "/etc/stolen"});
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 53, "kind": "secret_save", "params": out}))).unwrap();
+    let failed = core.call(5.0, |f| f["path"] == "/api/requests/53").await.unwrap();
+    assert_eq!(failed["body"]["status"], "failed");
+    assert!(failed["body"]["message"].as_str().unwrap().contains("isn't under"), "{failed}");
+    assert!(failed["body"].get("progress").is_none());
+    let other = json!({"secret_id": 6, "path": "~/b"});
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 54, "kind": "secret_save", "params": other}))).unwrap();
+    let failed = core.call(5.0, |f| f["path"] == "/api/requests/54").await.unwrap();
+    assert!(failed["body"]["message"].as_str().unwrap().contains("404"), "{failed}");
+
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let log = node.log_text();
+    let private = std::fs::read_to_string(&key_file).unwrap();
+    assert!(!log.contains(VALUE) && !log.contains(private.trim()), "a secret in the log:\n{log}");
+    assert!(log.contains("secrets: this machine's key ") && log.contains("is approved"), "{log}");
+}
+
 #[tokio::test]
 async fn a_lost_report_is_sent_again_but_the_job_is_not_redone() {
     let dir = Scratch::new("lost");
@@ -357,6 +425,7 @@ async fn mcp_relay_end_to_end() {
 
     let mut relay = tokio::process::Command::new(env!("CARGO_BIN_EXE_mb-node"))
         .arg("mcp")
+        .env("MB_CACHE", dir.path("cache"))
         .arg("--socket")
         .arg(&node.socket)
         .env("MB_TOKEN", "session-token-xyz")
@@ -427,6 +496,7 @@ async fn mcp_relay_survives_a_node_restart() {
     node.socket_ready().await;
     let mut relay = tokio::process::Command::new(env!("CARGO_BIN_EXE_mb-node"))
         .arg("mcp")
+        .env("MB_CACHE", dir.path("cache"))
         .arg("--socket")
         .arg(&node.socket)
         .stdin(Stdio::piped())
@@ -456,11 +526,87 @@ async fn mcp_relay_survives_a_node_restart() {
     drop(node);
 }
 
+/// As `mb mcp` does: core's last tool list and instructions stay on disk, and a session started
+/// while the node or core is away gets them from there (its calls still wait for core).
+#[tokio::test]
+async fn mcp_relay_keeps_tools_for_when_core_is_away() {
+    let dir = Scratch::new("cache");
+    let spawn = |socket: &std::path::Path, extra: &[&str]| {
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_mb-node"))
+            .arg("mcp")
+            .arg("--socket")
+            .arg(socket)
+            .args(extra)
+            .env("MB_CACHE", dir.path("cache"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap()
+    };
+    async fn ask(relay: &mut tokio::process::Child, lines: &[Value], answers: usize) -> (Vec<Value>, Duration) {
+        let t = Instant::now();
+        let stdin = relay.stdin.as_mut().unwrap();
+        for l in lines {
+            stdin.write_all(format!("{l}\n").as_bytes()).await.unwrap();
+        }
+        let mut out = BufReader::new(relay.stdout.as_mut().unwrap()).lines();
+        let mut got = Vec::new();
+        for _ in 0..answers {
+            let line = tokio::time::timeout(Duration::from_secs(10), out.next_line()).await.unwrap().unwrap().unwrap();
+            got.push(serde_json::from_str(&line).unwrap());
+        }
+        (got, t.elapsed())
+    }
+    let init = rpc(json!(1), "initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}}));
+    let list = rpc(json!(2), "tools/list", json!({}));
+
+    // 1. with core there: answers are core's, and kept
+    let mut core = Mock::start(Opts::default()).await;
+    let mut node = Node::start(&dir, &core.url(), TOKEN, &[]);
+    core.hello(5.0).await.unwrap();
+    node.socket_ready().await;
+    let mut relay = spawn(&node.socket, &[]);
+    let (got, _) = ask(&mut relay, &[init.clone(), list.clone()], 2).await;
+    assert!(got.iter().any(|v| v["result"]["instructions"] == "Mock instructions."));
+    drop(relay);
+    let cached: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.path("cache/mcp-tools.json")).unwrap()).unwrap();
+    assert_eq!(cached, json!([{"name": "echo"}]));
+    assert_eq!(std::fs::read_to_string(dir.path("cache/mcp-instructions.json")).unwrap(), r#""Mock instructions.""#);
+
+    // 2. no node at all: initialize, tools/list and ping at once, from the cache; a tool call says why it can't
+    unsafe { libc::kill(node.child.id() as i32, libc::SIGTERM) };
+    node.child.wait().unwrap();
+    let mut relay = spawn(&node.socket, &["--wait", "0.2"]);
+    let (got, took) = ask(&mut relay, &[init.clone(), list.clone(), rpc(json!(3), "ping", json!({}))], 3).await;
+    assert!(took < Duration::from_millis(500), "{took:?}");
+    assert_eq!(got[0]["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(got[0]["result"]["instructions"], "Mock instructions.");
+    assert_eq!(got[1]["result"]["tools"], json!([{"name": "echo"}]));
+    assert_eq!(got[2], json!({"jsonrpc": "2.0", "id": 3, "result": {}}));
+    let (got, _) = ask(&mut relay, &[rpc(json!(4), "tools/call", json!({"name": "whoami"}))], 1).await;
+    assert!(got[0]["error"]["message"].as_str().unwrap().contains("isn't running"));
+    drop(relay);
+
+    // 3. the node is up but core isn't: after --cache-after, from the cache
+    let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let node = Node::start(&dir, &format!("http://{gone}"), TOKEN, &[]);
+    node.socket_ready().await;
+    let mut relay = spawn(&node.socket, &["--cache-after", "0.5"]);
+    let (got, took) = ask(&mut relay, &[init, list], 2).await;
+    assert!(took >= Duration::from_millis(450) && took < Duration::from_secs(3), "{took:?}");
+    assert!(got.iter().any(|v| v["result"]["instructions"] == "Mock instructions."));
+    assert!(got.iter().any(|v| v["result"]["tools"] == json!([{"name": "echo"}])));
+}
+
 #[tokio::test]
 async fn mcp_relay_without_a_node_answers_with_an_error() {
     let dir = Scratch::new("nonode");
     let mut relay = tokio::process::Command::new(env!("CARGO_BIN_EXE_mb-node"))
         .args(["mcp", "--wait", "0.3", "--socket"])
+        .env("MB_CACHE", dir.path("cache"))
         .arg(dir.path("none.sock"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -473,7 +619,10 @@ async fn mcp_relay_without_a_node_answers_with_an_error() {
     stdin.write_all(format!("{}\n", rpc(json!(1), "tools/list", json!({}))).as_bytes()).await.unwrap();
     stdin.write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n").await.unwrap();
     for i in 2..6 {
-        stdin.write_all(format!("{}\n", rpc(json!(i), "ping", json!({}))).as_bytes()).await.unwrap();
+        stdin
+            .write_all(format!("{}\n", rpc(json!(i), "tools/call", json!({"name": "whoami"}))).as_bytes())
+            .await
+            .unwrap();
     }
     drop(stdin);
     let out = tokio::time::timeout(Duration::from_secs(5), relay.wait_with_output()).await.unwrap().unwrap();

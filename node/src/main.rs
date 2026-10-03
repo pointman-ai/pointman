@@ -6,6 +6,7 @@ mod config;
 mod jobs;
 mod proto;
 mod relay;
+mod secrets;
 mod socket;
 mod stream;
 
@@ -70,6 +71,10 @@ struct RunArgs {
     /// The local socket for sessions [default: ~/.local/state/message-board/node.sock]
     #[arg(long)]
     socket: Option<PathBuf>,
+    /// This machine's key for secrets, shared with the Python node [default: $MB_AGENT_STATE/secret.key,
+    /// else ~/Library/Application Support/message-board/agent/secret.key on a Mac]
+    #[arg(long)]
+    key_file: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -80,6 +85,10 @@ struct McpArgs {
     /// Seconds to wait for the node's socket when it isn't there
     #[arg(long, default_value_t = 30.0)]
     wait: f64,
+    /// Seconds without core's answer to initialize or tools/list before the session gets core's last
+    /// ones from the cache ($MB_CACHE, else ~/.cache/message-board, shared with `mb mcp`)
+    #[arg(long, default_value_t = 3.0)]
+    cache_after: f64,
 }
 
 #[derive(Args)]
@@ -118,7 +127,9 @@ fn main() -> Result<()> {
         Cmd::Mcp(a) => {
             logging(LevelFilter::WARN);
             let socket = a.socket.map(|p| config::expand(&p)).unwrap_or_else(config::default_socket);
-            runtime()?.block_on(relay::run(socket, Duration::from_secs_f64(a.wait.max(0.0))))
+            let (wait, after) =
+                (Duration::from_secs_f64(a.wait.max(0.0)), Duration::from_secs_f64(a.cache_after.max(0.0)));
+            runtime()?.block_on(relay::run(socket, wait, after))
         }
         Cmd::Update(a) => {
             logging(LevelFilter::WARN);
@@ -149,12 +160,24 @@ async fn run(a: RunArgs) -> Result<()> {
     let listener = socket::bind(&socket_path)?;
     info!("mb-node {} as {} on {}, taking {:?}", proto::VERSION, link.name, link.machine, offer.kinds);
 
+    let takes_secrets = offer.kinds.iter().any(|k| secrets::is_secret_kind(k));
+    let key_file = a.key_file.map(|p| config::expand(&p)).unwrap_or_else(secrets::default_key_file);
+    let vault = secrets::Vault::new(key_file, link.machine.clone(), config::home());
+    if takes_secrets {
+        // a key that can't be read stops the node now, not at its first secret
+        vault.key().map_err(|e| anyhow::anyhow!("this machine's key for secrets: {e}"))?;
+    }
+
     let stream = stream::Stream::new(offer);
     let (shutdown_tx, shutdown) = watch::channel(false);
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let connection = tokio::spawn(stream.clone().run(link, cmd_tx, shutdown));
-    tokio::spawn(jobs::run(stream.clone(), cfg.name, cmd_rx));
-    tokio::spawn(socket::serve(listener, socket_path.clone(), stream));
+    let ctx = jobs::Ctx { name: cfg.name.into(), stream: stream.clone(), vault: vault.clone() };
+    tokio::spawn(jobs::run(ctx, cmd_rx));
+    if takes_secrets {
+        vault.announce(stream.clone());
+    }
+    tokio::spawn(socket::serve(listener, socket_path.clone(), stream, vault));
 
     stopped().await;
     info!("stopping");

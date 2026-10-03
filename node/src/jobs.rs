@@ -12,6 +12,7 @@ use tokio::time::Instant;
 use tracing::{info, warn};
 
 use crate::proto::{Command, Order, VERSION};
+use crate::secrets::{is_secret_kind, Vault};
 use crate::stream::Stream;
 
 /// How many reports a job tries before giving up (a report waits up to 30 s for the stream each
@@ -49,6 +50,17 @@ impl Seen {
     }
 }
 
+/// A report's message is cut to this many characters (as the Python node's `_finish`).
+const MAX_MESSAGE: usize = 500;
+
+/// What jobs need: the node's name, its stream to core, and the vault.
+#[derive(Clone)]
+pub struct Ctx {
+    pub name: Arc<str>,
+    pub stream: Arc<Stream>,
+    pub vault: Arc<Vault>,
+}
+
 /// What a job ended as: PATCHed to core as is.
 #[derive(Debug, PartialEq)]
 pub struct Outcome {
@@ -61,8 +73,13 @@ pub struct Outcome {
 /// no others, and anything else that arrives fails with a message.
 ///
 /// `node_ping` answers with the node's name and version. It waits `params.delay_ms` first when
-/// asked (at most ten minutes), so a job can be seen running and cancelled end to end.
-pub async fn perform(name: &str, cmd: &Command) -> Outcome {
+/// asked (at most ten minutes), so a job can be seen running and cancelled end to end. The vault's
+/// kinds are mb-vault's (secrets.rs).
+pub async fn perform(ctx: &Ctx, cmd: &Command) -> Outcome {
+    if is_secret_kind(&cmd.kind) {
+        return ctx.vault.run(&ctx.stream, cmd).await;
+    }
+    let name = &*ctx.name;
     match cmd.kind.as_str() {
         "node_ping" => {
             if let Some(ms) = cmd.params.get("delay_ms").and_then(Value::as_u64) {
@@ -83,9 +100,9 @@ pub async fn perform(name: &str, cmd: &Command) -> Outcome {
 type Running = Arc<Mutex<HashMap<i64, AbortHandle>>>;
 
 /// Takes what core asks as it arrives: each new job runs as its own task; a cancel stops one.
-pub async fn run(stream: Arc<Stream>, name: String, mut orders: mpsc::UnboundedReceiver<Order>) {
+pub async fn run(ctx: Ctx, mut orders: mpsc::UnboundedReceiver<Order>) {
     let mut seen = Seen::new(10_000);
-    let name: Arc<str> = name.into();
+    let (stream, name) = (ctx.stream.clone(), ctx.name.clone());
     // jobs still being done (not yet reporting), so a cancel can stop them
     let running: Running = Arc::default();
     while let Some(order) = orders.recv().await {
@@ -96,7 +113,7 @@ pub async fn run(stream: Arc<Stream>, name: String, mut orders: mpsc::UnboundedR
                     continue;
                 }
                 info!("command {} ({}) for machine {}", cmd.id, cmd.kind, cmd.machine.as_deref().unwrap_or("any"));
-                start(&stream, &name, &running, cmd);
+                start(&ctx, &running, cmd);
             }
             Order::Cancel(id) => {
                 let job = running.lock().unwrap().remove(&id);
@@ -119,16 +136,16 @@ pub async fn run(stream: Arc<Stream>, name: String, mut orders: mpsc::UnboundedR
     }
 }
 
-fn start(stream: &Arc<Stream>, name: &Arc<str>, running: &Running, cmd: Command) {
+fn start(ctx: &Ctx, running: &Running, cmd: Command) {
     let started = Instant::now();
     let (id, kind) = (cmd.id, cmd.kind.clone());
     let job = {
-        let name = name.clone();
-        tokio::spawn(async move { perform(&name, &cmd).await })
+        let ctx = ctx.clone();
+        tokio::spawn(async move { perform(&ctx, &cmd).await })
     };
     // in `running` before the job can take itself out: its supervisor only starts after this
     running.lock().unwrap().insert(id, job.abort_handle());
-    let stream = stream.clone();
+    let stream = ctx.stream.clone();
     let running = running.clone();
     tokio::spawn(async move {
         let out = match job.await {
@@ -139,18 +156,34 @@ fn start(stream: &Arc<Stream>, name: &Arc<str>, running: &Running, cmd: Command)
         if running.lock().unwrap().remove(&id).is_none() {
             return; // cancelled just as it finished: the cancel reports it
         }
-        info!("command {id} ({kind}) {} in {:.1} ms", out.status, started.elapsed().as_secs_f64() * 1000.0);
+        let ms = started.elapsed().as_secs_f64() * 1000.0;
+        if out.status == "done" {
+            info!("command {id} ({kind}) done in {ms:.1} ms");
+        } else {
+            // a failure's message says why (mb-vault's never hold a value)
+            warn!("command {id} ({kind}) {} in {ms:.1} ms: {}", out.status, out.message);
+        }
         report(&stream, id, &out).await;
     });
+}
+
+/// The PATCH a job's end is reported with: status, the message (at most 500 characters), progress
+/// 100 when done, and the result.
+pub fn report_body(out: &Outcome) -> Value {
+    let mut body = json!({"status": out.status, "message": out.message.chars().take(MAX_MESSAGE).collect::<String>()});
+    if out.status == "done" {
+        body["progress"] = json!(100);
+    }
+    if let Some(r) = &out.result {
+        body["result"] = r.clone();
+    }
+    body
 }
 
 /// PATCHes a job's end to core, trying again until it lands: the job isn't done twice (its id is
 /// seen), so its report has to get there. Setting the same status twice changes nothing in core.
 async fn report(stream: &Stream, id: i64, out: &Outcome) {
-    let mut body = json!({"status": out.status, "message": out.message});
-    if let Some(r) = &out.result {
-        body["result"] = r.clone();
-    }
+    let body = report_body(out);
     let body = to_raw_value(&body).expect("a report always encodes");
     let path = format!("/api/requests/{id}");
     let headers = BTreeMap::new();
@@ -158,7 +191,7 @@ async fn report(stream: &Stream, id: i64, out: &Outcome) {
         if attempt > 0 {
             tokio::time::sleep(Duration::from_secs(1u64 << (attempt - 1).min(5)).min(Duration::from_secs(30))).await;
         }
-        match stream.call("PATCH", &path, &headers, Some(&body)).await {
+        match stream.call("PATCH", &path, &serde_json::Map::new(), &headers, Some(&body)).await {
             Ok(r) if r.status < 300 => return,
             Ok(r) if r.status < 500 => {
                 warn!("reporting command {id}: core answered {}; not trying again", r.status);
@@ -185,23 +218,54 @@ mod tests {
         assert!(s.insert(1));
     }
 
+    fn ctx() -> Ctx {
+        let dir = std::env::temp_dir().join(format!("mb-node-jobs-{}", std::process::id()));
+        Ctx {
+            name: "studio".into(),
+            stream: Stream::with_wait(Duration::from_millis(50), Default::default()),
+            vault: Vault::new(dir.join("k"), "studio".into(), dir),
+        }
+    }
+
+    #[test]
+    fn reports_say_what_the_python_node_says() {
+        let done = Outcome { status: "done", message: "x".repeat(600), result: Some(json!({"path": "/p"})) };
+        let b = report_body(&done);
+        assert_eq!((b["progress"].clone(), b["result"].clone()), (json!(100), json!({"path": "/p"})));
+        assert_eq!(b["message"].as_str().unwrap().chars().count(), 500);
+        let failed = report_body(&Outcome { status: "failed", message: "no".into(), result: None });
+        assert_eq!(failed, json!({"status": "failed", "message": "no"}));
+    }
+
     #[tokio::test]
     async fn ping_and_unknown_kinds() {
+        let ctx = ctx();
         let ping = Command { id: 1, kind: "node_ping".into(), params: json!({}), machine: None };
-        let out = perform("studio", &ping).await;
+        let out = perform(&ctx, &ping).await;
         assert_eq!(out.status, "done");
         assert_eq!(out.message, "pong from studio");
         assert_eq!(out.result, Some(json!({"node": "studio", "version": VERSION})));
         let other = Command { id: 2, kind: "render".into(), params: json!({}), machine: None };
-        let out = perform("studio", &other).await;
+        let out = perform(&ctx, &other).await;
         assert_eq!((out.status, out.result), ("failed", None));
+        // a vault job with the stream down fails, saying why
+        let save = Command {
+            id: 3,
+            kind: "secret_save".into(),
+            params: json!({"secret_id": 1, "path": "~/x"}),
+            machine: None,
+        };
+        let out = perform(&ctx, &save).await;
+        assert_eq!(out.status, "failed");
+        assert!(out.message.starts_with("the board:"), "{}", out.message);
+        std::fs::remove_dir_all(std::env::temp_dir().join(format!("mb-node-jobs-{}", std::process::id()))).ok();
     }
 
     #[tokio::test]
     async fn ping_waits_when_asked() {
         let ping = Command { id: 1, kind: "node_ping".into(), params: json!({"delay_ms": 120}), machine: None };
         let t = Instant::now();
-        assert_eq!(perform("studio", &ping).await.status, "done");
+        assert_eq!(perform(&ctx(), &ping).await.status, "done");
         assert!(t.elapsed() >= Duration::from_millis(120));
     }
 }

@@ -54,17 +54,24 @@ def main() -> None:
     ap.add_argument("--dir", required=True, help="the data dir (made if needed)")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--log-level", default="warning")
+    ap.add_argument("--token", action="append", default=[], metavar="NAME:ROLE:KIND",
+                    help="a token to make, e.g. mac:daemon:agent or editor:member:agent (repeatable); "
+                         "default: localnode:daemon:agent, scene:member:agent, james:admin:human")
     a = ap.parse_args()
     data = Path(a.dir).resolve()
     data.mkdir(parents=True, exist_ok=True)
     app = create_app(data)
+    wanted = [t.split(":") for t in a.token] or [["localnode", "daemon", "agent"], ["scene", "member", "agent"],
+                                                  ["james", "admin", "human"]]
     files = {}
-    for name, role, kind in (("localnode", "daemon", "agent"), ("scene", "member", "agent"),
-                             ("james", "admin", "human")):
+    for name, role, kind in wanted:
         path = data / f"{name}.token"
         files[name] = str(path if path.exists() else make_token(data, name, role, kind))
-    print(json.dumps({"server": f"http://127.0.0.1:{a.port}", "node_token_file": files["localnode"],
-                      "session_token_file": files["scene"], "person_token_file": files["james"]}), flush=True)
+    out = {"server": f"http://127.0.0.1:{a.port}", "tokens": files}
+    if not a.token:
+        out.update(node_token_file=files["localnode"], session_token_file=files["scene"],
+                   person_token_file=files["james"])
+    print(json.dumps(out), flush=True)
     uvicorn.run(app, host="127.0.0.1", port=a.port, log_level=a.log_level)
 
 

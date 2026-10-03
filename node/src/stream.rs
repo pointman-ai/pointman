@@ -14,7 +14,7 @@ use std::time::Duration;
 use anyhow::{anyhow, bail, Context, Result};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::value::RawValue;
-use serde_json::Map;
+use serde_json::{Map, Value};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{interval_at, sleep, timeout, timeout_at, Instant, MissedTickBehavior};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -185,13 +185,13 @@ impl Stream {
         &self,
         method: &str,
         path: &str,
+        query: &Map<String, Value>,
         headers: &BTreeMap<String, String>,
         body: Option<&RawValue>,
     ) -> Result<Reply, CallError> {
         let started = Instant::now();
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
-        let query = Map::new();
-        let mut frame = serde_json::to_string(&Call { t: "call", id, method, path, query: &query, headers, body })
+        let mut frame = serde_json::to_string(&Call { t: "call", id, method, path, query, headers, body })
             .expect("a call always encodes");
         if frame.len() > MAX_FRAME {
             warn!("{method} {path}: {} bytes, over the stream's {MAX_FRAME}; not sent", frame.len());
@@ -520,7 +520,6 @@ impl Backoff {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Value;
 
     fn raw(s: &str) -> Box<RawValue> {
         RawValue::from_string(s.to_string()).unwrap()
@@ -553,7 +552,7 @@ mod tests {
             let h = h.clone();
             calls.push(tokio::spawn(async move {
                 let body = raw(&format!("{{\"n\":{n}}}"));
-                s.call("POST", "/mcp", &h, Some(&body)).await
+                s.call("POST", "/mcp", &Map::new(), &h, Some(&body)).await
             }));
         }
         // read the three frames, then answer them last-first, echoing each body
@@ -604,7 +603,10 @@ mod tests {
         let (tx, mut rx) = mpsc::unbounded_channel();
         s.attach(tx, 0);
         let big = raw(&format!("\"{}\"", "x".repeat(MAX_FRAME)));
-        assert_eq!(s.call("POST", "/mcp", &BTreeMap::new(), Some(&big)).await.unwrap_err(), CallError::TooBig);
+        assert_eq!(
+            s.call("POST", "/mcp", &Map::new(), &BTreeMap::new(), Some(&big)).await.unwrap_err(),
+            CallError::TooBig
+        );
         assert!(rx.try_recv().is_err(), "nothing went out");
     }
 
@@ -615,7 +617,7 @@ mod tests {
         s.attach(tx, 0);
         let c = {
             let s = s.clone();
-            tokio::spawn(async move { s.call("GET", "/x", &BTreeMap::new(), None).await })
+            tokio::spawn(async move { s.call("GET", "/x", &Map::new(), &BTreeMap::new(), None).await })
         };
         rx.recv().await.unwrap();
         assert_eq!(s.detach(), 1);
@@ -626,14 +628,17 @@ mod tests {
     async fn calls_wait_for_the_stream_then_give_up() {
         let s = Stream::with_wait(Duration::from_millis(300), Offer::default());
         let t = Instant::now();
-        assert_eq!(s.call("GET", "/x", &BTreeMap::new(), None).await.unwrap_err(), CallError::NotConnected);
+        assert_eq!(
+            s.call("GET", "/x", &Map::new(), &BTreeMap::new(), None).await.unwrap_err(),
+            CallError::NotConnected
+        );
         assert!(t.elapsed() >= Duration::from_millis(300));
 
         // and one that's waiting goes out as soon as the stream is up
         let s = Stream::with_wait(Duration::from_secs(5), Offer::default());
         let c = {
             let s = s.clone();
-            tokio::spawn(async move { s.call("GET", "/x", &BTreeMap::new(), None).await })
+            tokio::spawn(async move { s.call("GET", "/x", &Map::new(), &BTreeMap::new(), None).await })
         };
         tokio::time::sleep(Duration::from_millis(50)).await;
         let (tx, mut rx) = mpsc::unbounded_channel();

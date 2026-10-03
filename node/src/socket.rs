@@ -15,6 +15,7 @@ use tokio::sync::mpsc;
 use tracing::{debug, warn};
 
 use crate::proto::{allowed_headers, LocalReply, LocalRequest};
+use crate::secrets::{is_secret_kind, Vault};
 use crate::stream::Stream;
 
 /// Binds the socket: its directory made if needed (0700), a stale file from an earlier run removed,
@@ -49,12 +50,12 @@ pub fn bind(path: &Path) -> Result<UnixListener> {
     Ok(listener)
 }
 
-pub async fn serve(listener: UnixListener, path: PathBuf, stream: Arc<Stream>) {
+pub async fn serve(listener: UnixListener, path: PathBuf, stream: Arc<Stream>, vault: Arc<Vault>) {
     tracing::info!("sessions reach core on {}", path.display());
     loop {
         match listener.accept().await {
             Ok((conn, _)) => {
-                tokio::spawn(connection(conn, stream.clone()));
+                tokio::spawn(connection(conn, stream.clone(), vault.clone()));
             }
             Err(e) => {
                 warn!("accepting on {}: {e}", path.display());
@@ -64,7 +65,7 @@ pub async fn serve(listener: UnixListener, path: PathBuf, stream: Arc<Stream>) {
     }
 }
 
-async fn connection(conn: UnixStream, stream: Arc<Stream>) {
+async fn connection(conn: UnixStream, stream: Arc<Stream>, vault: Arc<Vault>) {
     let (r, mut w) = conn.into_split();
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     let writer = tokio::spawn(async move {
@@ -82,9 +83,10 @@ async fn connection(conn: UnixStream, stream: Arc<Stream>) {
             Ok(Some(line)) => {
                 n += 1;
                 let stream = stream.clone();
+                let vault = vault.clone();
                 let tx = tx.clone();
                 tokio::spawn(async move {
-                    let mut out = answer(&line, &stream).await;
+                    let mut out = answer(&line, &stream, &vault).await;
                     out.push('\n');
                     let _ = tx.send(out);
                 });
@@ -103,7 +105,7 @@ async fn connection(conn: UnixStream, stream: Arc<Stream>) {
 }
 
 /// One socket line in, one out.
-pub async fn answer(line: &str, stream: &Stream) -> String {
+pub async fn answer(line: &str, stream: &Arc<Stream>, vault: &Arc<Vault>) -> String {
     let req: LocalRequest = match serde_json::from_str(line) {
         Ok(r) => r,
         Err(e) => {
@@ -113,6 +115,9 @@ pub async fn answer(line: &str, stream: &Stream) -> String {
     if let Some(change) = req.update {
         // not a call: what the node takes changed (`mb-node update`)
         let (offer, sent) = stream.change_offer(change);
+        if offer.kinds.iter().any(|k| is_secret_kind(k)) {
+            vault.announce(stream.clone()); // once: core needs this machine's key before any secret
+        }
         let body = serde_json::value::to_raw_value(&serde_json::json!({
             "kinds": offer.kinds, "extensions": offer.extensions, "sent": sent,
         }))
@@ -120,7 +125,7 @@ pub async fn answer(line: &str, stream: &Stream) -> String {
         return encode(req.id.as_deref(), 200, Some(&body), None);
     }
     let headers = allowed_headers(req.headers);
-    match stream.call("POST", "/mcp", &headers, req.body.as_deref()).await {
+    match stream.call("POST", "/mcp", &serde_json::Map::new(), &headers, req.body.as_deref()).await {
         Ok(reply) => encode(req.id.as_deref(), reply.status, reply.body.as_deref(), None),
         Err(e) => encode(req.id.as_deref(), e.status(), None, Some(e.message().to_string())),
     }
@@ -140,15 +145,19 @@ mod tests {
     #[tokio::test]
     async fn bad_lines_and_down_streams_get_answers() {
         let s = Stream::with_wait(Duration::from_millis(50), crate::proto::Offer::default());
-        let v: Value = serde_json::from_str(&answer("nope", &s).await).unwrap();
+        let dir = std::env::temp_dir().join(format!("mb-node-sock-v-{}", std::process::id()));
+        let vault = Vault::new(dir.join("k"), "studio".into(), dir.clone());
+        let v: Value = serde_json::from_str(&answer("nope", &s, &vault).await).unwrap();
         assert_eq!((v["status"].as_u64(), v["id"].is_null()), (Some(400), true));
-        let v: Value = serde_json::from_str(&answer(r#"{"id": 5, "body": {"jsonrpc": "2.0"}}"#, &s).await).unwrap();
+        let v: Value =
+            serde_json::from_str(&answer(r#"{"id": 5, "body": {"jsonrpc": "2.0"}}"#, &s, &vault).await).unwrap();
         assert_eq!(v["id"], 5);
         assert_eq!(v["status"], 503);
         assert!(v["error"].as_str().unwrap().contains("isn't connected"));
-        let v: Value =
-            serde_json::from_str(&answer(r#"{"id": 6, "update": {"kinds": ["node_ping", "rescan"]}}"#, &s).await)
-                .unwrap();
+        let v: Value = serde_json::from_str(
+            &answer(r#"{"id": 6, "update": {"kinds": ["node_ping", "rescan"]}}"#, &s, &vault).await,
+        )
+        .unwrap();
         assert_eq!(
             v,
             serde_json::json!({"id": 6, "status": 200,

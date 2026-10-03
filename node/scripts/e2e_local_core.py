@@ -66,16 +66,17 @@ def rss_kb(pid: int) -> int:
 
 
 class Core:
-    def __init__(self, data: Path, port: int, log: Path):
-        self.data, self.port, self.log = data, port, log
+    def __init__(self, data: Path, port: int, log: Path, tokens: list[str] = ()):
+        self.data, self.port, self.log, self.tokens = data, port, log, list(tokens)
         self.proc = None
         self.info = None
 
     def start(self) -> dict:
         env = {k: v for k, v in os.environ.items() if not k.startswith(("MB_", "DAILIES_"))}
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        extra = [a for t in self.tokens for a in ("--token", t)]
         self.proc = subprocess.Popen([sys.executable, str(HERE / "local_core.py"), "--dir", str(self.data),
-                                      "--port", str(self.port)], stdout=subprocess.PIPE,
+                                      "--port", str(self.port), "--log-level", "info", *extra], stdout=subprocess.PIPE,
                                      stderr=open(self.log, "a"), env=env, text=True)
         self.info = json.loads(self.proc.stdout.readline())
         wait_until(lambda: httpx.get(self.info["server"] + "/", timeout=1).status_code < 500, 20, "core to start")
@@ -93,9 +94,10 @@ class Core:
 class Relay:
     """`mb-node mcp` (or any stdio MCP server command), driven as Claude Code drives it."""
 
-    def __init__(self, cmd: list[str], env: dict):
+    def __init__(self, cmd: list[str], env: dict, stderr=None):
         self.t0 = time.perf_counter()
-        self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=stderr if stderr is not None else subprocess.DEVNULL,
                                   env=env, text=True, bufsize=1)
 
     def send(self, msg: dict) -> None:
@@ -214,7 +216,8 @@ def main() -> None:
 
         # 3. a session's MCP calls through `mb-node mcp`
         env = {k: v for k, v in os.environ.items() if not k.startswith(("MB_", "CLAUDE"))}
-        env.update({"MB_TOKEN": session_token, "MB_MACHINE": "localnode"})
+        env.update({"MB_TOKEN": session_token, "MB_MACHINE": "localnode",
+                    "MB_CACHE": str(scratch / "cache")})   # never the real cache mb mcp shares
         relay = Relay([str(binary), "mcp", "--socket", str(sock)], env)
         relay.send(INIT)
         init = relay.recv()

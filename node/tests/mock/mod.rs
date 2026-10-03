@@ -8,7 +8,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -47,6 +47,14 @@ pub struct Opts {
     pub refuse_hello: bool,
     /// Never answer the first `PATCH /api/requests/...` (as if the stream dropped before the reply).
     pub hang_first_patch: Arc<AtomicBool>,
+    /// The vault's side of core: machines' keys (all approved) and the seals it keeps.
+    pub vault: Arc<Mutex<MockVault>>,
+}
+
+#[derive(Default)]
+pub struct MockVault {
+    pub keys: serde_json::Map<String, Value>,
+    pub seals: std::collections::BTreeMap<(i64, String), String>,
 }
 
 impl Default for Opts {
@@ -56,6 +64,7 @@ impl Default for Opts {
             ping: 20.0,
             refuse_hello: false,
             hang_first_patch: Arc::new(AtomicBool::new(false)),
+            vault: Arc::default(),
         }
     }
 }
@@ -170,11 +179,12 @@ async fn connection(tcp: tokio::net::TcpStream, conn: usize, opts: Opts, events:
                         let out_tx = out_tx.clone();
                         let f = frame.clone();
                         let hang = f["method"] == "PATCH" && opts.hang_first_patch.swap(false, Ordering::SeqCst);
+                        let vault = opts.vault.clone();
                         tokio::spawn(async move {
                             if hang {
                                 return;
                             }
-                            if let Some((delay, status, body)) = answer(&f) {
+                            if let Some((delay, status, body)) = answer(&f, &vault) {
                                 tokio::time::sleep(delay).await;
                                 let _ = out_tx.send(json!({"t": "reply", "id": f["id"], "status": status, "body": body}).to_string());
                             }
@@ -204,10 +214,14 @@ async fn connection(tcp: tokio::net::TcpStream, conn: usize, opts: Opts, events:
 }
 
 /// What core would answer a call with: (delay, status, body), or None to never answer.
-fn answer(call: &Value) -> Option<(Duration, u16, Value)> {
+fn answer(call: &Value, vault: &Mutex<MockVault>) -> Option<(Duration, u16, Value)> {
     let path = call["path"].as_str().unwrap_or("");
     let method = call["method"].as_str().unwrap_or("");
     let body = &call["body"];
+    if path.starts_with("/api/agent/") {
+        let (status, out) = vault_answer(method, path, &call["query"], body, &mut vault.lock().unwrap());
+        return Some((Duration::ZERO, status, out));
+    }
     if path == "/mcp" && method == "POST" {
         let rpc = body["method"].as_str().unwrap_or("");
         if body.get("id").is_none() {
@@ -219,7 +233,8 @@ fn answer(call: &Value) -> Option<(Duration, u16, Value)> {
             "initialize" => {
                 json!({"protocolVersion": body["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
                                    "capabilities": {"tools": {"listChanged": true}},
-                                   "serverInfo": {"name": "mock-core", "version": "0"}})
+                                   "serverInfo": {"name": "mock-core", "version": "0"},
+                                   "instructions": "Mock instructions."})
             }
             "tools/list" => json!({"tools": [{"name": "echo"}], "headers": headers}),
             "sleep" => {
@@ -241,6 +256,48 @@ fn answer(call: &Value) -> Option<(Duration, u16, Value)> {
         return Some((Duration::ZERO, 200, json!({"id": id, "status": body["status"]})));
     }
     Some((Duration::ZERO, 404, json!({"detail": "Not Found"})))
+}
+
+/// Core's vault endpoints, as far as the node's vault jobs use them.
+fn vault_answer(method: &str, path: &str, query: &Value, body: &Value, v: &mut MockVault) -> (u16, Value) {
+    let sid = |p: &str| p.split('/').nth(4).and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
+    let store = |v: &mut MockVault, sid: i64, seals: &Value| -> Vec<String> {
+        let mut names = Vec::new();
+        for (m, sealed) in seals.as_object().into_iter().flatten() {
+            v.seals.insert((sid, m.clone()), sealed.as_str().unwrap_or_default().to_string());
+            names.push(m.clone());
+        }
+        names
+    };
+    match (method, path) {
+        ("PUT", "/api/agent/machine-key") => {
+            let m = body["machine"].as_str().unwrap_or_default().to_string();
+            v.keys.insert(m, json!({"key": body["public_key"], "opens": body["opens"]}));
+            (200, json!({"status": "approved"}))
+        }
+        ("GET", "/api/agent/machine-keys") => {
+            let asked = query["machines"].as_str().unwrap_or_default();
+            let found: serde_json::Map<String, Value> =
+                asked.split(',').filter_map(|m| v.keys.get(m).map(|k| (m.to_string(), k.clone()))).collect();
+            (200, Value::Object(found))
+        }
+        ("PUT", p) if p.ends_with("/seals") => {
+            let names = store(v, sid(p), &body["seals"]);
+            (200, json!({"machines": names}))
+        }
+        ("PUT", p) if p.starts_with("/api/agent/secrets/") => {
+            store(v, sid(p), &body["seals"]);
+            (200, json!({"message_id": 99}))
+        }
+        ("GET", p) if p.ends_with("/seal") => {
+            let machine = query["machine"].as_str().unwrap_or_default().to_string();
+            match v.seals.get(&(sid(p), machine)) {
+                Some(s) => (200, json!({"sealed": s})),
+                None => (404, json!({"detail": "not sealed for that machine"})),
+            }
+        }
+        _ => (404, json!({"detail": "Not Found"})),
+    }
 }
 
 /// A scratch directory for one test, removed when dropped. Short, so a socket path fits (104 bytes).
@@ -276,6 +333,10 @@ pub struct Node {
 
 impl Node {
     pub fn start(dir: &Scratch, server: &str, token: &str, extra: &[&str]) -> Node {
+        Self::start_with_env(dir, server, token, extra, &[])
+    }
+
+    pub fn start_with_env(dir: &Scratch, server: &str, token: &str, extra: &[&str], env: &[(&str, &Path)]) -> Node {
         let token_file = dir.path("token");
         std::fs::write(&token_file, format!("{token}\n")).unwrap();
         let socket = dir.path("node.sock");
@@ -287,7 +348,9 @@ impl Node {
             .arg(&token_file)
             .args(extra)
             .env("MB_NODE_LOG", "debug")
+            .envs(env.iter().map(|(k, v)| (*k, *v)))
             .env_remove("MB_AGENT_CONFIG")
+            .env_remove("MB_AGENT_STATE")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(std::fs::File::create(&log).unwrap())
