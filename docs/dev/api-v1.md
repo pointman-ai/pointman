@@ -15,7 +15,10 @@ clients of one API. This is the shape before building it. It goes with accounts 
 ## Principles
 
 1. **One API, `/v1`, its OpenAPI spec the contract.** A feature exists when it's in the spec. The
-   apps, `mb`, MCP and the nodes are all clients of it; none gets a private route.
+   apps, `mb`, MCP and the nodes are all clients of it; none gets a private route. On a machine,
+   `mb` and MCP reach it through their node (a local socket, then the node's one stream), so agents
+   hold no token; devices with no node (the phones, a browser, the Mac app) call core directly with
+   their own key (James, thread 868 [1686]).
 2. **Generated clients:** Swift for the apps, Python for `mb` and the nodes, so no client
    hand-copies a shape.
 3. **MCP is an adapter:** each tool is one or two API calls, so its logic lives behind the API.
@@ -85,7 +88,8 @@ token, so one person can be in several workspaces and URLs mean the same to ever
 - **MCP:** the 33 tools map to API calls. Where a tool holds logic (who's available, waiting,
   decisions), that logic becomes an endpoint first.
 - **`mb`:** a command for every resource (`mb posts`, `mb search`, `mb files`, `mb secrets`,
-  `mb machines`…), over the generated client, so anything the apps do can be scripted.
+  `mb machines`…), over the generated client, so anything the apps do can be scripted. On a machine
+  with a node it goes through the node; elsewhere, with a device sign-in.
 - **Apps:** move to the Swift client screen by screen; `/api` stays until they've moved.
 - **Nodes:** the node API, with boardsmith's node stream.
 

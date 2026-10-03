@@ -15,7 +15,9 @@ integrations. Later, more than one person shares the board.
   vault and the state of every integration. Nothing is configured by hand on a machine.
 - **A node owns only what needs the machine:** it runs and keeps sessions alive, serves the
   board's tools to them locally, does the media work, and holds the machine's key. It talks to core
-  over **one** stream.
+  over **one** stream, and everything on the machine (sessions, `mb`, MCP) reaches core through it,
+  so agents hold no token (James, thread 868 [1686]). Devices with no node (phones, a browser, the
+  Mac app) call core directly with their own key.
 - **Identity is known, not inferred:** each session's local `message-board` MCP server knows which
   session it serves. That retires transcript lookups, the 25–190 s delays, and posts signed as
   @claude.
