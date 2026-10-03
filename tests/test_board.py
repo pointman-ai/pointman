@@ -508,6 +508,7 @@ def test_admin_blob_delete_wants_real_hashes(tmp_path):
 
     client = TestClient(create_app(tmp_path))
     admin = make_token(tmp_path, "boss", "admin")
+    (tmp_path / "board.db").touch()          # (on Postgres there's no file of its own)
     r = client.post("/api/admin/blobs/delete", headers=admin, json={"sha256": ["/data/board.db"]})
     assert r.status_code == 400 and (tmp_path / "board.db").exists()
 

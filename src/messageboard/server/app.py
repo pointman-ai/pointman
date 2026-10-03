@@ -1023,14 +1023,13 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         shas = [r[0] for r in conn.execute(
             "SELECT DISTINCT f.sha256 FROM files f JOIN versions v ON v.id = f.version_id WHERE v.asset_id = ?",
             (asset_id,))]
-        conn.execute("BEGIN")
-        conn.execute("DELETE FROM notes WHERE asset_id = ?", (asset_id,))
-        conn.execute("DELETE FROM message_attachments WHERE asset_id = ?", (asset_id,))
-        conn.execute("DELETE FROM files WHERE version_id IN (SELECT id FROM versions WHERE asset_id = ?)",
-                     (asset_id,))
-        conn.execute("DELETE FROM versions WHERE asset_id = ?", (asset_id,))
-        conn.execute("DELETE FROM assets WHERE id = ?", (asset_id,))
-        conn.execute("COMMIT")
+        with db.transaction(conn):
+            conn.execute("DELETE FROM notes WHERE asset_id = ?", (asset_id,))
+            conn.execute("DELETE FROM message_attachments WHERE asset_id = ?", (asset_id,))
+            conn.execute("DELETE FROM files WHERE version_id IN (SELECT id FROM versions WHERE asset_id = ?)",
+                         (asset_id,))
+            conn.execute("DELETE FROM versions WHERE asset_id = ?", (asset_id,))
+            conn.execute("DELETE FROM assets WHERE id = ?", (asset_id,))
         freed = collect_garbage(conn, shas)
         return {"deleted": asset_id, "freed_bytes": freed}
 
@@ -1039,8 +1038,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         share a transaction, so a publish can't grab a blob that's being removed;
         the files themselves go only after the commit."""
         doomed, freed = [], 0
-        conn.execute("BEGIN IMMEDIATE")
-        try:
+        with db.transaction(conn):
             for sha in shas:
                 if db.blob_in_use(conn, sha):
                     continue
@@ -1048,10 +1046,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 conn.execute("DELETE FROM blobs WHERE sha256 = ?", (sha,))
                 doomed.append(sha)
                 freed += row["size"] if row else 0
-            conn.execute("COMMIT")
-        except Exception:
-            conn.execute("ROLLBACK")
-            raise
         for sha in doomed:
             storage.delete(sha)
         return freed
@@ -1632,14 +1626,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             args.append(body.machine)
         else:
             where += " AND machine IS NULL"
-        conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute(f"SELECT * FROM requests WHERE {where} ORDER BY id LIMIT 1", args).fetchone()
-        if row is None:
-            conn.execute("COMMIT")
-            return None
-        conn.execute("UPDATE requests SET status = 'running', claimed_by = ?, updated_at = ? WHERE id = ?",
-                     (p.name, db.now(), row["id"]))
-        conn.execute("COMMIT")
+        with db.transaction(conn):
+            row = conn.execute(f"SELECT * FROM requests WHERE {where} ORDER BY id LIMIT 1", args).fetchone()
+            if row is None:
+                return None
+            conn.execute("UPDATE requests SET status = 'running', claimed_by = ?, updated_at = ? WHERE id = ?",
+                         (p.name, db.now(), row["id"]))
         return request_out(conn.execute("SELECT * FROM requests WHERE id = ?", (row["id"],)).fetchone(), p)
 
     @app.patch("/api/requests/{rid}")
@@ -2531,7 +2523,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         visible_message(conn, tid, p)
         rows = conn.execute("""SELECT x.message_id, x.asset_id, x.version_id, m.kind, m.meta
                                FROM message_attachments x JOIN messages m ON m.id = x.message_id
-                               WHERE (m.id = ? OR m.thread_id = ?) AND NOT m.deleted
+                               WHERE (m.id = ? OR m.thread_id = ?) AND m.deleted = 0
                                ORDER BY m.id, x.position""", (tid, tid)).fetchall()
         asset_ids = sorted({r["asset_id"] for r in rows})
         assets = {a["id"]: a for a in conn.execute(

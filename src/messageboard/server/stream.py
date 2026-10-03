@@ -345,14 +345,12 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 where, args = _claim_sql(node.kinds, node.machine)
                 conn = db.connect(db_path)
                 try:
-                    conn.execute("BEGIN IMMEDIATE")
-                    row = conn.execute(f"SELECT * FROM requests WHERE {where} ORDER BY id LIMIT 1", args).fetchone()
-                    if row is None:
-                        conn.execute("COMMIT")
-                        return None
-                    conn.execute("UPDATE requests SET status = 'running', claimed_by = ?, updated_at = ? WHERE id = ?",
-                                 (p.name, db.now(), row["id"]))
-                    conn.execute("COMMIT")
+                    with db.transaction(conn):
+                        row = conn.execute(f"SELECT * FROM requests WHERE {where} ORDER BY id LIMIT 1", args).fetchone()
+                        if row is None:
+                            return None
+                        conn.execute("UPDATE requests SET status = 'running', claimed_by = ?, updated_at = ? "
+                                     "WHERE id = ?", (p.name, db.now(), row["id"]))
                     return _command(conn.execute("SELECT * FROM requests WHERE id = ?", (row["id"],)).fetchone())
                 finally:
                     conn.close()

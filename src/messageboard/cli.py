@@ -702,8 +702,11 @@ def cmd_backup(args) -> None:
     import sqlite3
     import tempfile
 
-    from .server import storage
+    from .server import db, storage
 
+    if db.postgres():
+        sys.exit("mb backup snapshots the SQLite file; on Postgres (MB_DATABASE_URL) back up with pg_dump "
+                 "(docs/dev/postgres.md)")
     data_dir = _data_dir(args)
     remote = storage.from_env(data_dir)
     if remote.kind != "s3":
@@ -726,6 +729,22 @@ def cmd_backup(args) -> None:
     for key in old:
         remote.delete_key(key)
     print(f"backups/board-{stamp}.db.gz ({size / 1e6:.1f} MB)" + (f"; removed {len(old)} older" if old else ""))
+
+
+def cmd_db(args) -> None:
+    """mb db migrate-to-postgres URL: the board's SQLite file into Postgres (docs/dev/postgres.md).
+    It reads a snapshot of the file and never writes to it; the server can keep running, but posts
+    made after the snapshot aren't copied, so stop it first for the real move."""
+    from .server import pgcopy
+
+    path = _data_dir(args) / "board.db"
+    if not path.exists():
+        sys.exit(f"no board at {path}")
+    try:
+        pgcopy.copy_board(path, args.url, replace=args.replace)
+    except RuntimeError as e:
+        sys.exit(f"stopped: {e}")
+    print(f"Done. Run the server with MB_DATABASE_URL={args.url} to use it.")
 
 
 def cmd_storage(args) -> None:
@@ -951,6 +970,15 @@ def main(argv: list[str] | None = None) -> None:
     bk.add_argument("--data")
     bk.add_argument("--keep", type=int, default=30, help="how many snapshots to keep")
     bk.set_defaults(func=cmd_backup)
+
+    dbp = sub.add_parser("db", help="the database: copy a SQLite board into Postgres")
+    dsub = dbp.add_subparsers(dest="action", required=True)
+    dm = dsub.add_parser("migrate-to-postgres", help="copy this board (its SQLite file) into an empty Postgres "
+                                                     "database, ids and all, and check every row")
+    dm.add_argument("url", help="postgresql://user:password@host/dbname")
+    dm.add_argument("--data", help="the data folder with board.db (default: the server's)")
+    dm.add_argument("--replace", action="store_true", help="empty the Postgres database first")
+    dbp.set_defaults(func=cmd_db)
 
     so = sub.add_parser("storage", help="blob storage: stats, or copy local blobs to S3")
     so.add_argument("action", choices=["stats", "push-s3", "verify"])

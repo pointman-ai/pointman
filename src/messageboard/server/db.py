@@ -515,15 +515,15 @@ def contains(expr: str) -> str:
     return f"LOWER({expr}) LIKE LOWER(?) ESCAPE '\\'"
 
 
-def fts_query(terms: list[tuple[str, str]], any_word: bool) -> str:
+def fts_query(terms: list[tuple[str, str]], any_word: bool) -> str | None:
     """The search words as the full-text index's query: ("word", w) a prefix, ("phrase", p) its
-    words in order; all of them, or (any_word) any."""
+    words in order; all of them, or (any_word) any. None: nothing the index can look for."""
     if postgres():
         from . import pg
 
         return pg.fts_query(terms, any_word)
     out = ['"' + text.replace('"', "") + '"' + ("*" if kind == "word" else "") for kind, text in terms]
-    return (" OR " if any_word else " ").join(out)
+    return (" OR " if any_word else " ").join(out) or None
 
 
 def fts_search(cond: str) -> str:

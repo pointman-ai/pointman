@@ -279,6 +279,12 @@ class Connection:
     def in_transaction(self) -> bool:
         return self._tx is not None
 
+    def copy(self, sql: str):
+        """COPY ... FROM STDIN inside a transaction (pgcopy: a board's rows, fast)."""
+        if self._tx is None:
+            raise psycopg.ProgrammingError("COPY runs inside a transaction (db.transaction)")
+        return self._tx.cursor().copy(sql)
+
     def close(self) -> None:
         if self._tx is not None:
             self.rollback()
@@ -297,12 +303,17 @@ def connect(url: str) -> Connection:
 # ---------------------------------------------------------------- the change feed
 
 
+QUIET = 0.02       # a burst of commits (a post is several statements) ends after this long without one
+BURST_MAX = 0.1    # ... or after this long at most (SQLite's watcher looks every 0.1 s)
+
+
 async def changes(url: str) -> AsyncIterator[None]:
-    """Yields each time a commit changed the board (a statement trigger on every table NOTIFYs
-    mb_changes, delivered at commit). A burst of commits yields once. Reconnects if the server
-    goes away."""
+    """Yields each time commits changed the board (a statement trigger on every table NOTIFYs
+    mb_changes, delivered at commit). A burst of commits yields once, when it's over, so a long
+    poll sees a post whole rather than its first statement. Reconnects if the server goes away."""
     import asyncio
 
+    loop = asyncio.get_running_loop()
     while True:
         try:
             async with await psycopg.AsyncConnection.connect(url, autocommit=True) as aconn:
@@ -310,8 +321,13 @@ async def changes(url: str) -> AsyncIterator[None]:
                 while True:
                     async for _ in aconn.notifies(stop_after=1):
                         pass
-                    async for _ in aconn.notifies(timeout=0):      # the rest of a burst: one wake
-                        pass
+                    end = loop.time() + BURST_MAX
+                    while (left := end - loop.time()) > 0:
+                        more = 0
+                        async for _ in aconn.notifies(timeout=min(QUIET, left), stop_after=1):
+                            more += 1
+                        if not more:
+                            break
                     yield
         except psycopg.OperationalError as e:
             log.warning("change feed lost its connection (%s); reconnecting in 1 s", e)
@@ -325,14 +341,23 @@ async def changes(url: str) -> AsyncIterator[None]:
 TS_CONFIG = "mb_search"
 
 
-def fts_query(terms: list[tuple[str, str]], any_word: bool) -> str:
-    """The words as a tsquery for to_tsquery(): every word a prefix ('word':*), every phrase whole
-    (its words in order), joined by & (every word) or | (any)."""
+_PARTS = re.compile(r"[^\W_]+")
+
+
+def fts_query(terms: list[tuple[str, str]], any_word: bool) -> str | None:
+    """The words as a tsquery for to_tsquery(): every word a prefix ('word':*), every phrase whole,
+    joined by & (every word) or | (any). Text is split into words where FTS5's unicode61 splits it
+    (at anything but a letter or digit), as mb_search_doc splits the posts: "x.toml" is the phrase
+    x toml, its last word a prefix."""
     out = []
     for kind, text in terms:
-        quoted = "'" + text.replace("\\", "\\\\").replace("'", "''") + "'"
-        out.append(quoted + (":*" if kind == "word" else ""))
-    return (" | " if any_word else " & ").join(out)
+        parts = ["'" + p.replace("\\", "\\\\").replace("'", "''") + "'" for p in _PARTS.findall(text)]
+        if not parts:
+            continue
+        if kind == "word":
+            parts[-1] += ":*"
+        out.append(parts[0] if len(parts) == 1 else "(" + " <-> ".join(parts) + ")")
+    return (" | " if any_word else " & ").join(out) or None
 
 
 def fts_search(cond: str) -> str:
@@ -819,9 +844,14 @@ DO $$ BEGIN
             FOR asciiword, asciihword, hword_asciipart, word, hword, hword_part WITH mb_english_stem;
     END IF;
 END $$;
+-- words are split where FTS5's unicode61 splits them, at punctuation ("mb_x" is mb x, a path its parts),
+-- rather than by Postgres's parser (which keeps "~/.config/x.toml" whole)
+CREATE OR REPLACE FUNCTION mb_search_text(t text) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT regexp_replace(mb_unaccent(coalesce(t, '')), '[[:punct:]]+', ' ', 'g')
+$$;
 CREATE OR REPLACE FUNCTION mb_search_doc(title text, body text) RETURNS tsvector LANGUAGE sql IMMUTABLE AS $$
-    SELECT setweight(to_tsvector('mb_search', mb_unaccent(coalesce(title, ''))), 'A')
-        || setweight(to_tsvector('mb_search', mb_unaccent(coalesce(body, ''))), 'B')
+    SELECT setweight(to_tsvector('mb_search', mb_search_text(title)), 'A')
+        || setweight(to_tsvector('mb_search', mb_search_text(body)), 'B')
 $$;
 CREATE TABLE IF NOT EXISTS messages_fts (
     message_id bigint PRIMARY KEY,
@@ -944,6 +974,12 @@ def columns(conn, table: str) -> list[str]:
     return [r[0] for r in conn.execute(
         """SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema()
            AND table_name = ? ORDER BY ordinal_position""", (table,))]
+
+
+def after_copy(conn, last_event_id: int = 0) -> None:
+    """Rows went in with their own ids (pgcopy): every identity carries on after its table's largest."""
+    for t in tables(conn):
+        reset_id_sequence(conn, t)
 
 
 def reset_id_sequence(conn, table: str) -> None:

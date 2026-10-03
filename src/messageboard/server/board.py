@@ -84,7 +84,7 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
            WHERE n = 1""")}
     in_thread = last_posts("(id = ? OR thread_id = ?)", (thread_id, thread_id)) if thread_id else {}
     in_channel = last_posts("channel_id = ?", (channel_id,)) if channel_id else {}
-    anywhere = last_posts("1", ())
+    anywhere = last_posts("1 = 1", ())
     out = []
     for m in members(conn):
         if m["id"] == viewer_id or m["id"] in daemons:
