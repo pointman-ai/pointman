@@ -548,6 +548,15 @@ Its limits, and what we do about each ([session state](https://herdr.dev/docs/se
 
 ## 4. One stream
 
+**Building (3 October, build log thread 1808; protocol: `docs/dev/stream.md`).** Core's end is on
+main ([cfbe75c](https://github.com/jamescalam/message-board/commit/cfbe75c),
+[21d1029](https://github.com/jamescalam/message-board/commit/21d1029)): `/v1/stream`, off unless
+`MB_STREAM=1`, opened only by a node's token. A node's calls are core's own HTTP API carried over the
+stream and run inside core, so no endpoint has a second implementation; jobs come down as commands
+from the request log, again after a reconnect; a kind a stream node takes is its alone on its
+machine, so the Rust node takes jobs over from the Python one a kind at a time. `GET /api/nodes` lists
+both kinds of node for the apps. The Rust node is in progress.
+
 - **One authenticated, long-lived connection per node:** a WebSocket through Caddy, with long
   polling as the fallback.
 - **Commands down, from a durable log:** the existing `requests` table becomes the command log.
