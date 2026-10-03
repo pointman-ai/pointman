@@ -169,3 +169,16 @@ def test_a_kind_a_stream_node_takes_is_its_alone_on_its_machine(core):
     time.sleep(0.2)
     rid3 = c.post("/api/requests", headers=james, json={"kind": "node_ping", "params": {}}).json()["id"]
     assert c.post("/api/requests/claim", headers=mac, json=claim).json()["id"] == rid3   # gone: the Python node's again
+
+
+def test_a_node_can_change_what_it_takes_and_hears_of_cancels(core):
+    c, james = core["c"], core["james"]
+    with connect(c, core["mac"], {**HELLO, "kinds": []}) as (ws, _):
+        rid = c.post("/api/requests", headers=james, json={"kind": "node_ping", "params": {}}).json()["id"]
+        ws.send_json({"t": "update", "kinds": ["node_ping"], "extensions": [{"id": "resolve", "version": "1",
+                                                                             "state": "running"}]})
+        assert ws.receive_json()["id"] == rid                       # an extension started: its jobs come
+        node = [n for n in c.get("/api/nodes", headers=james).json() if n["via"] == "stream"][0]
+        assert node["extensions"] == [{"id": "resolve", "version": "1", "state": "running"}]
+        c.patch(f"/api/requests/{rid}", headers=james, json={"status": "cancelled"})
+        assert ws.receive_json() == {"t": "cancel", "id": rid}      # the phone cancelled it: stop

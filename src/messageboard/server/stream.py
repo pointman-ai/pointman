@@ -45,13 +45,14 @@ class Node:
     protocol: int
     kinds: list[str]
     token_name: str
+    extensions: list[dict] = field(default_factory=list)   # [{id, version, state}] (docs/dev/extensions.md)
     since: float = field(default_factory=db.now)
     last_seen: float = field(default_factory=db.now)
 
     def out(self) -> dict:
         return {"node": self.name, "machine": self.machine, "version": self.version, "via": "stream",
-                "protocol": self.protocol, "kinds": self.kinds, "online": True, "since": self.since,
-                "last_seen": self.last_seen}
+                "protocol": self.protocol, "kinds": self.kinds, "extensions": self.extensions, "online": True,
+                "since": self.since, "last_seen": self.last_seen}
 
 
 class Streams:
@@ -67,6 +68,15 @@ class Streams:
         """The request kinds a stream node on this machine has taken over: core gives those to it alone,
         so the Python node there stops claiming them (one job at a time, PRD step 4)."""
         return {k for n in self.nodes.values() if machine and n.machine == machine for k in n.kinds}
+
+
+def _kinds(value) -> list[str]:
+    return [k for k in value or [] if isinstance(k, str)][:64]
+
+
+def _extensions(value) -> list[dict]:
+    return [{"id": str(e.get("id"))[:64], "version": str(e.get("version") or "")[:32],
+             "state": str(e.get("state") or "")[:16]} for e in (value or []) if isinstance(e, dict) and e.get("id")][:64]
 
 
 def is_node(p) -> bool:
@@ -134,16 +144,15 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             await send({"t": "error", "error": f"core speaks protocol {sorted(ACCEPTS)}; say hello with one of them"})
             await ws.close(code=4400)
             return
-        kinds = [k for k in hello.get("kinds") or [] if isinstance(k, str)][:64]
         node = Node(conn_id=conn_id, name=str(hello.get("node") or p.name)[:64],
                     machine=(str(hello["machine"])[:64] if hello.get("machine") else None),
-                    version=str(hello.get("version") or "")[:32], protocol=hello["protocol"], kinds=kinds,
-                    token_name=p.name)
+                    version=str(hello.get("version") or "")[:32], protocol=hello["protocol"],
+                    kinds=_kinds(hello.get("kinds")), token_name=p.name, extensions=_extensions(hello.get("extensions")))
         streams.nodes[conn_id] = node
         await send({"t": "welcome", "protocol": PROTOCOL, "core": __version__, "node": node.name,
                     "ping": PING_SECONDS})
         log.info("stream: %s (%s, %s) connected as %s; takes %s", node.name, node.machine, node.version, p.name,
-                 kinds or "nothing")
+                 node.kinds or "nothing")
 
         calls: set[asyncio.Task] = set()
 
@@ -185,24 +194,30 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             await send({"t": "reply", "id": cid, "status": status, "body": body})
             log.info("stream: %s %s %s %d %.0f ms", node.name, method, path, status, (time.perf_counter() - t0) * 1000)
 
+        sent: set[int] = set()          # commands this stream has been sent and that are still running
+        poke = asyncio.Event()          # what it takes changed: look again now
+
         async def push_commands() -> None:
-            """Jobs of the kinds this node takes: first the ones it already had (a reconnect), then each
-            new one as it's queued, claimed for it exactly as /api/requests/claim does."""
-            if not kinds:
-                return
+            """Jobs of the kinds this node takes: first the ones it already had (a reconnect, or kinds it
+            takes again), then each new one as it's queued, claimed for it exactly as
+            /api/requests/claim does; and a cancel for any of its jobs someone cancels."""
 
             def mine() -> list[dict]:
+                if not node.kinds:
+                    return []
                 conn = db.connect(db_path)
                 try:
                     rows = conn.execute(f"""SELECT * FROM requests WHERE status = 'running' AND claimed_by = ?
-                                            AND kind IN ({','.join('?' * len(kinds))}) ORDER BY id""",
-                                        [p.name, *kinds]).fetchall()
-                    return [_command(r) for r in rows]
+                                            AND kind IN ({','.join('?' * len(node.kinds))}) ORDER BY id""",
+                                        [p.name, *node.kinds]).fetchall()
+                    return [_command(r) for r in rows if r["id"] not in sent]
                 finally:
                     conn.close()
 
             def claim() -> dict | None:
-                where, args = _claim_sql(kinds, node.machine)
+                if not node.kinds:
+                    return None
+                where, args = _claim_sql(node.kinds, node.machine)
                 conn = db.connect(db_path)
                 try:
                     conn.execute("BEGIN IMMEDIATE")
@@ -217,17 +232,43 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 finally:
                     conn.close()
 
-            for cmd in await asyncio.to_thread(mine):
-                await send(cmd)
+            def settled(ids: list[int]) -> list[tuple[int, str]]:
+                conn = db.connect(db_path)
+                try:
+                    return [(r["id"], r["status"]) for r in conn.execute(
+                        f"SELECT id, status FROM requests WHERE id IN ({','.join('?' * len(ids))}) AND status != 'running'",
+                        ids)]
+                finally:
+                    conn.close()
+
+            replay = True
             while True:
                 seen = changes.version
+                if replay:
+                    for cmd in await asyncio.to_thread(mine):
+                        sent.add(cmd["id"])
+                        await send(cmd)
+                    replay = False
+                if sent:
+                    for rid, status in await asyncio.to_thread(settled, sorted(sent)):
+                        sent.discard(rid)
+                        if status == "cancelled":
+                            await send({"t": "cancel", "id": rid})
                 cmd = await asyncio.to_thread(claim)
                 if cmd:
+                    sent.add(cmd["id"])
                     await send(cmd)
                     continue
                 if changes.closing:
                     return
-                await changes.wait(seen, 25)
+                waiter = asyncio.create_task(changes.wait(seen, 25))
+                poked = asyncio.create_task(poke.wait())
+                done, pending = await asyncio.wait({waiter, poked}, return_when=asyncio.FIRST_COMPLETED)
+                for task in pending:
+                    task.cancel()
+                if poke.is_set():
+                    poke.clear()
+                    replay = True
 
         pusher = asyncio.create_task(push_commands())
         try:
@@ -246,6 +287,15 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 try:
                     msg = json.loads(text)
                 except ValueError:
+                    continue
+                if isinstance(msg, dict) and msg.get("t") == "update":
+                    # what it takes changed (an extension started or stopped), without reconnecting
+                    if "kinds" in msg:
+                        node.kinds = _kinds(msg.get("kinds"))
+                    if "extensions" in msg:
+                        node.extensions = _extensions(msg.get("extensions"))
+                    poke.set()
+                    log.info("stream: %s now takes %s", node.name, node.kinds or "nothing")
                     continue
                 if isinstance(msg, dict) and msg.get("t") == "call":
                     if len(calls) >= MAX_IN_FLIGHT:

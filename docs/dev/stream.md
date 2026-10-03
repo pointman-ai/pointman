@@ -28,19 +28,23 @@ it, rides on it.
 | `call` | node → core | One request to core's HTTP API, run inside core. |
 | `reply` | core → node | The answer to a `call`, by its `id`. |
 | `command` | core → node | A job from core's request log, now this node's. |
+| `cancel` | core → node | Someone cancelled one of this node's jobs: stop it. |
+| `update` | node → core | What it takes changed (an extension started or stopped). |
 | `error` | core → node | Why core is about to close the stream. |
 
 ### hello and welcome
 
 ```json
 {"t": "hello", "protocol": 1, "node": "studio", "machine": "studio", "version": "0.1.0",
- "kinds": ["node_ping"]}
+ "kinds": ["node_ping"], "extensions": [{"id": "resolve", "version": "1.0.0", "state": "running"}]}
 ```
 
 - `kinds`: the request kinds this node takes. Core sends it commands of those kinds only, so a new node
   can run beside the Python one and take over one job at a time. While it's connected, the Python node
   on the same machine stops being given those kinds (`/api/requests/claim` leaves them out), so the two
   never race for a job; when it disconnects, they go back to the Python node.
+- `extensions`: the extensions it runs and their state (`docs/dev/extensions.md`); `kinds` includes
+  each running extension's command kinds.
 - `machine`: the computer it runs on. Commands meant for a machine (`requests.machine`) go only to a
   node on it.
 
@@ -98,6 +102,18 @@ is refused before the upgrade.
 - **Each session keeps its own identity.** Core caches who a session is per client connection, and
   every session on a node shares this one, so core keys each call by the session (`X-MB-Session`, else
   the call's own token), never by the stream alone.
+
+### cancel and update
+
+```json
+{"t": "cancel", "id": 412}
+{"t": "update", "kinds": ["node_ping", "resolve_render"], "extensions": [{"id": "resolve", "version": "1.0.0", "state": "running"}]}
+```
+
+- **cancel:** a job this node has was cancelled (from the phone, or by whoever asked for it). The node
+  stops it and reports it with `PATCH /api/requests/{id}`.
+- **update:** what the node takes changed without reconnecting, e.g. an extension started, stopped or
+  failed. Either field may be left out. Core starts sending the new kinds' jobs at once.
 
 ## Liveness
 
