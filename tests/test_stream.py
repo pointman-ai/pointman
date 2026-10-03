@@ -110,6 +110,11 @@ def test_tool_calls_reach_mcp_as_the_sessions_own(core):
         assert got[1]["status"] == 200 and got[1]["body"]["result"]["serverInfo"]
         names = {t["name"] for t in got[2]["body"]["result"]["tools"]}
         assert {"post_message", "check_inbox"} <= names
+        ws.send_json({"t": "call", "id": 3, "method": "POST", "path": "/mcp", "headers": mcp,
+                      "body": {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                               "params": {"name": "whoami", "arguments": {}}}})
+        text = replies(ws, 1)[3]["body"]["result"]["content"][0]["text"]
+        assert "stream.internal" not in text and "testserver" in text   # the address the node used
 
 
 def test_jobs_come_down_as_commands_and_survive_a_reconnect(core):

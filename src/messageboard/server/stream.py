@@ -126,6 +126,10 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             return
         await ws.accept()
         conn_id = secrets.token_hex(6)
+        # calls answer as if they'd come to the address the node connected to, so links in tool text
+        # say board.aurelio.ai, not this process's internal one
+        origin = {"x-forwarded-proto": ws.headers.get("x-forwarded-proto") or ("https" if ws.url.scheme == "wss" else "http"),
+                  "x-forwarded-host": ws.headers.get("x-forwarded-host") or ws.headers.get("host") or "localhost"}
         send_lock = asyncio.Lock()
 
         async def send(obj: dict) -> None:
@@ -172,6 +176,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             # one, so each gets its own key (Caddy sets this header for HTTPS callers)
             who = headers.get("x-mb-session") or hashlib.sha256(headers["authorization"].encode()).hexdigest()[:16]
             headers["x-mb-conn"] = f"stream:{conn_id}:{who}"
+            headers.update(origin)
             content = None
             if "body" in msg and msg["body"] is not None:
                 content = json.dumps(msg["body"]).encode()

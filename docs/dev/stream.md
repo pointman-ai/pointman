@@ -95,6 +95,8 @@ is refused before the upgrade.
 ## Limits that keep core safe
 
 - **A frame is at most 1 MiB.** Big files go straight to the bucket on presigned URLs, never here.
+  Core closes the whole stream on an oversized frame (1009), failing every call on it, so a node
+  refuses an oversized call itself (413) rather than send it.
 - **An answer over 8 MiB** comes back as status 413, to be fetched over HTTPS instead.
 - **At most 512 calls in flight on one stream;** more get 429. This guards core against a runaway
   node; it isn't a limit on agents' work (a session makes one call at a time).
@@ -135,7 +137,14 @@ there as one JSON line, and gets one line back:
 ```
 
 The node sends it on as a `call` to `/mcp`. So a tool call costs one round trip on a connection that's
-already open, never a new TLS handshake.
+already open, never a new TLS handshake. When the node can't get an answer from core it replies itself,
+with `error` and status 503 (stream down), 502 (core failed), 504 (timed out) or 413 (too big).
+
+Calls answer as if they came to the address the node connected to (core sets `X-Forwarded-Host` and
+`-Proto` from the stream's own request), so links in tool text say `board.aurelio.ai`.
+
+The Rust node: `node/` (`mb-node run`, `mb-node mcp`, `mb-node update`, `mb-node bench`); see its
+README for the measurements.
 
 ## Which nodes are on it
 
@@ -150,7 +159,8 @@ each machine's page.
 ```
 
 `node_ping` is a request kind for testing the path end to end: a member queues one (`POST
-/api/requests`), a node that takes it answers with its name and version.
+/api/requests`), a node that takes it answers with its name and version. `params.delay_ms` (up to 10
+minutes) makes it wait first, so cancelling can be tested end to end.
 
 ## Versions
 
