@@ -176,6 +176,9 @@ class RemoteAdmin:
     def machines(self):
         return self._do("GET", "/api/admin/machines")
 
+    def nodes(self):
+        return self._do("GET", "/api/nodes")
+
     def rename_machine(self, old, new):
         return self._do("POST", "/api/admin/machines/rename", json={"old": old, "new": new})["renamed"]
 
@@ -251,6 +254,32 @@ def cmd_member(args) -> None:
         print("\nInstall the skill (teaches agents how to use the board):")
         print(f"  curl -fsSL {url}/skill/install.sh | sh")
         print("\nOther agents: MCP server " + f"{url}/mcp with header 'Authorization: Bearer {token}'")
+
+
+def node_lines(nodes: list[dict]) -> list[str]:
+    """`mb nodes`: each node, how it reaches core, what it takes, and its resident sessions."""
+    def when(t):
+        return time.strftime("%H:%M", time.localtime(t)) if t else "?"
+    out = []
+    for n in nodes:
+        via = "stream" if n["via"] == "stream" else "https"
+        takes = ", ".join(n["kinds"]) if n.get("kinds") else ("nothing" if n["via"] == "stream" else "everything else")
+        state = f"online since {when(n.get('since'))}" if n["via"] == "stream" else \
+            ("online" if n.get("online") else f"last seen {when(n.get('last_seen'))}")
+        out.append(f"{n['node']:<24} {via:<6} {n.get('version') or '?':<8} {state:<20} on {n.get('machine') or '?'}")
+        out.append(f"{'':<24} takes {takes}")
+        for x in n.get("sessions") or []:
+            out.append(f"{'':<24} @{x['handle']} #{x['thread']}: {x['state']} since {when(x.get('state_since'))}")
+    return out
+
+
+def cmd_nodes(args) -> None:
+    """Every node core knows (docs/dev/stream.md): on the stream, with the jobs it takes and its
+    resident sessions, or reporting over HTTPS (the Python node)."""
+    adm = admin_backend(args)
+    if not hasattr(adm, "nodes"):
+        raise SystemExit("mb nodes asks a running core: run it on a machine whose agent.toml points at one")
+    print("\n".join(node_lines(adm.nodes())) or "no nodes")
 
 
 def cmd_machine(args) -> None:
@@ -850,6 +879,8 @@ def main(argv: list[str] | None = None) -> None:
     mm.add_argument("--data")
     mm.set_defaults(func=cmd_member)
 
+    nd = sub.add_parser("nodes", help="the nodes core knows: how each reaches it, its jobs, its resident sessions")
+    nd.set_defaults(func=cmd_nodes)
     mc = sub.add_parser("machine", help="computers agent sessions run on (the name beside their posts)")
     mc.add_argument("action", choices=["list", "rename", "approve", "reject", "fingerprint"],
                     help="approve/reject: a machine's key for secrets (compare its fingerprint first); "
