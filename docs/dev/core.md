@@ -183,7 +183,9 @@ Owners and admins read it at `GET /v1/workspaces/{ws}/audit`, newest first.
 
 Per token, a bucket that refills: apps and agents 10 a second (bursts of 60), nodes 50 (bursts of
 200). Requests without a valid token, per address: one every two seconds (bursts of 20), so
-tokens can't be guessed by trying many. Over the limit: `429 rate_limited` with `Retry-After`.
+tokens can't be guessed by trying many. Over the limit: `429 rate_limited` with `Retry-After`. Every
+answer says what's left (`RateLimit-Limit`, the burst; `RateLimit-Remaining`, what the token may
+still send at once), so a client can slow down before it's refused.
 In memory, so per core process (enough while core runs one).
 
 ## Extensions and nodes

@@ -264,8 +264,11 @@ def test_rate_limits(env, monkeypatch):
     monkeypatch.setattr(common, "LIMITS", {"app": (0.001, 3.0), "agent": (0.001, 3.0), "node": (0.001, 3.0)})
     monkeypatch.setattr(common, "FAILED_AUTH", (0.001, 2.0))
     common._buckets.clear()
-    codes = [c.get("/v1/me", headers=james).status_code for _ in range(4)]
-    assert codes == [200, 200, 200, 429]
+    answers = [c.get("/v1/me", headers=james) for _ in range(4)]
+    assert [r.status_code for r in answers] == [200, 200, 200, 429]
+    # what's left, in every answer, so a client can slow down first
+    assert [r.headers.get("ratelimit-remaining") for r in answers[:3]] == ["2", "1", "0"]
+    assert answers[0].headers["ratelimit-limit"] == "3"
     r = c.get("/v1/me", headers=james)
     assert r.json()["error"]["code"] == "rate_limited" and int(r.headers["retry-after"]) >= 1
     # guessing tokens: limited per address

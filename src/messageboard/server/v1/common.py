@@ -17,7 +17,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -59,6 +59,11 @@ def take(key: tuple, rate: float, burst: float) -> float:
         for k in [k for k, (_, t) in _buckets.items() if now - t > 600][:25_000]:
             _buckets.pop(k, None)
     return 0.0
+
+
+def left(key: tuple) -> int:
+    """Requests key may still make at once (what its bucket holds now)."""
+    return int(_buckets.get(key, [0.0, 0.0])[0])
 
 
 def reset_limits() -> None:
@@ -128,7 +133,7 @@ def conn(request: Request) -> Iterator[sqlite3.Connection]:
 bearer = HTTPBearer(auto_error=False, description="An app's, a node's or an agent's token")
 
 
-def caller(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+def caller(request: Request, response: Response, credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
            c: sqlite3.Connection = Depends(conn)):
     """Whoever's token it is: an app, a node or an agent (Principal, with token_id and token_kind)."""
     address = request.client.host if request.client else "?"
@@ -139,7 +144,11 @@ def caller(request: Request, credentials: HTTPAuthorizationCredentials | None = 
     if p is None:
         limited(("unauthenticated", address), *FAILED_AUTH, "requests with unknown tokens")
         raise ApiError(401, "unauthenticated", "that token isn't recognised (revoked?)")
-    limited(("token", p.token_id), *LIMITS.get(p.token_kind or "app", LIMITS["app"]), "requests")
+    rate, burst = LIMITS.get(p.token_kind or "app", LIMITS["app"])
+    limited(("token", p.token_id), rate, burst, "requests")
+    # what's left, so a client can slow down before it's refused (per token: the burst, refilled at the rate)
+    response.headers["RateLimit-Limit"] = str(int(burst))
+    response.headers["RateLimit-Remaining"] = str(left(("token", p.token_id)))
     return p
 
 
