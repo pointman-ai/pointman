@@ -71,6 +71,9 @@ def test_core_wakes_a_resident_agent_through_its_node(core):
         assert "relight the loft" in p["prompt"] and p["folder"] == "~/scene" and "argv" not in p
         run = [r for r in c.get("/api/runs", headers=james).json() if r["id"] == p["run_id"]][0]
         assert run["status"] == "running" and run["handle"] == "scene"
+        # the prompt (posts, DMs among them) goes only to the node: a listing shows who, where, which run
+        listed = next(r for r in c.get("/api/requests", headers=james).json() if r["kind"] == "agent.wake")
+        assert listed["params"] == {"run_id": p["run_id"], "handle": "scene", "thread": post["id"]}
 
         # the node: the session's working, then idle; it reports and finishes the run
         report = {"machine": "studio", "sessions": [{"handle": "scene", "thread": post["id"], "state": "working",

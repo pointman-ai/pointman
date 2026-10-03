@@ -755,9 +755,16 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     ctx.asset_select, ctx.assets_out, ctx.versions_out, ctx.note_out = ASSET_SELECT, assets_out, versions_out, note_out
 
+    SHOWN_AGENT_PARAMS = ("run_id", "handle", "thread")
+
     def request_out(r: sqlite3.Row) -> dict:
+        params = db.loads(r["params"], {}) or {}
+        if r["kind"].startswith("agent."):
+            # core's commands to a node carry the wake's prompt (posts, DMs among them): only the node
+            # that runs it gets those, never a listing
+            params = {k: v for k, v in params.items() if k in SHOWN_AGENT_PARAMS}
         return {
-            "id": r["id"], "kind": r["kind"], "params": db.loads(r["params"], {}),
+            "id": r["id"], "kind": r["kind"], "params": params,
             "status": r["status"], "progress": r["progress"], "message": r["message"],
             "result": db.loads(r["result"]), "created_by": r["created_by"],
             "claimed_by": r["claimed_by"], "created_at": r["created_at"], "updated_at": r["updated_at"],
