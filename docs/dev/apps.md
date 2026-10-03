@@ -541,6 +541,8 @@ move onto it screen by screen. `/api` stays until every screen has moved and the
   your role in it (`canEditAgents` for owners and admins).
 - **Times** are RFC 3339 strings in the spec; `BoardV1.seconds(_:)` turns one into the seconds
   since 1970 that the rest of the apps keep, for `Fmt.ago`.
+- **Dialogs and sheets go on rows, not on a `Section`:** one hung on a List section never
+  presents, so Sign Out's confirmation is on its row and the agent editor is pushed.
 - **Tests without a server:** `StubTransport` answers from a closure (`BoardV1Tests` on the Mac).
   `testAgainstACore` runs the client against a real core when `TEST_RUNNER_MB_SERVER` and
   `TEST_RUNNER_MB_TOKEN` (a person's app token) are set, down to the workspace wall.
@@ -553,6 +555,7 @@ move onto it screen by screen. `/api` stays until every screen has moved and the
 | Machines: each machine's nodes | `GET /api/status` | `GET /v1/workspaces/{ws}/nodes` (the workspace from `GET /v1/me`) | built; `/api/status` still gives each Python node's publishing and disk |
 | An agent's profile: how it runs | (none) | `GET`/`PATCH /v1/workspaces/{ws}/agents/{handle}` | built: machine, folder, client and model, tools, resident, limits, and where they came from; owners and admins edit them on a pushed form that sends only what changed (`Profiles/AgentSettings.swift`) |
 | A thread's new posts (live) | `/api/changes`, then the thread again | `GET /v1/workspaces/{ws}/events` | built: shown at once (below) |
+| Settings › Integrations: add or remove on a machine | (none) | `POST …/integrations/{ext}/install` and `/remove` | built for owners and admins: "Installed on studio; add it for the agents there?" with Add (from `could_add`), Remove from a long-press or right-click, confirmed; the list is followed until the node shows the change |
 | Settings › Integrations | (none) | `GET /v1/workspaces/{ws}/integrations` (patchbay's one list) | built: extensions, services (GitHub), login features (Claude Design) and MCP servers (Spacesheep); where each is, and in red first what needs you (not connected, failing on a node); hidden on a core without `/v1` |
 
 ### Live posts from core's events

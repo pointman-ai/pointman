@@ -1097,6 +1097,15 @@
    },
    "IntegrationOut": {
     "properties": {
+     "could_add": {
+      "default": [],
+      "description": "extensions: machines that have the app it drives (from its manifest's detect) but don't run it: \"Blender is installed here: add it?\"",
+      "items": {
+       "type": "string"
+      },
+      "title": "Could Add",
+      "type": "array"
+     },
      "detail": {
       "additionalProperties": true,
       "default": {},
@@ -1215,6 +1224,80 @@
      "at"
     ],
     "title": "LastSeenOut",
+    "type": "object"
+   },
+   "MachineDecision": {
+    "properties": {
+     "fingerprint": {
+      "description": "the fingerprint you compared with what the machine shows: only that key is approved",
+      "maxLength": 200,
+      "minLength": 4,
+      "title": "Fingerprint",
+      "type": "string"
+     }
+    },
+    "required": [
+     "fingerprint"
+    ],
+    "title": "MachineDecision",
+    "type": "object"
+   },
+   "MachineIn": {
+    "properties": {
+     "machine": {
+      "examples": [
+       "M4 Max MacBook Pro 128GB RAM"
+      ],
+      "title": "Machine",
+      "type": "string"
+     }
+    },
+    "required": [
+     "machine"
+    ],
+    "title": "MachineIn",
+    "type": "object"
+   },
+   "MachineKeyOut": {
+    "description": "A machine's key for secrets: approved, it can open what's sealed to it.",
+    "properties": {
+     "approved_at": {
+      "title": "Approved At",
+      "type": "string"
+     },
+     "approved_by": {
+      "title": "Approved By",
+      "type": "string"
+     },
+     "approved_fingerprint": {
+      "title": "Approved Fingerprint",
+      "type": "string"
+     },
+     "fingerprint": {
+      "description": "the key it sent: compare it with what the machine shows",
+      "title": "Fingerprint",
+      "type": "string"
+     },
+     "machine": {
+      "title": "Machine",
+      "type": "string"
+     },
+     "sent_at": {
+      "title": "Sent At",
+      "type": "string"
+     },
+     "status": {
+      "description": "approved | pending | changed (a new key to approve) | rejected",
+      "title": "Status",
+      "type": "string"
+     }
+    },
+    "required": [
+     "machine",
+     "status",
+     "fingerprint"
+    ],
+    "title": "MachineKeyOut",
     "type": "object"
    },
    "MeOut": {
@@ -2178,6 +2261,167 @@
     "title": "SearchOut",
     "type": "object"
    },
+   "SecretLogOut": {
+    "properties": {
+     "action": {
+      "description": "stored | saved | run | resealed | granted | ungranted | revoked",
+      "title": "Action",
+      "type": "string"
+     },
+     "at": {
+      "title": "At",
+      "type": "string"
+     },
+     "by": {
+      "description": "handle",
+      "title": "By",
+      "type": "string"
+     },
+     "detail": {
+      "description": "a path, a command, who for: never a value",
+      "title": "Detail",
+      "type": "string"
+     },
+     "machine": {
+      "title": "Machine",
+      "type": "string"
+     },
+     "version": {
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "action",
+     "at"
+    ],
+    "title": "SecretLogOut",
+    "type": "object"
+   },
+   "SecretOut": {
+    "description": "An item in the vault: its versions, who may use it, the machines that hold it, and every use.\nNever its value: that's sealed to machines' keys, and only a node opens it.",
+    "properties": {
+     "access": {
+      "default": [],
+      "description": "who may use it (handles)",
+      "items": {
+       "type": "string"
+      },
+      "title": "Access",
+      "type": "array"
+     },
+     "created_at": {
+      "title": "Created At",
+      "type": "string"
+     },
+     "created_by": {
+      "title": "Created By",
+      "type": "string"
+     },
+     "expired": {
+      "default": false,
+      "title": "Expired",
+      "type": "boolean"
+     },
+     "expires_at": {
+      "title": "Expires At",
+      "type": "string"
+     },
+     "keys": {
+      "description": "an .env's variable names",
+      "items": {
+       "type": "string"
+      },
+      "title": "Keys",
+      "type": "array"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "log": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/SecretLogOut"
+      },
+      "title": "Log",
+      "type": "array"
+     },
+     "machines": {
+      "default": [],
+      "description": "the machines that can open the current version",
+      "items": {
+       "type": "string"
+      },
+      "title": "Machines",
+      "type": "array"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "note": {
+      "title": "Note",
+      "type": "string"
+     },
+     "version": {
+      "description": "the current version",
+      "title": "Version",
+      "type": "integer"
+     },
+     "versions": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/SecretVersionOut"
+      },
+      "title": "Versions",
+      "type": "array"
+     }
+    },
+    "required": [
+     "name",
+     "created_at"
+    ],
+    "title": "SecretOut",
+    "type": "object"
+   },
+   "SecretVersionOut": {
+    "properties": {
+     "at": {
+      "title": "At",
+      "type": "string"
+     },
+     "expires_at": {
+      "title": "Expires At",
+      "type": "string"
+     },
+     "machine": {
+      "description": "where it was stored from",
+      "title": "Machine",
+      "type": "string"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     },
+     "stored_by": {
+      "description": "handle",
+      "title": "Stored By",
+      "type": "string"
+     },
+     "version": {
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "version",
+     "at",
+     "status"
+    ],
+    "title": "SecretVersionOut",
+    "type": "object"
+   },
    "StartUpload": {
     "properties": {
      "mime": {
@@ -2728,6 +2972,79 @@
     "summary": "List Extensions",
     "tags": [
      "extensions"
+    ]
+   }
+  },
+  "/extensions/detect": {
+   "get": {
+    "description": "For nodes: each extension's detect paths by platform, so a node can say what it could add.",
+    "operationId": "extensionsDetect",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Extensionsdetect",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Extensions Detect",
+    "tags": [
+     "integrations"
+    ]
+   }
+  },
+  "/extensions/{ext}/package": {
+   "get": {
+    "description": "An extension's package as core ships it: its folder as a .tar.gz, its SHA-256 in `X-MB-SHA256`\nand version in `X-MB-Version`. A node installs from it, after checking the hash.",
+    "operationId": "extensionPackage",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ext",
+      "required": true,
+      "schema": {
+       "title": "Ext",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/gzip": {}
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Extension Package",
+    "tags": [
+     "integrations"
     ]
    }
   },
@@ -4346,6 +4663,313 @@
     ]
    }
   },
+  "/workspaces/{ws}/integrations/{ext}/install": {
+   "post": {
+    "description": "Add an extension to a machine (owners and admins): its node fetches the package from core,\nchecks it, installs it in its own folder and starts it. Follow the returned request.",
+    "operationId": "installExtension",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ext",
+      "required": true,
+      "schema": {
+       "title": "Ext",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MachineIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "202": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Installextension",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Install Extension",
+    "tags": [
+     "integrations"
+    ]
+   }
+  },
+  "/workspaces/{ws}/integrations/{ext}/remove": {
+   "post": {
+    "description": "Stop an extension on a machine and turn it off there (owners and admins).",
+    "operationId": "removeExtension",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ext",
+      "required": true,
+      "schema": {
+       "title": "Ext",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MachineIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "202": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Removeextension",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Remove Extension",
+    "tags": [
+     "integrations"
+    ]
+   }
+  },
+  "/workspaces/{ws}/machines": {
+   "get": {
+    "description": "Machines that sent a key for secrets: approved, waiting, or with a new key to approve.",
+    "operationId": "listMachines",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/MachineKeyOut"
+         },
+         "title": "Response Listmachines",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Machines",
+    "tags": [
+     "nodes"
+    ]
+   }
+  },
+  "/workspaces/{ws}/machines/{machine}/approve": {
+   "post": {
+    "description": "Approve a machine's key, so secrets can be sealed to it: only the key whose fingerprint you\ncompared. Owners and admins; audited.",
+    "operationId": "approveMachine",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "machine",
+      "required": true,
+      "schema": {
+       "title": "Machine",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MachineDecision"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MachineKeyOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Approve Machine",
+    "tags": [
+     "nodes"
+    ]
+   }
+  },
+  "/workspaces/{ws}/machines/{machine}/reject": {
+   "post": {
+    "description": "Refuse a machine's key: nothing is sealed to it. Owners and admins; audited.",
+    "operationId": "rejectMachine",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "machine",
+      "required": true,
+      "schema": {
+       "title": "Machine",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Reject Machine",
+    "tags": [
+     "nodes"
+    ]
+   }
+  },
   "/workspaces/{ws}/members": {
    "get": {
     "description": "People and agents in the workspace, people first, each with their role and whether they're\nhere now. Agents taken away (/despawn) aren't listed.",
@@ -5246,6 +5870,254 @@
     "summary": "Search",
     "tags": [
      "conversations"
+    ]
+   }
+  },
+  "/workspaces/{ws}/secrets": {
+   "get": {
+    "description": "The workspace's vault, the latest used first, each with its last few uses (never a value).",
+    "operationId": "listSecrets",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/SecretOut"
+         },
+         "title": "Response Listsecrets",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Secrets",
+    "tags": [
+     "secrets"
+    ]
+   }
+  },
+  "/workspaces/{ws}/secrets/{name}": {
+   "get": {
+    "description": "An item, with its log of every use (never a value).",
+    "operationId": "getSecret",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "name",
+      "required": true,
+      "schema": {
+       "title": "Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "log",
+      "required": false,
+      "schema": {
+       "default": 200,
+       "maximum": 1000,
+       "minimum": 1,
+       "title": "Log",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SecretOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Secret",
+    "tags": [
+     "secrets"
+    ]
+   }
+  },
+  "/workspaces/{ws}/secrets/{name}/access/{handle}": {
+   "delete": {
+    "description": "Take someone off an item's list: they can't use it from now on.",
+    "operationId": "removeAccess",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "name",
+      "required": true,
+      "schema": {
+       "title": "Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "handle",
+      "required": true,
+      "schema": {
+       "title": "Handle",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SecretOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Remove Access",
+    "tags": [
+     "secrets"
+    ]
+   }
+  },
+  "/workspaces/{ws}/secrets/{name}/revoke": {
+   "post": {
+    "description": "Nothing can use it any more: every version's seals go and its list empties. Returns where its\nversions were saved as files, so those can be dealt with too.",
+    "operationId": "revokeSecret",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "name",
+      "required": true,
+      "schema": {
+       "title": "Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "type": "string"
+         },
+         "title": "Response Revokesecret",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Revoke Secret",
+    "tags": [
+     "secrets"
     ]
    }
   },

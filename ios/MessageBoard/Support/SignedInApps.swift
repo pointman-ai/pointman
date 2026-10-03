@@ -10,14 +10,13 @@ struct SignedInAppsSection: View {
     @State private var apps: [BoardV1.App] = []
     @State private var failure: String?
     @State private var missing = false
-    @State private var leaving: BoardV1.App?
     @State private var signingOut: String?
 
     var body: some View {
         if !missing {
             Section {
                 ForEach(SignedInApps.ordered(apps), id: \.id) { app in
-                    SignedInAppRow(app: app, busy: signingOut == app.id) { leaving = app }
+                    SignedInAppRow(app: app, busy: signingOut == app.id) { Task { await signOut(app) } }
                 }
                 if let failure {
                     Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.needsYou)
@@ -29,14 +28,6 @@ struct SignedInAppsSection: View {
                 Text("Each acts as you. Signing one out stops it at once; it needs a new pairing link to come back.")
             }
             .task { await load() }
-            .confirmationDialog(leaving.map { "Sign out \($0.name)?" } ?? "", isPresented: Binding(
-                get: { leaving != nil }, set: { if !$0 { leaving = nil } }), titleVisibility: .visible) {
-                if let app = leaving {
-                    Button("Sign Out", role: .destructive) { Task { await signOut(app) } }
-                }
-            } message: {
-                Text("It stops working at once, and needs a new pairing link to connect again.")
-            }
         }
     }
 
@@ -93,10 +84,12 @@ enum SignedInApps {
     }
 }
 
+/// One app; Sign Out asks first, from the row itself (a dialog hung on a List section never shows).
 struct SignedInAppRow: View {
     let app: BoardV1.App
     var busy = false
     let signOut: () -> Void
+    @State private var confirming = false
 
     var body: some View {
         HStack(spacing: Space.m) {
@@ -109,11 +102,16 @@ struct SignedInAppRow: View {
             if busy {
                 ProgressView().controlSize(.small)
             } else if !app.current {
-                Button("Sign Out", role: .destructive, action: signOut)
+                Button("Sign Out", role: .destructive) { confirming = true }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("Sign out \(app.name)")
+                    .confirmationDialog("Sign out \(app.name)?", isPresented: $confirming, titleVisibility: .visible) {
+                        Button("Sign Out", role: .destructive, action: signOut)
+                    } message: {
+                        Text("It stops working at once, and needs a new pairing link to connect again.")
+                    }
             }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 }

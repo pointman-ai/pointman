@@ -153,6 +153,25 @@ struct BoardV1 {
         return Int(digits)
     }
 
+    /// Adds an extension to a machine (owners and admins): its node fetches it from core, checks it,
+    /// installs and starts it. Core answers at once; the integrations list shows it once it runs.
+    func install(_ ext: String, on machine: String, in ws: String) async throws {
+        switch try await client.installExtension(path: .init(ext: ext, ws: ws), body: .json(.init(machine: machine))) {
+        case .accepted: return
+        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't take that machine.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Stops an extension on a machine and turns it off there (owners and admins).
+    func remove(_ ext: String, from machine: String, in ws: String) async throws {
+        switch try await client.removeExtension(path: .init(ext: ext, ws: ws), body: .json(.init(machine: machine))) {
+        case .accepted: return
+        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't take that machine.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
     // MARK: times
 
     /// Core's times (RFC 3339, UTC) as seconds since 1970, as the rest of the apps keep them.

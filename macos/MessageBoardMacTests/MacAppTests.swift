@@ -1601,7 +1601,8 @@ final class IntegrationsTests: XCTestCase {
           "nodes": [{"machine": "studio", "node": "mac", "via": "heartbeat", "state": "running"},
                     {"machine": "studio", "node": "mac-rust", "via": "stream", "state": "running"},
                     {"machine": "nixos", "node": "nixos", "via": "heartbeat", "state": "off"}]},
-         {"id": "comfy", "kind": "extension", "name": "ComfyUI", "summary": "Image pipelines.", "state": "available"}]
+         {"id": "comfy", "kind": "extension", "name": "ComfyUI", "summary": "Image pipelines.", "state": "available",
+          "could_add": ["studio"]}]
         """#
         return try JSONDecoder().decode([BoardV1.Integration].self, from: Data(json.utf8))
     }
@@ -1612,6 +1613,18 @@ final class IntegrationsTests: XCTestCase {
         XCTAssertEqual(ordered.map(Integrations.problem), ["Not working on nixos", "Not connected", nil, nil, nil, nil])
         XCTAssertEqual(ordered.map(Integrations.place), ["On studio and nixos", "Not connected", "Comes with your claude.ai login",
                                                          "On studio", "Not on a machine yet", "On studio and nixos"])
+    }
+
+    func testAddingAndRemovingByMachine() throws {
+        let all = try list()
+        let comfy = try XCTUnwrap(all.first { $0.id == "comfy" })
+        let blender = try XCTUnwrap(all.first { $0.id == "blender" })
+        XCTAssertEqual(Integrations.couldAdd(comfy), ["studio"])
+        XCTAssertEqual(Integrations.installedOn(blender), ["studio", "nixos"])
+        XCTAssertFalse(Integrations.done(.add("studio"), comfy))         // not running there yet
+        XCTAssertTrue(Integrations.done(.add("studio"), blender))
+        XCTAssertTrue(Integrations.done(.remove("nixos"), blender))      // failed there: not running
+        XCTAssertFalse(Integrations.done(.remove("studio"), blender))
     }
 
     func testSigningInIsOfferedWhereANodeRunsIt() throws {

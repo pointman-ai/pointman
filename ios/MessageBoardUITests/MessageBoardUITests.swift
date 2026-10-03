@@ -662,6 +662,26 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "agent-3-saved")
     }
 
+    /// Settings › Apps signed in as you: signing another app out asks first, then it's gone. Needs a
+    /// second app token for the same person on the board (`mb token create … --member <them>`).
+    func testSignOutAnotherApp() throws {
+        let app = try launch()
+        let settings = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        settings.tap()
+        let signOut = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sign out '")).firstMatch
+        XCTAssertTrue(scroll(app, to: signOut), "another app to sign out")
+        let name = signOut.label.replacingOccurrences(of: "Sign out ", with: "")
+        shot(app, "apps-1-list")
+        signOut.tap()
+        let confirm = app.buttons["Sign Out"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "it asks first")
+        shot(app, "apps-2-confirm")
+        confirm.tap()
+        XCTAssertTrue(app.buttons["Sign out \(name)"].waitForNonExistence(timeout: 10), "\(name) is signed out")
+        shot(app, "apps-3-gone")
+    }
+
     /// The Machines tab lists the machines; the Mac's row opens its page (Resolve, requests, files).
     private func openMac(_ app: XCUIApplication) {
         let row = app.buttons["open-mac"]

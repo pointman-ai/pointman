@@ -1475,6 +1475,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/IntegrationOut`.
         internal struct IntegrationOut: Codable, Hashable, Sendable {
+            /// extensions: machines that have the app it drives (from its manifest's detect) but don't run it: "Blender is installed here: add it?"
+            ///
+            /// - Remark: Generated from `#/components/schemas/IntegrationOut/could_add`.
+            internal var couldAdd: [Swift.String]?
             /// kind-specific: GitHub's follows and hook, Claude Design's needs
             ///
             /// - Remark: Generated from `#/components/schemas/IntegrationOut/detail`.
@@ -1528,6 +1532,7 @@ extension Components {
             /// Creates a new `IntegrationOut`.
             ///
             /// - Parameters:
+            ///   - couldAdd: extensions: machines that have the app it drives (from its manifest's detect) but don't run it: "Blender is installed here: add it?"
             ///   - detail: kind-specific: GitHub's follows and hook, Claude Design's needs
             ///   - files: file types it understands
             ///   - id:
@@ -1538,6 +1543,7 @@ extension Components {
             ///   - state: ready (on a node, or connected) | available (nothing has it yet) | not_connected | unknown
             ///   - summary:
             internal init(
+                couldAdd: [Swift.String]? = nil,
                 detail: Components.Schemas.IntegrationOut.DetailPayload? = nil,
                 files: [Components.Schemas.IntegrationFilesOut]? = nil,
                 id: Swift.String,
@@ -1548,6 +1554,7 @@ extension Components {
                 state: Swift.String,
                 summary: Swift.String
             ) {
+                self.couldAdd = couldAdd
                 self.detail = detail
                 self.files = files
                 self.id = id
@@ -1559,6 +1566,7 @@ extension Components {
                 self.summary = summary
             }
             internal enum CodingKeys: String, CodingKey {
+                case couldAdd = "could_add"
                 case detail
                 case files
                 case id
@@ -1634,6 +1642,97 @@ extension Components {
                 case channel
                 case thread
                 case title
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/MachineDecision`.
+        internal struct MachineDecision: Codable, Hashable, Sendable {
+            /// the fingerprint you compared with what the machine shows: only that key is approved
+            ///
+            /// - Remark: Generated from `#/components/schemas/MachineDecision/fingerprint`.
+            internal var fingerprint: Swift.String
+            /// Creates a new `MachineDecision`.
+            ///
+            /// - Parameters:
+            ///   - fingerprint: the fingerprint you compared with what the machine shows: only that key is approved
+            internal init(fingerprint: Swift.String) {
+                self.fingerprint = fingerprint
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case fingerprint
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/MachineIn`.
+        internal struct MachineIn: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/MachineIn/machine`.
+            internal var machine: Swift.String
+            /// Creates a new `MachineIn`.
+            ///
+            /// - Parameters:
+            ///   - machine:
+            internal init(machine: Swift.String) {
+                self.machine = machine
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case machine
+            }
+        }
+        /// A machine's key for secrets: approved, it can open what's sealed to it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/MachineKeyOut`.
+        internal struct MachineKeyOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/MachineKeyOut/approved_at`.
+            internal var approvedAt: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/MachineKeyOut/approved_by`.
+            internal var approvedBy: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/MachineKeyOut/approved_fingerprint`.
+            internal var approvedFingerprint: Swift.String?
+            /// the key it sent: compare it with what the machine shows
+            ///
+            /// - Remark: Generated from `#/components/schemas/MachineKeyOut/fingerprint`.
+            internal var fingerprint: Swift.String
+            /// - Remark: Generated from `#/components/schemas/MachineKeyOut/machine`.
+            internal var machine: Swift.String
+            /// - Remark: Generated from `#/components/schemas/MachineKeyOut/sent_at`.
+            internal var sentAt: Swift.String?
+            /// approved | pending | changed (a new key to approve) | rejected
+            ///
+            /// - Remark: Generated from `#/components/schemas/MachineKeyOut/status`.
+            internal var status: Swift.String
+            /// Creates a new `MachineKeyOut`.
+            ///
+            /// - Parameters:
+            ///   - approvedAt:
+            ///   - approvedBy:
+            ///   - approvedFingerprint:
+            ///   - fingerprint: the key it sent: compare it with what the machine shows
+            ///   - machine:
+            ///   - sentAt:
+            ///   - status: approved | pending | changed (a new key to approve) | rejected
+            internal init(
+                approvedAt: Swift.String? = nil,
+                approvedBy: Swift.String? = nil,
+                approvedFingerprint: Swift.String? = nil,
+                fingerprint: Swift.String,
+                machine: Swift.String,
+                sentAt: Swift.String? = nil,
+                status: Swift.String
+            ) {
+                self.approvedAt = approvedAt
+                self.approvedBy = approvedBy
+                self.approvedFingerprint = approvedFingerprint
+                self.fingerprint = fingerprint
+                self.machine = machine
+                self.sentAt = sentAt
+                self.status = status
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case approvedAt = "approved_at"
+                case approvedBy = "approved_by"
+                case approvedFingerprint = "approved_fingerprint"
+                case fingerprint
+                case machine
+                case sentAt = "sent_at"
+                case status
             }
         }
         /// - Remark: Generated from `#/components/schemas/MeOut`.
@@ -2833,6 +2932,210 @@ extension Components {
                 case files
                 case posts
                 case threads
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SecretLogOut`.
+        internal struct SecretLogOut: Codable, Hashable, Sendable {
+            /// stored | saved | run | resealed | granted | ungranted | revoked
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretLogOut/action`.
+            internal var action: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SecretLogOut/at`.
+            internal var at: Swift.String
+            /// handle
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretLogOut/by`.
+            internal var by: Swift.String?
+            /// a path, a command, who for: never a value
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretLogOut/detail`.
+            internal var detail: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SecretLogOut/machine`.
+            internal var machine: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SecretLogOut/version`.
+            internal var version: Swift.Int?
+            /// Creates a new `SecretLogOut`.
+            ///
+            /// - Parameters:
+            ///   - action: stored | saved | run | resealed | granted | ungranted | revoked
+            ///   - at:
+            ///   - by: handle
+            ///   - detail: a path, a command, who for: never a value
+            ///   - machine:
+            ///   - version:
+            internal init(
+                action: Swift.String,
+                at: Swift.String,
+                by: Swift.String? = nil,
+                detail: Swift.String? = nil,
+                machine: Swift.String? = nil,
+                version: Swift.Int? = nil
+            ) {
+                self.action = action
+                self.at = at
+                self.by = by
+                self.detail = detail
+                self.machine = machine
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case action
+                case at
+                case by
+                case detail
+                case machine
+                case version
+            }
+        }
+        /// An item in the vault: its versions, who may use it, the machines that hold it, and every use.
+        /// Never its value: that's sealed to machines' keys, and only a node opens it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SecretOut`.
+        internal struct SecretOut: Codable, Hashable, Sendable {
+            /// who may use it (handles)
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretOut/access`.
+            internal var access: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/SecretOut/created_at`.
+            internal var createdAt: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SecretOut/created_by`.
+            internal var createdBy: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SecretOut/expired`.
+            internal var expired: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/SecretOut/expires_at`.
+            internal var expiresAt: Swift.String?
+            /// an .env's variable names
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretOut/keys`.
+            internal var keys: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/SecretOut/kind`.
+            internal var kind: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SecretOut/log`.
+            internal var log: [Components.Schemas.SecretLogOut]?
+            /// the machines that can open the current version
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretOut/machines`.
+            internal var machines: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/SecretOut/name`.
+            internal var name: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SecretOut/note`.
+            internal var note: Swift.String?
+            /// the current version
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretOut/version`.
+            internal var version: Swift.Int?
+            /// - Remark: Generated from `#/components/schemas/SecretOut/versions`.
+            internal var versions: [Components.Schemas.SecretVersionOut]?
+            /// Creates a new `SecretOut`.
+            ///
+            /// - Parameters:
+            ///   - access: who may use it (handles)
+            ///   - createdAt:
+            ///   - createdBy:
+            ///   - expired:
+            ///   - expiresAt:
+            ///   - keys: an .env's variable names
+            ///   - kind:
+            ///   - log:
+            ///   - machines: the machines that can open the current version
+            ///   - name:
+            ///   - note:
+            ///   - version: the current version
+            ///   - versions:
+            internal init(
+                access: [Swift.String]? = nil,
+                createdAt: Swift.String,
+                createdBy: Swift.String? = nil,
+                expired: Swift.Bool? = nil,
+                expiresAt: Swift.String? = nil,
+                keys: [Swift.String]? = nil,
+                kind: Swift.String? = nil,
+                log: [Components.Schemas.SecretLogOut]? = nil,
+                machines: [Swift.String]? = nil,
+                name: Swift.String,
+                note: Swift.String? = nil,
+                version: Swift.Int? = nil,
+                versions: [Components.Schemas.SecretVersionOut]? = nil
+            ) {
+                self.access = access
+                self.createdAt = createdAt
+                self.createdBy = createdBy
+                self.expired = expired
+                self.expiresAt = expiresAt
+                self.keys = keys
+                self.kind = kind
+                self.log = log
+                self.machines = machines
+                self.name = name
+                self.note = note
+                self.version = version
+                self.versions = versions
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case access
+                case createdAt = "created_at"
+                case createdBy = "created_by"
+                case expired
+                case expiresAt = "expires_at"
+                case keys
+                case kind
+                case log
+                case machines
+                case name
+                case note
+                case version
+                case versions
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SecretVersionOut`.
+        internal struct SecretVersionOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SecretVersionOut/at`.
+            internal var at: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SecretVersionOut/expires_at`.
+            internal var expiresAt: Swift.String?
+            /// where it was stored from
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretVersionOut/machine`.
+            internal var machine: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SecretVersionOut/status`.
+            internal var status: Swift.String
+            /// handle
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretVersionOut/stored_by`.
+            internal var storedBy: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SecretVersionOut/version`.
+            internal var version: Swift.Int
+            /// Creates a new `SecretVersionOut`.
+            ///
+            /// - Parameters:
+            ///   - at:
+            ///   - expiresAt:
+            ///   - machine: where it was stored from
+            ///   - status:
+            ///   - storedBy: handle
+            ///   - version:
+            internal init(
+                at: Swift.String,
+                expiresAt: Swift.String? = nil,
+                machine: Swift.String? = nil,
+                status: Swift.String,
+                storedBy: Swift.String? = nil,
+                version: Swift.Int
+            ) {
+                self.at = at
+                self.expiresAt = expiresAt
+                self.machine = machine
+                self.status = status
+                self.storedBy = storedBy
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case at
+                case expiresAt = "expires_at"
+                case machine
+                case status
+                case storedBy = "stored_by"
+                case version
             }
         }
         /// - Remark: Generated from `#/components/schemas/StartUpload`.

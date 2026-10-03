@@ -13,11 +13,16 @@ struct IntegrationsSection: View {
     @State private var integrations: [BoardV1.Integration] = []
     @State private var failure: String?
     @State private var missing = false
+    @State private var canEdit = false
 
     var body: some View {
         if !missing {
             Section {
-                ForEach(Integrations.ordered(integrations), id: \.id) { IntegrationRow(integration: $0) }
+                ForEach(Integrations.ordered(integrations), id: \.id) { i in
+                    IntegrationRow(integration: i, canEdit: canEdit) { change in
+                        try await apply(change, to: i)
+                    }
+                }
                 if integrations.isEmpty && failure == nil {
                     Text("None yet.").foregroundStyle(.secondary)
                 }
@@ -40,6 +45,7 @@ struct IntegrationsSection: View {
         do {
             guard let ws = try await model.workspaceID(v1) else { return }
             integrations = try await v1.integrations(in: ws)
+            canEdit = model.canEditAgents
             failure = nil
         } catch let e as BoardV1.Failure where e.status == 404 {
             missing = true                              // a core from before API v1
@@ -49,7 +55,50 @@ struct IntegrationsSection: View {
     }
 }
 
+extension IntegrationsSection {
+    /// Adds or removes it on a machine, then follows the list until the node says so (up to a minute).
+    func apply(_ change: Integrations.Change, to i: BoardV1.Integration) async throws {
+        guard let api = model.api else { return }
+        let v1 = BoardV1(api)
+        guard let ws = try await model.workspaceID(v1) else { return }
+        switch change {
+        case .add(let machine): try await v1.install(i.id, on: machine, in: ws)
+        case .remove(let machine): try await v1.remove(i.id, from: machine, in: ws)
+        }
+        for _ in 0..<20 {
+            try? await Task.sleep(for: .seconds(3))
+            guard let fresh = try? await v1.integrations(in: ws) else { continue }
+            integrations = fresh
+            if let now = fresh.first(where: { $0.id == i.id }), Integrations.done(change, now) { return }
+        }
+    }
+}
+
 enum Integrations {
+    /// What an owner can do to an extension on a machine.
+    enum Change: Equatable {
+        case add(String)
+        case remove(String)
+    }
+
+    /// Whether the list shows a change through: running there, or gone from there.
+    static func done(_ change: Change, _ i: BoardV1.Integration) -> Bool {
+        let running = Set((i.nodes ?? []).filter { $0.state == "running" }.compactMap(\.machine))
+        switch change {
+        case .add(let m): return running.contains(m)
+        case .remove(let m): return !running.contains(m)
+        }
+    }
+
+    /// Machines with the app it drives but not the extension: "Blender is installed on studio".
+    static func couldAdd(_ i: BoardV1.Integration) -> [String] { i.couldAdd ?? [] }
+
+    /// Machines it runs on, to remove it from.
+    static func installedOn(_ i: BoardV1.Integration) -> [String] {
+        var seen = Set<String>()
+        return (i.nodes ?? []).compactMap(\.machine).filter { seen.insert($0).inserted }
+    }
+
     /// Ones that need you first, then ready ones, then the rest, each by name.
     static func ordered(_ list: [BoardV1.Integration]) -> [BoardV1.Integration] {
         func rank(_ i: BoardV1.Integration) -> Int {
@@ -123,8 +172,12 @@ struct IntegrationRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     let integration: BoardV1.Integration
+    var canEdit = false
+    var change: (Integrations.Change) async throws -> Void = { _ in }
     @State private var signingIn = false
     @State private var signInProblem: String?
+    @State private var working: String?
+    @State private var removing: String?
 
     var body: some View {
         HStack(alignment: .top, spacing: Space.m) {
@@ -141,6 +194,11 @@ struct IntegrationRow: View {
                 if let signInProblem {
                     Text(signInProblem).font(.caption).foregroundStyle(Tone.needsYou)
                 }
+                if let working {
+                    Text(working).font(.caption).foregroundStyle(.secondary)
+                } else if canEdit, !Integrations.couldAdd(integration).isEmpty {
+                    addSuggestion
+                }
             }
             Spacer(minLength: Space.s)
             if let path = Integrations.signInPath(integration), !Integrations.signInMachines(integration).isEmpty {
@@ -148,6 +206,53 @@ struct IntegrationRow: View {
             }
         }
         .accessibilityElement(children: .contain)
+        .contextMenu {
+            if canEdit {
+                ForEach(Integrations.installedOn(integration), id: \.self) { m in
+                    Button("Remove from \(m)", role: .destructive) { removing = m }
+                }
+            }
+        }
+        .confirmationDialog("Remove \(integration.name) from \(removing ?? "")?", isPresented: Binding(
+            get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
+            if let m = removing {
+                Button("Remove", role: .destructive) { Task { await run(.remove(m), "Removing from \(m)…") } }
+            }
+        } message: {
+            Text("Its node stops it and turns it off there. Agents on that machine lose its tools; it can be added again.")
+        }
+    }
+
+    /// "Blender is installed on studio: Add". Viewing its results needs nothing; this lets agents there use it.
+    private var addSuggestion: some View {
+        let machines = Integrations.couldAdd(integration)
+        return HStack(spacing: Space.s) {
+            Text("Installed on \(machines.joined(separator: ", ")); add it for the agents there?")
+                .font(.caption).foregroundStyle(.secondary)
+            if machines.count == 1 {
+                Button("Add") { Task { await run(.add(machines[0]), "Adding on \(machines[0])…") } }
+                    .buttonStyle(.borderless).font(.caption.weight(.semibold))
+                    .accessibilityLabel("Add \(integration.name) on \(machines[0])")
+            } else {
+                Menu("Add") {
+                    ForEach(machines, id: \.self) { m in
+                        Button("On \(m)") { Task { await run(.add(m), "Adding on \(m)…") } }
+                    }
+                }
+                .menuStyle(.button).buttonStyle(.borderless).font(.caption.weight(.semibold)).fixedSize()
+            }
+        }
+    }
+
+    private func run(_ what: Integrations.Change, _ label: String) async {
+        working = label
+        defer { working = nil }
+        do {
+            try await change(what)
+            signInProblem = nil
+        } catch {
+            signInProblem = "Didn't go through: \(error.localizedDescription)"
+        }
     }
 
     /// Sign In: on the one machine running it, or a choice of them. The node makes the link, which

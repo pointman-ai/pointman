@@ -33,6 +33,21 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /extensions`.
     /// - Remark: Generated from `#/paths//extensions/get(listExtensions)`.
     func listExtensions(_ input: Operations.ListExtensions.Input) async throws -> Operations.ListExtensions.Output
+    /// Extensions Detect
+    ///
+    /// For nodes: each extension's detect paths by platform, so a node can say what it could add.
+    ///
+    /// - Remark: HTTP `GET /extensions/detect`.
+    /// - Remark: Generated from `#/paths//extensions/detect/get(extensionsDetect)`.
+    func extensionsDetect(_ input: Operations.ExtensionsDetect.Input) async throws -> Operations.ExtensionsDetect.Output
+    /// Extension Package
+    ///
+    /// An extension's package as core ships it: its folder as a .tar.gz, its SHA-256 in `X-MB-SHA256`
+    /// and version in `X-MB-Version`. A node installs from it, after checking the hash.
+    ///
+    /// - Remark: HTTP `GET /extensions/{ext}/package`.
+    /// - Remark: Generated from `#/paths//extensions/{ext}/package/get(extensionPackage)`.
+    func extensionPackage(_ input: Operations.ExtensionPackage.Input) async throws -> Operations.ExtensionPackage.Output
     /// Github Status
     ///
     /// Whether GitHub is connected, and what to give GitHub to connect a repo.
@@ -237,6 +252,43 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/integrations`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/get(listIntegrations)`.
     func listIntegrations(_ input: Operations.ListIntegrations.Input) async throws -> Operations.ListIntegrations.Output
+    /// Install Extension
+    ///
+    /// Add an extension to a machine (owners and admins): its node fetches the package from core,
+    /// checks it, installs it in its own folder and starts it. Follow the returned request.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{ext}/install`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/install/post(installExtension)`.
+    func installExtension(_ input: Operations.InstallExtension.Input) async throws -> Operations.InstallExtension.Output
+    /// Remove Extension
+    ///
+    /// Stop an extension on a machine and turn it off there (owners and admins).
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{ext}/remove`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/remove/post(removeExtension)`.
+    func removeExtension(_ input: Operations.RemoveExtension.Input) async throws -> Operations.RemoveExtension.Output
+    /// List Machines
+    ///
+    /// Machines that sent a key for secrets: approved, waiting, or with a new key to approve.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/machines`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/get(listMachines)`.
+    func listMachines(_ input: Operations.ListMachines.Input) async throws -> Operations.ListMachines.Output
+    /// Approve Machine
+    ///
+    /// Approve a machine's key, so secrets can be sealed to it: only the key whose fingerprint you
+    /// compared. Owners and admins; audited.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/machines/{machine}/approve`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/approve/post(approveMachine)`.
+    func approveMachine(_ input: Operations.ApproveMachine.Input) async throws -> Operations.ApproveMachine.Output
+    /// Reject Machine
+    ///
+    /// Refuse a machine's key: nothing is sealed to it. Owners and admins; audited.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/machines/{machine}/reject`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/reject/post(rejectMachine)`.
+    func rejectMachine(_ input: Operations.RejectMachine.Input) async throws -> Operations.RejectMachine.Output
     /// List Members
     ///
     /// People and agents in the workspace, people first, each with their role and whether they're
@@ -344,6 +396,35 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/search`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/search/get(search)`.
     func search(_ input: Operations.Search.Input) async throws -> Operations.Search.Output
+    /// List Secrets
+    ///
+    /// The workspace's vault, the latest used first, each with its last few uses (never a value).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/secrets`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/get(listSecrets)`.
+    func listSecrets(_ input: Operations.ListSecrets.Input) async throws -> Operations.ListSecrets.Output
+    /// Get Secret
+    ///
+    /// An item, with its log of every use (never a value).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/secrets/{name}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{name}/get(getSecret)`.
+    func getSecret(_ input: Operations.GetSecret.Input) async throws -> Operations.GetSecret.Output
+    /// Remove Access
+    ///
+    /// Take someone off an item's list: they can't use it from now on.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/secrets/{name}/access/{handle}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{name}/access/{handle}/delete(removeAccess)`.
+    func removeAccess(_ input: Operations.RemoveAccess.Input) async throws -> Operations.RemoveAccess.Output
+    /// Revoke Secret
+    ///
+    /// Nothing can use it any more: every version's seals go and its list empties. Returns where its
+    /// versions were saved as files, so those can be dealt with too.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/secrets/{name}/revoke`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{name}/revoke/post(revokeSecret)`.
+    func revokeSecret(_ input: Operations.RevokeSecret.Input) async throws -> Operations.RevokeSecret.Output
     /// Get Thread
     ///
     /// A thread, with what's unread for you and where you've read to.
@@ -447,6 +528,31 @@ extension APIProtocol {
     /// - Remark: Generated from `#/paths//extensions/get(listExtensions)`.
     internal func listExtensions(headers: Operations.ListExtensions.Input.Headers = .init()) async throws -> Operations.ListExtensions.Output {
         try await listExtensions(Operations.ListExtensions.Input(headers: headers))
+    }
+    /// Extensions Detect
+    ///
+    /// For nodes: each extension's detect paths by platform, so a node can say what it could add.
+    ///
+    /// - Remark: HTTP `GET /extensions/detect`.
+    /// - Remark: Generated from `#/paths//extensions/detect/get(extensionsDetect)`.
+    internal func extensionsDetect(headers: Operations.ExtensionsDetect.Input.Headers = .init()) async throws -> Operations.ExtensionsDetect.Output {
+        try await extensionsDetect(Operations.ExtensionsDetect.Input(headers: headers))
+    }
+    /// Extension Package
+    ///
+    /// An extension's package as core ships it: its folder as a .tar.gz, its SHA-256 in `X-MB-SHA256`
+    /// and version in `X-MB-Version`. A node installs from it, after checking the hash.
+    ///
+    /// - Remark: HTTP `GET /extensions/{ext}/package`.
+    /// - Remark: Generated from `#/paths//extensions/{ext}/package/get(extensionPackage)`.
+    internal func extensionPackage(
+        path: Operations.ExtensionPackage.Input.Path,
+        headers: Operations.ExtensionPackage.Input.Headers = .init()
+    ) async throws -> Operations.ExtensionPackage.Output {
+        try await extensionPackage(Operations.ExtensionPackage.Input(
+            path: path,
+            headers: headers
+        ))
     }
     /// Github Status
     ///
@@ -880,6 +986,89 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Install Extension
+    ///
+    /// Add an extension to a machine (owners and admins): its node fetches the package from core,
+    /// checks it, installs it in its own folder and starts it. Follow the returned request.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{ext}/install`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/install/post(installExtension)`.
+    internal func installExtension(
+        path: Operations.InstallExtension.Input.Path,
+        headers: Operations.InstallExtension.Input.Headers = .init(),
+        body: Operations.InstallExtension.Input.Body
+    ) async throws -> Operations.InstallExtension.Output {
+        try await installExtension(Operations.InstallExtension.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Remove Extension
+    ///
+    /// Stop an extension on a machine and turn it off there (owners and admins).
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{ext}/remove`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/remove/post(removeExtension)`.
+    internal func removeExtension(
+        path: Operations.RemoveExtension.Input.Path,
+        headers: Operations.RemoveExtension.Input.Headers = .init(),
+        body: Operations.RemoveExtension.Input.Body
+    ) async throws -> Operations.RemoveExtension.Output {
+        try await removeExtension(Operations.RemoveExtension.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// List Machines
+    ///
+    /// Machines that sent a key for secrets: approved, waiting, or with a new key to approve.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/machines`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/get(listMachines)`.
+    internal func listMachines(
+        path: Operations.ListMachines.Input.Path,
+        headers: Operations.ListMachines.Input.Headers = .init()
+    ) async throws -> Operations.ListMachines.Output {
+        try await listMachines(Operations.ListMachines.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Approve Machine
+    ///
+    /// Approve a machine's key, so secrets can be sealed to it: only the key whose fingerprint you
+    /// compared. Owners and admins; audited.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/machines/{machine}/approve`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/approve/post(approveMachine)`.
+    internal func approveMachine(
+        path: Operations.ApproveMachine.Input.Path,
+        headers: Operations.ApproveMachine.Input.Headers = .init(),
+        body: Operations.ApproveMachine.Input.Body
+    ) async throws -> Operations.ApproveMachine.Output {
+        try await approveMachine(Operations.ApproveMachine.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Reject Machine
+    ///
+    /// Refuse a machine's key: nothing is sealed to it. Owners and admins; audited.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/machines/{machine}/reject`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/reject/post(rejectMachine)`.
+    internal func rejectMachine(
+        path: Operations.RejectMachine.Input.Path,
+        headers: Operations.RejectMachine.Input.Headers = .init()
+    ) async throws -> Operations.RejectMachine.Output {
+        try await rejectMachine(Operations.RejectMachine.Input(
+            path: path,
+            headers: headers
+        ))
+    }
     /// List Members
     ///
     /// People and agents in the workspace, people first, each with their role and whether they're
@@ -1114,6 +1303,69 @@ extension APIProtocol {
         try await search(Operations.Search.Input(
             path: path,
             query: query,
+            headers: headers
+        ))
+    }
+    /// List Secrets
+    ///
+    /// The workspace's vault, the latest used first, each with its last few uses (never a value).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/secrets`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/get(listSecrets)`.
+    internal func listSecrets(
+        path: Operations.ListSecrets.Input.Path,
+        headers: Operations.ListSecrets.Input.Headers = .init()
+    ) async throws -> Operations.ListSecrets.Output {
+        try await listSecrets(Operations.ListSecrets.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Get Secret
+    ///
+    /// An item, with its log of every use (never a value).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/secrets/{name}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{name}/get(getSecret)`.
+    internal func getSecret(
+        path: Operations.GetSecret.Input.Path,
+        query: Operations.GetSecret.Input.Query = .init(),
+        headers: Operations.GetSecret.Input.Headers = .init()
+    ) async throws -> Operations.GetSecret.Output {
+        try await getSecret(Operations.GetSecret.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Remove Access
+    ///
+    /// Take someone off an item's list: they can't use it from now on.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/secrets/{name}/access/{handle}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{name}/access/{handle}/delete(removeAccess)`.
+    internal func removeAccess(
+        path: Operations.RemoveAccess.Input.Path,
+        headers: Operations.RemoveAccess.Input.Headers = .init()
+    ) async throws -> Operations.RemoveAccess.Output {
+        try await removeAccess(Operations.RemoveAccess.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Revoke Secret
+    ///
+    /// Nothing can use it any more: every version's seals go and its list empties. Returns where its
+    /// versions were saved as files, so those can be dealt with too.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/secrets/{name}/revoke`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{name}/revoke/post(revokeSecret)`.
+    internal func revokeSecret(
+        path: Operations.RevokeSecret.Input.Path,
+        headers: Operations.RevokeSecret.Input.Headers = .init()
+    ) async throws -> Operations.RevokeSecret.Output {
+        try await revokeSecret(Operations.RevokeSecret.Input(
+            path: path,
             headers: headers
         ))
     }
