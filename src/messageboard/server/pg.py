@@ -734,7 +734,8 @@ CREATE TABLE IF NOT EXISTS vault_items (
     created_at double precision NOT NULL,
     note text,
     revoked_at double precision,
-    revoked_by text
+    revoked_by text,
+    workspace_id bigint NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS vault_access (
     item text NOT NULL REFERENCES vault_items(name),
@@ -866,6 +867,7 @@ CREATE TABLE IF NOT EXISTS github_ci (
 -- columns added after a table was first made, for databases made before them (a column goes in its
 -- table above, in SQLite's order, and here)
 ALTER TABLE uploads ADD COLUMN IF NOT EXISTS workspace_id bigint;
+ALTER TABLE vault_items ADD COLUMN IF NOT EXISTS workspace_id bigint NOT NULL DEFAULT 1;
 
 CREATE OR REPLACE FUNCTION mb_now() RETURNS double precision LANGUAGE sql VOLATILE AS $$
     SELECT extract(epoch FROM clock_timestamp())::double precision

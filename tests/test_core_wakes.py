@@ -177,8 +177,10 @@ def test_a_reseal_never_replaces_a_seal_already_there(tmp_path, monkeypatch):
     monkeypatch.setattr(vault, "get", lambda conn, sid: {"status": "ready"})
     monkeypatch.setattr(vault, "machines", lambda conn, s: ["studio", "laptop"])
     monkeypatch.setattr(vault, "machine_keys", lambda conn, ms: {m: "k" for m in ms})
-    conn.execute("PRAGMA foreign_keys = OFF")     # a seal with no secret row: only add_seals is under test
-    conn.execute("INSERT INTO secret_seals (secret_id, machine, sealed) VALUES (1, 'studio', 'the real one')")
-    assert vault.add_seals(conn, 1, {"studio": "forged", "laptop": "new"}) == ["laptop", "studio"]
+    scene = db.ensure_member(conn, "scene", "Scene", "agent", None)     # a bare secret: only add_seals is under test
+    sid = conn.execute("INSERT INTO secrets (shared_by, machine, recipients, status, created_at) "
+                       "VALUES (?, 'studio', '[]', 'ready', 0) RETURNING id", (scene,)).fetchone()[0]
+    conn.execute("INSERT INTO secret_seals (secret_id, machine, sealed) VALUES (?, 'studio', 'the real one')", (sid,))
+    assert vault.add_seals(conn, sid, {"studio": "forged", "laptop": "new"}) == ["laptop", "studio"]
     assert dict(conn.execute("SELECT machine, sealed FROM secret_seals").fetchall()) == \
         {"studio": "the real one", "laptop": "new"}
