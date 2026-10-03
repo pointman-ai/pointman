@@ -250,3 +250,19 @@ def test_extensions_catalogue_workspace_view_and_request_kinds(env):
     # an extension's command kinds are request kinds; a made-up one isn't
     assert c.post("/api/requests", json={"kind": "resolve.render", "params": {}}, headers=james).status_code == 200
     assert c.post("/api/requests", json={"kind": "nope.render", "params": {}}, headers=james).status_code == 400
+
+
+def test_rate_limits(env, monkeypatch):
+    from messageboard.server.v1 import common
+    c, james = env["client"], env["james"]
+    monkeypatch.setattr(common, "LIMITS", {"app": (0.001, 3.0), "agent": (0.001, 3.0), "node": (0.001, 3.0)})
+    monkeypatch.setattr(common, "FAILED_AUTH", (0.001, 2.0))
+    common._buckets.clear()
+    codes = [c.get("/v1/me", headers=james).status_code for _ in range(4)]
+    assert codes == [200, 200, 200, 429]
+    r = c.get("/v1/me", headers=james)
+    assert r.json()["error"]["code"] == "rate_limited" and int(r.headers["retry-after"]) >= 1
+    # guessing tokens: limited per address
+    bad = {"Authorization": "Bearer not-a-token"}
+    assert [c.get("/v1/me", headers=bad).status_code for _ in range(3)] == [401, 401, 429]
+    common._buckets.clear()

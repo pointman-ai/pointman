@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -31,9 +32,40 @@ CODES = {400: "invalid_request", 401: "unauthenticated", 403: "forbidden", 404: 
 
 
 class ApiError(Exception):
-    def __init__(self, status: int, code: str, message: str):
+    def __init__(self, status: int, code: str, message: str, headers: dict[str, str] | None = None):
         super().__init__(message)
-        self.status, self.code, self.message = status, code, message
+        self.status, self.code, self.message, self.headers = status, code, message, headers
+
+
+# ---------------------------------------------------------------- rate limits
+
+# requests a second, and the burst a token may spend at once, by what the token is
+LIMITS = {"app": (10.0, 60.0), "agent": (10.0, 60.0), "node": (50.0, 200.0)}
+FAILED_AUTH = (0.5, 20.0)        # per client address: a token can't be guessed by trying many
+_buckets: dict[tuple, list[float]] = {}
+
+
+def take(key: tuple, rate: float, burst: float) -> float:
+    """Spend one from key's bucket (refilled at `rate` a second, up to `burst`): 0 if allowed, else
+    the seconds until one is free. In memory, so per core process (enough while core runs one)."""
+    now = time.monotonic()
+    tokens, at = _buckets.get(key, [burst, now])
+    tokens = min(burst, tokens + (now - at) * rate)
+    if tokens < 1:
+        _buckets[key] = [tokens, now]
+        return (1 - tokens) / rate
+    _buckets[key] = [tokens - 1, now]
+    if len(_buckets) > 50_000:            # forget idle keys rather than grow without end
+        for k in [k for k, (_, t) in _buckets.items() if now - t > 600][:25_000]:
+            _buckets.pop(k, None)
+    return 0.0
+
+
+def limited(key: tuple, rate: float, burst: float, what: str) -> None:
+    wait = take(key, rate, burst)
+    if wait:
+        raise ApiError(429, "rate_limited", f"too many {what}: try again in {wait:.1f} s",
+                       {"Retry-After": str(max(1, round(wait)))})
 
 
 def not_found(what: str) -> ApiError:
@@ -62,7 +94,9 @@ def install_errors(app: FastAPI) -> None:
 
     @app.exception_handler(ApiError)
     async def api_error(_, e: ApiError):
-        return body(e.status, e.code, e.message)
+        r = body(e.status, e.code, e.message)
+        r.headers.update(e.headers or {})
+        return r
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error(_, e: StarletteHTTPException):
@@ -93,11 +127,15 @@ bearer = HTTPBearer(auto_error=False, description="An app's, a node's or an agen
 def caller(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
            c: sqlite3.Connection = Depends(conn)):
     """Whoever's token it is: an app, a node or an agent (Principal, with token_id and token_kind)."""
+    address = request.client.host if request.client else "?"
     if credentials is None:
+        limited(("unauthenticated", address), *FAILED_AUTH, "requests without a token")
         raise ApiError(401, "unauthenticated", "send Authorization: Bearer <token>")
     p = request.app.state.ctx.principal_for_token(c, credentials.credentials.strip())
     if p is None:
+        limited(("unauthenticated", address), *FAILED_AUTH, "requests with unknown tokens")
         raise ApiError(401, "unauthenticated", "that token isn't recognised (revoked?)")
+    limited(("token", p.token_id), *LIMITS.get(p.token_kind or "app", LIMITS["app"]), "requests")
     return p
 
 
