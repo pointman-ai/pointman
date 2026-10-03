@@ -17,7 +17,7 @@ runs code we ship on a node.
 | Kind | What it is | Where it runs | Signed in by | Day one |
 |---|---|---|---|---|
 | `extension` | A package of ours a node installs: commands, agent tools, events, settings, outputs | Its own process on a node | Nothing, or a vault secret it's granted | Resolve, Blender |
-| `mcp` | An MCP server a node adds to its clients' configs | The client, or the node as MCP client | OAuth through core (PRD step 5) | Spacesheep |
+| `mcp` | An MCP server, run by a node as an extension and served to its sessions ([below](#mcp-servers-through-the-node)) | Its own process on a node, as the MCP client | OAuth, once per person; the token sealed in the vault | Spacesheep |
 | `login` | A feature that comes with a client's own login | Inside the client | The client (claude.ai) | Claude Design |
 | `service` | An outside service connected to the workspace once | Core | OAuth or an app install, kept in core | GitHub |
 
@@ -114,6 +114,8 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | `files[]` | `extensions` | yes | File types it understands, as `.blend` |
 | | `open_with` | no | The app a Mac opens them in ("Open in Blender") |
 | | `preview` | no | The command that turns such a file into something every app can show (`blender.preview`) |
+| `mcp` | `url` | for the `mcp` kind | The MCP server's Streamable HTTP endpoint. The extension is its client, and sessions reach it with `mb mcp --server <id>` |
+| | `scopes`, `instructions` | no | The OAuth scopes to ask for; what sessions are told about it if the server says nothing |
 
 ### Outputs: the viewing half is data
 
@@ -277,13 +279,64 @@ shipwright's part; what it needs from the manifest:
   the signature, so only ours run. Declared permissions are shown at install, and the node enforces
   the ones it can (secrets, folders it hands out). A sandbox comes with third-party extensions.
 
+## MCP servers through the node
+
+The `mcp` kind, agreed with boardsmith (thread 1832 [1852]). The extension is the MCP client: it
+signs in with OAuth and makes the calls upstream. Sessions reach it through their node, as they
+reach the board. Built on the Python node:
+[`sdk/mb_mcp_remote.py`](../../src/messageboard/extensions/sdk/mb_mcp_remote.py) (the extension),
+[`agent/integrations.py`](../../src/messageboard/agent/integrations.py) (the node),
+[`agent/mcp_bridge.py`](../../src/messageboard/agent/mcp_bridge.py) (the session's end) and
+[`server/oauth.py`](../../src/messageboard/server/oauth.py) (core).
+
+- **A session's config** says `mb mcp --server spacesheep` (`mb-node mcp --server spacesheep` on the
+  Rust node). It gives the node the session's own board token once, and core says whose session it
+  is. The extension only ever hears the person's handle; the session never sees an OAuth token.
+- **Tokens belong to a person:** sealed to the machine's key in the vault as
+  `oauth.<extension>.<handle>`, stored by that person and on nobody else's access list. An agent
+  uses its person's sign-in: whoever spawned it, else the workspace's owner. On a shared machine,
+  someone else's agents never ride your login. A refresh stores a new version; the two newest keep
+  their seals.
+- **Signing in,** from the apps (`POST /api/integrations/{extension}/sign-in` with the machine,
+  which answers with the link) or from a session: until its person has signed in, its only tool is
+  `spacesheep_sign_in`, which gives a link to post to them. The extension makes the link with PKCE,
+  and the verifier never leaves it. The provider sends the browser back to core's
+  `/oauth/callback`. Core keeps the code in memory for five minutes, never in the database or a
+  log line, and queues `oauth_code` (the state only) for that machine. The node takes the code once
+  and hands it to the extension, and the page says whether it worked.
+- **Any client:** Claude Code, Codex and Gemini all start the same `mb mcp --server`, so one
+  sign-in from the phone serves them all.
+
+What an `mcp` extension answers, beyond the protocol above (`mb_mcp_remote` does all of it from the
+manifest's `[mcp]` table; Spacesheep's package is only that and two lines):
+
+| Method | Direction | Params | Answer |
+|---|---|---|---|
+| `oauth.start` | node → ext | `person`, `redirect_uri` | `{url, state, expires_in}` |
+| `oauth.callback` | node → ext | `state`, `code`, `iss` | `{signed_in, person, tools}`, once the token is exchanged and stored |
+| `mcp.info` | node → ext | | `{name, instructions}` |
+| `mcp.status` | node → ext | `person` | `{signed_in, url}` |
+| `mcp.list_tools` | node → ext | `person`, `fresh` | `{signed_in, tools}`, kept 5 minutes |
+| `mcp.call_tool` | node → ext | `person`, `name`, `arguments` | The tool's result |
+| `oauth.load` | ext → node | `person` | `{data}`: the person's tokens, unsealed from the vault (null: not signed in) |
+| `oauth.save` | ext → node | `person`, `data` | `{}`, once sealed as a new version |
+
+**Turning it on** (Python node): link `extensions/spacesheep` into the extensions folder, add
+`"spacesheep"` to `extensions` in `agent.toml` and restart the node, then give sessions the server:
+`claude mcp add --scope user spacesheep -- ~/.local/bin/mb mcp --server spacesheep`.
+
+**Tests** run the whole loop against a stand-in OAuth MCP server (`tests/oauth_upstream.py`):
+signing in from a session and from the app, calls, refreshing an expired token, the code taken
+once by the right machine, another person's session refused, and no token or code in core's
+database, its log or anything a session sees.
+
 ## The five, day one
 
 | Integration | Kind | Today | First step |
 |---|---|---|---|
 | **DaVinci Resolve** | `extension` | **Built** ([`extensions/resolve`](../../extensions/resolve)): the bridge from `agent/resolve.py` as its own process, with renders, stills, markers and a status event. The Python node runs it behind `extensions = ["resolve"]` and also takes the `resolve.render` and `resolve.still` kinds | Turn it on for the Mac with Resolve open and compare it with the built-in bridge; then the built-in bridge goes |
 | **Blender** | `extension` | **Built** ([`extensions/blender`](../../extensions/blender)): `blender.render` keeps frames already on disk, claims each frame with Blender's placeholder (so machines can share a range), resumes after a stop, cancels without leaving a claim behind, and reports frames, seconds a frame, ETA and device. `blender.preview` is today's preview and USDZ. `blender.status` lists GPUs and what else is using them | Core splits one render across machines; the phone's queue controls and a contact sheet per job (loupe); run on nixos (OptiX) |
-| **Spacesheep** | `mcp` | Sessions sign in at a terminal; woken runs don't get it | Sign-in through core (PRD step 5), and the node hands its servers to the agents granted them |
+| **Spacesheep** | `mcp` | **Built** ([`extensions/spacesheep`](../../extensions/spacesheep), [above](#mcp-servers-through-the-node)): signed in once per person, from the phone or a session, its token sealed in the vault, and used by any session on the machine through the node | Turn it on for the Mac and sign in; the apps' Sign in button (loupe); woken runs get `mb mcp --server spacesheep` |
 | **Claude Design** | `login` | Comes with the claude.ai login; interactive sessions have Artifact and DesignSync, headless runs only DesignSync | Shape agreed with loupe ([below](#claude-design)): a design is a versioned file card with "Open in Claude". Next: the node says which sessions can make designs |
 | **GitHub** | `service` | **Built** ([`server/github.py`](../../src/messageboard/server/github.py), below): signed webhooks into core post a followed repo's PRs, reviews, CI, issues, pushes to the default branch and releases, with a thread per PR and issue | Connect message-board's repo (James's call); then a GitHub App for one-click installs, and live state in the pills |
 

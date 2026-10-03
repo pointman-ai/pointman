@@ -238,6 +238,37 @@ class Client:
     def secret_seal(self, secret_id: int, machine: str) -> dict:
         return self._call("GET", f"/api/agent/secrets/{secret_id}/seal", params={"machine": machine})
 
+    # OAuth sign-in for integrations (server/oauth.py): codes once, tokens only sealed
+
+    def oauth_person(self, token: str) -> dict:
+        return self._call("POST", "/api/agent/oauth/person", json={"token": token}, retries=2)
+
+    def oauth_state(self, *, state: str, extension: str, person: str, machine: str,
+                    started_by: str | None = None) -> dict:
+        return self._call("POST", "/api/agent/oauth/states", json={"state": state, "extension": extension,
+                                                                   "person": person, "machine": machine,
+                                                                   "started_by": started_by})
+
+    def oauth_code(self, state: str, machine: str) -> dict:
+        return self._call("POST", "/api/agent/oauth/code", json={"state": state, "machine": machine}, retries=1)
+
+    def oauth_tokens(self, extension: str, person: str, machine: str) -> dict | None:
+        """This machine's seal of the person's tokens, or None when they haven't signed in here."""
+        try:
+            r = self.http.get("/api/agent/oauth/tokens", params={"extension": extension, "person": person,
+                                                                 "machine": machine})
+        except httpx.TransportError as e:
+            raise ServerError(f"can't reach {self.server}: {e}") from e
+        if r.status_code == 404:
+            return None
+        if r.status_code >= 400:
+            raise ServerError(f"GET /api/agent/oauth/tokens -> {r.status_code}: {r.text[:300]}")
+        return r.json()
+
+    def oauth_new_tokens(self, extension: str, person: str, machine: str) -> dict:
+        return self._call("POST", "/api/agent/oauth/tokens", json={"extension": extension, "person": person,
+                                                                   "machine": machine})
+
     def update_request(self, rid: int, **fields) -> dict:
         return self._call("PATCH", f"/api/requests/{rid}", json=fields)
 

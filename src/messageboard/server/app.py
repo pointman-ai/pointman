@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_registry, audit, avatars, board, commands, db, decisions, github, mcp_tools, pins, push, registry, routing, search, sessions, skill, spawning, stream, telemetry, usage, v1, vault, waking
+from . import admin, agent_registry, audit, avatars, board, commands, db, decisions, github, mcp_tools, oauth, pins, push, registry, routing, search, sessions, skill, spawning, stream, telemetry, usage, v1, vault, waking
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -193,6 +193,47 @@ class VaultRedeemIn(BaseModel):
     ticket: str
     machine: str
     command: str = ""
+
+
+class OAuthPersonIn(BaseModel):
+    token: str
+
+
+class OAuthStateIn(BaseModel):
+    state: str
+    extension: str
+    person: str
+    machine: str
+    started_by: str | None = None
+
+
+class OAuthCodeIn(BaseModel):
+    state: str
+    machine: str
+
+
+class OAuthTokensIn(BaseModel):
+    extension: str
+    person: str
+    machine: str
+
+
+class SignInIn(BaseModel):
+    machine: str
+    wait: float = Field(20, ge=0, le=30)
+
+
+class _NoOAuthCodes(logging.Filter):
+    """Access log lines for /oauth/callback without their query: the code is never written down."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) > 2 and str(args[2]).startswith("/oauth/callback"):
+            record.args = (*args[:2], "/oauth/callback", *args[3:])
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_NoOAuthCodes())
 
 
 class HeartbeatIn(BaseModel):
@@ -456,6 +497,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     _c.close()
     github.migrate(db_path)     # repos channels follow, deliveries handled (github.py)
     agent_registry.migrate(db_path)     # each agent's settings (agent_registry.py)
+    oauth.migrate(db_path)      # sign-ins under way (oauth.py)
     storage = from_env(data_dir)
     secret = load_secret(data_dir)
     upload_dir = data_dir / "uploads"
@@ -1726,6 +1768,163 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if sealed is None:
             raise HTTPException(404, f"it isn't sealed for {body.machine}")
         return {"secret_id": s["id"], "sealed": sealed}
+
+    # OAuth sign-in for integrations (oauth.py): the node's extension makes the link and keeps the
+    # verifier; core only says where the code goes back to, and hands it over once
+
+    def _member_or_404(conn, handle: str):
+        m = board.member_by_handle(conn, handle.lstrip("@"))
+        if m is None:
+            raise HTTPException(404, f"no member @{handle}")
+        return m
+
+    @app.post("/api/agent/oauth/person")
+    def oauth_person(body: OAuthPersonIn, p: Principal = Depends(agent), conn=Depends(get_db)):
+        """Whose a session on this node is, from the session's own token: the member, and the person
+        whose sign-ins it uses."""
+        q = principal_for_token(conn, body.token)
+        if q is None:
+            raise HTTPException(404, "unknown token")
+        return {"member": q.handle, "person": board.member(conn, oauth.person_of(conn, q.member_id))["handle"]}
+
+    @app.post("/api/agent/oauth/states")
+    def oauth_state(body: OAuthStateIn, p: Principal = Depends(agent), conn=Depends(get_db)):
+        """The node's extension made a sign-in link with this state, for this person, on this machine."""
+        person_row = _member_or_404(conn, body.person)
+        started = board.member_by_handle(conn, body.started_by.lstrip("@")) if body.started_by else None
+        try:
+            with db.transaction(conn):
+                oauth.register(conn, state=body.state, extension=body.extension, machine=body.machine,
+                               person_id=person_row["id"], started_by=started["id"] if started else None)
+                audit.by(conn, p, "oauth.sign_in", f"{body.extension}@{body.machine}",
+                         {"person": person_row["handle"], "started_by": started["handle"] if started else None})
+        except oauth.OAuthError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"ok": True}
+
+    @app.post("/api/agent/oauth/code")
+    def oauth_take_code(body: OAuthCodeIn, p: Principal = Depends(agent), conn=Depends(get_db)):
+        """The code the provider sent back, once, to the machine whose sign-in it is."""
+        try:
+            code, iss = oauth.take_code(conn, body.state, body.machine)
+        except oauth.OAuthError as e:
+            raise HTTPException(404, str(e)) from e
+        return {"code": code, "iss": iss}
+
+    @app.get("/api/agent/oauth/tokens")
+    def oauth_tokens(extension: str, person: str, machine: str, p: Principal = Depends(agent),
+                     conn=Depends(get_db)):
+        """This machine's seal of a person's tokens for an extension (404: not signed in here)."""
+        person_row = _member_or_404(conn, person)
+        try:
+            got = oauth.tokens_seal(conn, extension=extension, person_id=person_row["id"], machine=machine)
+        except oauth.OAuthError as e:
+            raise HTTPException(400, str(e)) from e
+        if got is None:
+            raise HTTPException(404, f"@{person_row['handle']} isn't signed in to {extension} on {machine}")
+        with db.transaction(conn):
+            vault.log(conn, "run", secret=vault.get(conn, got[0]), member_id=person_row["id"], machine=machine,
+                      detail=f"{extension}, by its node")
+        return {"secret_id": got[0], "sealed": got[1]}
+
+    @app.post("/api/agent/oauth/tokens")
+    def oauth_new_tokens(body: OAuthTokensIn, p: Principal = Depends(agent), conn=Depends(get_db)):
+        """A new version of a person's tokens (a sign-in or a refresh): its id, and the key to seal
+        it to; the node then hands over the seal (PUT /api/agent/secrets/{id})."""
+        person_row = _member_or_404(conn, body.person)
+        try:
+            with db.transaction(conn):
+                sid = oauth.new_tokens(conn, extension=body.extension, person_id=person_row["id"],
+                                       machine=body.machine)
+                oauth.forget_old_versions(conn, body.extension, person_row["id"])
+                vault.log(conn, "stored", secret=vault.get(conn, sid), member_id=person_row["id"],
+                          machine=body.machine, detail=f"{body.extension} sign-in, by its node")
+        except (oauth.OAuthError, board.BoardError) as e:
+            raise HTTPException(400, str(e)) from e
+        return {"secret_id": sid, "keys": vault.machine_keys(conn, [body.machine], formats=True)}
+
+    @app.post("/api/integrations/{extension}/sign-in")
+    async def start_sign_in(extension: str, body: SignInIn, p: Principal = Depends(viewer)):
+        """Sign in to an integration on a machine (Spacesheep): its node makes the link. Returns the
+        request, with `url` to open once the node has made it (within `wait` seconds)."""
+        person(p)
+
+        def queue() -> int:
+            c = db.connect(db_path)
+            try:
+                oauth.check_extension(extension)
+                t = db.now()
+                with db.transaction(c):
+                    return c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at,
+                                                              updated_at) VALUES ('oauth_start', ?, ?, ?, ?, ?, ?)""",
+                                     (db.dumps({"extension": extension, "person": p.handle, "started_by": p.handle}),
+                                      p.handle, p.member_id, body.machine, t, t)).lastrowid
+            finally:
+                c.close()
+
+        try:
+            rid = await asyncio.to_thread(queue)
+        except oauth.OAuthError as e:
+            raise HTTPException(400, str(e)) from e
+        req = await _request_when_done(rid, body.wait)
+        return {"request_id": rid, "status": req["status"], "message": req["message"],
+                "url": (db.loads(req["result"], {}) or {}).get("url")}
+
+    async def _request_when_done(rid: int, wait: float):
+        def get():
+            c = db.connect(db_path)
+            try:
+                return c.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
+            finally:
+                c.close()
+
+        deadline = time.monotonic() + wait
+        while True:
+            req = await asyncio.to_thread(get)
+            if req["status"] in ("done", "failed", "cancelled") or time.monotonic() >= deadline:
+                return req
+            await asyncio.sleep(0.4)
+
+    @app.get("/oauth/callback", response_class=HTMLResponse, include_in_schema=False)
+    async def oauth_callback(state: str = "", code: str = "", iss: str | None = None, error: str | None = None,
+                             error_description: str | None = None):
+        """Where a provider sends the person back after they sign in. The code goes to the machine
+        that started it, from memory; this page then says how it went."""
+        if error:
+            return _sign_in_page("Sign-in didn't finish", error_description or error, ok=False)
+
+        def hand_over():
+            c = db.connect(db_path)
+            try:
+                with db.transaction(c):
+                    return oauth.callback(c, state, code, iss)
+            finally:
+                c.close()
+
+        try:
+            out = await asyncio.to_thread(hand_over)
+        except oauth.OAuthError as e:
+            return _sign_in_page("Sign-in didn't finish", str(e), ok=False)
+        req = await _request_when_done(out["request_id"], oauth.CALLBACK_WAIT)
+        name = out["extension"].capitalize()
+        if req["status"] == "done":
+            return _sign_in_page(f"Signed in to {name}",
+                                 f"@{out['person']}'s agents on {out['machine']} can use it now. You can close this.")
+        if req["status"] == "failed":
+            return _sign_in_page("Sign-in didn't finish", req["message"] or "the machine couldn't finish it", ok=False)
+        return _sign_in_page(f"Finishing on {out['machine']}…",
+                             f"{out['machine']} hasn't finished signing in yet (is it on?). You can close this.")
+
+    def _sign_in_page(title: str, text: str, ok: bool = True) -> HTMLResponse:
+        from html import escape
+
+        mark = "✓" if ok else "!"
+        return HTMLResponse(f"""<!doctype html><meta charset="utf-8"><meta name="viewport"
+content="width=device-width,initial-scale=1"><title>{escape(title)}</title><style>body{{font:16px/1.5 -apple-system,
+system-ui,sans-serif;max-width:28rem;margin:18vh auto;padding:0 1.5rem;color:#1d1d1f}}@media(prefers-color-scheme:
+dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div class="m">{mark}</div>
+<h1>{escape(title)}</h1><p>{escape(text)}</p>""", status_code=200 if ok else 400,
+                            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
     # the vault, for people (the apps): names, access, versions and every use, never a value
 

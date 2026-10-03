@@ -19,6 +19,9 @@ def test_the_list(env, monkeypatch):  # noqa: F811
     assert {"extensions": [".blend"], "open_with": "Blender", "preview": "blender.preview"} in first["blender"]["files"]
     assert "sequence" in first["blender"]["outputs"]
     assert first["github"]["state"] == "not_connected" and first["claude_design"]["kind"] == "login"
+    sheep = first["spacesheep"]
+    assert sheep["kind"] == "mcp" and sheep["detail"]["server"] == "https://mcp.spacesheep.dev/mcp"
+    assert sheep["detail"]["sign_in"] == "/api/integrations/spacesheep/sign-in"
 
     # a Python node: Blender as an extension, Resolve through its built-in bridge
     info = {"hostname": "studio", "resolve": {"connected": True, "project": "Loft Video"},

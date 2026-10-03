@@ -94,8 +94,10 @@ class NodeExtensions:
             if ext_id == "resolve":                 # Resolve's goes through the daemon's Resolve thread
                 continue
             try:
-                self.hosts[ext_id] = ExtensionHost(find(Path(cfg.extensions_dir), ext_id), node=cfg.name,
-                                                   machine=cfg.name, state_dir=state_dir, env=env)
+                host = ExtensionHost(find(Path(cfg.extensions_dir), ext_id), node=cfg.name, machine=cfg.name,
+                                     state_dir=state_dir, env=env)
+                if host.manifest.mcp is None:       # an MCP server's (spacesheep) is integrations.py's
+                    self.hosts[ext_id] = host
             except (ExtensionError, ValueError) as e:      # not installed, or a bad manifest
                 log.warning("extension %s can't start: %s", ext_id, e)
 

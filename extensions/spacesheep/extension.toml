@@ -1,0 +1,24 @@
+# Spacesheep's MCP server, signed in once per person and used by any of their sessions through the
+# node (`mb mcp --server spacesheep`). The OAuth token is sealed in the vault, never in a file.
+# Format: docs/dev/extensions.md.
+
+[extension]
+id = "spacesheep"
+name = "Spacesheep"
+version = "0.1.0"
+publisher = "aurelio"
+summary = "Publish pages and sites to Spacesheep from any agent, signed in once from the phone."
+node = ">=0.1,<1"
+platforms = ["macos-arm64", "macos-x86_64", "linux-x86_64", "linux-arm64"]
+
+[run]
+command = ["python", "-m", "mb_spacesheep"]
+runtime = "python3.12"
+
+[permissions]
+network = true
+
+[mcp]
+url = "https://mcp.spacesheep.dev/mcp"
+scopes = ["spacesheep:read", "spacesheep:write", "offline_access"]
+instructions = "Spacesheep publishes pages and sites: use it to share HTML pages and docs at a URL."

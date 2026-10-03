@@ -88,7 +88,8 @@ def find(extensions_dir: Path, ext_id: str) -> Path:
 class ExtensionHost:
     def __init__(self, root: Path, *, node: str, machine: str, state_dir: Path, settings: dict | None = None,
                  env: dict[str, str] | None = None, on_event: Callable[[str, dict], None] | None = None,
-                 secrets: Callable[[str], str] | None = None, node_version: str = "0.1.0"):
+                 secrets: Callable[[str], str] | None = None, node_version: str = "0.1.0",
+                 methods: dict[str, Callable[[dict], Any]] | None = None):
         self.root = Path(root)
         self.manifest: Manifest = load(self.root)
         self.id = self.manifest.extension.id
@@ -102,6 +103,7 @@ class ExtensionHost:
         self.extra_env = env or {}
         self.on_event = on_event
         self.secrets = secrets           # opens a vault secret by name (the node's vault)
+        self.methods = methods or {}     # more the extension may ask the node (an mcp extension's oauth.load)
         self.events: dict[str, dict] = {}
         self.state = "off"           # off | starting | running | failed
         self.error: str | None = None
@@ -263,15 +265,18 @@ class ExtensionHost:
     def _answer(self, msg: dict) -> None:
         method, p = msg["method"], msg.get("params") or {}
         try:
-            if method != "secret.get":
+            if method in self.methods:
+                reply = {"result": self.methods[method](p)}
+            elif method != "secret.get":
                 raise ExtensionError(f"no method {method}")
-            name = str(p.get("name", ""))
-            if name not in self.manifest.permissions.secrets:
-                raise ExtensionError(f"{self.id} may not use the secret {name!r}: it isn't in its permissions")
-            if self.secrets is None:
-                raise ExtensionError("this node can't open secrets for extensions")
-            reply = {"result": {"value": self.secrets(name)}}
-            log.info("extension %s used the secret %s", self.id, name)
+            else:
+                name = str(p.get("name", ""))
+                if name not in self.manifest.permissions.secrets:
+                    raise ExtensionError(f"{self.id} may not use the secret {name!r}: it isn't in its permissions")
+                if self.secrets is None:
+                    raise ExtensionError("this node can't open secrets for extensions")
+                reply = {"result": {"value": self.secrets(name)}}
+                log.info("extension %s used the secret %s", self.id, name)
         except Exception as e:  # noqa: BLE001 - the extension gets the reason, never a value
             reply = {"error": {"code": -32000, "message": str(e)}}
         try:
@@ -389,6 +394,12 @@ class ExtensionHost:
                 return True
             time.sleep(0.05)
         return False
+
+    def call(self, method: str, params: dict, *, timeout: float = 30, start_timeout: float = 30) -> Any:
+        """One of the extension's own methods beyond commands (an mcp extension's `mcp.call_tool`)."""
+        if not self.wait_ready(start_timeout):
+            raise ExtensionError(f"{self.id} isn't running: {self.error or 'starting'}", retry=True)
+        return self._request(method, params, timeout=timeout)
 
     def change_settings(self, settings: dict) -> None:
         self.settings = settings

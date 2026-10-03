@@ -5,7 +5,8 @@ Settings › Integrations shows, and what tells an app how to show a file (loupe
   the stream and from the Python nodes' heartbeats, and each node's latest status.
 - **service** (GitHub): connected to core or not, and which repos the workspace's channels follow.
 - **login** (Claude Design): comes with a person's claude.ai login; nothing to install.
-- **mcp** (Spacesheep): an MCP server the nodes' sessions use.
+- **mcp** (Spacesheep): an MCP server a node runs as an extension for its sessions, signed in once
+  per person (docs/dev/extensions.md, "MCP servers through the node").
 """
 
 from __future__ import annotations
@@ -101,12 +102,17 @@ def list_integrations(request: Request, w: Workspace = Depends(workspace), c: sq
         e = m.extension
         nodes = _extension_nodes(request, c, w, e.id)
         outputs = sorted({str(o) for cmd in m.commands for o in cmd.outputs})
+        detail = {"version": e.version, "platforms": list(e.platforms), "settings": m.settings,
+                  "commands": [cmd.kind for cmd in m.commands]}
+        if m.mcp is not None:
+            # signed in once per person, on a machine whose node runs it: the link comes back from
+            # POST /api/integrations/{id}/sign-in {"machine": …}
+            detail.update(server=m.mcp.url, sign_in=f"/api/integrations/{e.id}/sign-in")
         out.append(IntegrationOut(
-            id=e.id, kind="extension", name=e.name, summary=e.summary,
+            id=e.id, kind="mcp" if m.mcp is not None else "extension", name=e.name, summary=e.summary,
             state="ready" if any(n.state == "running" for n in nodes) else "available", nodes=nodes,
-            outputs=outputs, files=[IntegrationFilesOut(**f.model_dump()) for f in m.files],
-            detail={"version": e.version, "platforms": list(e.platforms), "settings": m.settings,
-                    "commands": [cmd.kind for cmd in m.commands]}))
+            outputs=outputs,
+            files=[IntegrationFilesOut(**f.model_dump()) for f in m.files], detail=detail))
 
     connected = bool(github.webhook_secret())
     follows = [{"repo": r["repo"], "channel": encode("channel", r["channel_id"]), "since": iso(r["created_at"])}
@@ -131,10 +137,4 @@ def list_integrations(request: Request, w: Workspace = Depends(workspace), c: sq
                 "needs": "an interactive Claude Code session signed in to claude.ai: resident agents have "
                          "one; headless runs can't make designs",
                 "design_system": "the apps' tokens, once someone runs /design-sync"}))
-    out.append(IntegrationOut(
-        id="spacesheep", kind="mcp", name="Spacesheep",
-        summary="Publish pages and docs as spaces people can comment on.",
-        state="unknown", outputs=["page"],
-        detail={"server": "https://mcp.spacesheep.dev/mcp",
-                "sign_in": "on each node, from the apps (PRD step 5)"}))
     return out

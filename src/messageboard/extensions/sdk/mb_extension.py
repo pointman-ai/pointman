@@ -86,6 +86,7 @@ class Extension:
         self.settings: dict = {}
         self.node: dict = {}
         self._handlers: dict[str, Callable[[Job], Any]] = {}
+        self._methods: dict[str, Callable[[dict], Any]] = {}
         self._on_start: list[Callable[[], None]] = []
         self._on_settings: list[Callable[[dict], None]] = []
         self._periodic: dict[str, list[list]] = {}     # lane -> [[interval, fn, next_due], ...]
@@ -105,6 +106,14 @@ class Extension:
 
         def register(fn):
             self._handlers[kind] = fn
+            return fn
+        return register
+
+    def method(self, name: str):
+        """Answer one of the node's requests beyond commands (an `mcp` extension's `mcp.call_tool`).
+        Each runs on a thread of its own, so a slow one never holds up the rest."""
+        def register(fn):
+            self._methods[name] = fn
             return fn
         return register
 
@@ -146,6 +155,10 @@ class Extension:
         """A vault secret this extension may use (one of permissions.secrets), opened by the node
         when it's needed. Never kept in settings or on disk."""
         return self._call("secret.get", {"name": name}, timeout)["value"]
+
+    def request(self, method: str, params: dict, timeout: float = 30) -> dict:
+        """Ask the node something (`oauth.load`); raises RuntimeError with its reason."""
+        return self._call(method, params, timeout)
 
     def _call(self, method: str, params: dict, timeout: float) -> dict:
         rid = f"x{next(self._calls)}"
@@ -258,6 +271,15 @@ class Extension:
             fn(self.settings)
         return {}
 
+    def _answer(self, fn: Callable[[dict], Any], params: dict, rid) -> None:
+        try:
+            result = fn(params)
+            if rid is not None:
+                self._send({"jsonrpc": "2.0", "id": rid, "result": result})
+        except Exception as e:  # noqa: BLE001
+            if rid is not None:
+                self._send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": str(e)}})
+
     def run(self) -> None:
         """Answer the node until it says shutdown or closes stdin."""
         methods = {"initialize": self._initialize, "command.start": self._start, "command.cancel": self._cancel,
@@ -278,6 +300,10 @@ class Extension:
                     slot[1] = msg.get("result")
                     slot[2] = (msg.get("error") or {}).get("message") if "error" in msg else None
                     slot[0].set()
+                continue
+            if method in self._methods:
+                threading.Thread(target=self._answer, args=(self._methods[method], msg.get("params") or {}, rid),
+                                 name=f"method-{method}", daemon=True).start()
                 continue
             fn = methods.get(method)
             if fn is None:

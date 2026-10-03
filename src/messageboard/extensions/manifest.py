@@ -148,6 +148,15 @@ class Files(_Strict):
         return v
 
 
+class Mcp(_Strict):
+    """An MCP server the extension brings (the `mcp` kind): it signs in with OAuth and makes the
+    calls upstream; sessions reach it through the node (`mb mcp --server <id>`)."""
+    url: str = Field(pattern=r"^https?://", description="the server's Streamable HTTP endpoint")
+    scopes: list[str] = Field(default=[], description="OAuth scopes to ask for; none: what the server says")
+    instructions: str | None = Field(default=None, max_length=2000,
+                                     description="what sessions are told about it, if the server says nothing")
+
+
 class Manifest(_Strict):
     extension: Extension
     run: Run
@@ -159,6 +168,7 @@ class Manifest(_Strict):
     tools: list[Tool] = []
     events: list[Event] = []
     files: list[Files] = []
+    mcp: Mcp | None = None
 
     @field_validator("settings")
     @classmethod

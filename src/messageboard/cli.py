@@ -340,7 +340,14 @@ def cmd_wake(args) -> None:
 
 
 def cmd_mcp(args) -> None:
-    """The board's tools for this session, served locally (agent/mcp_local.py): Claude Code starts this."""
+    """The board's tools for this session, served locally (agent/mcp_local.py): Claude Code starts this.
+    With --server, one of this machine's extensions' MCP servers instead, through its node
+    (agent/mcp_bridge.py)."""
+    if args.server:
+        from .agent import mcp_bridge
+
+        mcp_bridge.run(args.server)
+        return
     from .agent import mcp_local
 
     mcp_local.run()
@@ -866,6 +873,8 @@ def main(argv: list[str] | None = None) -> None:
 
     mc = sub.add_parser("mcp", help="the board's tools for one session, served on this machine (prototype; "
                                     "Claude Code starts it)")
+    mc.add_argument("--server", help="an extension's MCP server through this machine's node instead, as "
+                                     "spacesheep (signed in once per person; the token stays with the node)")
     mc.set_defaults(func=cmd_mcp)
 
     po = sub.add_parser("post", help="post a message (as the Mac, or --token)")
