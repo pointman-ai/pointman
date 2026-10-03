@@ -345,6 +345,7 @@ def test_files_uploads_and_posting_them(env):
     shown = post["files"][0]
     assert shown["kind"] == "image" and shown["size"] == len(data) and shown["thumb_url"].endswith("&w=640")
     assert shown["name"] == "loft.png" and shown["number"] == 1 and shown["url"].startswith("/media/")
+    assert [(r["role"], r["sha256"], r["size"]) for r in shown["renditions"]] == [("image", up["sha256"], len(data))]
     assert c.get(f"/v1/workspaces/ws_1/files/{f['id']}", headers=scene).json()["name"] == "loft.png"
     assert c.get(f"/v1/workspaces/ws_1/files/{f['id']}", headers=editor).status_code == 404
     # nobody attaches a file they can't see

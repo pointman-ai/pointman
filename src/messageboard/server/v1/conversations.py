@@ -17,7 +17,7 @@ from ..renditions import RESIZABLE
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, workspace
 from .models import (Answer, AnswerOut, AnswerResult, AttachedFileOut, AuthorOut, ChannelOut, DecisionOut, EditPost,
                      InboxItem, InboxPage, LastPostOut, NeedsYouItem, NewChannel, NewDM, NewPost, NewThread, Page, PinOut,
-                     PostOut, ReactionOut, ReadThrough, SearchOut, SyncOut, ThreadChanges, ThreadOut, ThreadRef)
+                     PostOut, ReactionOut, ReadThrough, RenditionOut, SearchOut, SyncOut, ThreadChanges, ThreadOut, ThreadRef)
 
 router = APIRouter()
 IDEMPOTENT_SECONDS = 86400
@@ -75,7 +75,8 @@ def attached_file(asset_id: int, title: str, kind: str, v: dict | None) -> Attac
         size=main["size"] if main else None, width=main["width"] if main else None,
         height=main["height"] if main else None, duration=main["duration"] if main else None,
         url=main["url"] if main else None, thumb_url=screen(shown) if shown else None,
-        stream_url=main.get("stream_url") if main else None, page_url=v["page_url"] if v else None)
+        stream_url=main.get("stream_url") if main else None, page_url=v["page_url"] if v else None,
+        renditions=[RenditionOut(**{k: f.get(k) for k in RenditionOut.model_fields}) for f in files])
 
 
 def attached(c: sqlite3.Connection, ctx, message_ids: list[int]) -> dict[int, list[AttachedFileOut]]:

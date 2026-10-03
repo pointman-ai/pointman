@@ -107,6 +107,8 @@ class AttachedFileOut(BaseModel):
                                   "video's poster")
     stream_url: str | None = Field(None, description="big media in the bucket: straight from it")
     page_url: str | None = Field(None, description="a page (HTML): where it opens, sandboxed")
+    renditions: list["RenditionOut"] = Field([], description="every file of that version (the original, "
+                                             "thumb, poster, proxy, waveform…), each with its sha256 for caches")
 
 
 class ReactionOut(BaseModel):
@@ -520,3 +522,4 @@ class NoteChanges(BaseModel):
 EventOut.model_rebuild()
 EventPage.model_rebuild()
 SearchOut.model_rebuild()
+AttachedFileOut.model_rebuild()
