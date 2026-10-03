@@ -216,12 +216,14 @@ class Client:
 
     # secrets (vault.py): the board only ever sees them sealed
 
-    def put_machine_key(self, machine: str, public_key: str) -> dict:
-        return self._call("PUT", "/api/agent/machine-key", json={"machine": machine, "public_key": public_key},
-                          retries=1)
+    def put_machine_key(self, machine: str, public_key: str, opens: list[str] | None = None) -> dict:
+        return self._call("PUT", "/api/agent/machine-key", retries=1,
+                          json={"machine": machine, "public_key": public_key, "opens": opens or []})
 
-    def machine_keys(self, machines: list[str]) -> dict[str, str]:
-        return self._call("GET", "/api/agent/machine-keys", params={"machines": ",".join(machines)})
+    def machine_keys(self, machines: list[str]) -> dict[str, dict]:
+        """{machine: {"key": …, "opens": [...]}}; a board from before formats sends bare keys (v1)."""
+        got = self._call("GET", "/api/agent/machine-keys", params={"machines": ",".join(machines), "formats": "true"})
+        return {m: v if isinstance(v, dict) else {"key": v, "opens": ["v1"]} for m, v in got.items()}
 
     def put_secret(self, secret_id: int, seals: dict[str, str], info: dict) -> dict:
         return self._call("PUT", f"/api/agent/secrets/{secret_id}", json={"seals": seals, "info": info})

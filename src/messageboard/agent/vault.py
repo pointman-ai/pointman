@@ -4,11 +4,15 @@ The Mac reads the file a session names, seals it to each machine that may open i
 machine a recipient's session runs on writes it where that session asks. The board holds only
 sealed bytes, and what comes back to an agent is names, sizes and paths, never a value.
 
-Sealing: an ephemeral X25519 key agreed with the machine's key, HKDF-SHA256, then
-ChaCha20-Poly1305 with the secret's id as associated data (a seal can't pass for another secret).
+Sealing is age (age-encryption.org/v1) to the machine's X25519 key, with the secret's id inside
+what's sealed and checked on opening (a seal can't pass for another secret). The machine's key is
+the same either way: age's X25519 keys are ours, written in bech32. Machines that don't say they
+open age still get the format before it ("v1": an ephemeral X25519 key agreed with the machine's
+key, HKDF-SHA256, then ChaCha20-Poly1305 with the secret's id as associated data), and both open.
 """
 
 import base64
+import functools
 import hashlib
 import json
 import os
@@ -27,6 +31,7 @@ MAX_BYTES = 64 * 1024
 ENV_LINE = re.compile(r"^(\s*(?:export\s+)?)([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
 _INFO = b"messageboard secret v1"
 _RAW = (serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+_AGE = b"age-encryption.org/v1\n"
 
 
 class SecretError(Exception):
@@ -62,13 +67,62 @@ def fingerprint(public: str) -> str:
     return "-".join(h[i:i + 4] for i in range(0, 16, 4))
 
 
+def opens() -> list[str]:
+    """The sealed formats this machine opens, for the board to choose what to seal to it."""
+    try:
+        import pyrage  # noqa: F401
+    except ImportError:
+        return ["v1"]
+    return ["v1", "age"]
+
+
+def _bech32(hrp: str, data: bytes) -> str:
+    """BIP 173 bech32, as age writes its keys (with no length limit)."""
+    charset = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+    five, acc, bits = [], 0, 0
+    for byte in data:
+        acc, bits = (acc << 8) | byte, bits + 8
+        while bits >= 5:
+            bits -= 5
+            five.append((acc >> bits) & 31)
+    if bits:
+        five.append((acc << (5 - bits)) & 31)
+    chk = 1
+    for v in [ord(c) >> 5 for c in hrp] + [0] + [ord(c) & 31 for c in hrp] + five + [0] * 6:
+        top, chk = chk >> 25, (chk & 0x1ffffff) << 5 ^ v
+        for i, g in enumerate((0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3)):
+            chk ^= g if (top >> i) & 1 else 0
+    chk ^= 1
+    return hrp + "1" + "".join(charset[d] for d in five + [(chk >> 5 * (5 - i)) & 31 for i in range(6)])
+
+
+def age_recipient(public: str) -> str:
+    """A machine's public key (base64) as age writes it: age1…"""
+    return _bech32("age", base64.b64decode(public))
+
+
+@functools.lru_cache(maxsize=4)
+def _age_identity(raw: bytes):
+    from pyrage import x25519
+    return x25519.Identity.from_str(_bech32("age-secret-key-", raw).upper())
+
+
+def _bound(secret_id: int) -> bytes:
+    return f"messageboard secret {secret_id}\n".encode()
+
+
 def _box(shared: bytes, ephemeral: bytes, recipient: bytes) -> ChaCha20Poly1305:
     key = HKDF(algorithm=hashes.SHA256(), length=32, salt=ephemeral + recipient, info=_INFO).derive(shared)
     return ChaCha20Poly1305(key)
 
 
-def seal(payload: bytes, recipient: str, secret_id: int) -> str:
-    """payload, openable only with the private key behind `recipient` (a machine's public key)."""
+def seal(payload: bytes, recipient: str, secret_id: int, *, age: bool = False) -> str:
+    """payload, openable only with the private key behind `recipient` (a machine's public key):
+    as age when that machine opens it, otherwise the format before it."""
+    if age:
+        from pyrage import encrypt, x25519
+        return base64.b64encode(encrypt(_bound(secret_id) + payload,
+                                        [x25519.Recipient.from_str(age_recipient(recipient))])).decode()
     theirs = base64.b64decode(recipient)
     eph = X25519PrivateKey.generate()
     mine = eph.public_key().public_bytes(*_RAW)
@@ -80,6 +134,18 @@ def seal(payload: bytes, recipient: str, secret_id: int) -> str:
 
 def unseal(sealed: str, key: X25519PrivateKey, secret_id: int) -> bytes:
     raw = base64.b64decode(sealed)
+    if raw.startswith(_AGE):
+        try:
+            from pyrage import DecryptError, decrypt
+        except ImportError:
+            raise SecretError("it's sealed as age, and this machine's agent can't open age: update it") from None
+        try:
+            opened = decrypt(raw, [_age_identity(key.private_bytes_raw())])
+        except DecryptError:
+            raise SecretError("this Mac's key can't open it (was the key replaced after it was shared?)") from None
+        if not opened.startswith(_bound(secret_id)):
+            raise SecretError("that sealed copy is for another secret")
+        return opened[len(_bound(secret_id)):]
     eph, nonce, body = raw[:32], raw[32:44], raw[44:]
     try:
         return _box(key.exchange(X25519PublicKey.from_public_bytes(eph)), eph, key.public_key().public_bytes(*_RAW)) \

@@ -37,6 +37,27 @@ def test_sealed_for_one_machine_and_one_secret(tmp_path):
         vault.unseal(sealed, vault.load_key(tmp_path / "other"), 7)   # nor another machine's
 
 
+def test_sealed_as_age_for_machines_that_open_it(tmp_path):
+    import base64
+
+    from pyrage import x25519
+
+    key = vault.load_key(tmp_path / "k")
+    sealed = vault.seal(b"payload", vault.public_key(key), 7, age=True)
+    assert base64.b64decode(sealed).startswith(b"age-encryption.org/v1\n") and b"payload" not in base64.b64decode(sealed)
+    assert vault.unseal(sealed, key, 7) == b"payload"
+    with pytest.raises(vault.SecretError, match="another secret"):
+        vault.unseal(sealed, key, 8)                                  # the id inside is checked
+    with pytest.raises(vault.SecretError, match="can't open it"):
+        vault.unseal(sealed, vault.load_key(tmp_path / "other"), 7)
+    # the machine's key is the same key in age's spelling: age1… derived from ours matches age's own
+    ident = x25519.Identity.from_str(vault._bech32("age-secret-key-", key.private_bytes_raw()).upper())
+    assert str(ident.to_public()) == vault.age_recipient(vault.public_key(key))
+    assert vault.opens() == ["v1", "age"]
+    old = vault.seal(b"payload", vault.public_key(key), 7)          # the format before still opens
+    assert vault.unseal(old, key, 7) == b"payload"
+
+
 def test_env_variables_are_read_and_merged_without_saying_values(tmp_path):
     src = tmp_path / ".env"
     src.write_text(f"# keys\nexport OPENAI_API_KEY={KEY}\nOTHER='x y'\nMULTI=\"a\n")
@@ -298,6 +319,38 @@ def test_a_new_machine_waits_for_a_person_to_approve_its_key(board):
     assert c.get("/api/agent/secrets/2/seal", params={"machine": "linux"}, headers=linux_token).status_code == 200
 
 
+def test_each_machine_gets_the_sealed_format_its_agent_opens(board):
+    import base64
+    import sqlite3
+
+    c, s, home, tid, james = board["c"], board["s"], board["home"], board["tid"], board["james"]
+    studio = board["agent"]()                                         # today's agent: opens age
+    # an agent from before formats says nothing, so it keeps getting v1
+    old_token = make_token(board["data"], "old", "agent")
+    old_key = vault.load_key(home / "old.key")
+    c.put("/api/agent/machine-key", headers=old_token, json={"machine": "old", "public_key": vault.public_key(old_key)})
+    c.post("/api/machines/approve", headers=james, json={"machine": "old"})
+    keys = c.get("/api/agent/machine-keys", params={"machines": "studio,old", "formats": "true"},
+                 headers=board["mac"]).json()
+    assert keys["studio"]["opens"] == ["v1", "age"] and keys["old"]["opens"] == ["v1"]
+    assert isinstance(c.get("/api/agent/machine-keys", params={"machines": "old"}, headers=board["mac"]).json()["old"],
+                      str)                                            # old agents still get bare keys
+    conn = sqlite3.connect(board["data"] / "board.db")
+    editor_id = conn.execute("SELECT id FROM members WHERE handle = 'editor'").fetchone()[0]
+    conn.execute("UPDATE members SET machine = 'old' WHERE id = ?", (editor_id,))
+    conn.commit()
+    _env(home / "a" / ".env")
+    timer = threading.Timer(0.5, studio.poll_requests)
+    timer.start()
+    call(c, s["scene"], "share_secret", path=str(home / "a" / ".env"), keys=["OPENAI_API_KEY"], to=["@editor"],
+         thread_id=tid, wait_seconds=15)
+    timer.join()
+    seals = dict(conn.execute("SELECT machine, sealed FROM secret_seals WHERE secret_id = 1").fetchall())
+    assert base64.b64decode(seals["studio"]).startswith(b"age-encryption.org/v1")
+    assert not base64.b64decode(seals["old"]).startswith(b"age-encryption.org/v1")
+    assert vault.unseal(seals["old"], old_key, 1) and vault.unseal(seals["studio"], studio.secret_key, 1)
+
+
 def test_a_new_key_for_a_known_machine_needs_approving_again(board):
     c, james = board["c"], board["james"]
     board["agent"]()
@@ -365,7 +418,8 @@ def test_older_databases_keep_their_secrets_and_keys(tmp_path):
                        .replace("""    updated_at REAL NOT NULL,
     approved_key TEXT,                       -- the key secrets are sealed to, once a person approves it
     approved_at REAL,
-    approved_by TEXT
+    approved_by TEXT,
+    opens TEXT NOT NULL DEFAULT ''          -- sealed formats its agent opens ("v1,age"); '' = v1 only
 );""", "    updated_at REAL NOT NULL\n);"))
     key = vault.public_key(vault.load_key(tmp_path / "k"))
     conn.execute("INSERT INTO machine_keys VALUES ('Mac', ?, 'mac', 1)", (key,))
@@ -378,6 +432,7 @@ def test_older_databases_keep_their_secrets_and_keys(tmp_path):
     db.init(tmp_path / "board.db")
     conn = db.connect(tmp_path / "board.db")
     assert conn.execute("SELECT approved_key FROM machine_keys").fetchone()[0] == key
+    assert conn.execute("SELECT opens FROM machine_keys").fetchone()[0] == ""     # v1 until its agent says
     assert [r["notnull"] for r in conn.execute("PRAGMA table_info(secrets)") if r["name"] == "expires_at"] == [0]
     assert conn.execute("SELECT expires_at FROM secrets").fetchone()[0] == 2
     assert conn.execute("SELECT COUNT(*) FROM secret_seals").fetchone()[0] == 1

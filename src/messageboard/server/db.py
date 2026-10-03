@@ -292,7 +292,8 @@ CREATE TABLE IF NOT EXISTS machine_keys (
     updated_at REAL NOT NULL,
     approved_key TEXT,                       -- the key secrets are sealed to, once a person approves it
     approved_at REAL,
-    approved_by TEXT
+    approved_by TEXT,
+    opens TEXT NOT NULL DEFAULT ''          -- sealed formats its agent opens ("v1,age"); '' = v1 only
 );
 CREATE TABLE IF NOT EXISTS secrets (
     id INTEGER PRIMARY KEY,
@@ -496,6 +497,8 @@ def migrate(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE machine_keys ADD COLUMN {col}")
         conn.execute("UPDATE machine_keys SET approved_key = public_key, approved_at = updated_at, "
                      "approved_by = 'in use before approvals'")
+    if "opens" not in _columns(conn, "machine_keys"):
+        conn.execute("ALTER TABLE machine_keys ADD COLUMN opens TEXT NOT NULL DEFAULT ''")
     if any(r["name"] in ("expires_at", "channel_id") and r["notnull"]
            for r in conn.execute("PRAGMA table_info(secrets)")):
         # a secret lasts until revoked unless it was stored with an expiry, and a vault item needn't

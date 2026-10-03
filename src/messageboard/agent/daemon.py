@@ -676,7 +676,7 @@ class Agent:
         """This machine's key for secrets (made on first run), its public half on the board."""
         try:
             key = vault.load_key(STATE_DIR / "secret.key")
-            out = self.client.put_machine_key(self.cfg.name, vault.public_key(key))
+            out = self.client.put_machine_key(self.cfg.name, vault.public_key(key), vault.opens())
             self.secret_key = key
         except ServerError as e:
             log.warning("secrets: %s", e)
@@ -698,7 +698,7 @@ class Agent:
                 path = vault.resolve(str(params.get("path", "")), params.get("cwd"))
                 payload, info = vault.read(path, params.get("keys") or None)
                 keys = self.client.machine_keys(params.get("machines") or [self.cfg.name])
-                seals = {m: vault.seal(payload, pub, sid) for m, pub in keys.items()}
+                seals = {m: vault.seal(payload, k["key"], sid, age="age" in k["opens"]) for m, k in keys.items()}
                 posted = self.client.put_secret(sid, seals, info)
                 self._finish(req, "done", f"Shared {info['name']}", {"message_id": posted.get("message_id")})
             elif req["kind"] == "secret_reseal":
@@ -706,7 +706,8 @@ class Agent:
                 keys = self.client.machine_keys([m for m in params.get("machines") or [] if m != self.cfg.name])
                 if not keys:
                     raise vault.SecretError("none of those machines is approved for secrets")
-                kept = self.client.add_seals(sid, {m: vault.seal(payload, pub, sid) for m, pub in keys.items()})
+                kept = self.client.add_seals(sid, {m: vault.seal(payload, k["key"], sid, age="age" in k["opens"])
+                                                   for m, k in keys.items()})
                 self._finish(req, "done", "Sealed for " + ", ".join(kept.get("machines") or []))
             else:
                 path = vault.resolve(str(params.get("path", "")), params.get("cwd"))

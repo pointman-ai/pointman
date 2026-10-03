@@ -179,6 +179,7 @@ class ClaimIn(BaseModel):
 class MachineKeyIn(BaseModel):
     machine: str
     public_key: str
+    opens: list[str] = []                    # sealed formats its agent opens; none said = v1 only
 
 
 class SecretSealsIn(BaseModel):
@@ -1555,7 +1556,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             raise HTTPException(400, "a machine name and its X25519 public key")
         try:
             with db.transaction(conn):
-                out, ask = vault.set_machine_key(conn, machine, body.public_key, p.name)
+                out, ask = vault.set_machine_key(conn, machine, body.public_key, p.name, body.opens[:8])
                 if ask:
                     owner = db.owner_member(conn)
                     what = "sent a new key" if out["status"] == "changed" else "wants to join the vault"
@@ -1606,8 +1607,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return {"ok": True}
 
     @app.get("/api/agent/machine-keys")
-    def get_machine_keys(machines: str, p: Principal = Depends(agent), conn=Depends(get_db)):
-        return vault.machine_keys(conn, [m for m in machines.split(",") if m])
+    def get_machine_keys(machines: str, formats: bool = False, p: Principal = Depends(agent), conn=Depends(get_db)):
+        return vault.machine_keys(conn, [m for m in machines.split(",") if m], formats=formats)
 
     @app.put("/api/agent/secrets/{sid}")
     def put_secret(sid: int, body: SecretSealsIn, p: Principal = Depends(agent), conn=Depends(get_db)):

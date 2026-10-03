@@ -84,17 +84,24 @@ def key_out(row) -> dict:
             "sent_at": row["updated_at"], "approved_at": row["approved_at"], "approved_by": row["approved_by"]}
 
 
-def set_machine_key(conn, machine: str, public_key: str, token_name: str) -> tuple[dict, bool]:
-    """The key a machine's agent sent (on every start). Returns its state, and whether it's newly
-    waiting for a person's approval (a new machine, or a new key for one)."""
+FORMATS = ("v1", "age")
+
+
+def set_machine_key(conn, machine: str, public_key: str, token_name: str,
+                    opens: list[str] | None = None) -> tuple[dict, bool]:
+    """The key a machine's agent sent (on every start), and the sealed formats it opens (an agent
+    that doesn't say opens only v1). Returns its state, and whether it's newly waiting for a
+    person's approval (a new machine, or a new key for one)."""
     fingerprint(public_key)                          # a real key, or this raises
     row = conn.execute("SELECT * FROM machine_keys WHERE machine = ?", (machine,)).fetchone()
     newly = row is None or row["public_key"] != public_key
-    conn.execute("""INSERT INTO machine_keys (machine, public_key, token_name, updated_at) VALUES (?, ?, ?, ?)
+    formats = ",".join(f for f in FORMATS if f in (opens or []))
+    conn.execute("""INSERT INTO machine_keys (machine, public_key, token_name, updated_at, opens) VALUES (?, ?, ?, ?, ?)
                     ON CONFLICT (machine) DO UPDATE SET public_key = excluded.public_key,
-                    token_name = excluded.token_name, updated_at = CASE WHEN machine_keys.public_key =
-                    excluded.public_key THEN machine_keys.updated_at ELSE excluded.updated_at END""",
-                 (machine, public_key, token_name, db.now()))
+                    token_name = excluded.token_name, opens = excluded.opens, updated_at = CASE WHEN
+                    machine_keys.public_key = excluded.public_key THEN machine_keys.updated_at
+                    ELSE excluded.updated_at END""",
+                 (machine, public_key, token_name, db.now(), formats))
     out = key_out(conn.execute("SELECT * FROM machine_keys WHERE machine = ?", (machine,)).fetchone())
     return out, newly and out["status"] != "approved"
 
@@ -133,10 +140,13 @@ def _plain(fp: str) -> str:
     return "".join(c for c in fp.upper() if c.isalnum())
 
 
-def machine_keys(conn, machines: list[str]) -> dict[str, str]:
-    """The approved keys of these machines: the only ones anything is sealed to."""
-    rows = conn.execute(f"SELECT machine, approved_key FROM machine_keys WHERE approved_key IS NOT NULL "
+def machine_keys(conn, machines: list[str], *, formats: bool = False) -> dict:
+    """The approved keys of these machines: the only ones anything is sealed to. With formats, each
+    with the sealed formats it opens: {machine: {"key": …, "opens": ["v1", "age"]}}."""
+    rows = conn.execute(f"SELECT machine, approved_key, opens FROM machine_keys WHERE approved_key IS NOT NULL "
                         f"AND machine IN ({','.join('?' * len(machines))})", machines) if machines else []
+    if formats:
+        return {r["machine"]: {"key": r["approved_key"], "opens": (r["opens"] or "v1").split(",")} for r in rows}
     return {r["machine"]: r["approved_key"] for r in rows}
 
 
