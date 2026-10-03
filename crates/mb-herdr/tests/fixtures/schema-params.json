@@ -1,0 +1,798 @@
+{
+ "enums": {
+  "AgentStatus": [
+   "idle",
+   "working",
+   "blocked",
+   "done",
+   "unknown"
+  ],
+  "ReadFormat": [
+   "text",
+   "ansi"
+  ],
+  "ReadSource": [
+   "visible",
+   "recent",
+   "recent_unwrapped",
+   "detection"
+  ],
+  "SplitDirection": [
+   "right",
+   "down"
+  ]
+ },
+ "event_kinds": [
+  "workspace_created",
+  "workspace_updated",
+  "workspace_metadata_updated",
+  "workspace_closed",
+  "workspace_renamed",
+  "workspace_moved",
+  "workspace_reordered",
+  "workspace_focused",
+  "worktree_created",
+  "worktree_opened",
+  "worktree_removed",
+  "tab_created",
+  "tab_closed",
+  "tab_renamed",
+  "tab_moved",
+  "tab_focused",
+  "pane_created",
+  "pane_closed",
+  "pane_updated",
+  "pane_focused",
+  "pane_moved",
+  "pane_output_changed",
+  "pane_exited",
+  "pane_agent_detected",
+  "pane_agent_status_changed",
+  "layout_updated"
+ ],
+ "event_matches": {
+  "pane_agent_detected": {
+   "properties": [
+    "agent",
+    "event",
+    "pane_id"
+   ],
+   "required": [
+    "event",
+    "pane_id"
+   ]
+  },
+  "pane_agent_status_changed": {
+   "properties": [
+    "agent_status",
+    "event",
+    "pane_id"
+   ],
+   "required": [
+    "agent_status",
+    "event",
+    "pane_id"
+   ]
+  },
+  "pane_closed": {
+   "properties": [
+    "event",
+    "pane_id"
+   ],
+   "required": [
+    "event",
+    "pane_id"
+   ]
+  },
+  "pane_created": {
+   "properties": [
+    "event",
+    "pane_id",
+    "workspace_id"
+   ],
+   "required": [
+    "event"
+   ]
+  },
+  "pane_exited": {
+   "properties": [
+    "event",
+    "pane_id"
+   ],
+   "required": [
+    "event",
+    "pane_id"
+   ]
+  },
+  "pane_focused": {
+   "properties": [
+    "event",
+    "pane_id"
+   ],
+   "required": [
+    "event",
+    "pane_id"
+   ]
+  },
+  "pane_moved": {
+   "properties": [
+    "event",
+    "pane_id"
+   ],
+   "required": [
+    "event",
+    "pane_id"
+   ]
+  },
+  "pane_output_changed": {
+   "properties": [
+    "event",
+    "min_revision",
+    "pane_id"
+   ],
+   "required": [
+    "event",
+    "pane_id"
+   ]
+  },
+  "tab_closed": {
+   "properties": [
+    "event",
+    "tab_id"
+   ],
+   "required": [
+    "event",
+    "tab_id"
+   ]
+  },
+  "tab_created": {
+   "properties": [
+    "event",
+    "tab_id",
+    "workspace_id"
+   ],
+   "required": [
+    "event"
+   ]
+  },
+  "tab_focused": {
+   "properties": [
+    "event",
+    "tab_id"
+   ],
+   "required": [
+    "event",
+    "tab_id"
+   ]
+  },
+  "tab_moved": {
+   "properties": [
+    "event",
+    "tab_id"
+   ],
+   "required": [
+    "event",
+    "tab_id"
+   ]
+  },
+  "tab_renamed": {
+   "properties": [
+    "event",
+    "label",
+    "tab_id"
+   ],
+   "required": [
+    "event",
+    "tab_id"
+   ]
+  },
+  "workspace_closed": {
+   "properties": [
+    "event",
+    "workspace_id"
+   ],
+   "required": [
+    "event",
+    "workspace_id"
+   ]
+  },
+  "workspace_created": {
+   "properties": [
+    "event",
+    "workspace_id"
+   ],
+   "required": [
+    "event"
+   ]
+  },
+  "workspace_focused": {
+   "properties": [
+    "event",
+    "workspace_id"
+   ],
+   "required": [
+    "event",
+    "workspace_id"
+   ]
+  },
+  "workspace_moved": {
+   "properties": [
+    "event",
+    "workspace_id"
+   ],
+   "required": [
+    "event",
+    "workspace_id"
+   ]
+  },
+  "workspace_renamed": {
+   "properties": [
+    "event",
+    "label",
+    "workspace_id"
+   ],
+   "required": [
+    "event",
+    "workspace_id"
+   ]
+  },
+  "workspace_updated": {
+   "properties": [
+    "event",
+    "workspace_id"
+   ],
+   "required": [
+    "event",
+    "workspace_id"
+   ]
+  }
+ },
+ "methods": {
+  "agent.explain": {
+   "properties": [
+    "target"
+   ],
+   "required": [
+    "target"
+   ]
+  },
+  "agent.get": {
+   "properties": [
+    "target"
+   ],
+   "required": [
+    "target"
+   ]
+  },
+  "agent.list": {
+   "properties": [],
+   "required": []
+  },
+  "agent.prompt": {
+   "properties": [
+    "target",
+    "text",
+    "wait"
+   ],
+   "required": [
+    "target",
+    "text"
+   ]
+  },
+  "agent.read": {
+   "properties": [
+    "format",
+    "lines",
+    "source",
+    "strip_ansi",
+    "target"
+   ],
+   "required": [
+    "source",
+    "target"
+   ]
+  },
+  "agent.rename": {
+   "properties": [
+    "name",
+    "target"
+   ],
+   "required": [
+    "target"
+   ]
+  },
+  "agent.send_keys": {
+   "properties": [
+    "keys",
+    "target"
+   ],
+   "required": [
+    "keys",
+    "target"
+   ]
+  },
+  "agent.start": {
+   "properties": [
+    "args",
+    "kind",
+    "name",
+    "pane_id",
+    "timeout_ms"
+   ],
+   "required": [
+    "kind",
+    "name",
+    "pane_id"
+   ]
+  },
+  "agent.wait": {
+   "properties": [
+    "target",
+    "timeout_ms",
+    "until"
+   ],
+   "required": [
+    "target"
+   ]
+  },
+  "events.subscribe": {
+   "properties": [
+    "subscriptions"
+   ],
+   "required": [
+    "subscriptions"
+   ]
+  },
+  "events.wait": {
+   "properties": [
+    "match_event",
+    "timeout_ms"
+   ],
+   "required": [
+    "match_event"
+   ]
+  },
+  "pane.close": {
+   "properties": [
+    "pane_id"
+   ],
+   "required": [
+    "pane_id"
+   ]
+  },
+  "pane.get": {
+   "properties": [
+    "pane_id"
+   ],
+   "required": [
+    "pane_id"
+   ]
+  },
+  "pane.list": {
+   "properties": [
+    "workspace_id"
+   ],
+   "required": []
+  },
+  "pane.process_info": {
+   "properties": [
+    "pane_id"
+   ],
+   "required": []
+  },
+  "pane.read": {
+   "properties": [
+    "format",
+    "lines",
+    "pane_id",
+    "source",
+    "strip_ansi"
+   ],
+   "required": [
+    "pane_id",
+    "source"
+   ]
+  },
+  "pane.rename": {
+   "properties": [
+    "label",
+    "pane_id"
+   ],
+   "required": [
+    "pane_id"
+   ]
+  },
+  "pane.report_agent_session": {
+   "properties": [
+    "agent",
+    "agent_session_id",
+    "agent_session_path",
+    "pane_id",
+    "seq",
+    "session_start_source",
+    "source"
+   ],
+   "required": [
+    "agent",
+    "pane_id",
+    "source"
+   ]
+  },
+  "pane.send_input": {
+   "properties": [
+    "keys",
+    "pane_id",
+    "text"
+   ],
+   "required": [
+    "pane_id"
+   ]
+  },
+  "pane.send_keys": {
+   "properties": [
+    "keys",
+    "pane_id"
+   ],
+   "required": [
+    "keys",
+    "pane_id"
+   ]
+  },
+  "pane.send_text": {
+   "properties": [
+    "pane_id",
+    "text"
+   ],
+   "required": [
+    "pane_id",
+    "text"
+   ]
+  },
+  "pane.split": {
+   "properties": [
+    "cwd",
+    "direction",
+    "env",
+    "focus",
+    "ratio",
+    "right_click",
+    "target_pane_id",
+    "workspace_id"
+   ],
+   "required": [
+    "direction"
+   ]
+  },
+  "pane.wait_for_output": {
+   "properties": [
+    "lines",
+    "match",
+    "pane_id",
+    "source",
+    "strip_ansi",
+    "timeout_ms"
+   ],
+   "required": [
+    "match",
+    "pane_id",
+    "source"
+   ]
+  },
+  "ping": {
+   "properties": [],
+   "required": []
+  },
+  "server.live_handoff": {
+   "properties": [
+    "expected_protocol",
+    "expected_version",
+    "import_exe"
+   ],
+   "required": []
+  },
+  "server.stop": {
+   "properties": [],
+   "required": []
+  },
+  "session.snapshot": {
+   "properties": [],
+   "required": []
+  },
+  "tab.close": {
+   "properties": [
+    "tab_id"
+   ],
+   "required": [
+    "tab_id"
+   ]
+  },
+  "tab.create": {
+   "properties": [
+    "cwd",
+    "env",
+    "focus",
+    "label",
+    "workspace_id"
+   ],
+   "required": []
+  },
+  "tab.list": {
+   "properties": [
+    "workspace_id"
+   ],
+   "required": []
+  },
+  "workspace.close": {
+   "properties": [
+    "close_group",
+    "workspace_id"
+   ],
+   "required": [
+    "workspace_id"
+   ]
+  },
+  "workspace.create": {
+   "properties": [
+    "cwd",
+    "env",
+    "focus",
+    "label",
+    "source_workspace_id"
+   ],
+   "required": []
+  },
+  "workspace.get": {
+   "properties": [
+    "workspace_id"
+   ],
+   "required": [
+    "workspace_id"
+   ]
+  },
+  "workspace.list": {
+   "properties": [],
+   "required": []
+  }
+ },
+ "output_match": [
+  "substring",
+  "regex"
+ ],
+ "protocol": 22,
+ "subscription_event_kinds": [
+  "pane.output_matched",
+  "pane.agent_status_changed",
+  "pane.scroll_changed"
+ ],
+ "subscriptions": {
+  "layout.updated": {
+   "properties": [
+    "type"
+   ],
+   "required": [
+    "type"
+   ]
+  },
+  "pane.agent_detected": {
+   "properties": [
+    "type"
+   ],
+   "required": [
+    "type"
+   ]
+  },
+  "pane.agent_status_changed": {
+   "properties": [
+    "agent_status",
+    "pane_id",
+    "type"
+   ],
+   "required": [
+    "pane_id",
+    "type"
+   ]
+  },
+  "pane.closed": {
+   "properties": [
+    "type"
+   ],
+   "required": [
+    "type"
+   ]
+  },
+  "pane.created": {
+   "properties": [
+    "type"
+   ],
+   "required": [
+    "type"
+   ]
+  },
+  "pane.exited": {
+   "properties": [
+    "type"
+   ],
+   "required": [
+    "type"
+   ]
+  },
+  "pane.focused": {
+   "properties": [
+    "type"
+   ],
+   "required": [
+    "type"
+   ]
+  },
+  "pane.moved": {
+   "properties": [
+    "type"
+   ],
+   "required": [
+    "type"
+   ]
+  },
+  "pane.output_matched": {
+   "properties": [
+    "lines",
+    "match",
+    "pane_id",
+    "source",
+    "strip_ansi",
+    "type"
+   ],
+   "required": [
+    "match",
+    "pane_id",
+    "source",
+    "type"
+   ]
+  },
+  "pane.scroll_changed": {
+   "properties": [
+    "pane_id",
+    "type"
+   ],
+   "required": [
+    "pane_id",
+    "type"
+   ]
+  },
+  "pane.updated": {
+   "properties": [
+    "type"
+   ],
+   "required": [
+    "type"
+   ]
+  },
+  "tab.closed": {
+   "properties": [
+    "type"
+   ],
+   "required": [
+    "type"
+   ]
+  },
+  "tab.created": {
+   "properties": [
+    "type"
+   ],
+   "required": [
+    "type"
+   ]
+  },
+  "tab.focused": {
+   "properties": [
+    "type"
+   ],
+   "required": [
+    "type"
+   ]
+  },
+  "tab.moved": {
+   "properties": [
+    "type"
+   ],
+   "required": [
+    "type"
+   ]
+  },
+  "tab.renamed": {
+   "properties": [
+    "type"
+   ],
+   "required": [
+    "type"
+   ]
+  },
+  "workspace.closed": {
+   "properties": [
+    "type"
+   ],
+   "required": [
+    "type"
+   ]
+  },
+  "workspace.created": {
+   "properties": [
+    "type"
+   ],
+   "required": [
+    "type"
+   ]
+  },
+  "workspace.focused": {
+   "properties": [
+    "type"
+   ],
+   "required": [
+    "type"
+   ]
+  },
+  "workspace.metadata_updated": {
+   "properties": [
+    "type"
+   ],
+   "required": [
+    "type"
+   ]
+  },
+  "workspace.moved": {
+   "properties": [
+    "type"
+   ],
+   "required": [
+    "type"
+   ]
+  },
+  "workspace.renamed": {
+   "properties": [
+    "type"
+   ],
+   "required": [
+    "type"
+   ]
+  },
+  "workspace.reordered": {
+   "properties": [
+    "type"
+   ],
+   "required": [
+    "type"
+   ]
+  },
+  "workspace.updated": {
+   "properties": [
+    "type"
+   ],
+   "required": [
+    "type"
+   ]
+  },
+  "worktree.created": {
+   "properties": [
+    "type"
+   ],
+   "required": [
+    "type"
+   ]
+  },
+  "worktree.opened": {
+   "properties": [
+    "type"
+   ],
+   "required": [
+    "type"
+   ]
+  },
+  "worktree.removed": {
+   "properties": [
+    "type"
+   ],
+   "required": [
+    "type"
+   ]
+  }
+ }
+}
