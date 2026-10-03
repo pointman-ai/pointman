@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, audit, avatars, board, commands, db, decisions, mcp_tools, pins, push, routing, search, sessions, skill, spawning, stream, telemetry, usage, v1, vault
+from . import admin, audit, avatars, board, commands, db, decisions, mcp_tools, pins, push, registry, routing, search, sessions, skill, spawning, stream, telemetry, usage, v1, vault
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -457,6 +457,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     notifier = push.from_env()
     # what the MCP tools share with the REST API (filled in as the pieces are defined)
     ctx = SimpleNamespace(db_path=db_path, data_dir=data_dir, storage=storage, changes=None)
+    # the extensions core knows, from their manifests (registry.py): their command kinds are request kinds
+    ctx.registry = registry.Registry()
     # meaning as well as words, when the search service is set (search.py, deploy/search)
     ctx.search_service = search.Service(env("SEARCH_URL")) if env("SEARCH_URL") else None
 
@@ -1460,7 +1462,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.post("/api/requests")
     def create_request(body: RequestIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        if body.kind not in REQUEST_KINDS:
+        if body.kind not in REQUEST_KINDS and body.kind not in ctx.registry.command_kinds():
             raise HTTPException(400, f"unknown request kind {body.kind!r}")
         t = db.now()
         rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, created_at, updated_at)

@@ -172,3 +172,32 @@ class AuditOut(BaseModel):
     action: str = Field(examples=["post.edit"])
     target: str = Field(examples=["post_1803"])
     detail: dict | None = None
+
+
+class ExtensionCommandOut(BaseModel):
+    kind: str = Field(examples=["resolve.render"])
+    title: str
+    outputs: list[str] = Field([], description="the kinds of output it makes, which the apps already draw")
+    cancellable: bool = False
+
+
+class ExtensionOut(BaseModel):
+    id: str = Field(examples=["resolve"])
+    name: str
+    version: str
+    summary: str | None = None
+    platforms: list[str] = []
+    commands: list[ExtensionCommandOut] = []
+    tools: list[str] = Field([], description="tools it gives agents")
+    settings: dict = Field(description="JSON Schema (type object), drawn as a form per machine")
+
+
+class ExtensionOnNodeOut(BaseModel):
+    node: str
+    machine: str | None = None
+    version: str | None = None
+    state: str | None = Field(None, description="e.g. ready | starting | failed | needs_signin")
+
+
+class WorkspaceExtensionOut(ExtensionOut):
+    nodes: list[ExtensionOnNodeOut] = Field([], description="the workspace's nodes that have it")

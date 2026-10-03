@@ -226,3 +226,27 @@ def test_a_node_on_the_stream_says_so(env):
     finally:
         streams.nodes.clear()
     assert c.get("/v1/workspaces/ws_1/nodes", headers=james).json()[0]["via"] == "http"
+
+
+def test_extensions_catalogue_workspace_view_and_request_kinds(env):
+    c, james, mac = env["client"], env["james"], env["mac"]
+    cat = {e["id"]: e for e in c.get("/v1/extensions", headers=james).json()}
+    assert {"resolve", "blender"} <= set(cat)
+    kinds = {cmd["kind"] for cmd in cat["resolve"]["commands"]}
+    assert "resolve.render" in kinds and cat["resolve"]["settings"]["type"] == "object"
+    assert all(isinstance(p, str) and "." not in p.split("-")[0] for p in cat["resolve"]["platforms"])
+    # a node on the stream with Resolve ready shows under it in the workspace's list
+    from messageboard.server import stream
+    streams = env["app"].state.streams
+    streams.nodes["c1"] = stream.Node(conn_id="c1", name="studio", machine="studio", version="0.2.0", protocol=1,
+                                      kinds=["resolve.render"], token_name="mac",
+                                      extensions=[{"id": "resolve", "version": "0.1.0", "state": "ready"}])
+    try:
+        ws = {e["id"]: e for e in c.get("/v1/workspaces/ws_1/extensions", headers=james).json()}
+        assert [(n["machine"], n["state"]) for n in ws["resolve"]["nodes"]] == [("studio", "ready")]
+        assert ws["blender"]["nodes"] == []
+    finally:
+        streams.nodes.clear()
+    # an extension's command kinds are request kinds; a made-up one isn't
+    assert c.post("/api/requests", json={"kind": "resolve.render", "params": {}}, headers=james).status_code == 200
+    assert c.post("/api/requests", json={"kind": "nope.render", "params": {}}, headers=james).status_code == 400

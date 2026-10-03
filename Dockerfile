@@ -6,6 +6,8 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --extra s3 --no-install-project
 COPY src ./src
+# the extensions core knows (registry.py): their manifests, from extensions/*/extension.toml
+COPY extensions ./extensions
 RUN uv sync --frozen --no-dev --extra s3 --no-editable
 ENV PATH="/app/.venv/bin:$PATH"
 VOLUME /data
