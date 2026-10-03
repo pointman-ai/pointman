@@ -37,7 +37,7 @@ from . import sessions as agent_sessions
 from . import usage as agent_usage
 from .client import Client, ServerError
 from .config import CACHE_DIR, MAC, STATE_DIR, AgentConfig, kind_of
-from .extensions import NodeExtensions, ResolveViaExtension
+from .extensions import NodeExtensions, ResolveViaExtension, wanted
 from .integrations import McpIntegrations
 from .publisher import Publisher
 from .resolve import ResolveBridge, ResolveUnavailable, hid_idle_seconds, snapshot_digest
@@ -86,7 +86,7 @@ class Agent:
         self.state = State(STATE_DIR / "state.db")
         self.publisher = Publisher(cfg, self.client, self.state)
         self.bridge = ResolveBridge() if cfg.resolve and ResolveBridge.installed() else None
-        if cfg.resolve and "resolve" in cfg.extensions:
+        if cfg.resolve and "resolve" in wanted(cfg, STATE_DIR):
             try:
                 self.bridge = ResolveViaExtension(cfg, STATE_DIR)
             except (ExtensionError, ValueError) as e:     # not installed, or a bad manifest
@@ -574,7 +574,7 @@ class Agent:
         if self.secret_key is not None:
             kinds += ["secret_read", "secret_save", "secret_reseal"]
         kinds += ["spawn", "despawn", "rename_agent"]
-        kinds += self.ext_jobs.kinds()
+        kinds += self.ext_jobs.kinds() + ["extension.install", "extension.remove"]
         kinds += self.integrations.kinds()
         for _ in range(20):
             req = self.client.claim(kinds, machine=self.cfg.name)
@@ -630,6 +630,8 @@ class Agent:
             self.handle_despawn(req)
         elif kind == "rename_agent":
             self.handle_rename(req)
+        elif kind in ("extension.install", "extension.remove"):
+            self.ext_jobs.manage(req)
         elif self.ext_jobs.host_for(kind) is not None:
             self.ext_jobs.submit(req)
         elif kind in ("oauth_start", "oauth_code"):       # a sign-in: waits on the extension, not here
@@ -819,6 +821,7 @@ class Agent:
             "failures": self.state.failures(5),
             "resolve": self.resolve_status if self.bridge else {"connected": False, "reason": "off"},
             "extensions": self.ext_jobs.status() + self.integrations.status(),
+            "detected": self.ext_jobs.detected(),
             "last_scan": self.last_scan, "baseline": self.baseline, "last_error": self.last_error,
             "wake": {"agents": [a.handle for a in self.waker.cfg.agents],
                      "running": [{"handle": r.handle, "run_id": r.run_id, "started": r.started}

@@ -11,8 +11,14 @@ docs/dev/extensions.md.
 
 from __future__ import annotations
 
+import hashlib
+import io
+import json
 import logging
+import re
 import shutil
+import sys
+import tarfile
 import threading
 import time
 from collections.abc import Callable
@@ -21,6 +27,7 @@ from pathlib import Path
 from PIL import Image
 
 from ..extensions.host import ExtensionError, ExtensionHost, Output, find
+from ..extensions.manifest import load
 from . import media, sequences
 from .config import AgentConfig
 from .resolve import ResolveUnavailable
@@ -79,29 +86,73 @@ class ResolveViaExtension:
         self.host.stop()
 
 
+PLATFORM = {"darwin": "macos", "linux": "linux", "win32": "windows"}.get(sys.platform, sys.platform)
+
+
+def wanted(cfg: AgentConfig, state_dir: Path) -> list[str]:
+    """The extensions this node runs: agent.toml's `extensions`, plus those added from the apps,
+    less those turned off there (kept in the node's state, extensions/enabled.json)."""
+    turned = _turned(state_dir)
+    out = [e for e in cfg.extensions if e not in turned.get("off", [])]
+    return out + [e for e in turned.get("on", []) if e not in out]
+
+
+def _turned(state_dir: Path) -> dict:
+    try:
+        return json.loads((Path(state_dir) / "extensions" / "enabled.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _turn(state_dir: Path, ext_id: str, on: bool) -> None:
+    turned = _turned(state_dir)
+    add, drop = ("on", "off") if on else ("off", "on")
+    turned[add] = sorted(set(turned.get(add, [])) | {ext_id})
+    turned[drop] = [e for e in turned.get(drop, []) if e != ext_id]
+    path = Path(state_dir) / "extensions" / "enabled.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(turned), encoding="utf-8")
+    tmp.replace(path)
+
+
 class NodeExtensions:
-    """The other extensions in agent.toml (`extensions = ["blender"]`): the node takes their
-    command kinds from the board's requests (blender.render, from the phone or an agent's tool),
-    runs each in its extension, reports progress on the request, and publishes what it made."""
+    """The node's extensions other than Resolve (`extensions = ["blender"]`, or added from the apps):
+    the node takes their command kinds from the board's requests (blender.render, from the phone or
+    an agent's tool), runs each in its extension, reports progress on the request, and publishes
+    what it made. It also installs and removes extensions when an owner asks from the apps
+    (extension.install, extension.remove), and says which ones this machine could add."""
 
     def __init__(self, cfg: AgentConfig, state_dir: Path, client, publisher, *, finish, cancelled,
                  env: dict[str, str] | None = None):
         self.cfg, self.client, self.publisher = cfg, client, publisher
+        self.state_dir, self.env = Path(state_dir), env
         self._finish, self._cancelled = finish, cancelled
         self.hosts: dict[str, ExtensionHost] = {}
         self.running: dict[int, str] = {}           # request id -> its kind, while it runs
-        for ext_id in cfg.extensions:
+        self._detect: tuple[float, dict] = (0.0, {})
+        self._started = False
+        for ext_id in wanted(cfg, state_dir):
             if ext_id == "resolve":                 # Resolve's goes through the daemon's Resolve thread
                 continue
-            try:
-                host = ExtensionHost(find(Path(cfg.extensions_dir), ext_id), node=cfg.name, machine=cfg.name,
-                                     state_dir=state_dir, env=env)
-                if host.manifest.mcp is None:       # an MCP server's (spacesheep) is integrations.py's
-                    self.hosts[ext_id] = host
-            except (ExtensionError, ValueError) as e:      # not installed, or a bad manifest
-                log.warning("extension %s can't start: %s", ext_id, e)
+            self._add(ext_id)
+
+    def _add(self, ext_id: str) -> ExtensionHost | None:
+        try:
+            host = ExtensionHost(find(Path(self.cfg.extensions_dir), ext_id), node=self.cfg.name,
+                                 machine=self.cfg.name, state_dir=self.state_dir, env=self.env)
+        except (ExtensionError, ValueError) as e:      # not installed, or a bad manifest
+            log.warning("extension %s can't start: %s", ext_id, e)
+            return None
+        if host.manifest.mcp is not None:           # an MCP server's (spacesheep) is integrations.py's
+            return None
+        self.hosts[ext_id] = host
+        if self._started:
+            host.start()
+        return host
 
     def start(self) -> None:
+        self._started = True
         for h in self.hosts.values():
             h.start()
 
@@ -117,6 +168,88 @@ class NodeExtensions:
 
     def status(self) -> list[dict]:
         return [h.status() for h in self.hosts.values()]
+
+    # ------------------------------------------------------------ adding and removing (from the apps)
+
+    def manage(self, req: dict) -> None:
+        threading.Thread(target=self._manage, args=(req,), name=f"ext-manage-{req['id']}", daemon=True).start()
+
+    def _manage(self, req: dict) -> None:
+        params = req.get("params") or {}
+        ext_id = str(params.get("id") or "")
+        try:
+            if req["kind"] == "extension.remove":
+                host = self.hosts.pop(ext_id, None)
+                if host is not None:
+                    host.stop()
+                _turn(self.state_dir, ext_id, False)
+                self._finish(req, "done", f"{ext_id} is off on {self.cfg.name}")
+                return
+            message = self.install(ext_id, str(params.get("version") or ""))
+            self._finish(req, "done", message)
+        except Exception as e:  # noqa: BLE001 - say why on the request
+            log.exception("extension request %s failed", req.get("id"))
+            self._finish(req, "failed", str(e))
+
+    def install(self, ext_id: str, version: str) -> str:
+        """Fetch the package from core, check its hash, unpack it in its own folder
+        (<extensions_dir>/<id>/<version>), turn it on and start it."""
+        if not re.fullmatch(r"[a-z][a-z0-9_]{1,31}", ext_id):
+            raise ExtensionError(f"no extension {ext_id!r}")
+        r = self.client.http.get(f"/v1/extensions/{ext_id}/package", timeout=120)
+        if r.status_code != 200:
+            raise ExtensionError(f"core didn't give the package: {r.status_code} {r.text[:200]}")
+        sha = hashlib.sha256(r.content).hexdigest()
+        if sha != r.headers.get("x-mb-sha256"):
+            raise ExtensionError("the package doesn't match its hash; not installed")
+        version = r.headers.get("x-mb-version") or version
+        base = Path(self.cfg.extensions_dir).expanduser() / ext_id
+        dest = base / version
+        tmp = base / f".{version}.partial"
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.mkdir(parents=True)
+        with tarfile.open(fileobj=io.BytesIO(r.content), mode="r:gz") as tar:
+            tar.extractall(tmp, filter="data")      # no paths outside it, no links, no devices
+        got = load(tmp)
+        if got.extension.id != ext_id:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise ExtensionError(f"the package is {got.extension.id}, not {ext_id}")
+        shutil.rmtree(dest, ignore_errors=True)
+        tmp.rename(dest)
+        _turn(self.state_dir, ext_id, True)
+        name = got.extension.name
+        if (base / "extension.toml").exists():
+            note = f" (a development copy at {base} is used instead)"
+        else:
+            note = ""
+        if ext_id == "resolve":
+            return f"{name} {version} installed on {self.cfg.name}{note}; it takes over from the built-in bridge when the node next starts"
+        if got.mcp is not None:          # an MCP server's runs beside the node's socket for sessions (integrations.py)
+            return f"{name} {version} installed on {self.cfg.name}{note}; it starts when the node next starts"
+        old = self.hosts.pop(ext_id, None)
+        if old is not None:
+            old.stop()
+        host = self._add(ext_id)
+        if host is None:
+            raise ExtensionError(f"{name} installed but can't start; see the node's log")
+        host.start()
+        if not host.wait_ready(30):
+            raise ExtensionError(f"{name} installed but didn't start: {host.error or 'no answer'}")
+        return f"{name} {version} is running on {self.cfg.name}{note}"
+
+    def detected(self) -> list[str]:
+        """Extensions this machine could run, by their manifests' detect paths (core's catalogue,
+        asked for once an hour): what the apps offer to add."""
+        at, table = self._detect
+        if time.monotonic() - at > 3600 or not at:
+            try:
+                r = self.client.http.get("/v1/extensions/detect", timeout=20)
+                table = r.json() if r.status_code == 200 else table
+            except Exception:  # noqa: BLE001 - an old core, or offline: try again later
+                pass
+            self._detect = (time.monotonic(), table)
+        return sorted(i for i, d in (table or {}).items()
+                      if any(Path(x).exists() for x in (d or {}).get(PLATFORM, [])))
 
     def submit(self, req: dict) -> None:
         host = self.host_for(req["kind"])

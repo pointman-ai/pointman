@@ -270,14 +270,32 @@ shipwright's part; what it needs from the manifest:
 
 ## Packaging and trust
 
-- **A package** is the extension's folder (manifest, code, lockfile) as a `.tar.zst`, named by its
-  SHA-256. The catalogue entry carries the hash and an Ed25519 signature over it, made by our
-  release key. The node checks both before unpacking, and refuses anything else.
-- **Installed** under the node's data folder, `extensions/<id>/<version>/`, with its own environment.
-  Updating installs the new version beside the old, then switches; a failed start goes back.
+- **A package** is the extension's folder (manifest, code, lockfile) as a `.tar.gz`, the same bytes
+  for the same files (sorted, no times or owners), so its SHA-256 names it.
+- **Core serves ours today:** `GET /v1/extensions/{id}/package` gives the package with its hash
+  (`X-MB-SHA256`) and version (`X-MB-Version`), built from the `extensions/` core ships with. A
+  node checks the hash before unpacking and refuses anything else. The trust root is core itself,
+  over TLS with the node's token, as for every command the node takes from it.
+- **Signing comes with third-party extensions:** the catalogue entry will carry an Ed25519
+  signature over the hash, made by a release key, and the node checks it too. Who holds that key
+  is James's call.
+- **Installed** under the node's extensions folder, `<id>/<version>/`, unpacked with tar's `data`
+  filter (no paths outside it, no links out, no devices). A new version is unpacked beside the old,
+  then the extension restarts on it. A development copy linked at `<id>/` (with its own
+  `extension.toml`) wins over installed versions.
+- **Adding one from the apps** (owners and admins): `POST /v1/workspaces/{ws}/integrations/{id}/install`
+  with `{machine}` queues `extension.install` for that machine's node, which fetches, checks,
+  installs and starts it, and says so on the request ("Blender 0.1.0 is running on studio").
+  `…/remove` stops it and turns it off. What's on is kept in the node's state
+  (`extensions/enabled.json`), on top of `agent.toml`'s `extensions`, so it survives a restart.
+  Both are audited. Resolve's takes over from the built-in bridge when the node next starts.
+- **What a machine could add:** the node asks core for every extension's `detect` paths
+  (`GET /v1/extensions/detect`, once an hour), checks them, and reports `detected` in its heartbeat.
+  The integrations list shows `could_add`: "Blender is installed on studio: add it?"
 - **Not sandboxed at first:** an extension runs as the machine's user, like the node. Trust comes from
-  the signature, so only ours run. Declared permissions are shown at install, and the node enforces
-  the ones it can (secrets, folders it hands out). A sandbox comes with third-party extensions.
+  core (and later the signature), so only ours run. Declared permissions are shown at install, and
+  the node enforces the ones it can (secrets, folders it hands out). A sandbox comes with
+  third-party extensions.
 
 ## MCP servers through the node
 

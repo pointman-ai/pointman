@@ -33,6 +33,7 @@ from ..extensions.manifest import load
 from . import vault
 from .client import ServerError
 from .config import AgentConfig
+from .extensions import wanted
 
 log = logging.getLogger(__name__)
 
@@ -45,7 +46,7 @@ class McpIntegrations:
                  socket_path: Path | None = None, env: dict[str, str] | None = None):
         self.cfg, self.client, self.key = cfg, client, key
         self.hosts: dict[str, ExtensionHost] = {}
-        for ext_id in cfg.extensions:
+        for ext_id in wanted(cfg, state_dir):       # agent.toml's, and those added from the apps
             try:
                 root = find(Path(cfg.extensions_dir), ext_id)
                 if load(root).mcp is None:
