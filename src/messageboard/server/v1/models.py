@@ -57,6 +57,7 @@ class NodeOut(BaseModel):
     opens: list[str] = Field([], description="the sealed-secret formats it can open")
     via: str = Field("http", description="how it's connected: stream (the node stream) | http (today's daemon)")
     kinds: list[str] = Field([], description="the jobs it has taken over on the stream")
+    extensions: list[dict] = Field([], description="its extensions on the stream: id, version, state")
 
 
 class ChannelOut(BaseModel):

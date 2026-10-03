@@ -208,3 +208,21 @@ def test_the_audit_keeps_what_was_edited_and_deleted(env):
     olive = make_token(env["data"], "olive", "member", "human")
     r = c.get("/v1/workspaces/ws_1/audit", headers=olive)
     assert r.status_code == 403 and r.json()["error"]["code"] == "forbidden"
+
+
+def test_a_node_on_the_stream_says_so(env):
+    c, james, mac = env["client"], env["james"], env["mac"]
+    c.post("/api/agent/heartbeat", json={"info": {"hostname": "studio", "version": "0.1.0"}}, headers=mac)
+    from messageboard.server import stream
+    streams = env["app"].state.streams
+    node = stream.Node(conn_id="conn-1", name="studio-rust", machine="studio", version="0.2.0-rust", protocol=1,
+                       kinds=["publish"], token_name="mac",
+                       extensions=[{"id": "resolve", "version": "0.1.0", "state": "ready"}])
+    streams.nodes["conn-1"] = node
+    try:
+        n = c.get("/v1/workspaces/ws_1/nodes", headers=james).json()[0]
+        assert n["via"] == "stream" and n["kinds"] == ["publish"] and n["version"] == "0.2.0-rust" and n["online"]
+        assert n["extensions"] == [{"id": "resolve", "version": "0.1.0", "state": "ready"}]
+    finally:
+        streams.nodes.clear()
+    assert c.get("/v1/workspaces/ws_1/nodes", headers=james).json()[0]["via"] == "http"

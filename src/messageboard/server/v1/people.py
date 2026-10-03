@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 
 from .. import audit, db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, person, workspace
@@ -97,9 +97,13 @@ def list_audit(after: str | None = None, limit: int = Query(100, ge=1, le=500), 
 
 
 @router.get("/workspaces/{ws}/nodes", response_model=list[NodeOut], tags=["nodes"])
-def list_nodes(w: Workspace = Depends(workspace), c: sqlite3.Connection = Depends(conn)):
-    """The nodes that run this workspace's agents, online first."""
+def list_nodes(request: Request, w: Workspace = Depends(workspace), c: sqlite3.Connection = Depends(conn)):
+    """The nodes that run this workspace's agents, online first. A node on the stream says so
+    (`via: stream`), with the jobs it has taken over and its extensions."""
     now = core_db.now()
+    streams = getattr(request.app.state.ctx, "streams", None)
+    # by the token it connected with (stream.Node.token_name), which is the node's row here
+    on_stream = {n.token_name: n.out() for n in streams.nodes.values()} if streams is not None else {}
     out = []
     for r in c.execute("""SELECT t.id, t.name, a.last_seen, a.info, k.machine, k.opens
                           FROM tokens t JOIN workspace_members m ON m.member_id = t.member_id AND m.workspace_id = ?
@@ -107,9 +111,14 @@ def list_nodes(w: Workspace = Depends(workspace), c: sqlite3.Connection = Depend
                           LEFT JOIN machine_keys k ON k.token_name = t.name
                           WHERE t.kind = 'node'""", (w.id,)):
         info = json.loads(r["info"] or "{}")
-        out.append(NodeOut(id=encode("node", r["id"]), name=r["name"], machine=r["machine"] or info.get("hostname"),
-                           platform=info.get("platform"), version=info.get("version"),
-                           online=bool(r["last_seen"] and now - r["last_seen"] < ONLINE_SECONDS),
-                           last_seen_at=iso(r["last_seen"]), disk_free_gb=info.get("disk_free_gb"),
-                           opens=[x for x in (r["opens"] or "v1").split(",") if x] if r["machine"] else []))
+        s = on_stream.get(r["name"])
+        seen = max(filter(None, (r["last_seen"], s and s["last_seen"])), default=None)
+        out.append(NodeOut(id=encode("node", r["id"]), name=r["name"],
+                           machine=(s and s["machine"]) or r["machine"] or info.get("hostname"),
+                           platform=info.get("platform"), version=(s and s["version"]) or info.get("version"),
+                           online=bool(s) or bool(r["last_seen"] and now - r["last_seen"] < ONLINE_SECONDS),
+                           last_seen_at=iso(seen), disk_free_gb=info.get("disk_free_gb"),
+                           opens=[x for x in (r["opens"] or "v1").split(",") if x] if r["machine"] else [],
+                           via="stream" if s else "http", kinds=list(s["kinds"]) if s else [],
+                           extensions=list(s.get("extensions") or []) if s else []))
     return sorted(out, key=lambda n: (not n.online, n.name))
