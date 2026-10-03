@@ -1,7 +1,10 @@
 #!/bin/sh
 # Install the Rust node as a launchd service for this user, beside the Python node (docs/dev/stream.md).
-#   node/packaging/install-macos.sh [kinds]      install or update, then (re)start it
-#   node/packaging/install-macos.sh --uninstall  stop it and remove the service (the binary stays)
+#   node/packaging/install-macos.sh [--with-wakes] [kinds]   install or update, then (re)start it
+#   node/packaging/install-macos.sh --uninstall              stop it and remove the service (the binary stays)
+# --with-wakes: it also takes core's wakes for resident agents (agent.wake/prompt/stop, docs/dev/sessions.md),
+# and its allowlist gets each folder in this machine's wake.toml (nothing else: add more with
+# `mb-node allow --folder <path>`). Core only wakes agents the registry marks resident.
 # kinds default to the jobs it has taken over so far. While it runs, the Python node on this machine
 # isn't given those kinds; stop it and they go back to the Python node at once.
 set -eu
@@ -18,11 +21,27 @@ if [ "${1:-}" = "--uninstall" ]; then
     exit 0
 fi
 
+WAKES=no
+if [ "${1:-}" = "--with-wakes" ]; then WAKES=yes; shift; fi
 KINDS=${1:-node_ping,secret_read,secret_save,secret_reseal}
+if [ "$WAKES" = yes ]; then KINDS="$KINDS,agent.wake,agent.prompt,agent.stop"; fi
 cargo build --release --manifest-path "$HERE/Cargo.toml"
 mkdir -p "$HOME/.local/bin" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 # a new file, then a rename: a running node keeps its old binary until it restarts
 cp "$HERE/target/release/mb-node" "$BIN.new" && mv -f "$BIN.new" "$BIN"
+
+if [ "$WAKES" = yes ]; then
+    # the node's allowlist: the folders this machine's agents already run in (wake.toml), nothing more
+    python3 - "$HOME/.config/message-board/wake.toml" <<'PY' | while IFS= read -r dir; do "$BIN" allow --folder "$dir"; done
+import sys, tomllib
+from pathlib import Path
+p = Path(sys.argv[1])
+for a in (tomllib.loads(p.read_text()).get("agents", []) if p.exists() else []):
+    d = Path(a["dir"]).expanduser()
+    if d.is_dir():
+        print(d)
+PY
+fi
 
 cat > "$PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
