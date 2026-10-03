@@ -161,3 +161,13 @@ class NeedsYouItem(BaseModel):
 
 class ReadThrough(BaseModel):
     through: str | None = Field(None, description="read up to this post (default: the whole thread)")
+
+
+class AuditOut(BaseModel):
+    at: str
+    by: str | None = Field(None, description="who (handle)")
+    by_kind: str | None = Field(None, description="through what: app | node | agent")
+    app: str | None = Field(None, description="the app, when it was one")
+    action: str = Field(examples=["post.edit"])
+    target: str = Field(examples=["post_1803"])
+    detail: dict | None = None

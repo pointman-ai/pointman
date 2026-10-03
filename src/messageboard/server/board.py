@@ -573,6 +573,8 @@ def edit(conn, message_id: int, member_id: int, body: str, *, admin: bool = Fals
     m = message(conn, message_id)
     if m["author_id"] != member_id and not admin:
         raise BoardError("you can only edit your own messages")
+    if body.strip() != m["body"]:
+        _audit(conn, member_id, "post.edit", m, {"was": m["body"]})
     conn.execute("UPDATE messages SET body = ?, edited_at = ? WHERE id = ?", (body.strip(), db.now(), message_id))
     conn.execute("DELETE FROM mentions WHERE message_id = ?", (message_id,))
     for handle in mentioned_handles(body):
@@ -632,9 +634,18 @@ def delete(conn, message_id: int, member_id: int, *, admin: bool = False) -> Non
     m = message(conn, message_id)
     if m["author_id"] != member_id and not admin:
         raise BoardError("you can only delete your own messages")
+    _audit(conn, member_id, "post.delete", m, {"was": m["body"], "author": m["author_id"]})
     conn.execute("UPDATE messages SET deleted = 1, body = '', edited_at = ? WHERE id = ?", (db.now(), message_id))
     conn.execute("DELETE FROM message_attachments WHERE message_id = ?", (message_id,))
     conn.execute("DELETE FROM mentions WHERE message_id = ?", (message_id,))
+
+
+def _audit(conn, member_id: int, action: str, m: sqlite3.Row, detail: dict) -> None:
+    """Edits and deletes keep what the post said (audit.py), whichever surface made them."""
+    from . import audit
+
+    ws = conn.execute("SELECT workspace_id FROM channels WHERE id = ?", (m["channel_id"],)).fetchone()
+    audit.record(conn, member_id, action, f"post_{m['id']}", detail, workspace_id=ws[0] if ws else None)
 
 
 def toggle_reaction(conn, message_id: int, member_id: int, emoji: str) -> bool:

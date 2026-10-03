@@ -5,11 +5,11 @@ from __future__ import annotations
 import json
 import sqlite3
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
 
-from .. import db as core_db
-from .common import Workspace, caller, conn, decode, encode, iso, not_found, person, workspace
-from .models import AppOut, MeOut, MemberOut, NodeOut, WorkspaceOut
+from .. import audit, db as core_db
+from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, person, workspace
+from .models import AppOut, AuditOut, MeOut, MemberOut, NodeOut, Page, WorkspaceOut
 
 router = APIRouter()
 ONLINE_SECONDS = 90
@@ -47,10 +47,13 @@ def list_apps(p=Depends(person), c: sqlite3.Connection = Depends(conn)):
 @router.delete("/apps/{app}", status_code=204, tags=["you"])
 def sign_out_app(app: str, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
     """Sign an app out: its token stops working at once. Signing out the app you're using works too."""
-    n = c.execute("DELETE FROM tokens WHERE id = ? AND member_id = ? AND kind = 'app'",
-                  (decode("app", app), p.member_id)).rowcount
-    if not n:
+    row = c.execute("SELECT id, name FROM tokens WHERE id = ? AND member_id = ? AND kind = 'app'",
+                    (decode("app", app), p.member_id)).fetchone()
+    if row is None:
         raise not_found("app")
+    with core_db.transaction(c):
+        c.execute("DELETE FROM tokens WHERE id = ?", (row["id"],))
+        audit.by(c, p, "app.sign_out", encode("app", row["id"]), {"name": row["name"]})
     return Response(status_code=204)
 
 
@@ -71,6 +74,26 @@ def list_members(w: Workspace = Depends(workspace), c: sqlite3.Connection = Depe
             for r in c.execute("""SELECT m.id, m.handle, m.name, m.kind FROM members m
                                   JOIN workspace_members w ON w.member_id = m.id AND w.workspace_id = ?
                                   ORDER BY m.kind = 'agent', m.handle""", (w.id,))]
+
+
+@router.get("/workspaces/{ws}/audit", response_model=Page[AuditOut], tags=["workspaces"])
+def list_audit(after: str | None = None, limit: int = Query(100, ge=1, le=500), w: Workspace = Depends(workspace),
+               c: sqlite3.Connection = Depends(conn)):
+    """Who did what, newest first: edits and deletes (with what the post said), apps signed out,
+    tokens, machines approved, secrets revoked, agents spawned, runs stopped. Owners and admins only."""
+    if w.role not in ("owner", "admin"):
+        raise ApiError(403, "forbidden", "the audit is for the workspace's owners and admins")
+    before = int(after.removeprefix("cur_")) if after and after.startswith("cur_") and after[4:].isdigit() else None
+    rows = c.execute(f"""SELECT a.*, m.handle FROM audit a LEFT JOIN members m ON m.id = a.member_id
+                         WHERE a.workspace_id = ? {"AND a.id < ?" if before else ""} ORDER BY a.id DESC LIMIT ?""",
+                     (w.id, *([before] if before else []), limit + 1)).fetchall()
+    more = len(rows) > limit
+    rows = rows[:limit]
+    return Page[AuditOut](items=[AuditOut(at=iso(r["at"]), by=r["handle"], by_kind=r["token_kind"],
+                                          app=encode("app", r["token_id"]) if r["token_kind"] == "app" else None,
+                                          action=r["action"], target=r["target"],
+                                          detail=core_db.loads(r["detail"], None)) for r in rows],
+                          next=f"cur_{rows[-1]['id']}" if more else None)
 
 
 @router.get("/workspaces/{ws}/nodes", response_model=list[NodeOut], tags=["nodes"])

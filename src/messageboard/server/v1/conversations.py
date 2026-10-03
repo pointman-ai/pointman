@@ -11,7 +11,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
-from .. import board, db as core_db, decisions, search as core_search
+from .. import audit, board, db as core_db, decisions, search as core_search
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, workspace
 from .models import (Answer, AnswerOut, AnswerResult, AuthorOut, ChannelOut, DecisionOut, EditPost, InboxItem,
                      NeedsYouItem, NewPost, NewThread, Page, PostOut, ReadThrough, SearchOut, ThreadOut)
@@ -265,6 +265,7 @@ def answer_decision(post: str, body: Answer, w: Workspace = Depends(workspace), 
     row = post_row(c, w, p, post)
     with core_db.transaction(c):
         reply_id = decisions.answer(c, row["id"], p.member_id, body.choice, body.text)
+        audit.by(c, p, "decision.answer", encode("post", row["id"]), {"choice": body.choice, "text": body.text})
     reply = posts_out(c, [board.message(c, reply_id)])[0]
     return AnswerResult(reply=reply, decision=decision_out(board.message(c, row["id"])))
 

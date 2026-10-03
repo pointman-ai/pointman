@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, avatars, board, commands, db, decisions, mcp_tools, pins, push, routing, search, sessions, skill, spawning, stream, telemetry, usage, v1, vault
+from . import admin, audit, avatars, board, commands, db, decisions, mcp_tools, pins, push, routing, search, sessions, skill, spawning, stream, telemetry, usage, v1, vault
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -1597,7 +1597,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         person(p)
         try:
             with db.transaction(conn):
-                return vault.approve(conn, body.machine, p.handle if p.kind == "human" else p.name, body.fingerprint)
+                out = vault.approve(conn, body.machine, p.handle if p.kind == "human" else p.name, body.fingerprint)
+                audit.by(conn, p, "machine.approve", body.machine, {"fingerprint": body.fingerprint})
+                return out
         except board.BoardError as e:
             raise HTTPException(400, str(e)) from e
 
@@ -1607,6 +1609,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         try:
             with db.transaction(conn):
                 vault.reject(conn, body.machine)
+                audit.by(conn, p, "machine.reject", body.machine)
         except board.BoardError as e:
             raise HTTPException(400, str(e)) from e
         return {"ok": True}
@@ -1669,6 +1672,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         try:
             with db.transaction(conn):
                 saved = vault.revoke(conn, name, p.member_id, "@" + p.handle)
+                audit.by(conn, p, "secret.revoke", name)
         except board.BoardError as e:
             raise HTTPException(404, str(e)) from e
         return {"ok": True, "saved_at": saved}
@@ -1682,6 +1686,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         try:
             with db.transaction(conn):
                 vault.take_away(conn, name, m["id"], p.member_id, "@" + p.handle)
+                audit.by(conn, p, "secret.access_removed", name, {"from": handle})
         except board.BoardError as e:
             raise HTTPException(400, str(e)) from e
         return vault.item_out(conn, name)
@@ -1966,7 +1971,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.delete("/api/admin/members/{handle}/tokens")
     def admin_revoke_member(handle: str, p: Principal = Depends(admin_only), conn=Depends(get_db)):
-        return {"revoked": admin_call(admin.revoke_member, conn, handle)}
+        out = admin_call(admin.revoke_member, conn, handle)
+        audit.by(conn, p, "token.revoke_all", f"@{handle}", {"revoked": out})
+        return {"revoked": out}
 
     @app.get("/api/admin/tokens")
     def admin_tokens(p: Principal = Depends(admin_only), conn=Depends(get_db)):
@@ -1974,7 +1981,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.post("/api/admin/tokens")
     def admin_create_token(body: TokenIn, p: Principal = Depends(admin_only), conn=Depends(get_db)):
-        return {"token": admin_call(admin.create_token, conn, body.name, body.role, body.member)}
+        token = admin_call(admin.create_token, conn, body.name, body.role, body.member)
+        audit.by(conn, p, "token.create", body.name, {"role": body.role, "member": body.member})
+        return {"token": token}
 
     class MachineRenameIn(BaseModel):
         old: str
@@ -2015,7 +2024,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.delete("/api/admin/tokens/{name}")
     def admin_revoke_token(name: str, p: Principal = Depends(admin_only), conn=Depends(get_db)):
-        return {"revoked": admin.revoke_token(conn, name)}
+        out = admin.revoke_token(conn, name)
+        audit.by(conn, p, "token.revoke", name)
+        return {"revoked": out}
 
     @app.get("/api/members")
     def list_members(p: Principal = Depends(viewer), conn=Depends(get_db)):
@@ -2668,7 +2679,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def cancel_run(rid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
         if p.kind != "human" and not p.admin:
             raise HTTPException(403, "only people can stop an agent's run")
-        conn.execute("UPDATE agent_runs SET status = 'cancelling' WHERE id = ? AND status = 'running'", (rid,))
+        if conn.execute("UPDATE agent_runs SET status = 'cancelling' WHERE id = ? AND status = 'running'",
+                        (rid,)).rowcount:
+            audit.by(conn, p, "run.stop", f"run_{rid}")
         return one_run(conn, rid)
 
     # ------------------------------------------------------------ skill + MCP for agents

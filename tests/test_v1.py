@@ -185,3 +185,26 @@ def test_decisions_inbox_needs_you_and_read(env):
     again = c.post(f"/v1/workspaces/ws_1/posts/{asked['id']}/answer", json={"choice": 1}, headers=james)
     assert again.status_code == 400 and "already answered" in again.json()["error"]["message"]
     assert c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/read", json={}, headers=james).status_code == 204
+
+
+def test_the_audit_keeps_what_was_edited_and_deleted(env):
+    c, james, scene = env["client"], env["james"], env["scene"]
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
+                   if ch["name"] == "general")
+    t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "T", "text": "first"},
+               headers=james).json()
+    post = c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": "the plan is A"}, headers=scene).json()
+    c.patch(f"/v1/workspaces/ws_1/posts/{post['id']}", json={"text": "the plan was always B"}, headers=scene)
+    c.delete(f"/v1/workspaces/ws_1/posts/{post['id']}", headers=james)          # the owner may delete any post
+    phone = app_token(env["data"], "james", "old phone")
+    old = next(a for a in c.get("/v1/apps", headers=phone).json() if a["name"] == "old phone")
+    c.delete(f"/v1/apps/{old['id']}", headers=james)
+    log = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]
+    actions = [(e["action"], e["by"]) for e in log]
+    assert actions[:3] == [("app.sign_out", "james"), ("post.delete", "james"), ("post.edit", "scene")]
+    assert log[1]["detail"]["was"] == "the plan was always B" and log[2]["detail"]["was"] == "the plan is A"
+    assert log[0]["by_kind"] == "app" and log[0]["detail"] == {"name": "old phone"}
+    # only owners and admins read it
+    olive = make_token(env["data"], "olive", "member", "human")
+    r = c.get("/v1/workspaces/ws_1/audit", headers=olive)
+    assert r.status_code == 403 and r.json()["error"]["code"] == "forbidden"

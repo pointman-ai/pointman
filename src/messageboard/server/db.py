@@ -637,6 +637,19 @@ def migrate_workspaces(conn) -> None:
             PRIMARY KEY (workspace_id, member_id)
         );
         CREATE INDEX IF NOT EXISTS workspace_members_member ON workspace_members(member_id);
+        -- who did what (audit.py), for a workspace's owners
+        CREATE TABLE IF NOT EXISTS audit (
+            id INTEGER PRIMARY KEY,
+            at REAL NOT NULL,
+            workspace_id INTEGER NOT NULL,
+            member_id INTEGER NOT NULL,
+            token_id INTEGER,
+            token_kind TEXT,
+            action TEXT NOT NULL,
+            target TEXT NOT NULL,
+            detail TEXT
+        );
+        CREATE INDEX IF NOT EXISTS audit_workspace ON audit(workspace_id, id);
         -- a write that may be retried (POST with an Idempotency-Key): the first answer, kept a day
         CREATE TABLE IF NOT EXISTS idempotency (
             member_id INTEGER NOT NULL,

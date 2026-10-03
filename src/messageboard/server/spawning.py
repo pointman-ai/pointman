@@ -97,10 +97,17 @@ def run(conn, actor_id: int, text: str, *, thread_id: int | None, channel_id: in
     parsed = parse(text or "")
     if parsed is None:
         return None
+    from . import audit
+
     if parsed[0] == "despawn":
-        return despawn(conn, actor_id, parsed[1], thread_id=thread_id, channel_id=channel_id)["message_id"]
-    return spawn(conn, actor_id, parsed[1], parsed[2], machine=parsed[3], folder=parsed[4], thread_id=thread_id,
-                 channel_id=channel_id)["message_id"]
+        out = despawn(conn, actor_id, parsed[1], thread_id=thread_id, channel_id=channel_id)
+        audit.record(conn, actor_id, "agent.despawn", f"@{parsed[1].lstrip('@').lower()}")
+        return out["message_id"]
+    out = spawn(conn, actor_id, parsed[1], parsed[2], machine=parsed[3], folder=parsed[4], thread_id=thread_id,
+                channel_id=channel_id)
+    audit.record(conn, actor_id, "agent.spawn", f"@{out['handle']}",
+                 {"type": out["type"], "machine": out["machine"], "dir": out["dir"]})
+    return out["message_id"]
 
 
 def spawn(conn, spawner_id: int, name: str, kind: str, *, machine: str | None = None, folder: str | None = None,
