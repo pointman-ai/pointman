@@ -70,8 +70,8 @@ def test_core_wakes_a_resident_agent_through_its_node(core):
         assert "relight the loft" in p["prompt"] and p["folder"] == "~/scene" and "argv" not in p
         assert "permission_mode" not in p and "allowed_tools" not in p           # the node's alone
         c.patch(f"/api/requests/{cmd['id']}", headers=mac, json={"status": "done", "message": "started"})
-        import sqlite3
-        kept = sqlite3.connect(core["data"] / "board.db").execute(
+        from messageboard.server import db
+        kept = db.connect(core["data"] / "board.db").execute(
             "SELECT params FROM requests WHERE id = ?", (cmd["id"],)).fetchone()[0]
         assert "relight" not in kept and str(post["id"]) in kept                  # done: the prompt's gone
         run = [r for r in c.get("/api/runs", headers=james).json() if r["id"] == p["run_id"]][0]

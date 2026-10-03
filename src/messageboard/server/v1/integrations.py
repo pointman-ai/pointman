@@ -224,9 +224,9 @@ def _machine_request(request: Request, c: sqlite3.Connection, w: Workspace, p, e
     with core_db.transaction(c):
         t = core_db.now()
         rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at, updated_at)
-                           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                           VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                         (kind, core_db.dumps({"id": ext, "version": m.extension.version}), p.handle, p.member_id,
-                         machine, t, t)).lastrowid
+                         machine, t, t)).fetchone()[0]
         audit.by(c, p, kind, ext, {"machine": machine, "request": rid}, w.id)
     return {"request": rid, "kind": kind, "extension": ext, "machine": machine}
 

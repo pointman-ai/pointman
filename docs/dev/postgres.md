@@ -207,7 +207,7 @@ with the schema, dropped after its test (`tests/conftest.py`). Two tests are mar
 `secrets` table) and are skipped there; `tests/test_postgres.py` (schema parity with SQLite, a whole board copied across
 and used) runs only there.
 
-On 2026-10-03 (after rebasing on main at 3a1ed64): **SQLite 284 passed, 2 skipped; Postgres 284
+On 2026-10-04 (after rebasing on main at f015657): **SQLite 286 passed, 2 skipped; Postgres 286
 passed, 2 skipped.**
 
 ## Speed
