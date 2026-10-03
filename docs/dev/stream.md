@@ -159,4 +159,17 @@ update after core.
 
 ## Measured
 
-To come as each part lands: a tool call over the stream against today's `mb mcp`, from this Mac.
+From the Mac in Bali to core in Nuremberg, 3 October, production (build log thread 1808 [1834],
+[1838]). The network round trip alone is 205 ms (TCP connect), and TLS setup another 209 ms.
+
+| | Over the stream | Today, `mb mcp` over HTTPS |
+|---|---|---|
+| Open the connection and say hello | 838 ms, once per node | each session opens its own |
+| A session's first tool call (`whoami`) | 213 ms | 664 ms |
+| Later tool calls | 210 ms median | 212 ms median |
+| A job end to end (`node_ping`: queued, sent down, done) | 525 ms | (polled) |
+
+A tool call's own work in core is a few milliseconds; the rest is the trip to Nuremberg and back. So
+the stream saves each session's connection setup (about 450 ms on its first call) and the extra
+connections and polls, but no transport can beat the round trip: only a core nearer the people using
+it can (edge nodes, later).
