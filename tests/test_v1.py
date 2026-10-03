@@ -657,6 +657,9 @@ def test_what_the_apps_draw(env):
     c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/read", json={}, headers=james)
     again = c.get(f"/v1/workspaces/ws_1/threads/{t['id']}", headers=james).json()
     assert again["unread"] == 0 and again["mentions"] == 0 and again["read_through"] == posts[-1]["id"]
+    # the thread's media, in order, each version once
+    media = c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/files", headers=scene).json()
+    assert [(m["post"], m["file"]["id"]) for m in media] == [(t["id"].replace("thr", "post"), f["id"])]
     # search finds files by name
     found = c.get("/v1/workspaces/ws_1/search", params={"q": "loft key"}, headers=james).json()
     assert [x["id"] for x in found["files"]] == [f["id"]]

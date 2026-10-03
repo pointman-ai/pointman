@@ -17,7 +17,7 @@ from ..renditions import RESIZABLE
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, workspace
 from .models import (Answer, AnswerOut, AnswerResult, AttachedFileOut, AuthorOut, ChannelOut, DecisionOut, EditPost,
                      InboxItem, InboxPage, LastPostOut, NeedsYouItem, NewChannel, NewDM, NewPost, NewThread, Page, PinOut,
-                     PostOut, ReactionOut, ReadThrough, RenditionOut, SearchOut, SyncOut, ThreadChanges, ThreadOut, ThreadRef)
+                     PostOut, ReactionOut, ReadThrough, RenditionOut, SearchOut, SyncOut, ThreadChanges, ThreadFileOut, ThreadOut, ThreadRef)
 
 router = APIRouter()
 IDEMPOTENT_SECONDS = 86400
@@ -369,6 +369,28 @@ def list_pins(thr: str, w: Workspace = Depends(workspace), p=Depends(actor), c: 
     root = thread_row(c, w, p, thr)
     return [PinOut(url=x["url"], title=x["title"], pinned_by=x["pinned_by"], pinned_at=iso(x["pinned_at"]))
             for x in pins.listing(c, root["id"])]
+
+
+@router.get("/workspaces/{ws}/threads/{thr}/files", response_model=list[ThreadFileOut], tags=["conversations"])
+def list_thread_files(thr: str, w: Workspace = Depends(workspace), p=Depends(actor),
+                      c: sqlite3.Connection = Depends(conn), x=Depends(core)):
+    """Every file posted in the thread, first to last, each version once: what swiping through the
+    thread's media pages over."""
+    root = thread_row(c, w, p, thr)
+    rows = c.execute("""SELECT id, kind, meta FROM messages WHERE (id = ? OR thread_id = ?) AND deleted = 0
+                        AND id IN (SELECT message_id FROM message_attachments) ORDER BY id""",
+                     (root["id"], root["id"])).fetchall()
+    files = attached(c, x, [r["id"] for r in rows])
+    out, seen = [], set()
+    for r in rows:
+        meta = core_db.loads(r["meta"], {}) or {}
+        for f in files.get(r["id"], []):
+            if (f.id, f.version) in seen:
+                continue
+            seen.add((f.id, f.version))
+            out.append(ThreadFileOut(post=encode("post", r["id"]), file=f,
+                                     timecode=meta.get("timecode") if r["kind"] == "note" else None))
+    return out
 
 
 @router.get("/workspaces/{ws}/threads/{thr}/posts", response_model=Page[PostOut], tags=["conversations"])

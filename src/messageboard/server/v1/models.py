@@ -597,6 +597,14 @@ class NewJob(BaseModel):
     machine: str | None = Field(None, max_length=64)
 
 
+class ThreadFileOut(BaseModel):
+    """A file posted in a thread, in the order the thread shows them (what swiping through its media
+    pages over)."""
+    post: str
+    file: AttachedFileOut
+    timecode: float | None = Field(None, description="a note's moment, when the post is a note on a video")
+
+
 EventOut.model_rebuild()
 EventPage.model_rebuild()
 SearchOut.model_rebuild()
