@@ -160,11 +160,31 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
         .expect("an offer always encodes");
         return encode(req.id.as_deref(), 200, Some(&body), None);
     }
-    let headers = allowed_headers(req.headers);
+    let headers = allowed_headers(req.headers.clone());
+    if !headers.contains_key("authorization") {
+        // a session calls as itself: without its own token, core would take the call as the node's
+        return refused(&req);
+    }
     match stream.call("POST", "/mcp", &serde_json::Map::new(), &headers, req.body.as_deref()).await {
         Ok(reply) => encode(req.id.as_deref(), reply.status, reply.body.as_deref(), None),
         Err(e) => encode(req.id.as_deref(), e.status(), None, Some(e.message().to_string())),
     }
+}
+
+/// 401 for an MCP call with no `authorization`: as a JSON-RPC error when it's a request (so the
+/// session sees why), nothing more for a notification.
+fn refused(req: &LocalRequest) -> String {
+    const WHY: &str = "no authorization: a session calls the board with its own token (MB_TOKEN), never as the node";
+    let rpc_id = req.body.as_deref().and_then(|b| {
+        let v: serde_json::Value = serde_json::from_str(b.get()).ok()?;
+        v.get("method")?;
+        v.get("id").cloned()
+    });
+    let body = rpc_id.map(|id| {
+        let e = serde_json::json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32001, "message": WHY}});
+        serde_json::value::to_raw_value(&e).expect("always encodes")
+    });
+    encode(req.id.as_deref(), 401, body.as_deref(), Some(WHY.into()))
 }
 
 fn encode(id: Option<&RawValue>, status: u16, body: Option<&RawValue>, error: Option<String>) -> String {
@@ -195,7 +215,8 @@ mod tests {
         let ctx = Ctx { stream: s.clone(), vault, sessions };
         let v: Value = serde_json::from_str(&answer("nope", &ctx).await).unwrap();
         assert_eq!((v["status"].as_u64(), v["id"].is_null()), (Some(400), true));
-        let v: Value = serde_json::from_str(&answer(r#"{"id": 5, "body": {"jsonrpc": "2.0"}}"#, &ctx).await).unwrap();
+        let five = r#"{"id": 5, "headers": {"Authorization": "Bearer s"}, "body": {"jsonrpc": "2.0"}}"#;
+        let v: Value = serde_json::from_str(&answer(five, &ctx).await).unwrap();
         assert_eq!(v["id"], 5);
         assert_eq!(v["status"], 503);
         assert!(v["error"].as_str().unwrap().contains("isn't connected"));
@@ -207,6 +228,17 @@ mod tests {
             serde_json::json!({"id": 6, "status": 200,
                                          "body": {"kinds": ["node_ping", "rescan"], "extensions": [], "sent": false}})
         );
+        // no authorization: refused here, never sent as the node
+        let bare = r#"{"id": 11, "headers": {}, "body": {"jsonrpc": "2.0", "id": 4, "method": "tools/list"}}"#;
+        let v: Value = serde_json::from_str(&answer(bare, &ctx).await).unwrap();
+        assert_eq!((v["id"].clone(), v["status"].clone()), (serde_json::json!(11), serde_json::json!(401)));
+        assert_eq!(
+            (v["body"]["id"].clone(), v["body"]["error"]["code"].clone()),
+            (serde_json::json!(4), serde_json::json!(-32001))
+        );
+        let note = r#"{"id": 12, "body": {"jsonrpc": "2.0", "method": "notifications/initialized"}}"#;
+        let v: Value = serde_json::from_str(&answer(note, &ctx).await).unwrap();
+        assert_eq!((v["status"].clone(), v["body"].clone()), (serde_json::json!(401), Value::Null));
         // ops: herdr's session isn't running, so nothing is there (and nothing is started)
         let v: Value = serde_json::from_str(&answer(r#"{"id": 7, "op": "session.list"}"#, &ctx).await).unwrap();
         assert_eq!(v, serde_json::json!({"id": 7, "ok": true, "sessions": []}));

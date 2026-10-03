@@ -57,12 +57,9 @@ impl MachineKey {
     pub fn load(path: &Path) -> Result<Self> {
         if path.exists() {
             let text = fs::read_to_string(path).map_err(|e| SecretError(format!("{}: {e}", path.display())))?;
-            let raw = B64
-                .decode(text.trim())
-                .map_err(|_| SecretError(format!("{} isn't a key", path.display())))?;
-            let bytes: [u8; 32] = raw
-                .try_into()
-                .map_err(|_| SecretError(format!("{} isn't a 32-byte key", path.display())))?;
+            let raw = B64.decode(text.trim()).map_err(|_| SecretError(format!("{} isn't a key", path.display())))?;
+            let bytes: [u8; 32] =
+                raw.try_into().map_err(|_| SecretError(format!("{} isn't a 32-byte key", path.display())))?;
             return Ok(Self { secret: StaticSecret::from(bytes) });
         }
         let secret = StaticSecret::random_from_rng(OsRng);
@@ -256,6 +253,58 @@ fn canonical(p: &Path) -> PathBuf {
     out
 }
 
+/// Places under home a secret is never read from or written to, even when a session asks: keys
+/// and the board's own credentials (`.ssh`, `.claude`, `.claude.json`, `.config/message-board`,
+/// the machine key's folder: `Library/…` on a Mac, `.local/state/message-board` elsewhere), all of
+/// `~/Library`, and the shell's start-up files (a line there runs in every new shell).
+pub const PROTECTED: &[&str] = &[
+    ".ssh",
+    "Library",
+    ".config/message-board",
+    ".local/state/message-board",
+    ".claude",
+    ".claude.json",
+    ".zshrc",
+    ".zshenv",
+    ".zprofile",
+    ".zlogin",
+    ".bashrc",
+    ".bash_profile",
+    ".bash_login",
+    ".profile",
+];
+
+/// The protected place (as `~/…`) a path is in, if any: compared after symlinks, and without regard
+/// to case (a Mac's disk doesn't care whether it's ~/library or ~/Library).
+pub fn protected(path: &Path, home: &Path) -> Option<String> {
+    let (p, home) = (canonical(path), canonical(home));
+    let lower =
+        |p: &Path| -> Vec<String> { p.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect() };
+    let (p, home) = (lower(&p), lower(&home));
+    let rel = p.strip_prefix(home.as_slice())?;
+    PROTECTED.iter().find_map(|entry| {
+        let e: Vec<String> = entry.split('/').map(|c| c.to_lowercase()).collect();
+        rel.starts_with(&e).then(|| format!("~/{entry}"))
+    })
+}
+
+fn not_protected(path: &Path, home: &Path) -> Result<()> {
+    match protected(path, home) {
+        Some(place) => {
+            err(format!("{} is in {place}, which secrets are never read from or written to", path.display()))
+        }
+        None => Ok(()),
+    }
+}
+
+/// A whole-file secret's name, as a base name only: never empty, `.` or `..`, and no `/` or `\`.
+fn base_name(name: &str) -> Result<String> {
+    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0']) {
+        return err("the secret's file name isn't a plain file name");
+    }
+    Ok(name.to_string())
+}
+
 /// A .env file's variables, as written (quotes kept): the last definition wins, as in a shell.
 pub fn env_vars(text: &str) -> Vec<(String, String)> {
     let re = env_line();
@@ -274,8 +323,9 @@ pub fn env_vars(text: &str) -> Vec<(String, String)> {
 }
 
 /// The payload to seal, and what may be said about it (names and sizes). keys: just those
-/// variables from a .env file; otherwise the whole file.
-pub fn read(path: &Path, keys: &[String]) -> Result<(Vec<u8>, Value)> {
+/// variables from a .env file; otherwise the whole file. Never from a protected place under `home`.
+pub fn read(path: &Path, keys: &[String], home: &Path) -> Result<(Vec<u8>, Value)> {
+    not_protected(path, home)?;
     if !path.is_file() {
         return err(format!("{} isn't a file", path.display()));
     }
@@ -289,7 +339,8 @@ pub fn read(path: &Path, keys: &[String]) -> Result<(Vec<u8>, Value)> {
         let payload = json!({"kind": "file", "name": name, "data": B64.encode(&data)});
         return Ok((payload.to_string().into_bytes(), json!({"kind": "file", "name": name, "bytes": data.len()})));
     }
-    let text = String::from_utf8(data).map_err(|_| SecretError(format!("{name} isn't a text file of KEY=value lines")))?;
+    let text =
+        String::from_utf8(data).map_err(|_| SecretError(format!("{name} isn't a text file of KEY=value lines")))?;
     let found = env_vars(&text);
     let get = |k: &str| found.iter().find(|(name, _)| name == k).map(|(_, v)| v.clone());
     let missing: Vec<&str> = keys.iter().filter(|k| get(k).is_none()).map(|k| k.as_str()).collect();
@@ -302,6 +353,9 @@ pub fn read(path: &Path, keys: &[String]) -> Result<(Vec<u8>, Value)> {
     let mut vars = Map::new();
     for k in keys {
         let v = get(k).unwrap();
+        if v.contains(['\n', '\r']) {
+            return err(format!("{k}'s value has a line break in it"));
+        }
         let first = v.chars().next();
         if matches!(first, Some('"') | Some('\'')) && (v.len() < 2 || !v.ends_with(first.unwrap())) {
             return err(format!("{k} runs over more than one line: share the whole file instead (no keys)"));
@@ -323,7 +377,7 @@ pub fn destination(payload: &[u8], target: &Path) -> Result<PathBuf> {
         return Ok(target.to_path_buf());
     }
     Ok(if p["kind"] == "file" {
-        target.join(p["name"].as_str().unwrap_or("secret"))
+        target.join(base_name(p["name"].as_str().unwrap_or("secret"))?)
     } else {
         target.join(".env")
     })
@@ -351,7 +405,7 @@ pub fn file_bytes(payload: &[u8]) -> Result<(String, Vec<u8>)> {
     let data = B64
         .decode(p["data"].as_str().unwrap_or(""))
         .map_err(|_| SecretError("the secret isn't one this node can read".into()))?;
-    Ok((p["name"].as_str().unwrap_or("secret").to_string(), data))
+    Ok((base_name(p["name"].as_str().unwrap_or("secret"))?, data))
 }
 
 fn unquote(v: &str) -> String {
@@ -400,10 +454,12 @@ pub fn tracked_risk(target: &Path) -> bool {
 }
 
 /// Write an opened payload: a file as it was, or variables merged into a .env file (added, or
-/// replacing ones already set only with overwrite). Says what it did, without values.
-pub fn write(payload: &[u8], target: &Path, overwrite: bool) -> Result<String> {
+/// replacing ones already set only with overwrite). Says what it did, without values. Never into a
+/// protected place under `home`, and never a variable that would add lines.
+pub fn write(payload: &[u8], target: &Path, overwrite: bool, home: &Path) -> Result<String> {
     let p = parse(payload)?;
     let target = destination(payload, target)?;
+    not_protected(&target, home)?;
     let mut done;
     if p["kind"] == "file" {
         if target.exists() && !overwrite {
@@ -417,6 +473,16 @@ pub fn write(payload: &[u8], target: &Path, overwrite: bool) -> Result<String> {
             .as_object()
             .map(|m| m.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string())).collect())
             .unwrap_or_default();
+        // a forged payload mustn't add lines (or a name that isn't one) to the file
+        let name = Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*$").unwrap();
+        for (k, v) in &new {
+            if !name.is_match(k) {
+                return err("the secret has a variable name that isn't one");
+            }
+            if v.contains(['\n', '\r']) {
+                return err(format!("{k}'s value has a line break in it"));
+            }
+        }
         let existing = if target.exists() {
             fs::read_to_string(&target).map_err(|e| SecretError(format!("{}: {e}", target.display())))?
         } else {
@@ -431,7 +497,11 @@ pub fn write(payload: &[u8], target: &Path, overwrite: bool) -> Result<String> {
             .collect();
         if !clash.is_empty() && !overwrite {
             let which = if clash.len() == 1 { "it" } else { "them" };
-            return err(format!("{} already sets {} (overwrite=True replaces {which})", target.display(), clash.join(", ")));
+            return err(format!(
+                "{} already sets {} (overwrite=True replaces {which})",
+                target.display(),
+                clash.join(", ")
+            ));
         }
         let re = env_line();
         let mut out: Vec<String> = Vec::new();
@@ -517,18 +587,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join(".env");
         fs::write(&src, format!("# keys\nexport OPENAI_API_KEY={KEY}\nOTHER='x y'\nMULTI=\"a\n")).unwrap();
-        let (payload, info) = read(&src, &["OPENAI_API_KEY".to_string()]).unwrap();
+        let (payload, info) = read(&src, &["OPENAI_API_KEY".to_string()], dir.path()).unwrap();
         assert_eq!(info, json!({"kind": "env", "name": "OPENAI_API_KEY", "keys": ["OPENAI_API_KEY"]}));
-        let e = read(&src, &["ANTHROPIC_API_KEY".to_string()]).unwrap_err().to_string();
+        let e = read(&src, &["ANTHROPIC_API_KEY".to_string()], dir.path()).unwrap_err().to_string();
         assert!(e.contains("doesn't set ANTHROPIC_API_KEY") && e.contains("OPENAI_API_KEY") && !e.contains(KEY));
-        assert!(read(&src, &["MULTI".to_string()]).unwrap_err().to_string().contains("more than one line"));
+        assert!(read(&src, &["MULTI".to_string()], dir.path()).unwrap_err().to_string().contains("more than one line"));
 
         let dest = dir.path().join("b").join(".env");
         fs::create_dir_all(dest.parent().unwrap()).unwrap();
         fs::write(&dest, "A=1\nexport OPENAI_API_KEY=old\nOPENAI_API_KEY=older\n").unwrap();
-        let e = write(&payload, &dest, false).unwrap_err().to_string();
+        let e = write(&payload, &dest, false, dir.path()).unwrap_err().to_string();
         assert!(e.contains("already sets OPENAI_API_KEY") && !e.contains(KEY));
-        let done = write(&payload, dest.parent().unwrap(), true).unwrap(); // a folder gets .env
+        let done = write(&payload, dest.parent().unwrap(), true, dir.path()).unwrap(); // a folder gets .env
         assert!(!done.contains(KEY) && done.contains("set OPENAI_API_KEY"));
         assert_eq!(fs::read_to_string(&dest).unwrap(), format!("A=1\nexport OPENAI_API_KEY={KEY}\n"));
         assert_eq!(environment(&payload).unwrap(), vec![("OPENAI_API_KEY".to_string(), KEY.to_string())]);
@@ -539,13 +609,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("creds.json");
         fs::write(&src, b"{\"k\": 1}").unwrap();
-        let (payload, info) = read(&src, &[]).unwrap();
+        let (payload, info) = read(&src, &[], dir.path()).unwrap();
         assert_eq!(info, json!({"kind": "file", "name": "creds.json", "bytes": 8}));
         let out = dir.path().join("out");
         fs::create_dir_all(&out).unwrap();
-        write(&payload, &out, false).unwrap();
+        write(&payload, &out, false, dir.path()).unwrap();
         assert_eq!(fs::read(out.join("creds.json")).unwrap(), b"{\"k\": 1}");
-        assert!(write(&payload, &out, false).is_err()); // it exists: only with overwrite
+        assert!(write(&payload, &out, false, dir.path()).is_err()); // it exists: only with overwrite
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -563,5 +633,66 @@ mod tests {
         assert!(resolve(".env", None, h).is_err()); // relative, with no folder to be relative to
         assert!(resolve("/etc/passwd", None, h).is_err());
         assert!(resolve("~/a/../../x", None, h).is_err());
+    }
+
+    /// A forged payload can't name a path, add lines, or reach keys and start-up files.
+    #[test]
+    fn names_lines_and_protected_places() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let out = h.join("out");
+        fs::create_dir_all(&out).unwrap();
+        let file =
+            |name: &str| json!({"kind": "file", "name": name, "data": B64.encode(b"x")}).to_string().into_bytes();
+        // only a base name
+        for bad in ["../../.ssh/authorized_keys", "a/b", "a\\b", "", ".", ".."] {
+            let e = write(&file(bad), &out, false, h).unwrap_err().to_string();
+            assert!(e.contains("isn't a plain file name"), "{bad:?}: {e}");
+            assert!(destination(&file(bad), &out).is_err() && file_bytes(&file(bad)).is_err());
+        }
+        assert!(write(&file("ok.json"), &out, false, h).is_ok());
+        assert!(!h.join(".ssh").exists());
+        // no line breaks, and only real names, in variables
+        let env = |k: &str, v: &str| json!({"kind": "env", "vars": {k: v}}).to_string().into_bytes();
+        let e = write(&env("A", "x\nEVIL=1"), &out, false, h).unwrap_err().to_string();
+        assert!(e.contains("line break"), "{e}");
+        assert!(write(&env("A", "x\ry"), &out, false, h).is_err());
+        assert!(write(&env("A=1\nB", "x"), &out, false, h).unwrap_err().to_string().contains("isn't one"));
+        assert!(!out.join(".env").exists());
+        let src = h.join("cr.env");
+        fs::write(&src, "A=x\ry\n").unwrap();
+        assert!(read(&src, &["A".to_string()], h).unwrap_err().to_string().contains("line break"));
+        // protected places: never read, never written, however they're reached
+        for place in [
+            ".ssh",
+            "Library/Application Support/message-board/agent",
+            ".config/message-board/agents",
+            ".claude",
+            "LIBRARY/Keychains",
+        ] {
+            fs::create_dir_all(h.join(place)).unwrap();
+            fs::write(h.join(place).join("k"), "secret").unwrap();
+            let e = read(&h.join(place).join("k"), &[], h).unwrap_err().to_string();
+            assert!(e.contains("never read from or written to"), "{place}: {e}");
+            assert!(write(&env("A", "1"), &h.join(place), false, h).is_err(), "{place}");
+            assert!(!h.join(place).join(".env").exists());
+        }
+        for f in [".claude.json", ".zshrc", ".zshenv", ".zprofile", ".bashrc", ".bash_profile", ".profile"] {
+            assert!(protected(&h.join(f), h).is_some(), "{f}");
+            assert!(write(&env("A", "1"), &h.join(f), true, h).is_err(), "{f}");
+            assert!(!h.join(f).exists());
+        }
+        // a link to a protected place is the protected place
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(h.join(".ssh"), h.join("innocent")).unwrap();
+            assert_eq!(protected(&h.join("innocent/authorized_keys"), h).as_deref(), Some("~/.ssh"));
+            assert!(write(&file("authorized_keys"), &h.join("innocent"), true, h).is_err());
+            assert!(!h.join(".ssh/authorized_keys").exists());
+        }
+        // and what's near them isn't
+        assert_eq!(protected(&h.join(".sshkeys"), h), None);
+        assert_eq!(protected(&h.join("projects/.ssh-notes"), h), None);
+        assert_eq!(protected(&h.join(".config/other"), h), None);
     }
 }

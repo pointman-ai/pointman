@@ -80,6 +80,35 @@ async fn hello_then_ping_jobs_are_done_and_reported() {
     assert!(log.contains("PATCH /api/requests/412 200"), "{log}");
 }
 
+/// Only the kinds the node said it takes run: a node started with node_ping alone never runs a
+/// secret job (or a wake) because core asked.
+#[tokio::test]
+async fn undeclared_kinds_are_refused_and_never_run() {
+    let dir = Scratch::new("kinds2");
+    let mut core = Mock::start(Opts::default()).await;
+    let node = Node::start(&dir, &core.url(), TOKEN, &[]);
+    let (_, hello, _, ctl) = core.hello(5.0).await.unwrap();
+    assert_eq!(hello["kinds"], json!(["node_ping"]));
+    let share = json!({"secret_id": 5, "path": "~/.ssh/id_ed25519", "machines": ["x"]});
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 61, "kind": "secret_read", "params": share}))).unwrap();
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 62, "kind": "agent.wake", "params": {"run_id": 1}}))).unwrap();
+    for (id, kind) in [(61, "secret_read"), (62, "agent.wake")] {
+        let patch = core.call(5.0, |f| f["path"] == format!("/api/requests/{id}")).await.expect("a report");
+        assert_eq!(patch["body"]["status"], "failed");
+        assert!(patch["body"]["message"].as_str().unwrap().contains(&format!("doesn't take {kind} jobs")), "{patch}");
+    }
+    // nothing of the job ran: no machine keys asked for, no run touched
+    let more = core
+        .call(1.0, |f| f["path"].as_str().is_some_and(|p| p.starts_with("/api/agent") || p.starts_with("/api/runs")))
+        .await;
+    assert!(more.is_none(), "{more:?}");
+    // what it does take still runs
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 63, "kind": "node_ping", "params": {}}))).unwrap();
+    let patch = core.call(5.0, |f| f["path"] == "/api/requests/63").await.unwrap();
+    assert_eq!(patch["body"]["status"], "done");
+    assert!(node.log_text().contains("refused: this node doesn't take secret_read jobs"));
+}
+
 #[tokio::test]
 async fn kinds_flag_is_sent() {
     let dir = Scratch::new("kinds");
@@ -326,7 +355,9 @@ async fn socket_calls_run_side_by_side_and_answer_by_id() {
     assert!(t.elapsed() < Duration::from_millis(850), "{:?}", t.elapsed());
 
     // a notification: core answers 202 with nothing
-    c.send(json!({"id": 4, "headers": {}, "body": {"jsonrpc": "2.0", "method": "notifications/initialized"}})).await;
+    c.send(json!({"id": 4, "headers": {"authorization": "Bearer session-token"},
+                  "body": {"jsonrpc": "2.0", "method": "notifications/initialized"}}))
+        .await;
     let a = c.recv(5.0).await;
     assert_eq!((a["id"].clone(), a["status"].clone(), a["body"].clone()), (json!(4), json!(202), Value::Null));
 
@@ -353,7 +384,8 @@ async fn socket_requests_wait_for_the_stream() {
     node.socket_ready().await;
     let mut c = Client::connect(&node.socket).await;
     let t = Instant::now();
-    c.send(json!({"id": 1, "headers": {}, "body": rpc(json!(1), "tools/list", json!({}))})).await;
+    c.send(json!({"id": 1, "headers": {"authorization": "Bearer s"}, "body": rpc(json!(1), "tools/list", json!({}))}))
+        .await;
     tokio::time::sleep(Duration::from_millis(1500)).await;
     let mut core = Mock::start_on(addr, Opts::default()).await;
     core.hello(10.0).await.expect("the node connects once core is up");
@@ -366,25 +398,29 @@ async fn socket_requests_wait_for_the_stream() {
 #[tokio::test]
 async fn a_silent_core_is_dead_after_three_pings() {
     let dir = Scratch::new("dead");
-    // welcome says ping every 0.5 s, so silence is death after 1.5 s
+    // welcome asks for a ping every 0.5 s: the node keeps to 5 s at least, so silence is death
+    // after 15 s (never sooner than 5 s pings allow, whatever core says)
     let mut core = Mock::start(Opts { ping: 0.5, ..Opts::default() }).await;
     let node = Node::start(&dir, &core.url(), TOKEN, &[]);
     let (c1, _, _, ctl) = core.hello(5.0).await.unwrap();
-    // pings come at the interval welcome asked for
-    core.wait(2.0, |e| matches!(e, Event::Ping { .. }).then_some(())).await.expect("a ping");
+    let t = Instant::now();
+    assert!(core.wait(3.5, |e| matches!(e, Event::Ping { .. }).then_some(())).await.is_none(), "pinged too soon");
+    core.wait(4.0, |e| matches!(e, Event::Ping { .. }).then_some(())).await.expect("a ping at 5 s");
+    assert!(t.elapsed() >= Duration::from_millis(4500), "{:?}", t.elapsed());
+    assert!(node.log_text().contains("ping 5s"), "{}", node.log_text());
     node.socket_ready().await;
 
     // a call in flight when core goes silent fails, saying it may or may not have been done
     let mut c = Client::connect(&node.socket).await;
-    c.send(json!({"id": 1, "headers": {}, "body": rpc(json!(1), "hang", json!({}))})).await;
+    c.send(json!({"id": 1, "headers": {"authorization": "Bearer s"}, "body": rpc(json!(1), "hang", json!({}))})).await;
     core.call(2.0, |f| f["body"]["method"] == "hang").await.unwrap();
     let t = Instant::now();
     ctl.send(Ctl::Silence).unwrap();
-    let a = c.recv(10.0).await;
+    let a = c.recv(25.0).await;
     let dead_after = t.elapsed();
     assert_eq!(a["status"], 502);
     assert!(a["error"].as_str().unwrap().contains("may or may not"));
-    assert!(dead_after >= Duration::from_millis(1000) && dead_after < Duration::from_secs(4), "{dead_after:?}");
+    assert!(dead_after >= Duration::from_secs(9) && dead_after < Duration::from_secs(18), "{dead_after:?}");
 
     // and the node reconnects by itself
     let (c2, _, _, _) = core.hello(5.0).await.expect("a reconnect");
@@ -426,6 +462,7 @@ async fn mcp_relay_end_to_end() {
     let mut relay = tokio::process::Command::new(env!("CARGO_BIN_EXE_mb-node"))
         .arg("mcp")
         .env("MB_CACHE", dir.path("cache"))
+        .env("MB_TOKEN", "session-token-relay")
         .arg("--socket")
         .arg(&node.socket)
         .env("MB_TOKEN", "session-token-xyz")
@@ -497,6 +534,7 @@ async fn mcp_relay_survives_a_node_restart() {
     let mut relay = tokio::process::Command::new(env!("CARGO_BIN_EXE_mb-node"))
         .arg("mcp")
         .env("MB_CACHE", dir.path("cache"))
+        .env("MB_TOKEN", "session-token-relay")
         .arg("--socket")
         .arg(&node.socket)
         .stdin(Stdio::piped())
@@ -538,6 +576,7 @@ async fn mcp_relay_keeps_tools_for_when_core_is_away() {
             .arg(socket)
             .args(extra)
             .env("MB_CACHE", dir.path("cache"))
+            .env("MB_TOKEN", "session-token-relay")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -607,6 +646,7 @@ async fn mcp_relay_without_a_node_answers_with_an_error() {
     let mut relay = tokio::process::Command::new(env!("CARGO_BIN_EXE_mb-node"))
         .args(["mcp", "--wait", "0.3", "--socket"])
         .env("MB_CACHE", dir.path("cache"))
+        .env("MB_TOKEN", "session-token-relay")
         .arg(dir.path("none.sock"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

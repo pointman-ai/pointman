@@ -370,8 +370,7 @@ impl Stream {
         .await
         .map_err(|_| anyhow!("no welcome from core in {CONNECT_TIMEOUT:?}"))??;
 
-        let ping =
-            welcome.ping.filter(|p| p.is_finite() && *p > 0.0).map(Duration::from_secs_f64).unwrap_or(DEFAULT_PING);
+        let ping = ping_interval(welcome.ping);
         let dead = ping * DEAD_AFTER_PINGS;
         if welcome.protocol.is_some_and(|p| p != PROTOCOL) {
             warn!("core answered with protocol {:?}; this node speaks {PROTOCOL}", welcome.protocol);
@@ -491,6 +490,12 @@ pub fn clean_kinds<I: IntoIterator<Item = String>>(kinds: I) -> Vec<String> {
     out
 }
 
+/// The ping interval `welcome` asks for, within 5–120 s (20 when it doesn't say): a core can't make
+/// the node flood it, or stop noticing a dead stream.
+pub fn ping_interval(asked: Option<f64>) -> Duration {
+    asked.filter(|p| p.is_finite()).map(|p| Duration::from_secs_f64(p.clamp(5.0, 120.0))).unwrap_or(DEFAULT_PING)
+}
+
 /// Returns once `shutdown` turns true (or its sender is gone).
 async fn stop_requested(shutdown: &mut watch::Receiver<bool>) {
     let _ = shutdown.wait_for(|s| *s).await;
@@ -546,6 +551,17 @@ mod tests {
 
     fn raw(s: &str) -> Box<RawValue> {
         RawValue::from_string(s.to_string()).unwrap()
+    }
+
+    #[test]
+    fn ping_is_kept_within_bounds() {
+        assert_eq!(ping_interval(None), Duration::from_secs(20));
+        assert_eq!(ping_interval(Some(20.0)), Duration::from_secs(20));
+        assert_eq!(ping_interval(Some(0.01)), Duration::from_secs(5));
+        assert_eq!(ping_interval(Some(-3.0)), Duration::from_secs(5));
+        assert_eq!(ping_interval(Some(1e9)), Duration::from_secs(120));
+        assert_eq!(ping_interval(Some(f64::NAN)), Duration::from_secs(20));
+        assert_eq!(ping_interval(Some(f64::INFINITY)), Duration::from_secs(20));
     }
 
     #[test]

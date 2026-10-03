@@ -250,10 +250,13 @@ pub fn valid_uuid(s: &str) -> bool {
         && [8, 4, 4, 4, 12].iter().zip(&parts).all(|(n, p)| p.len() == *n && p.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
-/// A tool name, or a pattern of them: `mcp__message-board`, `Read`, `mcp__github__*`. No spaces,
-/// brackets or anything else a permission rule could carry.
+/// A tool name, or a pattern of them: `mcp__message-board`, `Read`, `mcp__github__*`. It starts with
+/// a letter (so it's never read as a flag: `--dangerously-skip-permissions`, `-p`), and has no
+/// spaces, commas, brackets or anything else a permission rule could carry.
 pub fn valid_tool(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 128 && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '*' | '-'))
+    s.len() <= 128
+        && s.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '*' | '-'))
 }
 
 /// A model's name or alias: `opus`, `claude-sonnet-4-5-20250929`, `opus[1m]`. Never a flag.
@@ -433,8 +436,8 @@ pub fn write_mcp_config(dir: &Path, handle: &str, thread: u64, config: &Value) -
     Ok(path)
 }
 
-/// argv for a wake: the prompt first (`--mcp-config` and `--allowedTools` take several values and
-/// would swallow it), then only flags built here.
+/// argv for a wake: the prompt first (`--mcp-config` takes several values and would swallow it),
+/// then only flags built here.
 pub fn argv(claude: &Path, wake: &Wake, mcp_file: &Path, strict: bool) -> Vec<String> {
     // a prompt is never read as a flag
     let prompt = if wake.prompt.starts_with('-') { format!(" {}", wake.prompt) } else { wake.prompt.clone() };
@@ -447,8 +450,8 @@ pub fn argv(claude: &Path, wake: &Wake, mcp_file: &Path, strict: bool) -> Vec<St
         format!("board @{} thread {}", wake.handle, wake.thread),
     ];
     if !wake.allowed_tools.is_empty() {
-        a.push("--allowedTools".into());
-        a.extend(wake.allowed_tools.iter().cloned());
+        // one argument, so Claude Code's variadic option can't take in (or misread) what follows
+        a.push(format!("--allowedTools={}", wake.allowed_tools.join(",")));
     }
     if strict {
         a.push("--strict-mcp-config".into());
@@ -670,6 +673,25 @@ impl Waker {
         }
         if state == "exited" || state == "missing" {
             return Err(format!("@{}'s session for thread {} closed as it started", wake.handle, wake.thread));
+        }
+        if state == "blocked" {
+            // a question at start the node doesn't answer (trusting the folder, say): the session is
+            // put away, so it doesn't sit there, and the run fails saying why
+            let what = answer["question"].as_str().map(|q| format!("\"{q}\"")).unwrap_or_else(|| "a question".into());
+            let _ = self
+                .sessions
+                .handle(sessions::Request {
+                    op: "session.stop".into(),
+                    handle: Some(wake.handle.clone()),
+                    thread: Some(wake.thread),
+                    ..Default::default()
+                })
+                .await;
+            return Err(format!(
+                "@{}'s session asked {what} at start, which the node doesn't answer: run claude in {} once yourself, then wake it again",
+                wake.handle,
+                folder.display()
+            ));
         }
         self.known.lock().unwrap().insert((wake.handle.clone(), wake.thread), wake.session_id.clone());
         self.track(wake.run_id, &wake.handle, wake.thread, state == "working" || state == "blocked");
@@ -900,12 +922,25 @@ mod tests {
         let mut w = parse_wake(&with("permission_mode", json!("acceptEdits"))).unwrap();
         w.allowed_tools = vec!["Read".into()];
         Allow::load(&file).unwrap().apply_to(&mut w).unwrap();
-        assert_eq!((w.permission_mode.as_str(), w.allowed_tools.clone()), ("auto", vec!["mcp__message-board".to_string()]));
+        assert_eq!(
+            (w.permission_mode.as_str(), w.allowed_tools.clone()),
+            ("auto", vec!["mcp__message-board".to_string()])
+        );
         std::fs::write(&file, "folders = [\"/tmp\"]\nclients = [\"claude\"]\npermission_mode = \"plan\"\nallowed_tools = [\"mcp__message-board\", \"Read\"]\n").unwrap();
         Allow::load(&file).unwrap().apply_to(&mut w).unwrap();
         assert_eq!(w.permission_mode, "plan");
         std::fs::write(&file, "folders = [\"/tmp\"]\npermission_mode = \"bypassPermissions\"\n").unwrap();
         assert!(Allow::load(&file).unwrap().apply_to(&mut w).unwrap_err().contains("isn't one this node runs"));
+        // a "tool" that's a flag is refused in the allow file too
+        for flag in ["--dangerously-skip-permissions", "-p", "--permission-mode"] {
+            std::fs::write(
+                &file,
+                format!("folders = [\"/tmp\"]\nallowed_tools = [\"mcp__message-board\", \"{flag}\"]\n"),
+            )
+            .unwrap();
+            assert!(Allow::load(&file).unwrap().apply_to(&mut w).unwrap_err().contains("isn't a tool name"), "{flag}");
+        }
+        std::fs::remove_dir_all(d).ok();
     }
 
     #[test]
@@ -921,8 +956,7 @@ mod tests {
                 "auto",
                 "--name",
                 "board @scene thread 1229",
-                "--allowedTools",
-                "mcp__message-board",
+                "--allowedTools=mcp__message-board",
                 "--strict-mcp-config",
                 "--mcp-config",
                 "/s/mcp/scene-1229.json",
@@ -937,7 +971,10 @@ mod tests {
         w.allowed_tools.clear();
         let a = argv(Path::new("claude"), &w, Path::new("/m.json"), false);
         assert_eq!(a[1], " --dangerously-skip-permissions", "a prompt never reads as a flag");
-        assert!(!a.contains(&"--allowedTools".to_string()) && !a.contains(&"--strict-mcp-config".to_string()));
+        assert!(!a.iter().any(|x| x.starts_with("--allowedTools")) && !a.contains(&"--strict-mcp-config".to_string()));
+        w.allowed_tools = vec!["mcp__message-board".into(), "Read".into()];
+        let a = argv(Path::new("claude"), &w, Path::new("/m.json"), false);
+        assert!(a.contains(&"--allowedTools=mcp__message-board,Read".to_string()));
         assert!(a.windows(2).any(|p| p[0] == "--resume" && p[1] == w.session_id));
     }
 
@@ -947,6 +984,10 @@ mod tests {
         assert!(!valid_uuid("3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2") && !valid_uuid("x") && !valid_uuid(""));
         assert!(valid_tool("mcp__message-board") && valid_tool("Read") && valid_tool("mcp__github__*"));
         assert!(!valid_tool("Bash(git *)") && !valid_tool("a b") && !valid_tool("") && !valid_tool("a:b"));
+        // never a flag, never a list
+        for flag in ["--dangerously-skip-permissions", "-p", "--permission-mode", "-", "_x", "*", "9x", "a,b"] {
+            assert!(!valid_tool(flag), "{flag}");
+        }
         assert!(valid_model("opus") && valid_model("claude-opus-4-5") && valid_model("opus[1m]"));
         assert!(!valid_model("-x") && !valid_model("a b") && !valid_model(""));
     }

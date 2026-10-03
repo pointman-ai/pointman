@@ -33,11 +33,18 @@ pub struct Done {
     pub result: Value,
 }
 
-async fn ask<C: Core>(core: &C, method: &str, path: &str, query: &[(&str, String)], body: Option<Value>) -> Result<Value> {
+async fn ask<C: Core>(
+    core: &C,
+    method: &str,
+    path: &str,
+    query: &[(&str, String)],
+    body: Option<Value>,
+) -> Result<Value> {
     match core.call(method, path, query, body).await {
         Ok((status, body)) if (200..300).contains(&status) => Ok(body),
         Ok((status, body)) => {
-            let detail = body.get("detail").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| body.to_string());
+            let detail =
+                body.get("detail").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| body.to_string());
             Err(SecretError(format!("the board: {method} {path} -> {status}: {}", truncate(&detail, 300))))
         }
         Err(e) => Err(SecretError(format!("the board: {e}"))),
@@ -50,8 +57,14 @@ fn truncate(s: &str, n: usize) -> String {
 
 /// The approved keys of these machines, with the sealed formats each opens.
 async fn machine_keys<C: Core>(core: &C, machines: &[String]) -> Result<BTreeMap<String, (String, bool)>> {
-    let got = ask(core, "GET", "/api/agent/machine-keys",
-                  &[("machines", machines.join(",")), ("formats", "true".to_string())], None).await?;
+    let got = ask(
+        core,
+        "GET",
+        "/api/agent/machine-keys",
+        &[("machines", machines.join(",")), ("formats", "true".to_string())],
+        None,
+    )
+    .await?;
     let mut out = BTreeMap::new();
     for (m, v) in got.as_object().into_iter().flatten() {
         let (key, opens_age) = match v {
@@ -77,7 +90,8 @@ fn seals(payload: &[u8], keys: &BTreeMap<String, (String, bool)>, sid: i64) -> R
 }
 
 async fn my_seal<C: Core>(core: &C, sid: i64, machine: &str, key: &MachineKey) -> Result<Vec<u8>> {
-    let got = ask(core, "GET", &format!("/api/agent/secrets/{sid}/seal"), &[("machine", machine.to_string())], None).await?;
+    let got =
+        ask(core, "GET", &format!("/api/agent/secrets/{sid}/seal"), &[("machine", machine.to_string())], None).await?;
     unseal(got["sealed"].as_str().unwrap_or_default(), key, sid)
 }
 
@@ -87,21 +101,34 @@ fn strings(v: &Value) -> Vec<String> {
 
 /// Run one vault job: `kind` and `params` from the command, this node's `machine` name and key,
 /// and the home folder paths must stay under.
-pub async fn run<C: Core>(core: &C, kind: &str, params: &Value, machine: &str, key: &MachineKey, home: &Path) -> Result<Done> {
+pub async fn run<C: Core>(
+    core: &C,
+    kind: &str,
+    params: &Value,
+    machine: &str,
+    key: &MachineKey,
+    home: &Path,
+) -> Result<Done> {
     let sid = params["secret_id"].as_i64().ok_or_else(|| SecretError("the job has no secret id".into()))?;
     let path = params["path"].as_str().unwrap_or_default();
     let cwd = params["cwd"].as_str();
     match kind {
         "secret_read" => {
             let path = resolve(path, cwd, home)?;
-            let (payload, info) = read(&path, &strings(&params["keys"]))?;
+            let (payload, info) = read(&path, &strings(&params["keys"]), home)?;
             let mut machines = strings(&params["machines"]);
             if machines.is_empty() {
                 machines.push(machine.to_string());
             }
             let keys = machine_keys(core, &machines).await?;
-            let posted = ask(core, "PUT", &format!("/api/agent/secrets/{sid}"), &[],
-                             Some(json!({"seals": seals(&payload, &keys, sid)?, "info": info}))).await?;
+            let posted = ask(
+                core,
+                "PUT",
+                &format!("/api/agent/secrets/{sid}"),
+                &[],
+                Some(json!({"seals": seals(&payload, &keys, sid)?, "info": info})),
+            )
+            .await?;
             Ok(Done {
                 message: format!("Shared {}", info["name"].as_str().unwrap_or("it")),
                 result: json!({"message_id": posted.get("message_id").cloned().unwrap_or(Value::Null)}),
@@ -114,15 +141,21 @@ pub async fn run<C: Core>(core: &C, kind: &str, params: &Value, machine: &str, k
             if keys.is_empty() {
                 return Err(SecretError("none of those machines is approved for secrets".into()));
             }
-            let kept = ask(core, "PUT", &format!("/api/agent/secrets/{sid}/seals"), &[],
-                           Some(json!({"seals": seals(&payload, &keys, sid)?, "info": {}}))).await?;
+            let kept = ask(
+                core,
+                "PUT",
+                &format!("/api/agent/secrets/{sid}/seals"),
+                &[],
+                Some(json!({"seals": seals(&payload, &keys, sid)?, "info": {}})),
+            )
+            .await?;
             Ok(Done { message: format!("Sealed for {}", strings(&kept["machines"]).join(", ")), result: json!({}) })
         }
         "secret_save" => {
             let path = resolve(path, cwd, home)?;
             let payload = my_seal(core, sid, machine, key).await?;
             let to = destination(&payload, &path)?;
-            let message = write(&payload, &path, params["overwrite"].as_bool().unwrap_or(false))?;
+            let message = write(&payload, &path, params["overwrite"].as_bool().unwrap_or(false), home)?;
             Ok(Done { message, result: json!({"path": to.display().to_string()}) })
         }
         other => Err(SecretError(format!("{other} isn't a vault job"))),
@@ -142,12 +175,18 @@ mod tests {
     }
 
     impl Core for Fake {
-        fn call(&self, method: &str, path: &str, query: &[(&str, String)], body: Option<Value>)
-                -> impl Future<Output = std::result::Result<(u16, Value), String>> + Send {
+        fn call(
+            &self,
+            method: &str,
+            path: &str,
+            query: &[(&str, String)],
+            body: Option<Value>,
+        ) -> impl Future<Output = std::result::Result<(u16, Value), String>> + Send {
             self.log.lock().unwrap().push(format!("{method} {path}"));
             let out = match (method, path) {
                 ("GET", "/api/agent/machine-keys") => {
-                    let asked = query.iter().find(|(k, _)| *k == "machines").map(|(_, v)| v.clone()).unwrap_or_default();
+                    let asked =
+                        query.iter().find(|(k, _)| *k == "machines").map(|(_, v)| v.clone()).unwrap_or_default();
                     let mut m = serde_json::Map::new();
                     for name in asked.split(',') {
                         if let Some(v) = self.keys.get(name) {
@@ -218,6 +257,7 @@ mod tests {
         // and a seal for one secret doesn't open as another
         assert!(unseal(&core.stored.lock().unwrap()["laptop"], &laptop, 6).is_err());
         assert!(run(&core, "secret_read", &json!({"secret_id": 7, "path": "/etc/hosts"}), "studio", &studio, h)
-            .await.is_err());
+            .await
+            .is_err());
     }
 }

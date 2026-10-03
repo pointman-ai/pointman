@@ -110,6 +110,15 @@ pub async fn perform(ctx: &Ctx, cmd: &Command) -> Outcome {
 
 type Running = Arc<Mutex<HashMap<i64, AbortHandle>>>;
 
+/// A command of a kind this node didn't declare: failed, never run.
+pub fn undeclared(kind: &str) -> Outcome {
+    Outcome {
+        status: "failed",
+        message: format!("this node doesn't take {kind} jobs: it runs only the kinds it said it takes (--kinds)"),
+        result: None,
+    }
+}
+
 /// Takes what core asks as it arrives: each new job runs as its own task; a cancel stops one.
 pub async fn run(ctx: Ctx, mut orders: mpsc::UnboundedReceiver<Order>) {
     let mut seen = Seen::new(10_000);
@@ -121,6 +130,14 @@ pub async fn run(ctx: Ctx, mut orders: mpsc::UnboundedReceiver<Order>) {
             Order::Run(cmd) => {
                 if !seen.insert(cmd.id) {
                     info!("command {} ({}) again: already taken, not run twice", cmd.id, cmd.kind);
+                    continue;
+                }
+                // only what this node said it takes (--kinds, or its last update), whatever core sends
+                if !ctx.stream.takes(&cmd.kind) {
+                    warn!("command {} ({}) refused: this node doesn't take {} jobs", cmd.id, cmd.kind, cmd.kind);
+                    let out = undeclared(&cmd.kind);
+                    let stream = ctx.stream.clone();
+                    tokio::spawn(async move { report(&stream, cmd.id, &out).await });
                     continue;
                 }
                 info!("command {} ({}) for machine {}", cmd.id, cmd.kind, cmd.machine.as_deref().unwrap_or("any"));

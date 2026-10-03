@@ -74,8 +74,10 @@ What it does:
   for it (stream.md, "Limits"), so it's refused locally with 413.
 - **Commands.** Each is reported as the Python node's `_finish` does: `PATCH /api/requests/{id}`
   with `status` (done or failed), `message` (at most 500 characters), `progress: 100` when done, and
-  `result`. `node_ping` answers `"pong from <name>"` with `{"node", "version"}`. A kind it doesn't
-  do is reported `failed` with a message. Ids are remembered (the last 10,000): a command core sends
+  `result`. `node_ping` answers `"pong from <name>"` with `{"node", "version"}`. **Only the kinds
+  the node declared run** (`--kinds`, or its last `update`): a command of any other kind is reported
+  `failed` ("this node doesn't take … jobs") and nothing of it runs, so a node started with
+  `node_ping` alone never runs `secret_read` because core asked. Ids are remembered (the last 10,000): a command core sends
   again after a reconnect is the same job and isn't run twice. A report that doesn't land (the stream
   dropped before core's reply) is sent again until it does; PATCHing the same status twice changes
   nothing in core.
@@ -89,7 +91,14 @@ What it does:
   never do, and a panic is reported only as "couldn't handle the secret". Each job runs on a blocking
   thread, because it reads and writes files and runs `git check-ignore`. Its calls to core still go
   over the stream, which the runtime's own thread keeps driving (`Handle::block_on` inside
-  `spawn_blocking`).
+  `spawn_blocking`). mb-vault's own rules hold whatever a payload or a session says:
+  - A secret is never read from or written into `~/.ssh`, `~/Library` (all of it, the machine key's
+    folder included), `~/.config/message-board`, `~/.local/state/message-board`, `~/.claude`,
+    `~/.claude.json` or the shell's start-up files. This is checked after symlinks and without
+    regard to case.
+  - A whole-file secret's name is only a base name: not empty, `.` or `..`, and no `/` or `\`.
+  - A `.env` value with a line break, or a variable name that isn't one, is refused when read and
+    when written.
 - **Cancel.** A `cancel` for a job still running here stops it and PATCHes it `cancelled`
   (`"cancelled; stopped on <name>"`). A cancel for a job that has already finished, or isn't this
   node's, changes nothing. `node_ping` takes `params.delay_ms` (at most ten minutes) and waits that
@@ -100,7 +109,8 @@ What it does:
   core gets `{"t": "update", "kinds": [...], "extensions": []}` at once, and later `hello`s say the
   new kinds. If the stream is down, core hears in the next `hello`. Taking a secret kind this way
   sends the machine's key too, if it hasn't been sent yet.
-- **Liveness.** Pings every `welcome.ping` seconds (20). Anything at all from core (a frame, a ping,
+- **Liveness.** Pings every `welcome.ping` seconds (20), kept within 5–120 s whatever core asks:
+  core can't make the node flood it, or stop noticing a dead stream. Anything at all from core (a frame, a ping,
   a pong) resets a deadline of three ping intervals (60 s); when it passes, the stream is treated as
   dead and closed. A write that can't finish within that deadline counts as dead too. Core's own
   pings are answered by tungstenite.
@@ -114,7 +124,10 @@ What it does:
   finish with `{"id", "status", "body"}`. Each becomes a `call` `POST /mcp`. Header names are
   lower-cased and only the ones stream.md allows are passed on. When the node itself has no answer
   from core, the line says why: `{"id", "status": 503|502|504|413, "body": null, "error": "…"}`.
-  A line with `"update": {"kinds": [...]}` instead of a body changes what the node takes.
+  A line with `"update": {"kinds": [...]}` instead of a body changes what the node takes. **An MCP
+  call without its own `authorization`** is refused here (status 401, with a JSON-RPC error for a
+  request): core would otherwise take it as the node's own, so a relay without `MB_TOKEN` can't act
+  as the node.
 - **Logs** go to stderr (`MB_NODE_LOG=debug|info|warn|…`; `run` defaults to info). They give
   methods, paths, statuses and timings; never tokens, headers or bodies.
 
@@ -148,22 +161,32 @@ or `{"id", "error": "..."}`, which never holds a token or a prompt's text.
   any token never appear on a command line, in shell history or in a log. The pane's process is
   `claude` itself (herdr recognises it), and James's `claude` shell function never runs. A launch
   file nobody reads is deleted after 60 s.
-- **Questions at start.** The node watches the screen while the agent starts, and answers the
-  questions it knows, each once: Claude Code's "trust this folder?" (Enter takes "Yes"). It stops
-  watching once herdr says working, idle or done, or after herdr has shown the agent for 2 s with no
-  question (a first turn under way). It also stops after 15 s, or once the agent has been blocked for
-  2 s on a question the node doesn't know; that one is answered `blocked`.
+- **Questions at start are never answered.**
+  - The node watches the screen while the agent starts. Claude Code's trust dialog is recognised
+    word for word: its title "Accessing workspace:", its question "Quick safety check: Is this a
+    project you created or one you trust?", and its options "Yes, I trust this folder" / "No, exit".
+    The wording is from the 2.1.284 binary. That session is answered `blocked` with
+    `"question": "trust this folder"`, and nothing is pressed.
+  - The dialog focuses "No, exit" first, and can say the folder pre-approves tools, so an automatic
+    yes would be wrong twice. Any other question blocked for 2 s is answered `blocked` too.
+  - It stops watching once herdr says working, idle or done, after herdr has shown the agent for 2 s
+    with no question (a first turn under way), or after 15 s.
 - **State.** `exited` when the pane's shell is back in the foreground (`pane.process_info`). herdr's
   agent status alone isn't enough: after Claude Code exited it still said `idle`. Otherwise herdr's
   status: working, idle (idle or done), blocked. While herdr hasn't classified a running agent it's
   `working`: Claude Code's first turn finished before herdr gave any status but `unknown`. `missing`
   when there's no tab for that handle and thread.
-- **Prompting.** herdr's `agent.prompt` works for an interactive `claude` herdr recognised from its
-  screen: one submission, a bracketed paste so several lines go in as one message, and Claude Code
-  queues it while it works. For a program herdr doesn't treat as an agent, the text is typed (as a
-  bracketed paste when it has several lines) and Enter pressed. A session that's `blocked`, `exited`
-  or `missing` gets an error instead. The answer's state is read after the prompt (working once it's
-  taken).
+- **Prompting.** Only through herdr's `agent.prompt`, which works for a `claude` herdr recognised:
+  one submission, a bracketed paste so several lines go in as one message, and Claude Code queues it
+  while it works.
+  - Nothing is typed into a pane herdr won't prompt: the prompt fails.
+  - Refused before anything is sent: text whose first non-space character is `!`, `/` or `#` (a
+    shell command, a slash command, a memory in Claude Code); text in a session that's `blocked`,
+    `exited` or `missing`.
+  - Control characters are taken out, newlines and tabs apart.
+  - It holds the handle's lock, the same one start and stop hold, and just before sending it checks
+    that the pane's foreground is still the agent, not its shell.
+  - The answer's state is read after the prompt (working once it's taken).
 - **Stopping.** Ctrl-C up to three times (Claude Code: the first ends a turn, then "Press Ctrl-C again
   to exit") until the shell is back, then the tab is closed. The conversation was saved as it went,
   so `claude --resume <id>` picks it up; the waker passes that in `argv` next time. The last tab
@@ -194,11 +217,14 @@ The node's half of PRD step 2 (docs/dev/sessions.md, "Next: core wakes resident 
     owner-only, with `clients = ["claude"]`.
 - **argv is built here, from checked fields only**, as `wake.py`'s `start()` builds it for claude.
   Any field that doesn't pass refuses the whole wake, so a refused flag never reaches argv.
-  - This node's `claude`, then the prompt, always first. `--mcp-config` and `--allowedTools` take
-    several values, and a prompt that starts with `-` gets a leading space so it can't read as a flag.
+  - This node's `claude`, then the prompt, always first. `--mcp-config` takes several values, and a
+    prompt that starts with `-` gets a leading space so it can't read as a flag.
   - `--permission-mode`, one of auto, default, acceptEdits or plan; `--name "board @handle thread N"`.
-  - `--allowedTools` with tool names of `[A-Za-z0-9_*-]` only (`mcp__message-board`, `mcp__github__*`),
-    never a rule like `Bash(…)`.
+  - `--allowedTools=a,b` as a single argument, so the option's variadic parsing can't take in or
+    misread what follows. Each tool starts with a letter and has only `[A-Za-z0-9_*-]`
+    (`mcp__message-board`, `mcp__github__*`): never a flag such as `--dangerously-skip-permissions`
+    or `-p`, and never a rule like `Bash(…)`. The mode and tools are the node's own, from the
+    allowlist file (`permission_mode`, `allowed_tools`), and core's values are ignored.
   - `--strict-mcp-config` (for `mcp = "board"`) and `--mcp-config <file>`.
   - `--session-id` (new) or `--resume` (resume), with a UUID; and `--model` only if it's a model
     name (letters, digits, `.` `_` `-` `:` `[]`, starting with a letter or digit).
@@ -227,8 +253,11 @@ The node's half of PRD step 2 (docs/dev/sessions.md, "Next: core wakes resident 
   agent.prompt"). Typing a whole wake prompt into it would arrive as a paste the model asks about.
   Core sends `agent.prompt` to an open session, and the next report corrects a core that thought it
   was closed.
-- **Typed text** (`agent.prompt`, `session.prompt`) loses its control characters, newlines and tabs
-  apart. An escape could end herdr's bracketed paste and press keys.
+- **Typed text** (`agent.prompt`, `session.prompt`) goes through the prompting rules above: no
+  `!`, `/` or `#` first, no control characters, and only by herdr's `agent.prompt`.
+- **A wake that meets a question at start** (the trust dialog, say) fails with the reason ("asked
+  \"trust this folder\" at start, which the node doesn't answer: run claude in <folder> once
+  yourself"), and its session is put away so it doesn't sit there blocking the next wake.
 - **Sessions to core:** `POST /api/agent/resident` with `{machine, sessions: [{handle, thread,
   state, session_id, since, state_since}]}`.
   - Sent whenever a session's state or id changes, and again after a reconnect; nothing is sent
@@ -251,7 +280,7 @@ A stdio MCP server that relays each JSON-RPC line from stdin to the node's socke
 answer to stdout. Headers: `authorization: Bearer $MB_TOKEN`, `x-mb-session: $MB_SESSION` and
 `x-mb-machine: $MB_MACHINE` when those are set; `accept` and `content-type` always; and after
 `initialize`, the version core and the session agreed on as `mcp-protocol-version`. Without
-`MB_TOKEN` a call uses the node's own token (core's rule).
+`MB_TOKEN` the node refuses its calls (401, a JSON-RPC error): a session never acts as the node.
 
 - Requests are answered as they finish, so a long `wait_for_inbox` doesn't hold up the others.
 - Notifications are sent, and nothing is written back for them (core answers 202 with no body).
@@ -284,13 +313,14 @@ Run by the node in a resident session's pane, as above; not for people.
 
 ### `mb-node bench [--socket PATH] [--n 50] [--method tools/list] [--startup]`
 
-Sends N requests through the socket one after another (after one not counted) and prints min,
+Sends N requests through the socket one after another (after one not counted), with `MB_TOKEN`
+from the environment (the node refuses calls without one), and prints min,
 median, p90, max and mean. With `--startup`, launches `mb-node mcp` N times instead and times each
 from launch to its answer to `initialize`.
 
 ## Testing
 
-- `cargo test`: 51 unit tests and 16 end-to-end tests. The live session tests are ignored by default
+- `cargo test`: 54 unit tests and 17 end-to-end tests. The live session tests are ignored by default
   (they start a herdr server; see below).
   - Unit: frames, header filtering, reply matching out of order, calls failing with a dropped stream
     or waiting for one, frame limit, backoff, offer changes, config precedence, socket permissions,
@@ -343,15 +373,20 @@ from launch to its answer to `initialize`.
 - `tests/sessions_live.rs`, against a **live herdr**, only ever in the node's own test session
   `mb-node-test`. Each test stops that session's server first, so the node starts it, and stops it
   at the end, also when a test fails. Panes run `/bin/sh` with a config of the test's own.
-  - **With a stand-in for claude** (`tests/fixtures/standin.py`): it asks a trust question worded
-    like Claude Code's, then reports its state to herdr as an integration would, and says only how
-    long each prompt was.
+  - **With a stand-in for claude** (`tests/fixtures/standin_claude.rs`, compiled by the test into a
+    file named `claude`, since herdr prompts only a process it recognises). It turns bracketed paste
+    on, can show Claude Code's trust dialog word for word (`--ask`, or a `.standin-ask` file), reports
+    its state to herdr as an integration would, and says only how long each prompt was.
     - Asking doesn't start herdr.
-    - `session.start` starts herdr headless, answers the question (once), and passes the folder and
-      env; workspace, tab and pane are labelled.
+    - The trust dialog leaves `session.start` `blocked` with the question named, and nothing is
+      pressed.
+    - `session.start` starts herdr headless and passes the folder and env; workspace, tab and pane
+      are labelled.
     - Starting again answers `existing`. A second thread gets a tab in the same workspace, a second
       agent its own workspace.
-    - A two-line `session.prompt` goes in as one message.
+    - A two-line `session.prompt` goes in as one message, through herdr's `agent.prompt`.
+    - Refused, with nothing typed: `/exit`, `!rm -rf ~` and `#remember`, and a prompt to a pane
+      herdr doesn't take for an agent (`/bin/sleep`).
     - A restarted node finds all three sessions in their panes, with `since`.
     - `session.stop` closes one, and the others stay. A program that ended is `exited`, refuses
       prompts, and starts again in its own pane.
@@ -471,9 +506,15 @@ client. That's what it costs in return for one connection that's always open.
 ## Found with herdr and Claude Code (for resident sessions)
 
 - **No question at start** in a fresh temporary folder, with James's Claude Code settings (2.1.284,
-  auto mode): the session went straight to the first turn. The node still answers "trust this
-  folder?" if it appears; its wording is from Claude Code's dialog, and the stand-in asks it the same
-  way. The development-channels confirmation isn't answered: sessions.md no longer loads channels.
+  auto mode): the session went straight to the first turn.
+  - Claude Code's binary has the trust dialog's exact words, and it focuses "No, exit" first, so the
+    earlier "Enter takes Yes" rule would have exited Claude.
+  - The node now answers no question, and reports a session at one as `blocked`.
+  - The development-channels confirmation isn't answered either; sessions.md no longer loads channels.
+- **herdr prompts only a process it recognises by name**: `agent.prompt` refuses an agent only a
+  hook reported ("not an active named agent", or "no longer the pane foreground process" when it's
+  reported as `claude` over another program). A native binary named `claude` is taken. Hence the
+  stand-in in Rust.
 - **herdr didn't report `working` for the first turn**: `unknown` until it was idle. Hence
   unknown → working.
 - **After Claude Code exits, herdr still says `idle`**: exited comes from the pane's processes.

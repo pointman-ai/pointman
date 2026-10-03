@@ -56,6 +56,17 @@ pub fn typed_text(text: &str) -> String {
     text.chars().filter(|c| !c.is_control() || *c == '\n' || *c == '\t').collect()
 }
 
+/// Why some text isn't typed into a session at all: Claude Code reads a line that starts with `!`
+/// as a shell command, `/` as a slash command and `#` as something to remember.
+pub fn prompt_refusal(text: &str) -> Option<String> {
+    match text.trim_start().chars().next() {
+        Some(c @ ('!' | '/' | '#')) => Some(format!(
+            "a prompt can't start with {c:?}: Claude Code would read it as a shell command, a slash command or a memory"
+        )),
+        _ => None,
+    }
+}
+
 /// A session's state, as the waker sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -151,22 +162,35 @@ fn started_at(pid: u32) -> Option<f64> {
     Some((now() - age as f64).floor())
 }
 
-/// A question Claude Code asks once at start, and the keys that answer it.
+/// A question Claude Code asks at start, known by its exact words. The node answers none of them:
+/// a session that asks is `blocked`, and says which question it is.
 pub struct Question {
     pub name: &'static str,
-    /// All of these appear on screen (case-insensitive).
-    pub all: &'static [&'static str],
-    pub keys: &'static [&'static str],
+    /// Its title and question, word for word.
+    pub lines: &'static [&'static str],
+    /// Its options: the first, and one of the rest.
+    pub yes: &'static str,
+    pub no: &'static [&'static str],
 }
 
-/// What the node answers by itself. Claude Code 2.1 asks whether to trust a new folder (the first
-/// option, "Yes, proceed" / "Yes, I trust this folder", is selected: Enter takes it).
-pub const QUESTIONS: &[Question] =
-    &[Question { name: "trust this folder", all: &["trust", "folder", "enter to confirm"], keys: &["enter"] }];
+/// Claude Code 2.1.284's trust dialog, in its own words (from its binary): "Accessing workspace:",
+/// the question, and "Yes, I trust this folder" / "No, exit" (or "No, continue without these
+/// permissions"). Its focus starts on "No", and it can say the folder pre-approves tools: never
+/// answered by the node.
+pub const QUESTIONS: &[Question] = &[Question {
+    name: "trust this folder",
+    lines: &["Accessing workspace:", "Quick safety check: Is this a project you created or one you trust?"],
+    yes: "Yes, I trust this folder",
+    no: &["No, exit", "No, continue without these permissions"],
+}];
 
+/// The question on screen, if it's one of Claude Code's known ones, matched word for word (lines
+/// joined, so wrapping doesn't matter).
 pub fn startup_question(screen: &str) -> Option<&'static Question> {
-    let lower = screen.to_lowercase();
-    QUESTIONS.iter().find(|q| q.all.iter().all(|w| lower.contains(w)))
+    let flat = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+    QUESTIONS.iter().find(|q| {
+        q.lines.iter().all(|l| flat.contains(l)) && flat.contains(q.yes) && q.no.iter().any(|n| flat.contains(n))
+    })
 }
 
 /// A line on the node's socket with an `op`.
@@ -553,13 +577,17 @@ impl Sessions {
         }
         self.launch(&herdr, &pane, &launch).await?;
         self.map.lock().unwrap().insert(key, Entry { pane: pane.clone(), since: Some(now()) });
-        let state = self.settle(&herdr, handle, thread, &pane).await;
+        let (state, question) = self.settle(&herdr, handle, thread, &pane).await;
         info!(
             "session @{handle} #{thread} started in pane {pane}: {} ({:.1} s)",
             state.as_str(),
             started.elapsed().as_secs_f64()
         );
-        Ok(json!({"ok": true, "pane": pane, "state": state.as_str()}))
+        let mut answer = json!({"ok": true, "pane": pane, "state": state.as_str()});
+        if let Some(q) = question {
+            answer["question"] = json!(q);
+        }
+        Ok(answer)
     }
 
     /// A tab for the thread in the agent's workspace (made if needed); its pane.
@@ -675,28 +703,26 @@ impl Sessions {
     /// Past starting up: answers the questions the node knows, names the agent in herdr, and
     /// stops once herdr says working, idle or done; or has seen the agent with no question for
     /// two seconds (a first turn under way); or it's blocked on a question the node doesn't know.
-    async fn settle(&self, herdr: &Client, handle: &str, thread: u64, pane: &str) -> State {
+    async fn settle(&self, herdr: &Client, handle: &str, thread: u64, pane: &str) -> (State, Option<&'static str>) {
         let deadline = Instant::now() + self.opts.settle;
-        // each question once: what's answered can stay on screen (in a program that doesn't redraw)
-        let mut answered: Vec<&'static str> = Vec::new();
         let mut named = false;
         let mut quiet_since: Option<Instant> = None;
         let mut blocked_since: Option<Instant> = None;
         loop {
             let (info, state) = self.current(herdr, pane).await;
-            let Some(info) = info else { return State::Missing };
+            let Some(info) = info else { return (State::Missing, None) };
             if state == State::Exited {
-                return State::Exited;
+                return (State::Exited, None);
             }
             let screen =
                 herdr.pane_read(&PaneRead::new(pane, ReadSource::Visible)).await.map(|r| r.text).unwrap_or_default();
-            if let Some(q) = startup_question(&screen).filter(|q| !answered.contains(&q.name)) {
-                info!("session @{handle} #{thread}: answered Claude Code's \"{}\" question", q.name);
-                let _ = herdr.pane_send_keys(pane, q.keys).await;
-                answered.push(q.name);
-                (quiet_since, blocked_since) = (None, None);
-                tokio::time::sleep(Duration::from_millis(500)).await;
-                continue;
+            if let Some(q) = startup_question(&screen) {
+                // nothing is pressed: a person answers it, or the session is put away
+                warn!(
+                    "session @{handle} #{thread}: Claude Code asks \"{}\" at start; the node doesn't answer it",
+                    q.name
+                );
+                return (State::Blocked, Some(q.name));
             }
             if info.agent.is_some() && !named {
                 named = true;
@@ -705,22 +731,24 @@ impl Sessions {
                 }
             }
             match info.agent_status {
-                AgentStatus::Working | AgentStatus::Idle | AgentStatus::Done => return map_status(info.agent_status),
+                AgentStatus::Working | AgentStatus::Idle | AgentStatus::Done => {
+                    return (map_status(info.agent_status), None)
+                }
                 AgentStatus::Blocked => {
                     if blocked_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(2) {
                         warn!("session @{handle} #{thread}: blocked at start on a question the node doesn't answer");
-                        return State::Blocked;
+                        return (State::Blocked, None);
                     }
                 }
                 _ if info.agent.is_some() => {
                     if quiet_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(2) {
-                        return State::Working;
+                        return (State::Working, None);
                     }
                 }
                 _ => {}
             }
             if Instant::now() > deadline {
-                return state;
+                return (state, None);
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
@@ -731,6 +759,12 @@ impl Sessions {
         if text.trim().is_empty() {
             return Err("text: what to type".into());
         }
+        if let Some(why) = prompt_refusal(text) {
+            return Err(why);
+        }
+        // with start and stop held off: the session can't change under it
+        let lock = self.lock_for(handle);
+        let _guard = lock.lock().await;
         let herdr = self.herdr(false).await?;
         let snap = herdr.session_snapshot().await.map_err(|e| herr(&e))?;
         let Some(found) = self.find(&snap, handle, thread) else {
@@ -744,32 +778,27 @@ impl Sessions {
             }
             _ => {}
         }
-        let how = match herdr
-            .agent_prompt(&AgentPrompt { target: pane.clone(), text: text.to_string(), wait: None })
-            .await
-        {
-            Ok(_) => "agent.prompt",
+        // right before it goes in: the pane's foreground is still the agent, not its shell
+        match herdr.pane_process_info(&pane).await {
+            Ok(pi) if pi.shell_pid.is_some() && pi.foreground_process_group_id != pi.shell_pid => {}
+            Ok(_) => return Err(format!("the session for @{handle} #{thread} has exited")),
+            Err(e) => return Err(herr(&e)),
+        }
+        // herdr's agent.prompt only: it knows the agent, refuses one that's asking something, and
+        // pastes as the agent expects. Nothing is typed into a pane herdr won't prompt.
+        match herdr.agent_prompt(&AgentPrompt { target: pane.clone(), text: text.to_string(), wait: None }).await {
+            Ok(_) => {}
             Err(e) if e.code() == Some("agent_blocked") => {
                 return Err(format!("the session for @{handle} #{thread} is asking a question (blocked)"))
             }
-            Err(e)
-                if e.code()
-                    .is_some_and(|c| c == "agent_not_ready" || c.contains("not_found") || c.contains("not_agent")) =>
-            {
-                // not an agent herdr started or recognises: typed, and Enter (a paste when it's
-                // more than one line, so the lines go in as one message)
-                debug!("prompt for @{handle} #{thread}: {}; typing it", herr(&e));
-                let typed = if text.contains('\n') { format!("\x1b[200~{text}\x1b[201~") } else { text.to_string() };
-                herdr.pane_send_text(&pane, &typed).await.map_err(|e| herr(&e))?;
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                herdr.pane_send_keys(&pane, &["enter"]).await.map_err(|e| herr(&e))?;
-                "send_text"
-            }
             Err(e) => {
                 self.lost(&e).await;
-                return Err(herr(&e));
+                return Err(format!(
+                    "herdr won't prompt the agent in @{handle} #{thread}'s pane ({}); nothing was typed",
+                    herr(&e)
+                ));
             }
-        };
+        }
         // the state once it's taken: working (or still idle if it hasn't started yet)
         let deadline = Instant::now() + Duration::from_secs(3);
         let state = loop {
@@ -780,7 +809,7 @@ impl Sessions {
             tokio::time::sleep(Duration::from_millis(100)).await;
         };
         info!(
-            "prompt for @{handle} #{thread} ({} characters) into pane {pane} by {how}: {}",
+            "prompt for @{handle} #{thread} ({} characters) into pane {pane}: {}",
             text.chars().count(),
             state.as_str()
         );
@@ -924,6 +953,16 @@ mod tests {
     }
 
     #[test]
+    fn some_prompts_are_never_typed() {
+        for bad in ["!rm -rf ~", "/exit", "#remember this", "  !ls", "\n/clear"] {
+            assert!(prompt_refusal(bad).is_some(), "{bad:?}");
+        }
+        for ok in ["New on the Message Board for you: [7]", "a / b", "fix #12", "say hi!"] {
+            assert!(prompt_refusal(ok).is_none(), "{ok:?}");
+        }
+    }
+
+    #[test]
     fn typed_text_has_no_escapes() {
         assert_eq!(typed_text("hi\x1b[201~\x1b:q!\r\nthere\tx\u{7f}"), "hi[201~:q!\nthere\tx");
         assert_eq!(typed_text("New on the Message Board for you: [7]"), "New on the Message Board for you: [7]");
@@ -937,12 +976,17 @@ mod tests {
 
     #[test]
     fn questions_at_start() {
-        let trust = "Do you trust the files in this folder?\n\n /tmp/x\n\n❯ 1. Yes, proceed\n  2. No, exit\n\n Enter to confirm · Esc to exit";
+        // Claude Code 2.1.284's trust dialog, as it renders (wrapped), word for word
+        let trust = "Accessing workspace:\n\n /private/tmp/x\n\n Quick safety check: Is this a project you created or one\n you trust? (Like your own code, a well-known open source project, or work from your team).\n If not, take a moment to review what's in this folder first.\n\n Claude Code'll be able to read, edit, and execute files here.\n\n Security guide\n\n ❯ No, exit\n   Yes, I trust this folder\n\n Enter to confirm · Esc to cancel";
         assert_eq!(startup_question(trust).map(|q| q.name), Some("trust this folder"));
-        let newer = "Quick safety check: Is this a project you created or one you trust?\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n Enter to confirm · Esc to cancel";
-        assert!(startup_question(newer).is_some());
-        let session = "❯ reply with the word ok\n⏺ ok\n  -- INSERT -- ⏵⏵ auto mode on";
-        assert!(startup_question(session).is_none());
+        let gated = trust.replace("No, exit", "No, continue without these permissions");
+        assert!(startup_question(&gated).is_some());
+        // loose words, an older wording, or the question without its options: not it
+        let older = "Do you trust the files in this folder?\n\n /tmp/x\n\n❯ 1. Yes, proceed\n  2. No, exit\n\n Enter to confirm · Esc to exit";
+        assert!(startup_question(older).is_none());
+        assert!(startup_question("trust this folder? enter to confirm").is_none());
+        assert!(startup_question(&trust.replace("Yes, I trust this folder", "Yes")).is_none());
+        assert!(startup_question("❯ reply with the word ok\n⏺ ok\n  -- INSERT -- ⏵⏵ auto mode on").is_none());
     }
 
     #[test]
