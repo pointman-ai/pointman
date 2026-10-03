@@ -150,3 +150,22 @@ def test_nodes_lists_both_kinds(core):
         assert by["http"]["machine"] == "studio" and by["http"]["kinds"] is None and by["http"]["online"]
     time.sleep(0.2)
     assert [n["via"] for n in c.get("/api/nodes", headers=james).json()] == ["http"]
+
+
+def test_a_kind_a_stream_node_takes_is_its_alone_on_its_machine(core):
+    """The Python node on the same machine stops getting a kind once a stream node there takes it."""
+    c, james, mac = core["c"], core["james"], core["mac"]
+    claim = {"kinds": ["node_ping"], "machine": "studio"}
+    with connect(c, mac, {**HELLO, "kinds": ["node_ping"]}) as (ws, _):
+        rid = c.post("/api/requests", headers=james, json={"kind": "node_ping", "params": {}}).json()["id"]
+        assert ws.receive_json()["id"] == rid             # the stream node got it
+        c.post("/api/requests", headers=james, json={"kind": "node_ping", "params": {}})
+        assert ws.receive_json()["t"] == "command"
+        assert c.post("/api/requests/claim", headers=mac, json=claim).json() is None   # not the Python node
+        # another machine's Python node is unaffected (the stream node is studio's)
+        c.post("/api/requests", headers=james, json={"kind": "publish", "params": {}})
+        got = c.post("/api/requests/claim", headers=mac, json={"kinds": ["publish"], "machine": "laptop"}).json()
+        assert got["kind"] == "publish"
+    time.sleep(0.2)
+    rid3 = c.post("/api/requests", headers=james, json={"kind": "node_ping", "params": {}}).json()["id"]
+    assert c.post("/api/requests/claim", headers=mac, json=claim).json()["id"] == rid3   # gone: the Python node's again

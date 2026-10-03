@@ -63,6 +63,11 @@ class Streams:
     def list(self) -> list[dict]:
         return [n.out() for n in sorted(self.nodes.values(), key=lambda n: (n.machine or "", n.name))]
 
+    def kinds_on(self, machine: str | None) -> set[str]:
+        """The request kinds a stream node on this machine has taken over: core gives those to it alone,
+        so the Python node there stops claiming them (one job at a time, PRD step 4)."""
+        return {k for n in self.nodes.values() if machine and n.machine == machine for k in n.kinds}
+
 
 def is_node(p) -> bool:
     """A node's own token: kind 'node' (db.migrate_workspaces), or, made before kinds, the daemon role.

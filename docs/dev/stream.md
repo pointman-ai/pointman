@@ -38,7 +38,9 @@ it, rides on it.
 ```
 
 - `kinds`: the request kinds this node takes. Core sends it commands of those kinds only, so a new node
-  can run beside the Python one and take over one job at a time.
+  can run beside the Python one and take over one job at a time. While it's connected, the Python node
+  on the same machine stops being given those kinds (`/api/requests/claim` leaves them out), so the two
+  never race for a job; when it disconnects, they go back to the Python node.
 - `machine`: the computer it runs on. Commands meant for a machine (`requests.machine`) go only to a
   node on it.
 

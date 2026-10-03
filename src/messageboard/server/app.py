@@ -1484,10 +1484,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def claim_request(body: ClaimIn, p: Principal = Depends(agent), conn=Depends(get_db)):
         where, args = "status = 'queued'", []
         if body.kinds is not None:
-            if not body.kinds:
+            # kinds a stream node on this machine has taken over are its alone (docs/dev/stream.md)
+            kinds = [k for k in body.kinds if k not in streams.kinds_on(body.machine)]
+            if not kinds:
                 return None
-            where += f" AND kind IN ({','.join('?' * len(body.kinds))})"
-            args = list(body.kinds)
+            where += f" AND kind IN ({','.join('?' * len(kinds))})"
+            args = list(kinds)
         if body.machine:
             where += " AND (machine IS NULL OR machine = ?)"
             args.append(body.machine)
