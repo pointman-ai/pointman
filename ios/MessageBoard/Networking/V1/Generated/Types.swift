@@ -35,7 +35,8 @@ internal protocol APIProtocol: Sendable {
     func listExtensions(_ input: Operations.ListExtensions.Input) async throws -> Operations.ListExtensions.Output
     /// Github Status
     ///
-    /// Whether GitHub is connected, and what to give GitHub to connect a repo.
+    /// Whether GitHub is connected, and what to give GitHub to connect a repo (the secret is core's
+    /// own, on its data volume, and never sent).
     ///
     /// - Remark: HTTP `GET /github`.
     /// - Remark: Generated from `#/paths//github/get(githubStatus)`.
@@ -65,6 +66,26 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/get(getWorkspace)`.
     func getWorkspace(_ input: Operations.GetWorkspace.Input) async throws -> Operations.GetWorkspace.Output
+    /// List Agents
+    ///
+    /// The workspace's agents (not their sessions) and their settings, by handle.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/agents`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/get(listAgents)`.
+    func listAgents(_ input: Operations.ListAgents.Input) async throws -> Operations.ListAgents.Output
+    /// Get Agent
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/agents/{handle}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/{handle}/get(getAgent)`.
+    func getAgent(_ input: Operations.GetAgent.Input) async throws -> Operations.GetAgent.Output
+    /// Edit Agent
+    ///
+    /// Change an agent's settings: owners and admins, through an app; audited with what they were.
+    /// The machine's node still checks any wake against its own allowlist (folders, clients).
+    ///
+    /// - Remark: HTTP `PATCH /workspaces/{ws}/agents/{handle}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/{handle}/patch(editAgent)`.
+    func editAgent(_ input: Operations.EditAgent.Input) async throws -> Operations.EditAgent.Output
     /// List Audit
     ///
     /// Who did what, newest first: edits and deletes (with what the post said), apps signed out,
@@ -83,14 +104,22 @@ internal protocol APIProtocol: Sendable {
     func listAvailable(_ input: Operations.ListAvailable.Input) async throws -> Operations.ListAvailable.Output
     /// List Channels
     ///
-    /// Channels you can see in the workspace, and your DMs, most recently active first.
+    /// Channels you can see in the workspace, and your DMs, most recently active first, each with
+    /// what's unread for you.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/channels`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/get(listChannels)`.
     func listChannels(_ input: Operations.ListChannels.Input) async throws -> Operations.ListChannels.Output
+    /// New Channel
+    ///
+    /// A new channel in the workspace (not for guests).
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/channels`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/post(newChannel)`.
+    func newChannel(_ input: Operations.NewChannel.Input) async throws -> Operations.NewChannel.Output
     /// List Threads
     ///
-    /// A channel's threads, the latest activity first.
+    /// A channel's threads, the latest activity first, each with what's unread for you.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/channels/{ch}/threads`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/threads/get(listThreads)`.
@@ -102,6 +131,14 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/channels/{ch}/threads`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/threads/post(newThread)`.
     func newThread(_ input: Operations.NewThread.Input) async throws -> Operations.NewThread.Output
+    /// Open Dm
+    ///
+    /// The DM with these people or agents (and you), opened if it isn't yet. Everyone in it must be
+    /// in the workspace.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/dms`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/dms/post(openDm)`.
+    func openDm(_ input: Operations.OpenDm.Input) async throws -> Operations.OpenDm.Output
     /// List Events
     ///
     /// What happened since `after`, oldest first. Without `after`: no events, just the cursor to
@@ -142,6 +179,21 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/files/{file}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/get(getFile)`.
     func getFile(_ input: Operations.GetFile.Input) async throws -> Operations.GetFile.Output
+    /// List Notes
+    ///
+    /// A file's notes, in time order (those without a timecode last).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/files/{file}/notes`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/notes/get(listNotes)`.
+    func listNotes(_ input: Operations.ListNotes.Input) async throws -> Operations.ListNotes.Output
+    /// New Note
+    ///
+    /// A note on a file: at a moment and a spot, if you give them. The machine with the project
+    /// (Resolve) adds it as a marker.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/files/{file}/notes`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/notes/post(newNote)`.
+    func newNote(_ input: Operations.NewNote.Input) async throws -> Operations.NewNote.Output
     /// New Version
     ///
     /// A new version of a file you can see (the same renditions as the latest is no new version).
@@ -171,11 +223,21 @@ internal protocol APIProtocol: Sendable {
     func removeFollow(_ input: Operations.RemoveFollow.Input) async throws -> Operations.RemoveFollow.Output
     /// List Inbox
     ///
-    /// What's for you, newest first: mentions, DMs, and replies in threads you're in.
+    /// What's for you, newest first: mentions, DMs, and replies in threads you're in, each saying
+    /// whether it's newer than what you've seen, with its thread's title; and how many are unread.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/inbox`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/inbox/get(listInbox)`.
     func listInbox(_ input: Operations.ListInbox.Input) async throws -> Operations.ListInbox.Output
+    /// List Integrations
+    ///
+    /// Every integration the workspace can use, and its state: extensions with the nodes that run
+    /// them, GitHub, Claude Design and Spacesheep. An app shows an extension's results whenever any
+    /// node has it; `files` says which file types each understands and what opens them.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/integrations`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/get(listIntegrations)`.
+    func listIntegrations(_ input: Operations.ListIntegrations.Input) async throws -> Operations.ListIntegrations.Output
     /// List Members
     ///
     /// People and agents in the workspace, people first.
@@ -205,6 +267,20 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/nodes`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/nodes/get(listNodes)`.
     func listNodes(_ input: Operations.ListNodes.Input) async throws -> Operations.ListNodes.Output
+    /// Edit Note
+    ///
+    /// Resolve a note (or open it again): anyone but a guest. Change its words: whoever wrote it.
+    ///
+    /// - Remark: HTTP `PATCH /workspaces/{ws}/notes/{note}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/notes/{note}/patch(editNote)`.
+    func editNote(_ input: Operations.EditNote.Input) async throws -> Operations.EditNote.Output
+    /// Delete Note
+    ///
+    /// Delete a note: whoever wrote it, or the workspace's owners and admins.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/notes/{note}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/notes/{note}/delete(deleteNote)`.
+    func deleteNote(_ input: Operations.DeleteNote.Input) async throws -> Operations.DeleteNote.Output
     /// Edit Post
     ///
     /// Edit your own post. Mentions follow the new text.
@@ -261,17 +337,35 @@ internal protocol APIProtocol: Sendable {
     func stopRun(_ input: Operations.StopRun.Input) async throws -> Operations.StopRun.Output
     /// Search
     ///
-    /// Posts that match, by words and (with the search service) by meaning, best first, and their
-    /// threads. Filters in `q`: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.
+    /// Posts that match, by words and (with the search service) by meaning, best first, their
+    /// threads, and files whose name or path has the words. Filters in `q`: from:@handle, in:#channel,
+    /// has:file, is:decision, before:/after:YYYY-MM-DD.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/search`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/search/get(search)`.
     func search(_ input: Operations.Search.Input) async throws -> Operations.Search.Output
     /// Get Thread
     ///
+    /// A thread, with what's unread for you and where you've read to.
+    ///
     /// - Remark: HTTP `GET /workspaces/{ws}/threads/{thr}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/get(getThread)`.
     func getThread(_ input: Operations.GetThread.Input) async throws -> Operations.GetThread.Output
+    /// Rename Thread
+    ///
+    /// Rename a thread: whoever started it, or the workspace's owners and admins.
+    ///
+    /// - Remark: HTTP `PATCH /workspaces/{ws}/threads/{thr}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/patch(renameThread)`.
+    func renameThread(_ input: Operations.RenameThread.Input) async throws -> Operations.RenameThread.Output
+    /// List Pins
+    ///
+    /// Links pinned to the thread, first first. Pin one by posting `/pin <link> [title]` in it, and
+    /// take it off with `/unpin <link or title>`, so the thread shows who did.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/threads/{thr}/pins`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/pins/get(listPins)`.
+    func listPins(_ input: Operations.ListPins.Input) async throws -> Operations.ListPins.Output
     /// List Posts
     ///
     /// A thread's posts, oldest first, starting after `after` (a post id).
@@ -356,7 +450,8 @@ extension APIProtocol {
     }
     /// Github Status
     ///
-    /// Whether GitHub is connected, and what to give GitHub to connect a repo.
+    /// Whether GitHub is connected, and what to give GitHub to connect a repo (the secret is core's
+    /// own, on its data volume, and never sent).
     ///
     /// - Remark: HTTP `GET /github`.
     /// - Remark: Generated from `#/paths//github/get(githubStatus)`.
@@ -402,6 +497,52 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// List Agents
+    ///
+    /// The workspace's agents (not their sessions) and their settings, by handle.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/agents`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/get(listAgents)`.
+    internal func listAgents(
+        path: Operations.ListAgents.Input.Path,
+        headers: Operations.ListAgents.Input.Headers = .init()
+    ) async throws -> Operations.ListAgents.Output {
+        try await listAgents(Operations.ListAgents.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Get Agent
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/agents/{handle}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/{handle}/get(getAgent)`.
+    internal func getAgent(
+        path: Operations.GetAgent.Input.Path,
+        headers: Operations.GetAgent.Input.Headers = .init()
+    ) async throws -> Operations.GetAgent.Output {
+        try await getAgent(Operations.GetAgent.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Edit Agent
+    ///
+    /// Change an agent's settings: owners and admins, through an app; audited with what they were.
+    /// The machine's node still checks any wake against its own allowlist (folders, clients).
+    ///
+    /// - Remark: HTTP `PATCH /workspaces/{ws}/agents/{handle}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/{handle}/patch(editAgent)`.
+    internal func editAgent(
+        path: Operations.EditAgent.Input.Path,
+        headers: Operations.EditAgent.Input.Headers = .init(),
+        body: Operations.EditAgent.Input.Body
+    ) async throws -> Operations.EditAgent.Output {
+        try await editAgent(Operations.EditAgent.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// List Audit
     ///
     /// Who did what, newest first: edits and deletes (with what the post said), apps signed out,
@@ -440,7 +581,8 @@ extension APIProtocol {
     }
     /// List Channels
     ///
-    /// Channels you can see in the workspace, and your DMs, most recently active first.
+    /// Channels you can see in the workspace, and your DMs, most recently active first, each with
+    /// what's unread for you.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/channels`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/get(listChannels)`.
@@ -453,9 +595,26 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// New Channel
+    ///
+    /// A new channel in the workspace (not for guests).
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/channels`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/post(newChannel)`.
+    internal func newChannel(
+        path: Operations.NewChannel.Input.Path,
+        headers: Operations.NewChannel.Input.Headers = .init(),
+        body: Operations.NewChannel.Input.Body
+    ) async throws -> Operations.NewChannel.Output {
+        try await newChannel(Operations.NewChannel.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// List Threads
     ///
-    /// A channel's threads, the latest activity first.
+    /// A channel's threads, the latest activity first, each with what's unread for you.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/channels/{ch}/threads`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/threads/get(listThreads)`.
@@ -482,6 +641,24 @@ extension APIProtocol {
         body: Operations.NewThread.Input.Body
     ) async throws -> Operations.NewThread.Output {
         try await newThread(Operations.NewThread.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Open Dm
+    ///
+    /// The DM with these people or agents (and you), opened if it isn't yet. Everyone in it must be
+    /// in the workspace.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/dms`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/dms/post(openDm)`.
+    internal func openDm(
+        path: Operations.OpenDm.Input.Path,
+        headers: Operations.OpenDm.Input.Headers = .init(),
+        body: Operations.OpenDm.Input.Body
+    ) async throws -> Operations.OpenDm.Output {
+        try await openDm(Operations.OpenDm.Input(
             path: path,
             headers: headers,
             body: body
@@ -573,6 +750,39 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// List Notes
+    ///
+    /// A file's notes, in time order (those without a timecode last).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/files/{file}/notes`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/notes/get(listNotes)`.
+    internal func listNotes(
+        path: Operations.ListNotes.Input.Path,
+        headers: Operations.ListNotes.Input.Headers = .init()
+    ) async throws -> Operations.ListNotes.Output {
+        try await listNotes(Operations.ListNotes.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// New Note
+    ///
+    /// A note on a file: at a moment and a spot, if you give them. The machine with the project
+    /// (Resolve) adds it as a marker.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/files/{file}/notes`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/notes/post(newNote)`.
+    internal func newNote(
+        path: Operations.NewNote.Input.Path,
+        headers: Operations.NewNote.Input.Headers = .init(),
+        body: Operations.NewNote.Input.Body
+    ) async throws -> Operations.NewNote.Output {
+        try await newNote(Operations.NewNote.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// New Version
     ///
     /// A new version of a file you can see (the same renditions as the latest is no new version).
@@ -638,7 +848,8 @@ extension APIProtocol {
     }
     /// List Inbox
     ///
-    /// What's for you, newest first: mentions, DMs, and replies in threads you're in.
+    /// What's for you, newest first: mentions, DMs, and replies in threads you're in, each saying
+    /// whether it's newer than what you've seen, with its thread's title; and how many are unread.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/inbox`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/inbox/get(listInbox)`.
@@ -650,6 +861,23 @@ extension APIProtocol {
         try await listInbox(Operations.ListInbox.Input(
             path: path,
             query: query,
+            headers: headers
+        ))
+    }
+    /// List Integrations
+    ///
+    /// Every integration the workspace can use, and its state: extensions with the nodes that run
+    /// them, GitHub, Claude Design and Spacesheep. An app shows an extension's results whenever any
+    /// node has it; `files` says which file types each understands and what opens them.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/integrations`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/get(listIntegrations)`.
+    internal func listIntegrations(
+        path: Operations.ListIntegrations.Input.Path,
+        headers: Operations.ListIntegrations.Input.Headers = .init()
+    ) async throws -> Operations.ListIntegrations.Output {
+        try await listIntegrations(Operations.ListIntegrations.Input(
+            path: path,
             headers: headers
         ))
     }
@@ -710,6 +938,38 @@ extension APIProtocol {
         headers: Operations.ListNodes.Input.Headers = .init()
     ) async throws -> Operations.ListNodes.Output {
         try await listNodes(Operations.ListNodes.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Edit Note
+    ///
+    /// Resolve a note (or open it again): anyone but a guest. Change its words: whoever wrote it.
+    ///
+    /// - Remark: HTTP `PATCH /workspaces/{ws}/notes/{note}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/notes/{note}/patch(editNote)`.
+    internal func editNote(
+        path: Operations.EditNote.Input.Path,
+        headers: Operations.EditNote.Input.Headers = .init(),
+        body: Operations.EditNote.Input.Body
+    ) async throws -> Operations.EditNote.Output {
+        try await editNote(Operations.EditNote.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Delete Note
+    ///
+    /// Delete a note: whoever wrote it, or the workspace's owners and admins.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/notes/{note}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/notes/{note}/delete(deleteNote)`.
+    internal func deleteNote(
+        path: Operations.DeleteNote.Input.Path,
+        headers: Operations.DeleteNote.Input.Headers = .init()
+    ) async throws -> Operations.DeleteNote.Output {
+        try await deleteNote(Operations.DeleteNote.Input(
             path: path,
             headers: headers
         ))
@@ -840,8 +1100,9 @@ extension APIProtocol {
     }
     /// Search
     ///
-    /// Posts that match, by words and (with the search service) by meaning, best first, and their
-    /// threads. Filters in `q`: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.
+    /// Posts that match, by words and (with the search service) by meaning, best first, their
+    /// threads, and files whose name or path has the words. Filters in `q`: from:@handle, in:#channel,
+    /// has:file, is:decision, before:/after:YYYY-MM-DD.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/search`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/search/get(search)`.
@@ -858,6 +1119,8 @@ extension APIProtocol {
     }
     /// Get Thread
     ///
+    /// A thread, with what's unread for you and where you've read to.
+    ///
     /// - Remark: HTTP `GET /workspaces/{ws}/threads/{thr}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/get(getThread)`.
     internal func getThread(
@@ -865,6 +1128,39 @@ extension APIProtocol {
         headers: Operations.GetThread.Input.Headers = .init()
     ) async throws -> Operations.GetThread.Output {
         try await getThread(Operations.GetThread.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Rename Thread
+    ///
+    /// Rename a thread: whoever started it, or the workspace's owners and admins.
+    ///
+    /// - Remark: HTTP `PATCH /workspaces/{ws}/threads/{thr}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/patch(renameThread)`.
+    internal func renameThread(
+        path: Operations.RenameThread.Input.Path,
+        headers: Operations.RenameThread.Input.Headers = .init(),
+        body: Operations.RenameThread.Input.Body
+    ) async throws -> Operations.RenameThread.Output {
+        try await renameThread(Operations.RenameThread.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// List Pins
+    ///
+    /// Links pinned to the thread, first first. Pin one by posting `/pin <link> [title]` in it, and
+    /// take it off with `/unpin <link or title>`, so the thread shows who did.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/threads/{thr}/pins`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/pins/get(listPins)`.
+    internal func listPins(
+        path: Operations.ListPins.Input.Path,
+        headers: Operations.ListPins.Input.Headers = .init()
+    ) async throws -> Operations.ListPins.Output {
+        try await listPins(Operations.ListPins.Input(
             path: path,
             headers: headers
         ))

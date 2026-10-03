@@ -1,10 +1,11 @@
 import SwiftUI
 
-// Settings › Integrations (James, 868 [1760]; the shape in [1763]): what the workspace's nodes can
-// add (Blender, Resolve…), where each is, and whether it's working there, from API v1
-// (GET /v1/workspaces/{ws}/extensions). Viewing what an integration makes needs nothing on this
-// device: its results are kinds the apps already draw. What needs you is a sign-in on a node, so
-// that's what stands out. No pop-ups: integrations are suggested here and when you open a file that
+// Settings › Integrations (James, 868 [1760]; the shape in [1763]): everything the workspace can
+// use, from API v1 (GET /v1/workspaces/{ws}/integrations, patchbay's one list): extensions on the
+// nodes (Blender, Resolve), services (GitHub), login features (Claude Design) and MCP servers
+// (Spacesheep), with where each is and whether it's working. Viewing what an integration makes needs
+// nothing on this device: its results are kinds the apps already draw. What needs you (not
+// connected, failing on a node) is what stands out, in red, first. No pop-ups: integrations are suggested here and when you open a file that
 // needs one. Shared with the Mac.
 
 struct IntegrationsSection: View {
@@ -49,45 +50,58 @@ struct IntegrationsSection: View {
 }
 
 enum Integrations {
-    /// Ones that need you first, then ones on a machine, then the rest, each by name.
+    /// Ones that need you first, then ready ones, then the rest, each by name.
     static func ordered(_ list: [BoardV1.Integration]) -> [BoardV1.Integration] {
-        func rank(_ i: BoardV1.Integration) -> Int { needsYou(i) ? 0 : (i.nodes ?? []).isEmpty ? 2 : 1 }
+        func rank(_ i: BoardV1.Integration) -> Int {
+            if needsYou(i) { return 0 }
+            switch i.state { case "ready": return 1; case "available": return 2; default: return 3 }
+        }
         return list.sorted { (rank($0), $0.name) < (rank($1), $1.name) }
     }
 
-    /// A sign-in or a failure on any node.
-    static func needsYou(_ i: BoardV1.Integration) -> Bool {
-        (i.nodes ?? []).contains { ["needs_signin", "failed"].contains($0.state ?? "") }
-    }
+    /// Not connected, or failing on a node.
+    static func needsYou(_ i: BoardV1.Integration) -> Bool { problem(i) != nil }
 
-    /// Where it is: "On studio and nixos", or "Not on a machine yet".
+    /// Where it is or how it's set up: "On studio and nixos", "Connected", "Not on a machine yet".
     static func place(_ i: BoardV1.Integration) -> String {
-        let at = (i.nodes ?? []).map { $0.machine ?? $0.node }
-        switch at.count {
-        case 0: return "Not on a machine yet"
-        case 1: return "On \(at[0])"
-        default: return "On " + at.dropLast().joined(separator: ", ") + " and " + at.last!
+        let at = (i.nodes ?? []).compactMap { $0.machine ?? $0.node }
+        if i.kind == "extension" || !at.isEmpty {
+            switch at.count {
+            case 0: return "Not on a machine yet"
+            case 1: return "On \(at[0])"
+            default: return "On " + at.dropLast().joined(separator: ", ") + " and " + at.last!
+            }
+        }
+        switch i.state {
+        case "ready": return i.kind == "login" ? "Comes with your claude.ai login" : "Connected"
+        case "available": return "Available"
+        case "not_connected": return "Not connected"
+        default: return "Not known yet"
         }
     }
 
-    /// What needs you, if anything: "Sign in on nixos", "Not working on studio", or both.
+    /// What needs you, if anything: "Not connected", "Not working on studio".
     static func problem(_ i: BoardV1.Integration) -> String? {
-        let nodes = i.nodes ?? []
-        func on(_ state: String) -> [String] { nodes.filter { $0.state == state }.map { $0.machine ?? $0.node } }
-        let lines = [("Sign in on", on("needs_signin")), ("Not working on", on("failed"))]
-            .filter { !$0.1.isEmpty }.map { "\($0.0) \($0.1.joined(separator: ", "))" }
-        return lines.isEmpty ? nil : lines.joined(separator: " · ")
+        if i.state == "not_connected" { return "Not connected" }
+        let failing = (i.nodes ?? []).filter { $0.state == "failed" }.compactMap { $0.machine ?? $0.node }
+        return failing.isEmpty ? nil : "Not working on " + failing.joined(separator: ", ")
     }
 
-    /// A symbol for a known integration.
-    static func icon(_ id: String) -> String {
-        switch id {
-        case "blender": "cube"
-        case "resolve": "film"
-        case "github": "chevron.left.forwardslash.chevron.right"
-        case "spacesheep": "doc.richtext"
-        case "claude-design", "design": "paintpalette"
-        default: "puzzlepiece.extension"
+    /// A symbol for a known integration, else one for its kind.
+    static func icon(_ i: BoardV1.Integration) -> String {
+        switch i.id {
+        case "blender": return "cube"
+        case "resolve": return "film"
+        case "github": return "chevron.left.forwardslash.chevron.right"
+        case "spacesheep": return "doc.richtext"
+        case "claude-design", "claude_design", "design": return "paintpalette"
+        default:
+            switch i.kind {
+            case "service": return "link"
+            case "login": return "person.badge.key"
+            case "mcp": return "server.rack"
+            default: return "puzzlepiece.extension"
+            }
         }
     }
 }
@@ -98,16 +112,15 @@ struct IntegrationRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: Space.m) {
-            Image(systemName: Integrations.icon(integration.id)).foregroundStyle(.secondary).frame(width: 24)
+            Image(systemName: Integrations.icon(integration)).foregroundStyle(.secondary).frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
                 Text(integration.name)
-                if let summary = integration.summary {
-                    Text(summary).font(.caption).foregroundStyle(.secondary)
-                        .lineLimit(typeSize.isAccessibilitySize ? 6 : 2)
-                }
-                Text(Integrations.place(integration)).font(.caption).foregroundStyle(.secondary)
+                Text(integration.summary).font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(typeSize.isAccessibilitySize ? 6 : 2)
                 if let problem = Integrations.problem(integration) {
                     Text(problem).font(.caption.weight(.medium)).foregroundStyle(Tone.needsYou)
+                } else {
+                    Text(Integrations.place(integration)).font(.caption).foregroundStyle(.secondary)
                 }
             }
         }

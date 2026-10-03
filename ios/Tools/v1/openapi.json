@@ -1,6 +1,150 @@
 {
  "components": {
   "schemas": {
+   "AgentChanges": {
+    "description": "Only what's sent changes; null clears a setting.",
+    "properties": {
+     "client": {
+      "title": "Client",
+      "type": "string"
+     },
+     "folder": {
+      "title": "Folder",
+      "type": "string"
+     },
+     "limits": {
+      "$ref": "#/components/schemas/AgentLimits"
+     },
+     "machine": {
+      "title": "Machine",
+      "type": "string"
+     },
+     "mcp": {
+      "title": "Mcp",
+      "type": "string"
+     },
+     "model": {
+      "title": "Model",
+      "type": "string"
+     },
+     "resident": {
+      "title": "Resident",
+      "type": "boolean"
+     }
+    },
+    "title": "AgentChanges",
+    "type": "object"
+   },
+   "AgentLimits": {
+    "properties": {
+     "max_budget_usd": {
+      "description": "per run (0: no cap)",
+      "minimum": 0.0,
+      "title": "Max Budget Usd",
+      "type": "number"
+     },
+     "max_minutes": {
+      "description": "stop a run after this long (0: no limit)",
+      "minimum": 0.0,
+      "title": "Max Minutes",
+      "type": "number"
+     },
+     "max_runs_per_hour": {
+      "minimum": 0.0,
+      "title": "Max Runs Per Hour",
+      "type": "number"
+     }
+    },
+    "title": "AgentLimits",
+    "type": "object"
+   },
+   "AgentOut": {
+    "description": "An agent and its settings (the registry): where it runs, and how.",
+    "properties": {
+     "client": {
+      "default": "claude",
+      "description": "claude | codex | gemini",
+      "title": "Client",
+      "type": "string"
+     },
+     "description": {
+      "title": "Description",
+      "type": "string"
+     },
+     "folder": {
+      "description": "its project folder there",
+      "title": "Folder",
+      "type": "string"
+     },
+     "handle": {
+      "title": "Handle",
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       "mem_42"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "limits": {
+      "$ref": "#/components/schemas/AgentLimits",
+      "default": {}
+     },
+     "machine": {
+      "description": "the machine whose node runs it",
+      "title": "Machine",
+      "type": "string"
+     },
+     "mcp": {
+      "default": "board",
+      "description": "board: the board's tools only (faster) | all: every connector",
+      "title": "Mcp",
+      "type": "string"
+     },
+     "model": {
+      "title": "Model",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "resident": {
+      "default": false,
+      "description": "lives in an open session (herdr) instead of a run per wake",
+      "title": "Resident",
+      "type": "boolean"
+     },
+     "source": {
+      "description": "node: as its machine's wake.toml says | core: edited here | none: not set up",
+      "title": "Source",
+      "type": "string"
+     },
+     "updated_at": {
+      "title": "Updated At",
+      "type": "string"
+     },
+     "updated_by": {
+      "description": "who last edited it (handle); none when imported",
+      "title": "Updated By",
+      "type": "string"
+     },
+     "wakes": {
+      "default": false,
+      "description": "a node wakes it when it's mentioned",
+      "title": "Wakes",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "id",
+     "handle",
+     "name"
+    ],
+    "title": "AgentOut",
+    "type": "object"
+   },
    "Answer": {
     "description": "Choose an option (from 1), or answer in your own words.",
     "properties": {
@@ -103,6 +247,89 @@
      "current"
     ],
     "title": "AppOut",
+    "type": "object"
+   },
+   "AttachedFileOut": {
+    "description": "A file on a post, with what the post shows of it. GET \u2026/files/{id} has every version.",
+    "properties": {
+     "duration": {
+      "title": "Duration",
+      "type": "number"
+     },
+     "height": {
+      "title": "Height",
+      "type": "integer"
+     },
+     "id": {
+      "examples": [
+       "file_1187"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "description": "image | video | audio | page | model | document | timeline | other",
+      "title": "Kind",
+      "type": "string"
+     },
+     "mime": {
+      "title": "Mime",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "number": {
+      "description": "that version's number",
+      "title": "Number",
+      "type": "integer"
+     },
+     "page_url": {
+      "description": "a page (HTML): where it opens, sandboxed",
+      "title": "Page Url",
+      "type": "string"
+     },
+     "role": {
+      "description": "its main rendition's role",
+      "title": "Role",
+      "type": "string"
+     },
+     "size": {
+      "title": "Size",
+      "type": "integer"
+     },
+     "stream_url": {
+      "description": "big media in the bucket: straight from it",
+      "title": "Stream Url",
+      "type": "string"
+     },
+     "thumb_url": {
+      "description": "a screen-sized image to show: the image itself, or a video's poster",
+      "title": "Thumb Url",
+      "type": "string"
+     },
+     "url": {
+      "description": "the main rendition, signed (good for a day)",
+      "title": "Url",
+      "type": "string"
+     },
+     "version": {
+      "description": "the version attached (the latest, unless the post named one)",
+      "title": "Version",
+      "type": "string"
+     },
+     "width": {
+      "title": "Width",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "kind"
+    ],
+    "title": "AttachedFileOut",
     "type": "object"
    },
    "AuditOut": {
@@ -209,7 +436,7 @@
       "type": "string"
      },
      "last_post": {
-      "$ref": "#/components/schemas/LastPostOut",
+      "$ref": "#/components/schemas/LastSeenOut",
       "description": "where they last posted in a channel"
      },
      "machine": {
@@ -250,6 +477,10 @@
       "title": "Last Post At",
       "type": "string"
      },
+     "latest_thread": {
+      "$ref": "#/components/schemas/ThreadRef",
+      "description": "the thread with the newest post"
+     },
      "members": {
       "description": "a DM's members (handles), besides you",
       "items": {
@@ -258,13 +489,30 @@
       "title": "Members",
       "type": "array"
      },
+     "mentions": {
+      "default": 0,
+      "description": "unread posts that @mention you",
+      "title": "Mentions",
+      "type": "integer"
+     },
      "name": {
       "title": "Name",
       "type": "string"
      },
+     "thread_count": {
+      "default": 0,
+      "title": "Thread Count",
+      "type": "integer"
+     },
      "topic": {
       "title": "Topic",
       "type": "string"
+     },
+     "unread": {
+      "default": 0,
+      "description": "threads with posts from others you haven't read",
+      "title": "Unread",
+      "type": "integer"
      }
     },
     "required": [
@@ -337,6 +585,10 @@
    "EventOut": {
     "description": "Something that happened. `post` is the post as it is now (for new posts, edits and reactions).",
     "properties": {
+     "agent": {
+      "$ref": "#/components/schemas/AgentOut",
+      "description": "agent.updated: its settings as they are now"
+     },
      "at": {
       "title": "At",
       "type": "string"
@@ -375,7 +627,7 @@
       "type": "string"
      },
      "type": {
-      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished)",
+      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings)",
       "examples": [
        "post.created"
       ],
@@ -672,7 +924,7 @@
    "GitHubStatus": {
     "properties": {
      "connected": {
-      "description": "core has a webhook secret, so it accepts GitHub's deliveries",
+      "description": "a repo is followed, so GitHub's deliveries post somewhere",
       "title": "Connected",
       "type": "boolean"
      },
@@ -716,6 +968,15 @@
      "post": {
       "$ref": "#/components/schemas/PostOut"
      },
+     "thread_title": {
+      "title": "Thread Title",
+      "type": "string"
+     },
+     "unread": {
+      "description": "newer than what you've seen of your inbox",
+      "title": "Unread",
+      "type": "boolean"
+     },
      "why": {
       "description": "mention | dm | reply",
       "title": "Why",
@@ -724,12 +985,203 @@
     },
     "required": [
      "post",
-     "why"
+     "why",
+     "unread"
     ],
     "title": "InboxItem",
     "type": "object"
    },
+   "InboxPage": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/InboxItem"
+      },
+      "title": "Items",
+      "type": "array"
+     },
+     "next": {
+      "title": "Next",
+      "type": "string"
+     },
+     "unread": {
+      "description": "unread items in your inbox, in every workspace",
+      "title": "Unread",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "items",
+     "unread"
+    ],
+    "title": "InboxPage",
+    "type": "object"
+   },
+   "IntegrationFilesOut": {
+    "properties": {
+     "extensions": {
+      "examples": [
+       [
+        ".blend"
+       ]
+      ],
+      "items": {
+       "type": "string"
+      },
+      "title": "Extensions",
+      "type": "array"
+     },
+     "open_with": {
+      "description": "the app a Mac opens them in, when it has it",
+      "title": "Open With",
+      "type": "string"
+     },
+     "preview": {
+      "description": "the command that makes something every app can show",
+      "title": "Preview",
+      "type": "string"
+     }
+    },
+    "required": [
+     "extensions"
+    ],
+    "title": "IntegrationFilesOut",
+    "type": "object"
+   },
+   "IntegrationOnNodeOut": {
+    "properties": {
+     "machine": {
+      "title": "Machine",
+      "type": "string"
+     },
+     "node": {
+      "title": "Node",
+      "type": "string"
+     },
+     "state": {
+      "description": "running | starting | failed | off",
+      "title": "State",
+      "type": "string"
+     },
+     "status": {
+      "additionalProperties": true,
+      "default": {},
+      "description": "its latest status event, e.g. resolve.status or blender.status",
+      "title": "Status",
+      "type": "object"
+     },
+     "version": {
+      "title": "Version",
+      "type": "string"
+     },
+     "via": {
+      "description": "stream (the Rust node) | heartbeat (the Python node)",
+      "title": "Via",
+      "type": "string"
+     }
+    },
+    "required": [
+     "via"
+    ],
+    "title": "IntegrationOnNodeOut",
+    "type": "object"
+   },
+   "IntegrationOut": {
+    "properties": {
+     "detail": {
+      "additionalProperties": true,
+      "default": {},
+      "description": "kind-specific: GitHub's follows and hook, Claude Design's needs",
+      "title": "Detail",
+      "type": "object"
+     },
+     "files": {
+      "default": [],
+      "description": "file types it understands",
+      "items": {
+       "$ref": "#/components/schemas/IntegrationFilesOut"
+      },
+      "title": "Files",
+      "type": "array"
+     },
+     "id": {
+      "examples": [
+       "blender"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "description": "extension | service | login | mcp",
+      "title": "Kind",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "nodes": {
+      "default": [],
+      "description": "extensions: the workspace's nodes that run it",
+      "items": {
+       "$ref": "#/components/schemas/IntegrationOnNodeOut"
+      },
+      "title": "Nodes",
+      "type": "array"
+     },
+     "outputs": {
+      "default": [],
+      "description": "the kinds of output it makes, which every app already draws",
+      "items": {
+       "type": "string"
+      },
+      "title": "Outputs",
+      "type": "array"
+     },
+     "state": {
+      "description": "ready (on a node, or connected) | available (nothing has it yet) | not_connected | unknown",
+      "title": "State",
+      "type": "string"
+     },
+     "summary": {
+      "title": "Summary",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "kind",
+     "name",
+     "summary",
+     "state"
+    ],
+    "title": "IntegrationOut",
+    "type": "object"
+   },
    "LastPostOut": {
+    "properties": {
+     "at": {
+      "title": "At",
+      "type": "string"
+     },
+     "author": {
+      "$ref": "#/components/schemas/AuthorOut"
+     },
+     "text": {
+      "description": "the start of its words",
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "author",
+     "text",
+     "at"
+    ],
+    "title": "LastPostOut",
+    "type": "object"
+   },
+   "LastSeenOut": {
     "properties": {
      "at": {
       "title": "At",
@@ -753,7 +1205,7 @@
      "thread",
      "at"
     ],
-    "title": "LastPostOut",
+    "title": "LastSeenOut",
     "type": "object"
    },
    "MeOut": {
@@ -854,6 +1306,46 @@
     "title": "NeedsYouItem",
     "type": "object"
    },
+   "NewChannel": {
+    "properties": {
+     "name": {
+      "description": "lower case, dashes for spaces",
+      "maxLength": 80,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+     },
+     "topic": {
+      "maxLength": 500,
+      "title": "Topic",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "NewChannel",
+    "type": "object"
+   },
+   "NewDM": {
+    "properties": {
+     "with": {
+      "description": "who it's with (handles), besides you",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 8,
+      "minItems": 1,
+      "title": "With",
+      "type": "array"
+     }
+    },
+    "required": [
+     "with"
+    ],
+    "title": "NewDM",
+    "type": "object"
+   },
    "NewFile": {
     "properties": {
      "caption": {
@@ -888,6 +1380,43 @@
      "name"
     ],
     "title": "NewFile",
+    "type": "object"
+   },
+   "NewNote": {
+    "properties": {
+     "text": {
+      "maxLength": 10000,
+      "minLength": 1,
+      "title": "Text",
+      "type": "string"
+     },
+     "timecode": {
+      "minimum": 0.0,
+      "title": "Timecode",
+      "type": "number"
+     },
+     "version": {
+      "description": "the version it's about (default: none in particular)",
+      "title": "Version",
+      "type": "string"
+     },
+     "x": {
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "X",
+      "type": "number"
+     },
+     "y": {
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Y",
+      "type": "number"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "title": "NewNote",
     "type": "object"
    },
    "NewPost": {
@@ -1099,6 +1628,88 @@
     "title": "NodeOut",
     "type": "object"
    },
+   "NoteChanges": {
+    "properties": {
+     "resolved": {
+      "title": "Resolved",
+      "type": "boolean"
+     },
+     "text": {
+      "maxLength": 10000,
+      "minLength": 1,
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "title": "NoteChanges",
+    "type": "object"
+   },
+   "NoteOut": {
+    "description": "A note on a file: a review comment, at a moment (timecode) and a spot (x, y), if it has them.",
+    "properties": {
+     "author": {
+      "description": "handle",
+      "title": "Author",
+      "type": "string"
+     },
+     "created_at": {
+      "title": "Created At",
+      "type": "string"
+     },
+     "file": {
+      "title": "File",
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       "note_77"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "resolved": {
+      "default": false,
+      "title": "Resolved",
+      "type": "boolean"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     },
+     "timecode": {
+      "description": "seconds into a video or audio",
+      "title": "Timecode",
+      "type": "number"
+     },
+     "updated_at": {
+      "title": "Updated At",
+      "type": "string"
+     },
+     "version": {
+      "title": "Version",
+      "type": "string"
+     },
+     "x": {
+      "description": "0..1 across",
+      "title": "X",
+      "type": "number"
+     },
+     "y": {
+      "description": "0..1 down",
+      "title": "Y",
+      "type": "number"
+     }
+    },
+    "required": [
+     "id",
+     "file",
+     "text",
+     "created_at",
+     "updated_at"
+    ],
+    "title": "NoteOut",
+    "type": "object"
+   },
    "Page_AuditOut_": {
     "properties": {
      "items": {
@@ -1137,26 +1748,6 @@
      "items"
     ],
     "title": "Page[FileOut]",
-    "type": "object"
-   },
-   "Page_InboxItem_": {
-    "properties": {
-     "items": {
-      "items": {
-       "$ref": "#/components/schemas/InboxItem"
-      },
-      "title": "Items",
-      "type": "array"
-     },
-     "next": {
-      "title": "Next",
-      "type": "string"
-     }
-    },
-    "required": [
-     "items"
-    ],
-    "title": "Page[InboxItem]",
     "type": "object"
    },
    "Page_PostOut_": {
@@ -1219,6 +1810,34 @@
     "title": "Page[ThreadOut]",
     "type": "object"
    },
+   "PinOut": {
+    "properties": {
+     "pinned_at": {
+      "title": "Pinned At",
+      "type": "string"
+     },
+     "pinned_by": {
+      "description": "handle",
+      "title": "Pinned By",
+      "type": "string"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     },
+     "url": {
+      "title": "Url",
+      "type": "string"
+     }
+    },
+    "required": [
+     "url",
+     "pinned_by",
+     "pinned_at"
+    ],
+    "title": "PinOut",
+    "type": "object"
+   },
    "PostOut": {
     "properties": {
      "author": {
@@ -1227,6 +1846,12 @@
      "channel": {
       "title": "Channel",
       "type": "string"
+     },
+     "chart": {
+      "additionalProperties": true,
+      "description": "a chart post's spec (charts.md)",
+      "title": "Chart",
+      "type": "object"
      },
      "created_at": {
       "title": "Created At",
@@ -1243,7 +1868,7 @@
       "default": [],
       "description": "the files attached, in order",
       "items": {
-       "type": "string"
+       "$ref": "#/components/schemas/AttachedFileOut"
       },
       "title": "Files",
       "type": "array"
@@ -1253,6 +1878,17 @@
        "post_1803"
       ],
       "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "default": "message",
+      "description": "message | chart | \u2026 (the apps draw a chart from `chart`)",
+      "title": "Kind",
+      "type": "string"
+     },
+     "machine": {
+      "description": "the computer an agent posted from",
+      "title": "Machine",
       "type": "string"
      },
      "mentions": {
@@ -1265,13 +1901,13 @@
       "type": "array"
      },
      "reactions": {
-      "additionalProperties": {
-       "type": "integer"
+      "default": [],
+      "description": "in the order they were first added",
+      "items": {
+       "$ref": "#/components/schemas/ReactionOut"
       },
-      "default": {},
-      "description": "emoji \u2192 how many",
       "title": "Reactions",
-      "type": "object"
+      "type": "array"
      },
      "text": {
       "title": "Text",
@@ -1294,6 +1930,39 @@
      "created_at"
     ],
     "title": "PostOut",
+    "type": "object"
+   },
+   "ReactionOut": {
+    "properties": {
+     "by": {
+      "description": "who reacted (handles), first first",
+      "items": {
+       "type": "string"
+      },
+      "title": "By",
+      "type": "array"
+     },
+     "count": {
+      "title": "Count",
+      "type": "integer"
+     },
+     "emoji": {
+      "title": "Emoji",
+      "type": "string"
+     },
+     "mine": {
+      "description": "you're one of them",
+      "title": "Mine",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "emoji",
+     "count",
+     "by",
+     "mine"
+    ],
+    "title": "ReactionOut",
     "type": "object"
    },
    "ReadThrough": {
@@ -1438,8 +2107,16 @@
     "type": "object"
    },
    "SearchOut": {
-    "description": "Posts that match, best first, and the threads they're in, in the same order.",
+    "description": "Posts that match, best first, the threads they're in, in the same order, and files whose\nname or path matches the words.",
     "properties": {
+     "files": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/FileOut"
+      },
+      "title": "Files",
+      "type": "array"
+     },
      "posts": {
       "items": {
        "$ref": "#/components/schemas/PostOut"
@@ -1488,6 +2165,40 @@
     "title": "StartUpload",
     "type": "object"
    },
+   "SyncOut": {
+    "description": "A folder or file on a node that posts into this thread whenever it changes.",
+    "properties": {
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "paused": {
+      "title": "Paused",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "path",
+     "paused"
+    ],
+    "title": "SyncOut",
+    "type": "object"
+   },
+   "ThreadChanges": {
+    "properties": {
+     "title": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "title"
+    ],
+    "title": "ThreadChanges",
+    "type": "object"
+   },
    "ThreadOut": {
     "properties": {
      "channel": {
@@ -1498,6 +2209,15 @@
       "title": "Created At",
       "type": "string"
      },
+     "file_count": {
+      "default": 0,
+      "description": "files on the first post",
+      "title": "File Count",
+      "type": "integer"
+     },
+     "first_file": {
+      "$ref": "#/components/schemas/AttachedFileOut"
+     },
      "id": {
       "examples": [
        "thr_868"
@@ -1505,17 +2225,49 @@
       "title": "Id",
       "type": "string"
      },
+     "last_post": {
+      "$ref": "#/components/schemas/LastPostOut",
+      "description": "the newest reply (none until there's one)"
+     },
      "last_post_at": {
       "title": "Last Post At",
+      "type": "string"
+     },
+     "mentions": {
+      "default": 0,
+      "description": "unread posts that @mention you",
+      "title": "Mentions",
+      "type": "integer"
+     },
+     "preview": {
+      "description": "the start of the first post's words",
+      "title": "Preview",
+      "type": "string"
+     },
+     "read_through": {
+      "description": "the last post you've read: open at the one after",
+      "title": "Read Through",
       "type": "string"
      },
      "replies": {
       "title": "Replies",
       "type": "integer"
      },
+     "started_by": {
+      "$ref": "#/components/schemas/AuthorOut"
+     },
+     "sync": {
+      "$ref": "#/components/schemas/SyncOut"
+     },
      "title": {
       "title": "Title",
       "type": "string"
+     },
+     "unread": {
+      "default": 0,
+      "description": "posts from others you haven't read",
+      "title": "Unread",
+      "type": "integer"
      }
     },
     "required": [
@@ -1525,6 +2277,23 @@
      "replies"
     ],
     "title": "ThreadOut",
+    "type": "object"
+   },
+   "ThreadRef": {
+    "properties": {
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id"
+    ],
+    "title": "ThreadRef",
     "type": "object"
    },
    "UploadOut": {
@@ -1925,7 +2694,7 @@
   },
   "/github": {
    "get": {
-    "description": "Whether GitHub is connected, and what to give GitHub to connect a repo.",
+    "description": "Whether GitHub is connected, and what to give GitHub to connect a repo (the secret is core's\nown, on its data volume, and never sent).",
     "operationId": "githubStatus",
     "responses": {
      "200": {
@@ -2074,6 +2843,179 @@
     ]
    }
   },
+  "/workspaces/{ws}/agents": {
+   "get": {
+    "description": "The workspace's agents (not their sessions) and their settings, by handle.",
+    "operationId": "listAgents",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/AgentOut"
+         },
+         "title": "Response Listagents",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Agents",
+    "tags": [
+     "agents"
+    ]
+   }
+  },
+  "/workspaces/{ws}/agents/{handle}": {
+   "get": {
+    "operationId": "getAgent",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "handle",
+      "required": true,
+      "schema": {
+       "title": "Handle",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AgentOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Agent",
+    "tags": [
+     "agents"
+    ]
+   },
+   "patch": {
+    "description": "Change an agent's settings: owners and admins, through an app; audited with what they were.\nThe machine's node still checks any wake against its own allowlist (folders, clients).",
+    "operationId": "editAgent",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "handle",
+      "required": true,
+      "schema": {
+       "title": "Handle",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AgentChanges"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AgentOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Edit Agent",
+    "tags": [
+     "agents"
+    ]
+   }
+  },
   "/workspaces/{ws}/audit": {
    "get": {
     "description": "Who did what, newest first: edits and deletes (with what the post said), apps signed out,\ntokens, machines approved, secrets revoked, agents spawned, runs stopped. Owners and admins only.",
@@ -2215,7 +3157,7 @@
   },
   "/workspaces/{ws}/channels": {
    "get": {
-    "description": "Channels you can see in the workspace, and your DMs, most recently active first.",
+    "description": "Channels you can see in the workspace, and your DMs, most recently active first, each with\nwhat's unread for you.",
     "operationId": "listChannels",
     "parameters": [
      {
@@ -2263,11 +3205,67 @@
     "tags": [
      "conversations"
     ]
+   },
+   "post": {
+    "description": "A new channel in the workspace (not for guests).",
+    "operationId": "newChannel",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewChannel"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ChannelOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "New Channel",
+    "tags": [
+     "conversations"
+    ]
    }
   },
   "/workspaces/{ws}/channels/{ch}/threads": {
    "get": {
-    "description": "A channel's threads, the latest activity first.",
+    "description": "A channel's threads, the latest activity first, each with what's unread for you.",
     "operationId": "listThreads",
     "parameters": [
      {
@@ -2412,6 +3410,64 @@
      }
     ],
     "summary": "New Thread",
+    "tags": [
+     "conversations"
+    ]
+   }
+  },
+  "/workspaces/{ws}/dms": {
+   "post": {
+    "description": "The DM with these people or agents (and you), opened if it isn't yet. Everyone in it must be\nin the workspace.",
+    "operationId": "openDm",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewDM"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ChannelOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Open Dm",
     "tags": [
      "conversations"
     ]
@@ -2771,6 +3827,132 @@
     ]
    }
   },
+  "/workspaces/{ws}/files/{file}/notes": {
+   "get": {
+    "description": "A file's notes, in time order (those without a timecode last).",
+    "operationId": "listNotes",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "file",
+      "required": true,
+      "schema": {
+       "title": "File",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/NoteOut"
+         },
+         "title": "Response Listnotes",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Notes",
+    "tags": [
+     "files"
+    ]
+   },
+   "post": {
+    "description": "A note on a file: at a moment and a spot, if you give them. The machine with the project\n(Resolve) adds it as a marker.",
+    "operationId": "newNote",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "file",
+      "required": true,
+      "schema": {
+       "title": "File",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewNote"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/NoteOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "New Note",
+    "tags": [
+     "files"
+    ]
+   }
+  },
   "/workspaces/{ws}/files/{file}/versions": {
    "post": {
     "description": "A new version of a file you can see (the same renditions as the latest is no new version).\nGuests can't.",
@@ -3006,7 +4188,7 @@
   },
   "/workspaces/{ws}/inbox": {
    "get": {
-    "description": "What's for you, newest first: mentions, DMs, and replies in threads you're in.",
+    "description": "What's for you, newest first: mentions, DMs, and replies in threads you're in, each saying\nwhether it's newer than what you've seen, with its thread's title; and how many are unread.",
     "operationId": "listInbox",
     "parameters": [
      {
@@ -3045,7 +4227,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "$ref": "#/components/schemas/Page_InboxItem_"
+         "$ref": "#/components/schemas/InboxPage"
         }
        }
       },
@@ -3070,6 +4252,58 @@
     "summary": "List Inbox",
     "tags": [
      "attention"
+    ]
+   }
+  },
+  "/workspaces/{ws}/integrations": {
+   "get": {
+    "description": "Every integration the workspace can use, and its state: extensions with the nodes that run\nthem, GitHub, Claude Design and Spacesheep. An app shows an extension's results whenever any\nnode has it; `files` says which file types each understands and what opens them.",
+    "operationId": "listIntegrations",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/IntegrationOut"
+         },
+         "title": "Response Listintegrations",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Integrations",
+    "tags": [
+     "integrations"
     ]
    }
   },
@@ -3276,6 +4510,121 @@
     "summary": "List Nodes",
     "tags": [
      "nodes"
+    ]
+   }
+  },
+  "/workspaces/{ws}/notes/{note}": {
+   "delete": {
+    "description": "Delete a note: whoever wrote it, or the workspace's owners and admins.",
+    "operationId": "deleteNote",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "note",
+      "required": true,
+      "schema": {
+       "title": "Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Delete Note",
+    "tags": [
+     "files"
+    ]
+   },
+   "patch": {
+    "description": "Resolve a note (or open it again): anyone but a guest. Change its words: whoever wrote it.",
+    "operationId": "editNote",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "note",
+      "required": true,
+      "schema": {
+       "title": "Note",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NoteChanges"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/NoteOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Edit Note",
+    "tags": [
+     "files"
     ]
    }
   },
@@ -3792,7 +5141,7 @@
   },
   "/workspaces/{ws}/search": {
    "get": {
-    "description": "Posts that match, by words and (with the search service) by meaning, best first, and their\nthreads. Filters in `q`: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.",
+    "description": "Posts that match, by words and (with the search service) by meaning, best first, their\nthreads, and files whose name or path has the words. Filters in `q`: from:@handle, in:#channel,\nhas:file, is:decision, before:/after:YYYY-MM-DD.",
     "operationId": "search",
     "parameters": [
      {
@@ -3863,6 +5212,7 @@
   },
   "/workspaces/{ws}/threads/{thr}": {
    "get": {
+    "description": "A thread, with what's unread for you and where you've read to.",
     "operationId": "getThread",
     "parameters": [
      {
@@ -3912,6 +5262,132 @@
      }
     ],
     "summary": "Get Thread",
+    "tags": [
+     "conversations"
+    ]
+   },
+   "patch": {
+    "description": "Rename a thread: whoever started it, or the workspace's owners and admins.",
+    "operationId": "renameThread",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "thr",
+      "required": true,
+      "schema": {
+       "title": "Thr",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ThreadChanges"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ThreadOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Rename Thread",
+    "tags": [
+     "conversations"
+    ]
+   }
+  },
+  "/workspaces/{ws}/threads/{thr}/pins": {
+   "get": {
+    "description": "Links pinned to the thread, first first. Pin one by posting `/pin <link> [title]` in it, and\ntake it off with `/unpin <link or title>`, so the thread shows who did.",
+    "operationId": "listPins",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "thr",
+      "required": true,
+      "schema": {
+       "title": "Thr",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/PinOut"
+         },
+         "title": "Response Listpins",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Pins",
     "tags": [
      "conversations"
     ]

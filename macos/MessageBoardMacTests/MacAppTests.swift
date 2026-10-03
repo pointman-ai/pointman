@@ -1589,22 +1589,25 @@ private final class Seen: @unchecked Sendable {
 final class IntegrationsTests: XCTestCase {
     private func list() throws -> [BoardV1.Integration] {
         let json = #"""
-        [{"id": "resolve", "name": "DaVinci Resolve", "version": "0.1.0", "settings": {"type": "object"},
-          "summary": "Timeline previews, stills and markers.", "nodes": [{"node": "mac", "machine": "studio", "state": "ready"}]},
-         {"id": "blender", "name": "Blender", "version": "0.1.0", "settings": {"type": "object"},
-          "summary": "Previews and background renders.",
-          "nodes": [{"node": "mac", "machine": "studio", "state": "ready"}, {"node": "nixos", "machine": "nixos", "state": "needs_signin"}]},
-         {"id": "github", "name": "GitHub", "version": "0.1.0", "settings": {"type": "object"}, "nodes": []}]
+        [{"id": "resolve", "kind": "extension", "name": "DaVinci Resolve", "summary": "Timeline previews, stills and markers.",
+          "state": "ready", "nodes": [{"machine": "studio", "node": "mac", "via": "heartbeat", "state": "running"}]},
+         {"id": "blender", "kind": "extension", "name": "Blender", "summary": "Previews and background renders.", "state": "ready",
+          "nodes": [{"machine": "studio", "node": "mac", "via": "heartbeat", "state": "running"},
+                    {"machine": "nixos", "node": "nixos", "via": "heartbeat", "state": "failed"}]},
+         {"id": "github", "kind": "service", "name": "GitHub", "summary": "PRs, CI and issues in their threads.", "state": "not_connected"},
+         {"id": "claude-design", "kind": "login", "name": "Claude Design", "summary": "Designs from agents.", "state": "ready"},
+         {"id": "spacesheep", "kind": "mcp", "name": "Spacesheep", "summary": "Pages agents publish.", "state": "unknown"},
+         {"id": "comfy", "kind": "extension", "name": "ComfyUI", "summary": "Image pipelines.", "state": "available"}]
         """#
         return try JSONDecoder().decode([BoardV1.Integration].self, from: Data(json.utf8))
     }
 
     func testWhatNeedsYouComesFirstAndSaysWhere() throws {
         let ordered = Integrations.ordered(try list())
-        XCTAssertEqual(ordered.map(\.id), ["blender", "resolve", "github"])
-        XCTAssertEqual(ordered.map(Integrations.place), ["On studio and nixos", "On studio", "Not on a machine yet"])
-        XCTAssertEqual(ordered.map(Integrations.problem), ["Sign in on nixos", nil, nil])
-        XCTAssertEqual(ordered.map(Integrations.needsYou), [true, false, false])
+        XCTAssertEqual(ordered.map(\.id), ["blender", "github", "claude-design", "resolve", "comfy", "spacesheep"])
+        XCTAssertEqual(ordered.map(Integrations.problem), ["Not working on nixos", "Not connected", nil, nil, nil, nil])
+        XCTAssertEqual(ordered.map(Integrations.place), ["On studio and nixos", "Not connected", "Comes with your claude.ai login",
+                                                         "On studio", "Not on a machine yet", "Not known yet"])
     }
 
     /// The section's rows, light and dark (the PNGs go to the log).
@@ -1628,10 +1631,11 @@ final class IntegrationsTests: XCTestCase {
 /// Posts as they arrive on API v1's events (Support/LivePosts.swift, shared with iOS).
 final class LivePostsTests: XCTestCase {
     private func event(_ type: String = "post.created", id: String = "post_1901", thread: String = "thr_868",
-                       files: [String] = [], decision: Bool = false) throws -> BoardV1.Event {
+                       files: Bool = false, decision: Bool = false) throws -> BoardV1.Event {
         var post: [String: Any] = ["id": id, "thread": thread, "channel": "ch_3", "text": "The Rust node is live.",
-                                   "created_at": "2026-10-03T15:00:00Z", "files": files, "mentions": ["james"],
-                                   "reactions": ["👀": 2],
+                                   "created_at": "2026-10-03T15:00:00Z", "mentions": ["james"],
+                                   "files": files ? [["id": "file_12", "name": "render.png", "kind": "image"]] : [],
+                                   "reactions": [["emoji": "👀", "count": 2, "by": ["james", "scene"], "mine": true]],
                                    "author": ["id": "mem_4", "handle": "boardsmith", "name": "Boardsmith", "kind": "agent"]]
         if decision { post["decision"] = ["options": ["Yes", "No"], "status": "open", "asker": "boardsmith", "for": ["mem_9"], "pick": 1] }
         let json: [String: Any] = ["type": type, "cursor": "evt_1", "at": "2026-10-03T15:00:00Z", "workspace": "ws_1",
@@ -1647,14 +1651,14 @@ final class LivePostsTests: XCTestCase {
         XCTAssertEqual(hit.message.threadId, 868)
         XCTAssertEqual(hit.message.channelId, 3)
         XCTAssertEqual(hit.message.author, known)                       // the member the app knows, with its picture
-        XCTAssertEqual(hit.message.reactions.map(\.emoji), ["👀"])
+        XCTAssertEqual(hit.message.reactions, [Reaction(emoji: "👀", count: 2, handles: ["james", "scene"], mine: true)])
         XCTAssertEqual(hit.message.mentions, ["james"])
         // a thread's first post has no thread id, as /api has it
         XCTAssertNil(try XCTUnwrap(LivePosts.message(try event(id: "post_868"), members: [])).message.threadId)
     }
 
     func testWhatCantBeDrawnWholeWaitsForTheReload() throws {
-        XCTAssertNil(LivePosts.message(try event(files: ["file_12"]), members: []))
+        XCTAssertNil(LivePosts.message(try event(files: true), members: []))
         XCTAssertNil(LivePosts.message(try event(decision: true), members: []))
         XCTAssertNil(LivePosts.message(try event("post.edited"), members: []))
     }

@@ -20,8 +20,7 @@ enum LivePosts {
         let author = members.first { $0.handle == p.author.handle }
             ?? Member(id: BoardV1.number(p.author.id) ?? 0, handle: p.author.handle, name: p.author.name,
                       kind: p.author.kind, description: nil, lastSeen: nil, wake: nil)
-        let reactions = (p.reactions?.additionalProperties ?? [:]).sorted { $0.key < $1.key }
-            .map { Reaction(emoji: $0.key, count: $0.value, handles: [], mine: false) }
+        let reactions = (p.reactions ?? []).map { Reaction(emoji: $0.emoji, count: $0.count, handles: $0.by, mine: $0.mine) }
         let message = Message(id: id, channelId: channel, threadId: id == thread ? nil : thread, author: author,
                               body: p.text, kind: "message", meta: [:], createdAt: at,
                               editedAt: BoardV1.seconds(p.editedAt), deleted: false, replyCount: 0, lastReplyAt: nil,

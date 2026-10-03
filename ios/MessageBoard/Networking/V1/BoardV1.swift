@@ -15,7 +15,7 @@ struct BoardV1 {
     typealias App = Components.Schemas.AppOut
     typealias Workspace = Components.Schemas.WorkspaceOut
     typealias Node = Components.Schemas.NodeOut
-    typealias Integration = Components.Schemas.WorkspaceExtensionOut
+    typealias Integration = Components.Schemas.IntegrationOut
     typealias Event = Components.Schemas.EventOut
     typealias Post = Components.Schemas.PostOut
 
@@ -99,9 +99,10 @@ struct BoardV1 {
         }
     }
 
-    /// The workspace's integrations (extensions), each with the nodes that have it and its state there.
+    /// Every integration the workspace can use (extensions, services like GitHub, login features
+    /// like Claude Design, MCP servers like Spacesheep), its state, and the nodes running it.
     func integrations(in ws: String) async throws -> [Integration] {
-        switch try await client.listWorkspaceExtensions(path: .init(ws: ws)) {
+        switch try await client.listIntegrations(path: .init(ws: ws)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a workspace's id.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)

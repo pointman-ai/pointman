@@ -551,7 +551,7 @@ move onto it screen by screen. `/api` stays until every screen has moved and the
 | Settings › Apps signed in as you | (none) | `GET /v1/apps`, `DELETE /v1/apps/{id}` | built; hidden on a core without `/v1` |
 | Machines: each machine's nodes | `GET /api/status` | `GET /v1/workspaces/{ws}/nodes` (the workspace from `GET /v1/me`) | built; `/api/status` still gives each Python node's publishing and disk |
 | A thread's new posts (live) | `/api/changes`, then the thread again | `GET /v1/workspaces/{ws}/events` | built: shown at once (below) |
-| Settings › Integrations | (none) | `GET /v1/workspaces/{ws}/extensions` | built: each integration, the machines it's on, and a sign-in or failure there in red; hidden on a core without `/v1` |
+| Settings › Integrations | (none) | `GET /v1/workspaces/{ws}/integrations` (patchbay's one list) | built: extensions, services (GitHub), login features (Claude Design) and MCP servers (Spacesheep); where each is, and in red first what needs you (not connected, failing on a node); hidden on a core without `/v1` |
 
 ### Live posts from core's events
 

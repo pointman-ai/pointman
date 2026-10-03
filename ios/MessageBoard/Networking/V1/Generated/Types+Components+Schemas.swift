@@ -12,6 +12,213 @@ import struct Foundation.Date
 extension Components {
     /// Types generated from the `#/components/schemas` section of the OpenAPI document.
     internal enum Schemas {
+        /// Only what's sent changes; null clears a setting.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AgentChanges`.
+        internal struct AgentChanges: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AgentChanges/client`.
+            internal var client: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentChanges/folder`.
+            internal var folder: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentChanges/limits`.
+            internal var limits: Components.Schemas.AgentLimits?
+            /// - Remark: Generated from `#/components/schemas/AgentChanges/machine`.
+            internal var machine: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentChanges/mcp`.
+            internal var mcp: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentChanges/model`.
+            internal var model: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentChanges/resident`.
+            internal var resident: Swift.Bool?
+            /// Creates a new `AgentChanges`.
+            ///
+            /// - Parameters:
+            ///   - client:
+            ///   - folder:
+            ///   - limits:
+            ///   - machine:
+            ///   - mcp:
+            ///   - model:
+            ///   - resident:
+            internal init(
+                client: Swift.String? = nil,
+                folder: Swift.String? = nil,
+                limits: Components.Schemas.AgentLimits? = nil,
+                machine: Swift.String? = nil,
+                mcp: Swift.String? = nil,
+                model: Swift.String? = nil,
+                resident: Swift.Bool? = nil
+            ) {
+                self.client = client
+                self.folder = folder
+                self.limits = limits
+                self.machine = machine
+                self.mcp = mcp
+                self.model = model
+                self.resident = resident
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case client
+                case folder
+                case limits
+                case machine
+                case mcp
+                case model
+                case resident
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/AgentLimits`.
+        internal struct AgentLimits: Codable, Hashable, Sendable {
+            /// per run (0: no cap)
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentLimits/max_budget_usd`.
+            internal var maxBudgetUsd: Swift.Double?
+            /// stop a run after this long (0: no limit)
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentLimits/max_minutes`.
+            internal var maxMinutes: Swift.Double?
+            /// - Remark: Generated from `#/components/schemas/AgentLimits/max_runs_per_hour`.
+            internal var maxRunsPerHour: Swift.Double?
+            /// Creates a new `AgentLimits`.
+            ///
+            /// - Parameters:
+            ///   - maxBudgetUsd: per run (0: no cap)
+            ///   - maxMinutes: stop a run after this long (0: no limit)
+            ///   - maxRunsPerHour:
+            internal init(
+                maxBudgetUsd: Swift.Double? = nil,
+                maxMinutes: Swift.Double? = nil,
+                maxRunsPerHour: Swift.Double? = nil
+            ) {
+                self.maxBudgetUsd = maxBudgetUsd
+                self.maxMinutes = maxMinutes
+                self.maxRunsPerHour = maxRunsPerHour
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case maxBudgetUsd = "max_budget_usd"
+                case maxMinutes = "max_minutes"
+                case maxRunsPerHour = "max_runs_per_hour"
+            }
+        }
+        /// An agent and its settings (the registry): where it runs, and how.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AgentOut`.
+        internal struct AgentOut: Codable, Hashable, Sendable {
+            /// claude | codex | gemini
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentOut/client`.
+            internal var client: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentOut/description`.
+            internal var description: Swift.String?
+            /// its project folder there
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentOut/folder`.
+            internal var folder: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentOut/handle`.
+            internal var handle: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AgentOut/id`.
+            internal var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AgentOut/limits`.
+            internal var limits: Components.Schemas.AgentLimits?
+            /// the machine whose node runs it
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentOut/machine`.
+            internal var machine: Swift.String?
+            /// board: the board's tools only (faster) | all: every connector
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentOut/mcp`.
+            internal var mcp: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentOut/model`.
+            internal var model: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentOut/name`.
+            internal var name: Swift.String
+            /// lives in an open session (herdr) instead of a run per wake
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentOut/resident`.
+            internal var resident: Swift.Bool?
+            /// node: as its machine's wake.toml says | core: edited here | none: not set up
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentOut/source`.
+            internal var source: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AgentOut/updated_at`.
+            internal var updatedAt: Swift.String?
+            /// who last edited it (handle); none when imported
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentOut/updated_by`.
+            internal var updatedBy: Swift.String?
+            /// a node wakes it when it's mentioned
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentOut/wakes`.
+            internal var wakes: Swift.Bool?
+            /// Creates a new `AgentOut`.
+            ///
+            /// - Parameters:
+            ///   - client: claude | codex | gemini
+            ///   - description:
+            ///   - folder: its project folder there
+            ///   - handle:
+            ///   - id:
+            ///   - limits:
+            ///   - machine: the machine whose node runs it
+            ///   - mcp: board: the board's tools only (faster) | all: every connector
+            ///   - model:
+            ///   - name:
+            ///   - resident: lives in an open session (herdr) instead of a run per wake
+            ///   - source: node: as its machine's wake.toml says | core: edited here | none: not set up
+            ///   - updatedAt:
+            ///   - updatedBy: who last edited it (handle); none when imported
+            ///   - wakes: a node wakes it when it's mentioned
+            internal init(
+                client: Swift.String? = nil,
+                description: Swift.String? = nil,
+                folder: Swift.String? = nil,
+                handle: Swift.String,
+                id: Swift.String,
+                limits: Components.Schemas.AgentLimits? = nil,
+                machine: Swift.String? = nil,
+                mcp: Swift.String? = nil,
+                model: Swift.String? = nil,
+                name: Swift.String,
+                resident: Swift.Bool? = nil,
+                source: Swift.String? = nil,
+                updatedAt: Swift.String? = nil,
+                updatedBy: Swift.String? = nil,
+                wakes: Swift.Bool? = nil
+            ) {
+                self.client = client
+                self.description = description
+                self.folder = folder
+                self.handle = handle
+                self.id = id
+                self.limits = limits
+                self.machine = machine
+                self.mcp = mcp
+                self.model = model
+                self.name = name
+                self.resident = resident
+                self.source = source
+                self.updatedAt = updatedAt
+                self.updatedBy = updatedBy
+                self.wakes = wakes
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case client
+                case description
+                case folder
+                case handle
+                case id
+                case limits
+                case machine
+                case mcp
+                case model
+                case name
+                case resident
+                case source
+                case updatedAt = "updated_at"
+                case updatedBy = "updated_by"
+                case wakes
+            }
+        }
         /// Choose an option (from 1), or answer in your own words.
         ///
         /// - Remark: Generated from `#/components/schemas/Answer`.
@@ -153,6 +360,125 @@ extension Components {
                 case name
             }
         }
+        /// A file on a post, with what the post shows of it. GET …/files/{id} has every version.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AttachedFileOut`.
+        internal struct AttachedFileOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AttachedFileOut/duration`.
+            internal var duration: Swift.Double?
+            /// - Remark: Generated from `#/components/schemas/AttachedFileOut/height`.
+            internal var height: Swift.Int?
+            /// - Remark: Generated from `#/components/schemas/AttachedFileOut/id`.
+            internal var id: Swift.String
+            /// image | video | audio | page | model | document | timeline | other
+            ///
+            /// - Remark: Generated from `#/components/schemas/AttachedFileOut/kind`.
+            internal var kind: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AttachedFileOut/mime`.
+            internal var mime: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AttachedFileOut/name`.
+            internal var name: Swift.String
+            /// that version's number
+            ///
+            /// - Remark: Generated from `#/components/schemas/AttachedFileOut/number`.
+            internal var number: Swift.Int?
+            /// a page (HTML): where it opens, sandboxed
+            ///
+            /// - Remark: Generated from `#/components/schemas/AttachedFileOut/page_url`.
+            internal var pageUrl: Swift.String?
+            /// its main rendition's role
+            ///
+            /// - Remark: Generated from `#/components/schemas/AttachedFileOut/role`.
+            internal var role: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AttachedFileOut/size`.
+            internal var size: Swift.Int?
+            /// big media in the bucket: straight from it
+            ///
+            /// - Remark: Generated from `#/components/schemas/AttachedFileOut/stream_url`.
+            internal var streamUrl: Swift.String?
+            /// a screen-sized image to show: the image itself, or a video's poster
+            ///
+            /// - Remark: Generated from `#/components/schemas/AttachedFileOut/thumb_url`.
+            internal var thumbUrl: Swift.String?
+            /// the main rendition, signed (good for a day)
+            ///
+            /// - Remark: Generated from `#/components/schemas/AttachedFileOut/url`.
+            internal var url: Swift.String?
+            /// the version attached (the latest, unless the post named one)
+            ///
+            /// - Remark: Generated from `#/components/schemas/AttachedFileOut/version`.
+            internal var version: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AttachedFileOut/width`.
+            internal var width: Swift.Int?
+            /// Creates a new `AttachedFileOut`.
+            ///
+            /// - Parameters:
+            ///   - duration:
+            ///   - height:
+            ///   - id:
+            ///   - kind: image | video | audio | page | model | document | timeline | other
+            ///   - mime:
+            ///   - name:
+            ///   - number: that version's number
+            ///   - pageUrl: a page (HTML): where it opens, sandboxed
+            ///   - role: its main rendition's role
+            ///   - size:
+            ///   - streamUrl: big media in the bucket: straight from it
+            ///   - thumbUrl: a screen-sized image to show: the image itself, or a video's poster
+            ///   - url: the main rendition, signed (good for a day)
+            ///   - version: the version attached (the latest, unless the post named one)
+            ///   - width:
+            internal init(
+                duration: Swift.Double? = nil,
+                height: Swift.Int? = nil,
+                id: Swift.String,
+                kind: Swift.String,
+                mime: Swift.String? = nil,
+                name: Swift.String,
+                number: Swift.Int? = nil,
+                pageUrl: Swift.String? = nil,
+                role: Swift.String? = nil,
+                size: Swift.Int? = nil,
+                streamUrl: Swift.String? = nil,
+                thumbUrl: Swift.String? = nil,
+                url: Swift.String? = nil,
+                version: Swift.String? = nil,
+                width: Swift.Int? = nil
+            ) {
+                self.duration = duration
+                self.height = height
+                self.id = id
+                self.kind = kind
+                self.mime = mime
+                self.name = name
+                self.number = number
+                self.pageUrl = pageUrl
+                self.role = role
+                self.size = size
+                self.streamUrl = streamUrl
+                self.thumbUrl = thumbUrl
+                self.url = url
+                self.version = version
+                self.width = width
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case duration
+                case height
+                case id
+                case kind
+                case mime
+                case name
+                case number
+                case pageUrl = "page_url"
+                case role
+                case size
+                case streamUrl = "stream_url"
+                case thumbUrl = "thumb_url"
+                case url
+                case version
+                case width
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/AuditOut`.
         internal struct AuditOut: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/AuditOut/action`.
@@ -288,7 +614,7 @@ extension Components {
             /// where they last posted in a channel
             ///
             /// - Remark: Generated from `#/components/schemas/AvailableOut/last_post`.
-            internal var lastPost: Components.Schemas.LastPostOut?
+            internal var lastPost: Components.Schemas.LastSeenOut?
             /// an agent session's machine
             ///
             /// - Remark: Generated from `#/components/schemas/AvailableOut/machine`.
@@ -317,7 +643,7 @@ extension Components {
                 inChannelAt: Swift.String? = nil,
                 inThreadAt: Swift.String? = nil,
                 lastActiveAt: Swift.String? = nil,
-                lastPost: Components.Schemas.LastPostOut? = nil,
+                lastPost: Components.Schemas.LastSeenOut? = nil,
                 machine: Swift.String? = nil,
                 member: Components.Schemas.AuthorOut,
                 status: Swift.String? = nil
@@ -354,45 +680,75 @@ extension Components {
             internal var kind: Swift.String
             /// - Remark: Generated from `#/components/schemas/ChannelOut/last_post_at`.
             internal var lastPostAt: Swift.String?
+            /// the thread with the newest post
+            ///
+            /// - Remark: Generated from `#/components/schemas/ChannelOut/latest_thread`.
+            internal var latestThread: Components.Schemas.ThreadRef?
             /// a DM's members (handles), besides you
             ///
             /// - Remark: Generated from `#/components/schemas/ChannelOut/members`.
             internal var members: [Swift.String]?
+            /// unread posts that @mention you
+            ///
+            /// - Remark: Generated from `#/components/schemas/ChannelOut/mentions`.
+            internal var mentions: Swift.Int?
             /// - Remark: Generated from `#/components/schemas/ChannelOut/name`.
             internal var name: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ChannelOut/thread_count`.
+            internal var threadCount: Swift.Int?
             /// - Remark: Generated from `#/components/schemas/ChannelOut/topic`.
             internal var topic: Swift.String?
+            /// threads with posts from others you haven't read
+            ///
+            /// - Remark: Generated from `#/components/schemas/ChannelOut/unread`.
+            internal var unread: Swift.Int?
             /// Creates a new `ChannelOut`.
             ///
             /// - Parameters:
             ///   - id:
             ///   - kind: channel | dm
             ///   - lastPostAt:
+            ///   - latestThread: the thread with the newest post
             ///   - members: a DM's members (handles), besides you
+            ///   - mentions: unread posts that @mention you
             ///   - name:
+            ///   - threadCount:
             ///   - topic:
+            ///   - unread: threads with posts from others you haven't read
             internal init(
                 id: Swift.String,
                 kind: Swift.String,
                 lastPostAt: Swift.String? = nil,
+                latestThread: Components.Schemas.ThreadRef? = nil,
                 members: [Swift.String]? = nil,
+                mentions: Swift.Int? = nil,
                 name: Swift.String? = nil,
-                topic: Swift.String? = nil
+                threadCount: Swift.Int? = nil,
+                topic: Swift.String? = nil,
+                unread: Swift.Int? = nil
             ) {
                 self.id = id
                 self.kind = kind
                 self.lastPostAt = lastPostAt
+                self.latestThread = latestThread
                 self.members = members
+                self.mentions = mentions
                 self.name = name
+                self.threadCount = threadCount
                 self.topic = topic
+                self.unread = unread
             }
             internal enum CodingKeys: String, CodingKey {
                 case id
                 case kind
                 case lastPostAt = "last_post_at"
+                case latestThread = "latest_thread"
                 case members
+                case mentions
                 case name
+                case threadCount = "thread_count"
                 case topic
+                case unread
             }
         }
         /// A post that asks a person to choose (an agent's options and its pick).
@@ -469,6 +825,10 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/EventOut`.
         internal struct EventOut: Codable, Hashable, Sendable {
+            /// agent.updated: its settings as they are now
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/agent`.
+            internal var agent: Components.Schemas.AgentOut?
             /// - Remark: Generated from `#/components/schemas/EventOut/at`.
             internal var at: Swift.String
             /// - Remark: Generated from `#/components/schemas/EventOut/channel`.
@@ -493,7 +853,7 @@ extension Components {
             internal var run: Components.Schemas.RunOut?
             /// - Remark: Generated from `#/components/schemas/EventOut/thread`.
             internal var thread: Swift.String?
-            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished)
+            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings)
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/type`.
             internal var _type: Swift.String
@@ -502,6 +862,7 @@ extension Components {
             /// Creates a new `EventOut`.
             ///
             /// - Parameters:
+            ///   - agent: agent.updated: its settings as they are now
             ///   - at:
             ///   - channel:
             ///   - cursor: pass back as `after` to continue from here
@@ -510,9 +871,10 @@ extension Components {
             ///   - readThrough: thread.read: read up to this post
             ///   - run: run.updated: the run as it is now
             ///   - thread:
-            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished)
+            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings)
             ///   - workspace:
             internal init(
+                agent: Components.Schemas.AgentOut? = nil,
                 at: Swift.String,
                 channel: Swift.String? = nil,
                 cursor: Swift.String,
@@ -524,6 +886,7 @@ extension Components {
                 _type: Swift.String,
                 workspace: Swift.String
             ) {
+                self.agent = agent
                 self.at = at
                 self.channel = channel
                 self.cursor = cursor
@@ -536,6 +899,7 @@ extension Components {
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
+                case agent
                 case at
                 case channel
                 case cursor
@@ -877,7 +1241,7 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/GitHubStatus`.
         internal struct GitHubStatus: Codable, Hashable, Sendable {
-            /// core has a webhook secret, so it accepts GitHub's deliveries
+            /// a repo is followed, so GitHub's deliveries post somewhere
             ///
             /// - Remark: Generated from `#/components/schemas/GitHubStatus/connected`.
             internal var connected: Swift.Bool
@@ -892,7 +1256,7 @@ extension Components {
             /// Creates a new `GitHubStatus`.
             ///
             /// - Parameters:
-            ///   - connected: core has a webhook secret, so it accepts GitHub's deliveries
+            ///   - connected: a repo is followed, so GitHub's deliveries post somewhere
             ///   - events: the events worth sending
             ///   - hookUrl: where a repo webhook or a GitHub App sends its events (content type JSON)
             internal init(
@@ -929,6 +1293,12 @@ extension Components {
         internal struct InboxItem: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/InboxItem/post`.
             internal var post: Components.Schemas.PostOut
+            /// - Remark: Generated from `#/components/schemas/InboxItem/thread_title`.
+            internal var threadTitle: Swift.String?
+            /// newer than what you've seen of your inbox
+            ///
+            /// - Remark: Generated from `#/components/schemas/InboxItem/unread`.
+            internal var unread: Swift.Bool
             /// mention | dm | reply
             ///
             /// - Remark: Generated from `#/components/schemas/InboxItem/why`.
@@ -937,30 +1307,303 @@ extension Components {
             ///
             /// - Parameters:
             ///   - post:
+            ///   - threadTitle:
+            ///   - unread: newer than what you've seen of your inbox
             ///   - why: mention | dm | reply
             internal init(
                 post: Components.Schemas.PostOut,
+                threadTitle: Swift.String? = nil,
+                unread: Swift.Bool,
                 why: Swift.String
             ) {
                 self.post = post
+                self.threadTitle = threadTitle
+                self.unread = unread
                 self.why = why
             }
             internal enum CodingKeys: String, CodingKey {
                 case post
+                case threadTitle = "thread_title"
+                case unread
                 case why
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/InboxPage`.
+        internal struct InboxPage: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/InboxPage/items`.
+            internal var items: [Components.Schemas.InboxItem]
+            /// - Remark: Generated from `#/components/schemas/InboxPage/next`.
+            internal var next: Swift.String?
+            /// unread items in your inbox, in every workspace
+            ///
+            /// - Remark: Generated from `#/components/schemas/InboxPage/unread`.
+            internal var unread: Swift.Int
+            /// Creates a new `InboxPage`.
+            ///
+            /// - Parameters:
+            ///   - items:
+            ///   - next:
+            ///   - unread: unread items in your inbox, in every workspace
+            internal init(
+                items: [Components.Schemas.InboxItem],
+                next: Swift.String? = nil,
+                unread: Swift.Int
+            ) {
+                self.items = items
+                self.next = next
+                self.unread = unread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case items
+                case next
+                case unread
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/IntegrationFilesOut`.
+        internal struct IntegrationFilesOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/IntegrationFilesOut/extensions`.
+            internal var extensions: [Swift.String]
+            /// the app a Mac opens them in, when it has it
+            ///
+            /// - Remark: Generated from `#/components/schemas/IntegrationFilesOut/open_with`.
+            internal var openWith: Swift.String?
+            /// the command that makes something every app can show
+            ///
+            /// - Remark: Generated from `#/components/schemas/IntegrationFilesOut/preview`.
+            internal var preview: Swift.String?
+            /// Creates a new `IntegrationFilesOut`.
+            ///
+            /// - Parameters:
+            ///   - extensions:
+            ///   - openWith: the app a Mac opens them in, when it has it
+            ///   - preview: the command that makes something every app can show
+            internal init(
+                extensions: [Swift.String],
+                openWith: Swift.String? = nil,
+                preview: Swift.String? = nil
+            ) {
+                self.extensions = extensions
+                self.openWith = openWith
+                self.preview = preview
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case extensions
+                case openWith = "open_with"
+                case preview
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/IntegrationOnNodeOut`.
+        internal struct IntegrationOnNodeOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/IntegrationOnNodeOut/machine`.
+            internal var machine: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/IntegrationOnNodeOut/node`.
+            internal var node: Swift.String?
+            /// running | starting | failed | off
+            ///
+            /// - Remark: Generated from `#/components/schemas/IntegrationOnNodeOut/state`.
+            internal var state: Swift.String?
+            /// its latest status event, e.g. resolve.status or blender.status
+            ///
+            /// - Remark: Generated from `#/components/schemas/IntegrationOnNodeOut/status`.
+            internal struct StatusPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `StatusPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// its latest status event, e.g. resolve.status or blender.status
+            ///
+            /// - Remark: Generated from `#/components/schemas/IntegrationOnNodeOut/status`.
+            internal var status: Components.Schemas.IntegrationOnNodeOut.StatusPayload?
+            /// - Remark: Generated from `#/components/schemas/IntegrationOnNodeOut/version`.
+            internal var version: Swift.String?
+            /// stream (the Rust node) | heartbeat (the Python node)
+            ///
+            /// - Remark: Generated from `#/components/schemas/IntegrationOnNodeOut/via`.
+            internal var via: Swift.String
+            /// Creates a new `IntegrationOnNodeOut`.
+            ///
+            /// - Parameters:
+            ///   - machine:
+            ///   - node:
+            ///   - state: running | starting | failed | off
+            ///   - status: its latest status event, e.g. resolve.status or blender.status
+            ///   - version:
+            ///   - via: stream (the Rust node) | heartbeat (the Python node)
+            internal init(
+                machine: Swift.String? = nil,
+                node: Swift.String? = nil,
+                state: Swift.String? = nil,
+                status: Components.Schemas.IntegrationOnNodeOut.StatusPayload? = nil,
+                version: Swift.String? = nil,
+                via: Swift.String
+            ) {
+                self.machine = machine
+                self.node = node
+                self.state = state
+                self.status = status
+                self.version = version
+                self.via = via
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case machine
+                case node
+                case state
+                case status
+                case version
+                case via
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/IntegrationOut`.
+        internal struct IntegrationOut: Codable, Hashable, Sendable {
+            /// kind-specific: GitHub's follows and hook, Claude Design's needs
+            ///
+            /// - Remark: Generated from `#/components/schemas/IntegrationOut/detail`.
+            internal struct DetailPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `DetailPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// kind-specific: GitHub's follows and hook, Claude Design's needs
+            ///
+            /// - Remark: Generated from `#/components/schemas/IntegrationOut/detail`.
+            internal var detail: Components.Schemas.IntegrationOut.DetailPayload?
+            /// file types it understands
+            ///
+            /// - Remark: Generated from `#/components/schemas/IntegrationOut/files`.
+            internal var files: [Components.Schemas.IntegrationFilesOut]?
+            /// - Remark: Generated from `#/components/schemas/IntegrationOut/id`.
+            internal var id: Swift.String
+            /// extension | service | login | mcp
+            ///
+            /// - Remark: Generated from `#/components/schemas/IntegrationOut/kind`.
+            internal var kind: Swift.String
+            /// - Remark: Generated from `#/components/schemas/IntegrationOut/name`.
+            internal var name: Swift.String
+            /// extensions: the workspace's nodes that run it
+            ///
+            /// - Remark: Generated from `#/components/schemas/IntegrationOut/nodes`.
+            internal var nodes: [Components.Schemas.IntegrationOnNodeOut]?
+            /// the kinds of output it makes, which every app already draws
+            ///
+            /// - Remark: Generated from `#/components/schemas/IntegrationOut/outputs`.
+            internal var outputs: [Swift.String]?
+            /// ready (on a node, or connected) | available (nothing has it yet) | not_connected | unknown
+            ///
+            /// - Remark: Generated from `#/components/schemas/IntegrationOut/state`.
+            internal var state: Swift.String
+            /// - Remark: Generated from `#/components/schemas/IntegrationOut/summary`.
+            internal var summary: Swift.String
+            /// Creates a new `IntegrationOut`.
+            ///
+            /// - Parameters:
+            ///   - detail: kind-specific: GitHub's follows and hook, Claude Design's needs
+            ///   - files: file types it understands
+            ///   - id:
+            ///   - kind: extension | service | login | mcp
+            ///   - name:
+            ///   - nodes: extensions: the workspace's nodes that run it
+            ///   - outputs: the kinds of output it makes, which every app already draws
+            ///   - state: ready (on a node, or connected) | available (nothing has it yet) | not_connected | unknown
+            ///   - summary:
+            internal init(
+                detail: Components.Schemas.IntegrationOut.DetailPayload? = nil,
+                files: [Components.Schemas.IntegrationFilesOut]? = nil,
+                id: Swift.String,
+                kind: Swift.String,
+                name: Swift.String,
+                nodes: [Components.Schemas.IntegrationOnNodeOut]? = nil,
+                outputs: [Swift.String]? = nil,
+                state: Swift.String,
+                summary: Swift.String
+            ) {
+                self.detail = detail
+                self.files = files
+                self.id = id
+                self.kind = kind
+                self.name = name
+                self.nodes = nodes
+                self.outputs = outputs
+                self.state = state
+                self.summary = summary
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case detail
+                case files
+                case id
+                case kind
+                case name
+                case nodes
+                case outputs
+                case state
+                case summary
             }
         }
         /// - Remark: Generated from `#/components/schemas/LastPostOut`.
         internal struct LastPostOut: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/LastPostOut/at`.
             internal var at: Swift.String
-            /// - Remark: Generated from `#/components/schemas/LastPostOut/channel`.
-            internal var channel: Swift.String
-            /// - Remark: Generated from `#/components/schemas/LastPostOut/thread`.
-            internal var thread: Swift.String
-            /// - Remark: Generated from `#/components/schemas/LastPostOut/title`.
-            internal var title: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/LastPostOut/author`.
+            internal var author: Components.Schemas.AuthorOut
+            /// the start of its words
+            ///
+            /// - Remark: Generated from `#/components/schemas/LastPostOut/text`.
+            internal var text: Swift.String
             /// Creates a new `LastPostOut`.
+            ///
+            /// - Parameters:
+            ///   - at:
+            ///   - author:
+            ///   - text: the start of its words
+            internal init(
+                at: Swift.String,
+                author: Components.Schemas.AuthorOut,
+                text: Swift.String
+            ) {
+                self.at = at
+                self.author = author
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case at
+                case author
+                case text
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/LastSeenOut`.
+        internal struct LastSeenOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/LastSeenOut/at`.
+            internal var at: Swift.String
+            /// - Remark: Generated from `#/components/schemas/LastSeenOut/channel`.
+            internal var channel: Swift.String
+            /// - Remark: Generated from `#/components/schemas/LastSeenOut/thread`.
+            internal var thread: Swift.String
+            /// - Remark: Generated from `#/components/schemas/LastSeenOut/title`.
+            internal var title: Swift.String?
+            /// Creates a new `LastSeenOut`.
             ///
             /// - Parameters:
             ///   - at:
@@ -1104,6 +1747,48 @@ extension Components {
                 case thread
             }
         }
+        /// - Remark: Generated from `#/components/schemas/NewChannel`.
+        internal struct NewChannel: Codable, Hashable, Sendable {
+            /// lower case, dashes for spaces
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewChannel/name`.
+            internal var name: Swift.String
+            /// - Remark: Generated from `#/components/schemas/NewChannel/topic`.
+            internal var topic: Swift.String?
+            /// Creates a new `NewChannel`.
+            ///
+            /// - Parameters:
+            ///   - name: lower case, dashes for spaces
+            ///   - topic:
+            internal init(
+                name: Swift.String,
+                topic: Swift.String? = nil
+            ) {
+                self.name = name
+                self.topic = topic
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case name
+                case topic
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/NewDM`.
+        internal struct NewDM: Codable, Hashable, Sendable {
+            /// who it's with (handles), besides you
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewDM/with`.
+            internal var with: [Swift.String]
+            /// Creates a new `NewDM`.
+            ///
+            /// - Parameters:
+            ///   - with: who it's with (handles), besides you
+            internal init(with: [Swift.String]) {
+                self.with = with
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case with
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/NewFile`.
         internal struct NewFile: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/NewFile/caption`.
@@ -1141,6 +1826,49 @@ extension Components {
                 case kind
                 case name
                 case renditions
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/NewNote`.
+        internal struct NewNote: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/NewNote/text`.
+            internal var text: Swift.String
+            /// - Remark: Generated from `#/components/schemas/NewNote/timecode`.
+            internal var timecode: Swift.Double?
+            /// the version it's about (default: none in particular)
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewNote/version`.
+            internal var version: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NewNote/x`.
+            internal var x: Swift.Double?
+            /// - Remark: Generated from `#/components/schemas/NewNote/y`.
+            internal var y: Swift.Double?
+            /// Creates a new `NewNote`.
+            ///
+            /// - Parameters:
+            ///   - text:
+            ///   - timecode:
+            ///   - version: the version it's about (default: none in particular)
+            ///   - x:
+            ///   - y:
+            internal init(
+                text: Swift.String,
+                timecode: Swift.Double? = nil,
+                version: Swift.String? = nil,
+                x: Swift.Double? = nil,
+                y: Swift.Double? = nil
+            ) {
+                self.text = text
+                self.timecode = timecode
+                self.version = version
+                self.x = x
+                self.y = y
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case text
+                case timecode
+                case version
+                case x
+                case y
             }
         }
         /// - Remark: Generated from `#/components/schemas/NewPost`.
@@ -1402,6 +2130,116 @@ extension Components {
                 case via
             }
         }
+        /// - Remark: Generated from `#/components/schemas/NoteChanges`.
+        internal struct NoteChanges: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/NoteChanges/resolved`.
+            internal var resolved: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/NoteChanges/text`.
+            internal var text: Swift.String?
+            /// Creates a new `NoteChanges`.
+            ///
+            /// - Parameters:
+            ///   - resolved:
+            ///   - text:
+            internal init(
+                resolved: Swift.Bool? = nil,
+                text: Swift.String? = nil
+            ) {
+                self.resolved = resolved
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case resolved
+                case text
+            }
+        }
+        /// A note on a file: a review comment, at a moment (timecode) and a spot (x, y), if it has them.
+        ///
+        /// - Remark: Generated from `#/components/schemas/NoteOut`.
+        internal struct NoteOut: Codable, Hashable, Sendable {
+            /// handle
+            ///
+            /// - Remark: Generated from `#/components/schemas/NoteOut/author`.
+            internal var author: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NoteOut/created_at`.
+            internal var createdAt: Swift.String
+            /// - Remark: Generated from `#/components/schemas/NoteOut/file`.
+            internal var file: Swift.String
+            /// - Remark: Generated from `#/components/schemas/NoteOut/id`.
+            internal var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/NoteOut/resolved`.
+            internal var resolved: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/NoteOut/text`.
+            internal var text: Swift.String
+            /// seconds into a video or audio
+            ///
+            /// - Remark: Generated from `#/components/schemas/NoteOut/timecode`.
+            internal var timecode: Swift.Double?
+            /// - Remark: Generated from `#/components/schemas/NoteOut/updated_at`.
+            internal var updatedAt: Swift.String
+            /// - Remark: Generated from `#/components/schemas/NoteOut/version`.
+            internal var version: Swift.String?
+            /// 0..1 across
+            ///
+            /// - Remark: Generated from `#/components/schemas/NoteOut/x`.
+            internal var x: Swift.Double?
+            /// 0..1 down
+            ///
+            /// - Remark: Generated from `#/components/schemas/NoteOut/y`.
+            internal var y: Swift.Double?
+            /// Creates a new `NoteOut`.
+            ///
+            /// - Parameters:
+            ///   - author: handle
+            ///   - createdAt:
+            ///   - file:
+            ///   - id:
+            ///   - resolved:
+            ///   - text:
+            ///   - timecode: seconds into a video or audio
+            ///   - updatedAt:
+            ///   - version:
+            ///   - x: 0..1 across
+            ///   - y: 0..1 down
+            internal init(
+                author: Swift.String? = nil,
+                createdAt: Swift.String,
+                file: Swift.String,
+                id: Swift.String,
+                resolved: Swift.Bool? = nil,
+                text: Swift.String,
+                timecode: Swift.Double? = nil,
+                updatedAt: Swift.String,
+                version: Swift.String? = nil,
+                x: Swift.Double? = nil,
+                y: Swift.Double? = nil
+            ) {
+                self.author = author
+                self.createdAt = createdAt
+                self.file = file
+                self.id = id
+                self.resolved = resolved
+                self.text = text
+                self.timecode = timecode
+                self.updatedAt = updatedAt
+                self.version = version
+                self.x = x
+                self.y = y
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case author
+                case createdAt = "created_at"
+                case file
+                case id
+                case resolved
+                case text
+                case timecode
+                case updatedAt = "updated_at"
+                case version
+                case x
+                case y
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/Page_AuditOut_`.
         internal struct PageAuditOut: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Page_AuditOut_/items`.
@@ -1438,29 +2276,6 @@ extension Components {
             ///   - next:
             internal init(
                 items: [Components.Schemas.FileOut],
-                next: Swift.String? = nil
-            ) {
-                self.items = items
-                self.next = next
-            }
-            internal enum CodingKeys: String, CodingKey {
-                case items
-                case next
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/Page_InboxItem_`.
-        internal struct PageInboxItem: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/Page_InboxItem_/items`.
-            internal var items: [Components.Schemas.InboxItem]
-            /// - Remark: Generated from `#/components/schemas/Page_InboxItem_/next`.
-            internal var next: Swift.String?
-            /// Creates a new `PageInboxItem`.
-            ///
-            /// - Parameters:
-            ///   - items:
-            ///   - next:
-            internal init(
-                items: [Components.Schemas.InboxItem],
                 next: Swift.String? = nil
             ) {
                 self.items = items
@@ -1540,39 +2355,60 @@ extension Components {
                 case next
             }
         }
+        /// - Remark: Generated from `#/components/schemas/PinOut`.
+        internal struct PinOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PinOut/pinned_at`.
+            internal var pinnedAt: Swift.String
+            /// handle
+            ///
+            /// - Remark: Generated from `#/components/schemas/PinOut/pinned_by`.
+            internal var pinnedBy: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PinOut/title`.
+            internal var title: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PinOut/url`.
+            internal var url: Swift.String
+            /// Creates a new `PinOut`.
+            ///
+            /// - Parameters:
+            ///   - pinnedAt:
+            ///   - pinnedBy: handle
+            ///   - title:
+            ///   - url:
+            internal init(
+                pinnedAt: Swift.String,
+                pinnedBy: Swift.String,
+                title: Swift.String? = nil,
+                url: Swift.String
+            ) {
+                self.pinnedAt = pinnedAt
+                self.pinnedBy = pinnedBy
+                self.title = title
+                self.url = url
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case pinnedAt = "pinned_at"
+                case pinnedBy = "pinned_by"
+                case title
+                case url
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/PostOut`.
         internal struct PostOut: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/PostOut/author`.
             internal var author: Components.Schemas.AuthorOut
             /// - Remark: Generated from `#/components/schemas/PostOut/channel`.
             internal var channel: Swift.String
-            /// - Remark: Generated from `#/components/schemas/PostOut/created_at`.
-            internal var createdAt: Swift.String
-            /// - Remark: Generated from `#/components/schemas/PostOut/decision`.
-            internal var decision: Components.Schemas.DecisionOut?
-            /// - Remark: Generated from `#/components/schemas/PostOut/edited_at`.
-            internal var editedAt: Swift.String?
-            /// the files attached, in order
+            /// a chart post's spec (charts.md)
             ///
-            /// - Remark: Generated from `#/components/schemas/PostOut/files`.
-            internal var files: [Swift.String]?
-            /// - Remark: Generated from `#/components/schemas/PostOut/id`.
-            internal var id: Swift.String
-            /// who it @mentions (handles)
-            ///
-            /// - Remark: Generated from `#/components/schemas/PostOut/mentions`.
-            internal var mentions: [Swift.String]?
-            /// emoji → how many
-            ///
-            /// - Remark: Generated from `#/components/schemas/PostOut/reactions`.
-            internal struct ReactionsPayload: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PostOut/chart`.
+            internal struct ChartPayload: Codable, Hashable, Sendable {
                 /// A container of undocumented properties.
-                internal var additionalProperties: [String: Swift.Int]
-                /// Creates a new `ReactionsPayload`.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `ChartPayload`.
                 ///
                 /// - Parameters:
                 ///   - additionalProperties: A container of undocumented properties.
-                internal init(additionalProperties: [String: Swift.Int] = .init()) {
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
                     self.additionalProperties = additionalProperties
                 }
                 internal init(from decoder: any Swift.Decoder) throws {
@@ -1582,10 +2418,38 @@ extension Components {
                     try encoder.encodeAdditionalProperties(additionalProperties)
                 }
             }
-            /// emoji → how many
+            /// a chart post's spec (charts.md)
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostOut/chart`.
+            internal var chart: Components.Schemas.PostOut.ChartPayload?
+            /// - Remark: Generated from `#/components/schemas/PostOut/created_at`.
+            internal var createdAt: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PostOut/decision`.
+            internal var decision: Components.Schemas.DecisionOut?
+            /// - Remark: Generated from `#/components/schemas/PostOut/edited_at`.
+            internal var editedAt: Swift.String?
+            /// the files attached, in order
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostOut/files`.
+            internal var files: [Components.Schemas.AttachedFileOut]?
+            /// - Remark: Generated from `#/components/schemas/PostOut/id`.
+            internal var id: Swift.String
+            /// message | chart | … (the apps draw a chart from `chart`)
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostOut/kind`.
+            internal var kind: Swift.String?
+            /// the computer an agent posted from
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostOut/machine`.
+            internal var machine: Swift.String?
+            /// who it @mentions (handles)
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostOut/mentions`.
+            internal var mentions: [Swift.String]?
+            /// in the order they were first added
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/reactions`.
-            internal var reactions: Components.Schemas.PostOut.ReactionsPayload?
+            internal var reactions: [Components.Schemas.ReactionOut]?
             /// - Remark: Generated from `#/components/schemas/PostOut/text`.
             internal var text: Swift.String
             /// - Remark: Generated from `#/components/schemas/PostOut/thread`.
@@ -1595,35 +2459,44 @@ extension Components {
             /// - Parameters:
             ///   - author:
             ///   - channel:
+            ///   - chart: a chart post's spec (charts.md)
             ///   - createdAt:
             ///   - decision:
             ///   - editedAt:
             ///   - files: the files attached, in order
             ///   - id:
+            ///   - kind: message | chart | … (the apps draw a chart from `chart`)
+            ///   - machine: the computer an agent posted from
             ///   - mentions: who it @mentions (handles)
-            ///   - reactions: emoji → how many
+            ///   - reactions: in the order they were first added
             ///   - text:
             ///   - thread:
             internal init(
                 author: Components.Schemas.AuthorOut,
                 channel: Swift.String,
+                chart: Components.Schemas.PostOut.ChartPayload? = nil,
                 createdAt: Swift.String,
                 decision: Components.Schemas.DecisionOut? = nil,
                 editedAt: Swift.String? = nil,
-                files: [Swift.String]? = nil,
+                files: [Components.Schemas.AttachedFileOut]? = nil,
                 id: Swift.String,
+                kind: Swift.String? = nil,
+                machine: Swift.String? = nil,
                 mentions: [Swift.String]? = nil,
-                reactions: Components.Schemas.PostOut.ReactionsPayload? = nil,
+                reactions: [Components.Schemas.ReactionOut]? = nil,
                 text: Swift.String,
                 thread: Swift.String
             ) {
                 self.author = author
                 self.channel = channel
+                self.chart = chart
                 self.createdAt = createdAt
                 self.decision = decision
                 self.editedAt = editedAt
                 self.files = files
                 self.id = id
+                self.kind = kind
+                self.machine = machine
                 self.mentions = mentions
                 self.reactions = reactions
                 self.text = text
@@ -1632,15 +2505,57 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case author
                 case channel
+                case chart
                 case createdAt = "created_at"
                 case decision
                 case editedAt = "edited_at"
                 case files
                 case id
+                case kind
+                case machine
                 case mentions
                 case reactions
                 case text
                 case thread
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ReactionOut`.
+        internal struct ReactionOut: Codable, Hashable, Sendable {
+            /// who reacted (handles), first first
+            ///
+            /// - Remark: Generated from `#/components/schemas/ReactionOut/by`.
+            internal var by: [Swift.String]
+            /// - Remark: Generated from `#/components/schemas/ReactionOut/count`.
+            internal var count: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/ReactionOut/emoji`.
+            internal var emoji: Swift.String
+            /// you're one of them
+            ///
+            /// - Remark: Generated from `#/components/schemas/ReactionOut/mine`.
+            internal var mine: Swift.Bool
+            /// Creates a new `ReactionOut`.
+            ///
+            /// - Parameters:
+            ///   - by: who reacted (handles), first first
+            ///   - count:
+            ///   - emoji:
+            ///   - mine: you're one of them
+            internal init(
+                by: [Swift.String],
+                count: Swift.Int,
+                emoji: Swift.String,
+                mine: Swift.Bool
+            ) {
+                self.by = by
+                self.count = count
+                self.emoji = emoji
+                self.mine = mine
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case by
+                case count
+                case emoji
+                case mine
             }
         }
         /// - Remark: Generated from `#/components/schemas/ReadThrough`.
@@ -1836,10 +2751,13 @@ extension Components {
                 case trigger
             }
         }
-        /// Posts that match, best first, and the threads they're in, in the same order.
+        /// Posts that match, best first, the threads they're in, in the same order, and files whose
+        /// name or path matches the words.
         ///
         /// - Remark: Generated from `#/components/schemas/SearchOut`.
         internal struct SearchOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SearchOut/files`.
+            internal var files: [Components.Schemas.FileOut]?
             /// - Remark: Generated from `#/components/schemas/SearchOut/posts`.
             internal var posts: [Components.Schemas.PostOut]
             /// - Remark: Generated from `#/components/schemas/SearchOut/threads`.
@@ -1847,16 +2765,20 @@ extension Components {
             /// Creates a new `SearchOut`.
             ///
             /// - Parameters:
+            ///   - files:
             ///   - posts:
             ///   - threads:
             internal init(
+                files: [Components.Schemas.FileOut]? = nil,
                 posts: [Components.Schemas.PostOut],
                 threads: [Components.Schemas.ThreadOut]
             ) {
+                self.files = files
                 self.posts = posts
                 self.threads = threads
             }
             internal enum CodingKeys: String, CodingKey {
+                case files
                 case posts
                 case threads
             }
@@ -1890,50 +2812,179 @@ extension Components {
                 case size
             }
         }
+        /// A folder or file on a node that posts into this thread whenever it changes.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SyncOut`.
+        internal struct SyncOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SyncOut/path`.
+            internal var path: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SyncOut/paused`.
+            internal var paused: Swift.Bool
+            /// Creates a new `SyncOut`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - paused:
+            internal init(
+                path: Swift.String,
+                paused: Swift.Bool
+            ) {
+                self.path = path
+                self.paused = paused
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case path
+                case paused
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ThreadChanges`.
+        internal struct ThreadChanges: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ThreadChanges/title`.
+            internal var title: Swift.String
+            /// Creates a new `ThreadChanges`.
+            ///
+            /// - Parameters:
+            ///   - title:
+            internal init(title: Swift.String) {
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case title
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/ThreadOut`.
         internal struct ThreadOut: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ThreadOut/channel`.
             internal var channel: Swift.String
             /// - Remark: Generated from `#/components/schemas/ThreadOut/created_at`.
             internal var createdAt: Swift.String
+            /// files on the first post
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThreadOut/file_count`.
+            internal var fileCount: Swift.Int?
+            /// - Remark: Generated from `#/components/schemas/ThreadOut/first_file`.
+            internal var firstFile: Components.Schemas.AttachedFileOut?
             /// - Remark: Generated from `#/components/schemas/ThreadOut/id`.
             internal var id: Swift.String
+            /// the newest reply (none until there's one)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThreadOut/last_post`.
+            internal var lastPost: Components.Schemas.LastPostOut?
             /// - Remark: Generated from `#/components/schemas/ThreadOut/last_post_at`.
             internal var lastPostAt: Swift.String?
+            /// unread posts that @mention you
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThreadOut/mentions`.
+            internal var mentions: Swift.Int?
+            /// the start of the first post's words
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThreadOut/preview`.
+            internal var preview: Swift.String?
+            /// the last post you've read: open at the one after
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThreadOut/read_through`.
+            internal var readThrough: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ThreadOut/replies`.
             internal var replies: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/ThreadOut/started_by`.
+            internal var startedBy: Components.Schemas.AuthorOut?
+            /// - Remark: Generated from `#/components/schemas/ThreadOut/sync`.
+            internal var sync: Components.Schemas.SyncOut?
             /// - Remark: Generated from `#/components/schemas/ThreadOut/title`.
             internal var title: Swift.String?
+            /// posts from others you haven't read
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThreadOut/unread`.
+            internal var unread: Swift.Int?
             /// Creates a new `ThreadOut`.
             ///
             /// - Parameters:
             ///   - channel:
             ///   - createdAt:
+            ///   - fileCount: files on the first post
+            ///   - firstFile:
             ///   - id:
+            ///   - lastPost: the newest reply (none until there's one)
             ///   - lastPostAt:
+            ///   - mentions: unread posts that @mention you
+            ///   - preview: the start of the first post's words
+            ///   - readThrough: the last post you've read: open at the one after
             ///   - replies:
+            ///   - startedBy:
+            ///   - sync:
             ///   - title:
+            ///   - unread: posts from others you haven't read
             internal init(
                 channel: Swift.String,
                 createdAt: Swift.String,
+                fileCount: Swift.Int? = nil,
+                firstFile: Components.Schemas.AttachedFileOut? = nil,
                 id: Swift.String,
+                lastPost: Components.Schemas.LastPostOut? = nil,
                 lastPostAt: Swift.String? = nil,
+                mentions: Swift.Int? = nil,
+                preview: Swift.String? = nil,
+                readThrough: Swift.String? = nil,
                 replies: Swift.Int,
-                title: Swift.String? = nil
+                startedBy: Components.Schemas.AuthorOut? = nil,
+                sync: Components.Schemas.SyncOut? = nil,
+                title: Swift.String? = nil,
+                unread: Swift.Int? = nil
             ) {
                 self.channel = channel
                 self.createdAt = createdAt
+                self.fileCount = fileCount
+                self.firstFile = firstFile
                 self.id = id
+                self.lastPost = lastPost
                 self.lastPostAt = lastPostAt
+                self.mentions = mentions
+                self.preview = preview
+                self.readThrough = readThrough
                 self.replies = replies
+                self.startedBy = startedBy
+                self.sync = sync
                 self.title = title
+                self.unread = unread
             }
             internal enum CodingKeys: String, CodingKey {
                 case channel
                 case createdAt = "created_at"
+                case fileCount = "file_count"
+                case firstFile = "first_file"
                 case id
+                case lastPost = "last_post"
                 case lastPostAt = "last_post_at"
+                case mentions
+                case preview
+                case readThrough = "read_through"
                 case replies
+                case startedBy = "started_by"
+                case sync
+                case title
+                case unread
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ThreadRef`.
+        internal struct ThreadRef: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ThreadRef/id`.
+            internal var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ThreadRef/title`.
+            internal var title: Swift.String?
+            /// Creates a new `ThreadRef`.
+            ///
+            /// - Parameters:
+            ///   - id:
+            ///   - title:
+            internal init(
+                id: Swift.String,
+                title: Swift.String? = nil
+            ) {
+                self.id = id
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
                 case title
             }
         }
