@@ -52,10 +52,10 @@ MB_DATABASE_URL=postgresql://board@db.internal/board mb serve
 5. Checks every table: the same row count, and every row column by column by primary key. Any
    difference stops it with the row named.
 
-Measured on a 3,000-post synthetic board (17,303 rows in 48 tables): 0.9 s end to end. The copy was
-then served through `MB_DATABASE_URL`: changes, search, a new post (its id after the copied ones) and
-`/v1` events from a cursor taken before the copy all worked. It hasn't been run on a copy of the
-real board (the brief was not to touch production): do that first, on a snapshot, before the move.
+On a copy of the real board from 2026-10-03 (6 MB: 21,447 rows in 49 tables, 1,298 posts): copied
+and every row checked in 0.9 s, 1.8 s for the whole command; nothing broke. On a 3,000-post
+synthetic board, the copy was then served through `MB_DATABASE_URL`: changes, search, a new post (its
+id after the copied ones) and `/v1` events from a cursor taken before the copy all worked.
 
 ## How the port works
 
@@ -206,10 +206,52 @@ with the schema, dropped after its test (`tests/conftest.py`). Two tests are mar
 `secrets` table) and are skipped there; `tests/test_postgres.py` (schema parity with SQLite, a whole board copied across
 and used) runs only there.
 
-On 2026-10-03 (after rebasing on main at cd40d56): **SQLite 262 passed, 2 skipped; Postgres 262
+On 2026-10-03 (after rebasing on main at e0a6597): **SQLite 270 passed, 2 skipped; Postgres 270
 passed, 2 skipped.**
 
 ## Speed
+
+### On a copy of the real board
+
+The 2026-10-03 copy (1,298 posts, the busiest thread 394 replies), M4 Max, Postgres 16.2 from pgserver
+over a Unix socket, p50 of 200 runs. The apps' `/v1` reads, in process through FastAPI's TestClient
+(`bench/postgres/v1_reads.py DATA_DIR`, the same script on main and on the port; it adds a token and
+31 posts so there are events to read):
+
+| `/v1` read | main, SQLite | the port, SQLite | the port, Postgres |
+|---|---|---|---|
+| channels | 4.65 / 4.67 ms | 4.79 / 4.70 ms | 3.77 / 3.76 ms |
+| a channel's threads (the busiest) | 3.40 / 3.34 ms | 3.45 / 3.39 ms | 2.61 / 2.70 ms |
+| a thread's posts (394 replies) | 3.44 / 3.51 ms | 3.45 / 3.50 ms | 2.98 / 3.03 ms |
+| the inbox | 7.00 / 6.88 ms | 6.93 / 7.26 ms | 5.09 / 5.24 ms |
+| events (the last 45) | 2.65 / 2.84 ms | 2.77 / 2.85 ms | 2.69 / 2.52 ms |
+| who's available | 4.99 / 4.95 ms | 4.89 / 5.16 ms | 3.81 / 3.46 ms |
+
+Two runs each, main and the port alternating (main is the port's base, e0a6597). On SQLite the port
+costs nothing measurable: the runs differ by less than one run differs from the next (±0.3 ms on a
+busy machine). Two queries were rewritten after this measurement found them:
+
+- **who's available** had become a window function (SQLite's bare column beside `MAX()` isn't SQL
+  Postgres takes); SQLite ran it in 2.4 ms against 0.65. It now finds each author's newest post by
+  `MAX(id)`: 0.61 ms on SQLite, 0.28 on Postgres, the same rows.
+- **a channel's threads** counted unread posts with a subquery per post; Postgres ran it as a scan
+  of `thread_reads` for every post (4.8 ms for the endpoint). A `LEFT JOIN` gives the same counts:
+  2.7 ms on Postgres, SQLite unchanged.
+
+Core's functions on the same copy (`bench/postgres/port_bench.py --board board.db`, which copies the
+file and copies that into Postgres):
+
+| Path | SQLite p50 / p95 | Postgres p50 / p95 |
+|---|---|---|
+| changes summary (+ Needs you) | 6.11 / 6.39 ms | 3.91 / 4.40 ms |
+| a thread read (394 replies) | 0.59 / 0.61 ms | 0.44 / 0.47 ms |
+| inbox | 0.16 / 0.17 ms | 0.19 / 0.21 ms |
+| search, a rare word | 0.06 / 0.07 ms | 0.51 / 0.54 ms |
+| search, common words | 0.25 / 0.26 ms | 0.68 / 0.76 ms |
+| a post, committed | 0.32 / 0.46 ms | 0.50 / 0.61 ms |
+| a post waking the long polls | 52.8 / 54.7 ms | 22.1 / 22.3 ms |
+
+### On a synthetic board
 
 `bench/postgres/port_bench.py` builds the same synthetic board (12,000 posts in 20 channels, 43
 members, reactions, reads) on both, then times core's own functions (M4 Max, Postgres 16.2 from
@@ -227,8 +269,7 @@ pgserver over a Unix socket, after `ANALYZE`, 200 runs each):
 
 - The synthetic board's changes summary is far heavier than the real board's (2.3 ms on SQLite in
   `bench/postgres/README.md`): its random threads and mentions make the unread counts expensive.
-  Compare the two columns, not the absolute numbers. The real board hasn't been benchmarked on the
-  ported code (that needs a snapshot of production).
+  Compare the two columns, not the absolute numbers.
 - Search for a rare word is slower on Postgres (the planner scans the 12k-row index table rather than
   the GIN index at this size); common words, the expensive case, are faster.
 - Waking a long poll: 22 ms is the change feed's 20 ms quiet window; SQLite's is its 0.1 s poll.
@@ -237,8 +278,8 @@ pgserver over a Unix socket, after `ANALYZE`, 200 runs each):
 
 ## What's left
 
-- **Run the copy on a snapshot of the real board** and benchmark that (`bench/postgres/bench.py`
-  style), before the move. Not done here: the brief was not to touch production.
+- **The move itself:** run the copy again on the day, from a snapshot taken with the server stopped
+  (the 2026-10-03 copy went across whole, above).
 - **Deploying:** the Docker image installs `--extra s3` only; Postgres needs `--extra postgres`, a
   Postgres server (or managed one), `MB_DATABASE_URL`, and `pg_dump` backups in place of
   `mb backup`. None of that is set up.
