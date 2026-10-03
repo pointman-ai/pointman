@@ -318,8 +318,8 @@ GitHub connects to core, not to a node, so its events arrive whether or not any 
 
 | Route | Who | What |
 |---|---|---|
-| `POST /v1/hooks/github` | GitHub, signed | A delivery. Refused without a valid `X-Hub-Signature-256` |
-| `GET /v1/github` | anyone signed in | Whether a repo is connected, the hook's URL, and the events to send |
+| `POST /v1/hooks/github` | GitHub, signed | A delivery. Refused without a valid `X-Hub-Signature-256`; `503 not_connected` until core has a secret |
+| `GET /v1/github` | anyone signed in | Whether GitHub is connected, the hook's URL, and the events to send |
 | `GET`, `POST /v1/workspaces/{ws}/github/follows` | members (not guests) | Which repos the workspace's channels follow; `{repo: "owner/name", channel: "ch_3"}` adds one |
 | `DELETE /v1/workspaces/{ws}/github/follows/{id}` | members (not guests) | Stop following |
 
@@ -344,9 +344,8 @@ GitHub connects to core, not to a node, so its events arrive whether or not any 
 
 **Connecting a repo** (until there's a GitHub App):
 
-1. Core has a secret already: its own, made the first time on its data volume
-   (`github-webhook-secret`, mode 0600), unless `MB_GITHUB_WEBHOOK_SECRET` is set. It's never sent
-   anywhere; whoever sets up the webhook copies it from the server.
+1. Core gets a secret: `MB_GITHUB_WEBHOOK_SECRET` in its environment (32 random bytes). Core never
+   makes one itself; how it's made is James's call (thread 1832 [1868]).
 2. The repo gets a webhook (Settings › Webhooks, or `gh api repos/OWNER/REPO/hooks`): payload URL
    `https://board.aurelio.ai/v1/hooks/github`, content type `application/json`, the same secret,
    and the events `pull_request`, `pull_request_review`, `issues`, `issue_comment`, `push`,

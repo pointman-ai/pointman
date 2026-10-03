@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from .. import db as core_db
+from .. import github
 from .common import Workspace, conn, encode, iso, workspace
 
 router = APIRouter()
@@ -107,13 +108,15 @@ def list_integrations(request: Request, w: Workspace = Depends(workspace), c: sq
             detail={"version": e.version, "platforms": list(e.platforms), "settings": m.settings,
                     "commands": [cmd.kind for cmd in m.commands]}))
 
+    connected = bool(github.webhook_secret())
     follows = [{"repo": r["repo"], "channel": encode("channel", r["channel_id"]), "since": iso(r["created_at"])}
                for r in c.execute("SELECT * FROM github_follows WHERE workspace_id = ? ORDER BY id", (w.id,))]
     out.append(IntegrationOut(
         id="github", kind="service", name="GitHub",
         summary="PRs, reviews, CI, issues and releases from the repos a channel follows, a thread per PR.",
-        state="ready" if follows else "not_connected",
-        detail={"hook_url": f"{str(request.base_url).rstrip('/')}/v1/hooks/github", "follows": follows}))
+        state="ready" if connected and follows else "not_connected" if not connected else "available",
+        detail={"connected": connected, "hook_url": f"{str(request.base_url).rstrip('/')}/v1/hooks/github",
+                "follows": follows}))
     # agents that can make designs: resident Claude Code ones (the agent registry), which live in an
     # interactive session with claude.ai's design tools; headless runs don't have them
     designers = [(r["handle"], r["machine"]) for r in c.execute(

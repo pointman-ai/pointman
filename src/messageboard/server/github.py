@@ -2,10 +2,9 @@
 followed repo's PRs, reviews, CI, issues, pushes and releases into the channel that follows it.
 
 - **Signed:** a delivery counts only with a valid `X-Hub-Signature-256` (HMAC-SHA256 of the body
-  with core's secret), checked in constant time. The secret is MB_GITHUB_WEBHOOK_SECRET, else one
-  core makes on its data volume the first time, so connecting GitHub needs no change to core's
-  environment. A repo webhook and a GitHub App sign the same way, so either can be pointed at
-  `/v1/hooks/github`.
+  with core's secret, MB_GITHUB_WEBHOOK_SECRET), checked in constant time. Without it, core isn't
+  connected and refuses every delivery. A repo webhook and a GitHub App sign the same way, so either
+  can be pointed at `/v1/hooks/github`.
 - **Once:** each delivery id is kept a week, so GitHub's retries never post twice.
 - **Threads:** each PR and issue gets its own thread in the following channel (`#42 Title`), and
   its reviews, comments, CI and merge go there. Pushes to the default branch, and CI on it, go to
@@ -19,9 +18,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import re
-import secrets
 from dataclasses import dataclass, field
-from pathlib import Path
 
 from ..env import env
 from . import board, db
@@ -64,16 +61,10 @@ def migrate(db_path) -> None:
         conn.close()
 
 
-def webhook_secret(data_dir: Path) -> str:
-    """MB_GITHUB_WEBHOOK_SECRET, else core's own, made on its data volume the first time (0600). The
-    same value goes in the repo's webhook (or the GitHub App's settings)."""
-    if given := env("GITHUB_WEBHOOK_SECRET"):
-        return given
-    path = Path(data_dir) / "github-webhook-secret"
-    if not path.exists():
-        path.write_text(secrets.token_hex(32), encoding="utf-8")
-        path.chmod(0o600)
-    return path.read_text(encoding="utf-8").strip()
+def webhook_secret() -> str | None:
+    """MB_GITHUB_WEBHOOK_SECRET, from core's environment only: core never makes or writes one
+    itself (how it's made is James's call). The same value goes in the repo's webhook."""
+    return env("GITHUB_WEBHOOK_SECRET") or None
 
 
 def verify(secret: str, body: bytes, signature: str | None) -> bool:
