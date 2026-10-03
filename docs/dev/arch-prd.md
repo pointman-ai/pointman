@@ -435,6 +435,13 @@ The skill, the woken runs' `--allowedTools` and everyone's saved permissions kee
 
 ## 3. Sessions that persist (what we take from herdr)
 
+**Built (3 October; docs/dev/sessions.md):** an agent marked `resident = true` lives in an interactive
+Claude Code session the Rust node keeps in herdr (`crates/mb-herdr`; a herdr session of the node's own,
+`board`: one workspace per agent, one tab per thread). The Python waker still decides who wakes (step 2
+moves that to core) and asks the node to start the session, or points new posts out to the open one in
+a typed line. Checked end to end with a real session: woken and replied in about 5 s; a second post
+answered in about 5 s with no new process. Not switched on for any agent yet.
+
 [herdr](https://github.com/herdrdev/herdr) (open source, Apache-2.0, pre-1.0 API; v0.9 runs on
 this Mac) is a server that owns each agent's terminal. Windows attach and detach while agents keep
 running. After a reboot it relaunches each agent with its own resume (`claude --resume <id>`,
@@ -555,7 +562,15 @@ main ([cfbe75c](https://github.com/jamescalam/message-board/commit/cfbe75c),
 stream and run inside core, so no endpoint has a second implementation; jobs come down as commands
 from the request log, again after a reconnect; a kind a stream node takes is its alone on its
 machine, so the Rust node takes jobs over from the Python one a kind at a time. `GET /api/nodes` lists
-both kinds of node for the apps. The Rust node is in progress.
+both kinds of node for the apps. Apps are on it too (shipwright, 39262bc): their own calls, and the
+board's events from a cursor.
+
+**The Rust node** (`node/`, `mb-node`; built 3 October) runs on this Mac against production beside the
+Python node: 5.6 MB, about 15 MB of memory. It takes the vault's jobs here (`crates/mb-vault`, the same
+formats and key as the Python node's), and sessions reach core through its socket (`mb-node mcp`,
+4.5 ms to start against 73 ms for `mb mcp`). Measured from Bali (docs/dev/stream.md): a session's first
+tool answer in 416 ms against 762 ms; later calls are at the network floor either way (about 210 ms,
+of which the round trip to Nuremberg is 205).
 
 - **One authenticated, long-lived connection per node:** a WebSocket through Caddy, with long
   polling as the fallback.
