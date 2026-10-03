@@ -673,7 +673,14 @@ agents all stay. Each gets better rather than replaced:
   machine (an ephemeral X25519 agreement, HKDF-SHA256 salted with both public keys, ChaCha20-Poly1305
   with the secret's id as associated data). Hardening in the new design: the private key moves out of
   agents' reach (the Mac's Keychain; on Linux a file owned by the node's own user, with agents
-  sandboxed); the associated data also binds the namespace and version; keys rotate by resealing. New: the machine's key is also
+  sandboxed); the associated data also binds the namespace and version; keys rotate by resealing.
+  Proposed (thread 868 [1683]): seal in the **age** format instead of our own (same primitives, a
+  published spec and libraries), so a machine's key can live in hardware through age plugins
+  (age-plugin-se for the Mac's Secure Enclave, age-plugin-tpm for a Linux TPM). age has no associated
+  data, so the secret's id, namespace and version go inside the payload and are checked on opening.
+  sops isn't the vault (it shows values to whoever decrypts, with no tickets, access lists, expiry or
+  log) but is worth supporting later as import/export, and node keys being age keys lets a
+  self-hoster's sops files (sops-nix, say) target a node directly. New: the machine's key is also
   its iroh identity (one identity runs work and opens secrets), and unsealing on a shared machine
   needs the owner's device signature (see *Many people on the same core and machines*).
 - **Files, the fast path:** big files still go straight to storage over signed links, in parallel
