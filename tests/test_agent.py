@@ -319,6 +319,27 @@ def test_a_file_shared_as_is_goes_up_untouched(tmp_path):
     assert build.meta == {"bytes": 18000, "format": "mp4"}
 
 
+@needs_ffmpeg
+def test_a_video_shared_as_is_also_gets_what_the_phone_plays(tmp_path):
+    """share_file as_is of a video: the original, untouched, plus a proxy, poster and thumb, so the
+    apps can play a ProRes render (thread 1018: .mov files the iPhone couldn't show)."""
+    from messageboard.agent import media
+    src = tmp_path / "CrtPush.mov"
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=1", "-c:v", "prores_ks", str(src))
+    work = tmp_path / "work"
+    work.mkdir()
+    build = media.build_file(src, lambda *a: None, work)
+    assert build.kind == "video" and build.meta["as_is"] and build.meta["codec"] == "prores"
+    roles = {f.role: f for f in build.files}
+    assert set(roles) == {"video", "poster", "thumb", "file"}
+    assert roles["file"].path == src and roles["file"].mime == "video/quicktime"
+    assert roles["video"].mime == "video/mp4" and roles["video"].path.exists()
+    # not really a video: the original alone, as before
+    fake = tmp_path / "C0002.MP4"
+    fake.write_bytes(b"not really a video" * 1000)
+    assert [f.role for f in media.build_file(fake, lambda *a: None, work).files] == ["file"]
+
+
 def test_a_stalled_lookup_doesnt_stop_the_mac_answering(monkeypatch):
     """A look that stalls (a transcript slow to read) is answered "not found" within the budget,
     the next calls are still answered at once, and the stalled one is answered late when it ends."""

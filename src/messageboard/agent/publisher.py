@@ -114,7 +114,7 @@ class Publisher:
         self.state.mark(rel, st.st_size, st.st_mtime, "processing")
         work = self.workdir()
         try:
-            build = media.build_file(src, report) if as_is else self.build(src, rel, work, report)
+            build = media.build_file(src, report, work) if as_is else self.build(src, rel, work, report)
             out = self.upload_and_publish(
                 build, project=self.project_for(rel), asset_path=rel, title=src.name, caption=caption, by=by,
                 source={"path": rel, "size": st.st_size, "mtime": st.st_mtime, "host": self.cfg.name},

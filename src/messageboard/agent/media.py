@@ -3,6 +3,7 @@ posters and thumbnails. Everything is written into a scratch folder; the
 caller uploads it and deletes the folder."""
 
 import json
+import logging
 import mimetypes
 import shutil
 import subprocess
@@ -16,6 +17,7 @@ from PIL import Image, ImageOps
 # renders and plates can be huge (16k wide); they're our own files, not untrusted input
 Image.MAX_IMAGE_PIXELS = None
 
+log = logging.getLogger(__name__)
 Progress = Callable[[str, float | None], None]
 
 THUMB = 640
@@ -293,13 +295,24 @@ def build_document(src: Path, work: Path, progress: Progress) -> Build:
     return Build("document", files, meta)
 
 
-def build_file(src: Path, progress: Progress) -> Build:
-    """Any file exactly as it is (share_file as_is): the original bytes and no proxy, e.g. camera
-    footage or an archive for another machine. Big ones go to the bucket in parallel parts and
-    come back as a presigned link that takes parallel range requests."""
+def build_file(src: Path, progress: Progress, work: Path | None = None) -> Build:
+    """Any file exactly as it is (share_file as_is): the original bytes, e.g. camera footage or an
+    archive for another machine. Big ones go to the bucket in parallel parts and come back as a
+    presigned link that takes parallel range requests. A video also gets what the phone plays (a
+    proxy, poster and thumb, as build_video makes) when there's a work folder, beside the original:
+    otherwise a ProRes render shared as it is shows as a file nobody can watch."""
+    from .config import kind_of
+
+    original = OutFile("file", src, src.name, mime_of(src))
+    meta = {"bytes": src.stat().st_size, "format": src.suffix.lower().lstrip(".")}
+    if work is not None and kind_of(src) == "video":
+        try:
+            video = build_video(src, work, progress)
+            return Build("video", [*video.files, original], {**video.meta, "as_is": True})
+        except Exception as e:  # noqa: BLE001 - no playable copy (no video stream, a codec ffmpeg can't read): the original alone
+            log.warning("as_is %s: no playable copy (%s); sharing the original alone", src.name, e)
     progress("file", None)
-    return Build("other", [OutFile("file", src, src.name, mime_of(src))],
-                 {"bytes": src.stat().st_size, "format": src.suffix.lower().lstrip(".")})
+    return Build("other", [original], meta)
 
 
 def copy_into(src: Path, work: Path) -> Path:
