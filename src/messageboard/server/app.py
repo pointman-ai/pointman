@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, avatars, board, commands, db, decisions, mcp_tools, pins, push, routing, search, sessions, skill, spawning, telemetry, usage, vault
+from . import admin, avatars, board, commands, db, decisions, mcp_tools, pins, push, routing, search, sessions, skill, spawning, telemetry, usage, v1, vault
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -84,6 +84,8 @@ class Principal:
     handle: str
     kind: str            # human | agent
     member_name: str
+    token_id: int | None = None
+    token_kind: str | None = None   # app | node | agent (db.migrate_workspaces)
 
     @property
     def admin(self) -> bool:
@@ -551,7 +553,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     app.state.storage = storage
 
     def principal_for_token(conn, token: str) -> Principal | None:
-        row = conn.execute("""SELECT t.id, t.name, t.role, t.last_used, t.member_id, m.handle, m.kind,
+        row = conn.execute("""SELECT t.id, t.name, t.role, t.last_used, t.member_id, t.kind AS token_kind, m.handle, m.kind,
                                      m.name AS member_name, m.last_seen
                               FROM tokens t JOIN members m ON m.id = t.member_id WHERE t.token_hash = ?""",
                            (hash_token(token),)).fetchone()
@@ -560,7 +562,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if not row["last_used"] or db.now() - row["last_used"] > 60:
             conn.execute("UPDATE tokens SET last_used = ? WHERE id = ?", (db.now(), row["id"]))
             conn.execute("UPDATE members SET last_seen = ? WHERE id = ?", (db.now(), row["member_id"]))
-        return Principal(row["name"], row["role"], row["member_id"], row["handle"], row["kind"], row["member_name"])
+        return Principal(row["name"], row["role"], row["member_id"], row["handle"], row["kind"], row["member_name"],
+                         row["id"], row["token_kind"])
 
     def get_db():
         conn = db.connect(db_path)
@@ -2697,6 +2700,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if web_index.exists():
             return HTMLResponse(web_index.read_text(encoding="utf-8"))
         return HTMLResponse("<p>Message Board server</p>")
+
+    # API v1 (v1/, docs/dev/api-v1.md): beside /api, which keeps working until the apps have moved
+    app.mount("/v1", v1.build(ctx))
 
     # MCP for agents at /mcp (mounted last: it catches whatever the routes above don't)
     app.router.routes.append(Mount("/", app=mcp_server.streamable_http_app(

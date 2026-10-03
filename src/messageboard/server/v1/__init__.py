@@ -1,0 +1,24 @@
+"""API v1 (docs/dev/api-v1.md): one versioned API that the apps, `mb`, MCP and the nodes all use.
+
+Mounted at /v1 beside today's /api, which keeps working until the apps have moved. Its OpenAPI spec
+(/v1/openapi.json) is the contract; the apps' clients are generated from it.
+"""
+
+from fastapi import FastAPI
+
+from ... import __version__
+from . import conversations, people
+from .common import install_errors
+
+API_VERSION = "1.0.0-alpha"
+
+
+def build(ctx) -> FastAPI:
+    app = FastAPI(title="Message Board API", version=API_VERSION, openapi_url="/openapi.json", docs_url="/docs",
+                  redoc_url=None, description=f"Core {__version__}. Ids are opaque strings; errors are "
+                  "`{\"error\": {\"code\", \"message\"}}`; lists page with `after` and `next`.")
+    app.state.ctx = ctx
+    install_errors(app)
+    app.include_router(people.router)
+    app.include_router(conversations.router)
+    return app

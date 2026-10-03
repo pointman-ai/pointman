@@ -1,0 +1,92 @@
+"""You, your apps, your workspaces, their members and nodes."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+
+from fastapi import APIRouter, Depends, Response
+
+from .. import db as core_db
+from .common import Workspace, caller, conn, decode, encode, iso, not_found, person, workspace
+from .models import AppOut, MeOut, MemberOut, NodeOut, WorkspaceOut
+
+router = APIRouter()
+ONLINE_SECONDS = 90
+
+
+def workspaces_of(c: sqlite3.Connection, member_id: int) -> list[WorkspaceOut]:
+    return [WorkspaceOut(id=encode("workspace", r["id"]), slug=r["slug"], name=r["name"], role=r["role"])
+            for r in c.execute("""SELECT w.id, w.slug, w.name, m.role FROM workspaces w
+                                  JOIN workspace_members m ON m.workspace_id = w.id
+                                  WHERE m.member_id = ? ORDER BY w.id""", (member_id,))]
+
+
+def app_out(r, current_id: int | None) -> AppOut:
+    return AppOut(id=encode("app", r["id"]), name=r["name"], created_at=iso(r["created_at"]),
+                  last_used_at=iso(r["last_used"]), current=r["id"] == current_id)
+
+
+@router.get("/me", response_model=MeOut, tags=["you"])
+def me(p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
+    """Who this token is: the person (or agent, or node), their workspaces, and the app it's from."""
+    row = c.execute("SELECT * FROM tokens WHERE id = ?", (p.token_id,)).fetchone()
+    return MeOut(id=encode("member", p.member_id), handle=p.handle, name=p.member_name, kind=p.kind,
+                 workspaces=workspaces_of(c, p.member_id),
+                 app=app_out(row, p.token_id) if row is not None and p.token_kind == "app" else None)
+
+
+@router.get("/apps", response_model=list[AppOut], tags=["you"])
+def apps(p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+    """The apps signed in as you, most recently used first."""
+    return [app_out(r, p.token_id) for r in c.execute(
+        "SELECT * FROM tokens WHERE member_id = ? AND kind = 'app' ORDER BY COALESCE(last_used, created_at) DESC",
+        (p.member_id,))]
+
+
+@router.delete("/apps/{app}", status_code=204, tags=["you"])
+def sign_out(app: str, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+    """Sign an app out: its token stops working at once. Signing out the app you're using works too."""
+    n = c.execute("DELETE FROM tokens WHERE id = ? AND member_id = ? AND kind = 'app'",
+                  (decode("app", app), p.member_id)).rowcount
+    if not n:
+        raise not_found("app")
+    return Response(status_code=204)
+
+
+@router.get("/workspaces", response_model=list[WorkspaceOut], tags=["workspaces"])
+def list_workspaces(p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
+    return workspaces_of(c, p.member_id)
+
+
+@router.get("/workspaces/{ws}", response_model=WorkspaceOut, tags=["workspaces"])
+def get_workspace(w: Workspace = Depends(workspace)):
+    return WorkspaceOut(id=encode("workspace", w.id), slug=w.slug, name=w.name, role=w.role)
+
+
+@router.get("/workspaces/{ws}/members", response_model=list[MemberOut], tags=["workspaces"])
+def members(w: Workspace = Depends(workspace), c: sqlite3.Connection = Depends(conn)):
+    """People and agents in the workspace, people first."""
+    return [MemberOut(id=encode("member", r["id"]), handle=r["handle"], name=r["name"], kind=r["kind"])
+            for r in c.execute("""SELECT m.id, m.handle, m.name, m.kind FROM members m
+                                  JOIN workspace_members w ON w.member_id = m.id AND w.workspace_id = ?
+                                  ORDER BY m.kind = 'agent', m.handle""", (w.id,))]
+
+
+@router.get("/workspaces/{ws}/nodes", response_model=list[NodeOut], tags=["nodes"])
+def nodes(w: Workspace = Depends(workspace), c: sqlite3.Connection = Depends(conn)):
+    """The nodes that run this workspace's agents, online first."""
+    now = core_db.now()
+    out = []
+    for r in c.execute("""SELECT t.id, t.name, a.last_seen, a.info, k.machine, k.opens
+                          FROM tokens t JOIN workspace_members m ON m.member_id = t.member_id AND m.workspace_id = ?
+                          LEFT JOIN agents a ON a.name = t.name
+                          LEFT JOIN machine_keys k ON k.token_name = t.name
+                          WHERE t.kind = 'node'""", (w.id,)):
+        info = json.loads(r["info"] or "{}")
+        out.append(NodeOut(id=encode("node", r["id"]), name=r["name"], machine=r["machine"] or info.get("hostname"),
+                           platform=info.get("platform"), version=info.get("version"),
+                           online=bool(r["last_seen"] and now - r["last_seen"] < ONLINE_SECONDS),
+                           last_seen_at=iso(r["last_seen"]), disk_free_gb=info.get("disk_free_gb"),
+                           opens=[x for x in (r["opens"] or "v1").split(",") if x] if r["machine"] else []))
+    return sorted(out, key=lambda n: (not n.online, n.name))

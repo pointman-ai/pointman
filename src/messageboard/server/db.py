@@ -568,6 +568,7 @@ def migrate(conn: sqlite3.Connection) -> None:
         CREATE TRIGGER IF NOT EXISTS search_outbox_delete AFTER DELETE ON messages BEGIN
             INSERT OR REPLACE INTO search_outbox (message_id, queued_at) VALUES (old.id, unixepoch('subsec'));
         END;""")
+    migrate_workspaces(conn)
     # v1 roles: viewer (phones) -> member, agent (the Mac) -> daemon
     conn.execute("UPDATE tokens SET role = 'member' WHERE role = 'viewer'")
     conn.execute("UPDATE tokens SET role = 'daemon' WHERE role = 'agent'")
@@ -610,6 +611,81 @@ def blob_in_use(conn, sha: str) -> bool:
     """Whether anything still points at a stored blob: a published file or someone's profile picture."""
     return conn.execute("SELECT 1 FROM files WHERE sha256 = ? UNION ALL SELECT 1 FROM members WHERE avatar_sha = ? "
                         "LIMIT 1", (sha, sha)).fetchone() is not None
+
+
+WORKSPACE_ROLES = ("owner", "admin", "member", "guest", "agent")
+TOKEN_KINDS = ("app", "node", "agent")
+
+
+def migrate_workspaces(conn) -> None:
+    """Workspaces (API v1, docs/dev/api-v1.md): every channel and project belongs to one, and people
+    and agents are members of it with a role. A board from before workspaces becomes its owner's
+    workspace, whole: same rows, same ids, nothing renumbered. Every token says what it is: an app
+    (signed in as a person), a node (runs agents), or an agent's own."""
+    conn.executescript("""
+        CREATE TABLE IF NOT EXISTS workspaces (
+            id INTEGER PRIMARY KEY,
+            slug TEXT NOT NULL UNIQUE,
+            name TEXT NOT NULL,
+            created_at REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS workspace_members (
+            workspace_id INTEGER NOT NULL REFERENCES workspaces(id),
+            member_id INTEGER NOT NULL REFERENCES members(id),
+            role TEXT NOT NULL,                  -- owner | admin | member | guest | agent
+            joined_at REAL NOT NULL,
+            PRIMARY KEY (workspace_id, member_id)
+        );
+        CREATE INDEX IF NOT EXISTS workspace_members_member ON workspace_members(member_id);
+        -- a write that may be retried (POST with an Idempotency-Key): the first answer, kept a day
+        CREATE TABLE IF NOT EXISTS idempotency (
+            member_id INTEGER NOT NULL,
+            key TEXT NOT NULL,
+            response TEXT NOT NULL,
+            created_at REAL NOT NULL,
+            PRIMARY KEY (member_id, key)
+        );""")
+    for table in ("channels", "projects"):
+        if "workspace_id" not in _columns(conn, table):
+            # existing rows, and rows made by code from before workspaces, belong to the first one
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN workspace_id INTEGER NOT NULL DEFAULT 1")
+    conn.execute("CREATE INDEX IF NOT EXISTS channels_workspace ON channels(workspace_id, id)")
+    if "kind" not in _columns(conn, "tokens"):
+        conn.execute("ALTER TABLE tokens ADD COLUMN kind TEXT")
+    # a token's kind, from who holds it: the Macs' and Linux's daemons are nodes, an agent member's
+    # token is the agent's own, and the rest are apps signed in as a person
+    kind_of = """CASE WHEN role = 'daemon' THEN 'node'
+                      WHEN member_id IN (SELECT id FROM members WHERE kind = 'agent') THEN 'agent'
+                      ELSE 'app' END"""
+    conn.execute(f"UPDATE tokens SET kind = {kind_of} WHERE kind IS NULL")
+    # and every token made after, by whatever makes it (pairing, mb member add, a spawn)
+    conn.execute(f"""CREATE TRIGGER IF NOT EXISTS tokens_kind AFTER INSERT ON tokens WHEN new.kind IS NULL BEGIN
+                         UPDATE tokens SET kind = {kind_of} WHERE id = new.id;
+                     END""")
+    if conn.execute("SELECT COUNT(*) FROM workspaces").fetchone()[0] == 0:
+        # named after its owner when there is one; a new board names it when its owner first appears
+        row = conn.execute("SELECT handle, name FROM members WHERE kind = 'human' ORDER BY id LIMIT 1").fetchone()
+        slug, name = (row["handle"], f"{row['name']}'s board") if row else ("board", "Board")
+        conn.execute("INSERT INTO workspaces (id, slug, name, created_at) VALUES (1, ?, ?, ?)", (slug, name, now()))
+    if conn.execute("SELECT COUNT(*) FROM members").fetchone()[0] > 0:
+        owner = owner_member(conn)
+        # everyone on a one-workspace board belongs to it: its owner, the other people, the agents
+        conn.execute("""INSERT OR IGNORE INTO workspace_members (workspace_id, member_id, role, joined_at)
+                        SELECT 1, id, CASE WHEN id = ? THEN 'owner' WHEN kind = 'agent' THEN 'agent' ELSE 'member' END,
+                               COALESCE(created_at, ?)
+                        FROM members""", (owner, now()))
+    # until a second workspace exists, a new member joins the one there is (the trigger checks)
+    # (and on a new board, the first person is its owner, and it takes their name)
+    conn.execute("""CREATE TRIGGER IF NOT EXISTS members_join_the_workspace AFTER INSERT ON members
+                    WHEN (SELECT COUNT(*) FROM workspaces) = 1 BEGIN
+                        INSERT OR IGNORE INTO workspace_members (workspace_id, member_id, role, joined_at)
+                        VALUES (1, new.id, CASE WHEN new.kind = 'agent' THEN 'agent'
+                            WHEN NOT EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = 1
+                                             AND role = 'owner') THEN 'owner'
+                            ELSE 'member' END, new.created_at);
+                        UPDATE workspaces SET slug = new.handle, name = new.name || '''s board'
+                            WHERE id = 1 AND slug = 'board' AND new.kind = 'human';
+                    END""")
 
 
 def owner_member(conn) -> int:

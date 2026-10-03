@@ -63,19 +63,22 @@ def fuse(rankings: dict[str, list[int]]) -> list[int]:
     return sorted(score, key=lambda p: -score[p])
 
 
-def visible_channels(conn, member_id: int) -> list[int]:
-    return [r[0] for r in conn.execute("""SELECT id FROM channels WHERE kind = 'channel'
-                                          OR id IN (SELECT channel_id FROM channel_members WHERE member_id = ?)""",
-                                       (member_id,))]
+def visible_channels(conn, member_id: int, workspace_id: int | None = None) -> list[int]:
+    return [r[0] for r in conn.execute("""SELECT id FROM channels WHERE (kind = 'channel'
+                                          OR id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))
+                                          AND (? IS NULL OR workspace_id = ?)""",
+                                       (member_id, workspace_id, workspace_id))]
 
 
-def search(conn, member_id: int, query: str, limit: int = 20, service: Service | None = None) -> list[sqlite3.Row]:
-    """Posts that match by words and, with the service, by meaning, best first (see the module)."""
-    words = board.search(conn, member_id, query, max(limit, CANDIDATES))
+def search(conn, member_id: int, query: str, limit: int = 20, service: Service | None = None,
+           workspace_id: int | None = None) -> list[sqlite3.Row]:
+    """Posts that match by words and, with the service, by meaning, best first (see the module), in
+    the workspace if one is given."""
+    words = board.search(conn, member_id, query, max(limit, CANDIDATES), workspace_id=workspace_id)
     text, filters = board.search_filters(query)
     if service is None or not text.strip() or board.NUMBER_QUERY.match(text):
         return words[:limit]
-    channels = visible_channels(conn, member_id)
+    channels = visible_channels(conn, member_id, workspace_id)
     if "in" in filters:
         channels = [c for c in channels if c in {r[0] for r in conn.execute(
             "SELECT id FROM channels WHERE name = ?", (filters["in"].lower(),))}]
@@ -93,7 +96,7 @@ def search(conn, member_id: int, query: str, limit: int = 20, service: Service |
         return words[:limit]
     order = fuse({"words": [r["id"] for r in words], "meaning": meaning})
     # every result checked again here: visible to this member, not deleted, every filter met
-    cond, args = board.search_where(member_id, filters)
+    cond, args = board.search_where(member_id, filters, workspace_id)
     ok = {r["id"]: r for r in conn.execute(
         f"""SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id
             WHERE m.id IN ({','.join('?' * len(order))}) AND {cond}""", (*order, *args))} if order else {}

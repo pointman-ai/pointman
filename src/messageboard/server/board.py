@@ -727,11 +727,14 @@ def _fts_query(text: str, any_word: bool) -> str | None:
     return (" OR " if any_word else " ").join(terms) or None
 
 
-def search_where(member_id: int, filters: dict[str, str]) -> tuple[str, list]:
+def search_where(member_id: int, filters: dict[str, str], workspace_id: int | None = None) -> tuple[str, list]:
     """The SQL a search's results must meet (over messages m JOIN channels c): visible to the member,
-    not deleted, and every filter."""
+    not deleted, in the workspace (if given), and every filter."""
     where, args = ["m.deleted = 0", "(c.kind = 'channel' OR c.id IN "
                    "(SELECT channel_id FROM channel_members WHERE member_id = ?))"], [member_id]
+    if workspace_id is not None:
+        where.append("c.workspace_id = ?")
+        args.append(workspace_id)
     if "from" in filters:
         where.append("m.author_id = (SELECT id FROM members WHERE handle = ?)")
         args.append(filters["from"].lower())
@@ -762,7 +765,8 @@ def search_dates(filters: dict[str, str]) -> dict[str, float]:
     return out
 
 
-def search(conn, member_id: int, query: str, limit: int = 20, per_thread: int | None = None) -> list[sqlite3.Row]:
+def search(conn, member_id: int, query: str, limit: int = 20, per_thread: int | None = None,
+           workspace_id: int | None = None) -> list[sqlite3.Row]:
     """Posts that match the query, best first: ranked by relevance (word forms count, a thread's title
     counts double), with a boost for recent posts (at most `per_thread` from one thread, if given). Every word
     must match; if that finds too little, any of them. Filters: from:@handle, in:#channel, has:file,
@@ -770,7 +774,7 @@ def search(conn, member_id: int, query: str, limit: int = 20, per_thread: int | 
     post itself, first: agents name threads and posts by number. Text the index can't take (a path, a
     token's prefix) is matched as it's written."""
     text, filters = search_filters(query)
-    cond, args = search_where(member_id, filters)
+    cond, args = search_where(member_id, filters, workspace_id)
     found: dict[int, tuple[float, sqlite3.Row]] = {}
     now = db.now()
     number = NUMBER_QUERY.match(text)
