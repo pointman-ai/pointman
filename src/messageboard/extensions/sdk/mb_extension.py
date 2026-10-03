@@ -173,6 +173,17 @@ class Extension:
             raise RuntimeError(slot[2])
         return slot[1] or {}
 
+    def allowed(self, path: str | Path) -> Path:
+        """A path a command was given, resolved, if it's inside a folder the node allows (its roots,
+        or this extension's work and state folders); otherwise PermissionError. The node decides
+        the roots: the machine's dailies and its agents' project folders."""
+        p = Path(path).expanduser().resolve()
+        roots = [*(self.node.get("roots") or []), self.node.get("work_dir"), self.node.get("state_dir")]
+        for r in roots:
+            if r and (p == Path(r).resolve() or Path(r).resolve() in p.parents):
+                return p
+        raise PermissionError(f"{path} is outside the folders this node lets extensions use")
+
     def log(self, *args) -> None:
         print(*args, file=sys.stderr, flush=True)
 
@@ -222,7 +233,7 @@ class Extension:
     # ------------------------------------------------------------ requests from the node
 
     def _initialize(self, p: dict) -> dict:
-        self.node = {k: p.get(k) for k in ("protocol", "node", "machine", "work_dir", "state_dir")}
+        self.node = {k: p.get(k) for k in ("protocol", "node", "machine", "work_dir", "state_dir", "roots")}
         self.settings = self._with_defaults(p.get("settings") or {})
         for lane in {*self._periodic}:
             self._lane(lane)

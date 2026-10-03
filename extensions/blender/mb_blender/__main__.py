@@ -136,7 +136,7 @@ def render(job):
     if not exe:
         raise Retry("Blender isn't installed here")
     p = job.params
-    blend = Path(p["file"]).expanduser()
+    blend = ext.allowed(p["file"])
     if not blend.is_file():
         raise RuntimeError(f"there's no file at {blend}")
     cp = job.checkpoint or {}
@@ -144,10 +144,11 @@ def render(job):
     argv = [exe, "-b", str(blend)]
     if p.get("scene"):
         argv += ["-S", p["scene"]]
+    roots = [*(ext.node.get("roots") or []), ext.node.get("work_dir"), ext.node.get("state_dir")]
     argv += ["--python", str(HERE / "render_job.py"), "--", "--frames", str(p.get("frames") or ""),
-             "--device", ext.settings.get("device", "auto")]
+             "--device", ext.settings.get("device", "auto"), "--roots", json.dumps([r for r in roots if r])]
     if p.get("output"):
-        argv += ["--out", str(Path(p["output"]).expanduser())]
+        argv += ["--out", str(ext.allowed(p["output"]))]
     if p.get("camera"):
         argv += ["--camera", p["camera"]]
     if p.get("samples"):
@@ -279,7 +280,7 @@ def preview(job):
     exe = blender_path()
     if not exe:
         raise Retry("Blender isn't installed here")
-    src = Path(job.params["file"]).expanduser()
+    src = ext.allowed(job.params["file"])
     if not src.is_file():
         raise RuntimeError(f"there's no file at {src}")
     out = job.work / "blender"

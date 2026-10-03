@@ -89,8 +89,12 @@ class ExtensionHost:
     def __init__(self, root: Path, *, node: str, machine: str, state_dir: Path, settings: dict | None = None,
                  env: dict[str, str] | None = None, on_event: Callable[[str, dict], None] | None = None,
                  secrets: Callable[[str], str] | None = None, node_version: str = "0.1.0",
-                 methods: dict[str, Callable[[dict], Any]] | None = None):
+                 methods: dict[str, Callable[[dict], Any]] | None = None, roots: list[Path] | None = None):
         self.root = Path(root)
+        # the folders it may read and write files in, besides its own work and state folders: the
+        # machine's dailies and its agents' project folders. An extension given a path outside
+        # them refuses it, so no one can have a node touch files anywhere through one
+        self.roots = [str(Path(r).expanduser().resolve()) for r in (roots or [])]
         self.manifest: Manifest = load(self.root)
         self.id = self.manifest.extension.id
         if not self.manifest.works_with(node_version):
@@ -158,7 +162,7 @@ class ExtensionHost:
         self._reader.start()
         info = self._request("initialize", {
             "protocol": PROTOCOL, "node": self.node, "machine": self.machine, "settings": self.settings,
-            "work_dir": str(self.work_dir), "state_dir": str(self.state_dir)}, timeout=20)
+            "work_dir": str(self.work_dir), "state_dir": str(self.state_dir), "roots": self.roots}, timeout=20)
         if info.get("protocol") != PROTOCOL:
             raise ExtensionError(f"{self.id} speaks protocol {info.get('protocol')}, the node {PROTOCOL}")
         self.state, self.error = "running", None

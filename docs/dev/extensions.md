@@ -150,7 +150,7 @@ and the extension's process.
 
 | Method | Direction | Params | Answer |
 |---|---|---|---|
-| `initialize` | node → ext | `protocol`, `node`, `machine`, `settings`, `work_dir`, `state_dir` | `{version, status}` |
+| `initialize` | node → ext | `protocol`, `node`, `machine`, `settings`, `work_dir`, `state_dir`, `roots` (the folders it may use) | `{version, status}` |
 | `command.start` | node → ext | `id`, `kind`, `params`, `work` (its folder), `checkpoint` (when resuming) | `{accepted: true}`, at once; the same `id` again is the same command |
 | `command.cancel` | node → ext | `id` | `{}` |
 | `settings.changed` | node → ext | `settings` | `{}` |
@@ -177,6 +177,11 @@ and the extension's process.
   waits for it.
 - **The environment** is the node's `PATH`, `HOME`, `USER`, language and temp settings, never its
   tokens. A Python extension also gets `mb_extension`, the runtime below, on its path.
+- **Files only where the node allows:** `roots` are the folders an extension may read and write,
+  besides its own work and state folders: on the Python node, the dailies folder and the project
+  folders of the machine's agents (`wake.toml`). A command given a path outside them is refused
+  (`ext.allowed(path)`), so nobody can have a node touch files anywhere through an extension. Blender
+  also refuses a .blend whose own output path leads outside them, before it renders a frame.
 
 ### Writing one in Python
 
@@ -198,6 +203,7 @@ ext.every(10, poll_status, lane="resolve")   # between the lane's commands, on i
 ext.run()
 ```
 
+`ext.allowed(path)` (the path resolved, or `PermissionError` outside the node's roots),
 `job.progress(fraction, stage, **detail)`, `job.save(state)` (a checkpoint),
 `ext.event(name, data)` (sent only when it changed) and `ext.secret(name)` (`secret.get`; the host
 refuses names not in `permissions.secrets`, and logs each use) are the rest.
@@ -371,6 +377,32 @@ database, its log or anything a session sees.
 | **Spacesheep** | `mcp` | **Built** ([`extensions/spacesheep`](../../extensions/spacesheep), [above](#mcp-servers-through-the-node)): signed in once per person, from the phone or a session, its token sealed in the vault, and used by any session on the machine through the node | Turn it on for the Mac and sign in; the apps' Sign in button (loupe); woken runs get `mb mcp --server spacesheep` |
 | **Claude Design** | `login` | Comes with the claude.ai login; interactive sessions have Artifact and DesignSync, headless runs only DesignSync | Shape agreed with loupe ([below](#claude-design)): a design is a versioned file card with "Open in Claude". Next: the node says which sessions can make designs |
 | **GitHub** | `service` | **Built** ([`server/github.py`](../../src/messageboard/server/github.py), below): signed webhooks into core post a followed repo's PRs, reviews, CI, issues, pushes to the default branch and releases, with a thread per PR and issue | Connect message-board's repo (James's call); then a GitHub App for one-click installs, and live state in the pills |
+
+### Turning it all on (with James, after 3 October)
+
+Everything is built and core is deployed. These steps need James, or a restart he OKs:
+
+1. **The Mac's node** (shipwright): reinstall from a clean worktree of main (operations.md §9), then
+   link the extensions, `for e in resolve blender spacesheep; do ln -s <worktree>/extensions/$e
+   ~/.local/share/message-board/extensions/$e; done`. Add `extensions = ["resolve", "blender",
+   "spacesheep"]` to `agent.toml`, and restart with `mb launchd install --agent`. Instead of
+   linking, an owner can tap **Add** in Settings › Integrations once the new node is running.
+   **Check:** `GET /v1/workspaces/ws_1/integrations` shows Blender and Spacesheep `ready` on the Mac.
+2. **Resolve** (James, Resolve open, External scripting: Local): `resolve.status` shows the open
+   project. Render a preview from the phone and compare it with the built-in bridge's. If anything's
+   off, take `"resolve"` out of `extensions` to go back.
+3. **Blender:** an agent calls `run_on_machine("blender.render", {"file": …}, thread_id=…)` on a
+   .blend in the dailies folder or an agent's folder. Progress shows on the request, and the frames
+   post in the thread.
+4. **Spacesheep** (James, once, from the phone): Settings › Integrations › Spacesheep › Sign in.
+   Then give sessions the node's server instead of Claude Code's own:
+   `claude mcp add --scope user spacesheep -- ~/.local/bin/mb mcp --server spacesheep`.
+5. **GitHub** (James's choice, thread 1832 [1851]): put `MB_GITHUB_WEBHOOK_SECRET` (32 random
+   bytes) in core's environment and restart core. Add the repo's webhook with the same secret
+   (`gh api repos/jamescalam/message-board/hooks`, the events listed under *GitHub* below). Then
+   `POST /v1/workspaces/ws_1/github/follows {"repo": "jamescalam/message-board", "channel": <#board-eng>}`.
+6. **Claude Design** (James): start `/design-sync` in an interactive session to send the apps'
+   tokens to a claude.ai design system. Resident agents can then make designs in our style.
 
 ## Claude Design
 

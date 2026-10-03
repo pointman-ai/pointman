@@ -21,6 +21,7 @@ ap.add_argument("--out", default="")
 ap.add_argument("--camera", default="")
 ap.add_argument("--samples", type=int, default=0)
 ap.add_argument("--device", default="auto")
+ap.add_argument("--roots", default="[]", help="JSON list: folders frames may be written in")
 args = ap.parse_args(argv)
 
 
@@ -86,6 +87,13 @@ scene.render.use_placeholder = True
 
 frames = frames_from(args.frames, scene)
 paths = {f: scene.render.frame_path(frame=f) for f in frames}
+roots = [Path(r).resolve() for r in json.loads(args.roots)]
+if roots:
+    folder = Path(paths[frames[0]]).resolve().parent if frames else None
+    if folder is None or not any(folder == r or r in folder.parents for r in roots):
+        say("error", message=f"the .blend renders to {folder}, outside the folders this node allows; "
+                             "give an output folder inside them")
+        sys.exit(3)
 say("start", blender=bpy.app.version_string, engine=scene.render.engine, device=device, scene=scene.name,
     frames=frames, paths={str(f): p for f, p in paths.items()},
     resolution=[scene.render.resolution_x * scene.render.resolution_percentage // 100,

@@ -91,9 +91,6 @@ class Agent:
                 self.bridge = ResolveViaExtension(cfg, STATE_DIR)
             except (ExtensionError, ValueError) as e:     # not installed, or a bad manifest
                 log.warning("the Resolve extension can't start (%s): using the built-in bridge", e)
-        # the other extensions in agent.toml (blender…): their kinds come in as requests
-        self.ext_jobs = NodeExtensions(cfg, STATE_DIR, self.client, self.publisher, finish=self._finish,
-                                       cancelled=self._cancelled)
         self.secret_key = None          # this machine's key for secrets (setup_secrets)
         # extensions that bring an MCP server (spacesheep): sessions reach them through this node
         self.integrations = McpIntegrations(cfg, STATE_DIR, self.client, key=lambda: self.secret_key)
@@ -130,6 +127,11 @@ class Agent:
         self.waker = Waker(self.client, self.state)
         self.waker.machine = self.cfg.name
         wake.BOARD_URL = self.client.server       # agents spawned from the board connect here
+        # the other extensions (blender…): their kinds come in as requests. They may use files in the
+        # dailies folder and this machine's agents' project folders, nowhere else
+        self.ext_jobs = NodeExtensions(cfg, STATE_DIR, self.client, self.publisher, finish=self._finish,
+                                       cancelled=self._cancelled,
+                                       roots=lambda: [a.dir for a in wake.load(self.waker.path).agents])
 
     # ------------------------------------------------------------ scanning
 

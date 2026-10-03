@@ -18,16 +18,17 @@ import bpy, sys
 scene = bpy.context.scene
 scene.render.engine = "BLENDER_WORKBENCH"
 scene.render.resolution_x, scene.render.resolution_y = 64, 36
-scene.frame_start, scene.frame_end = 1, int(sys.argv[-2])
+scene.frame_start, scene.frame_end = 1, int(sys.argv[-3])
 scene.render.image_settings.file_format = "PNG"
-scene.render.filepath = "//frames/####"
+scene.render.filepath = sys.argv[-2]
 bpy.ops.wm.save_as_mainfile(filepath=sys.argv[-1])
 """
 
 
-def make_blend(folder: Path, frames: int) -> Path:
+def make_blend(folder: Path, frames: int, output: str = "//frames/####") -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
     blend = folder / "tiny.blend"
-    subprocess.run([BLENDER, "-b", "--factory-startup", "--python-expr", MAKE, "--", str(frames), str(blend)],
+    subprocess.run([BLENDER, "-b", "--factory-startup", "--python-expr", MAKE, "--", str(frames), output, str(blend)],
                    check=True, capture_output=True, timeout=120)
     return blend
 
@@ -35,7 +36,7 @@ def make_blend(folder: Path, frames: int) -> Path:
 @pytest.fixture
 def blender(tmp_path):
     host = ExtensionHost(ROOT / "extensions" / "blender", node="studio", machine="studio",
-                         state_dir=tmp_path / "state", settings={"blender_path": BLENDER})
+                         state_dir=tmp_path / "state", settings={"blender_path": BLENDER}, roots=[tmp_path / "work"])
     host.start()
     assert host.wait_ready(), host.error
     yield host
@@ -43,6 +44,7 @@ def blender(tmp_path):
 
 
 def test_render_keeps_frames_already_there(blender, tmp_path):
+    tmp_path = tmp_path / "work"
     blend = make_blend(tmp_path, 4)
     seen = []
     res = blender.run("blender.render", {"file": str(blend)}, timeout=300,
@@ -62,6 +64,7 @@ def test_render_keeps_frames_already_there(blender, tmp_path):
 
 
 def test_render_into_a_folder_and_frames(blender, tmp_path):
+    tmp_path = tmp_path / "work"
     blend = make_blend(tmp_path, 10)
     out = tmp_path / "out"
     res = blender.run("blender.render", {"file": str(blend), "frames": "2,5-6", "output": str(out)}, timeout=300)
@@ -70,6 +73,7 @@ def test_render_into_a_folder_and_frames(blender, tmp_path):
 
 
 def test_cancel_clears_its_placeholder(blender, tmp_path):
+    tmp_path = tmp_path / "work"
     blend = make_blend(tmp_path, 5000)
     t0 = time.monotonic()
     with pytest.raises(ExtensionError) as e:
@@ -80,6 +84,22 @@ def test_cancel_clears_its_placeholder(blender, tmp_path):
     assert frames and all(p.stat().st_size > 0 for p in frames)      # no empty claim left behind
 
 
+def test_only_inside_the_folders_the_node_allows(blender, tmp_path):
+    outside = make_blend(tmp_path / "elsewhere", 2)
+    with pytest.raises(ExtensionError, match="outside the folders"):
+        blender.run("blender.render", {"file": str(outside)})
+    with pytest.raises(ExtensionError, match="outside the folders"):
+        blender.run("blender.preview", {"file": "/etc/hosts"})
+    inside = make_blend(tmp_path / "work", 2)
+    with pytest.raises(ExtensionError, match="outside the folders"):
+        blender.run("blender.render", {"file": str(inside), "output": str(tmp_path / "elsewhere" / "out")})
+    # a .blend whose own output path leads outside them is stopped before it renders a frame
+    sneaky = make_blend(tmp_path / "work" / "sneaky", 2, output=str(tmp_path / "elsewhere" / "frames" / "####"))
+    with pytest.raises(ExtensionError, match="renders to .* outside the folders"):
+        blender.run("blender.render", {"file": str(sneaky)}, timeout=120)
+    assert not (tmp_path / "elsewhere" / "frames").exists()
+
+
 def test_status_and_mistakes(blender, tmp_path):
     deadline = time.monotonic() + 60
     while "blender.status" not in blender.events and time.monotonic() < deadline:
@@ -87,7 +107,7 @@ def test_status_and_mistakes(blender, tmp_path):
     st = blender.events["blender.status"]
     assert st["installed"] and st["version"] and st["path"] == BLENDER
     with pytest.raises(ExtensionError, match="no file"):
-        blender.run("blender.render", {"file": str(tmp_path / "missing.blend")})
+        blender.run("blender.render", {"file": str(tmp_path / "work" / "missing.blend")})
 
 
 # ---------------------------------------------------------------- the node taking blender.render requests

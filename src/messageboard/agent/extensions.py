@@ -144,9 +144,12 @@ class NodeExtensions:
     (extension.install, extension.remove), and says which ones this machine could add."""
 
     def __init__(self, cfg: AgentConfig, state_dir: Path, client, publisher, *, finish, cancelled,
-                 env: dict[str, str] | None = None):
+                 env: dict[str, str] | None = None, roots: Callable[[], list[Path]] | None = None):
         self.cfg, self.client, self.publisher = cfg, client, publisher
         self.state_dir, self.env = Path(state_dir), env
+        # where extensions may read and write: the dailies folder, plus what the daemon gives (its
+        # agents' project folders, read when each extension starts)
+        self._roots = roots or (lambda: [])
         self._finish, self._cancelled = finish, cancelled
         self.hosts: dict[str, ExtensionHost] = {}
         self.running: dict[int, str] = {}           # request id -> its kind, while it runs
@@ -160,7 +163,8 @@ class NodeExtensions:
     def _add(self, ext_id: str) -> ExtensionHost | None:
         try:
             host = ExtensionHost(find(Path(self.cfg.extensions_dir), ext_id), node=self.cfg.name,
-                                 machine=self.cfg.name, state_dir=self.state_dir, env=self.env)
+                                 machine=self.cfg.name, state_dir=self.state_dir, env=self.env,
+                                 roots=[self.cfg.root, *self._roots()])
         except (ExtensionError, ValueError) as e:      # not installed, or a bad manifest
             log.warning("extension %s can't start: %s", ext_id, e)
             return None
