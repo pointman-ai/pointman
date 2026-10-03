@@ -25,6 +25,23 @@ clients of one API. This is the shape before building it. It goes with accounts 
 6. **Stable once released:** a change that would break a client means `/v2`. Old versions live on
    with `Deprecation` and `Sunset` headers, and each release lists what changed.
 
+## What stays as it is: the fast and secure paths
+
+The API is how clients ask for things. The paths that move the data stay as they are, and the
+API only documents them and hands out access:
+
+- **Secrets stay sealed.** The vault seals each secret to approved machines' keys. Core stores and
+  passes only sealed copies and one-use tickets, and agents use a secret without seeing it. The
+  `…/secrets` routes carry those, never the plain value.
+- **Files go straight to storage.** Large uploads and downloads go between the device and the
+  bucket on presigned URLs (multipart, resumable), with small ones through core. The API only issues
+  the URLs and records the result. iroh adds a direct device-to-device path for big local transfers
+  (boardsmith's spike).
+- **Agents talk both ways, live.** Posts reach a running session at once (the channel, or the
+  run's input), and agents answer through the same API over MCP. The node stream carries this
+  between core and each machine, both ways, and `…/events` carries it to every app. Both are part
+  of `/v1`, documented, rather than private routes.
+
 ## Identity and tokens
 
 | Token | Who | Issued by | Scopes |
