@@ -759,7 +759,8 @@ def test_a_resident_agent_lives_in_a_session_the_node_keeps(world, monkeypatch):
     assert waker.runs["scene"].resident and not (tmp / "calls.log").exists()       # no claude -p
     argv = s["argv"]
     assert "relight the loft" in argv[1] and "-p" not in argv and f"board @scene thread {root}" in argv
-    assert "--session-id" in argv and s["env"]["MB_RUN_ID"]
+    assert "--session-id" in argv and s["env"]["MB_RUN_ID"] and ".local/bin" in s["env"]["PATH"]
+    assert Path(argv[0]).is_absolute() or argv[0] == wake.load(cfg_path).claude
     mcp = json.loads(Path(argv[argv.index("--mcp-config") + 1]).read_text())["mcpServers"]["message-board"]
     assert mcp["command"] == "/usr/local/bin/mb-node"                              # tool calls ride the stream
 

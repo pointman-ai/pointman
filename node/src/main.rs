@@ -7,6 +7,7 @@ mod jobs;
 mod proto;
 mod relay;
 mod secrets;
+mod sessions;
 mod socket;
 mod stream;
 
@@ -36,6 +37,9 @@ enum Cmd {
     Bench(BenchArgs),
     /// Change the job kinds a running node takes, without reconnecting (core hears an `update`).
     Update(UpdateArgs),
+    /// (In a resident session's pane) run the session's command from its launch file.
+    #[command(hide = true)]
+    SessionExec { file: PathBuf },
 }
 
 #[derive(Args)]
@@ -75,6 +79,15 @@ struct RunArgs {
     /// else ~/Library/Application Support/message-board/agent/secret.key on a Mac]
     #[arg(long)]
     key_file: Option<PathBuf>,
+    /// The herdr session resident agents live in (never herdr's default one)
+    #[arg(long, default_value = sessions::DEFAULT_SESSION)]
+    herdr_session: String,
+    /// The herdr binary [default: $MB_HERDR_BIN, else ~/.local/bin/herdr, else herdr]
+    #[arg(long)]
+    herdr_bin: Option<PathBuf>,
+    /// A herdr config for that session's server, when the node starts it [default: herdr's own]
+    #[arg(long)]
+    herdr_config: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -136,6 +149,7 @@ fn main() -> Result<()> {
             let socket = a.socket.map(|p| config::expand(&p)).unwrap_or_else(config::default_socket);
             runtime()?.block_on(update(socket, a.kinds))
         }
+        Cmd::SessionExec { file } => std::process::exit(sessions::exec_launch(&file)),
         Cmd::Bench(a) => {
             logging(LevelFilter::WARN);
             let socket = a.socket.map(|p| config::expand(&p)).unwrap_or_else(config::default_socket);
@@ -168,6 +182,17 @@ async fn run(a: RunArgs) -> Result<()> {
         vault.key().map_err(|e| anyhow::anyhow!("this machine's key for secrets: {e}"))?;
     }
 
+    let state_dir = socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home);
+    let sessions = sessions::Sessions::new(sessions::Options {
+        session: a.herdr_session,
+        herdr_bin: a.herdr_bin.map(|p| config::expand(&p)).unwrap_or_else(sessions::default_herdr_bin),
+        herdr_config: a.herdr_config.map(|p| config::expand(&p)),
+        state_dir,
+        exe: std::env::current_exe()?,
+        settle: Duration::from_secs(15),
+    })
+    .map_err(anyhow::Error::msg)?;
+
     let stream = stream::Stream::new(offer);
     let (shutdown_tx, shutdown) = watch::channel(false);
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
@@ -177,7 +202,13 @@ async fn run(a: RunArgs) -> Result<()> {
     if takes_secrets {
         vault.announce(stream.clone());
     }
-    tokio::spawn(socket::serve(listener, socket_path.clone(), stream, vault));
+    {
+        // a restarted node finds the sessions it left running
+        let sessions = sessions.clone();
+        tokio::spawn(async move { sessions.rebuild().await });
+    }
+    let ctx = std::sync::Arc::new(socket::Ctx { stream, vault, sessions });
+    tokio::spawn(socket::serve(listener, socket_path.clone(), ctx));
 
     stopped().await;
     info!("stopping");

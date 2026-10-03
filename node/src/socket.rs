@@ -16,7 +16,15 @@ use tracing::{debug, warn};
 
 use crate::proto::{allowed_headers, LocalReply, LocalRequest};
 use crate::secrets::{is_secret_kind, Vault};
+use crate::sessions::{self, Sessions};
 use crate::stream::Stream;
+
+/// What the socket's lines reach: the stream to core, the vault, and the resident sessions.
+pub struct Ctx {
+    pub stream: Arc<Stream>,
+    pub vault: Arc<Vault>,
+    pub sessions: Arc<Sessions>,
+}
 
 /// Binds the socket: its directory made if needed (0700), a stale file from an earlier run removed,
 /// and the socket itself 0600, so only this user can open it.
@@ -50,12 +58,12 @@ pub fn bind(path: &Path) -> Result<UnixListener> {
     Ok(listener)
 }
 
-pub async fn serve(listener: UnixListener, path: PathBuf, stream: Arc<Stream>, vault: Arc<Vault>) {
+pub async fn serve(listener: UnixListener, path: PathBuf, ctx: Arc<Ctx>) {
     tracing::info!("sessions reach core on {}", path.display());
     loop {
         match listener.accept().await {
             Ok((conn, _)) => {
-                tokio::spawn(connection(conn, stream.clone(), vault.clone()));
+                tokio::spawn(connection(conn, ctx.clone()));
             }
             Err(e) => {
                 warn!("accepting on {}: {e}", path.display());
@@ -65,7 +73,7 @@ pub async fn serve(listener: UnixListener, path: PathBuf, stream: Arc<Stream>, v
     }
 }
 
-async fn connection(conn: UnixStream, stream: Arc<Stream>, vault: Arc<Vault>) {
+async fn connection(conn: UnixStream, ctx: Arc<Ctx>) {
     let (r, mut w) = conn.into_split();
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     let writer = tokio::spawn(async move {
@@ -82,11 +90,10 @@ async fn connection(conn: UnixStream, stream: Arc<Stream>, vault: Arc<Vault>) {
             Ok(Some(line)) if line.trim().is_empty() => {}
             Ok(Some(line)) => {
                 n += 1;
-                let stream = stream.clone();
-                let vault = vault.clone();
+                let ctx = ctx.clone();
                 let tx = tx.clone();
                 tokio::spawn(async move {
-                    let mut out = answer(&line, &stream, &vault).await;
+                    let mut out = answer(&line, &ctx).await;
                     out.push('\n');
                     let _ = tx.send(out);
                 });
@@ -105,7 +112,29 @@ async fn connection(conn: UnixStream, stream: Arc<Stream>, vault: Arc<Vault>) {
 }
 
 /// One socket line in, one out.
-pub async fn answer(line: &str, stream: &Arc<Stream>, vault: &Arc<Vault>) -> String {
+pub async fn answer(line: &str, ctx: &Ctx) -> String {
+    let (stream, vault) = (&ctx.stream, &ctx.vault);
+    #[derive(serde::Deserialize)]
+    struct Op {
+        #[serde(default)]
+        id: Option<Box<RawValue>>,
+        #[serde(default)]
+        op: Option<String>,
+    }
+    if let Ok(Op { id, op: Some(_) }) = serde_json::from_str::<Op>(line) {
+        // a request to the node itself (docs/dev/sessions.md): {id, ok, ...} or {id, error}
+        let id: serde_json::Value = id.and_then(|i| serde_json::from_str(i.get()).ok()).unwrap_or_default();
+        let out = match serde_json::from_str::<sessions::Request>(line) {
+            Ok(req) => ctx.sessions.handle(req).await,
+            Err(e) => Err(format!("not an op line: {e}")),
+        };
+        let mut v = match out {
+            Ok(fields) => fields,
+            Err(error) => serde_json::json!({ "error": error }),
+        };
+        v["id"] = id;
+        return v.to_string();
+    }
     let req: LocalRequest = match serde_json::from_str(line) {
         Ok(r) => r,
         Err(e) => {
@@ -147,22 +176,45 @@ mod tests {
         let s = Stream::with_wait(Duration::from_millis(50), crate::proto::Offer::default());
         let dir = std::env::temp_dir().join(format!("mb-node-sock-v-{}", std::process::id()));
         let vault = Vault::new(dir.join("k"), "studio".into(), dir.clone());
-        let v: Value = serde_json::from_str(&answer("nope", &s, &vault).await).unwrap();
+        let sessions = Sessions::new(sessions::Options {
+            session: "mb-node-unit-never-started".into(),
+            herdr_bin: "/nonexistent/herdr".into(),
+            herdr_config: None,
+            state_dir: dir.clone(),
+            exe: "mb-node".into(),
+            settle: Duration::from_secs(1),
+        })
+        .unwrap();
+        let ctx = Ctx { stream: s.clone(), vault, sessions };
+        let v: Value = serde_json::from_str(&answer("nope", &ctx).await).unwrap();
         assert_eq!((v["status"].as_u64(), v["id"].is_null()), (Some(400), true));
-        let v: Value =
-            serde_json::from_str(&answer(r#"{"id": 5, "body": {"jsonrpc": "2.0"}}"#, &s, &vault).await).unwrap();
+        let v: Value = serde_json::from_str(&answer(r#"{"id": 5, "body": {"jsonrpc": "2.0"}}"#, &ctx).await).unwrap();
         assert_eq!(v["id"], 5);
         assert_eq!(v["status"], 503);
         assert!(v["error"].as_str().unwrap().contains("isn't connected"));
-        let v: Value = serde_json::from_str(
-            &answer(r#"{"id": 6, "update": {"kinds": ["node_ping", "rescan"]}}"#, &s, &vault).await,
-        )
-        .unwrap();
+        let v: Value =
+            serde_json::from_str(&answer(r#"{"id": 6, "update": {"kinds": ["node_ping", "rescan"]}}"#, &ctx).await)
+                .unwrap();
         assert_eq!(
             v,
             serde_json::json!({"id": 6, "status": 200,
                                          "body": {"kinds": ["node_ping", "rescan"], "extensions": [], "sent": false}})
         );
+        // ops: herdr's session isn't running, so nothing is there (and nothing is started)
+        let v: Value = serde_json::from_str(&answer(r#"{"id": 7, "op": "session.list"}"#, &ctx).await).unwrap();
+        assert_eq!(v, serde_json::json!({"id": 7, "ok": true, "sessions": []}));
+        let v: Value = serde_json::from_str(
+            &answer(r#"{"id": 8, "op": "session.status", "handle": "scene", "thread": 3}"#, &ctx).await,
+        )
+        .unwrap();
+        assert_eq!(v, serde_json::json!({"id": 8, "ok": true, "pane": null, "state": "missing"}));
+        let v: Value = serde_json::from_str(
+            &answer(r#"{"id": 9, "op": "session.status", "handle": "Bad", "thread": 3}"#, &ctx).await,
+        )
+        .unwrap();
+        assert!(v["error"].as_str().unwrap().starts_with("handle"));
+        let v: Value = serde_json::from_str(&answer(r#"{"id": 10, "op": "session.nope"}"#, &ctx).await).unwrap();
+        assert_eq!(v["error"], "no op \"session.nope\"");
     }
 
     #[test]

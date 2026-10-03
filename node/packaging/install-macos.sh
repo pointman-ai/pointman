@@ -36,7 +36,11 @@ cat > "$PLIST" <<PLIST
     <string>--name</string><string>$(scutil --get LocalHostName 2>/dev/null || hostname -s)-rust</string>
     <string>--kinds</string><string>$KINDS</string>
   </array>
-  <key>EnvironmentVariables</key><dict><key>MB_NODE_LOG</key><string>info</string></dict>
+  <key>EnvironmentVariables</key><dict>
+    <key>MB_NODE_LOG</key><string>info</string>
+    <!-- a herdr server the node starts hands this PATH to its panes: claude, mb and mb-node must be on it -->
+    <key>PATH</key><string>$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>5</integer>

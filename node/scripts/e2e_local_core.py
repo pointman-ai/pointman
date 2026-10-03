@@ -157,7 +157,7 @@ def main() -> None:
         node_log = scratch / "node.log"
         t = time.perf_counter()
         node = subprocess.Popen([str(binary), "run", "--server", url, "--token-file", info["node_token_file"],
-                                 "--name", "localnode", "--socket", str(sock)],
+                                 "--name", "localnode", "--socket", str(sock), "--herdr-session", "mb-node-e2e-off"],
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(node_log, "w"))
 
         # 1. connected, and core lists it

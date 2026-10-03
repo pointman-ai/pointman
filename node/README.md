@@ -2,20 +2,22 @@
 
 The first version of the Rust **node**: the program on a machine that runs agents. It keeps one
 WebSocket to **core** open (the stream, protocol 1, [`docs/dev/stream.md`](../docs/dev/stream.md)),
-does the jobs core sends it (`node_ping`, and the vault's: sharing, saving and resealing secrets), and
+does the jobs core sends it (`node_ping`, and the vault's: sharing, saving and resealing secrets),
 carries the MCP calls of the Claude Code sessions on its machine up that stream through a local
-socket. It runs beside today's Python node and takes only the job kinds it says it takes (default:
+socket, and keeps **resident sessions**: agents living in interactive Claude Code sessions inside a
+herdr session of its own ([`docs/dev/sessions.md`](../docs/dev/sessions.md)). It runs beside today's Python node and takes only the job kinds it says it takes (default:
 `node_ping`); core then gives those kinds to it alone, so the two never race for a job.
 Why Rust: PRD step 6, "Language" ([`docs/dev/arch-prd.md`](../docs/dev/arch-prd.md)).
 
-One 4.9 MiB file. The node uses 7.8–8.4 MB of memory while connected, and `mb-node mcp` answers a
+One 5.3 MiB file. The node uses 7.8–8.4 MB of memory while connected, and `mb-node mcp` answers a
 session's first call about 4.5 ms (median) after it's launched (numbers below).
 
 ## Build
 
 Rust stable (1.89), edition 2021. Dependencies: tokio, tokio-tungstenite (rustls with ring, the
 system's root certificates), futures-util, serde/serde_json, toml, anyhow, tracing,
-tracing-subscriber, clap and libc, plus the vault crate next door (`../crates/mb-vault`, with age).
+tracing-subscriber, clap and libc, plus two crates next door: the vault (`../crates/mb-vault`, with
+age) and herdr's client (`../crates/mb-herdr`).
 No OpenSSL: the release binary links only system frameworks. Release builds unwind on panic (not
 abort), so a job that panics fails on its own instead of taking the node down. With abort, core would
 resend that still-running job after the reconnect and the node would crash in a loop. Unwinding costs
@@ -47,6 +49,9 @@ mb-node run --server http://127.0.0.1:8765 --token-file /tmp/node.token --name l
 | `--machine NAME` | the config's `name`, else this computer's name (see "Decisions" below) |
 | `--kinds a,b` | `node_ping` |
 | `--socket PATH` | `~/.local/state/message-board/node.sock` |
+| `--herdr-session NAME` | `board`: the herdr session resident agents live in. Never herdr's default session; `default` is refused |
+| `--herdr-bin PATH` | `$MB_HERDR_BIN`, else `~/.local/bin/herdr`, else `herdr` |
+| `--herdr-config PATH` | herdr's own config; given, it's the config of the session's server when the node starts it |
 | `--key-file PATH` | this machine's key for secrets, the Python node's own file: `$MB_AGENT_STATE/secret.key`, else `~/Library/Application Support/message-board/agent/secret.key` on a Mac (`~/.local/state/message-board/agent/secret.key` elsewhere) |
 
 The config file is read only when `--config` names one or `--server`/`--token-file` is missing, so
@@ -106,6 +111,60 @@ What it does:
 - **Logs** go to stderr (`MB_NODE_LOG=debug|info|warn|…`; `run` defaults to info). They give
   methods, paths, statuses and timings; never tokens, headers or bodies.
 
+### Resident sessions (docs/dev/sessions.md): ops on the socket
+
+A socket line with an `op` is a request to the node itself. The answer is `{"id", "ok": true, ...}`,
+or `{"id", "error": "..."}`, which never holds a token or a prompt's text.
+
+| op | Params | Answer |
+|---|---|---|
+| `session.start` | `handle`, `thread`, `folder`, `argv`, `env`, `label` | `{ok, pane, state}`; `existing: true` if that session is already open |
+| `session.status` | `handle`, `thread` | `{ok, pane, state}`: `working`, `idle`, `blocked`, `exited` or `missing` |
+| `session.prompt` | `handle`, `thread`, `text` | `{ok, state}` |
+| `session.stop` | `handle`, `thread` | `{ok}` |
+| `session.list` | | `{ok, sessions: [{handle, thread, pane, state, since}]}` |
+
+- **Where.** A herdr session of the node's own (`--herdr-session`, `board`). It's started headless
+  (`herdr --session board server`, with a clean environment, in its own process group so it outlives
+  the node) when the first session starts, and never just to answer a question. One workspace per
+  agent, labelled `@handle`, and one tab per thread, labelled `@handle · #thread`. The pane carries
+  the `label` you give, and herdr's agent is named `handle-thread`. Handles must fit herdr's agent
+  names, `[a-z][a-z0-9_-]{0,31}`.
+- **Finding them again.** The tab labels are the map: a node that starts while its herdr session is
+  running reads `session.snapshot` and finds every `@handle · #thread` tab. Every op rereads the
+  snapshot (about 0.2–1.5 ms), so handoffs (new terminal ids, same panes) and people moving things
+  around in herdr don't confuse it. `since` is when this node started the session, or, for one it
+  found, when the session's process started (`ps`).
+- **Starting.** The node writes `{argv, env, folder}` to an owner-only launch file
+  (`<socket dir>/launch/`) and types ` mb-node session-exec <file>` into the tab's shell. That reads
+  and deletes the file, then becomes `argv` (exec) in `folder` with `env` added. So the prompt and
+  any token never appear on a command line, in shell history or in a log. The pane's process is
+  `claude` itself (herdr recognises it), and James's `claude` shell function never runs. A launch
+  file nobody reads is deleted after 60 s.
+- **Questions at start.** The node watches the screen while the agent starts, and answers the
+  questions it knows, each once: Claude Code's "trust this folder?" (Enter takes "Yes"). It stops
+  watching once herdr says working, idle or done, or after herdr has shown the agent for 2 s with no
+  question (a first turn under way). It also stops after 15 s, or once the agent has been blocked for
+  2 s on a question the node doesn't know; that one is answered `blocked`.
+- **State.** `exited` when the pane's shell is back in the foreground (`pane.process_info`). herdr's
+  agent status alone isn't enough: after Claude Code exited it still said `idle`. Otherwise herdr's
+  status: working, idle (idle or done), blocked. While herdr hasn't classified a running agent it's
+  `working`: Claude Code's first turn finished before herdr gave any status but `unknown`. `missing`
+  when there's no tab for that handle and thread.
+- **Prompting.** herdr's `agent.prompt` works for an interactive `claude` herdr recognised from its
+  screen: one submission, a bracketed paste so several lines go in as one message, and Claude Code
+  queues it while it works. For a program herdr doesn't treat as an agent, the text is typed (as a
+  bracketed paste when it has several lines) and Enter pressed. A session that's `blocked`, `exited`
+  or `missing` gets an error instead. The answer's state is read after the prompt (working once it's
+  taken).
+- **Stopping.** Ctrl-C up to three times (Claude Code: the first ends a turn, then "Press Ctrl-C again
+  to exit") until the shell is back, then the tab is closed. The conversation was saved as it went,
+  so `claude --resume <id>` picks it up; the waker passes that in `argv` next time. The last tab
+  closing closes the agent's workspace.
+- **Logs** give the handle, thread, pane, state, how a prompt went in, and its length; never argv,
+  env or the text. herdr's error messages are left out of answers (only the method and code), in
+  case one echoes what was sent.
+
 ### `mb-node mcp`: one Claude Code session's MCP server
 
 ```sh
@@ -139,6 +198,10 @@ answer to stdout. Headers: `authorization: Bearer $MB_TOKEN`, `x-mb-session: $MB
 
 Tells the running node, through its socket, what it takes from now on (`--kinds ""` for nothing).
 
+### `mb-node session-exec <file>` (hidden)
+
+Run by the node in a resident session's pane, as above; not for people.
+
 ### `mb-node bench [--socket PATH] [--n 50] [--method tools/list] [--startup]`
 
 Sends N requests through the socket one after another (after one not counted) and prints min,
@@ -147,10 +210,14 @@ from launch to its answer to `initialize`.
 
 ## Testing
 
-- `cargo test`: 35 unit tests and 16 end-to-end tests.
+- `cargo test`: 43 unit tests and 16 end-to-end tests. The live session tests are ignored by default
+  (they start a herdr server; see below).
   - Unit: frames, header filtering, reply matching out of order, calls failing with a dropped stream
     or waiting for one, frame limit, backoff, offer changes, config precedence, socket permissions,
-    relay answers and the relay's cache, report bodies, the key file.
+    relay answers and the relay's cache, report bodies, the key file. For sessions: handles, labels
+    and agent names, herdr's states mapped, process ages, quoting, the start-up question, launch
+    checks, refusing herdr's default session, `session-exec` reading and removing its file, and ops
+    on the socket while herdr isn't running (which mustn't start it).
   - End to end (`tests/e2e.rs`): the real binary against a mock core in `tests/mock/`, over a real
     WebSocket and a real Unix socket:
     - hello fields and token, node_ping and unknown kinds;
@@ -188,6 +255,32 @@ from launch to its answer to `initialize`.
     studio reseal for laptop, and laptop saves into its own home.
   - Finally it looks for the value, and for either machine's private key, in every tool answer,
     post, request, both nodes' logs, the relays' logs, core's log and core's database.
+- `tests/sessions_live.rs`, against a **live herdr**, only ever in the node's own test session
+  `mb-node-test`. Each test stops that session's server first, so the node starts it, and stops it
+  at the end, also when a test fails. Panes run `/bin/sh` with a config of the test's own.
+  - **With a stand-in for claude** (`tests/fixtures/standin.py`): it asks a trust question worded
+    like Claude Code's, then reports its state to herdr as an integration would, and says only how
+    long each prompt was.
+    - Asking doesn't start herdr.
+    - `session.start` starts herdr headless, answers the question (once), and passes the folder and
+      env; workspace, tab and pane are labelled.
+    - Starting again answers `existing`. A second thread gets a tab in the same workspace, a second
+      agent its own workspace.
+    - A two-line `session.prompt` goes in as one message.
+    - A restarted node finds all three sessions in their panes, with `since`.
+    - `session.stop` closes one, and the others stay. A program that ended is `exited`, refuses
+      prompts, and starts again in its own pane.
+    - Stopping the last tabs removes the workspaces. No argv, env or prompt text is in the node's
+      log, and no launch file is left.
+  - **One real `claude`, supervised** (needs `MB_NODE_REAL_CLAUDE=1`): a fresh temporary folder,
+    `--strict-mcp-config` with a config that has no servers (no board, no token), first prompt
+    "reply with the word ok", then `session.prompt` "now reply with the word two", then
+    `session.stop`.
+
+```sh
+cargo test --test sessions_live -- --ignored --nocapture --test-threads 1                 # the stand-in
+MB_NODE_REAL_CLAUDE=1 cargo test --test sessions_live real_claude -- --ignored --nocapture   # one real claude
+```
 - `uv run python crates/mb-vault/scripts/compat.py` (from the repo root): Rust and Python open each
   other's seals in both formats, from the same key file, with the same fingerprint.
 
@@ -208,7 +301,7 @@ stream against 664 ms today). The Rust node itself hasn't been run against produ
 
 | | |
 |---|---|
-| Binary size (stripped, thin LTO, unwinding) | 5,088,528 bytes (4.9 MiB); 2,657,120 before the vault; 4,324,848 with the vault and panic=abort |
+| Binary size (stripped, thin LTO, unwinding) | 5,587,088 bytes (5.3 MiB) with the vault and herdr's client; 5,088,528 before resident sessions; 2,657,120 before the vault |
 | Node memory (RSS), connected, before any call | 7.3 MB; 7.8 MB with the vault |
 | Node memory (RSS), idle, after about 430 calls, a cancel and a reconnect | 7.8 / 7.9 MB; 8.4 MB with the vault |
 | `mb-node mcp` memory (RSS), idle | 6.7 MB; 7.1 MB with the vault (a Python relay on `mb mcp`'s `LocalMCP`: 40.2 MB) |
@@ -222,6 +315,10 @@ stream against 664 ms today). The Rust node itself hasn't been run against produ
 | `node_ping`: a person queues it, polled until done | 89 ms (polling at 50 ms steps; first run) |
 | Cancel to stopped (core notices, sends `cancel`, node stops it) | 128 / 70 ms |
 | Back on the stream after core restarts | 0.96 / 0.93 s after core was started again (core's own start-up included) |
+| Resident session (stand-in), `session.start` to answered, herdr started too / herdr already up | 0.59–0.71 s / 0.06–0.18 s; idle 0.1–0.4 s after |
+| Resident session (stand-in), `session.stop` | 0.13–0.14 s |
+| Real `claude` 2.1.284 (Opus, "reply with the word ok"), from herdr's log: start to herdr recognising it / to idle | 0.6 s / about 4.2 s (herdr's own start included; 3.8 s from typing the command in run 1) |
+| Real `claude`: `session.prompt` "now reply with the word two" to idle; `session.stop` | about 2.8 s (1.4 s in run 1); 1.4 s (Ctrl-C twice, then the tab) |
 | Vault jobs in the node, from the command to its report (studio's log, `scripts/e2e_secrets.py`) | share 6 ms, reseal 6 ms, save 13–25 ms (most of it `git check-ignore`) |
 
 Over loopback the stream adds about 0.3–0.4 ms to a call compared with plain HTTP on a kept-alive
@@ -256,14 +353,29 @@ client. That's what it costs in return for one connection that's always open.
 
 ## Found in core
 
-- **A stream-only machine is never "online" for resealing.** `vault.online()` looks for a recent
-  heartbeat in `agents` whose `info.hostname` is the machine, which only the Python node sends. A
-  secret held only by a machine whose node is on the stream can't be resealed for another: "the
-  machines that hold it (studio) aren't online". With the Python node running beside the Rust one, as
-  now, its heartbeat covers this; `scripts/e2e_secrets.py` sends that heartbeat to stand in for it,
-  and says so. The Rust node doesn't heartbeat itself: it shares the machine's token name with the
-  Python node, so it would overwrite that node's `agents` row. Suggested fix in core: count a stream
-  node on that machine that takes `secret_reseal` (`streams.kinds_on(machine)`) as online.
+- **A stream-only machine was never "online" for resealing** (`vault.online()` only knew the Python
+  node's heartbeat). Fixed in core (7f977ce): a stream node on that machine taking `secret_reseal`
+  counts. `scripts/e2e_secrets.py` still stands in for the heartbeat if it ever has to, and says so;
+  since the fix it doesn't.
+
+## Found with herdr and Claude Code (for resident sessions)
+
+- **No question at start** in a fresh temporary folder, with James's Claude Code settings (2.1.284,
+  auto mode): the session went straight to the first turn. The node still answers "trust this
+  folder?" if it appears; its wording is from Claude Code's dialog, and the stand-in asks it the same
+  way. The development-channels confirmation isn't answered: sessions.md no longer loads channels.
+- **herdr didn't report `working` for the first turn**: `unknown` until it was idle. Hence
+  unknown → working.
+- **After Claude Code exits, herdr still says `idle`**: exited comes from the pane's processes.
+- **`--mcp-config` takes several values** and swallowed a prompt placed after it as a file name.
+  The prompt has to come first (`claude "<prompt>" --mcp-config …`), as sessions.md has it.
+- **Claude Code runs in vim mode here** (`-- INSERT --`). The node never sends Esc; `agent.prompt`
+  and Ctrl-C behave.
+- **`SocketTarget::session("default")` is herdr's default session**, so the node refuses that name.
+- **PATH:** a herdr server the node starts gives its panes the node's PATH. Under launchd
+  (`packaging/install-macos.sh` sets no PATH) that's `/usr/bin:/bin:/usr/sbin:/sbin`, where `claude`
+  (in `/opt/homebrew/bin`) isn't found. The waker should send `argv[0]` as an absolute path, or PATH
+  in `env`; or the plist should set PATH.
 
 ## Not done yet
 
@@ -272,6 +384,10 @@ client. That's what it costs in return for one connection that's always open.
   time. All three vault request kinds are done. `use_secret` isn't a node job: `mb vault run` redeems
   its ticket from the CLI, which is still Python.
 - `mb-node mcp`: no session lookup from Claude Code's process (see above).
+- Resident sessions: the waker's side (Python), and wiring `session.*` into it; `resume_argv` for
+  herdr 0.9.3's own resume after a herdr restart (installed: 0.9.0); answering questions the node
+  doesn't know yet. The development-channels confirmation, if channels come back, needs its text
+  found and a rule added.
 - Not yet run against a deployed core over `wss://`. The TLS path was checked against a local TLS
   listener with a self-signed certificate, which rustls rejected as it should.
 - Packaging: launchd/systemd units, signing, auto-update.

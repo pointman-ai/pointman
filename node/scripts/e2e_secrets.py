@@ -62,7 +62,8 @@ class Node:
         env.update(HOME=str(self.home), MB_NODE_LOG="info")
         self.proc = subprocess.Popen(
             [str(binary), "run", "--server", url, "--token-file", token_file, "--name", name, "--machine", machine,
-             "--kinds", ALL_KINDS, "--socket", str(self.sock), "--key-file", str(self.key_file)],
+             "--kinds", ALL_KINDS, "--socket", str(self.sock), "--key-file", str(self.key_file),
+             "--herdr-session", "mb-node-e2e-off"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(self.log, "w"), env=env)
 
     def fingerprint(self) -> str:

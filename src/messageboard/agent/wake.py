@@ -911,8 +911,10 @@ class Waker:
                 argv += how
                 if model:
                     argv += ["--model", model]
+                # herdr's panes start with a bare PATH: give the session the waker's, with ~/.local/bin (mb, mb-node)
+                path = f"{Path.home() / '.local/bin'}:{os.environ.get('PATH', '/usr/bin:/bin')}"
                 node_op("session.start", handle=agent.handle, thread=root, folder=str(agent.dir), argv=argv,
-                        env={"MB_RUN_ID": str(run["id"])}, label=f"@{agent.handle} · #{root}", timeout=90)
+                        env={"MB_RUN_ID": str(run["id"]), "PATH": path}, label=f"@{agent.handle} · #{root}", timeout=90)
                 kind = "resumed" if existing else "new"
         except NodeError as e:
             log.warning("wake: @%s is resident, but %s: waking it the old way", agent.handle, e)

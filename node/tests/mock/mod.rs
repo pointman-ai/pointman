@@ -344,6 +344,12 @@ impl Node {
         let child = Command::new(env!("CARGO_BIN_EXE_mb-node"))
             .args(["run", "--server", server, "--name", "testnode", "--socket"])
             .arg(&socket)
+            // never a herdr session anyone uses: one that doesn't run, unless the test names its own
+            .args(if extra.contains(&"--herdr-session") {
+                &[][..]
+            } else {
+                &["--herdr-session", "mb-node-test-off"][..]
+            })
             .arg("--token-file")
             .arg(&token_file)
             .args(extra)
