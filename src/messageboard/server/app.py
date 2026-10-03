@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, avatars, board, commands, db, decisions, mcp_tools, pins, push, routing, search, sessions, skill, spawning, telemetry, usage, v1, vault
+from . import admin, avatars, board, commands, db, decisions, mcp_tools, pins, push, routing, search, sessions, skill, spawning, stream, telemetry, usage, v1, vault
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -47,7 +47,7 @@ log = logging.getLogger("messageboard.server")
 # (publishes dailies, takes requests); admin. v1 names are kept as aliases.
 ROLES = {"member": 0, "viewer": 0, "daemon": 1, "agent": 1, "admin": 2}
 KINDS = {"video", "image", "audio", "page", "model", "document", "timeline", "other"}
-REQUEST_KINDS = {"publish", "resolve_render", "resolve_still", "rescan"}
+REQUEST_KINDS = {"publish", "resolve_render", "resolve_still", "rescan", "node_ping"}   # node_ping: a stream node answers (docs/dev/stream.md)
 ONLINE_SECONDS = 90
 HEARTBEAT_WRITE_SECONDS = 30   # a machine's unchanged heartbeat is stored at most this often
 
@@ -2700,6 +2700,29 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if web_index.exists():
             return HTMLResponse(web_index.read_text(encoding="utf-8"))
         return HTMLResponse("<p>Message Board server</p>")
+
+    # ------------------------------------------------------------ the stream (docs/dev/stream.md)
+
+    stream_router, streams = stream.router(app, db_path=db_path, changes=changes,
+                                           principal_for_token=principal_for_token)
+    if env("STREAM"):
+        # before /v1's own app is mounted, which would otherwise take /v1/stream (a WebSocket has no
+        # place in its OpenAPI spec anyway; docs/dev/stream.md is the stream's contract)
+        app.include_router(stream_router, prefix="/v1")
+    app.state.streams = streams
+
+    @app.get("/api/nodes")
+    def nodes(p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """Every node core knows: those on the stream now, and those that report over HTTPS (today's
+        Python node, from its heartbeats). kinds: what a stream node takes; None takes everything else."""
+        out = streams.list()
+        for r in conn.execute("SELECT * FROM agents ORDER BY name"):
+            info = db.loads(r["info"], {})
+            out.append({"node": r["name"], "machine": info.get("hostname") or r["name"], "version": info.get("version"),
+                        "via": "http", "protocol": None, "kinds": None,
+                        "online": db.now() - r["last_seen"] < ONLINE_SECONDS, "since": None,
+                        "last_seen": r["last_seen"]})
+        return out
 
     # API v1 (v1/, docs/dev/api-v1.md): beside /api, which keeps working until the apps have moved
     app.mount("/v1", v1.build(ctx))
