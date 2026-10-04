@@ -3102,16 +3102,25 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                  ("DELETE", "/api/assets/{asset_id}"), ("POST", "/api/channels/{cid}/messages"),
                  ("GET", "/api/channel/next"), ("DELETE", "/api/channel/{session_id}"), ("POST", "/api/uploads"),
                  ("PUT", "/api/uploads/{uid}"), ("POST", "/api/uploads/{uid}/complete"), ("GET", "/api/blobs/{sha}"),
-                 ("PUT", "/api/blobs/{sha}")}
+                 ("PUT", "/api/blobs/{sha}"),
+                 # mb on a node's machine posts and syncs as that machine (`mb post`, `mb sync`, `mb push`)
+                 ("GET", "/api/channels"), ("POST", "/api/dms"), ("GET", "/api/messages/{mid}"), ("POST", "/api/syncs"),
+                 ("DELETE", "/api/syncs/{sid}")}
 
     def alias_node_routes() -> int:
+        """And /v1/admin/…: the server's admin routes (members, tokens, machines; `mb` with an admin
+        token), the same handlers, admin-only as before."""
         n = 0
         for r in list(app.router.routes):
             if not isinstance(r, APIRoute) or not r.path.startswith("/api/"):
                 continue
             node = node_only in {d.call for d in r.dependant.dependencies}
             for method in sorted(r.methods or ()):
-                if node or (method, r.path) in node_also:
+                if r.path.startswith("/api/admin/"):
+                    v1_app.add_api_route("/admin" + r.path[len("/api/admin"):], r.endpoint, methods=[method],
+                                         name=f"admin_{r.name}", include_in_schema=False)
+                    n += 1
+                elif node or (method, r.path) in node_also:
                     v1_app.add_api_route("/node" + r.path[len("/api"):], r.endpoint, methods=[method],
                                          name=f"node_{r.name}", include_in_schema=False)
                     n += 1

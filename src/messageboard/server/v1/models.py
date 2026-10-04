@@ -81,6 +81,14 @@ class NodeOut(BaseModel):
     extensions: list[dict] = Field([], description="its extensions on the stream: id, version, state")
     publishing: "NodePublishingOut | None" = Field(None, description="what its folder-watching is doing (the "
                                                                     "Python node's heartbeat)")
+    sessions: list["ResidentSessionOut"] = Field([], description="its resident agents' sessions (herdr)")
+
+
+class ResidentSessionOut(BaseModel):
+    handle: str
+    thread: str
+    state: str = Field(description="working | idle | blocked | exited | missing | stopping")
+    state_since: str | None = None
 
 
 class PublishingJobOut(BaseModel):

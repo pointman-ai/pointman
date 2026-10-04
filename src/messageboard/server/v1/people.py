@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from .. import audit, avatars, board, db as core_db, pairing, sessions, vault
 from .common import FAILED_AUTH, ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, person, workspace
 from .models import (ApiCallOut, AppOut, AuditOut, MachineDecision, MachineKeyOut, MeChanges, MeOut, MemberOut, NodeOut,
-                     MemberChanges, NewPairing, NodePublishingOut, Page, Pair, Paired, PairingOut, ProgressOut, SessionOut, StatusCountsOut, StatusOut, PublishingFailureOut, PublishingJobOut,
+                     MemberChanges, NewPairing, NodePublishingOut, Page, ResidentSessionOut, Pair, Paired, PairingOut, ProgressOut, SessionOut, StatusCountsOut, StatusOut, PublishingFailureOut, PublishingJobOut,
                      PushDevice, PushRegistered, WorkspaceOut)
 
 router = APIRouter()
@@ -291,6 +291,10 @@ def list_nodes(request: Request, w: Workspace = Depends(workspace), c: sqlite3.C
     streams = getattr(request.app.state.ctx, "streams", None)
     # by the token it connected with (stream.Node.token_name), which is the node's row here
     on_stream = {n.token_name: n.out() for n in streams.nodes.values()} if streams is not None else {}
+    resident: dict[str, list[ResidentSessionOut]] = {}
+    for r in c.execute("SELECT machine, handle, thread, state, state_since FROM resident_sessions ORDER BY handle"):
+        resident.setdefault(r["machine"], []).append(ResidentSessionOut(
+            handle=r["handle"], thread=encode("thread", r["thread"]), state=r["state"], state_since=iso(r["state_since"])))
     out = []
     for r in c.execute("""SELECT t.id, t.name, a.last_seen, a.info, k.machine, k.opens
                           FROM tokens t JOIN workspace_members m ON m.member_id = t.member_id AND m.workspace_id = ?
@@ -308,7 +312,8 @@ def list_nodes(request: Request, w: Workspace = Depends(workspace), c: sqlite3.C
                            opens=[x for x in (r["opens"] or "v1").split(",") if x] if r["machine"] else [],
                            via="stream" if s else "http", kinds=list(s["kinds"]) if s else [],
                            extensions=list(s.get("extensions") or []) if s else [],
-                           publishing=publishing_out(info)))
+                           publishing=publishing_out(info),
+                           sessions=resident.get((s and s["machine"]) or r["machine"] or info.get("hostname"), [])))
     return sorted(out, key=lambda n: (not n.online, n.name))
 
 

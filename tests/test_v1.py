@@ -3,6 +3,8 @@
 import secrets
 import time
 
+import pytest
+
 from messageboard.server import db
 from messageboard.server.admin import hash_token
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
@@ -1133,3 +1135,38 @@ def test_who_still_calls_api(env):
     assert any(k[1] == "/api/agent/heartbeat" and v["kind"] == "node" for k, v in calls.items())
     assert not any(k[1].startswith("/v1") for k in calls)
     assert c.get("/v1/workspaces/ws_1/api-calls", headers=env["scene"]).status_code == 403
+
+
+def test_mb_talks_to_v1(env):
+    """mb with an admin token (members, tokens, machines, nodes) and with a node's token (post, sync)."""
+    from fastapi.testclient import TestClient
+
+    from messageboard.agent import vault as node_vault
+    from messageboard.cli import RemoteAdmin
+
+    c, mac, data = env["client"], env["mac"], env["data"]
+    admin_token = make_token(data, "james", "admin", "human")
+    adm = RemoteAdmin("http://testserver", "", http=TestClient(env["app"], headers=admin_token))
+    member, created, token = adm.add_member("thumbs", "agent", "Thumbs", "thumbnails", "thumbs-token")
+    assert created and token and member["handle"] == "thumbs"
+    assert "thumbs" in {m["handle"] for m in adm.members()}
+    assert adm.create_token("ci", "member", "thumbs") and "ci" in {t["name"] for t in adm.tokens()}
+    assert adm.revoke_token("ci") == 1
+    c.post("/api/agent/heartbeat", json={"info": {"hostname": "studio", "version": "0.2"}}, headers=mac)
+    assert [n["machine"] for n in adm.nodes()] == ["studio"]
+    import tempfile
+    from pathlib import Path
+    key = node_vault.load_key(Path(tempfile.mkdtemp()) / "k")
+    c.put("/api/agent/machine-key", json={"machine": "studio", "public_key": node_vault.public_key(key)}, headers=mac)
+    fp = next(k for k in adm.machine_keys() if k["machine"] == "studio")["fingerprint"]
+    with pytest.raises(SystemExit):
+        adm.approve_machine("studio", None)               # only with the fingerprint compared
+    assert adm.approve_machine("studio", fp)["status"] == "approved"
+    # the node's token, as mb post and mb sync use it, through /v1/node
+    chans = c.get("/v1/node/channels", headers=mac).json()
+    general = next(ch for ch in chans if ch.get("name") == "general")
+    m = c.post(f"/v1/node/channels/{general['id']}/messages", json={"body": "from mb"}, headers=mac).json()
+    assert c.get(f"/v1/node/messages/{m['id']}", headers=mac).json()["id"] == m["id"]
+    s = c.post("/v1/node/syncs", json={"path": "renders", "channel_id": general["id"], "title": "Renders"},
+               headers=mac).json()
+    assert c.delete(f"/v1/node/syncs/{s['id']}", headers=mac).status_code == 200

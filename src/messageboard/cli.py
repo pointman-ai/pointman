@@ -147,49 +147,73 @@ class RemoteAdmin:
         r = self.http.request(method, url, **kw)
         if r.status_code >= 400:
             try:
-                detail = r.json().get("detail")
+                j = r.json()
+                detail = (j.get("error") or {}).get("message") or j.get("detail")
             except ValueError:
                 detail = r.text[:200]
             raise SystemExit(f"server: {detail}")
-        return r.json()
+        return r.json() if r.content else None
+
+    def _ws(self) -> str:
+        """The workspace these commands act on: the admin token's person's first."""
+        if not getattr(self, "_workspace", None):
+            spaces = self._do("GET", "/v1/me")["workspaces"]
+            if not spaces:
+                raise SystemExit("server: this token's person isn't in a workspace")
+            self._workspace = spaces[0]["id"]
+        return self._workspace
 
     def members(self):
-        return self._do("GET", "/api/admin/members")
+        return self._do("GET", "/v1/admin/members")
 
     def add_member(self, handle, kind, name, description, token_name):
-        r = self._do("POST", "/api/admin/members", json={"handle": handle, "kind": kind, "name": name,
-                                                          "description": description, "token_name": token_name})
+        r = self._do("POST", "/v1/admin/members", json={"handle": handle, "kind": kind, "name": name,
+                                                         "description": description, "token_name": token_name})
         return r["member"], r["created"], r["token"]
 
     def remove_member(self, handle):
-        return self._do("DELETE", f"/api/admin/members/{quote(handle.lstrip('@'))}/tokens")["revoked"]
+        return self._do("DELETE", f"/v1/admin/members/{quote(handle.lstrip('@'))}/tokens")["revoked"]
 
     def create_token(self, name, role, member=None):
-        return self._do("POST", "/api/admin/tokens", json={"name": name, "role": role, "member": member})["token"]
+        return self._do("POST", "/v1/admin/tokens", json={"name": name, "role": role, "member": member})["token"]
 
     def tokens(self):
-        return self._do("GET", "/api/admin/tokens")
+        return self._do("GET", "/v1/admin/tokens")
 
     def revoke_token(self, name):
-        return self._do("DELETE", f"/api/admin/tokens/{quote(name)}")["revoked"]
+        return self._do("DELETE", f"/v1/admin/tokens/{quote(name)}")["revoked"]
 
     def machines(self):
-        return self._do("GET", "/api/admin/machines")
+        return self._do("GET", "/v1/admin/machines")
 
     def nodes(self):
-        return self._do("GET", "/api/nodes")
+        """/v1's nodes, in the shape node_lines prints."""
+        def epoch(t):
+            from datetime import datetime
+
+            return datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp() if t else None
+        return [{"node": n["name"], "machine": n["machine"], "version": n["version"], "via": n["via"],
+                 "kinds": n["kinds"] or None, "online": n["online"], "since": None,
+                 "last_seen": epoch(n["last_seen_at"]),
+                 "sessions": [{"handle": x["handle"], "thread": x["thread"].removeprefix("thr_"), "state": x["state"],
+                               "state_since": epoch(x["state_since"])} for x in n.get("sessions") or []]}
+                for n in self._do("GET", f"/v1/workspaces/{self._ws()}/nodes")]
 
     def rename_machine(self, old, new):
-        return self._do("POST", "/api/admin/machines/rename", json={"old": old, "new": new})["renamed"]
+        return self._do("POST", "/v1/admin/machines/rename", json={"old": old, "new": new})["renamed"]
 
     def machine_keys(self):
-        return self._do("GET", "/api/machines")
+        return self._do("GET", f"/v1/workspaces/{self._ws()}/machines")
 
     def approve_machine(self, name, fingerprint):
-        return self._do("POST", "/api/machines/approve", json={"machine": name, "fingerprint": fingerprint})
+        if not fingerprint:
+            raise SystemExit(f"compare {name}'s fingerprint with what it shows (`mb machine fingerprint` there), "
+                             f"then: mb machine approve {name} --fingerprint <it>")
+        return self._do("POST", f"/v1/workspaces/{self._ws()}/machines/{quote(name)}/approve",
+                        json={"fingerprint": fingerprint})
 
     def reject_machine(self, name):
-        self._do("POST", "/api/machines/reject", json={"machine": name})
+        self._do("POST", f"/v1/workspaces/{self._ws()}/machines/{quote(name)}/reject")
 
 
 def admin_backend(args):
@@ -396,16 +420,16 @@ def cmd_post(args) -> None:
 
     cfg = config.load()
     client = Client(cfg.server, args.token or cfg.token)
-    channels = client._call("GET", "/api/channels")
+    channels = client._call("GET", "/v1/node/channels")
     ref = args.channel.strip()
     if ref.startswith("@"):
-        ch = client._call("POST", "/api/dms", json={"handle": ref[1:]})
+        ch = client._call("POST", "/v1/node/dms", json={"handle": ref[1:]})
     else:
         ch = next((c for c in channels if c.get("name") == ref.lstrip("#").lower()), None)
         if ch is None:
             raise SystemExit(f"no channel {ref}")
     body = " ".join(args.text) if args.text else sys.stdin.read()
-    m = client._call("POST", f"/api/channels/{ch['id']}/messages", json={"body": body, "thread_id": args.reply_to})
+    m = client._call("POST", f"/v1/node/channels/{ch['id']}/messages", json={"body": body, "thread_id": args.reply_to})
     print(f"posted [{m['id']}] in {ch['title']}")
 
 
@@ -611,7 +635,7 @@ def cmd_push(args) -> None:
         where = f", posted [{out['message_id']}]" if out.get("message_id") else ""
         print(f"\r{rel}: v{out['number']}{note} -> asset {out['asset_id']}{where}".ljust(60))
         if post and post.get("channel_id") and out.get("message_id"):
-            post = {"thread_id": client._call("GET", f"/api/messages/{out['message_id']}")["thread_id"]
+            post = {"thread_id": client._call("GET", f"/v1/node/messages/{out['message_id']}")["thread_id"]
                     or out["message_id"], "text": None}      # the rest of the files go in the same thread
     if not post:
         print("(published, not posted: add --thread <id>, or --channel '#…' --title '…', to post them)")
@@ -620,8 +644,8 @@ def cmd_push(args) -> None:
 def channel_id_for(client, ref: str) -> int:
     ref = ref.strip()
     if ref.startswith("@"):
-        return client._call("POST", "/api/dms", json={"handle": ref[1:]})["id"]
-    for c in client._call("GET", "/api/channels"):
+        return client._call("POST", "/v1/node/dms", json={"handle": ref[1:]})["id"]
+    for c in client._call("GET", "/v1/node/channels"):
         if c.get("name") == ref.lstrip("#").lower():
             return c["id"]
     raise SystemExit(f"no channel {ref}")
@@ -635,7 +659,7 @@ def cmd_sync(args) -> None:
     cfg = config.load()
     client = Client(cfg.server, cfg.token)
     if args.action == "list":
-        rows = client._call("GET", "/api/syncs")
+        rows = client._call("GET", "/v1/node/syncs")
         for s in rows:
             print(f"{s['id']:>3}  {s['path']:<40} → “{s['thread_title']}” (thread {s['thread_id']}) in "
                   f"{s['channel_title']}" + ("  [paused]" if s["paused"] else ""))
@@ -643,7 +667,7 @@ def cmd_sync(args) -> None:
             print("nothing is auto-synced: mb sync add <path> --channel '#scene' --title 'Renders'")
         return
     if args.action == "remove":
-        client._call("DELETE", f"/api/syncs/{args.target}")
+        client._call("DELETE", f"/v1/node/syncs/{args.target}")
         print(f"stopped sync {args.target}")
         return
     path = Path(args.target).expanduser()
@@ -661,7 +685,7 @@ def cmd_sync(args) -> None:
     else:
         raise SystemExit("where to: --thread <id>, or --channel '#…' [--title '…'] for a new thread")
     try:
-        s = client._call("POST", "/api/syncs", json=body)
+        s = client._call("POST", "/v1/node/syncs", json=body)
     except ServerError as e:
         raise SystemExit(str(e))
     print(f"sync {s['id']}: {s['path']} → “{s['thread_title']}” (thread {s['thread_id']}) in {s['channel_title']}")
