@@ -691,6 +691,169 @@ def cmd_sync(args) -> None:
     print(f"sync {s['id']}: {s['path']} → “{s['thread_title']}” (thread {s['thread_id']}) in {s['channel_title']}")
 
 
+class ProjectsClient:
+    """Projects on /v1 for `mb projects`, as a person or agent: nodes don't read projects, so this
+    takes a member's token (--token or $MB_TOKEN), not the machine's."""
+
+    def __init__(self, server: str, token: str, http=None):
+        import httpx
+
+        self.http = http or httpx.Client(base_url=server.rstrip("/"), timeout=60)
+        self.auth = {"Authorization": f"Bearer {token}"}
+        self._workspace = None
+
+    def call(self, method, url, ok=(200, 201), **kw):
+        r = self.http.request(method, url, headers={**self.auth, **kw.pop("headers", {})}, **kw)
+        if r.status_code not in ok:
+            try:
+                err = r.json().get("error") or {}
+            except ValueError:
+                err = {"message": r.text[:300]}
+            return r.status_code, err
+        return r.status_code, (r.json() if r.content else None)
+
+    def ws(self) -> str:
+        if self._workspace is None:
+            status, me = self.call("GET", "/v1/me")
+            if status != 200:
+                raise SystemExit(f"server: {me.get('message')}")
+            if not me["workspaces"]:
+                raise SystemExit("server: this token's member isn't in a workspace")
+            self._workspace = me["workspaces"][0]["id"]
+        return self._workspace
+
+
+# the first line of an exported file: which project (or the workspace) and revision it is, for
+# `mb projects apply`
+_REVISION_LINE = re.compile(r"^# mb: ([A-Z][A-Z0-9]{1,9}|workspace) revision (\d+)\b.*\n?")
+WORKSPACE = "workspace"
+
+
+def _with_revision(key: str, revision: int, text: str) -> str:
+    return f"# mb: {key} revision {revision} (mb projects apply sends it back; keep this line)\n{text}"
+
+
+def _file_url(client: ProjectsClient, key: str) -> str:
+    if key == WORKSPACE:
+        return f"/v1/workspaces/{client.ws()}/projects.toml"
+    return f"/v1/workspaces/{client.ws()}/projects/{key}/toml"
+
+
+def projects_export(client: ProjectsClient, key: str) -> str:
+    """A project's file, or the workspace file (key "workspace": teams, sprints, initiatives, kinds)."""
+    status, out = client.call("GET", _file_url(client, key))
+    if status != 200:
+        raise SystemExit(f"server: {out.get('message')}")
+    return _with_revision(WORKSPACE if key == WORKSPACE else out["project"], out["revision"], out["text"])
+
+
+def projects_apply(client: ProjectsClient, text: str, key: str | None = None, force: bool = False) -> tuple[str, str]:
+    """(the file as applied, with its new revision line; a summary). Problems and conflicts exit
+    with each listed: a file's lines are counted as you see them, revision line included."""
+    from . import projects as syntax
+
+    head = _REVISION_LINE.match(text)
+    body = text[head.end():] if head else text
+    shift = 1 if head else 0
+    workspace = key == WORKSPACE or bool(head and head.group(1) == WORKSPACE)
+    try:
+        if workspace:
+            syntax.parse_workspace(body)
+            key = WORKSPACE
+        else:
+            key = key or syntax.parse_project(body).project["key"]
+    except syntax.ProjectFileError as e:
+        raise SystemExit("\n".join(f"line {p.line + shift}, column {p.column}: {p.message}" for p in e.problems))
+    if head and head.group(1) != key:
+        raise SystemExit(f"this file was exported from {head.group(1)}, not {key}")
+    headers = {} if force or not head else {"If-Match": head.group(2)}
+    status, out = client.call("PUT", _file_url(client, key), json={"text": body}, headers=headers)
+    if status == 422:
+        probs = out.get("problems") or []
+        raise SystemExit("\n".join(f"line {p['line'] + shift}, column {p['column']}: {p['message']}" for p in probs)
+                         or f"server: {out.get('message')}")
+    if status == 409:
+        lines = [f"{c.get('ref')} {c.get('field')}: the file has {c.get('file')!r}, the board now has "
+                 f"{c.get('current')!r} (was {c.get('base')!r})" for c in out.get("conflicts") or []]
+        raise SystemExit("\n".join(lines + [f"Changed on the board since revision {head.group(2) if head else '?'}: "
+                                             f"export it again (mb projects export {key}) and redo your edit, "
+                                             f"or apply with --force to let the file win."]))
+    if status not in (200, 201):
+        raise SystemExit(f"server: {out.get('message')}")
+    ops = out.get("operations") or []
+    made = ", ".join(f"{ref} ({slug})" for slug, ref in (out.get("created") or {}).items() if ref)
+    kinds = ", ".join(f"{n} {op}" for op, n in sorted(_count(o.get("op") for o in ops).items()))
+    summary = (f"{key}: {kinds or 'nothing to change'}" + (f"; new: {made}" if made else "")
+               + f" (revision {out['revision']})")
+    return _with_revision(WORKSPACE if workspace else out["project"], out["revision"], out["text"]), summary
+
+
+def _count(xs) -> dict:
+    out: dict = {}
+    for x in xs:
+        out[x] = out.get(x, 0) + 1
+    return out
+
+
+def cmd_projects(args) -> None:
+    """Projects as TOML files (docs/dev/projects.md): export one, edit it, apply it back; check a file
+    without a server (CI, pre-commit); list the projects."""
+    from . import projects as syntax
+
+    if args.action == "check":
+        failed = False
+        for path in args.files:
+            text = Path(path).read_text()
+            head = _REVISION_LINE.match(text)
+            try:
+                if Path(path).name == "projects.toml":
+                    syntax.parse_workspace(text)
+                else:
+                    syntax.parse_project(text[head.end():] if head else text)
+                print(f"{path}: ok")
+            except syntax.ProjectFileError as e:
+                failed = True
+                for p in e.problems:
+                    print(f"{path}:{p.line + (1 if head else 0)}:{p.column}: {p.message}")
+        raise SystemExit(1 if failed else 0)
+
+    token = args.token or os.environ.get("MB_TOKEN")
+    if not token:
+        raise SystemExit("mb projects needs a person's or agent's token: --token or $MB_TOKEN "
+                         "(the machine's own token can't read projects)")
+    server = args.server or os.environ.get("MB_SERVER")
+    if not server:
+        from .agent import config
+        server = config.load().server
+    client = ProjectsClient(server, token)
+    if args.action == "list":
+        status, out = client.call("GET", f"/v1/workspaces/{client.ws()}/items", params={"level": "project",
+                                                                                       "limit": 500})
+        if status != 200:
+            raise SystemExit(f"server: {out.get('message')}")
+        for it in out["items"]:
+            print(f"{it['ref']:<8} {it['state']:<10} {it['title']}")
+    elif args.action == "export":
+        if not args.files:
+            raise SystemExit("mb projects export KEY [-o FILE]")
+        key = args.files[0]
+        text = projects_export(client, WORKSPACE if key.lower() == WORKSPACE else key.upper())
+        if args.output:
+            Path(args.output).write_text(text)
+            print(f"wrote {args.output}")
+        else:
+            sys.stdout.write(text)
+    elif args.action == "apply":
+        if not args.files:
+            raise SystemExit("mb projects apply FILE [--force]")
+        path = Path(args.files[0])
+        applied, summary = projects_apply(client, path.read_text(), force=args.force,
+                                          key=WORKSPACE if path.name == "projects.toml" else None)
+        if not args.no_write:
+            path.write_text(applied)
+        print(summary)
+
+
 def cmd_status(args) -> None:
     from .agent import config
     from .agent.client import Client
@@ -958,6 +1121,17 @@ def main(argv: list[str] | None = None) -> None:
     po.add_argument("--reply-to", type=int)
     po.add_argument("--token")
     po.set_defaults(func=cmd_post)
+
+    pj = sub.add_parser("projects", help="projects as TOML files: export, apply, check, list (docs/dev/projects.md)")
+    pj.add_argument("action", choices=["export", "apply", "check", "list"])
+    pj.add_argument("files", nargs="*", help="export: a project key (MB) or 'workspace'; apply: a file "
+                                             "(projects.toml is the workspace file); check: files")
+    pj.add_argument("-o", "--output", help="export: write to this file instead of stdout")
+    pj.add_argument("--force", action="store_true", help="apply: let the file win (no revision check; nothing dropped)")
+    pj.add_argument("--no-write", action="store_true", help="apply: don't write the applied file (refs, states) back")
+    pj.add_argument("--token", help="a person's or agent's token (default $MB_TOKEN)")
+    pj.add_argument("--server", help="core's URL (default $MB_SERVER, else this machine's agent.toml)")
+    pj.set_defaults(func=cmd_projects)
 
     va = sub.add_parser("vault", help="use a vault secret without seeing it")
     vsub = va.add_subparsers(dest="action", required=True)
