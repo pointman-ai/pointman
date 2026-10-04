@@ -14,7 +14,7 @@
 //! - **Runs:** done when the session goes idle after working (or idle 30 s without being seen
 //!   working, as the waker's grace), failed with a reason when refused or when the session closes
 //!   before it worked. Kept on disk, so a restarted node still finishes them.
-//! - **Sessions to core:** `POST /api/agent/resident` with every session, whenever one changes (core
+//! - **Sessions to core:** `POST /v1/node/agent/resident` with every session, whenever one changes (core
 //!   replaces its last report). A core without that endpoint (404) is carried on past.
 
 use std::collections::{BTreeMap, HashMap};
@@ -601,7 +601,7 @@ impl Waker {
         }
         let stream = self.stream.clone();
         tokio::spawn(async move {
-            jobs::patch(&stream, &format!("/api/runs/{run_id}"), &body, &format!("run {run_id}")).await
+            jobs::patch(&stream, &format!("/v1/node/runs/{run_id}"), &body, &format!("run {run_id}")).await
         });
     }
 
@@ -846,7 +846,7 @@ impl Waker {
             .collect();
         let body = serde_json::value::to_raw_value(&json!({"machine": self.opts.relay.machine, "sessions": sessions}))
             .expect("always encodes");
-        match self.stream.call("POST", "/api/agent/resident", &Map::new(), &BTreeMap::new(), Some(&body)).await {
+        match self.stream.call("POST", "/v1/node/agent/resident", &Map::new(), &BTreeMap::new(), Some(&body)).await {
             Ok(r) if r.status < 300 => {
                 debug!("told core about {} resident session(s)", views.len());
             }

@@ -44,7 +44,7 @@ it, rides on it.
 
 - `kinds`: the request kinds this node takes. Core sends it commands of those kinds only, so a new node
   can run beside the Python one and take over one job at a time. While it's connected, the Python node
-  on the same machine stops being given those kinds (`/api/requests/claim` leaves them out), so the two
+  on the same machine stops being given those kinds (`/v1/node/requests/claim` leaves them out), so the two
   never race for a job; when it disconnects, they go back to the Python node.
 - `extensions`: the extensions it runs and their state (`docs/dev/extensions.md`); `kinds` includes
   each running extension's command kinds.
@@ -89,8 +89,8 @@ is refused before the upgrade.
 ```
 
 - `id` is the request's id in core's log. Core marks it running and this node's before sending it,
-  exactly as `POST /api/requests/claim` does today.
-- The node does it and reports with calls to `PATCH /api/requests/{id}` (`progress`, then `done` or
+  exactly as `POST /v1/node/requests/claim` does.
+- The node does it and reports with calls to `PATCH /v1/node/requests/{id}` (`progress`, then `done` or
   `failed`), the endpoint the Python node already uses.
 - **Nothing is lost on a reconnect:** after `hello`, core sends again every command still running
   under this node's name. A node treats an `id` it has seen as the same job, not a new one.
@@ -116,7 +116,7 @@ is refused before the upgrade.
 ```
 
 - **cancel:** a job this node has was cancelled (from the phone, or by whoever asked for it). The node
-  stops it and reports it with `PATCH /api/requests/{id}`.
+  stops it and reports it with `PATCH /v1/node/requests/{id}`.
 - **update:** what the node takes changed without reconnecting, e.g. an extension started, stopped or
   failed. Either field may be left out. Core starts sending the new kinds' jobs at once.
 

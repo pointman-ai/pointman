@@ -518,10 +518,10 @@ async fn core_wakes_resident_agents_through_the_node() {
 
     // 1. no allowlist: refused, and the run fails with the reason
     send(10, "agent.wake", wake(100, 42, &scout, "new", "You are @scout"), "studio");
-    let r = patched(&mut core, "/api/requests/10").await;
+    let r = patched(&mut core, "/v1/node/requests/10").await;
     assert_eq!(r["status"], "failed");
     assert!(r["message"].as_str().unwrap().contains("allows no folders"), "{r}");
-    let run = patched(&mut core, "/api/runs/100").await;
+    let run = patched(&mut core, "/v1/node/runs/100").await;
     assert_eq!((run["status"].clone(), run["error"].clone()), (json!("failed"), r["message"].clone()));
 
     // 2. mb-node allow adds the root
@@ -590,10 +590,10 @@ async fn core_wakes_resident_agents_through_the_node() {
     for (id, params, machine, why) in refusals {
         let run_id = params["run_id"].as_i64().unwrap();
         send(id, "agent.wake", params, machine);
-        let r = patched(&mut core, &format!("/api/requests/{id}")).await;
+        let r = patched(&mut core, &format!("/v1/node/requests/{id}")).await;
         assert_eq!(r["status"], "failed", "{id}: {r}");
         assert!(r["message"].as_str().unwrap().contains(why), "{id}: {r}");
-        assert_eq!(patched(&mut core, &format!("/api/runs/{run_id}")).await["status"], "failed");
+        assert_eq!(patched(&mut core, &format!("/v1/node/runs/{run_id}")).await["status"], "failed");
     }
     assert_eq!(op(&sock, json!({"id": 1, "op": "session.list"})).await["sessions"], json!([]), "nothing started");
 
@@ -601,10 +601,10 @@ async fn core_wakes_resident_agents_through_the_node() {
     let prompt = "You are @scout on the Message Board. Reply to [1].";
     let t = Instant::now();
     send(20, "agent.wake", wake(120, 42, &scout, "new", prompt), "studio");
-    let r = patched(&mut core, "/api/requests/20").await;
+    let r = patched(&mut core, "/v1/node/requests/20").await;
     assert_eq!(r["status"], "done", "{r}");
     println!("agent.wake answered in {:.2} s (herdr started too)", t.elapsed().as_secs_f64());
-    let run = patched(&mut core, "/api/runs/120").await;
+    let run = patched(&mut core, "/v1/node/runs/120").await;
     assert_eq!(run, json!({"status": "done"}));
     println!("run done {:.2} s after the wake", t.elapsed().as_secs_f64());
     let launch: Value =
@@ -645,7 +645,7 @@ async fn core_wakes_resident_agents_through_the_node() {
     // 5. the sessions go to core (a core without the endpoint answers 404: carried on past)
     let said = core
         .seen(0, 10.0, |f| {
-            f["path"] == "/api/agent/resident"
+            f["path"] == "/v1/node/agent/resident"
                 && f["body"]["sessions"]
                     .as_array()
                     .is_some_and(|a| a.iter().any(|x| x["handle"] == "scout" && x["state"] == "idle"))
@@ -662,41 +662,41 @@ async fn core_wakes_resident_agents_through_the_node() {
     let herdr = Client::connect(SocketTarget::session(SESSION).unwrap()).await.unwrap();
     let text = "New on the Message Board for you: [9] reply from @james in thread 42.";
     send(21, "agent.prompt", json!({"run_id": 121, "handle": "scout", "thread": 42, "text": text}), "studio");
-    assert_eq!(patched(&mut core, "/api/requests/21").await["status"], "done");
-    assert_eq!(patched(&mut core, "/api/runs/121").await, json!({"status": "done"}));
+    assert_eq!(patched(&mut core, "/v1/node/requests/21").await["status"], "done");
+    assert_eq!(patched(&mut core, "/v1/node/runs/121").await, json!({"status": "done"}));
     let pane = status(&sock, "scout", 42).await["pane"].as_str().unwrap().to_string();
     screen_shows(&herdr, &pane, &format!("standin: prompt 2: {} chars, 1 lines", text.len())).await;
 
     // a prompt Claude Code would take as a slash command: refused, its run failed
     send(29, "agent.prompt", json!({"run_id": 129, "handle": "scout", "thread": 42, "text": "/clear"}), "studio");
-    assert!(patched(&mut core, "/api/requests/29").await["message"].as_str().unwrap().contains("can't start with"));
-    assert_eq!(patched(&mut core, "/api/runs/129").await["status"], "failed");
+    assert!(patched(&mut core, "/v1/node/requests/29").await["message"].as_str().unwrap().contains("can't start with"));
+    assert_eq!(patched(&mut core, "/v1/node/runs/129").await["status"], "failed");
 
     // 7. a wake for an open session, and a prompt for none: refused, their runs failed
     send(22, "agent.wake", wake(122, 42, &scout, "resume", "x"), "studio");
-    assert!(patched(&mut core, "/api/requests/22").await["message"].as_str().unwrap().contains("already open"));
-    assert_eq!(patched(&mut core, "/api/runs/122").await["status"], "failed");
+    assert!(patched(&mut core, "/v1/node/requests/22").await["message"].as_str().unwrap().contains("already open"));
+    assert_eq!(patched(&mut core, "/v1/node/runs/122").await["status"], "failed");
     send(23, "agent.prompt", json!({"run_id": 123, "handle": "scout", "thread": 99, "text": "x"}), "studio");
-    assert_eq!(patched(&mut core, "/api/requests/23").await["message"], "no session for @scout #99");
-    assert_eq!(patched(&mut core, "/api/runs/123").await["error"], "no session for @scout #99");
+    assert_eq!(patched(&mut core, "/v1/node/requests/23").await["message"], "no session for @scout #99");
+    assert_eq!(patched(&mut core, "/v1/node/runs/123").await["error"], "no session for @scout #99");
 
     // 8. agent.stop puts it away; core hears it's gone
     let mark = core.history.lock().unwrap().len();
     send(24, "agent.stop", json!({"handle": "scout", "thread": 42}), "studio");
-    assert_eq!(patched(&mut core, "/api/requests/24").await["status"], "done");
+    assert_eq!(patched(&mut core, "/v1/node/requests/24").await["status"], "done");
     assert_eq!(status(&sock, "scout", 42).await["state"], "missing");
-    core.seen(mark, 10.0, |f| f["path"] == "/api/agent/resident" && f["body"]["sessions"] == json!([]))
+    core.seen(mark, 10.0, |f| f["path"] == "/v1/node/agent/resident" && f["body"]["sessions"] == json!([]))
         .await
         .expect("a report without it");
 
     // 9. resumed: --resume with the same id
     send(25, "agent.wake", wake(125, 42, &scout, "resume", prompt), "studio");
-    assert_eq!(patched(&mut core, "/api/requests/25").await["status"], "done");
+    assert_eq!(patched(&mut core, "/v1/node/requests/25").await["status"], "done");
     let launch: Value =
         serde_json::from_str(&std::fs::read_to_string(scout.join(".standin-launch.json")).unwrap()).unwrap();
     let argv: Vec<String> = serde_json::from_value(launch["argv"].clone()).unwrap();
     assert!(argv.windows(2).any(|w| w[0] == "--resume" && w[1] == sid) && !argv.contains(&"--session-id".to_string()));
-    assert_eq!(patched(&mut core, "/api/runs/125").await["status"], "done");
+    assert_eq!(patched(&mut core, "/v1/node/runs/125").await["status"], "done");
 
     // a folder where Claude Code asks whether to trust it: the node answers nothing, the wake fails
     // saying why, and the session is put away
@@ -711,24 +711,24 @@ async fn core_wakes_resident_agents_through_the_node() {
     )
     .unwrap();
     send(30, "agent.wake", wake(130, 50, &asker, "new", prompt), "studio");
-    let r = patched(&mut core, "/api/requests/30").await;
+    let r = patched(&mut core, "/v1/node/requests/30").await;
     assert_eq!(r["status"], "failed", "{r}");
     assert!(r["message"].as_str().unwrap().contains("asked \"trust this folder\" at start"), "{r}");
-    assert_eq!(patched(&mut core, "/api/runs/130").await["status"], "failed");
+    assert_eq!(patched(&mut core, "/v1/node/runs/130").await["status"], "failed");
     assert_eq!(status(&sock, "scout", 50).await["state"], "missing");
 
     // 10. a session that closes before it works: its run fails
     send(26, "agent.wake", wake(126, 43, &scout, "new", "die"), "studio");
-    let r = patched(&mut core, "/api/requests/26").await;
+    let r = patched(&mut core, "/v1/node/requests/26").await;
     assert_eq!(r["status"], "failed", "{r}");
-    let run = patched(&mut core, "/api/runs/126").await;
+    let run = patched(&mut core, "/v1/node/runs/126").await;
     assert_eq!(run["status"], "failed");
     assert!(run["error"].as_str().unwrap().contains("closed"), "{run}");
 
     send(27, "agent.stop", json!({"handle": "scout", "thread": 42}), "studio");
-    patched(&mut core, "/api/requests/27").await;
+    patched(&mut core, "/v1/node/requests/27").await;
     send(28, "agent.stop", json!({"handle": "scout", "thread": 43}), "studio");
-    patched(&mut core, "/api/requests/28").await;
+    patched(&mut core, "/v1/node/requests/28").await;
 
     // 11. the log: who, where and why, never a prompt, a token or argv
     let log = node.log_text();

@@ -72,7 +72,7 @@ What it does:
   it up to 30 s. A call in flight when the stream drops fails (it may or may not have run, so it's
   never sent again by itself). A call's frame over 1 MiB isn't sent: core would close the whole stream
   for it (stream.md, "Limits"), so it's refused locally with 413.
-- **Commands.** Each is reported as the Python node's `_finish` does: `PATCH /api/requests/{id}`
+- **Commands.** Each is reported as the Python node's `_finish` does: `PATCH /v1/node/requests/{id}`
   with `status` (done or failed), `message` (at most 500 characters), `progress: 100` when done, and
   `result`. `node_ping` answers `"pong from <name>"` with `{"node", "version"}`. **Only the kinds
   the node declared run** (`--kinds`, or its last `update`): a command of any other kind is reported
@@ -85,7 +85,7 @@ What it does:
   does them with mb-vault's `jobs::run`, plugged into the stream through `jobs::Core` (one stream
   call per core call). The formats and files are the Python node's: the same key file, seals that
   either opens, and `.env` merging. At start it reads (or makes, owner-only) the key and sends its
-  public half once, as `setup_secrets` does: `PUT /api/agent/machine-key` with
+  public half once, as `setup_secrets` does: `PUT /v1/node/agent/machine-key` with
   `{machine, public_key, opens: ["v1", "age"]}`. It logs the key's fingerprint, and whether it's
   approved or how to approve it; never the key. Messages and errors never hold a value: mb-vault's
   never do, and a panic is reported only as "couldn't handle the secret". Each job runs on a blocking
@@ -241,14 +241,14 @@ The node's half of PRD step 2 (docs/dev/sessions.md, "Next: core wakes resident 
 - **The session's env:** `MB_RUN_ID`, and a PATH (herdr's panes start with a bare one): `~/.local/bin`,
   `/opt/homebrew/bin`, `/usr/local/bin` and the system's.
 - **Runs** (core makes them before it sends the command):
-  - Done (`PATCH /api/runs/{id}`, `{"status": "done"}`) when the session goes idle after it was seen
+  - Done (`PATCH /v1/node/runs/{id}`, `{"status": "done"}`) when the session goes idle after it was seen
     working, or after 30 s idle without being seen working (`wake.py`'s grace).
   - Failed with the reason when the command is refused, or when the session closes before it
     worked (after 5 s).
   - An `agent.prompt` for a run that's going on gives it another turn, done when that one is.
   - `agent.stop` ends a run still on that session (done if it had worked, else failed).
   - Runs are kept on disk (`<socket dir>/wakes.json`), so a restarted node still finishes them.
-  - Each command ends with `PATCH /api/requests/{id}`, done or failed with why.
+  - Each command ends with `PATCH /v1/node/requests/{id}`, done or failed with why.
 - **A wake for a session that's open** is refused ("already open: an open session gets
   agent.prompt"). Typing a whole wake prompt into it would arrive as a paste the model asks about.
   Core sends `agent.prompt` to an open session, and the next report corrects a core that thought it
@@ -258,7 +258,7 @@ The node's half of PRD step 2 (docs/dev/sessions.md, "Next: core wakes resident 
 - **A wake that meets a question at start** (the trust dialog, say) fails with the reason ("asked
   \"trust this folder\" at start, which the node doesn't answer: run claude in <folder> once
   yourself"), and its session is put away so it doesn't sit there blocking the next wake.
-- **Sessions to core:** `POST /api/agent/resident` with `{machine, sessions: [{handle, thread,
+- **Sessions to core:** `POST /v1/node/agent/resident` with `{machine, sessions: [{handle, thread,
   state, session_id, since, state_since}]}`.
   - Sent whenever a session's state or id changes, and again after a reconnect; nothing is sent
     while nothing changes. Only while the node takes `agent.wake`.
