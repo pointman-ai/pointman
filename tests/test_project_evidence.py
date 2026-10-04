@@ -76,3 +76,24 @@ def test_a_move_by_hand_closes_the_epic_too(env):
     make(c, james, level="task", title="Held one", parent="MB", held="waiting on James")
     with db.transaction(conn):
         assert apply(conn, 1, "branch.created", {"branch": "x"}, [Ref("MB-3", False)]) == []
+
+
+def test_a_task_closed_again_closes_its_reopened_epic_again(env):
+    c, james = env["client"], env["james"]
+    make(c, james, level="project", title="Message Board", key="MB")
+    make(c, james, level="epic", title="Projects", parent="MB")
+    make(c, james, level="task", title="Only task", parent="MB-1")
+    conn = db.connect(env["data"] / "board.db")
+    from messageboard.server import projects as pj
+
+    def close_task_and_tell_the_epic():
+        assert c.post(f"{BASE}/items/MB-2/moves", json={"to": "done"}, headers=james).status_code == 201
+        with db.transaction(conn):
+            return [(m["ref"], m["to"]) for m in after_move(conn, pj.item(conn, 1, "MB-2"))]
+
+    assert close_task_and_tell_the_epic() in ([("MB-1", "Done")], [])   # [] once the route calls after_move itself
+    assert state(c, james, "MB-1") == "Done"
+    for ref, to in (("MB-1", "Building"), ("MB-2", "In progress")):
+        assert c.post(f"{BASE}/items/{ref}/moves", json={"to": to}, headers=james).status_code == 201
+    close_task_and_tell_the_epic()
+    assert state(c, james, "MB-1") == "Done"

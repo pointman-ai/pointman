@@ -102,6 +102,6 @@ def after_move(conn, it: dict, by: int | None = None, depth: int = 0) -> list[di
     if open_children:
         return []
     parent = pj.item(conn, it["workspace_id"], it["parent_id"])
-    # keyed by this close, not the child: a child reopened and closed again counts again
+    # keyed by this close, not the child: a child reopened and closed again counts again (shipwright)
     return _record(conn, parent, "children.closed", {"key": f"item_{it['id']}@{it['closed_at']}", "title": it["title"]},
                    True, by, depth + 1)
