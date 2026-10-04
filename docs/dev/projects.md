@@ -260,10 +260,18 @@ x.linear.estimate_scale = "fibonacci"
   comments and order (tomlkit), so a person's comments survive the board adding refs.
 - **State is optional.** Leave it out and the board owns it (by evidence or by hand in the apps). Put
   it in and that counts as a manual move.
-- **Lossless.** Fields the file doesn't show (mirror ids, `x.*`, the evidence log) stay on the item.
-  Saving a file only changes what the file says. Unknown keys are kept, not dropped.
+- **Lossless.** Fields the file doesn't show (mirror ids, the evidence log) stay on the item, and
+  saving a file only changes what the file says. `x.<tool>` tables change only where the file sets
+  them, so leaving one out doesn't clear it.
+- **Strict.** An unknown table or field is an error, with a hint (`ownr` → "did you mean
+  'owner'?"). Fields of your own go under `x.<tool>`, which is kept as written.
 - **The canonical form is JSON** (the API). TOML is a view of it: parsing gives operations, and
   rendering gives the file back. Tests check the round trip both ways.
+- **The code:** `src/messageboard/projects/` is pure, with no database or routes. It has
+  `parse_project`, `parse_workspace`, `render_project` (tomlkit, comments kept), `diff` (three-way,
+  into create, update, move and drop operations, plus conflicts) and the words in `model.py`. The
+  tests are in `tests/test_projects_syntax.py`, and they parse this page's own TOML examples so the
+  spec and the code can't drift apart.
 - **Exports** go to the same words in each tool through `tracker.toml`. A sprint becomes a Linear
   cycle, a GitHub iteration or a Jira sprint, and an epic becomes a Linear parent issue, a Jira epic
   or a GitHub parent issue.
