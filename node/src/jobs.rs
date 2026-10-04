@@ -1,5 +1,5 @@
 //! Commands from core: jobs from its request log, done here and reported with
-//! `PATCH /api/requests/{id}` (stream.md, "command: jobs from core"); and cancels, which stop them.
+//! `PATCH /v1/node/requests/{id}` (stream.md, "command: jobs from core"); and cancels, which stop them.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -211,7 +211,7 @@ pub fn report_body(out: &Outcome) -> Value {
 /// PATCHes a job's end to core, trying again until it lands: the job isn't done twice (its id is
 /// seen), so its report has to get there. Setting the same status twice changes nothing in core.
 async fn report(stream: &Stream, id: i64, out: &Outcome) {
-    patch(stream, &format!("/api/requests/{id}"), &report_body(out), &format!("command {id}")).await;
+    patch(stream, &format!("/v1/node/requests/{id}"), &report_body(out), &format!("command {id}")).await;
 }
 
 /// A PATCH to core that has to land (a job's or a run's end): tried again until core answers, for
