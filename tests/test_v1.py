@@ -1130,7 +1130,8 @@ def test_who_still_calls_api(env):
     api_usage.flush(env["data"] / "board.db")
     calls = {(x["method"], x["route"], x["caller"]): x for x in c.get("/v1/workspaces/ws_1/api-calls",
                                                                      headers=james).json()}
-    me = next(v for k, v in calls.items() if k[1] == "/api/me")
+    # (by this test's own token: on Postgres a flush left running by an earlier test can land here too)
+    me = calls[("GET", "/api/me", "james")]
     assert me["count"] == 2 and me["kind"] == "app"
     assert any(k[1] == "/api/agent/heartbeat" and v["kind"] == "node" for k, v in calls.items())
     assert not any(k[1].startswith("/v1") for k in calls)

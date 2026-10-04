@@ -292,3 +292,19 @@ def test_an_epic_closes_with_its_last_task(env):  # noqa: F811
     at = r.json()["text"].index("[epic.projects]")
     assert 'state = "Done"' in r.json()["text"][at:r.json()["text"].index("[task.core-model]")]
     assert text  # (the first file, for reference)
+    # deleting an item takes its evidence with it
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        mb3 = conn.execute("SELECT id FROM items WHERE ref = 'MB-3'").fetchone()["id"]
+        epic = conn.execute("SELECT id FROM items WHERE ref = 'MB-1'").fetchone()["id"]
+        assert conn.execute("SELECT COUNT(*) FROM item_evidence WHERE item_id = ?", (epic,)).fetchone()[0] >= 1
+    finally:
+        conn.close()
+    assert c.delete(f"{BASE}/items/MB-3", headers=james).status_code == 204
+    assert c.delete(f"{BASE}/items/MB-2", headers=james).status_code == 204
+    assert c.delete(f"{BASE}/items/MB-1", headers=james).status_code == 204
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM item_evidence WHERE item_id IN (?, ?)", (mb3, epic)).fetchone()[0] == 0
+    finally:
+        conn.close()
