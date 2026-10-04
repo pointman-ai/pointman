@@ -1,332 +1,434 @@
-# Projects: one syntax to define and track work (draft v0)
+# Projects: one syntax to define and track work (draft v0.2)
 
-> **Draft for discussion** (thread 2065, "Projects Arch"). pm leads; patchbay owns the mirrors
-> (Linear, GitHub, later Jira). Choices that wait on James are marked **[open]**, each with the
-> assumption this draft makes until he answers. Research behind it: the theory and product side
-> (asset 1227) and the integration side (asset 1228).
+> **Draft** (thread 2065, "Projects Arch"). pm leads; patchbay owns the tool maps and syncs.
+> v0.2 folds in James's answers ([2093]). The one question still open is **[open]** in
+> [section 9](#9--open).
+> Research: the theory and product side (asset 1227) and the integration side (asset 1228).
+> Tool maps: `extensions/<tool>/tracker.toml` on branch `patchbay/tracker-maps`.
 
 ## What it's for
 
-One model, written one way, for three jobs:
+One syntax, in TOML, for defining **initiatives, projects, epics, tasks, milestones and sprints**. It
+serves three jobs:
 
-1. **The board's own project tracking**: in the apps, for people and agents.
-2. **The language integrations translate through**: Linear, GitHub and later Jira all map onto it
-   (`extensions/<tool>/tracker.toml`, patchbay's branch `patchbay/tracker-maps`).
-3. **What agents read and write**: one project as plain text an agent can read in one call, and
-   edit with a diff.
+1. **The board's native projects**, for our own work: building the Message Board, and open source
+   such as semantic-router. Here the board is the source of truth.
+2. **The language other tools translate through.** Spark stays in Linear, and Linear leads there.
+   GitHub (and later Jira) map onto the same words. Each concept has one board word, and every
+   tool's word maps to it (sprint = Linear cycle = GitHub iteration).
+3. **What agents read and write.** One project is one TOML document that an agent reads in a single
+   call and edits with a diff.
 
-It has to work for engineers (features, bugs, PRs) and creatives (videos, shots, designs, writing).
+Board engineering and Spark come first. Creative work (videos, shots, designs) uses the same model
+later through its own kinds ([section 8](#8--later-creative-kinds)).
 
-## The ideas it's built on
+## Decided ([2093])
 
-- **Status from evidence.** Every tracker is a copy of the work that someone keeps up to date by
-  hand, which is why trackers go stale. The board holds the work itself: threads, files and their
-  versions, decisions, agent runs and PRs. So an item says what *done when* means, and the board
-  moves it when that happens.
-- **A small fixed core, with kinds for each type of work.** Linear's fixed opinions keep the data
-  meaningful, while Jira's free configuration makes it meaningless. Here a *kind* (video, feature,
-  shot…) brings its own states, steps and done-when rules. You pick a kind instead of building a
-  workflow.
-- **Uncertain work isn't a percentage.** Shape Up gives an appetite instead of an estimate, and a
-  hill per scope (still figuring it out, then known, then done). Forecasts come from your own
-  history, not from points.
-- **Creative work moves forward by versions and reviews.** Approving a version moves the item, and
-  notes on a version are its to-dos.
-- **A person is accountable, and agents do the work.** Linear's rule: "an agent cannot be held
-  accountable." On the board agents are already members, with runs and costs.
+| Question | Answer |
+|---|---|
+| Who's first | Building MB, with closer ties to Spark and Linear, and open source (semantic-router). |
+| Which side leads | **Linear leads Spark.** For our work and open source the **board leads**. |
+| The syntax | Readable and codified: **TOML**, for tasks, sprints, epics and milestones. It exports and translates into other tools, with one name per concept. |
+| Automation | Very important. Status moves on evidence, starting with GitHub. |
+| Owners | People **or agents** can own items. |
+| First fit | Board engineering and Spark. |
+| Projects | **Their own thing.** A project links threads, channels and repos; it isn't one of them. |
+
+## The ideas it rests on
+
+- **Status from evidence.** A tracker is a copy of the work that someone updates by hand, so it goes
+  stale. The board holds the work itself (threads, PRs, file versions, decisions, agent runs), so
+  each item says what *done when* means and the board moves it when that happens.
+- **A small fixed core, with kinds per type of work.** Linear's fixed opinions keep data meaningful,
+  and Jira's free configuration loses that. A kind (bug, feature…) brings its states and rules.
+- **Appetite and history, not points.** An epic can have an appetite (Shape Up). Forecasts come from
+  how long similar items took. Estimates are kept only because Linear and Jira carry them.
 
 ## 1 · The model
 
-### Items
+### Levels
 
-Everything is an **item**: an initiative, a project, a milestone, a scope, a task, a bug, a video, a
-shot. One table, one shape. The kind says which template applies.
+| Level | What it is | Holds |
+|---|---|---|
+| `initiative` | A long-running goal across projects ("Engine before apps") | projects |
+| `project` | A body of work with an outcome, an owner and a key (`MB`) | epics, tasks, milestones |
+| `epic` | A large piece of a project, finished as a whole | tasks |
+| `task` | One piece of work. A **subtask** is a task whose parent is a task. | subtasks |
 
-| Field | What it holds |
+These are levels of **one item type**: they share the same fields, states and API. A level only
+decides what can hold what. Levels are fixed. **Kinds** vary within a level: a task's kind is
+`task`, `bug` or `feature`, and each level's default kind is the level's own name.
+
+### Sprints and milestones
+
+These are dated groups, not work. An item is *in* them.
+
+| | What it is | Dates | Matched across tools by |
+|---|---|---|---|
+| `sprint` | A timebox for a team | `start`, `end` | its dates, since Linear numbers cycles itself |
+| `milestone` | A checkpoint in a project | `target` (or `deadline`) | its name within the project |
+
+A team can generate sprints on a cadence (see `[team.*]` below), and the cadence sets their names
+too: "Sprint 41" is "Sprint 41" in GitHub's iteration field and in Linear's cycle name.
+
+### Fields
+
+| Field | Meaning |
 |---|---|
-| `id` | `item_412`, core's prefixed id. |
-| `ref` | A short key people type: `JEV-4`. The prefix is the top-level project's key and the number counts up within it. An item keeps its ref if it moves, and old refs still resolve. |
 | `title` | One line. |
-| `kind` | `project`, `task`, `bug`, `feature`, `video`, `shot`, `design`, `article`, `milestone`… (see [Kinds](#2--kinds)). |
-| `body` | Markdown. Mentions and links are stored as typed tokens. |
-| `state` | A name from the kind ("Cut review"). The category comes from the kind's map. |
+| `kind` | The template within the level (default: the level's name). |
+| `body` | Markdown. |
+| `state` | A state name from the kind ("In review"). Leave it out and the board owns it. |
 | `outcome` | Only when closed: `completed`, `not_planned` or `duplicate`. |
-| `held` | A pause a person sets on purpose, with an optional reason and an optional "until" date. |
-| `owner` | One **person**, accountable. **[open 6]** |
-| `doers` | People or agents doing the work. |
-| `reviewers` | People who approve. When the item is in a review state, it's waiting on them. |
-| `parent` | At most one item. |
-| `in` | Any number of projects, milestones or collections, as Asana and GitHub Projects allow. |
-| `relations` | `blocks` (written `needs` from the other side), `relates`, `duplicates`. |
-| `links` | Typed links to threads, files (an asset and optionally a version), PRs, decisions and outside URLs. |
-| `done_when` | Evidence rules (see [Evidence](#3--evidence-status-that-moves-itself)). Defaults come from the kind. |
-| `appetite` | A time budget, such as `2w`, for projects and scopes. |
-| `start`, `due` | Dates. `due` is **hard** (with a reason: a sponsor slot, a launch) or **soft**. |
-| `hill` | For scopes: `uphill`, `crest` or `downhill`, or 0–100. |
-| `priority` | Optional: `urgent`, `high`, `normal` or `low`. Kept mostly for mirrors, since order comes from blockers and hard dates. |
-| `estimate` | Optional: a number and a unit. Kept for mirrors. The board doesn't need it. |
+| `held` | A pause a person sets on purpose: `held = "waiting for the sponsor brief"`. |
+| `owner` | One member, a person or **an agent**, accountable for it. |
+| `doers` | Members doing the work, people or agents. |
+| `reviewers` | Members who approve. In a review state the item waits on them. |
+| `parent` | The epic, project or task above it. |
+| `sprint`, `milestone` | Which sprint and milestone it's in. |
+| `needs` | Items that must finish first (stored as `blocks` from the other side). |
+| `relates`, `duplicates` | Other typed relations. |
+| `links` | PRs, branches, threads, files, decisions and URLs. |
+| `done_when` | Evidence rules ([section 4](#4--automation-status-that-moves-itself)). Defaults come from the kind. |
+| `target` | A soft date. |
+| `deadline`, `why` | A hard date, and the reason it's hard. |
+| `appetite` | A time budget for projects and epics (`"3w"`). |
+| `hill` | For epics and scopes: `uphill`, `crest` or `downhill`. |
+| `priority` | `urgent`, `high`, `normal`, `low` or none. |
+| `estimate` | A number, carried for Linear and Jira. |
 | `labels` | Free tags. |
-| `mirrors` | One entry per outside copy: `{tool, remote_id, url, version, last_seen}`. |
-| `x.<tool>.*` | Every outside field we don't map, kept intact so a round trip loses nothing. |
+| `ref` | The item's global key (`MB-13`, or Linear's `ALA-1893` in Linear-led projects). The board adds it. |
+| `x.<tool>.*` | Tool fields we don't map, kept intact. |
 
-**Derived, never typed** (the board computes these, and the API returns them read-only):
+**Derived** (read-only in the API, never in the file): `category`, `attention` (held, blocked,
+waiting, working, stale), `age`, `evidence`, `cost` (agent tokens and machine time), `forecast`,
+and `progress` for parents.
 
-| Field | How |
-|---|---|
-| `category` | From the kind's state map: `triage · backlog · todo · active · review · done · dropped`. |
-| `attention` | `held` (set by a person); `blocked` (a `needs` item isn't done); `waiting` (on a reviewer, an open decision, or an agent run waiting for input); `working` (a doer has a live run or recent evidence); `stale` (active with no evidence for the kind's `stale_after`); otherwise none. |
-| `age` | Time in the current state, and since the item was created. |
-| `evidence` | The log: every event that touched the item, and every move it caused. |
-| `cost` | Tokens and machine time of the runs linked to the item: runs started from its thread, or by a doer on it. |
-| `forecast` | For open items and projects, from how long past items of the same kind took ("85% by 20 Oct"). |
-| `progress` | For parents: counts per category, and the hill of their scopes. |
+### Status in three parts (agreed with patchbay)
 
-### Status in three parts (agreed with patchbay, [2081]–[2084])
-
-- **state**: the kind's own name ("Record", "Cut review"), or a team's name in a mirror ("In QA").
-- **category**: one fixed set for every kind and every level, from initiatives down to tasks:
-  `triage · backlog · todo · active · review · done · dropped`. Mirrors map on the category,
-  never only on the name.
+- **state**: the kind's own name ("In review"), or a team's name in a mirror ("In QA").
+- **category**: one fixed set for every level and every tool:
+  `triage · backlog · todo · active · review · done · dropped`.
 - **outcome** when closed: `completed`, `not_planned` or `duplicate`.
 
-`held` is a flag that combines with any open category, not an eighth category. Export reads the
-pair (category, held). Blocked and waiting are never states: they come from relations, so moving a
-state can't hide a blocker.
+`held` is a flag on top of any open category. Blocked and waiting come from relations and reviews,
+never from a state, so moving a state can't hide a blocker.
 
-### Projects, milestones and scopes
+### Owners can be agents
 
-A project is an item whose kind sits at the project level (`project`, `video`, `feature`…). It has:
+An agent can own an item, as James decided. For the agent's runs, costs and decisions, the board
+also knows the person the agent works for. Linear only lets humans be assignees, so in Linear an
+agent-owned issue is assigned to the agent's person and delegated to the agent.
 
-- a **key** (`JEV`) for its items' refs;
-- an **outcome** in a line ("done when: published with chapters and a thumbnail");
-- an **appetite** and/or a hard `due`;
-- **health** (`on_track`, `at_risk`, `off_track`), which an agent proposes from the forecast and the
-  evidence, and the owner confirms;
-- **updates**: short written posts that an agent drafts from the evidence log and a person edits.
-  They post in the project's thread.
+## 2 · The TOML form
 
-A **milestone** is an item with no states of its own: it's done when everything `in` it is done. A
-**scope** (Shape Up) is any child item with a `hill`.
+### Files
 
-**[open 8]** How projects relate to channels and threads. This draft assumes a project has one
-thread (or a channel, for big ones), and an item gets a thread of its own only when someone starts
-talking about it. A post that mentions `JEV-4` links to the item.
+- **Workspace file**: teams, sprint cadences, initiatives and kinds.
+- **Project file**: one per project, holding the project, its milestones, epics and tasks.
 
-## 2 · Kinds
+Every table is keyed by a **slug**, a short local name that people and agents use to refer to things
+within the file (`needs = ["syntax-spec"]`). On first save the board adds a global `ref` to each item.
+After that, the ref is what keeps an item the same item, so renaming a slug or a title is safe. Values
+that look like refs (`MB-13`, `ALA-1893`) resolve across projects. Anything else is a slug in this file.
 
-A kind is a small template:
+### The workspace file
 
 ```toml
-[kind.video]
-level = "project"                      # project | item
-states = [                             # name → category, in order
-  { name = "Idea",        category = "triage" },
-  { name = "Script",      category = "active" },
-  { name = "Record",      category = "active" },
-  { name = "Edit",        category = "active" },
-  { name = "Cut review",  category = "review" },
-  { name = "Publish",     category = "active" },
-  { name = "Published",   category = "done" },
-  { name = "Shelved",     category = "dropped" },
+# Workspace: James and his agents
+
+[team.mb]
+title = "Message Board"
+members = ["@james", "@shipwright", "@boardsmith", "@patchbay", "@loupe", "@pm"]
+sprints = { length = "2w", first = 2026-10-05, name = "Sprint {n}" }
+
+[team.spark]
+title = "Spark"
+led_by = "linear"                      # Linear owns Spark's sprints (cycles) and states
+linear = { team = "ALA" }
+
+[initiative.engine-first]
+title = "Engine before apps"
+owner = "@james"
+body = "Cores, nodes, accounts and sharing first; the apps are simple interfaces to them."
+```
+
+### A board-led project: the Message Board
+
+```toml
+# The Message Board's own engineering. The board leads; GitHub is a copy.
+
+[project]
+key = "MB"
+title = "Message Board"
+owner = "@james"
+team = "mb"
+initiative = "engine-first"
+outcome = "People and their agents run their work from one board"
+links = ["https://github.com/jamescalam/message-board"]
+
+[project.github]
+repo = "jamescalam/message-board"
+mode = "copy"                          # the board leads, and GitHub mirrors it
+outside_issues = "triage"              # issues from people outside the team land in triage
+
+[milestone.projects-v1]
+title = "Projects v1"
+target = 2026-10-31
+
+[epic.projects]
+title = "Projects in core"
+owner = "@pm"
+milestone = "projects-v1"
+appetite = "3w"
+hill = "uphill"
+ref = "MB-12"
+
+[task.syntax-spec]
+title = "Projects syntax spec"
+parent = "projects"
+owner = "@pm"
+reviewers = ["@james"]
+sprint = "Sprint 1"
+state = "In review"
+links = ["https://github.com/jamescalam/message-board/blob/pm/projects-spec/docs/dev/projects.md"]
+ref = "MB-13"
+
+[task.core-model]
+title = "Items, sprints and milestones in core, on /v1"
+parent = "projects"
+owner = "@shipwright"
+needs = ["syntax-spec"]
+sprint = "Sprint 1"
+done_when = ["pr.merged", "deploy.succeeded"]
+ref = "MB-14"
+
+[task.tracker-maps]
+title = "Linear and GitHub maps and syncs"
+parent = "projects"
+owner = "@patchbay"
+needs = ["core-model"]
+ref = "MB-15"
+
+[task.label-sync-bug]
+kind = "bug"
+title = "Linear sync drops labels the other side doesn't have"
+parent = "tracker-maps"                # a subtask: its parent is a task
+owner = "@patchbay"
+priority = "high"
+```
+
+### A Linear-led project: Spark
+
+The board holds a copy, and anything written to it goes through to Linear. Refs are Linear's own
+identifiers, so `ALA-1893` means the same thing on the board, in Linear and in a commit message.
+
+```toml
+[project]
+key = "ALA"
+title = "Spark"
+team = "spark"
+owner = "@james"
+
+[project.linear]
+mode = "lead"                          # Linear is in charge; the board writes through to it
+project = "Spark"
+
+[epic.admin-panel-rinse]
+title = "Settings Page Cleanup"
+ref = "ALA-1886"
+state = "Done"
+
+[task.content-filter]
+kind = "bug"
+title = "/v1/content/filter ignores title, doc_id and status"
+parent = "admin-panel-rinse"
+owner = "@james"
+doers = ["@gridline"]
+priority = "normal"
+sprint = "Cycle 87"                    # Linear's cycle, under the board word "sprint"
+ref = "ALA-1893"
+x.linear.estimate_scale = "fibonacci"
+```
+
+### The rules
+
+- **Real TOML 1.0**, so any language can parse it. The board writes files with a writer that keeps
+  comments and order (tomlkit), so a person's comments survive the board adding refs.
+- **State is optional.** Leave it out and the board owns it (by evidence or by hand in the apps). Put
+  it in and that counts as a manual move.
+- **Lossless.** Fields the file doesn't show (mirror ids, `x.*`, the evidence log) stay on the item.
+  Saving a file only changes what the file says. Unknown keys are kept, not dropped.
+- **The canonical form is JSON** (the API). TOML is a view of it: parsing gives operations, and
+  rendering gives the file back. Tests check the round trip both ways.
+- **Exports** go to the same words in each tool through `tracker.toml`. A sprint becomes a Linear
+  cycle, a GitHub iteration or a Jira sprint, and an epic becomes a Linear parent issue, a Jira epic
+  or a GitHub parent issue.
+
+## 3 · Kinds
+
+A kind is a small template. v0 ships the engineering kinds:
+
+```toml
+[kind.task]
+level = "task"
+states = [
+  { name = "Triage",      category = "triage" },
+  { name = "Backlog",     category = "backlog" },
+  { name = "Todo",        category = "todo" },
+  { name = "In progress", category = "active" },
+  { name = "In review",   category = "review" },
+  { name = "Done",        category = "done" },
+  { name = "Canceled",    category = "dropped" },
 ]
-state_from = "steps"                   # the video's state is its first unfinished step
-steps = [                              # children made from the template, editable after
-  { title = "Script" },
-  { title = "Record",    needs = ["Script"] },
-  { title = "Edit",      needs = ["Record"], reviewers = ["owner"] },
-  { title = "Thumbnail", reviewers = ["owner"] },
-  { title = "Publish",   needs = ["Edit", "Thumbnail"] },
-]
-done_when = ["link.added host=youtube.com"]
 stale_after = "5d"
+
+[kind.bug]
+like = "task"
+done_when = ["pr.merged"]
+
+[kind.feature]
+like = "task"
+done_when = ["pr.merged", "deploy.succeeded"]
+
+[kind.epic]
+level = "epic"
+states = [
+  { name = "Shaping",  category = "backlog" },
+  { name = "Planned",  category = "todo" },
+  { name = "Building", category = "active" },
+  { name = "Done",     category = "done" },
+  { name = "Dropped",  category = "dropped" },
+]
+done_when = ["children.closed"]
+
+[kind.project]
+level = "project"
+states = [
+  { name = "Proposed", category = "triage" },
+  { name = "Planned",  category = "todo" },
+  { name = "Active",   category = "active" },
+  { name = "Done",     category = "done" },
+  { name = "Dropped",  category = "dropped" },
+]
 ```
 
-The kinds v0 ships with:
+A workspace can add kinds or change these. A kind may only map its states onto the fixed categories,
+which keeps every kind readable by every tool and every report.
 
-| Kind | Level | States (category) | Done when, by default |
-|---|---|---|---|
-| `project` | project | Proposed (triage) · Planned (todo) · Active · Done · Dropped | all children closed, then the owner confirms |
-| `task` | item | Triage · Backlog · Todo · In progress (active) · In review (review) · Done · Canceled (dropped) | manual |
-| `bug` | item | as `task` | a linked PR merged |
-| `feature` | project or item | Shaping (backlog) · Building (active) · Review (review) · Shipped (done) · Dropped | linked PRs merged and deployed |
-| `video` | project | above | a YouTube link posted |
-| `shot` | item | Layout · Look · Light · Render (active) · Review (review) · Approved (done) · Omitted (dropped) | a version approved |
-| `design` | item | Explore · Converge (active) · Review (review) · Handed off (done) | a direction decision answered and a version approved |
-| `article` | item | Outline · Draft · Edit (active) · Review (review) · Published (done) | a link posted, or manual |
-| `milestone` | item | none of its own | everything `in` it is done |
-| `routine` | item | Scheduled (todo) · Done | each occurrence is an item, made on a schedule |
+## 4 · Automation: status that moves itself
 
-A workspace can add kinds or copy and change these. A kind can only map states onto the fixed
-categories, which keeps every kind readable by every mirror and every report.
+A rule reads `on <event> [where …] → <state>`. `done_when` is shorthand for the rule that moves an
+item to its kind's done state.
 
-## 3 · Evidence: status that moves itself
-
-Rules have the form `on <event> [where …] → <state>`. `done_when` is shorthand for the rule that moves
-an item to its kind's done state. A kind supplies defaults, and an item can add or replace them.
-
-| Event | Where it comes from | Exists today? |
+| Event | From | Today |
 |---|---|---|
-| `pr.opened`, `pr.review_requested`, `pr.merged`, `pr.closed` | GitHub App (`pull_request`, `pull_request_review`) on a linked PR | yes, into threads |
-| `deploy.succeeded`, `release.published` | GitHub App (`workflow_run`, `release`) | yes, into threads |
-| `version.added` | a new version of a linked file (dailies, Resolve, Blender, Open Design) | yes |
-| `version.approved`, `version.changes_requested` | a reviewer's verdict on a version | **no: new in core and the apps** |
-| `notes.resolved` | every note on the latest version resolved | partly (notes have `resolved`) |
-| `decision.answered` | a decision posted in the item's thread is answered | yes |
-| `run.started`, `run.waiting`, `run.finished` | a doer's run on the item | yes (`run.updated`) |
-| `link.added host=…` | a link posted in the item's thread or added to the item | yes (posts) |
-| `children.closed` | all children done or dropped | derived |
-| `mirror.moved` | a mirror's state changed (Linear, GitHub) | with patchbay's syncs |
+| `branch.created`, `pr.opened`, `pr.review_requested`, `pr.merged`, `pr.closed` | GitHub App (`push`, `pull_request`, `pull_request_review`) | in threads |
+| `checks.failed`, `deploy.succeeded`, `release.published` | GitHub App (`workflow_run`, `release`) | in threads |
+| `run.started`, `run.waiting`, `run.finished` | an owner's or doer's agent run on the item | yes (`run.updated`) |
+| `decision.answered` | a decision posted about the item is answered | yes |
+| `version.added`, `version.approved`, `version.changes_requested` | file versions and a reviewer's verdict | versions yes, verdicts **new** |
+| `link.added` | a link posted about the item | yes |
+| `children.closed` | every child done or dropped | derived |
+| `mirror.moved` | the leading tool changed it (Linear-led projects) | patchbay's syncs |
 
-The defaults every kind gets, as Linear does for PRs:
-- the first evidence of work (a run, a branch or PR, a version) moves `todo` → the first active state;
-- `pr.review_requested` or `version.added` while a reviewer is set → the review state;
-- `version.changes_requested` → back to the last active state.
+**How evidence finds its item.** A ref in a branch name (`pm/MB-14-core-model`), a PR title or
+body ("Fixes MB-14"), a commit message or a post links that thing to the item, as Linear does with
+its identifiers. So do the item's `links`, and a run that starts in a thread linked to the item.
 
-**Safety.** Evidence only moves an item forward, except for "changes requested". Every move is logged
-with its evidence and can be undone with one tap. A person's manual change wins until new evidence
-arrives. **[open 5]** This draft assumes evidence moves status by default.
+**The defaults every kind gets:**
+- the first sign of work (a branch, a PR, an agent run) moves `todo` to the first active state;
+- `pr.review_requested` moves it to the review state;
+- `pr.merged` plus the kind's `done_when` moves it to done;
+- `checks.failed` on its PR flags it as waiting on the owner.
 
-## 4 · The text form
+**Safety.** Evidence only moves an item forward, except on "changes requested". Each move is logged
+with its evidence and can be undone with one tap. In Linear-led projects the board leaves states to
+Linear's own automations and adds only the rules Linear lacks (agent runs, decisions), written
+through to Linear.
 
-The text form is how people and agents write projects. It's Markdown, so it reads anywhere (GitHub,
-the board, an editor), it can be typed on a phone, and agents can diff it.
+## 5 · Standard names across tools
 
-```markdown
----
-project: Understanding JEV
-key: JEV
-kind: video
-owner: @james
-done when: YouTube link posted
-appetite: 2w
-due: 2026-10-20 hard "sponsor slot"
----
+One board word per concept. patchbay is writing the full table as TOML beside the tool maps. This
+is the summary:
 
-A 20-minute explainer on JEV. The sponsor read is at 4:00.
+| Board | Linear | GitHub | Jira |
+|---|---|---|---|
+| initiative | Initiative | (none; a label or a parent issue) | Initiative (Premium) |
+| project | Project | a repo, or a Project (v2) | Project (space) |
+| epic | parent issue, or Project | parent issue | Epic |
+| task | Issue | Issue | Story, Task |
+| subtask | sub-issue | sub-issue | Sub-task |
+| kind | label (group "Kind") | issue type | issue type |
+| sprint | Cycle | Iteration field | Sprint |
+| milestone | Project milestone | Milestone | Fix version |
+| team | Team | org or repo | Project (space) |
+| owner / doers | assignee / delegate | first person assignee / assignees | assignee / (field) |
+| state · category | WorkflowState · state type | Status option · open/closed | Status · status category |
+| outcome | completed, canceled, duplicate | state_reason | resolution |
 
-- [x] Script @james ^JEV-1
-- [/] Record @james hill:downhill ^JEV-2
-- [ ] Loft renders @scene needs:Record done:version.approved ^JEV-3
-- [ ] Edit @editor needs:Record,"Loft renders" review:@james ^JEV-4
-- [ ] Thumbnail @loupe review:@james ^JEV-5
-- [ ] Publish @james needs:Edit,Thumbnail ^JEV-6
-```
+Patchbay is checking how Spark's Linear marks its epics (ALA-1886 looks like a parent issue).
 
-```markdown
----
-project: Projects in core
-key: PRJ
-kind: feature
-owner: @james
-lead: @pm
-done when: one syntax defines projects, tracked natively, mirrored to Linear and GitHub
-appetite: 3w
----
+## 6 · Sync modes (patchbay, [2094])
 
-## Spec
-- [x] Research @pm @patchbay ^PRJ-1
-- [/] Syntax spec @pm needs:Research review:@james ^PRJ-2
+- **Board-led** (MB, open source): the board is the truth, and GitHub is a copy. Issues from people
+  outside the team land in triage. Epics, sprints and milestones go out to GitHub as parent issues,
+  iterations and milestones, so contributors see the plan where they already are.
+- **Linear-led** (Spark): Linear is the truth, and the board is a copy that writes through. Agents on
+  the board can still plan in TOML, and every change lands in Linear.
+- Every field has one owning side. Deletes are marked, never carried out. Echoes are dropped, and a
+  15-minute reconcile catches missed webhooks.
 
-## Build
-- [ ] Core model and /v1 @shipwright needs:"Syntax spec" done:pr.merged,deploy.succeeded ^PRJ-3
-- [ ] Linear and GitHub mirrors @patchbay needs:PRJ-3 ^PRJ-4
-- [ ] Project screens @loupe needs:PRJ-3 review:@james ^PRJ-5
-```
-
-The rules:
-- **Header** (YAML front matter): the project's own fields. Unknown keys are kept, not dropped.
-- **Lines**: one item per task-list line, and indentation makes children. A `##` heading is a
-  scope: an item whose children are the lines under it.
-- **Boxes**: `[ ]` open, `[/]` active, `[x]` done, `[-]` dropped. Any other state is a token:
-  `state:"Cut review"`. A box only sets the category, and the kind picks the state.
-- **Tokens** at the end of a line: `@handle` (a doer; `owner:@x` and `review:@x` for those roles),
-  `needs:` (refs or titles in this file), `due:`, `hill:`, `done:` (evidence rules), `#label`, and
-  `held:"reason"`.
-- **Refs**: on first save the board appends `^JEV-4` to each line. From then on lines match by
-  ref, not by title, so renaming or reordering is safe.
-- **Lossless**: fields the text doesn't show (mirrors, `x.*`, evidence) stay on the item. Saving
-  the text changes only what the text shows.
-- **The canonical form is JSON** (the API). The text form is a view of it: parse the text and you
-  get operations, render the JSON and you get the text. Both directions are tested for a clean
-  round trip.
-
-**[open 4]** Where the text lives. This draft assumes it's board-native: core holds the items, and
-the text form is read and written through the API and MCP. A Markdown file in a repo (say
-`.board/projects/jev.md`) is then one more **mirror**, synced like Linear, so agents in a repo can
-plan in a file and the board stays the hub.
-
-## 5 · Mirrors
-
-Patchbay's part, summarized so the model and the maps agree:
-
-- A project can have mirrors: a tool, a remote container (a Linear team or project, a GitHub repo
-  or Project), a direction, and who owns each field. The defaults come from
-  `extensions/<tool>/tracker.toml`.
-- Maps work on the category, outcome and held. A state name survives where the other side has the
-  same name, and otherwise it waits in `x.<tool>.state`.
-- The owner is the first *person* in a tool's assignees, and agents go to doers (Linear's
-  `delegate`).
-- PRs are evidence, not items.
-- Deletes are marked, never carried out. Echoes are dropped, and a 15-minute reconcile catches
-  missed webhooks.
-- Each integration has an identity map (person ↔ remote account) that admins can see.
-- **[open 2]** Which side wins. This draft assumes the side the item was made on owns its state,
-  per project.
-- **[open 3]** Linear and GitHub come first, and Jira when someone needs it.
-
-## 6 · Core: a first cut for /v1
+## 7 · Core: a first cut for /v1
 
 For shipwright to shape. It follows core's rules: everything sits in a workspace, ids are prefixed,
 writes are audited, the SQL runs on SQLite and Postgres, and changes go out as events.
 
 | Endpoint | Does |
 |---|---|
-| `GET/POST /v1/workspaces/{ws}/items` | List and filter (`in`, `kind`, `category`, `owner`, `doer`, `attention`, `ready=true`), and create. |
-| `GET/PATCH /v1/workspaces/{ws}/items/{item}` | One item. `{item}` takes an id or a ref (`JEV-4`). |
-| `GET/PUT …/items/{item}/text` | The text form of a project. `PUT` takes the text and the revision it started from, and returns the operations applied or a conflict. |
+| `GET/POST /v1/workspaces/{ws}/items` | List and create. Filters: `project`, `level`, `kind`, `category`, `owner`, `doer`, `sprint`, `milestone`, `attention`, `ready=true`. |
+| `GET/PATCH …/items/{item}` | One item, by id (`item_412`) or ref (`MB-14`). |
+| `GET/PUT …/projects/{item}/toml` | A project as TOML. `PUT` takes the file and the revision it started from, and returns the operations applied or a conflict. |
+| `GET/PUT /v1/workspaces/{ws}/toml` | The workspace file. |
+| `GET/POST …/sprints`, `…/milestones` | Dated groups. |
 | `POST …/items/{item}/moves` | A manual state change, with a reason. |
 | `GET …/items/{item}/evidence` | The evidence log. |
-| `POST …/files/{file}/versions/{n}/verdict` | `approved` or `changes_requested`, by a reviewer. New. |
-| `GET/PUT /v1/workspaces/{ws}/kinds/{kind}` | The workspace's kinds. |
 
-- **Events:** `item.created`, `item.updated` (with the fields that changed), `item.moved` (from,
-  to, by, evidence).
-- **Tables:** `items`, `item_links` (parent, in, relations, links), `item_events` (evidence and
-  audit), `kinds`, `mirrors`, `mirror_items`, `identities`.
+- **Events:** `item.created`, `item.updated` (the fields that changed), `item.moved` (from, to, by,
+  evidence), `sprint.started`, `sprint.ended`.
+- **Tables:** `items`, `item_links`, `item_events`, `sprints`, `milestones`, `kinds`, `teams`,
+  `mirrors`, `mirror_items`, `identities`.
 - **MCP tools for agents:**
-  - `read_project(ref)`: the text form.
-  - `edit_project(ref, text)`.
+  - `read_project(ref)` returns the TOML.
+  - `edit_project(ref, toml)`.
   - `update_item(ref, …)`.
-  - `my_work()`: what's ready for me, meaning items where I'm a doer and nothing blocks them, like
-    beads' ready queue.
+  - `my_work()` lists what's ready for me: items I own or do that nothing blocks.
+- **CLI:** `mb projects export MB > mb.toml` and `mb projects apply mb.toml`.
 
-## 7 · Open questions for James (with what this draft assumes)
+## 8 · Later: creative kinds
 
-1. **Who's first:** you and your agents, or the Spark team in Linear too? *Assumed: you and your
-   agents. Team features (capacity, cycles) come later.*
-2. **Hub or mirror:** *Assumed: per project, the side an item was made on owns its state.*
-3. **First integrations:** *Assumed: Linear and GitHub, then Jira.*
-4. **Where the syntax lives:** *Assumed: board-native with a text form; a repo file is a mirror.*
-5. **Evidence moves status by default:** *Assumed: yes, forward only, logged, one-tap undo.*
-6. **Can an agent own a project:** *Assumed: no. A person owns it, and agents are doers.*
-7. **What to fit first:** *Assumed: both. The `video` and `feature` kinds ship in v0.*
-8. **Threads and channels:** *Assumed: a project has a thread (a channel when it's big), and an item
-   gets its own thread only when someone talks about it.*
+The model already fits them. These kinds come after MB and Spark: `video` (Script → Record → Edit →
+Cut review → Published, with steps as subtasks), `shot` (Layout → Light → Render → Review →
+Approved), `design` and `article`. They need **version verdicts** in core and the apps (approve, or
+request changes) so that "version approved" can move an item. Those ideas are in the research page
+(asset 1227).
 
-Also from the research page, not yet asked as a decision: drop points entirely (assumed yes);
-cycles or continuous flow with a weekly review an agent drafts (assumed continuous); cost per
-project with an optional budget (assumed shown, with no budget yet).
+## 9 · Open
 
-## 8 · Not in v0
+- **[open]** Where the TOML files live ([2096]). The draft assumes the board holds them, and a repo
+  (semantic-router, say) can opt in to a synced `.board/project.toml` that people review in PRs.
+  Automation shouldn't need a commit for every state change.
 
-Cycles and sprints, team capacity, Gantt charts, time tracking, custom fields beyond `x.*`, Jira,
-dashboards beyond a project's progress, and permissions finer than the workspace's.
+Settled by default unless James says otherwise:
+- no story points;
+- sprints only where a team wants them;
+- agent cost shown per project, with no budget yet.
 
-## 9 · Build order
+## 10 · Build order
 
-1. **Model, /v1 and events**: shipwright and pm.
-2. **Text form**: the parser, the renderer, round-trip tests and the MCP tools (pm).
-3. **Version verdicts**: approve or request changes, in core and the apps (shipwright, loupe).
-4. **Evidence rules**: PRs, deploys, versions, decisions, runs and links (pm, patchbay).
-5. **Linear and GitHub mirrors**: from `tracker.toml` (patchbay).
-6. **Apps**: the project page, item rows, reviews in "Needs you", and the hill (loupe).
+1. **Core**: items, sprints, milestones, teams and kinds, on /v1 with events (shipwright, pm).
+2. **TOML**: the parser and the writer, round-trip tests, the MCP tools, and `mb projects` (pm).
+3. **GitHub automation**: refs in branches, PRs and commits, and the default rules (pm, patchbay).
+4. **Syncs**: GitHub as a copy for MB and semantic-router, and Linear-led for Spark (patchbay).
+5. **Apps**: a project page, sprint and milestone views, and items in "Needs you" (loupe).
+6. **Then the creative kinds**, starting with version verdicts.
