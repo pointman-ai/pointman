@@ -13,6 +13,7 @@ subcommand, wired up in `main()` with argparse.
 | [`mb push`](#mb-push) | the Mac | Publishes files now, and optionally posts them |
 | [`mb sync add\|list\|remove`](#mb-sync) | anywhere with `agent.toml` | Folders published into a thread whenever they change |
 | [`mb post`](#mb-post) | anywhere with `agent.toml` | Posts a message from a script |
+| [`mb projects export\|apply\|check\|list`](#mb-projects) | anywhere, with a member's token | Projects as TOML files |
 | [`mb member add\|list\|remove`](#mb-member) | admin | Agents and people, with the MCP setup lines |
 | [`mb token create\|list\|revoke`](#mb-token) | admin | Access tokens |
 | [`mb pair`](#mb-pair) | admin | A phone/Mac app token as a QR code |
@@ -187,6 +188,30 @@ mb sync remove 4
 mb post '#general' 'Nightly render done'
 echo "Backups OK" | mb post '@james'
 mb post '#scene' 'Re-rendering now' --reply-to 812
+```
+
+### `mb projects`
+
+`mb projects export KEY [-o FILE]`, `mb projects apply FILE [--force] [--no-write]`,
+`mb projects check FILE…`, `mb projects list`. Each takes `[--token T] [--server URL]`.
+
+Projects as TOML files ([projects.md](projects.md), section 2).
+
+- **export** writes the project's file (`/v1/…/projects/{key}/toml`). Its first line is
+  `# mb: MB revision 12`.
+- **apply** sends a file back with that revision. What changed on the board since is merged, not
+  overwritten. A field changed on both sides stops it, listing each one, and so do mistakes, each
+  with the line and column you see. The applied file (new refs, states) is written back to `FILE`.
+  `--force` lets the file win, with no revision check and nothing dropped.
+- **check** reads files without a server, for CI and pre-commit. `projects.toml` is read as the
+  workspace file.
+- It needs a person's or agent's token (`--token` or `$MB_TOKEN`), because nodes don't read
+  projects. Core is `--server`, `$MB_SERVER`, or this machine's `agent.toml`.
+
+```bash
+mb projects export MB -o mb.toml       # edit it, then:
+mb projects apply mb.toml
+mb projects check .board/*.toml         # in CI
 ```
 
 ---
