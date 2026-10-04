@@ -527,11 +527,12 @@ def undo(conn, workspace_id: int, move_id: int, by: int | None) -> int:
 
 
 def delete(conn, it: dict, by_principal) -> None:
-    """Gone for good, with its moves, people and relations (owners and admins only; audited)."""
+    """Gone for good, with its moves, evidence, people and relations (owners and admins only; audited)."""
     if conn.execute("SELECT 1 FROM items WHERE parent_id = ?", (it["id"],)).fetchone():
         raise ProjectError("it has items under it: move or delete those first")
     for sql in ("DELETE FROM item_people WHERE item_id = ?", "DELETE FROM item_links WHERE item_id = ? OR target_id = ?",
-                "DELETE FROM item_moves WHERE item_id = ?", "DELETE FROM items WHERE id = ?"):
+                "DELETE FROM item_moves WHERE item_id = ?", "DELETE FROM item_evidence WHERE item_id = ?",
+                "DELETE FROM items WHERE id = ?"):
         conn.execute(sql, (it["id"],) * sql.count("?"))
     audit.by(conn, by_principal, "item.delete", f"item_{it['id']}", {"ref": it["ref"], "title": it["title"]},
              it["workspace_id"])

@@ -15,13 +15,18 @@ from datetime import datetime
 from pathlib import PurePosixPath
 
 import anyio
+from fastapi import Response
 from jsonschema import Draft202012Validator
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import avatars, board, charts, db, decisions, design, github_app, node_binding, pins, sessions, spawning, splits, vault
+from . import audit, avatars, board, charts, db, decisions, design, github_app, node_binding, pins, sessions, spawning, splits, vault
 from . import search as hybrid
+from .v1 import common as v1common
+from .v1 import items as v1items
+from .v1 import project_files as v1files
+from .v1.models import ItemChanges, NewItem, NewMove, ProjectFileIn
 from . import telemetry as telemetry_board
 from . import usage as telemetry
 
@@ -100,7 +105,7 @@ REPORT_WAIT = float(env("REPORT_WAIT", "4"))
 # rather than go out as @claude. Reading needs no one, so those calls carry on regardless.
 SURE_WAIT = float(env("SURE_WAIT", "30"))
 READ_ONLY = {"read_thread", "read_channel", "get_message", "search", "list_channels", "list_members",
-             "who_is_available", "get_asset", "get_profile", "list_syncs", "usage"}
+             "who_is_available", "get_asset", "get_profile", "list_syncs", "usage", "read_project"}
 
 MAIN_ROLES = ("video", "image", "audio", "usdz", "document", "preview", "poster", "thumb")
 
@@ -1526,6 +1531,148 @@ def build(ctx) -> MCPServer:
             elif result:
                 out.append(f"result: {json.dumps(result)[:800]}")
             return "\n".join(out)
+
+    # ------------------------------------------------------------ projects (docs/dev/projects.md)
+    # Thin over /v1's item routes (v1/items.py), so an agent and an app take the same path.
+
+    def workspace_of(conn, p) -> v1common.Workspace:
+        """The caller's own workspace (audit.workspace_of: their first)."""
+        row = conn.execute("""SELECT w.id, w.slug, w.name, m.role FROM workspaces w JOIN workspace_members m
+                              ON m.workspace_id = w.id AND m.member_id = ? WHERE w.id = ?""",
+                           (p.member_id, audit.workspace_of(conn, p.member_id))).fetchone()
+        if row is None:
+            raise ToolError("you're not a member of this workspace")
+        return v1common.Workspace(row["id"], row["slug"], row["name"], row["role"])
+
+    def v1call(fn, **args):
+        try:
+            return fn(**args)
+        except v1common.ApiError as e:
+            more = getattr(e, "more", None) or {}
+            lines = [e.message]
+            for prob in more.get("problems") or ():
+                lines.append(f"- line {prob['line']}, column {prob['column']}: {prob['message']}")
+            for c in more.get("conflicts") or ():
+                lines.append(f"- {c.get('ref')} {c.get('field')}: you wrote {c.get('file')!r}, the board now has "
+                             f"{c.get('current')!r} (was {c.get('base')!r})")
+            if more.get("revision") is not None:
+                lines.append(f"Read the project again (revision {more['revision']}) and redo your change.")
+            raise ToolError("\n".join(lines)) from None
+        except ValueError as e:                  # a model that didn't validate
+            raise ToolError(str(e)) from None
+
+    def item_line(i: dict) -> str:
+        bits = [f"{i['ref'] or i['id']} · {i['state']} · {i['title']}"]
+        if i["kind"] not in (i["level"],):
+            bits[0] += f" [{i['kind']}]"
+        if i.get("owner"):
+            bits.append(f"owner @{i['owner']}")
+        if i.get("doers"):
+            bits.append("doers " + ", ".join("@" + d for d in i["doers"]))
+        if i.get("needs"):
+            bits.append("needs " + ", ".join(i["needs"]))
+        if i.get("deadline"):
+            bits.append(f"deadline {i['deadline']}" + (f" ({i['why']})" if i.get("why") else ""))
+        elif i.get("target"):
+            bits.append(f"target {i['target']}")
+        if i.get("sprint"):
+            bits.append(i["sprint"])
+        if i.get("attention"):
+            bits.append(", ".join(i["attention"]))
+        return " · ".join(bits)
+
+    @mcp.tool()
+    async def my_work(context: Context, project: str | None = None) -> str:
+        """Open project items you own or do (initiatives, projects, epics, tasks), ready ones first.
+        project: a key (MB) to see only that one. Change one with update_item."""
+        async with session(context) as (conn, p, url):
+            w = workspace_of(conn, p)
+            page = v1call(v1items.list_items, project=project, level=None, kind=None, category=None, owner=None,
+                          doer=None, sprint=None, milestone=None, parent=None, ready=None, mine=True, after=None,
+                          limit=200, w=w, p=p, c=conn)
+            items = [i.model_dump() for i in page.items if i.category not in ("done", "dropped")]
+            if not items:
+                return "Nothing open is yours" + (f" in {project}." if project else ".")
+            ready = [i for i in items if i["ready"]]
+            rest = [i for i in items if not i["ready"]]
+            out = []
+            if ready:
+                out += ["Ready:"] + [f"- {item_line(i)}" for i in ready]
+            if rest:
+                out += ["Waiting, blocked or held:"] + [f"- {item_line(i)}" for i in rest]
+            return "\n".join(out)
+
+    @mcp.tool()
+    async def add_item(project: str, title: str, context: Context, level: str = "task", kind: str | None = None,
+                       parent: str | None = None, owner: str | None = None, doers: list[str] | None = None,
+                       reviewers: list[str] | None = None, needs: list[str] | None = None,
+                       sprint: str | None = None, milestone: str | None = None, priority: str | None = None,
+                       target: str | None = None, deadline: str | None = None, why: str | None = None,
+                       body: str | None = None, labels: list[str] | None = None) -> str:
+        """Add an epic or task to a project. project: its key (MB). parent: the epic or task it goes
+        under (a ref like MB-12), else the project. kind: task, bug or feature for tasks. owner and
+        doers: handles; an agent can own work. Dates are YYYY-MM-DD (deadline is hard: say why)."""
+        async with session(context) as (conn, p, url):
+            w = workspace_of(conn, p)
+            new = v1call(NewItem, level=level, title=title, kind=kind, parent=parent or project, owner=owner,
+                         doers=doers or [], reviewers=reviewers or [], needs=needs or [], sprint=sprint,
+                         milestone=milestone, priority=priority, target=target, deadline=deadline, why=why,
+                         body=body, labels=labels or [])
+            made = v1call(v1items.new_item, body=new, idempotency_key=None, w=w, p=p, c=conn)
+            return f"Added {item_line(made)}"
+
+    @mcp.tool()
+    async def update_item(ref: str, context: Context, changes: dict | None = None, state: str | None = None,
+                          reason: str | None = None, outcome: str | None = None) -> str:
+        """Change a project item. ref: MB-14 (or its id). changes: fields to set, e.g. {"owner": "pm",
+        "doers": ["shipwright"], "priority": "high", "target": "2026-10-31", "needs": ["MB-12"]}; null
+        clears one. state: move it to a state of its kind ("In review") or a category ("done"), with a
+        reason; when closing, outcome is completed, not_planned or duplicate. Every move is logged."""
+        if not changes and not state:
+            raise ToolError("nothing to change: give changes, a state, or both")
+        async with session(context) as (conn, p, url):
+            w = workspace_of(conn, p)
+            if changes:
+                body = v1call(ItemChanges.model_validate, obj=changes)
+                v1call(v1items.edit_item, item=ref, body=body, if_match=None, w=w, p=p, c=conn)
+            moved = ""
+            if state:
+                move = v1call(NewMove, to=state, reason=reason, outcome=outcome)
+                m = v1call(v1items.move_item, item=ref, body=move, idempotency_key=None, w=w, p=p, c=conn)
+                moved = (f" (moved {m['from_state']} → {m['to_state']}; undo: "
+                         f"POST /v1/workspaces/{v1common.encode('workspace', w.id)}/moves/{m['id']}/undo)")
+            now = v1call(v1items.get_item, item=ref, w=w, p=p, c=conn).model_dump()
+            return f"{item_line(now)}{moved}"
+
+    @mcp.tool()
+    async def read_project(key: str, context: Context) -> str:
+        """A whole project as its TOML file (docs/dev/projects.md): the project, its milestones, epics
+        and tasks with their states, owners, doers, needs and refs. key: MB. Change it with
+        edit_project, passing back the revision on the first line."""
+        async with session(context) as (conn, p, url):
+            w = workspace_of(conn, p)
+            f = v1call(v1files.get_project_file, key=key, response=Response(), w=w, p=p, c=conn)
+            return f"# {f.project} · revision {f.revision}\n{f.text}"
+
+    @mcp.tool()
+    async def edit_project(key: str, text: str, context: Context, revision: int | None = None) -> str:
+        """Change a project by sending back its whole TOML file, edited (read it with read_project).
+        revision: the one read_project gave, so what changed on the board since is kept rather than
+        overwritten (leave it out only for a new project: then the file wins and nothing is dropped).
+        Add items as new [task.<slug>] tables, change fields, set a state to move one, or take an item
+        out to drop it. A new key makes a new project. Answers with the file as applied, new refs
+        filled in."""
+        async with session(context) as (conn, p, url):
+            w = workspace_of(conn, p)
+            body = v1call(ProjectFileIn, text=text)
+            out = v1call(v1files.put_project_file, key=key, body=body, response=Response(),
+                         if_match=None if revision is None else str(revision), w=w, p=p, c=conn)
+            out = out if isinstance(out, dict) else out.model_dump()
+            ops = out.get("operations") or []
+            done = ", ".join(sorted({o.get("op", "?") for o in ops})) or "nothing to change"
+            made = ", ".join(f"{r} ({s})" for s, r in (out.get("created") or {}).items() if r)
+            return (f"Applied to {out['project']}: {len(ops)} change(s) ({done})"
+                    + (f"; new: {made}" if made else "") + f". Revision {out['revision']}:\n{out['text']}")
 
     # ------------------------------------------------------------ GitHub (github_app.py)
 
