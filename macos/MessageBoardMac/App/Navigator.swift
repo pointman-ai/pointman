@@ -48,7 +48,7 @@ final class Navigator {
             if let focus { show(thread: focus) } else { thread = nil; detailPath = [] }
         case .thread(let id, let focus):
             show(thread: id, focus: focus)
-        case .asset, .message, .profile:
+        case .asset, .message, .profile, .doc:
             detailPath.append(route)
         case .folder, .requests:
             break
@@ -63,6 +63,10 @@ final class Navigator {
 
     /// messageboard://… links: files, threads and channels open here; anything else isn't ours.
     func handle(_ url: URL) -> Bool {
+        if let page = Docs.page(for: url) {              // our docs, rendered in the app
+            open(.doc(page))
+            return true
+        }
         guard var route = AppModel.route(for: url) else { return false }
         // messageboard://asset/12?thread=40: step through the thread's files from there
         if case .asset(let id, let seek, let version, nil) = route,

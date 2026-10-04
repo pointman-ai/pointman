@@ -1,3 +1,4 @@
+import SafariServices
 import SwiftUI
 
 struct PairingRequest: Identifiable {
@@ -10,6 +11,7 @@ struct PairingRequest: Identifiable {
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @State private var pairing: PairingRequest?
+    @State private var reading: ReadingLink?
 
     var body: some View {
         Group {
@@ -43,10 +45,15 @@ struct RootView: View {
         .tint(Color("AccentColor"))
         // links inside messages (messageboard://asset/…) open in the app, in the current tab
         .environment(\.openURL, OpenURLAction { url in
+            if let page = Docs.page(for: url) {           // our docs, rendered in the app
+                reading = ReadingLink(url: page)
+                return .handled
+            }
             guard let route = AppModel.route(for: url) else { return .systemAction }
             model.open(route)
             return .handled
         })
+        .fullScreenCover(item: $reading) { SafariView(url: $0.url).ignoresSafeArea() }
     }
 }
 
@@ -136,6 +143,7 @@ struct RouteView: View {
         case .channel(let id, let focus): CategoryView(channelId: id, focus: focus)
         case .thread(let id, let focus): ThreadView(threadId: id, focus: focus)
         case .message(let id): MessageAttachmentsView(messageId: id)
+        case .doc(let url): SafariView(url: url).ignoresSafeArea()
         }
     }
 }
@@ -157,4 +165,25 @@ struct SettingsButton: View {
         Button(action: showSettings) { Image(systemName: "gearshape") }
             .accessibilityLabel("Settings")
     }
+}
+
+/// A doc to read in the app.
+struct ReadingLink: Identifiable {
+    let url: URL
+    var id: String { url.absoluteString }
+}
+
+/// Safari's in-app view: our docs on Spacesheep, rendered, with a sign-in that lasts (and Google's
+/// sign-in allowed, which a plain web view isn't).
+struct SafariView: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> SFSafariViewController {
+        let safari = SFSafariViewController(url: url)
+        safari.dismissButtonStyle = .close
+        safari.preferredControlTintColor = UIColor(named: "AccentColor")
+        return safari
+    }
+
+    func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
 }

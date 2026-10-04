@@ -195,6 +195,45 @@ enum Integrations {
     }
 }
 
+/// Under a design's card, and on its page: "Open in Claude" (or Figma), where the design itself
+/// lives. It opens in the browser, which has your claude.ai login (Claude Design, 868 [1827]).
+struct WorkLink: View {
+    let url: URL
+    let label: String
+
+    var body: some View {
+        Link(destination: url) {
+            Label(label, systemImage: "arrow.up.right.square").font(.subheadline.weight(.medium))
+        }
+        .buttonStyle(.borderless)
+        .accessibilityIdentifier("work-link")
+        #if os(macOS)
+        .clickable()
+        .help(url.absoluteString)
+        #endif
+    }
+}
+
+/// "Can make designs": beside an agent in the @ list and on its profile (Claude Design, [1763]).
+struct DesignerMark: View {
+    var label = false
+
+    var body: some View {
+        if label {
+            HStack(spacing: Space.xs) {
+                Image(systemName: "paintpalette")
+                Text("Can make designs")
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            .accessibilityElement(children: .combine)
+        } else {
+            Image(systemName: "paintpalette").font(.caption2).foregroundStyle(.secondary)
+                .accessibilityLabel("can make designs")
+                .help("Can make designs with Claude Design")
+        }
+    }
+}
+
 struct IntegrationRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(AppModel.self) private var model

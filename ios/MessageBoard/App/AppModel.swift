@@ -14,6 +14,7 @@ enum Route: Hashable {
     case thread(Int, focus: Int? = nil)      // a thread's posts (focus: one of them)
     case message(Int)                        // every attachment of one post
     case profile(String)                     // someone's profile and posts (by handle)
+    case doc(URL)                            // one of our docs, rendered (Support/Docs.swift)
 }
 
 #if os(iOS)

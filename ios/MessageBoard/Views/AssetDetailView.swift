@@ -376,6 +376,9 @@ struct AssetDetailView: View {
 
     private var menu: some View {
         Menu {
+            if let link = version?.link {                 // a design: where it lives (Open in Claude)
+                Link(destination: link.url) { Label(link.label, systemImage: "arrow.up.right.square") }
+            }
             if let v = version, let main = mainFile(v) {
                 if offline {
                     Button { Task { await MediaCache.shared.removeOffline(main); offline = false; show("Removed offline copy") } } label: {

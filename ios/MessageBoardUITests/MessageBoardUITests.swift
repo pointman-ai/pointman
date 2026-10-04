@@ -572,6 +572,35 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "working-3-typing-again")
     }
 
+    /// A link to one of our docs opens in the app, in Safari's in-app view, rather than on GitHub
+    /// (James, 868 [1922]). Needs a thread with a post linking docs/dev/apps.md (DAILIES_THREAD).
+    func testDocLinkOpensInTheApp() throws {
+        let app = try launch(["-DailiesThread", env["DAILIES_THREAD"] ?? "1"])
+        let link = app.links.matching(NSPredicate(format: "identifier CONTAINS 'docs/dev/apps.md'")).firstMatch
+        XCTAssertTrue(scroll(app, to: link), "the doc's link in the thread")
+        link.tap()
+        let close = app.buttons["Close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 10), "the doc opens in the app, with Close")
+        sleep(2)
+        shot(app, "doc-in-app")
+        close.tap()
+        XCTAssertTrue(link.waitForExistence(timeout: 5), "back in the thread")
+    }
+
+    /// Claude Design (868 [1919]): a design's card has "Open in Claude" under it, and an agent that
+    /// can make designs says so on its profile. Needs a thread (DAILIES_THREAD) whose file's version
+    /// has a link, and an agent @scene that's resident.
+    func testDesignLinkAndDesigner() throws {
+        let app = try launch(["-DailiesThread", env["DAILIES_THREAD"] ?? "1"])
+        let link = app.links["work-link"].exists ? app.links["work-link"] : app.descendants(matching: .any)["work-link"]
+        XCTAssertTrue(scroll(app, to: link), "Open in Claude under the design")
+        shot(app, "design-1-card")
+        app.open(URL(string: "messageboard://member/scene")!)
+        let mark = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Can make designs'")).firstMatch
+        XCTAssertTrue(mark.waitForExistence(timeout: 10), "the profile says it can make designs")
+        shot(app, "design-2-profile")
+    }
+
     /// Tables in a thread, at the default text size and the largest (where each row stacks).
     /// Needs a thread whose posts have markdown tables (DAILIES_THREAD).
     func testTablesInAThread() throws {

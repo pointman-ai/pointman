@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		014A6D2F319450759BBCDDFC /* ScreenCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35765EBF765E722B695DF7C6 /* ScreenCache.swift */; };
 		0CC94F7325DF24B21D6BA37C /* Format.swift in Sources */ = {isa = PBXBuildFile; fileRef = D41A2A41E766F3AB66127BFC /* Format.swift */; };
+		0E233E80BAA81E73AD040398 /* Docs.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF210EDF3E0F439BC7795B94 /* Docs.swift */; };
 		1577022E32D034D516BC0416 /* Estimate.swift in Sources */ = {isa = PBXBuildFile; fileRef = C449D392857B4AD77CE23D52 /* Estimate.swift */; };
 		19B837D882699DCF47348529 /* Commands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F40EEBA03BAEA2998285292 /* Commands.swift */; };
 		225F757540114304BAF7F604 /* Types.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B1559D0C8511D067501AA3B /* Types.swift */; };
@@ -156,6 +157,7 @@
 		A8D57DA946C96A4472004C7B /* NotificationActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationActions.swift; sourceTree = "<group>"; };
 		AA9897CEE415E117C9ACB71F /* Perf.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Perf.swift; sourceTree = "<group>"; };
 		ACB77576D42DDCC6D4576603 /* Types+Components+Schemas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Types+Components+Schemas.swift"; sourceTree = "<group>"; };
+		AF210EDF3E0F439BC7795B94 /* Docs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Docs.swift; sourceTree = "<group>"; };
 		AF919DEEDD1AF995C0CDDE48 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		B43F2D6EA7D4770930FBF175 /* PostTables.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostTables.swift; sourceTree = "<group>"; };
 		B5E789BFBA58E36DD36F9ECA /* SplitView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplitView.swift; sourceTree = "<group>"; };
@@ -315,6 +317,7 @@
 			children = (
 				4F40EEBA03BAEA2998285292 /* Commands.swift */,
 				6FFAE2F57D79DD8A2380641E /* DecisionCard.swift */,
+				AF210EDF3E0F439BC7795B94 /* Docs.swift */,
 				C449D392857B4AD77CE23D52 /* Estimate.swift */,
 				D41A2A41E766F3AB66127BFC /* Format.swift */,
 				F8B4EB4391B7AB89F1F9863E /* GitHub.swift */,
@@ -550,6 +553,7 @@
 				750978050952706A4F496762 /* Client.swift in Sources */,
 				19B837D882699DCF47348529 /* Commands.swift in Sources */,
 				77D6BE5DF75E55D59EEBD501 /* DecisionCard.swift in Sources */,
+				0E233E80BAA81E73AD040398 /* Docs.swift in Sources */,
 				1577022E32D034D516BC0416 /* Estimate.swift in Sources */,
 				0CC94F7325DF24B21D6BA37C /* Format.swift in Sources */,
 				5FFAEE837BCAEB0CCDACEF92 /* GitHub.swift in Sources */,

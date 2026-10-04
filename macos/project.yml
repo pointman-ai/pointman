@@ -91,6 +91,8 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Integrations.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/Docs.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/GitHub.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/LivePosts.swift

@@ -353,6 +353,10 @@ struct AssetDetailView: View {
 
     private var menu: some View {
         Menu {
+            if let link = version?.link {                 // a design: where it lives (Open in Claude)
+                Link(link.label, destination: link.url)
+                Divider()
+            }
             if let v = version, let main = mainFile(v) {
                 Button("Quick Look") { Task { await preview(main) } }
                 Button("Save As…") { Task { await saveAs(main) } }

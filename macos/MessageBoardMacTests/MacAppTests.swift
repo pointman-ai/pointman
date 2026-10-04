@@ -1833,3 +1833,28 @@ final class V1ThreadTests: XCTestCase {
         return out
     }
 }
+
+/// Our docs open in the app as their rendered pages (Support/Docs.swift; James, 868 [1922]).
+final class DocsTests: XCTestCase {
+    private func page(_ s: String) -> String? { Docs.page(for: URL(string: s)!)?.absoluteString }
+
+    func testDocLinksBecomeTheirPages() {
+        XCTAssertEqual(page("https://github.com/jamescalam/message-board/blob/main/docs/dev/apps.md"),
+                       "https://spacesheep.dev/@james/message-board-apps")
+        XCTAssertEqual(page("https://github.com/jamescalam/message-board/blob/main/docs/dev/arch-prd.md#extensions"),
+                       "https://spacesheep.dev/@james/message-board-arch-prd#extensions")
+        XCTAssertEqual(page("https://github.com/jamescalam/message-board/blob/main/docs/dev/README.md"),
+                       "https://spacesheep.dev/@james/message-board-docs")
+        XCTAssertEqual(page("https://spacesheep.dev/@james/message-board-tonight"), "https://spacesheep.dev/@james/message-board-tonight")
+    }
+
+    func testEverythingElseOpensAsBefore() {
+        XCTAssertNil(page("https://github.com/jamescalam/message-board/blob/main/docs/dev/extensions.md"))   // no page yet
+        XCTAssertNil(page("https://github.com/jamescalam/message-board/blob/main/src/messageboard/server/app.py#L10"))
+        XCTAssertNil(page("https://github.com/jamescalam/message-board/commit/0231e99"))
+        XCTAssertNil(page("https://github.com/someone/else/blob/main/docs/dev/apps.md"))
+        XCTAssertNil(page("http://spacesheep.dev/@james/x"))                                    // not https
+        XCTAssertEqual(page("https://github.com/jamescalam/message-board/blob/main/docs/dev/apps.md#L12-L20"),
+                       "https://spacesheep.dev/@james/message-board-apps")                      // lines, not a heading
+    }
+}

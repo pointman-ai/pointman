@@ -342,7 +342,10 @@ struct AttachmentsView: View {
     var body: some View {
         let atts = message.attachments
         if atts.count == 1, let only = atts.first {
-            AttachmentLink(attachment: only, message: message) { AttachmentCard(attachment: only) }
+            VStack(alignment: .leading, spacing: Space.s) {
+                AttachmentLink(attachment: only, message: message) { AttachmentCard(attachment: only) }
+                if let link = only.version?.link { WorkLink(url: link.url, label: link.label) }
+            }
         } else {
             let shown = Array(atts.prefix(8))
             let extra = message.attachmentCount - shown.count
@@ -796,6 +799,7 @@ struct MentionSuggestions: View {
                 Avatar(member: c.member, size: 22)
                 Text("@\(c.handle)").font(.callout.weight(.semibold))
                 MentionStatus(candidate: c)
+                if model.members.first(where: { $0.handle == c.handle })?.designs == true { DesignerMark() }
                 Text(detail(c)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 0)
             }

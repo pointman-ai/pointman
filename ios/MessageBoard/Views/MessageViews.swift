@@ -352,9 +352,12 @@ struct AttachmentsView: View {
     var body: some View {
         let atts = message.attachments
         if atts.count == 1, let only = atts.first {
-            NavigationLink(value: only.route(in: message)) { AttachmentCard(attachment: only) }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("attachment-\(only.asset.id)")
+            VStack(alignment: .leading, spacing: Space.s) {
+                NavigationLink(value: only.route(in: message)) { AttachmentCard(attachment: only) }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("attachment-\(only.asset.id)")
+                if let link = only.version?.link { WorkLink(url: link.url, label: link.label) }
+            }
         } else {
             let shown = Array(atts.prefix(6))
             let extra = message.attachmentCount - shown.count
@@ -654,6 +657,7 @@ struct MentionSuggestions: View {
                     HStack(spacing: 5) {
                         Text("@\(c.handle)").font(.subheadline.weight(.semibold))
                         statusBadge(c)
+                        if model.members.first(where: { $0.handle == c.handle })?.designs == true { DesignerMark() }
                     }
                     Text(detail(c)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }

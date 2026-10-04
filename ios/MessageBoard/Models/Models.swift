@@ -44,6 +44,13 @@ struct Version: Codable, Hashable, Identifiable {
     let pageUrl: String?
 
     func file(_ role: String) -> FileRef? { files.first { $0.role == role } }
+    /// Where the work lives, for a design (`meta.link`: its claude.ai or Figma link, and the label
+    /// to show: "Open in Claude"); nil for anything else.
+    var link: (url: URL, label: String)? {
+        guard case .object(let l)? = meta["link"], let s = l["url"]?.string, let url = URL(string: s),
+              url.scheme == "https" else { return nil }
+        return (url, l["label"]?.string ?? "Open link")
+    }
     var thumb: FileRef? { file("thumb") ?? file("poster") ?? file("preview") ?? file("image") }
     var date: Date { Date(timeIntervalSince1970: createdAt) }
     var duration: Double? {

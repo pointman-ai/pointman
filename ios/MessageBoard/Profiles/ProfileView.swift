@@ -68,6 +68,7 @@ struct ProfileView: View {
                 Text(m.name).font(.title2.bold())
                 Text("@\(m.handle)").foregroundStyle(.secondary)
                 Text(kind(m)).font(.caption).foregroundStyle(.secondary)
+                if m.designs == true { DesignerMark(label: true) }
             }
         }
         .padding(.vertical, 4)
