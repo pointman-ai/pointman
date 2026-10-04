@@ -168,7 +168,7 @@ def test_editing_deleting_reactions_and_dms(env):
     # a DM says who it's with
     c.post("/api/dms", json={"handle": "scene"}, headers=james)
     dm = next(ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json() if ch["kind"] == "dm")
-    assert dm["members"] == ["scene"]
+    assert [m["handle"] for m in dm["members"]] == ["scene"]
 
 
 def test_decisions_inbox_needs_you_and_read(env):
@@ -720,7 +720,7 @@ def test_channels_dms_renaming_pins_and_commands(env):
     assert ch.status_code == 201 and ch.json()["name"] == "lookdev" and ch.json()["kind"] == "channel"
     assert c.post("/v1/workspaces/ws_1/channels", json={"name": "lookdev"}, headers=james).status_code == 400
     dm = c.post("/v1/workspaces/ws_1/dms", json={"with": ["scene"]}, headers=james).json()
-    assert dm["kind"] == "dm" and dm["members"] == ["scene"]
+    assert dm["kind"] == "dm" and [m["handle"] for m in dm["members"]] == ["scene"]
     assert c.post("/v1/workspaces/ws_1/dms", json={"with": ["scene"]}, headers=james).json()["id"] == dm["id"]
     assert c.post("/v1/workspaces/ws_1/dms", json={"with": ["nobody"]}, headers=james).status_code == 404
     t = c.post(f"/v1/workspaces/ws_1/channels/{ch.json()['id']}/threads", json={"title": "Grade", "text": "warm?"},
@@ -862,3 +862,48 @@ def test_jobs_for_machines(env):
     assert len(events) == 4 and all(e["job"]["id"] == job["id"] for e in events)    # asked, taken, progress, cancelled
     assert events[-1]["job"]["status"] == "cancelled"
     assert all(j["kind"] != "agent.wake" for j in c.get("/v1/workspaces/ws_1/jobs", headers=james).json()["items"])
+
+
+def test_the_thread_screen_and_profiles(env):
+    c, james, scene = env["client"], env["james"], env["scene"]
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
+                   if ch["name"] == "general")
+    t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Long", "text": "post 0"},
+               headers=james).json()
+    ids = [c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": f"post {i}"}, headers=scene).json()["id"]
+           for i in range(1, 6)]
+    # newest first: a long thread opens on its latest posts, and pages back
+    page = c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", params={"order": "newest", "limit": 2},
+                 headers=james).json()
+    assert [x["text"] for x in page["items"]] == ["post 5", "post 4"]
+    back = c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts",
+                 params={"order": "newest", "limit": 10, "after": page["next"]}, headers=james).json()
+    assert [x["text"] for x in back["items"]] == ["post 3", "post 2", "post 1", "post 0"] and back["next"] is None
+    # one post by id, with its thread
+    one = c.get(f"/v1/workspaces/ws_1/posts/{ids[2]}", headers=james).json()
+    assert one["post"]["text"] == "post 3" and one["thread"]["id"] == t["id"]
+    # who's in the thread now, kept current by events
+    start = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]
+    conn = db.connect(env["data"] / "board.db")
+    from messageboard.server import board
+    scene_id = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+    board.in_thread(conn, scene_id, int(ids[0][5:]), "reading")
+    got = c.get(f"/v1/workspaces/ws_1/threads/{t['id']}", headers=james).json()
+    assert [(x["member"]["handle"], x["state"], x["doing"]) for x in got["present"]] == [("scene", "active", "reading")]
+    ev = [e for e in c.get("/v1/workspaces/ws_1/events", params={"after": start}, headers=james).json()["items"]
+          if e["type"] == "thread.present"]
+    assert ev and ev[0]["thread"] == t["id"] and ev[0]["present"][0]["member"]["handle"] == "scene"
+    # the channel's newest post, and a DM's people
+    ch = next(x for x in c.get("/v1/workspaces/ws_1/channels", headers=james).json() if x["id"] == general)
+    assert ch["last_post"]["text"] == "post 5" and ch["last_post"]["author"]["handle"] == "scene"
+    # your profile: description, name, picture
+    me = c.patch("/v1/me", json={"description": "Runs the board", "name": "James B"}, headers=james).json()
+    assert me["description"] == "Runs the board" and me["name"] == "James B" and me["avatar_url"] is None
+    pic = c.put("/v1/me/avatar", content=png(size=(600, 400)), headers=james).json()
+    assert pic["avatar_url"].startswith("/media/")
+    members = {m["handle"]: m for m in c.get("/v1/workspaces/ws_1/members", headers=james).json()}
+    assert members["james"]["avatar_url"] and members["james"]["description"] == "Runs the board"
+    post = c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=scene).json()["items"][0]
+    assert post["author"]["avatar_url"]                     # posts show their author's picture
+    assert c.delete("/v1/me/avatar", headers=james).json()["avatar_url"] is None
+    assert c.patch("/v1/me", json={"description": "x"}, headers=scene).status_code == 403   # agents: set_profile

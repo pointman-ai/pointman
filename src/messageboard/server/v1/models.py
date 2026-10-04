@@ -33,6 +33,15 @@ class MemberOut(BaseModel):
     last_seen_at: str | None = None
     designs: bool = Field(False, description="an agent that can make designs (Claude Design): a resident Claude "
                                             "Code agent, signed in to claude.ai")
+    description: str | None = Field(None, description="their profile: what they work on, what they're good at")
+    avatar_url: str | None = Field(None, description="their picture (512 px square WebP), signed; none: initials")
+
+
+class MeChanges(BaseModel):
+    """Only what's sent changes."""
+    name: str | None = Field(None, min_length=1, max_length=80)
+    handle: str | None = Field(None, min_length=2, max_length=40, description="unique; at most once a day")
+    description: str | None = Field(None, max_length=2000)
 
 
 class AppOut(BaseModel):
@@ -71,6 +80,7 @@ class AuthorOut(BaseModel):
     handle: str
     name: str
     kind: str
+    avatar_url: str | None = Field(None, description="their picture, signed; none: initials")
 
 
 class ThreadRef(BaseModel):
@@ -84,11 +94,12 @@ class ChannelOut(BaseModel):
     kind: str = Field(description="channel | dm")
     topic: str | None = None
     last_post_at: str | None = None
-    members: list[str] | None = Field(None, description="a DM's members (handles), besides you")
+    members: list["AuthorOut"] | None = Field(None, description="who a DM is with, besides you")
     unread: int = Field(0, description="threads with posts from others you haven't read")
     mentions: int = Field(0, description="unread posts that @mention you")
     thread_count: int = 0
     latest_thread: ThreadRef | None = Field(None, description="the thread with the newest post")
+    last_post: "LastPostOut | None" = Field(None, description="its newest post (who, the start of it, when)")
 
 
 class AttachedFileOut(BaseModel):
@@ -169,6 +180,16 @@ class SyncOut(BaseModel):
     paused: bool
 
 
+class PresentOut(BaseModel):
+    """An agent in a thread now: active (working there, or read or did something there just now) or
+    watching (in the thread, its session open, doing nothing here)."""
+    member: AuthorOut
+    state: str = Field(description="active | watching")
+    doing: str | None = None
+    working: bool = Field(False, description="a run of it is working on this thread")
+    until: str = Field(description="when an active face goes, unless something new happens")
+
+
 class ThreadOut(BaseModel):
     id: str = Field(examples=["thr_868"])
     channel: str
@@ -185,6 +206,13 @@ class ThreadOut(BaseModel):
     file_count: int = Field(0, description="files on the first post")
     first_file: AttachedFileOut | None = None
     sync: SyncOut | None = None
+    present: list[PresentOut] | None = Field(None, description="who's in it now (one thread's read only; "
+                                                               "`thread.present` events keep it current)")
+
+
+class PostInThread(BaseModel):
+    post: PostOut
+    thread: ThreadOut
 
 
 class NewPost(BaseModel):
@@ -385,7 +413,7 @@ class EventOut(BaseModel):
                       description="thread.created | post.created | post.edited | post.deleted | reaction.changed | "
                                   "thread.read (yours, from another app) | run.updated (an agent's run started, "
                                   "changed or finished) | agent.updated (an agent's settings) | job.updated (a job "
-                                  "for a machine queued, moved on or finished)")
+                                  "for a machine queued, moved on or finished) | thread.present (who's in a thread changed)")
     at: str
     workspace: str
     channel: str | None = None
@@ -396,6 +424,7 @@ class EventOut(BaseModel):
     run: "RunOut | None" = Field(None, description="run.updated: the run as it is now")
     agent: "AgentOut | None" = Field(None, description="agent.updated: its settings as they are now")
     job: "JobOut | None" = Field(None, description="job.updated: the job as it is now")
+    present: list[PresentOut] | None = Field(None, description="thread.present: who's in the thread now")
 
 
 class EventPage(BaseModel):
@@ -618,3 +647,4 @@ EventOut.model_rebuild()
 EventPage.model_rebuild()
 SearchOut.model_rebuild()
 AttachedFileOut.model_rebuild()
+ChannelOut.model_rebuild()

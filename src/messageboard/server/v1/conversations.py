@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
@@ -17,7 +18,7 @@ from ..renditions import RESIZABLE
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, workspace
 from .models import (Answer, AnswerOut, AnswerResult, AttachedFileOut, AuthorOut, ChannelOut, DecisionOut, EditPost,
                      InboxItem, InboxPage, LastPostOut, NeedsYouItem, NewChannel, NewDM, NewPost, NewThread, Page, PinOut,
-                     PostOut, ReactionOut, ReadThrough, RenditionOut, SearchOut, SyncOut, ThreadChanges, ThreadFileOut, ThreadOut, ThreadRef)
+                     PostInThread, PostOut, PresentOut, ReactionOut, ReadThrough, RenditionOut, SearchOut, SyncOut, ThreadChanges, ThreadFileOut, ThreadOut, ThreadRef)
 
 router = APIRouter()
 IDEMPOTENT_SECONDS = 86400
@@ -101,12 +102,18 @@ def authors_of(c: sqlite3.Connection, ids) -> dict[int, sqlite3.Row]:
     ids = list(set(ids))
     if not ids:
         return {}
-    return {r["id"]: r for r in c.execute(f"SELECT id, handle, name, kind, session_id, machine FROM members "
+    return {r["id"]: r for r in c.execute(f"SELECT id, handle, name, kind, session_id, machine, avatar_sha FROM members "
                                           f"WHERE id IN ({marks(ids)})", ids)}
 
 
-def author_out(a: sqlite3.Row) -> AuthorOut:
-    return AuthorOut(id=encode("member", a["id"]), handle=a["handle"], name=a["name"], kind=a["kind"])
+def avatar_url(x, sha: str | None) -> str | None:
+    return x.media_url(sha, "avatar.webp") if x is not None and sha else None
+
+
+def author_out(a: sqlite3.Row, x=None) -> AuthorOut:
+    """A member as a post shows them, with their picture when core's signer (x) is given."""
+    return AuthorOut(id=encode("member", a["id"]), handle=a["handle"], name=a["name"], kind=a["kind"],
+                     avatar_url=avatar_url(x, a["avatar_sha"]) if "avatar_sha" in a.keys() else None)
 
 
 def preview(text: str | None, n: int = 140) -> str:
@@ -151,10 +158,10 @@ def threads_out(c: sqlite3.Connection, ctx, me: int, roots: list[sqlite3.Row]) -
             id=encode("thread", r["id"]), channel=encode("channel", r["channel_id"]), title=r["title"],
             created_at=iso(r["created_at"]), last_post_at=iso(r["last_reply_at"] or r["created_at"]),
             replies=r["reply_count"],
-            started_by=author_out(authors[r["author_id"]]) if r["author_id"] in authors else None,
+            started_by=author_out(authors[r["author_id"]], ctx) if r["author_id"] in authors else None,
             preview=preview(r["body"]), unread=unread.get(r["id"], 0), mentions=mentioned.get(r["id"], 0),
             read_through=encode("post", reads.get(r["id"])),
-            last_post=LastPostOut(author=author_out(authors[last["author_id"]]), text=preview(last["body"]),
+            last_post=LastPostOut(author=author_out(authors[last["author_id"]], ctx), text=preview(last["body"]),
                                   at=iso(last["created_at"])) if last and last["author_id"] in authors else None,
             file_count=len(mine), first_file=mine[0] if mine else None, sync=syncs.get(r["id"])))
     return out
@@ -189,7 +196,7 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
         a = authors[r["author_id"]]
         meta = core_db.loads(r["meta"], {}) or {}
         out.append(PostOut(id=encode("post", r["id"]), thread=encode("thread", r["thread_id"] or r["id"]),
-                           channel=encode("channel", r["channel_id"]), author=author_out(a),
+                           channel=encode("channel", r["channel_id"]), author=author_out(a, ctx),
                            text=r["body"], created_at=iso(r["created_at"]), edited_at=iso(r["edited_at"]),
                            kind=r["kind"], files=files.get(r["id"], []), reactions=reactions.get(r["id"], []),
                            mentions=mentions.get(r["id"], []), decision=decision_out(r),
@@ -255,36 +262,46 @@ def once(c: sqlite3.Connection, p, key: str | None, make):
 
 
 @router.get("/workspaces/{ws}/channels", response_model=list[ChannelOut], tags=["conversations"])
-def list_channels(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+def list_channels(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
+                  x=Depends(core)):
     """Channels you can see in the workspace, and your DMs, most recently active first, each with
-    what's unread for you."""
+    what's unread for you and its newest post."""
     rows = [r for r in board.channels_for(c, p.member_id) if r["workspace_id"] == w.id]
+    last_ids = [r["last_message_id"] for r in rows if r["last_message_id"]]
+    lasts = {r["id"]: r for r in c.execute(f"SELECT id, author_id, body, created_at FROM messages "
+                                          f"WHERE id IN ({marks(last_ids)})", last_ids)} if last_ids else {}
     latest = [r["latest_thread_id"] for r in rows if r["latest_thread_id"]]
     titles = {r[0]: r[1] for r in c.execute(f"SELECT id, title FROM messages WHERE id IN ({marks(latest)})",
                                             latest)} if latest else {}
     dms = [r["id"] for r in rows if r["kind"] == "dm"]
-    others: dict[int, list[str]] = {}
+    others: dict[int, list[int]] = {}
     if dms:
-        for r in c.execute(f"""SELECT cm.channel_id, m.handle FROM channel_members cm JOIN members m ON m.id = cm.member_id
-                               WHERE cm.channel_id IN ({','.join('?' * len(dms))}) AND cm.member_id != ?
+        for r in c.execute(f"""SELECT cm.channel_id, m.id FROM channel_members cm JOIN members m ON m.id = cm.member_id
+                               WHERE cm.channel_id IN ({marks(dms)}) AND cm.member_id != ?
                                ORDER BY m.handle""", (*dms, p.member_id)):
-            others.setdefault(r["channel_id"], []).append(r["handle"])
+            others.setdefault(r["channel_id"], []).append(r["id"])
+    people = authors_of(c, [m for ms in others.values() for m in ms] + [r["author_id"] for r in lasts.values()])
     return [ChannelOut(id=encode("channel", r["id"]), name=r["name"], kind=r["kind"], topic=r["topic"],
                        last_post_at=iso(r["last_message_at"]),
-                       members=others.get(r["id"], []) if r["kind"] == "dm" else None,
+                       members=[author_out(people[m], x) for m in others.get(r["id"], []) if m in people]
+                       if r["kind"] == "dm" else None,
                        unread=r["unread"], mentions=r["mentioned"], thread_count=r["thread_count"],
                        latest_thread=ThreadRef(id=encode("thread", r["latest_thread_id"]),
                                                title=titles.get(r["latest_thread_id"]))
-                       if r["latest_thread_id"] else None) for r in rows]
+                       if r["latest_thread_id"] else None,
+                       last_post=LastPostOut(author=author_out(people[lp["author_id"]], x), text=preview(lp["body"]),
+                                             at=iso(lp["created_at"]))
+                       if (lp := lasts.get(r["last_message_id"])) is not None and lp["author_id"] in people else None)
+            for r in rows]
 
 
-def channel_listing(c: sqlite3.Connection, w: Workspace, p, channel_id: int) -> ChannelOut:
-    return next(ch for ch in list_channels(w, p, c) if ch.id == encode("channel", channel_id))
+def channel_listing(c: sqlite3.Connection, w: Workspace, p, x, channel_id: int) -> ChannelOut:
+    return next(ch for ch in list_channels(w, p, c, x) if ch.id == encode("channel", channel_id))
 
 
 @router.post("/workspaces/{ws}/channels", response_model=ChannelOut, status_code=201, tags=["conversations"])
 def new_channel(body: NewChannel, w: Workspace = Depends(workspace), p=Depends(actor),
-                c: sqlite3.Connection = Depends(conn)):
+                c: sqlite3.Connection = Depends(conn), x=Depends(core)):
     """A new channel in the workspace (not for guests)."""
     if w.role == "guest":
         raise ApiError(403, "forbidden", "guests can't make channels")
@@ -292,11 +309,12 @@ def new_channel(body: NewChannel, w: Workspace = Depends(workspace), p=Depends(a
         cid = board.create_channel(c, body.name, body.topic, p.member_id)
         c.execute("UPDATE channels SET workspace_id = ? WHERE id = ?", (w.id, cid))
         audit.by(c, p, "channel.create", encode("channel", cid), {"name": body.name}, w.id)
-    return channel_listing(c, w, p, cid)
+    return channel_listing(c, w, p, x, cid)
 
 
 @router.post("/workspaces/{ws}/dms", response_model=ChannelOut, tags=["conversations"])
-def open_dm(body: NewDM, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+def open_dm(body: NewDM, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
+            x=Depends(core)):
     """The DM with these people or agents (and you), opened if it isn't yet. Everyone in it must be
     in the workspace."""
     handles = {h.lstrip("@").lower() for h in body.with_}
@@ -312,7 +330,7 @@ def open_dm(body: NewDM, w: Workspace = Depends(workspace), p=Depends(actor), c:
             if c.execute("SELECT COUNT(*) FROM messages WHERE channel_id = ?", (cid,)).fetchone()[0]:
                 raise ApiError(409, "conflict", "that DM is in another workspace")
             c.execute("UPDATE channels SET workspace_id = ? WHERE id = ?", (w.id, cid))
-    return channel_listing(c, w, p, cid)
+    return channel_listing(c, w, p, x, cid)
 
 
 @router.get("/workspaces/{ws}/channels/{ch}/threads", response_model=Page[ThreadOut], tags=["conversations"])
@@ -351,8 +369,20 @@ def new_thread(ch: str, body: NewThread, request: Request, idempotency_key: str 
 @router.get("/workspaces/{ws}/threads/{thr}", response_model=ThreadOut, tags=["conversations"])
 def get_thread(thr: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
                x=Depends(core)):
-    """A thread, with what's unread for you and where you've read to."""
-    return thread_out(c, x, p.member_id, thread_row(c, w, p, thr))
+    """A thread, with what's unread for you, where you've read to, and who's in it now."""
+    root = thread_row(c, w, p, thr)
+    out = thread_out(c, x, p.member_id, root)
+    out.present = present_out(c, x, root["id"])
+    return out
+
+
+def present_out(c: sqlite3.Connection, x, thread_id: int) -> list[PresentOut]:
+    rows = board.present(c, thread_id)
+    people = {r["handle"]: r for r in c.execute(
+        f"SELECT id, handle, name, kind, avatar_sha FROM members WHERE handle IN ({marks(rows)})",
+        [r["handle"] for r in rows])} if rows else {}
+    return [PresentOut(member=author_out(people[r["handle"]], x), state=r["state"], doing=r["doing"],
+                       working=r["working"], until=iso(r["until"])) for r in rows if r["handle"] in people]
 
 
 @router.patch("/workspaces/{ws}/threads/{thr}", response_model=ThreadOut, tags=["conversations"])
@@ -398,13 +428,21 @@ def list_thread_files(thr: str, w: Workspace = Depends(workspace), p=Depends(act
 
 @router.get("/workspaces/{ws}/threads/{thr}/posts", response_model=Page[PostOut], tags=["conversations"])
 def list_posts(thr: str, after: str | None = None, limit: int = Query(50, ge=1, le=200),
+               order: Literal["oldest", "newest"] = Query("oldest", description="newest: the latest first, so a long "
+                                                          "thread opens on its newest posts; `next` pages back"),
                w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
                x=Depends(core)):
-    """A thread's posts, oldest first, starting after `after` (a post id)."""
+    """A thread's posts, oldest first after `after`; or (order=newest) newest first, before `after`."""
     root = thread_row(c, w, p, thr)
-    since = decode("post", after) if after else 0
-    rows = c.execute("""SELECT * FROM messages WHERE (id = ? OR thread_id = ?) AND deleted = 0 AND id > ?
-                        ORDER BY id LIMIT ?""", (root["id"], root["id"], since, limit + 1)).fetchall()
+    if order == "newest":
+        before = decode("post", after) if after else None
+        rows = c.execute(f"""SELECT * FROM messages WHERE (id = ? OR thread_id = ?) AND deleted = 0
+                             {"AND id < ?" if before else ""} ORDER BY id DESC LIMIT ?""",
+                         (root["id"], root["id"], *([before] if before else []), limit + 1)).fetchall()
+    else:
+        since = decode("post", after) if after else 0
+        rows = c.execute("""SELECT * FROM messages WHERE (id = ? OR thread_id = ?) AND deleted = 0 AND id > ?
+                            ORDER BY id LIMIT ?""", (root["id"], root["id"], since, limit + 1)).fetchall()
     more = len(rows) > limit
     rows = rows[:limit]
     return Page[PostOut](items=posts_out(c, x, p.member_id, rows),
@@ -443,6 +481,15 @@ def search(request: Request, q: str = Query(min_length=1, max_length=500), limit
             roots[tid] = board.message(c, tid)
     return SearchOut(posts=posts_out(c, x, p.member_id, rows), threads=threads_out(c, x, p.member_id, list(roots.values())),
                      files=search_files(c, x, w, p, board.search_filters(q)[0], 10))
+
+
+@router.get("/workspaces/{ws}/posts/{post}", response_model=PostInThread, tags=["conversations"])
+def get_post(post: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
+             x=Depends(core)):
+    """One post by its id, with its thread (a permalink, or a reply's number)."""
+    row = post_row(c, w, p, post)
+    return PostInThread(post=posts_out(c, x, p.member_id, [row])[0],
+                        thread=thread_out(c, x, p.member_id, board.message(c, row["thread_id"] or row["id"])))
 
 
 def post_row(c: sqlite3.Connection, w: Workspace, p, post: str) -> sqlite3.Row:

@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sqlite3
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from .. import audit, board, db as core_db, design, vault
+from .. import audit, avatars, board, db as core_db, design, vault
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, person, workspace
-from .models import AppOut, AuditOut, MachineDecision, MachineKeyOut, MeOut, MemberOut, NodeOut, Page, WorkspaceOut
+from .models import (AppOut, AuditOut, MachineDecision, MachineKeyOut, MeChanges, MeOut, MemberOut, NodeOut, Page,
+                     WorkspaceOut)
 
 router = APIRouter()
 ONLINE_SECONDS = 90
@@ -27,13 +29,56 @@ def app_out(r, current_id: int | None) -> AppOut:
                   last_used_at=iso(r["last_used"]), current=r["id"] == current_id)
 
 
+def picture(request: Request, sha: str | None) -> str | None:
+    return request.app.state.ctx.media_url(sha, "avatar.webp") if sha else None
+
+
 @router.get("/me", response_model=MeOut, tags=["you"])
-def me(p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
-    """Who this token is: the person (or agent, or node), their workspaces, and the app it's from."""
+def me(request: Request, p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
+    """Who this token is: the person (or agent, or node), their profile, their workspaces, and the
+    app it's from."""
     row = c.execute("SELECT * FROM tokens WHERE id = ?", (p.token_id,)).fetchone()
-    return MeOut(id=encode("member", p.member_id), handle=p.handle, name=p.member_name, kind=p.kind,
+    m = board.member(c, p.member_id)
+    return MeOut(id=encode("member", p.member_id), handle=m["handle"], name=m["name"], kind=p.kind,
+                 description=m["description"], avatar_url=picture(request, m["avatar_sha"]),
                  workspaces=workspaces_of(c, p.member_id),
                  app=app_out(row, p.token_id) if row is not None and p.token_kind == "app" else None)
+
+
+@router.patch("/me", response_model=MeOut, tags=["you"])
+def edit_me(body: MeChanges, request: Request, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+    """Your name, handle (unique, at most once a day) and profile's description. Agents change
+    theirs over MCP (set_name, set_profile)."""
+    with core_db.transaction(c):
+        if body.handle or body.name:
+            m = board.member(c, p.member_id)
+            board.rename(c, p.member_id, body.handle or m["handle"], body.name or m["name"])
+        if body.description is not None:
+            board.set_description(c, p.member_id, body.description)
+    return me(request, p, c)
+
+
+@router.put("/me/avatar", response_model=MeOut, tags=["you"],
+            openapi_extra={"requestBody": {"required": True, "content": {
+                "image/*": {"schema": {"type": "string", "format": "binary"}}}}})
+async def set_avatar(request: Request, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+    """Your picture, from a photo (the body, up to 20 MB): kept as a 512 px square."""
+    data = await request.body()
+    if len(data) > 20 << 20:
+        raise ApiError(413, "invalid_request", "a picture can be up to 20 MB")
+    try:
+        webp = await asyncio.to_thread(avatars.square, data)
+        await asyncio.to_thread(avatars.store, c, request.app.state.ctx.storage, p.member_id, webp)
+    except avatars.AvatarError as e:
+        raise ApiError(400, "invalid_request", str(e)) from None
+    return me(request, p, c)
+
+
+@router.delete("/me/avatar", response_model=MeOut, tags=["you"])
+def remove_avatar(request: Request, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+    """Take your picture away: your initials show instead."""
+    c.execute("UPDATE members SET avatar_sha = NULL WHERE id = ?", (p.member_id,))
+    return me(request, p, c)
 
 
 @router.get("/apps", response_model=list[AppOut], tags=["you"])
@@ -77,8 +122,9 @@ def list_members(request: Request, w: Workspace = Depends(workspace), c: sqlite3
     ds = design.designers(c, w.id)
     return [MemberOut(id=encode("member", r["id"]), handle=r["handle"], name=r["name"], kind=r["kind"], role=r["role"],
                       online=r["id"] in on_stream or (r["last_seen"] or 0) > recent, last_seen_at=iso(r["last_seen"]),
-                      designs=r["id"] in ds)
-            for r in c.execute("""SELECT m.id, m.handle, m.name, m.kind, m.last_seen, w.role FROM members m
+                      designs=r["id"] in ds, description=r["description"], avatar_url=picture(request, r["avatar_sha"]))
+            for r in c.execute("""SELECT m.id, m.handle, m.name, m.kind, m.last_seen, m.description, m.avatar_sha, w.role
+                                  FROM members m
                                   JOIN workspace_members w ON w.member_id = m.id AND w.workspace_id = ?
                                   WHERE m.despawned_at IS NULL
                                   ORDER BY m.kind = 'agent', m.handle""", (w.id,))]

@@ -1,0 +1,26 @@
+"""Core's whole schema, made in one place: the board's (db.init) and every module's own tables.
+
+Core runs this on start, and the tests that build a board without core (the Postgres schema-parity
+test, the copy test) run the same, so a new module's tables can't be missed on either side.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from . import agent_registry, db, docs, github, github_app, node_binding, oauth, waking
+
+
+def create(db_path: Path) -> None:
+    db.init(db_path)
+    conn = db.connect(db_path)
+    try:
+        waking.migrate(conn)                 # core waking resident agents (waking.py)
+    finally:
+        conn.close()
+    github.migrate(db_path)                  # repos channels follow, deliveries handled (github.py)
+    docs.migrate(db_path)                    # the docs as published pages (docs.py)
+    github_app.migrate(db_path)              # the GitHub App's installations (github_app.py)
+    node_binding.migrate(db_path)            # the machine each node token speaks for (node_binding.py)
+    agent_registry.migrate(db_path)          # each agent's settings (agent_registry.py)
+    oauth.migrate(db_path)                   # sign-ins under way (oauth.py)

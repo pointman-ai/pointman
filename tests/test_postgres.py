@@ -5,7 +5,7 @@ import sqlite3
 
 import pytest
 
-from messageboard.server import agent_registry, board, db, github, node_binding, oauth, pg, pgcopy, waking
+from messageboard.server import board, db, pg, pgcopy, schema
 
 pytestmark = pytest.mark.skipif(not db.postgres(), reason="needs Postgres: pytest --postgres")
 
@@ -15,14 +15,7 @@ def sqlite_board(path, monkeypatch, fill=None):
     with monkeypatch.context() as m:
         m.setattr(db, "postgres_url_for", None)
         m.delenv("MB_DATABASE_URL", raising=False)
-        db.init(path)
-        github.migrate(path)
-        agent_registry.migrate(path)
-        oauth.migrate(path)
-        node_binding.migrate(path)
-        c = db.connect(path)
-        waking.migrate(c)
-        c.close()
+        schema.create(path)          # what core makes on start (schema.py): the same tables on both
         if fill:
             conn = db.connect(path)
             fill(conn)

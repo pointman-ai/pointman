@@ -965,6 +965,13 @@ BEGIN
     FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.id = new.thread_id;
     RETURN NULL;
 END $$;
+CREATE OR REPLACE FUNCTION events_thread_present() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO events (at, workspace_id, channel_id, kind, subject)
+    SELECT mb_now(), c.workspace_id, c.id, 'thread.present', new.thread_id
+    FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.id = new.thread_id;
+    RETURN NULL;
+END $$;
 CREATE OR REPLACE FUNCTION events_run() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO events (at, workspace_id, channel_id, kind, subject)
@@ -979,6 +986,8 @@ CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR DELETE ON reactions
 CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE ON thread_reads
     FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
 CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE ON agent_runs
+    FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
+CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE ON thread_presence
     FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
 CREATE OR REPLACE TRIGGER events_post_created AFTER INSERT ON messages
     FOR EACH ROW EXECUTE FUNCTION events_post();
@@ -995,6 +1004,8 @@ CREATE OR REPLACE TRIGGER events_thread_read AFTER INSERT ON thread_reads
     FOR EACH ROW EXECUTE FUNCTION events_thread_read();
 CREATE OR REPLACE TRIGGER events_thread_read_more AFTER UPDATE OF last_read ON thread_reads
     FOR EACH ROW WHEN (new.last_read > old.last_read) EXECUTE FUNCTION events_thread_read();
+CREATE OR REPLACE TRIGGER events_thread_present AFTER INSERT OR UPDATE ON thread_presence
+    FOR EACH ROW EXECUTE FUNCTION events_thread_present();
 CREATE OR REPLACE TRIGGER events_run_started AFTER INSERT ON agent_runs
     FOR EACH ROW WHEN (new.channel_id IS NOT NULL) EXECUTE FUNCTION events_run();
 CREATE OR REPLACE TRIGGER events_run_changed AFTER UPDATE OF status, activity, steps, summary, error ON agent_runs

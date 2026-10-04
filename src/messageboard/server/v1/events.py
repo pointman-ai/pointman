@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, Query, Request
 
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, workspace
-from .conversations import actor, posts_out
+from .conversations import actor, posts_out, present_out
 from .models import EventOut, EventPage
 
 router = APIRouter()
@@ -87,6 +87,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row]) 
     runs = runs_by_id(c, list({r["subject"] for r in rows if r["kind"] == "run.updated"}))
     agents = agents_by_id(c, list({r["subject"] for r in rows if r["kind"] == "agent.updated"}))
     jobs = jobs_by_id(c, list({r["subject"] for r in rows if r["kind"] == "job.updated"}))
+    present = {t: present_out(c, ctx, t) for t in {r["subject"] for r in rows if r["kind"] == "thread.present"}}
     roots = {}
     for r in rows:      # deleted posts' threads, which their post no longer gives
         if r["kind"] == "post.deleted":
@@ -96,7 +97,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row]) 
     for r in rows:
         post = posts.get(r["subject"]) if r["kind"] in POSTS else None
         run = runs.get(r["subject"]) if r["kind"] == "run.updated" else None
-        if r["kind"] == "thread.read":
+        if r["kind"] in ("thread.read", "thread.present"):
             thread = r["subject"]
         elif r["kind"] == "run.updated":
             thread = decode("thread", run.thread) if run and run.thread else None
@@ -109,10 +110,12 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row]) 
         out.append(EventOut(cursor=encode("event", r["id"]), type=r["kind"], at=iso(r["at"]),
                             workspace=encode("workspace", r["workspace_id"]), channel=encode("channel", r["channel_id"]),
                             thread=encode("thread", thread), post=post,
-                            post_id=None if r["kind"] in ("thread.read", "run.updated", "agent.updated", "job.updated")
+                            post_id=None if r["kind"] in ("thread.read", "thread.present", "run.updated", "agent.updated",
+                                                          "job.updated")
                             else encode("post", r["subject"]),
                             run=run, agent=agents.get(r["subject"]) if r["kind"] == "agent.updated" else None,
                             job=jobs.get(r["subject"]) if r["kind"] == "job.updated" else None,
+                            present=present.get(r["subject"]) if r["kind"] == "thread.present" else None,
                             read_through=encode("post", reads.get(r["subject"])) if r["kind"] == "thread.read"
                             else None))
     return out

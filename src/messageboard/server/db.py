@@ -997,6 +997,16 @@ def migrate_events(conn) -> None:
             INSERT INTO events (at, workspace_id, kind, subject)
             VALUES (unixepoch('subsec'), new.workspace_id, 'job.updated', new.id);
         END;
+        CREATE TRIGGER IF NOT EXISTS events_thread_present AFTER INSERT ON thread_presence BEGIN
+            INSERT INTO events (at, workspace_id, channel_id, kind, subject)
+            SELECT unixepoch('subsec'), c.workspace_id, c.id, 'thread.present', new.thread_id
+            FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.id = new.thread_id;
+        END;
+        CREATE TRIGGER IF NOT EXISTS events_thread_present_moved AFTER UPDATE ON thread_presence BEGIN
+            INSERT INTO events (at, workspace_id, channel_id, kind, subject)
+            SELECT unixepoch('subsec'), c.workspace_id, c.id, 'thread.present', new.thread_id
+            FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.id = new.thread_id;
+        END;
         CREATE TRIGGER IF NOT EXISTS events_run_started AFTER INSERT ON agent_runs WHEN new.channel_id IS NOT NULL BEGIN
             INSERT INTO events (at, workspace_id, channel_id, kind, subject)
             VALUES (unixepoch('subsec'), {channel_ws.format("new.channel_id")}, new.channel_id, 'run.updated', new.id);

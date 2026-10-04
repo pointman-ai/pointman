@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_registry, audit, avatars, board, commands, db, decisions, design, docs, github, github_app, mcp_tools, node_binding, oauth, pins, push, registry, routing, search, sessions, skill, spawning, splits, stream, telemetry, usage, v1, vault, waking
+from . import admin, agent_registry, audit, avatars, board, commands, db, decisions, design, docs, github, github_app, mcp_tools, node_binding, oauth, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, usage, v1, vault, waking
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -487,17 +487,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     data_dir.mkdir(parents=True, exist_ok=True)
     db_path = data_dir / "board.db"
     AGENT_REST = env("AGENT_REST", "0") == "1"     # agent tokens on the REST API (off: MCP only)
-    db.init(db_path)
-    _c = db.connect(db_path)
-    waking.migrate(_c)          # core waking resident agents (waking.py)
-    _c.close()
-    github.migrate(db_path)     # repos channels follow, deliveries handled (github.py)
-    docs.migrate(db_path)       # the docs as published pages (docs.py)
     github_app.configure(data_dir)
-    github_app.migrate(db_path)  # the GitHub App's installations (github_app.py)
-    node_binding.migrate(db_path)     # the machine each node token speaks for (node_binding.py)
-    agent_registry.migrate(db_path)     # each agent's settings (agent_registry.py)
-    oauth.migrate(db_path)      # sign-ins under way (oauth.py)
+    schema.create(db_path)      # the board's tables and every module's (schema.py)
     storage = from_env(data_dir)
     secret = load_secret(data_dir)
     upload_dir = data_dir / "uploads"
