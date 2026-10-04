@@ -242,6 +242,12 @@ def _thread(conn, channel_id: int, author: int, p: Post) -> tuple[int | None, bo
     return board.post(conn, channel_id, author, first, title=p.title, meta={"series": p.series, **p.meta}), p.opens
 
 
+def handled(conn, delivery: str | None) -> bool:
+    """Whether this delivery was taken already (GitHub retries)."""
+    return bool(delivery) and conn.execute("SELECT 1 FROM github_deliveries WHERE id = ?",
+                                           (delivery,)).fetchone() is not None
+
+
 def deliver(conn, event: str, delivery: str | None, payload: dict) -> list[int]:
     """Post a verified delivery in every channel following its repo. Returns the posts made."""
     if delivery:
