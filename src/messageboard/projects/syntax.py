@@ -269,6 +269,12 @@ def parse_project(text: str, kinds: dict[str, dict] | None = None) -> ProjectFil
                 ck.add(("project", "state"), f"a project has no state {project['state']!r}")
             else:
                 project["state"] = name
+        if "outcome" in project:
+            if project["outcome"] not in m.OUTCOMES:
+                ck.add(("project", "outcome"), f"outcome is how a project closed: one of {', '.join(m.OUTCOMES)}"
+                                               f"; what it's for goes in goal")
+            elif m.category(kinds, kind, project.get("state", "")) not in m.CLOSED_CATEGORIES:
+                ck.add(("project", "outcome"), "an outcome needs a done or dropped state")
 
     milestones: dict = {}
     raw_ms = data.get("milestone", {})
@@ -519,6 +525,12 @@ class Cadence:
         return {"number": n, "name": self.name.replace("{n}", str(n)),
                 "start": start.isoformat(), "end": end.isoformat()}
 
+    def number_in(self, name: str) -> int | None:
+        """The number in a sprint's name under this cadence ("Sprint 3" → 3), or None if it isn't one."""
+        before, _, after = self.name.partition("{n}")
+        found = re.fullmatch(re.escape(before) + r"([1-9][0-9]{0,5})" + re.escape(after), name.strip())
+        return int(found.group(1)) if found else None
+
     def number_on(self, day: dt.date) -> int | None:
         """Which sprint `day` falls in, or None before the first."""
         if day < self.first:
@@ -538,8 +550,20 @@ def _value(name: str, v):
         return tomlkit.string(v if v.endswith("\n") else v + "\n", multiline=True)
     if isinstance(v, list):
         a = tomlkit.array()
-        a.extend(v)
+        for x in v:
+            if isinstance(x, dict):
+                it = tomlkit.inline_table()
+                it.update(x)
+                a.append(it)
+            else:
+                a.append(x)
+        if v and all(isinstance(x, dict) for x in v):
+            a.multiline(True)
         return a
+    if isinstance(v, dict) and name == "sprints":
+        it = tomlkit.inline_table()
+        it.update({k: (dt.date.fromisoformat(x) if k == "first" and isinstance(x, str) else x) for k, x in v.items()})
+        return it
     return v
 
 
@@ -617,4 +641,62 @@ def render_project(pf: ProjectFile, base_text: str | None = None) -> str:
             if slug not in container:
                 container[slug] = tomlkit.table()
             _set_table(container[slug], fields, order)
+    return tomlkit.dumps(doc)
+
+
+def render_workspace(ws: dict, base_text: str | None = None) -> str:
+    """The workspace file from `{teams, initiatives, kinds}` (parse_workspace's shape). Only kinds that
+    differ from the built-in ones are written. With `base_text`, only what changed is touched."""
+    doc = tomlkit.parse(base_text) if base_text else tomlkit.document()
+    if not base_text:
+        doc.add(tomlkit.comment("The workspace: teams, their sprints, initiatives and kinds of work."))
+        doc.add(tomlkit.nl())
+
+    teams = {}
+    for slug, team in (ws.get("teams") or {}).items():
+        fields = {k: v for k, v in team.items() if k != "mirrors"}
+        teams[slug] = (fields, team.get("mirrors") or {})
+    initiatives = {s: {k: v for k, v in i.items() if k not in ("slug", "level")}
+                   for s, i in (ws.get("initiatives") or {}).items()}
+    for i in initiatives.values():
+        if i.get("kind") == "initiative":
+            del i["kind"]
+    kinds = {}
+    for name, kind in (ws.get("kinds") or {}).items():
+        if m.DEFAULT_KINDS.get(name) == kind:
+            continue
+        fields = {k: v for k, v in kind.items() if k in ("level", "states", "done_when", "stale_after")}
+        fields.update(kind.get("x") or {})
+        kinds[name] = fields
+
+    order_team = {k: "" for k in TEAM_FIELDS}
+    order_kind = {"level": "", "states": "", "done_when": "", "stale_after": ""}
+    for section, entries in (("team", teams), ("initiative", initiatives), ("kind", kinds)):
+        if section in doc:
+            for slug in list(doc[section].keys()):
+                if slug not in entries:
+                    del doc[section][slug]
+            if not entries:
+                del doc[section]
+        if not entries:
+            continue
+        if section not in doc:
+            doc.add(section, tomlkit.table(is_super_table=True))
+        container = doc[section]
+        for slug, entry in entries.items():
+            if slug not in container:
+                container[slug] = tomlkit.table()
+            t = container[slug]
+            if section == "team":
+                fields, mirrors = entry
+                _set_table(t, fields, order_team)
+                for tool, table in mirrors.items():
+                    if tool not in t:
+                        t[tool] = tomlkit.table()
+                    _set_table(t[tool], table, {k: "" for k in table})
+            elif section == "initiative":
+                _set_table(t, entry, INITIATIVE_FIELDS)
+            else:
+                extra = {k: "" for k in entry if k not in order_kind}
+                _set_table(t, entry, {**order_kind, **extra})
     return tomlkit.dumps(doc)

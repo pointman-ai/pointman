@@ -69,6 +69,7 @@ PROJECT_FIELDS: dict[str, str] = {
     "lead": "member",
     "team": "str",
     "initiative": "str",
+    "goal": "str",                     # what the project is for; `outcome` is only how something closed
     "outcome": "str",
     "target": "date",
     "deadline": "date",
