@@ -715,7 +715,7 @@ class Waker:
         if not self.long_poll:
             return False
         try:
-            r = self.client._call("GET", "/api/wake/next", params={"after": self._etag, "wait": timeout},
+            r = self.client._call("GET", "/v1/node/wake/next", params={"after": self._etag, "wait": timeout},
                                   timeout=timeout + 20, retries=1)
         except ServerError as e:
             if "-> 404" in str(e):
@@ -736,7 +736,7 @@ class Waker:
         self.cfg = load(self.path)
         try:
             # with each one's settings, which seed core's agent registry (agent_registry.py)
-            self.client._call("PUT", "/api/wake/agents", json={
+            self.client._call("PUT", "/v1/node/wake/agents", json={
                 "handles": [a.handle for a in self.cfg.agents], "machine": self.machine,
                 "agents": [{"handle": a.handle, "dir": str(a.dir), "model": a.model, "mcp": a.mcp, "type": a.type,
                             "resident": a.resident} for a in self.cfg.agents]})
@@ -754,7 +754,7 @@ class Waker:
         if self.runs:
             self.check_cancellations()
             self.report_activity()
-        pending = self.pending if self.pending is not None else self.client._call("GET", "/api/wake/pending")
+        pending = self.pending if self.pending is not None else self.client._call("GET", "/v1/node/wake/pending")
         self.pending = None
         if self._me is None:
             self._me = self.client.me()["member"]["handle"]
@@ -849,7 +849,7 @@ class Waker:
         make_prompt = PROMPTS.get(self.cfg.prompt, prompt_v4)
         # take only what the prompt carries: anything past it stays in the inbox for check_inbox
         through = max(i["id"] for i in items[:PROMPT_ITEMS])
-        run = self.client._call("POST", "/api/runs", json={
+        run = self.client._call("POST", "/v1/node/runs", json={
             "handle": agent.handle, "message_id": trigger["id"], "session_id": session_id,
             # v2+ prompts carry the messages themselves, so the agent needn't check_inbox for them
             "taken_through": through if self.cfg.prompt != "v1" else None})
@@ -1015,7 +1015,7 @@ class Waker:
             now = f.update()
             if now[0] and now != f.reported:
                 try:
-                    self.client._call("PATCH", f"/api/runs/{r.run_id}", json={"activity": now[0], "steps": now[1]},
+                    self.client._call("PATCH", f"/v1/node/runs/{r.run_id}", json={"activity": now[0], "steps": now[1]},
                                       retries=1)
                     f.reported = now
                 except ServerError as e:
@@ -1076,7 +1076,7 @@ class Waker:
         through = max(i["id"] for i in items)
         self.state.set(f"wake_last:{r.handle}", through)
         try:
-            self.client._call("PATCH", f"/api/runs/{r.run_id}", json={"taken": [i["id"] for i in items]})
+            self.client._call("PATCH", f"/v1/node/runs/{r.run_id}", json={"taken": [i["id"] for i in items]})
         except ServerError as e:
             log.warning("wake: couldn't mark %s as taken by run %s: %s", through, r.run_id, e)
         log.info("wake: gave @%s's running session (run %s) message%s %s", r.handle, r.run_id,
@@ -1109,7 +1109,7 @@ class Waker:
 
     def check_cancellations(self) -> None:
         try:
-            active = self.client._call("GET", "/api/runs", params={"active": "true"})
+            active = self.client._call("GET", "/v1/node/runs", params={"active": "true"})
         except ServerError:
             return
         cancelling = {a["id"] for a in active if a["status"] == "cancelling"}
@@ -1143,12 +1143,12 @@ class Waker:
         self._persist()
         log.info("wake: @%s run %s %s%s", r.handle, r.run_id, status, f" ({error})" if error else "")
         try:
-            done = self.client._call("PATCH", f"/api/runs/{r.run_id}", json={
+            done = self.client._call("PATCH", f"/v1/node/runs/{r.run_id}", json={
                 "status": status, "cost_usd": cost, "summary": summary, "error": (error or "")[:1000] or None})
             if status == "failed":
                 # by the name it has now: an agent may have renamed itself since its run started
                 name = (done or {}).get("handle") or r.handle
-                self.client._call("POST", f"/api/channels/{r.channel_id}/messages", json={
+                self.client._call("POST", f"/v1/node/channels/{r.channel_id}/messages", json={
                     "body": f"{name} couldn't finish this: {(error or 'unknown error')[:300]}",
                     "thread_id": r.thread_id})
         except ServerError as e:
@@ -1160,7 +1160,7 @@ class Waker:
             return
         self._noted[handle] = time.time()
         try:
-            self.client._call("POST", f"/api/channels/{item['channel_id']}/messages",
+            self.client._call("POST", f"/v1/node/channels/{item['channel_id']}/messages",
                               json={"body": text, "thread_id": item["thread_id"] or item["id"]})
         except ServerError:
             pass

@@ -359,7 +359,7 @@ class NodeExtensions:
         extension's own folder, fetched once per version and checked against its hash. A .zip (a
         .blend with its textures) is unpacked and its .blend given."""
         m = ASSET.match(link)
-        asset = self.client._call("GET", f"/api/assets/{m[1]}")
+        asset = self.client._call("GET", f"/v1/node/assets/{m[1]}")
         want = (dict(x.split("=", 1) for x in (m[2] or "").split("&") if "=" in x)).get("v")
         versions = asset.get("versions") or []
         v = next((x for x in versions if want and str(x.get("id")) == want), None) or \

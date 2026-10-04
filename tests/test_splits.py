@@ -187,7 +187,7 @@ class FakeClient:
         return httpx.Response(200, content=body) if body is not None else httpx.Response(404)
 
     def _call(self, method, url, **kw):
-        assert (method, url) == ("GET", "/api/assets/5")
+        assert (method, url) == ("GET", "/v1/node/assets/5")
         return self.asset
 
     def upload(self, path, mime, *a, **kw):

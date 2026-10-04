@@ -199,7 +199,7 @@ class Agent:
 
     def refresh_syncs(self) -> None:
         """Fetch the board's syncs; post what's there now for new ones that ask for it."""
-        syncs = self.client._call("GET", "/api/syncs") or []
+        syncs = self.client._call("GET", "/v1/node/syncs") or []
         with self._syncs_lock:
             self.syncs = [s for s in syncs if not s["paused"]]
         for s in self.syncs:
@@ -229,7 +229,7 @@ class Agent:
             self.consider(rel, st.st_size, st.st_mtime, force=True)
             n += 1
         try:
-            self.client._call("PATCH", f"/api/syncs/{sync['id']}", json={"backfilled": True})
+            self.client._call("PATCH", f"/v1/node/syncs/{sync['id']}", json={"backfilled": True})
         except ServerError as e:
             log.warning("sync %s: %s", sync["id"], e)
         log.info("sync %s: queued %d existing files under %s", sync["id"], n, sync["path"])
@@ -656,13 +656,13 @@ class Agent:
             self._finish(req, "failed", f"{folder} isn't under the home folder")
             return
         folder.mkdir(parents=True, exist_ok=True)
-        token = self.client._call("POST", f"/api/agent/spawns/{req['id']}/token")["token"]
+        token = self.client._call("POST", f"/v1/node/agent/spawns/{req['id']}/token")["token"]
         wake.save_token(handle, token)
         if cfg.agent(handle) is None:
             cfg.agents.append(wake.WakeAgent(handle, folder, type=kind))
             wake.save(cfg, self.waker.path)
         self.waker.reload()          # the board knows it wakes before anyone mentions it
-        self.client._call("POST", f"/api/agent/spawns/{req['id']}/ready")
+        self.client._call("POST", f"/v1/node/agent/spawns/{req['id']}/ready")
         log.info("spawn: @%s, %s in %s", handle, wake.AGENT_TYPES.get(kind, kind), folder)
 
     def handle_rename(self, req: dict) -> None:
@@ -863,13 +863,13 @@ class Agent:
             self.last_error = f"{name}: {e}"
 
     def events_loop(self) -> None:
-        """Long-polls the board (/api/agent/next) and wakes the main loop the moment there's
+        """Long-polls the board (/v1/node/agent/next) and wakes the main loop the moment there's
         a request to claim or a note changed. Without it (an older server) the main loop
         polls every few seconds as before."""
         etag, syncs = None, None
         while not self.stop.is_set():
             try:
-                r = self.client._call("GET", "/api/agent/next", params={"after": etag, "wait": 20},
+                r = self.client._call("GET", "/v1/node/agent/next", params={"after": etag, "wait": 20},
                                       timeout=40, retries=1)
             except ServerError as e:
                 if "-> 404" in str(e):
@@ -900,7 +900,7 @@ class Agent:
             key = json.dumps([(s["session_id"], s["status"], s["name"], s["token_hash"]) for s in live])
             if key != last or time.time() - sent > 60:
                 try:
-                    self.client._call("POST", "/api/agent/sessions", json={"machine": self.cfg.name, "sessions": live},
+                    self.client._call("POST", "/v1/node/agent/sessions", json={"machine": self.cfg.name, "sessions": live},
                                       retries=1)
                     last, sent = key, time.time()
                 except ServerError as e:
@@ -913,7 +913,7 @@ class Agent:
         """This machine's vital signs for the board's telemetry, a sample a minute (agent/machine.py)."""
         while not self.stop.is_set():
             try:
-                self.client._call("POST", "/api/agent/metrics", json={"machine": self.cfg.name,
+                self.client._call("POST", "/v1/node/agent/metrics", json={"machine": self.cfg.name,
                                                                        "samples": [agent_machine.sample()]}, retries=1)
             except ServerError as e:
                 if "-> 404" in str(e):
@@ -937,7 +937,7 @@ class Agent:
             for i in range(0, len(rows), 2000):
                 batch = rows[i:i + 2000]
                 try:
-                    self.client._call("POST", "/api/agent/usage", json={"machine": self.cfg.name, "rows": batch},
+                    self.client._call("POST", "/v1/node/agent/usage", json={"machine": self.cfg.name, "rows": batch},
                                       retries=1)
                 except ServerError as e:
                     if "-> 404" in str(e):
@@ -961,7 +961,7 @@ class Agent:
             try:
                 # a session's call waits on this answer (30 s at most), so a poll stuck on a stalled
                 # connection gives up soon after the board's 25 s, and says so
-                r = self.client._call("GET", "/api/agent/lookups", params={"after": etag, "wait": 25},
+                r = self.client._call("GET", "/v1/node/agent/lookups", params={"after": etag, "wait": 25},
                                       timeout=33, retries=1)
             except ServerError as e:
                 if "-> 404" in str(e):
@@ -987,7 +987,7 @@ class Agent:
                 self.lookups = LOOKUP_EXECUTOR(max_workers=2)
                 found = {t: None for t in todo}
             try:
-                self.client._call("POST", "/api/agent/lookups", json={"machine": self.cfg.name, "results": [
+                self.client._call("POST", "/v1/node/agent/lookups", json={"machine": self.cfg.name, "results": [
                     {"tool_use_id": t, "session_id": s} for t, s in found.items()]}, retries=1)
                 answered = (answered + todo)[-500:]
                 for t, s in found.items():
@@ -1008,7 +1008,7 @@ class Agent:
         if not hits:
             return
         try:
-            self.client._call("POST", "/api/agent/lookups", json={"machine": self.cfg.name, "results": [
+            self.client._call("POST", "/v1/node/agent/lookups", json={"machine": self.cfg.name, "results": [
                 {"tool_use_id": t, "session_id": s} for t, s in hits.items()]}, retries=1)
             for t, s in hits.items():
                 log.info("sessions: call %s came from %s (found late, %.1fs)", t[-8:], s, time.monotonic() - started)
@@ -1026,7 +1026,7 @@ class Agent:
         if not session_id:
             return
         try:
-            self.client._call("POST", "/api/agent/lookups", json={"machine": self.cfg.name, "results": [
+            self.client._call("POST", "/v1/node/agent/lookups", json={"machine": self.cfg.name, "results": [
                 {"tool_use_id": tool_use_id, "session_id": session_id}]}, retries=1)
             log.info("sessions: call %s came from %s (found late, %.1fs)", tool_use_id[-8:], session_id,
                      time.monotonic() - started)

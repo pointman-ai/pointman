@@ -87,7 +87,7 @@ class Client:
                 progress(1.0)
                 return sha
         ask = {"sha256": sha, "size": size, "mime": mime, "direct": direct, "part_size": self.part_size}
-        start = self._call("POST", "/api/uploads", json=ask)
+        start = self._call("POST", "/v1/node/uploads", json=ask)
         if start["exists"]:
             return sha
         if start.get("mode") == "s3":
@@ -99,11 +99,11 @@ class Client:
                 f.seek(offset)
                 chunk = f.read(CHUNK)
                 try:
-                    r = self.http.put(f"/api/uploads/{uid}", params={"offset": offset}, content=chunk,
+                    r = self.http.put(f"/v1/node/uploads/{uid}", params={"offset": offset}, content=chunk,
                                       timeout=300)
                 except httpx.TransportError:
                     time.sleep(3)
-                    offset = self._call("POST", "/api/uploads",
+                    offset = self._call("POST", "/v1/node/uploads",
                                         json={"sha256": sha, "size": size, "mime": mime}).get("received", 0)
                     continue
                 if r.status_code == 409:   # server has a different idea of the offset: resume from there
@@ -113,14 +113,14 @@ class Client:
                     raise ServerError(f"upload chunk -> {r.status_code}: {r.text[:200]}")
                 offset = r.json()["received"]
                 progress(offset / size if size else 1.0)
-        self._call("POST", f"/api/uploads/{uid}/complete", timeout=600)
+        self._call("POST", f"/v1/node/uploads/{uid}/complete", timeout=600)
         return sha
 
     def _put_small(self, path: Path, sha: str, mime: str | None) -> bool:
-        """PUT /api/blobs/<sha>; False if the server doesn't have it (older) or it didn't work."""
+        """PUT /v1/node/blobs/<sha>; False if the server doesn't have it (older) or it didn't work."""
         for attempt in range(3):
             try:
-                r = self.http.put(f"/api/blobs/{sha}", params={"mime": mime} if mime else None,
+                r = self.http.put(f"/v1/node/blobs/{sha}", params={"mime": mime} if mime else None,
                                   content=path.read_bytes(), timeout=120)
             except httpx.TransportError:
                 time.sleep(2 * (attempt + 1))
@@ -181,13 +181,13 @@ class Client:
                         sent += n
                     progress(sent / size)
             if not failed:
-                r = self.http.post(f"/api/uploads/{start['id']}/complete", timeout=900)
+                r = self.http.post(f"/v1/node/uploads/{start['id']}/complete", timeout=900)
                 if r.status_code < 300:
                     return
                 if r.status_code != 409:   # 409: some parts never arrived; anything else is final
                     raise ServerError(f"completing upload -> {r.status_code}: {r.text[:300]}")
             time.sleep(2)
-            start = self._call("POST", "/api/uploads", json=ask)
+            start = self._call("POST", "/v1/node/uploads", json=ask)
             if start["exists"]:
                 return
         raise ServerError(f"gave up uploading {path.name}")
@@ -195,97 +195,97 @@ class Client:
     # ------------------------------------------------------------ everything else
 
     def health(self) -> dict:
-        return self._call("GET", "/api/health", retries=1)
+        return self._call("GET", "/v1/node/health", retries=1)
 
     def me(self) -> dict:
-        return self._call("GET", "/api/me", retries=1)
+        return self._call("GET", "/v1/node/me", retries=1)
 
     def publish(self, payload: dict) -> dict:
-        return self._call("POST", "/api/publish", json=payload)
+        return self._call("POST", "/v1/node/publish", json=payload)
 
     def heartbeat(self, info: dict) -> dict:
-        return self._call("POST", "/api/agent/heartbeat", json={"info": info}, retries=1)
+        return self._call("POST", "/v1/node/agent/heartbeat", json={"info": info}, retries=1)
 
     def put_index(self, root: str, files: list[dict]) -> dict:
         body = gzip.compress(json.dumps({"root": root, "files": files}).encode())
-        return self._call("PUT", "/api/agent/index", content=body, headers={"Content-Type": "application/gzip"})
+        return self._call("PUT", "/v1/node/agent/index", content=body, headers={"Content-Type": "application/gzip"})
 
     def claim(self, kinds: list[str], machine: str | None = None) -> dict | None:
         """The next queued request of these kinds: for this machine (secrets) or for any Mac."""
-        return self._call("POST", "/api/requests/claim", json={"kinds": kinds, "machine": machine}, retries=1)
+        return self._call("POST", "/v1/node/requests/claim", json={"kinds": kinds, "machine": machine}, retries=1)
 
     # secrets (vault.py): the board only ever sees them sealed
 
     def put_machine_key(self, machine: str, public_key: str, opens: list[str] | None = None) -> dict:
-        return self._call("PUT", "/api/agent/machine-key", retries=1,
+        return self._call("PUT", "/v1/node/agent/machine-key", retries=1,
                           json={"machine": machine, "public_key": public_key, "opens": opens or []})
 
     def machine_keys(self, machines: list[str]) -> dict[str, dict]:
         """{machine: {"key": …, "opens": [...]}}; a board from before formats sends bare keys (v1)."""
-        got = self._call("GET", "/api/agent/machine-keys", params={"machines": ",".join(machines), "formats": "true"})
+        got = self._call("GET", "/v1/node/agent/machine-keys", params={"machines": ",".join(machines), "formats": "true"})
         return {m: v if isinstance(v, dict) else {"key": v, "opens": ["v1"]} for m, v in got.items()}
 
     def put_secret(self, secret_id: int, seals: dict[str, str], info: dict) -> dict:
-        return self._call("PUT", f"/api/agent/secrets/{secret_id}", json={"seals": seals, "info": info})
+        return self._call("PUT", f"/v1/node/agent/secrets/{secret_id}", json={"seals": seals, "info": info})
 
     def add_seals(self, secret_id: int, seals: dict[str, str]) -> dict:
-        return self._call("PUT", f"/api/agent/secrets/{secret_id}/seals", json={"seals": seals, "info": {}})
+        return self._call("PUT", f"/v1/node/agent/secrets/{secret_id}/seals", json={"seals": seals, "info": {}})
 
     def redeem(self, ticket: str, machine: str, command: str) -> dict:
-        return self._call("POST", "/api/agent/vault/redeem", json={"ticket": ticket, "machine": machine,
+        return self._call("POST", "/v1/node/agent/vault/redeem", json={"ticket": ticket, "machine": machine,
                                                                     "command": command}, retries=1)
 
     def secret_seal(self, secret_id: int, machine: str) -> dict:
-        return self._call("GET", f"/api/agent/secrets/{secret_id}/seal", params={"machine": machine})
+        return self._call("GET", f"/v1/node/agent/secrets/{secret_id}/seal", params={"machine": machine})
 
     # OAuth sign-in for integrations (server/oauth.py): codes once, tokens only sealed
 
     def oauth_person(self, token: str) -> dict:
-        return self._call("POST", "/api/agent/oauth/person", json={"token": token}, retries=2)
+        return self._call("POST", "/v1/node/agent/oauth/person", json={"token": token}, retries=2)
 
     def oauth_state(self, *, state: str, extension: str, person: str, machine: str,
                     started_by: str | None = None) -> dict:
-        return self._call("POST", "/api/agent/oauth/states", json={"state": state, "extension": extension,
+        return self._call("POST", "/v1/node/agent/oauth/states", json={"state": state, "extension": extension,
                                                                    "person": person, "machine": machine,
                                                                    "started_by": started_by})
 
     def oauth_code(self, state: str, machine: str) -> dict:
-        return self._call("POST", "/api/agent/oauth/code", json={"state": state, "machine": machine}, retries=1)
+        return self._call("POST", "/v1/node/agent/oauth/code", json={"state": state, "machine": machine}, retries=1)
 
     def oauth_tokens(self, extension: str, person: str, machine: str) -> dict | None:
         """This machine's seal of the person's tokens, or None when they haven't signed in here."""
         try:
-            r = self.http.get("/api/agent/oauth/tokens", params={"extension": extension, "person": person,
+            r = self.http.get("/v1/node/agent/oauth/tokens", params={"extension": extension, "person": person,
                                                                  "machine": machine})
         except httpx.TransportError as e:
             raise ServerError(f"can't reach {self.server}: {e}") from e
         if r.status_code == 404:
             return None
         if r.status_code >= 400:
-            raise ServerError(f"GET /api/agent/oauth/tokens -> {r.status_code}: {r.text[:300]}")
+            raise ServerError(f"GET /v1/node/agent/oauth/tokens -> {r.status_code}: {r.text[:300]}")
         return r.json()
 
     def oauth_new_tokens(self, extension: str, person: str, machine: str) -> dict:
-        return self._call("POST", "/api/agent/oauth/tokens", json={"extension": extension, "person": person,
+        return self._call("POST", "/v1/node/agent/oauth/tokens", json={"extension": extension, "person": person,
                                                                    "machine": machine})
 
     def update_request(self, rid: int, **fields) -> dict:
-        return self._call("PATCH", f"/api/requests/{rid}", json=fields)
+        return self._call("PATCH", f"/v1/node/requests/{rid}", json=fields)
 
     def requests(self, status: str | None = None) -> list[dict]:
-        return self._call("GET", "/api/requests", params={"status": status} if status else None)
+        return self._call("GET", "/v1/node/requests", params={"status": status} if status else None)
 
     def notes_since(self, since: float) -> list[dict]:
-        return self._call("GET", "/api/notes", params={"since": since, "include_deleted": True, "limit": 5000})
+        return self._call("GET", "/v1/node/notes", params={"since": since, "include_deleted": True, "limit": 5000})
 
     def all_notes(self) -> list[dict]:
-        return self._call("GET", "/api/notes", params={"limit": 5000})
+        return self._call("GET", "/v1/node/notes", params={"limit": 5000})
 
     def note_synced(self, note_id: int, info: dict) -> None:
-        self._call("POST", f"/api/notes/{note_id}/synced", json={"info": info})
+        self._call("POST", f"/v1/node/notes/{note_id}/synced", json={"info": info})
 
     def delete_asset(self, asset_id: int) -> None:
-        self._call("DELETE", f"/api/assets/{asset_id}")
+        self._call("DELETE", f"/v1/node/assets/{asset_id}")
 
     def status(self) -> dict:
-        return self._call("GET", "/api/status")
+        return self._call("GET", "/v1/node/status")

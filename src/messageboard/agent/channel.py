@@ -213,7 +213,7 @@ class Channel:
             if self.attached and self.attached != s["session_id"]:
                 self.detach(url, token, self.attached)
             try:
-                r = http.get("/api/channel/next", params={
+                r = http.get("/v1/node/channel/next", params={
                     "session_id": s["session_id"], "name": s["name"] or "", "cwd": s["cwd"] or "", "wait": WAIT,
                     **({"after": after} if after is not None else {})})
             except httpx.HTTPError as e:
@@ -238,7 +238,7 @@ class Channel:
         import httpx
 
         try:
-            httpx.delete(f"{url}/api/channel/{session_id}", headers={"Authorization": f"Bearer {token}"}, timeout=5)
+            httpx.delete(f"{url}/v1/node/channel/{session_id}", headers={"Authorization": f"Bearer {token}"}, timeout=5)
         except httpx.HTTPError:
             pass     # it lapses by itself within a couple of minutes
 

@@ -4,7 +4,7 @@ this machine's sessions use it over a local socket (`mb mcp --server spacesheep`
 boardsmith's Rust node will (docs/dev/extensions.md, "MCP servers through the node").
 
 - **Who's calling:** a session sends its own board token once per connection; core says whose it is
-  (`/api/agent/oauth/person`). The extension only ever hears the person's handle, and a session
+  (`/v1/node/agent/oauth/person`). The extension only ever hears the person's handle, and a session
   never sees an OAuth token.
 - **Signing in:** `oauth_start` (from the apps) or a session's sign-in tool asks the extension for
   a link and tells core its state; `oauth_code` brings the code back, once, from core's memory.
