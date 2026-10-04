@@ -349,25 +349,31 @@ through to Linear.
 
 ## 5 · Standard names across tools
 
-One board word per concept. patchbay is writing the full table as TOML beside the tool maps. This
-is the summary:
+One board word per concept. The maps in `extensions/<tool>/tracker.toml` use these words (patchbay,
+[2099]).
 
 | Board | Linear | GitHub | Jira |
 |---|---|---|---|
-| initiative | Initiative | (none; a label or a parent issue) | Initiative (Premium) |
-| project | Project | a repo, or a Project (v2) | Project (space) |
-| epic | parent issue, or Project | parent issue | Epic |
-| task | Issue | Issue | Story, Task |
-| subtask | sub-issue | sub-issue | Sub-task |
-| kind | label (group "Kind") | issue type | issue type |
-| sprint | Cycle | Iteration field | Sprint |
-| milestone | Project milestone | Milestone | Fix version |
-| team | Team | org or repo | Project (space) |
-| owner / doers | assignee / delegate | first person assignee / assignees | assignee / (field) |
+| team | Team (ALA) | org, account or repo | space |
+| initiative | Initiative | parent issue (type Initiative) | Initiative (Premium) |
+| project | Project | Project (v2) | a level above Epic, or a label |
+| epic | parent issue titled "[EPIC] …" | parent issue (type Epic, or label "epic") | Epic |
+| task / subtask | issue / sub-issue | issue / sub-issue | Task / Sub-task |
+| bug, feature | Bug and Feature labels | issue types (labels on a personal repo) | work types |
+| milestone | project milestone | Milestone | Fix version |
+| sprint | Cycle | Iteration | Sprint |
+| owner / doers | assignee / delegate | first person assignee / assignees | assignee |
 | state · category | WorkflowState · state type | Status option · open/closed | Status · status category |
 | outcome | completed, canceled, duplicate | state_reason | resolution |
 
-Patchbay is checking how Spark's Linear marks its epics (ALA-1886 looks like a parent issue).
+- Sprints are matched by their dates in every tool.
+- Spark's epics are parent issues titled "[EPIC] …". The board drops the prefix on import and adds
+  it back on export.
+- Epics take no PR evidence: an epic closes when its tasks do. Linear closed ALA-1886 when a PR
+  attached to it merged, which left its new tasks under a closed epic. This model stops that.
+- **A GitHub limit:** a personal repo (jamescalam/message-board) has no issue types or issue
+  fields, and its Project sends no webhooks, so it gets polled every 15 minutes. An org repo
+  (aurelio-labs/semantic-router) has all three.
 
 ## 6 · Sync modes (patchbay, [2094])
 
