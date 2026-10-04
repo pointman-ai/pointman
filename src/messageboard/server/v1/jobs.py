@@ -13,6 +13,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, Header, Query, Request
 
 from .. import db as core_db
+from .. import splits
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, once
 from .models import JobOut, NewJob, Page
@@ -53,7 +54,7 @@ def list_jobs(status: str | None = Query(None, description="open (queued or runn
               kind: str | None = None, after: str | None = None, limit: int = Query(30, ge=1, le=200),
               w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """The workspace's jobs, the newest first."""
-    where, args = [f"workspace_id = ? AND {SHOWN}"], [w.id]
+    where, args = [f"workspace_id = ? AND {SHOWN} AND parent_id IS NULL"], [w.id]   # a split render, not its parts
     if status == "open":
         where.append("status IN ('queued', 'running')")
     elif status:
@@ -101,7 +102,8 @@ def new_job(body: NewJob, request: Request, idempotency_key: str | None = Header
 
 
 @router.post("/workspaces/{ws}/jobs/{job}/cancel", response_model=JobOut, tags=["jobs"])
-def cancel_job(job: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+def cancel_job(job: str, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
+               c: sqlite3.Connection = Depends(conn)):
     """Stop it: its node hears at once (on the stream) or at its next look. Whoever asked for it, or
     any person but a guest. Cancelling one that's finished changes nothing."""
     row = job_row(c, w, job)
@@ -109,4 +111,6 @@ def cancel_job(job: str, w: Workspace = Depends(workspace), p=Depends(actor), c:
         raise ApiError(403, "forbidden", "whoever asked for it, or a person, cancels a job")
     c.execute("UPDATE requests SET status = 'cancelled', updated_at = ? WHERE id = ? AND status IN ('queued', 'running')",
               (core_db.now(), row["id"]))
+    with core_db.transaction(c):
+        splits.after_update(c, row["id"], request.app.state.ctx.media_url)     # a split render's parts stop too
     return job_out(job_row(c, w, job))

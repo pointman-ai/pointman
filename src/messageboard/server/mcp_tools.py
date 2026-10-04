@@ -20,7 +20,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import avatars, board, charts, db, decisions, github_app, node_binding, pins, sessions, spawning, vault
+from . import avatars, board, charts, db, decisions, github_app, node_binding, pins, sessions, spawning, splits, vault
 from . import search as hybrid
 from . import telemetry as telemetry_board
 from . import usage as telemetry
@@ -1432,7 +1432,7 @@ def build(ctx) -> MCPServer:
         return "\n".join(lines) or "- (none: core has no extensions)"
 
     async def run_on_machine(command: str, context: Context, params: dict | None = None, machine: str | None = None,
-                             thread_id: int | None = None) -> str:
+                             thread_id: int | None = None, split: bool = False) -> str:
         async with session(context) as (conn, p, url):
             if command not in commands:
                 raise ToolError(f"there's no command {command!r}. These are:\n{command_lines()}")
@@ -1448,6 +1448,21 @@ def build(ctx) -> MCPServer:
             if machine and machine not in where:
                 raise ToolError(f"{machine} isn't running {m.extension.name} right now. "
                                 f"Machines that are: {', '.join(where) or 'none'}")
+            if split:
+                where = sorted(where)
+                if machine:
+                    raise ToolError("a split render goes to every machine running it; leave out machine")
+                try:
+                    with db.transaction(conn):
+                        rid, parts = splits.create(conn, kind=command, params=params, by=p.handle,
+                                                   member_id=p.member_id, machines=where)
+                except splits.SplitError as e:
+                    raise ToolError(str(e)) from None
+                on = f"{', '.join(where)} (and any other that starts running {m.extension.name})" if where else \
+                    f"machines running {m.extension.name} (none is online now)"
+                posts = f" The joined result will be posted in thread {thread_id}." if thread_id else ""
+                return (f"Request {rid}: {command} split into {parts} parts, taken by {on} as each is free.{posts} "
+                        f"request_status({rid}) shows the frames done on each machine.")
             with db.transaction(conn):
                 t = db.now()
                 rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at,
@@ -1462,7 +1477,10 @@ def build(ctx) -> MCPServer:
         "Ask a machine's extension to do something: render, grab a still, make a 3D preview. It runs in "
         "the background on a machine that has the extension (Blender on the RTX box, Resolve on the Mac); "
         "give machine to choose one. Pass thread_id to have the result posted in that thread. Returns a "
-        "request id at once; request_status(id) shows its progress (frames, ETA) and result.\n"
+        "request id at once; request_status(id) shows its progress (frames, ETA) and result. split=True "
+        "shares a blender.render's frames between every machine running Blender (give frames, and as file a "
+        "board link to the .blend shared with share_file(as_is=True)): each takes parts as it's free, and "
+        "the parts are joined into one video at the end.\n"
         "Commands:\n" + command_lines())
     mcp.tool()(run_on_machine)
 

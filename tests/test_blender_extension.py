@@ -163,3 +163,69 @@ def test_the_node_renders_and_publishes_a_request(tmp_path):
     assert pub["asset"]["path"] == "loft/frames/####.png" and pub["asset"]["kind"] == "video"
     assert pub["post"] == {"request_id": 77} and pub["by"] == "scene"
     assert pub["project"]["slug"] == "loft" and pub["meta"]["frames"] == 3
+
+
+def test_the_node_renders_parts_of_a_split_render_from_a_board_file(tmp_path):
+    """Two parts of one render (server/splits.py), from a .blend shared on the board as it is: each
+    renders only its frames into this machine's folder for the render, and uploads its preview."""
+    import hashlib
+
+    import httpx
+
+    from messageboard.agent.config import AgentConfig
+    from messageboard.agent.extensions import NodeExtensions
+    from messageboard.agent.media import probe
+    from messageboard.agent.publisher import Publisher
+    from messageboard.agent.state import State
+
+    data = make_blend(tmp_path / "shared", 6).read_bytes()
+    sha = hashlib.sha256(data).hexdigest()
+
+    class BoardClient(FakeClient):
+        def __init__(self):
+            super().__init__()
+            self.uploads = []
+            self.http = httpx.Client(base_url="http://core", transport=httpx.MockTransport(
+                lambda r: httpx.Response(200, content=data) if r.url.path == f"/media/{sha}/tiny.blend"
+                else httpx.Response(404)))
+
+        def _call(self, method, url, **kw):
+            return {"versions": [{"id": 3, "number": 1, "files": [
+                {"role": "file", "name": "tiny.blend", "sha256": sha, "url": f"/media/{sha}/tiny.blend"}]}]}
+
+        def upload(self, path, mime, progress=lambda f: None, **kw):
+            self.uploads.append((Path(path).name, float(probe(Path(path))["format"]["duration"])))
+            return "sha-" + Path(path).name
+
+    root = tmp_path / "youtube"
+    root.mkdir()
+    cfg = AgentConfig(server="http://x", token="t", root=root, name="studio", extensions=["blender"],
+                      extensions_dir=str(ROOT / "extensions"))
+    client = BoardClient()
+    finished = []
+    jobs = NodeExtensions(cfg, tmp_path / "state", client, Publisher(cfg, client, State(tmp_path / "s.db")),
+                          finish=lambda req, status, message, result=None: finished.append((status, message, result)),
+                          cancelled=lambda rid: False, env={"PATH": "/usr/bin:/bin:/opt/homebrew/bin"})
+    jobs.hosts["blender"].settings = {"blender_path": BLENDER}
+    jobs.start()
+    try:
+        assert jobs.hosts["blender"].wait_ready(30)
+        assert "render.join" in jobs.kinds()
+        for rid, frames, index in ((81, "2-4", 1), (82, "5-6", 2)):
+            jobs.submit({"id": rid, "kind": "blender.render", "created_by": "scene", "params": {
+                "file": "messageboard://asset/9", "frames": frames, "part": {"of": 80, "index": index, "count": 2}}})
+            deadline = time.monotonic() + 240
+            while len(finished) < index and time.monotonic() < deadline:
+                time.sleep(0.2)
+    finally:
+        jobs.stop()
+    (s1, m1, r1), (s2, m2, r2) = finished
+    assert (s1, s2) == ("done", "done"), (m1, m2)
+    assert m1.startswith("Rendered 3 frames") and m2.startswith("Rendered 2 frames")
+    assert r1["segment"] == {"sha256": "sha-part-001.mp4", "name": "part-001.mp4"} and r1["file"] == "tiny.blend"
+    # both parts' frames in one folder for the render, in the extension's own state folder; no post
+    folder = Path(r1["folder"])
+    assert folder == Path(r2["folder"]) and (tmp_path / "state" / "extensions" / "blender" / "renders") in folder.parents
+    assert sorted(p.name for p in folder.iterdir()) == ["0002.png", "0003.png", "0004.png", "0005.png", "0006.png"]
+    assert [n for n, _ in client.uploads] == ["part-001.mp4", "part-002.mp4"] and client.published == []
+    assert abs(client.uploads[0][1] - 3 / 24) < 0.05

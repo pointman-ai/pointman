@@ -22,6 +22,7 @@ import tarfile
 import threading
 import time
 import tomllib
+import zipfile
 from collections.abc import Callable
 from pathlib import Path
 
@@ -89,6 +90,9 @@ class ResolveViaExtension:
 
 
 PLATFORM = {"darwin": "macos", "linux": "linux", "win32": "windows"}.get(sys.platform, sys.platform)
+JOIN = "render.join"                     # core's (server/splits.py): a split render's parts, joined
+SPLITTABLE = {"blender.render"}          # kinds core may split across machines; a node with one also joins
+ASSET = re.compile(r"^messageboard://asset/(\d+)(?:\?(\S*))?$")
 
 
 def allow_file() -> Path:
@@ -185,7 +189,8 @@ class NodeExtensions:
             h.stop()
 
     def kinds(self) -> list[str]:
-        return [c.kind for h in self.hosts.values() if h.state == "running" for c in h.manifest.commands]
+        kinds = [c.kind for h in self.hosts.values() if h.state == "running" for c in h.manifest.commands]
+        return kinds + [JOIN] if SPLITTABLE & set(kinds) else kinds
 
     def host_for(self, kind: str) -> ExtensionHost | None:
         return next((h for h in self.hosts.values() if h.manifest.command(kind)), None)
@@ -283,8 +288,11 @@ class NodeExtensions:
                       if i in ok and any(Path(x).exists() for x in (d or {}).get(PLATFORM, [])))
 
     def submit(self, req: dict) -> None:
-        host = self.host_for(req["kind"])
         self.running[req["id"]] = req["kind"]
+        if req["kind"] == JOIN:
+            threading.Thread(target=self._join, args=(req,), name=f"ext-join-{req['id']}", daemon=True).start()
+            return
+        host = self.host_for(req["kind"])
         try:
             self.client.update_request(req["id"], message=f"starting in {host.manifest.extension.name}")
         except Exception:  # noqa: BLE001 - the job runs either way
@@ -312,8 +320,18 @@ class NodeExtensions:
                 last[1] = self._cancelled(rid)
             return last[1]
 
+        part = params.pop("part", None)          # one part of a render split across machines (splits.py)
         try:
+            if ASSET.match(str(params.get("file") or "")):
+                self.client.update_request(rid, message="fetching the file from the board")
+                params["file"] = str(self.fetch(params["file"], host))
+            if part:
+                params["output"] = str(self.part_folder(host, params))
             res = host.run(kind, params, work=work, cid=f"req-{rid}", progress=progress, cancelled=cancelled)
+            if part:
+                # no post of its own: its preview goes up for the join, its frames stay here
+                self._finish(req, "done", summary(kind, res.result), self.part_result(res, params, part, work))
+                return
             published = [self.publish(o, res.outputs, req, res.result, work) for o in res.outputs if o.role == "main"]
             published = [p for p in published if p]
             self._finish(req, "done", summary(kind, res.result), published[0] if published else res.result)
@@ -328,6 +346,132 @@ class NodeExtensions:
                 self._finish(req, "failed", str(e))
         except Exception as e:  # noqa: BLE001 - a failed publish mustn't take the node down
             log.exception("extension request %s failed", rid)
+            self._finish(req, "failed", str(e))
+        finally:
+            self.running.pop(rid, None)
+            shutil.rmtree(work, ignore_errors=True)
+
+    # ------------------------------------------------------------ board files, and split renders
+
+    def fetch(self, link: str, host: ExtensionHost) -> Path:
+        """A board file shared as it is (messageboard://asset/<id>, ?v= a version), in the
+        extension's own folder, fetched once per version and checked against its hash. A .zip (a
+        .blend with its textures) is unpacked and its .blend given."""
+        m = ASSET.match(link)
+        asset = self.client._call("GET", f"/api/assets/{m[1]}")
+        want = (dict(x.split("=", 1) for x in (m[2] or "").split("&") if "=" in x)).get("v")
+        versions = asset.get("versions") or []
+        v = next((x for x in versions if want and str(x.get("id")) == want), None) or \
+            next((x for x in versions if want and str(x.get("number")) == want), None) or (versions[0] if versions else None)
+        f = next((x for x in (v or {}).get("files", []) if x.get("role") == "file"), None)
+        if f is None:
+            raise RuntimeError("that board file has no original to render: share the .blend with share_file(as_is=True)")
+        sha, name = f["sha256"], Path(f["name"]).name
+        folder = host.state_dir / "files" / sha
+        dest = folder / name
+        if not dest.exists():
+            folder.mkdir(parents=True, exist_ok=True)
+            self._download(f["url"], dest, sha)
+        if dest.suffix.lower() != ".zip":
+            return dest
+        inside = folder / "unpacked"
+        if not inside.exists():
+            tmp = folder / ".unpacking"
+            shutil.rmtree(tmp, ignore_errors=True)
+            with zipfile.ZipFile(dest) as z:
+                for item in z.infolist():
+                    target = (tmp / item.filename).resolve()
+                    if tmp.resolve() not in target.parents:     # nothing outside its folder
+                        raise RuntimeError(f"{name} has a path outside itself: {item.filename}")
+                z.extractall(tmp)
+            tmp.rename(inside)
+        blends = sorted(inside.rglob("*.blend"))
+        pick = [b for b in blends if b.stem == dest.stem] or blends
+        if len(pick) != 1:
+            raise RuntimeError(f"{name} should hold one .blend (or one named {dest.stem}.blend); it has {len(blends)}")
+        return pick[0]
+
+    def _download(self, url: str, dest: Path, sha: str | None = None) -> None:
+        tmp = dest.with_name(dest.name + ".part")
+        h = hashlib.sha256()
+        with self.client.http.stream("GET", url, follow_redirects=True, timeout=600) as r:
+            if r.status_code != 200:
+                raise RuntimeError(f"couldn't fetch {dest.name} from the board ({r.status_code})")
+            with open(tmp, "wb") as f:
+                for chunk in r.iter_bytes(1 << 20):
+                    f.write(chunk)
+                    h.update(chunk)
+        if sha and h.hexdigest() != sha:
+            tmp.unlink(missing_ok=True)
+            raise RuntimeError(f"{dest.name} didn't match its hash; not used")
+        tmp.replace(dest)
+
+    def part_folder(self, host: ExtensionHost, params: dict) -> Path:
+        """Where this machine keeps a split render's frames: one folder per file and settings, so
+        its parts share it, and asking again carries on from the frames already here."""
+        key = hashlib.sha256(json.dumps({k: params.get(k) for k in ("file", "scene", "camera", "samples")},
+                                        sort_keys=True).encode()).hexdigest()[:16]
+        folder = host.state_dir / "renders" / key
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
+
+    def part_result(self, res, params: dict, part: dict, work: Path) -> dict:
+        """A part's frames as a short video, uploaded for the join, and where its frames are."""
+        out = next((o for o in res.outputs if o.kind == "sequence"), None)
+        wanted = set(frames_of(str(params.get("frames") or "")))
+        files: list[Path] = []
+        if out is not None and out.meta.get("first_file"):
+            k = sequences.key_for(f"{out.path.name}/{out.meta['first_file']}")
+            if k is not None:
+                files = [f for f in sequences.frames(out.path.parent, k[0])
+                         if int(sequences.FRAME.match(f.name)["num"]) in wanted]
+        if not files:
+            raise RuntimeError("the part has no frames to show")
+        segment = sequences.encode_frames(files, work / f"part-{int(part.get('index') or 0):03d}.mp4",
+                                          lambda stage, frac: None)
+        sha = self.client.upload(segment, "video/mp4")
+        return {**(res.result if isinstance(res.result, dict) else {}), "segment": {"sha256": sha, "name": segment.name},
+                "file": Path(params["file"]).name, "machine": self.cfg.name}
+
+    def _join(self, req: dict) -> None:
+        """A split render's parts, from every machine that rendered them, as one video: published as
+        the render's file and posted where it was asked for."""
+        rid, params = req["id"], dict(req.get("params") or {})
+        work = self.publisher.workdir()
+        report = lambda stage, frac: None  # noqa: E731
+        try:
+            parts = params.get("parts") or []
+            if not parts or any(not x.get("url") for x in parts):
+                raise RuntimeError("a part has no preview to join")
+            self.client.update_request(rid, message=f"fetching {len(parts)} parts")
+            files = []
+            for i, x in enumerate(parts):
+                dest = work / f"part-{i + 1:03d}.mp4"
+                self._download(x["url"], dest)
+                files.append(dest)
+            self.client.update_request(rid, message=f"joining {len(parts)} parts")
+            name = params.get("name") or "render"
+            joined = sequences.join_videos(files, work / f"{Path(name).stem}.mp4", report)
+            (work / "out").mkdir(exist_ok=True)
+            build = media.build_video(joined, work / "out", report)
+            frames = [f for x in parts for f in frames_of(str(x.get("frames") or ""))]
+            on: dict[str, int] = {}
+            for x in parts:
+                on[x.get("machine") or "?"] = on.get(x.get("machine") or "?", 0) + len(frames_of(str(x.get("frames") or "")))
+            caption = (f"Rendered {len(frames)} frames on {len(on)} machine{'s' if len(on) != 1 else ''}: "
+                       + ", ".join(f"{m} {n}" for m, n in sorted(on.items(), key=lambda kv: -kv[1])))
+            build.meta.update({"sequence": True, "frames": len(frames), "first_frame": min(frames),
+                               "last_frame": max(frames), "split": {"parts": len(parts), "machines": on},
+                               "frames_on": [{"machine": x.get("machine"), "frames": x.get("frames"),
+                                              "folder": x.get("folder")} for x in parts]})
+            stem = Path(name).stem
+            published = self.publisher.upload_and_publish(
+                build, project={"slug": "blender", "name": "Blender"}, asset_path=f"blender/{stem}/{stem}.mp4",
+                title=stem, caption=caption, by=req.get("created_by"), report=report, post={"request_id": rid},
+                source={"host": self.cfg.name, "request": rid})
+            self._finish(req, "done", caption, published)
+        except Exception as e:  # noqa: BLE001 - say why on the request
+            log.exception("joining request %s failed", rid)
             self._finish(req, "failed", str(e))
         finally:
             self.running.pop(rid, None)
@@ -387,6 +531,19 @@ class NodeExtensions:
             ext = req["kind"].split(".")[0]
             source = Path(meta.get("file") or path.parent.name).stem
             return f"{ext}/{source}/{path.name}", {"slug": ext, "name": ext.title()}
+
+
+def frames_of(spec: str) -> list[int]:
+    """'1-20,25' -> [1, …, 20, 25] (core's splits.frames_of, which checked it already)."""
+    out: list[int] = []
+    for part in spec.split(","):
+        part = part.strip()
+        if "-" in part:
+            a, b = part.split("-", 1)
+            out += range(int(a), int(b) + 1)
+        elif part:
+            out.append(int(part))
+    return sorted(set(out))
 
 
 def describe(stage: str | None, d: dict) -> str:

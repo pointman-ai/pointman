@@ -235,6 +235,32 @@ until the Rust node takes extensions over
 - **Tests** run it against a stand-in for Resolve (`tests/fake_resolve`): status, renders, stills,
   markers, cancelling, Resolve missing, crashes, restarts and resuming from a checkpoint.
 
+### One render across machines
+
+A render can be shared by every machine running Blender (scene's need, thread 868 [1821]: the
+loft's frames split by hand between the Mac and the RTX box)
+([`server/splits.py`](../../src/messageboard/server/splits.py), `agent/extensions.py`).
+
+- **Asking:** `run_on_machine("blender.render", {"file": "messageboard://asset/<id>", "frames":
+  "1-750"}, split=True, thread_id=…)`. The file is a board file every machine can fetch: the .blend
+  (or a .zip of it with its textures) shared with `share_file(as_is=True)`.
+- **Parts:** core makes the render (a job no node takes) and its parts: runs of frames, about six for
+  each machine running Blender, 2 to 20 frames each. Each part is an ordinary queued job, so a node
+  takes the next one whenever it's free: a faster machine takes more, and one that goes away
+  leaves its parts to the rest. The apps see only the render; its message says the frames done on
+  each machine ("render: 312 of 750 frames (nixos 240, studio 72), ~2 h left").
+- **On the node:** it fetches the file once per version (checked against its hash, unzipped if it's
+  a .zip) into the extension's folder, renders the part's frames into one folder per file and
+  settings (so its parts share it, and asking again carries on from frames already there),
+  then uploads the part's frames as a short video and finishes the part with it. It posts nothing.
+- **Joining:** when the last part is done, core queues `render.join` with a link to each part's
+  video. A node running Blender takes it, joins them into one video, and publishes it
+  (`blender/<file>/<file>.mp4`, a new version each time), posted in the thread the render was asked
+  in: "Rendered 750 frames on 2 machines: nixos 620, studio 130". The video's meta says which
+  machine has which frames (`frames_on`), since full frames stay where they were rendered.
+- **Stopping:** cancelling the render cancels its parts and its join. A part that fails (or is
+  cancelled) stops the render, and says which part and machine.
+
 ### On the stream
 
 How the node passes the process's life on to core ([`stream.md`](stream.md)):
@@ -374,7 +400,7 @@ database, its log or anything a session sees.
 | Integration | Kind | Today | First step |
 |---|---|---|---|
 | **DaVinci Resolve** | `extension` | **Built** ([`extensions/resolve`](../../extensions/resolve)): the bridge from `agent/resolve.py` as its own process, with renders, stills, markers and a status event. The Python node runs it behind `extensions = ["resolve"]` and also takes the `resolve.render` and `resolve.still` kinds | Turn it on for the Mac with Resolve open and compare it with the built-in bridge; then the built-in bridge goes |
-| **Blender** | `extension` | **Built** ([`extensions/blender`](../../extensions/blender)): `blender.render` keeps frames already on disk, claims each frame with Blender's placeholder (so machines can share a range), resumes after a stop, cancels without leaving a claim behind, and reports frames, seconds a frame, ETA and device. `blender.preview` is today's preview and USDZ. `blender.status` lists GPUs and what else is using them | Core splits one render across machines; the phone's queue controls and a contact sheet per job (loupe); run on nixos (OptiX) |
+| **Blender** | `extension` | **Built** ([`extensions/blender`](../../extensions/blender)): `blender.render` keeps frames already on disk, claims each frame with Blender's placeholder (so machines can share a range), resumes after a stop, cancels without leaving a claim behind, and reports frames, seconds a frame, ETA and device. One render can be split across every machine running Blender and joined into one video ([above](#one-render-across-machines)). `blender.preview` is today's preview and USDZ. `blender.status` lists GPUs and what else is using them | The phone's queue controls and a contact sheet per job (loupe); run on nixos (OptiX) |
 | **Spacesheep** | `mcp` | **Built** ([`extensions/spacesheep`](../../extensions/spacesheep), [above](#mcp-servers-through-the-node)): signed in once per person, from the phone or a session, its token sealed in the vault, and used by any session on the machine through the node | Turn it on for the Mac and sign in; the apps' Sign in button (loupe); woken runs get `mb mcp --server spacesheep` |
 | **Claude Design** | `login` | Comes with the claude.ai login; interactive sessions have Artifact and DesignSync, headless runs only DesignSync | Shape agreed with loupe ([below](#claude-design)): a design is a versioned file card with "Open in Claude". Next: the node says which sessions can make designs |
 | **GitHub** | `service` | **Built** ([`server/github.py`](../../src/messageboard/server/github.py), [`server/github_app.py`](../../src/messageboard/server/github_app.py), below): a GitHub App, installed in one tap, whose webhooks post a followed repo's PRs, reviews, CI, issues, pushes to the default branch and releases, with a thread per PR and issue; live state for link pills | James makes the App under pointman-ai and installs it; the apps' Connect button and pills (loupe); a thread replying on its PR |
@@ -396,7 +422,8 @@ Everything is built and core is deployed. These steps need James, or a restart h
    off, take `"resolve"` out of `extensions` to go back.
 3. **Blender:** an agent calls `run_on_machine("blender.render", {"file": …}, thread_id=…)` on a
    .blend in the dailies folder or an agent's folder. Progress shows on the request, and the frames
-   post in the thread.
+   post in the thread. With the RTX box's node on main too, `split=True` on a .blend shared as it is
+   shares the frames between both machines.
 4. **Spacesheep** (James, once, from the phone): Settings › Integrations › Spacesheep › Sign in.
    Then give sessions the node's server instead of Claude Code's own:
    `claude mcp add --scope user spacesheep -- ~/.local/bin/mb mcp --server spacesheep`.

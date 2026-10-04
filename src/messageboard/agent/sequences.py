@@ -49,28 +49,52 @@ def sequence_of(root: Path, rel: str) -> str | None:
     return k[0] if len(frames(root, k[0])) >= MIN_FRAMES else None
 
 
-def build_sequence(root: Path, key: str, work: Path, progress: Progress, *, fps: float = 24,
-                   height: int = 1080, bitrate: str = "6M") -> Build:
-    files = frames(root, key)
-    if len(files) < 2:
-        raise RuntimeError("sequence has fewer than two frames")
-    listing = work / "frames.txt"
+def _vcodec(bitrate: str) -> list[str]:
+    return (["-c:v", "hevc_videotoolbox", "-b:v", bitrate, "-tag:v", "hvc1", "-allow_sw", "1"]
+            if "hevc_videotoolbox" in media.encoders() else ["-c:v", "libx264", "-crf", "20"])
+
+
+def encode_frames(files: list[Path], out: Path, progress: Progress, *, fps: float = 24, height: int = 1080,
+                  bitrate: str = "6M") -> Path:
+    """Frames, in order, as one video (at most `height` on the short side)."""
+    listing = out.with_suffix(".txt")
+
     def quoted(p: Path) -> str:
         return "'" + p.as_posix().replace("'", "'\\''") + "'"
 
     listing.write_text("".join(f"file {quoted(p)}\nduration {1 / fps:.6f}\n" for p in files)
                        + f"file {quoted(files[-1])}\n", encoding="utf-8")
-    out = work / (key.rsplit("/", 1)[-1].replace("#", "").rstrip("-_.") or "sequence").rsplit(".", 1)[0]
-    out = out.with_suffix(".mp4")
-    duration = len(files) / fps
     scale = f"scale='if(gt(iw,ih),-2,min({height},iw))':'if(gt(iw,ih),min({height},ih),-2)',format=yuv420p"
-    vcodec = (["-c:v", "hevc_videotoolbox", "-b:v", bitrate, "-tag:v", "hvc1", "-allow_sw", "1"]
-              if "hevc_videotoolbox" in media.encoders() else ["-c:v", "libx264", "-crf", "20"])
     # EXR frames are linear light (Blender's passes): shown through the sRGB curve, like any viewer does
     linear = ["-apply_trc", "iec61966_2_1"] if files[0].suffix.lower() == ".exr" else []
     media.ffmpeg_with_progress(["-f", "concat", "-safe", "0", *linear, "-i", str(listing), "-vf", scale,
-                                "-r", str(fps), *vcodec, "-movflags", "+faststart", str(out)],
-                               duration, progress, "sequence")
+                                "-r", str(fps), *_vcodec(bitrate), "-movflags", "+faststart", str(out)],
+                               len(files) / fps, progress, "sequence")
+    return out
+
+
+def join_videos(files: list[Path], out: Path, progress: Progress, *, fps: float = 24, bitrate: str = "6M") -> Path:
+    """Videos one after another, as one: the parts of a render made on different machines (each
+    machine's encoder may differ, so they're decoded and encoded again, at the first one's size)."""
+    first = next(s for s in media.probe(files[0])["streams"] if s["codec_type"] == "video")
+    w, h = int(first["width"]), int(first["height"])
+    duration = sum(float(media.probe(f)["format"].get("duration") or 0) for f in files)
+    inputs = [x for f in files for x in ("-i", str(f))]
+    chains = "".join(f"[{i}:v]scale={w}:{h},setsar=1,fps={fps},format=yuv420p[v{i}];" for i in range(len(files)))
+    graph = chains + "".join(f"[v{i}]" for i in range(len(files))) + f"concat=n={len(files)}:v=1:a=0[out]"
+    media.ffmpeg_with_progress([*inputs, "-filter_complex", graph, "-map", "[out]", *_vcodec(bitrate),
+                                "-movflags", "+faststart", str(out)], duration, progress, "join")
+    return out
+
+
+def build_sequence(root: Path, key: str, work: Path, progress: Progress, *, fps: float = 24,
+                   height: int = 1080, bitrate: str = "6M") -> Build:
+    files = frames(root, key)
+    if len(files) < 2:
+        raise RuntimeError("sequence has fewer than two frames")
+    out = work / (key.rsplit("/", 1)[-1].replace("#", "").rstrip("-_.") or "sequence").rsplit(".", 1)[0]
+    out = encode_frames(files, out.with_suffix(".mp4"), progress, fps=fps, height=height, bitrate=bitrate)
+    duration = len(files) / fps
     mid = files[len(files) // 2]
     from PIL import Image
 

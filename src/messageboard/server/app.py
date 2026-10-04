@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_registry, audit, avatars, board, commands, db, decisions, github, github_app, mcp_tools, node_binding, oauth, pins, push, registry, routing, search, sessions, skill, spawning, stream, telemetry, usage, v1, vault, waking
+from . import admin, agent_registry, audit, avatars, board, commands, db, decisions, github, github_app, mcp_tools, node_binding, oauth, pins, push, registry, routing, search, sessions, skill, spawning, splits, stream, telemetry, usage, v1, vault, waking
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -722,6 +722,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def media_url(sha: str, name: str) -> str:
         exp = expiry()
         return f"/media/{sha}/{quote(name)}?e={exp}&s={sign(f'm:{sha}:{exp}')}"
+
+    ctx.media_url = media_url       # (splits.py: a link a node fetches a part's preview from)
 
     def page_url(version_id: int, path: str) -> str:
         exp = expiry()
@@ -1608,13 +1610,16 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/api/requests")
     def list_requests(status: str | None = None, limit: int = Query(50, le=500),
                       p: Principal = Depends(viewer), conn=Depends(get_db)):
+        # the parts of a split render are its own business: an app sees the render, a node every part
+        whole = "" if node_binding.is_node(p) else " AND parent_id IS NULL"
         if status == "open":
-            rows = conn.execute("SELECT * FROM requests WHERE status IN ('queued', 'running') "
+            rows = conn.execute(f"SELECT * FROM requests WHERE status IN ('queued', 'running'){whole} "
                                 "ORDER BY id DESC LIMIT ?", (limit,))
         elif status:
-            rows = conn.execute("SELECT * FROM requests WHERE status = ? ORDER BY id DESC LIMIT ?", (status, limit))
+            rows = conn.execute(f"SELECT * FROM requests WHERE status = ?{whole} ORDER BY id DESC LIMIT ?",
+                                (status, limit))
         else:
-            rows = conn.execute("SELECT * FROM requests ORDER BY id DESC LIMIT ?", (limit,))
+            rows = conn.execute(f"SELECT * FROM requests WHERE 1 = 1{whole} ORDER BY id DESC LIMIT ?", (limit,))
         return [request_out(r, p) for r in rows]
 
     @app.post("/api/requests/claim")
@@ -1662,6 +1667,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             # a finished wake keeps no prompt (it can quote posts and DMs): only what it was for
             kept = {k: v for k, v in (db.loads(r["params"], {}) or {}).items() if k in ("run_id", "handle", "thread")}
             conn.execute("UPDATE requests SET params = ? WHERE id = ?", (db.dumps(kept), rid))
+        if r["parent_id"] or r["kind"] == splits.JOIN or body.status == "cancelled":
+            # a part of a render split across machines, its join, or a render cancelled (splits.py)
+            with db.transaction(conn):
+                splits.after_update(conn, rid, media_url)
         row = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
         if r["kind"] == "spawn" and body.status == "failed" and r["status"] != "failed":
             spawning.failed(conn, row, body.message)

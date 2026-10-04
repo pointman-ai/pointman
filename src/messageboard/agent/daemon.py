@@ -634,8 +634,8 @@ class Agent:
             self.handle_rename(req)
         elif kind in ("extension.install", "extension.remove"):
             self.ext_jobs.manage(req)
-        elif self.ext_jobs.host_for(kind) is not None:
-            self.ext_jobs.submit(req)
+        elif self.ext_jobs.host_for(kind) is not None or kind in self.ext_jobs.kinds():
+            self.ext_jobs.submit(req)          # an extension's command, or joining a split render's parts
         elif kind in ("oauth_start", "oauth_code"):       # a sign-in: waits on the extension, not here
             threading.Thread(target=self.integrations.handle, args=(req, self._finish), daemon=True).start()
         else:

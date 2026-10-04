@@ -540,7 +540,8 @@ CREATE TABLE IF NOT EXISTS requests (
     updated_at double precision NOT NULL,
     member_id bigint REFERENCES members(id),
     machine text,
-    workspace_id bigint NOT NULL DEFAULT 1
+    workspace_id bigint NOT NULL DEFAULT 1,
+    parent_id bigint
 );
 CREATE TABLE IF NOT EXISTS agents (
     name text PRIMARY KEY,
@@ -889,6 +890,8 @@ CREATE TABLE IF NOT EXISTS github_states (
 ALTER TABLE uploads ADD COLUMN IF NOT EXISTS workspace_id bigint;
 ALTER TABLE vault_items ADD COLUMN IF NOT EXISTS workspace_id bigint NOT NULL DEFAULT 1;
 ALTER TABLE requests ADD COLUMN IF NOT EXISTS workspace_id bigint NOT NULL DEFAULT 1;
+ALTER TABLE requests ADD COLUMN IF NOT EXISTS parent_id bigint;
+CREATE INDEX IF NOT EXISTS requests_parent ON requests (parent_id);
 
 CREATE OR REPLACE FUNCTION mb_now() RETURNS double precision LANGUAGE sql VOLATILE AS $$
     SELECT extract(epoch FROM clock_timestamp())::double precision

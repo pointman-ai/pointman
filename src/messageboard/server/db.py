@@ -887,6 +887,10 @@ def migrate_workspaces(conn) -> None:
     if "workspace_id" not in _columns(conn, "requests"):
         # jobs belong to a workspace too (all of today's to the first)
         conn.execute("ALTER TABLE requests ADD COLUMN workspace_id INTEGER NOT NULL DEFAULT 1")
+    if "parent_id" not in _columns(conn, "requests"):
+        # a part of a job split across machines (splits.py): the job it's part of
+        conn.execute("ALTER TABLE requests ADD COLUMN parent_id INTEGER")
+    conn.execute("CREATE INDEX IF NOT EXISTS requests_parent ON requests(parent_id)")
     if "workspace_id" not in _columns(conn, "vault_items"):
         # the vault's items belong to a workspace too (all of today's to the first)
         conn.execute("ALTER TABLE vault_items ADD COLUMN workspace_id INTEGER NOT NULL DEFAULT 1")
