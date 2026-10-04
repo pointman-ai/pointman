@@ -1,68 +1,47 @@
-import ImageIO
 import SwiftUI
-import UniformTypeIdentifiers
-#if os(iOS)
-import PhotosUI
-#endif
 
-// Background images, an option per theme (James, thread 649 [2054]: "similar to oura, but not all
-// themes, just an option"): None, the theme's scene (drawn here, so there's nothing to license), or
-// a photo of your own. It sits behind the top of Today, fading into the theme's sky, under a veil
-// so the rings stay readable; the lists below stay on the plain sky. Loft, a room, takes only a
-// photo. Shared with the Mac.
+// Background images (James, thread 649 [2054], [2059]: "similar to oura… each theme should have
+// background either on or off"): every theme has a scene of its own, drawn here (so there's nothing
+// to license), and a switch in Settings › Theme, off until you turn it on. On, the scene sits
+// behind the top of Today, fading into the theme's sky under a veil so the rings stay readable; the
+// lists below stay on the plain sky. Shared with the Mac.
 
-enum Backdrop: String {
-    case none, scene, photo
+enum Backdrop {
+    static func key(_ theme: Look) -> String { "backgroundOn.\(theme.rawValue)" }
 
-    static func key(_ theme: Look) -> String { "background.\(theme.rawValue)" }
+    /// The first build (9cbeccd) kept a choice per theme, and your photos: a theme set to its scene
+    /// or a photo keeps its background on; the rest is cleared. Once.
+    static func migrate() {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: "backgroundMigrated") else { return }
+        for theme in Look.allCases {
+            let old = "background.\(theme.rawValue)"
+            if let choice = defaults.string(forKey: old), choice != "none" { defaults.set(true, forKey: key(theme)) }
+            defaults.removeObject(forKey: old)
+        }
+        defaults.removeObject(forKey: "background.version")
+        try? FileManager.default.removeItem(at: URL.applicationSupportDirectory.appending(path: "MessageBoard/backgrounds"))
+        defaults.set(true, forKey: "backgroundMigrated")
+    }
 }
 
 extension Look {
     /// The theme that's showing: Automatic is Dawn in light and Pulse in dark.
     func resolved(_ scheme: ColorScheme) -> Look { self == .automatic ? (scheme == .dark ? .pulse : .dawn) : self }
 
-    /// Its drawn scene, if it has one.
-    var sceneName: String? {
+    /// Its scene's name.
+    var sceneName: String {
         switch self {
         case .dawn: "Hills at sunrise"
-        case .pulse: "Night over the ridges"
+        case .pulse, .automatic: "Night over the ridges"
         case .dusk: "Last light"
         case .aurora: "Northern lights"
-        case .loft, .automatic: nil
+        case .loft: "The city at night"
         }
     }
 }
 
-/// Your photos, one per theme, kept in Application Support at most 2000 px on the long side.
-enum BackdropPhotos {
-    /// bumped when a photo changes, so what shows it reloads
-    static let versionKey = "background.version"
-
-    static var folder: URL { URL.applicationSupportDirectory.appending(path: "MessageBoard/backgrounds", directoryHint: .isDirectory) }
-    static func url(_ theme: Look) -> URL { folder.appending(path: "\(theme.rawValue).jpg") }
-    static func has(_ theme: Look) -> Bool { FileManager.default.fileExists(atPath: url(theme).path) }
-
-    static func save(_ data: Data, for theme: Look) throws {
-        let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                       kCGImageSourceCreateThumbnailWithTransform: true,
-                       kCGImageSourceThumbnailMaxPixelSize: 2000] as CFDictionary
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options)
-        else { throw CocoaError(.fileReadCorruptFile) }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        guard let out = CGImageDestinationCreateWithURL(url(theme) as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
-        else { throw CocoaError(.fileWriteUnknown) }
-        CGImageDestinationAddImage(out, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
-        guard CGImageDestinationFinalize(out) else { throw CocoaError(.fileWriteUnknown) }
-    }
-
-    static func load(_ theme: Look) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(url(theme) as CFURL, nil) else { return nil }
-        return CGImageSourceCreateImageAtIndex(source, 0, nil)
-    }
-}
-
-/// Behind the top of Today: the theme's background, if you've picked one, fading into its sky.
+/// Behind the top of Today: the theme's scene, if its background is on, fading into its sky.
 /// Put it under the page and over the sky: `.background { TodayBackdrop() }.lookSky()`.
 struct TodayBackdrop: View {
     @Environment(\.colorScheme) private var scheme
@@ -71,59 +50,43 @@ struct TodayBackdrop: View {
     var body: some View {
         let theme = look.resolved(scheme)
         BackdropLayer(theme: theme).id(theme)
+            .onAppear { Backdrop.migrate() }
     }
 }
 
 private struct BackdropLayer: View {
     let theme: Look
-    @AppStorage private var choice: Backdrop
-    @AppStorage(BackdropPhotos.versionKey) private var version = 0
-    @State private var photo: CGImage?
-    @Environment(\.colorScheme) private var scheme
+    @AppStorage private var on: Bool
 
     init(theme: Look) {
         self.theme = theme
-        _choice = AppStorage(wrappedValue: .none, Backdrop.key(theme))
+        _on = AppStorage(wrappedValue: false, Backdrop.key(theme))
     }
 
     var body: some View {
         GeometryReader { geo in
-            BackdropImage(theme: theme, choice: choice, photo: photo)
-                .frame(width: geo.size.width, height: min(geo.size.height * 0.62, 620))
-                .clipped()
-                .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.7),
-                                             .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+            if on {
+                BackdropScene(theme: theme)
+                    .frame(width: geo.size.width, height: min(geo.size.height * 0.62, 620))
+                    .clipped()
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.7),
+                                                 .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+            }
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .task(id: "\(choice.rawValue)-\(version)") { photo = choice == .photo ? BackdropPhotos.load(theme) : nil }
     }
 }
 
-/// The picked background with its veil: dark themes dim it, Dawn lightens it.
-struct BackdropImage: View {
+/// A theme's scene under its veil: dark themes dim it, Dawn lightens it.
+struct BackdropScene: View {
     let theme: Look
-    let choice: Backdrop
-    var photo: CGImage?
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        switch choice {
-        case .none:
-            Color.clear
-        case .scene:
-            if theme.sceneName != nil { ThemeScene(theme: theme).overlay(veil) } else { Color.clear }
-        case .photo:
-            if let photo {
-                Image(decorative: photo, scale: 1).resizable().scaledToFill().overlay(veil)
-            } else {
-                Color.clear
-            }
-        }
+        ThemeScene(theme: theme).overlay(scheme == .dark ? Color.black.opacity(0.18) : Color.white.opacity(0.25))
     }
-
-    private var veil: Color { scheme == .dark ? .black.opacity(0.18) : .white.opacity(0.25) }
 }
 
 /// A theme's scene, drawn: layered ridges under its sky, with stars at night, the sun low at dawn
@@ -183,6 +146,31 @@ struct ThemeScene: View {
                                                      startPoint: CGPoint(x: 0, y: h * (ridge.base - ridge.rise)),
                                                      endPoint: CGPoint(x: 0, y: h)))
             }
+            if let city = p.skyline {
+                var x = -w * 0.02
+                var lots = Seeded(state: 21)
+                while x < w {                           // buildings, left to right, with lit windows
+                    let width = w * (0.06 + lots.next() * 0.09)
+                    let top = h * (city.base - city.rise * (0.3 + lots.next() * 0.7))
+                    let block = CGRect(x: x, y: top, width: width, height: h - top)
+                    ctx.fill(Path(block), with: .color(city.color))
+                    let pane = max(2, w * 0.008), step = pane * 2.6
+                    var wy = top + step
+                    while wy < h * city.base {
+                        var wx = x + step * 0.6
+                        while wx + pane < x + width - step * 0.4 {
+                            if lots.next() < 0.22 {         // a few lit, softly, so cards over them stay calm
+                                ctx.fill(Path(CGRect(x: wx, y: wy, width: pane, height: pane * 1.3)),
+                                         with: .color(city.window.opacity(0.25 + lots.next() * 0.35)))
+                            }
+                            wx += step
+                        }
+                        wy += step * 1.3
+                    }
+                    x += width + w * 0.006
+                }
+                ctx.fill(Path(CGRect(x: 0, y: h * city.base, width: w, height: h * (1 - city.base))), with: .color(city.color))
+            }
         }
     }
 }
@@ -199,6 +187,9 @@ struct ScenePalette {
     var stars = 0
     var ribbons: [Ribbon] = []
     var ridges: [Ridge]
+    /// buildings along the bottom, with lit windows: `base` is the street, `rise` the tallest
+    struct Skyline { let base: Double; let rise: Double; let color: Color; let window: Color }
+    var skyline: Skyline? = nil
 
     static func of(_ theme: Look) -> ScenePalette {
         let c = Sky.hex
@@ -232,8 +223,12 @@ struct ScenePalette {
                                 ridges: [Ridge(base: 0.64, rise: 0.13, waves: 7, phase: 2.0, top: c(0x143A3B), bottom: c(0x0E2B2E)),
                                          Ridge(base: 0.77, rise: 0.1, waves: 5, phase: 4.1, top: c(0x0A2125), bottom: c(0x061518)),
                                          Ridge(base: 0.9, rise: 0.07, waves: 3, phase: 0.3, top: c(0x040C0F), bottom: c(0x020607))])
-        case .loft:
-            return ScenePalette(sky: Sky.loft.stops.map(\.color), ridges: [])
+        case .loft:                                     // from the studio's window: the city at night, the lamp's glow
+            return ScenePalette(sky: [c(0x140E0A), c(0x2A1B12), c(0x6A4220)],
+                                sun: Sun(at: UnitPoint(x: 0.1, y: 0.1), size: 0.12, disc: .clear, glow: c(0xFFB866).opacity(0.3)),
+                                stars: 12,
+                                ridges: [],
+                                skyline: Skyline(base: 1.0, rise: 0.34, color: c(0x120B07), window: c(0xFFC877)))
         }
     }
 }
@@ -247,82 +242,45 @@ struct Seeded {
     }
 }
 
-/// Settings › Theme › Background, for the theme in use: None, its scene, or your photo.
+/// Settings › Theme › Background, for the theme in use: its scene, on or off. With Automatic,
+/// Dawn's and Pulse's switch together, so it doesn't change with the time of day.
 struct BackdropPicker: View {
     @AppStorage(Look.key) private var look = Look.automatic
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let theme = look.resolved(scheme)
-        BackdropChoices(theme: theme).id(theme)
+        BackdropSwitch(theme: theme, together: look == .automatic ? [.dawn, .pulse] : [theme]).id(theme)
     }
 }
 
-private struct BackdropChoices: View {
+private struct BackdropSwitch: View {
     let theme: Look
-    @AppStorage private var choice: Backdrop
-    @AppStorage(BackdropPhotos.versionKey) private var version = 0
-    @State private var failed: String?
-    #if os(iOS)
-    @State private var item: PhotosPickerItem?
-    #else
-    @State private var importing = false
-    #endif
+    let together: [Look]
+    @AppStorage private var on: Bool
 
-    init(theme: Look) {
+    init(theme: Look, together: [Look]) {
         self.theme = theme
-        _choice = AppStorage(wrappedValue: .none, Backdrop.key(theme))
+        self.together = together
+        _on = AppStorage(wrappedValue: false, Backdrop.key(theme))
     }
 
     var body: some View {
-        let hasPhoto = version >= 0 && BackdropPhotos.has(theme)
-        Picker("Background for \(theme.name)", selection: $choice) {
-            Text("None").tag(Backdrop.none)
-            if let scene = theme.sceneName { Text(scene).tag(Backdrop.scene) }
-            if hasPhoto { Text("Your photo").tag(Backdrop.photo) }
+        Toggle(isOn: Binding(get: { on }, set: { value in
+            for t in together { UserDefaults.standard.set(value, forKey: Backdrop.key(t)) }
+        })) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Background")
+                Text(theme.sceneName).font(.caption).foregroundStyle(.secondary)
+            }
         }
-        .accessibilityIdentifier("background-picker")
-        if choice != .none {
-            BackdropImage(theme: theme, choice: choice, photo: choice == .photo ? BackdropPhotos.load(theme) : nil)
+        .accessibilityIdentifier("background-switch")
+        .onAppear { Backdrop.migrate() }
+        if on {
+            BackdropScene(theme: theme)
                 .frame(height: 120)
                 .clipShape(RoundedRectangle(cornerRadius: Radius.card))
                 .accessibilityHidden(true)
-        }
-        chooser
-        if let failed { Text(failed).font(.caption).foregroundStyle(Tone.needsYou) }
-    }
-
-    @ViewBuilder private var chooser: some View {
-        #if os(iOS)
-        PhotosPicker(selection: $item, matching: .images) {
-            Label(BackdropPhotos.has(theme) ? "Choose another photo…" : "Choose a photo…", systemImage: "photo")
-        }
-        .onChange(of: item) { _, picked in
-            guard let picked else { return }
-            Task {
-                if let data = try? await picked.loadTransferable(type: Data.self) { keep(data) }
-                item = nil
-            }
-        }
-        #else
-        Button(BackdropPhotos.has(theme) ? "Choose Another Photo…" : "Choose a Photo…") { importing = true }
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.image]) { result in
-                guard case .success(let url) = result else { return }
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                if let data = try? Data(contentsOf: url) { keep(data) } else { failed = "That file couldn't be read." }
-            }
-        #endif
-    }
-
-    private func keep(_ data: Data) {
-        do {
-            try BackdropPhotos.save(data, for: theme)
-            failed = nil
-            version += 1
-            choice = .photo
-        } catch {
-            failed = "That photo couldn't be used."
         }
     }
 }

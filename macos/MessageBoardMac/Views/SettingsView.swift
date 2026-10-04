@@ -13,10 +13,8 @@ struct SettingsView: View {
             Section("Theme") { LookPicker() }
             Section {
                 BackdropPicker()
-            } header: {
-                Text("Background")
             } footer: {
-                Text("Behind Today's rings, like Oura's. Each theme keeps its own.")
+                Text("Each theme has a scene of its own, behind Today's rings, like Oura's.")
             }
             Section("Board") {
                 if let api = model.api {

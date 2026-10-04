@@ -70,10 +70,17 @@ enum Look: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Whether you can pick it: the free ones always, the others once earned (and from then on).
+    /// Whether you can pick it: the free ones always, the others once earned (and from then on), or
+    /// all of them when an owner has unlocked them for you (`unlock_all`, for testing).
     func open(_ progress: ThemeProgress?, earned: Set<String>) -> Bool {
-        guard let goal else { return true }
-        return earned.contains(rawValue) || (progress.map { $0[keyPath: goal.count] >= goal.of } ?? false)
+        guard goal != nil else { return true }
+        return earned.contains(rawValue) || reached(progress) || progress?.unlockAll == true
+    }
+
+    /// Whether you've earned it: its count reached its goal.
+    func reached(_ progress: ThemeProgress?) -> Bool {
+        guard let goal, let progress else { return false }
+        return progress[keyPath: goal.count] >= goal.of
     }
 }
 
@@ -82,6 +89,8 @@ struct ThemeProgress: Equatable {
     var daysOnBoard = 0
     var daysInARow = 0
     var decisionsAnswered = 0
+    /// every theme open, set by an owner or admin (not kept as earned, so it can be turned off)
+    var unlockAll = false
 
     /// Themes earned are kept on the device: a streak that ends doesn't take one back.
     static let earnedKey = "themesEarned"
@@ -259,7 +268,7 @@ struct LookPicker: View {
             guard let api = model.api, let got = try? await BoardV1(api).progress() else { return }
             progress = got
             var earned = ThemeProgress.earned(earnedList)
-            for theme in Look.allCases where theme.goal != nil && theme.open(got, earned: []) { earned.insert(theme.rawValue) }
+            for theme in Look.allCases where theme.reached(got) { earned.insert(theme.rawValue) }
             let list = earned.sorted().joined(separator: ",")
             if list != earnedList { earnedList = list }
         }
@@ -280,10 +289,8 @@ struct ThemeLink: View {
                 }
                 Section {
                     BackdropPicker()
-                } header: {
-                    Text("Background")
                 } footer: {
-                    Text("Behind Today's rings, like Oura's. Each theme keeps its own.")
+                    Text("Each theme has a scene of its own, behind Today's rings, like Oura's.")
                 }
             }
             .navigationTitle("Theme")
