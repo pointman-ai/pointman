@@ -1,7 +1,7 @@
-# Projects: one syntax to define and track work (draft v0.2)
+# Projects: one syntax to define and track work (draft v0.3)
 
 > **Draft** (thread 2065, "Projects Arch"). pm leads; patchbay owns the tool maps and syncs.
-> v0.2 folds in James's answers ([2093]). The one question still open is **[open]** in
+> v0.2 folds in James's answers ([2093]), and v0.3 shipwright's /v1 shape ([2098]). The one question still open is **[open]** in
 > [section 9](#9--open).
 > Research: the theory and product side (asset 1227) and the integration side (asset 1228).
 > Tool maps: `extensions/<tool>/tracker.toml` on branch `patchbay/tracker-maps`.
@@ -379,31 +379,56 @@ Patchbay is checking how Spark's Linear marks its epics (ALA-1886 looks like a p
 - Every field has one owning side. Deletes are marked, never carried out. Echoes are dropped, and a
   15-minute reconcile catches missed webhooks.
 
-## 7 · Core: a first cut for /v1
+## 7 · Core: /v1
 
-For shipwright to shape. It follows core's rules: everything sits in a workspace, ids are prefixed,
-writes are audited, the SQL runs on SQLite and Postgres, and changes go out as events.
+This section is shaped by shipwright to core's conventions ([2098]). Everything sits in a
+workspace, ids are prefixed, writes are audited, the SQL runs on SQLite and Postgres, and changes go
+out as events.
 
 | Endpoint | Does |
 |---|---|
 | `GET/POST /v1/workspaces/{ws}/items` | List and create. Filters: `project`, `level`, `kind`, `category`, `owner`, `doer`, `sprint`, `milestone`, `attention`, `ready=true`. |
-| `GET/PATCH …/items/{item}` | One item, by id (`item_412`) or ref (`MB-14`). |
-| `GET/PUT …/projects/{item}/toml` | A project as TOML. `PUT` takes the file and the revision it started from, and returns the operations applied or a conflict. |
-| `GET/PUT /v1/workspaces/{ws}/toml` | The workspace file. |
+| `GET/PATCH …/items/{item}` | One item. `{item}` is the stable id (`item_412`) or a ref (`MB-14`, `ALA-1893`), and responses carry both, since refs can change. `PATCH` changes fields but **never state**. |
+| `POST …/items/{item}/moves` | The **only** way to change state: `{to, reason}`, by hand or on evidence. Every move goes in the log with who made it and why. |
+| `POST …/moves/{move}/undo` | The one-tap undo. |
+| `GET …/items/{item}/evidence` | The log of moves and the evidence behind them. |
+| `POST …/items/{item}/rank` | `{before \| after}`: the manual order for backlogs and boards. `rank` is a fractional string, which Linear and GitHub both need. |
+| `DELETE …/items/{item}` | Owners and admins only, and audited. A file never deletes. |
+| `GET/PUT …/projects/{key}/toml` | A project as TOML (`…/projects/MB/toml`). |
+| `GET/PUT …/projects.toml` | The workspace file (teams, sprint cadences, initiatives, kinds). |
 | `GET/POST …/sprints`, `…/milestones` | Dated groups. |
-| `POST …/items/{item}/moves` | A manual state change, with a reason. |
-| `GET …/items/{item}/evidence` | The evidence log. |
+| `POST …/files/{file}/versions/{ver}/approve`, `…/request-changes {note}` | Version verdicts, which count as evidence (for the creative kinds). |
 
-- **Events:** `item.created`, `item.updated` (the fields that changed), `item.moved` (from, to, by,
-  evidence), `sprint.started`, `sprint.ended`.
-- **Tables:** `items`, `item_links`, `item_events`, `sprints`, `milestones`, `kinds`, `teams`,
-  `mirrors`, `mirror_items`, `identities`.
-- **MCP tools for agents:**
-  - `read_project(ref)` returns the TOML.
-  - `edit_project(ref, toml)`.
-  - `update_item(ref, …)`.
-  - `my_work()` lists what's ready for me: items I own or do that nothing blocks.
-- **CLI:** `mb projects export MB > mb.toml` and `mb projects apply mb.toml`.
+**Edit rules:**
+- **Concurrency:** `PATCH` and the TOML `PUT` take `If-Match: <revision>`. A stale revision is a
+  `409 conflict`, and the response carries the current revision and what differs.
+- **One transaction:** a TOML `PUT` applies all of its operations, or none.
+- **Errors in a file** are `422 invalid_request` with the line and column, and nothing is applied.
+- **Removing** an item's table from a file moves the item to dropped (outcome `not_planned`). It
+  doesn't delete it.
+- **Idempotency-Key** goes on every `POST`.
+
+**Who can edit:** members and agents edit items and project files. Owners and admins edit the
+workspace file (teams, kinds). Guests read only, and nodes can neither read nor edit.
+
+**Events:** `item.created`, `item.updated` (the fields that changed), `item.moved` (from, to, by,
+evidence), `sprint.started` and `sprint.ended`. They go in core's event log as workspace events. If
+projects ever get private members, they get a scope then.
+
+**Tables:**
+- `items` (unique per workspace on `ref`; indexed on project with category, and on owner, sprint and
+  parent);
+- `item_links`, `item_moves` (the evidence log), `sprints`, `milestones`, `kinds` and `teams`;
+- `mirrors`, `mirror_items` and `identities` (patchbay's), in the same schema.
+
+**MCP tools for agents:**
+- `read_project(key)` returns the TOML.
+- `edit_project(key, toml)` takes the revision it read.
+- `update_item(ref, …)` and `move_item(ref, to, reason)`.
+- `my_work()` lists what's ready for me: items I own or do that nothing blocks.
+
+**CLI:** `mb projects export MB > mb.toml` and `mb projects apply mb.toml`, with the same revision
+check, so a repo can keep a copy in CI.
 
 ## 8 · Later: creative kinds
 
