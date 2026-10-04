@@ -100,6 +100,8 @@ def export(conn, project: dict, *, dropped: bool = False) -> tuple[dict, dict[st
     _put(proj, "outcome", project["outcome"])
     _put(proj, "lead", handles.get(project["lead_id"]))
     _put(proj, "team", project["team"])
+    if "goal" in syntax.model.PROJECT_FIELDS:
+        _put(proj, "goal", project["goal"])
     if project["parent_id"]:
         ini = conn.execute("SELECT slug FROM items WHERE id = ?", (project["parent_id"],)).fetchone()
         _put(proj, "initiative", ini["slug"] if ini else None)
@@ -138,6 +140,26 @@ def export(conn, project: dict, *, dropped: bool = False) -> tuple[dict, dict[st
     return {"project": proj, "mirrors": mirrors, "milestones": milestones, "items": items}, index
 
 
+def cadence_sprint(conn, workspace_id: int, team: str | None, name: str) -> int | None:
+    """Sprint n of a team with a cadence (`sprints = { length, first, name }` in the workspace file),
+    made when something first names it: "Sprint 3" is that team's third, by its dates."""
+    if not team:
+        return None
+    row = conn.execute("SELECT spec FROM teams WHERE workspace_id = ? AND slug = ?", (workspace_id, team)).fetchone()
+    table = json.loads(row["spec"]).get("sprints") if row else None
+    if not table:
+        return None
+    cad = syntax.Cadence.from_table(table)
+    n = cad.number_in(name)
+    if n is None:
+        return None
+    s = cad.sprint(n)
+    return conn.execute("""INSERT INTO sprints (workspace_id, team, name, start, finish, created_at)
+                           VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, team, name) DO UPDATE SET
+                           start = excluded.start RETURNING id""",
+                        (workspace_id, team, s["name"], s["start"], s["end"], db.now())).fetchone()[0]
+
+
 def _file(data: dict) -> syntax.ProjectFile:
     return syntax.ProjectFile(project=data["project"], mirrors=data["mirrors"], milestones=data["milestones"],
                               items=data["items"])
@@ -149,17 +171,18 @@ def _same(a: dict, b: dict) -> bool:
 
 def _keep(conn, project: dict, data: dict, text: str) -> int:
     """Keep this file under the next revision (or the last one, if it says the same); its revision."""
-    last = conn.execute("""SELECT revision, items FROM project_files WHERE project_id = ?
-                           ORDER BY revision DESC LIMIT 1""", (project["id"],)).fetchone()
+    last = conn.execute("""SELECT revision, items FROM project_files WHERE workspace_id = ? AND project_id = ?
+                           ORDER BY revision DESC LIMIT 1""", (project["workspace_id"], project["id"])).fetchone()
     if last and _same(json.loads(last["items"]), data):
-        conn.execute("UPDATE project_files SET text = ? WHERE project_id = ? AND revision = ?",
-                     (text, project["id"], last["revision"]))
+        conn.execute("UPDATE project_files SET text = ? WHERE workspace_id = ? AND project_id = ? AND revision = ?",
+                     (text, project["workspace_id"], project["id"], last["revision"]))
         return last["revision"]
     rev = (last["revision"] if last else 0) + 1
     conn.execute("""INSERT INTO project_files (workspace_id, project_id, revision, text, items, created_at)
                     VALUES (?, ?, ?, ?, ?, ?)""",
                  (project["workspace_id"], project["id"], rev, text, json.dumps(data, sort_keys=True), db.now()))
-    conn.execute("DELETE FROM project_files WHERE project_id = ? AND revision <= ?", (project["id"], rev - KEEP))
+    conn.execute("DELETE FROM project_files WHERE workspace_id = ? AND project_id = ? AND revision <= ?",
+                 (project["workspace_id"], project["id"], rev - KEEP))
     return rev
 
 
@@ -167,8 +190,8 @@ def read(conn, project: dict) -> tuple[str, int]:
     """The project's file now, and its revision (send it back as If-Match with an edit). Inside the
     caller's transaction. The text keeps the comments and order of the last file applied."""
     data, _ = export(conn, project)
-    last = conn.execute("""SELECT revision, text, items FROM project_files WHERE project_id = ?
-                           ORDER BY revision DESC LIMIT 1""", (project["id"],)).fetchone()
+    last = conn.execute("""SELECT revision, text, items FROM project_files WHERE workspace_id = ? AND project_id = ?
+                           ORDER BY revision DESC LIMIT 1""", (project["workspace_id"], project["id"])).fetchone()
     if last and _same(json.loads(last["items"]), data):
         return last["text"], last["revision"]
     text = syntax.render_project(_file(data), base_text=last["text"] if last else None)
@@ -226,9 +249,13 @@ class _Apply:
             return None
         row = self.conn.execute("SELECT id FROM sprints WHERE workspace_id = ? AND name = ? ORDER BY id DESC",
                                 (self.ws, name)).fetchone()
-        if row is None:
-            raise pj.ProjectError(f"no sprint {name!r}: sprints come from the workspace file")
-        return row[0]
+        if row is not None:
+            return row[0]
+        made = cadence_sprint(self.conn, self.ws, self.project.get("team"), name)
+        if made is None:
+            raise pj.ProjectError(f"no sprint {name!r}: name one of the project team's sprints (its cadence is "
+                                  f"in the workspace file), or make it (POST …/sprints)")
+        return made
 
     def milestone(self, slug: str | None) -> int | None:
         if not slug:
@@ -265,7 +292,7 @@ class _Apply:
                 cols["parent_id"] = row[0] if row else None
             elif f == "x":
                 cols["extra"] = v
-            elif f in ("title", "kind", "slug", "held", "team", "priority", "estimate", "target", "deadline",
+            elif f in ("title", "kind", "slug", "held", "team", "goal", "priority", "estimate", "target", "deadline",
                        "why", "appetite", "hill", "labels", "done_when", "body"):
                 cols[f] = v
         return cols, people, rels
@@ -355,8 +382,7 @@ def apply(conn, workspace_id: int, key: str, text: str, by: int | None, revision
     current, index = export(conn, project, dropped=True)
     base = None
     if revision is not None:
-        row = conn.execute("SELECT items FROM project_files WHERE project_id = ? AND revision = ?",
-                           (project["id"], revision)).fetchone()
+        row = _base(conn, project, revision)
         if row is None:
             raise FileConflict([{"ref": key.upper(), "field": "revision",
                                  "message": f"revision {revision} is too old: read the file again"}],
@@ -410,6 +436,7 @@ def apply(conn, workspace_id: int, key: str, text: str, by: int | None, revision
             extra.update(px)
             cols["extra"] = {k: v for k, v in extra.items() if v is not None}
         pj.update(conn, project, by, cols, relations=rels or None)
+        run.project = pj.item(conn, workspace_id, project["id"])   # its team, for sprints by cadence
         ops.append({"op": "update", "ref": key.upper(), "fields": {**pchanges, **{f"x.{k}": v for k, v in px.items()}}})
     if pstate:
         project = pj.item(conn, workspace_id, project["id"])
@@ -436,8 +463,14 @@ def apply(conn, workspace_id: int, key: str, text: str, by: int | None, revision
 
 
 def _latest(conn, project: dict) -> int:
-    row = conn.execute("SELECT MAX(revision) FROM project_files WHERE project_id = ?", (project["id"],)).fetchone()
+    row = conn.execute("SELECT MAX(revision) FROM project_files WHERE workspace_id = ? AND project_id = ?",
+                       (project["workspace_id"], project["id"])).fetchone()
     return row[0] or 0
+
+
+def _base(conn, project: dict, revision: int):
+    return conn.execute("SELECT items FROM project_files WHERE workspace_id = ? AND project_id = ? AND revision = ?",
+                        (project["workspace_id"], project["id"], revision)).fetchone()
 
 
 def _milestone(conn, project: dict, what: str, slug: str, fields: dict | None) -> None:
@@ -457,3 +490,185 @@ def _milestone(conn, project: dict, what: str, slug: str, fields: dict | None) -
     elif vals:
         conn.execute(f"UPDATE milestones SET {', '.join(c + ' = ?' for c in vals)} WHERE project_id = ? AND slug = ?",
                      (*vals.values(), project["id"], slug))
+
+
+# ---------------------------------------------------------------- the workspace file
+
+WORKSPACE = 0   # project_files.project_id for the workspace file
+INITIATIVE_FIELDS = tuple(f for f in syntax.syntax.INITIATIVE_FIELDS if f not in ("state", "outcome"))
+
+
+def export_workspace(conn, workspace_id: int, *, dropped: bool = False) -> tuple[dict, dict[str, int]]:
+    """The workspace file's {teams, initiatives, kinds} (every kind, the built-in ones too), and the
+    initiatives' ids by slug."""
+    teams = {r["slug"]: json.loads(r["spec"]) for r in conn.execute(
+        "SELECT slug, spec FROM teams WHERE workspace_id = ? ORDER BY slug", (workspace_id,))}
+    rows = [dict(r) for r in conn.execute(
+        f"""SELECT * FROM items WHERE workspace_id = ? AND level = 'initiative'
+            {'' if dropped else "AND category != 'dropped'"} ORDER BY rank, id""", (workspace_id,))]
+    who = [r["owner_id"] for r in rows if r["owner_id"]]
+    handles = {r[0]: "@" + r[1] for r in conn.execute(
+        f"SELECT id, handle FROM members WHERE id IN ({','.join('?' * len(who))})", who)} if who else {}
+    links: dict[int, list[str]] = {}
+    if rows:
+        ids = [r["id"] for r in rows]
+        for r in conn.execute(f"""SELECT item_id, url FROM item_links WHERE kind = 'link'
+                                  AND item_id IN ({','.join('?' * len(ids))}) ORDER BY id""", ids):
+            links.setdefault(r["item_id"], []).append(r["url"])
+    initiatives = {}
+    for r in rows:
+        it = {"slug": r["slug"], "level": "initiative", "title": r["title"], "kind": r["kind"], "state": r["state"]}
+        _put(it, "outcome", r["outcome"])
+        _put(it, "owner", handles.get(r["owner_id"]))
+        for f in ("target", "deadline", "why", "body", "ref") + (("goal",) if "goal" in INITIATIVE_FIELDS else ()):
+            _put(it, f, r[f])
+        _put(it, "links", links.get(r["id"]))
+        _put(it, "x", db.loads(r["extra"]))
+        initiatives[r["slug"]] = it
+    return ({"teams": teams, "initiatives": initiatives, "kinds": kinds(conn, workspace_id)},
+            {r["slug"]: r["id"] for r in rows})
+
+
+def _render_workspace(data: dict, base_text: str | None) -> str:
+    return syntax.render_workspace(data, base_text=base_text)
+
+
+def read_workspace(conn, workspace_id: int) -> tuple[str, int]:
+    """The workspace file now, and its revision. Inside the caller's transaction."""
+    here = {"id": WORKSPACE, "workspace_id": workspace_id}
+    data, _ = export_workspace(conn, workspace_id)
+    last = conn.execute("""SELECT revision, text, items FROM project_files WHERE workspace_id = ? AND project_id = ?
+                           ORDER BY revision DESC LIMIT 1""", (workspace_id, WORKSPACE)).fetchone()
+    if last and _same(json.loads(last["items"]), data):
+        return last["text"], last["revision"]
+    text = _render_workspace(data, last["text"] if last else None)
+    return text, _keep(conn, here, data, text)
+
+
+def _kind_change(conn, workspace_id: int, name: str, spec: dict | None) -> None:
+    """A kind changed or taken out of the file: refused while items would be left without their state."""
+    using = [dict(r) for r in conn.execute("SELECT id, ref, level, state, kind FROM items WHERE workspace_id = ? "
+                                           "AND kind = ?", (workspace_id, name))]
+    if spec is None:
+        if name in pj.KINDS:
+            conn.execute("DELETE FROM kinds WHERE workspace_id = ? AND name = ?", (workspace_id, name))
+            return
+        if using:
+            raise pj.ProjectError(f"kind {name!r} is still used by {len(using)} item(s), like "
+                                  f"{using[0]['ref'] or 'item_' + str(using[0]['id'])}")
+        conn.execute("DELETE FROM kinds WHERE workspace_id = ? AND name = ?", (workspace_id, name))
+        return
+    states = {s["name"]: s["category"] for s in spec["states"]}
+    for it in using:
+        name_ = it["ref"] or f"item_{it['id']}"
+        if it["level"] != spec["level"]:
+            raise pj.ProjectError(f"kind {name!r} can't become a {spec['level']}: {name_} is a {it['level']}")
+        if it["state"] not in states:
+            raise pj.ProjectError(f"kind {name!r} would lose state {it['state']!r}, which {name_} is in: "
+                                  f"move it first")
+    if spec == syntax.DEFAULT_KINDS.get(name):
+        conn.execute("DELETE FROM kinds WHERE workspace_id = ? AND name = ?", (workspace_id, name))
+    else:
+        conn.execute("""INSERT INTO kinds (workspace_id, name, spec) VALUES (?, ?, ?)
+                        ON CONFLICT (workspace_id, name) DO UPDATE SET spec = excluded.spec""",
+                     (workspace_id, name, json.dumps(spec)))
+    for it in using:   # a state that moved category takes its items with it
+        if states[it["state"]] != conn.execute("SELECT category FROM items WHERE id = ?", (it["id"],)).fetchone()[0]:
+            conn.execute("UPDATE items SET category = ?, revision = revision + 1, updated_at = ? WHERE id = ?",
+                         (states[it["state"]], db.now(), it["id"]))
+
+
+def apply_workspace(conn, workspace_id: int, text: str, by: int | None, revision: int | None) -> dict:
+    """Apply the workspace file: teams, kinds and initiatives, three ways against `revision` as a
+    project file is. Inside the caller's transaction."""
+    here = {"id": WORKSPACE, "workspace_id": workspace_id}
+    try:
+        parsed = syntax.parse_workspace(text)
+    except syntax.ProjectFileError as e:
+        raise FileProblems([p.as_dict() for p in e.problems]) from None
+    current, index = export_workspace(conn, workspace_id, dropped=True)
+    base = None
+    if revision is not None:
+        row = _base(conn, here, revision)
+        if row is None:
+            raise FileConflict([{"ref": "workspace", "field": "revision",
+                                 "message": f"revision {revision} is too old: read the file again"}],
+                               _latest(conn, here))
+        base = json.loads(row["items"])
+    conflicts: list[dict] = []
+    teams = _merge(parsed["teams"], current["teams"], base and base["teams"],
+                   set(parsed["teams"]) | set(current["teams"]) | set((base or {}).get("teams") or {}), "team",
+                   conflicts)
+    kind_changes = _merge(parsed["kinds"], current["kinds"], base and base["kinds"],
+                          set(parsed["kinds"]) | set(current["kinds"]), "kind", conflicts)
+    if base is None:   # two ways, nothing is taken away
+        teams = {k: v for k, v in teams.items() if v is not None}
+        kind_changes = {k: v for k, v in kind_changes.items() if v is not None}
+
+    ini_ops = []
+    bini = base["initiatives"] if base else None
+    for slug in list(parsed["initiatives"]) + [s for s in current["initiatives"] if s not in parsed["initiatives"]]:
+        p, c = parsed["initiatives"].get(slug), current["initiatives"].get(slug)
+        b = bini.get(slug) if bini is not None else c
+        if p is None:
+            if bini is not None and b is not None and c is not None and \
+                    syntax.model.category(current["kinds"], c["kind"], c["state"]) in pj.OPEN:
+                ini_ops.append({"op": "drop", "slug": slug})
+            continue
+        p = {"kind": "initiative", **p}
+        if c is None:
+            ini_ops.append({"op": "create", "slug": slug, "fields": p})
+            continue
+        ch = _merge(p, c, b or c, INITIATIVE_FIELDS, f"initiative {slug}", conflicts)
+        if ch:
+            ini_ops.append({"op": "update", "slug": slug, "fields": ch})
+        if p.get("state"):
+            ps, bs, cs = p["state"], (b or c).get("state"), c["state"]
+            if ps != bs or bini is None:
+                if cs != bs and cs != ps:
+                    conflicts.append({"ref": f"initiative {slug}", "field": "state", "base": bs, "file": ps,
+                                      "current": cs})
+                elif ps != cs:
+                    ini_ops.append({"op": "move", "slug": slug, "to": ps, "outcome": p.get("outcome")})
+    if conflicts:
+        raise FileConflict(conflicts, _latest(conn, here))
+
+    ops: list[dict] = []
+    for name, spec in kind_changes.items():   # kinds first: initiatives may be of a new one
+        _kind_change(conn, workspace_id, name, spec)
+        ops.append({"op": "kind.remove" if spec is None else "kind.set", "name": name})
+    for slug, spec in teams.items():
+        if spec is None:
+            conn.execute("DELETE FROM teams WHERE workspace_id = ? AND slug = ?", (workspace_id, slug))
+        else:
+            conn.execute("""INSERT INTO teams (workspace_id, slug, spec) VALUES (?, ?, ?)
+                            ON CONFLICT (workspace_id, slug) DO UPDATE SET spec = excluded.spec""",
+                         (workspace_id, slug, json.dumps(spec)))
+        ops.append({"op": "team.remove" if spec is None else "team.set", "slug": slug})
+    run = _Apply(conn, {"id": None, "workspace_id": workspace_id, "ref": "workspace"}, by, index)
+    made = {}
+    for op in ini_ops:
+        f = op.get("fields", {})
+        if op["op"] == "create":
+            cols, _, rels = run.changes({k: v for k, v in f.items()
+                                         if k not in ("state", "outcome", "ref", "kind", "slug", "level")})
+            title = cols.pop("title")
+            iid = pj.create(conn, workspace_id, by, level="initiative", title=title, kind_name=f.get("kind"),
+                            ref=f.get("ref"), state=f.get("state"), outcome=f.get("outcome"), slug=op["slug"],
+                            links=rels.get("links", ()), **cols)
+            made[op["slug"]] = f"item_{iid}"
+        else:
+            it = pj.item(conn, workspace_id, index[op["slug"]])
+            if op["op"] == "update":
+                cols, _, rels = run.changes(f)
+                pj.update(conn, it, by, cols, relations=rels or None)
+            elif op["op"] == "move":
+                pj.move(conn, it, op["to"], by, reason="file", outcome=op.get("outcome"))
+            else:
+                pj.move(conn, it, "dropped", by, reason="taken out of the file", outcome="not_planned")
+        ops.append({"op": op["op"], "slug": op["slug"]})
+
+    data, _ = export_workspace(conn, workspace_id)
+    out = _render_workspace(data, text)
+    rev = _keep(conn, here, data, out)
+    return {"project": "workspace", "revision": rev, "text": out, "operations": ops, "created": made}

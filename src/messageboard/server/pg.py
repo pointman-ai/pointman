@@ -1173,6 +1173,7 @@ CREATE TABLE IF NOT EXISTS items (
     closed_at double precision,
     lead_id bigint,
     team text,
+    goal text,
     UNIQUE (workspace_id, ref)
 );
 CREATE INDEX IF NOT EXISTS items_project ON items(workspace_id, project_id, category);
@@ -1256,6 +1257,7 @@ CREATE TABLE IF NOT EXISTS project_files (
 );
 ALTER TABLE items ADD COLUMN IF NOT EXISTS lead_id bigint;
 ALTER TABLE items ADD COLUMN IF NOT EXISTS team text;
+ALTER TABLE items ADD COLUMN IF NOT EXISTS goal text;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS why text;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS body text;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS ref text;

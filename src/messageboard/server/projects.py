@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS items (               -- initiatives, projects, epics
     closed_at REAL,
     lead_id INTEGER,                             -- a project's lead (with its owner)
     team TEXT,                                   -- a project's team (the workspace file's [team.<slug>])
+    goal TEXT,                                   -- what it's for, in a sentence (a project's, an initiative's)
     UNIQUE (workspace_id, ref)
 );
 CREATE INDEX IF NOT EXISTS items_project ON items(workspace_id, project_id, category);
@@ -191,7 +192,7 @@ class Conflict(ProjectError):
         self.revision = revision
 
 
-ADDED = {"items": ("lead_id INTEGER", "team TEXT"),
+ADDED = {"items": ("lead_id INTEGER", "team TEXT", "goal TEXT"),
          "milestones": ("why TEXT", "body TEXT", "ref TEXT", "extra TEXT")}
 
 
@@ -303,7 +304,7 @@ def rank_near(conn, item: dict, *, before: dict | None = None, after: dict | Non
 
 FIELDS = ("title", "body", "held", "owner_id", "priority", "estimate", "target", "deadline", "why", "appetite",
           "hill", "labels", "done_when", "extra", "sprint_id", "milestone_id", "parent_id", "kind", "slug",
-          "lead_id", "team")
+          "lead_id", "team", "goal")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 

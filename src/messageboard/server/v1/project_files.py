@@ -62,3 +62,41 @@ def put_project_file(key: str, body: ProjectFileIn, response: Response, if_match
         raise ApiError(404, "not_found", str(e)) from None
     response.headers["ETag"] = str(out["revision"])
     return out
+
+
+def _owners(w: Workspace, p) -> None:
+    if w.role not in ("owner", "admin"):
+        raise ApiError(403, "forbidden", "the workspace file (teams, kinds, initiatives) is for owners and admins")
+
+
+@router.get("/workspaces/{ws}/projects.toml", response_model=ProjectFileOut, tags=["projects"])
+def get_workspace_file(response: Response, w: Workspace = Depends(workspace), p=Depends(actor),
+                       c: sqlite3.Connection = Depends(conn)):
+    """The workspace file (TOML): teams and their sprint cadences, initiatives, and kinds."""
+    with core_db.transaction(c):
+        text, rev = files.read_workspace(c, w.id)
+    response.headers["ETag"] = str(rev)
+    return ProjectFileOut(project="workspace", revision=rev, text=text)
+
+
+@router.put("/workspaces/{ws}/projects.toml", response_model=ProjectFileApplied, tags=["projects"])
+def put_workspace_file(body: ProjectFileIn, response: Response, if_match: str | None = Header(None),
+                       w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """Apply the workspace file, as a project file is: one transaction, three ways with If-Match. A
+    kind is refused while items would be left in a state it no longer has. Owners and admins."""
+    _owners(w, p)
+    tag = (if_match or "").strip().strip('"')
+    if tag and not tag.isdigit():
+        raise ApiError(400, "invalid_request", "If-Match: the file's revision, a number")
+    try:
+        with core_db.transaction(c):
+            out = files.apply_workspace(c, w.id, body.text, p.member_id, int(tag) if tag else None)
+    except files.FileProblems as e:
+        raise ApiError(422, "invalid_request", str(e)[:2000], more={"problems": e.problems}) from None
+    except files.FileConflict as e:
+        raise ApiError(409, "conflict", str(e), {"ETag": str(e.revision)},
+                       more={"revision": e.revision, "conflicts": e.conflicts}) from None
+    except pj.ProjectError as e:
+        raise ApiError(422, "invalid_request", str(e)) from None
+    response.headers["ETag"] = str(out["revision"])
+    return out

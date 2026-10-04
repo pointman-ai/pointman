@@ -62,11 +62,20 @@ def test_a_file_makes_a_project_and_reads_back_the_same(env):  # noqa: F811
     assert epic["owner"] == "scene" and epic["milestone"] == "v1"
     mb = c.get(f"{BASE}/items/MB", headers=james).json()
     assert mb["owner"] == "james" and mb["target"] == "2026-11-01"
+    # a project's goal is its own field; outcome is only how it closed
+    g = put(c, james, out["text"].replace('owner = "@james"', 'owner = "@james"\ngoal = "One board for the work"'),
+            revision=1)
+    assert g.status_code == 200, g.text
+    assert c.get(f"{BASE}/items/MB", headers=james).json()["goal"] == "One board for the work"
+    assert put(c, james, FILE.replace('owner = "@james"', 'owner = "@james"\noutcome = "Ship it"')).status_code == 422
+    c.patch(f"{BASE}/items/MB", json={"goal": None}, headers=james)
+    out = put(c, james, g.json()["text"].replace('goal = "One board for the work"\n', ''), revision=g.json()["revision"]).json()
     # read back: the same text and revision; applying it again changes nothing
+    text, rev = out["text"], out["revision"]
     got = c.get(f"{BASE}/projects/MB/toml", headers=james)
-    assert got.json() == {"project": "MB", "revision": 1, "text": text} and got.headers["ETag"] == "1"
-    again = put(c, james, text, revision=1).json()
-    assert again["operations"] == [] and again["revision"] == 1 and again["text"] == text
+    assert got.json() == {"project": "MB", "revision": rev, "text": text} and got.headers["ETag"] == str(rev)
+    again = put(c, james, text, revision=rev).json()
+    assert again["operations"] == [] and again["revision"] == rev and again["text"] == text
 
 
 def test_editing_the_file_updates_moves_and_drops(env):  # noqa: F811
@@ -171,3 +180,89 @@ def test_who_reads_and_writes_project_files(env):  # noqa: F811
     # an agent edits files too
     assert put(c, env["editor"], c.get(f"{BASE}/projects/MB/toml", headers=james).json()["text"],
                revision=1).status_code == 200
+
+
+WORKSPACE = """\
+# Workspace: James and his agents
+[team.mb]
+title = "Message Board"
+members = ["@james", "@scene"]
+sprints = { length = "2w", first = 2026-10-05, name = "Sprint {n}" }
+
+[initiative.engine-first]
+title = "Engine before apps"
+owner = "@james"
+
+[kind.video]
+level = "task"
+states = [
+  { name = "Script", category = "todo" },
+  { name = "Edit", category = "active" },
+  { name = "Published", category = "done" },
+]
+"""
+
+
+def put_ws(c, headers, text, revision=None):
+    h = {**headers, **({"If-Match": str(revision)} if revision is not None else {})}
+    return c.put(f"{BASE}/projects.toml", json={"text": text}, headers=h)
+
+
+def test_the_workspace_file_sets_teams_kinds_and_initiatives(env):  # noqa: F811
+    c, james = env["client"], env["james"]
+    r = put_ws(c, james, WORKSPACE)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert {(o["op"], o.get("slug") or o.get("name")) for o in out["operations"]} == {
+        ("team.set", "mb"), ("kind.set", "video"), ("create", "engine-first")}
+    got = c.get(f"{BASE}/projects.toml", headers=env["scene"]).json()
+    assert got["revision"] == out["revision"] and "[kind.video]" in got["text"]
+    assert got["text"] == out["text"] and got["text"].startswith("# Workspace: James and his agents")
+    ini = c.get(f"{BASE}/items", params={"level": "initiative"}, headers=james).json()["items"]
+    assert [(i["slug"], i["owner"]) for i in ini] == [("engine-first", "james")]
+    # a project in the team, under the initiative: its sprints come from the team's cadence
+    project = FILE.replace('owner = "@james"\n', 'owner = "@james"\nteam = "mb"\ninitiative = "engine-first"\n')
+    project = project.replace('priority = "high"', 'priority = "high"\nsprint = "Sprint 2"\nkind = "video"\n'
+                                                    'state = "Edit"')
+    r = put(c, james, project)
+    assert r.status_code == 200, r.text
+    mb = c.get(f"{BASE}/items/MB", headers=james).json()
+    assert mb["team"] == "mb" and mb["parent"] == ini[0]["id"]
+    task = c.get(f"{BASE}/items/MB-2", headers=james).json()
+    assert (task["kind"], task["state"], task["category"], task["sprint"]) == ("video", "Edit", "active", "Sprint 2")
+    assert c.get(f"{BASE}/sprints", params={"team": "mb"}, headers=james).json() == [
+        {"id": "sprint_1", "team": "mb", "name": "Sprint 2", "start": "2026-10-19", "finish": "2026-11-01"}]
+    assert put(c, james, project.replace("Sprint 2", "Sprint two")).status_code == 422
+
+    rev = out["revision"]
+    # a kind can't lose a state an item is in, or go while items use it
+    r = put_ws(c, james, WORKSPACE.replace('  { name = "Edit", category = "active" },\n', ''), revision=rev)
+    assert r.status_code == 422 and "Edit" in r.json()["error"]["message"]
+    no_video = WORKSPACE[:WORKSPACE.index("[kind.video]")]
+    r = put_ws(c, james, no_video, revision=rev)
+    assert r.status_code == 422 and "still used" in r.json()["error"]["message"]
+    # a state that moves category takes its items with it
+    r = put_ws(c, james, WORKSPACE.replace('{ name = "Edit", category = "active" }',
+                                           '{ name = "Edit", category = "review" }'), revision=rev)
+    assert r.status_code == 200, r.text
+    assert c.get(f"{BASE}/items/MB-2", headers=james).json()["category"] == "review"
+    # what changes on the board shows in the file: an initiative moved there
+    c.post(f"{BASE}/items/{ini[0]['id']}/moves", json={"to": "active"}, headers=james)
+    got = c.get(f"{BASE}/projects.toml", headers=james).json()
+    assert 'state = "Active"' in got["text"] and got["revision"] == r.json()["revision"] + 1
+    r = put_ws(c, james, got["text"], revision=got["revision"])
+    assert r.status_code == 200 and r.json()["operations"] == []
+    # an initiative taken out is dropped
+    rev = r.json()["revision"]
+    text = r.json()["text"]
+    start, end = text.index("[initiative.engine-first]"), text.index("[kind.video]")
+    r = put_ws(c, james, text[:start] + text[end:], revision=rev)
+    assert r.status_code == 200, r.text
+    assert c.get(f"{BASE}/items/{ini[0]['id']}", headers=james).json()["category"] == "dropped"
+
+
+def test_only_owners_and_admins_change_the_workspace_file(env):  # noqa: F811
+    c = env["client"]
+    assert put_ws(c, env["scene"], WORKSPACE).status_code == 403
+    assert put_ws(c, env["james"], WORKSPACE + "[nonsense]\n").status_code == 422
+    assert c.get(f"{BASE}/projects.toml", headers=env["mac"]).status_code == 403
