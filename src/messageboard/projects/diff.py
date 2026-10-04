@@ -160,16 +160,14 @@ def _parents_first(creates: list[dict]) -> list[dict]:
     return out
 
 
-# what core works out or keeps for itself: never in a file
-DERIVED = ("id", "category", "attention", "ready", "revision", "created_at", "updated_at", "closed_at",
-           "rank", "project")
-
-
-def from_api(items: list[dict]) -> list[dict]:
+def from_api(items: list[dict], kinds: dict[str, dict] | None = None) -> list[dict]:
     """One project's items as core's API gives them (ItemOut) → canonical items for `diff` and
-    `render_project`. Links inside the project become slugs (the API gives a parent's id, and needs
-    as refs or ids); a link to the project itself means no parent. Items with no slug yet get one
-    from their title."""
+    `render_project`. Only file fields are kept (what core works out, like category or rank, isn't).
+    Links inside the project become slugs (the API gives a parent's id, and needs as refs or ids), and
+    a link to the project itself means no parent. Handles get their @. A `done_when` that is just
+    the kind's rules (which the API fills in) is left out. Items with no slug get one from the title."""
+    kinds = kinds or m.DEFAULT_KINDS
+    keep = set(m.ITEM_FIELDS) | {"slug", "level"}
     project_ids = {i["id"] for i in items if i.get("level") == "project"}
     mine = [i for i in items if i.get("level") in ("epic", "task")]
     taken = {i["slug"] for i in mine if i.get("slug")}
@@ -184,8 +182,15 @@ def from_api(items: list[dict]) -> list[dict]:
             slug_of[i["ref"]] = slug
     out = []
     for i in mine:
-        c = {k: v for k, v in i.items() if k not in DERIVED and _clean(v) is not None}
+        c = {k: v for k, v in i.items() if k in keep and _clean(v) is not None}
         c["slug"] = slug_of[i["id"]]
+        if "done_when" in c and c["done_when"] == kinds.get(c.get("kind"), {}).get("done_when"):
+            del c["done_when"]                    # the kind's rules, which the API fills in: not the item's own
+        if c.get("owner"):                        # the API's handles are bare; files write @handle
+            c["owner"] = "@" + c["owner"].lstrip("@")
+        for role in ("doers", "reviewers"):
+            if role in c:
+                c[role] = ["@" + h.lstrip("@") for h in c[role]]
         if c.get("parent") in project_ids:
             del c["parent"]
         elif "parent" in c:

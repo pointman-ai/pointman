@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from messageboard.projects import (Cadence, ProjectFile, ProjectFileError, diff, from_api, parse_project,
-                                   parse_workspace, render_project)
+                                   parse_workspace, render_project, render_workspace)
 from messageboard.projects.model import parse_rule
 
 SPEC = Path(__file__).resolve().parents[1] / "docs" / "dev" / "projects.md"
@@ -307,14 +307,52 @@ def test_from_api_turns_core_items_into_file_items():
         {"id": "item_2", "ref": "MB-1", "slug": "e", "level": "epic", "kind": "epic", "title": "E",
          "state": "Building", "category": "active", "parent": "item_1", "doers": [], "x": {}, "rank": "b",
          "revision": 3, "ready": True, "attention": []},
-        {"id": "item_3", "ref": "MB-2", "level": "task", "kind": "task", "title": "Write the parser",
+        {"id": "item_3", "ref": "MB-2", "level": "task", "kind": "bug", "title": "Write the parser",
          "state": "Todo", "category": "todo", "parent": "item_2", "needs": ["MB-1", "ALA-7"],
-         "owner": "@pm", "rank": "c", "revision": 1, "ready": False, "attention": ["blocked"]},
+         "done_when": ["pr.merged"], "lead": "pm", "project": "MB",
+         "owner": "pm", "doers": ["scene"], "rank": "c", "revision": 1, "ready": False, "attention": ["blocked"]},
     ]
     assert from_api(api) == [
         {"ref": "MB-1", "slug": "e", "level": "epic", "kind": "epic", "title": "E", "state": "Building"},
-        {"ref": "MB-2", "slug": "write-the-parser", "level": "task", "kind": "task", "title": "Write the parser",
-         "state": "Todo", "parent": "e", "needs": ["e", "ALA-7"], "owner": "@pm"},
+        {"ref": "MB-2", "slug": "write-the-parser", "level": "task", "kind": "bug", "title": "Write the parser",
+         "state": "Todo", "parent": "e", "needs": ["e", "ALA-7"], "owner": "@pm", "doers": ["@scene"]},
     ]
     pf = parse_project(render_project(ProjectFile(project={"key": "MB", "title": "MB"}, items=from_api(api))))
     assert diff(pf.items, from_api(api), base=from_api(api)) == ([], [])
+
+
+def test_workspace_file_round_trips():
+    ws = parse_workspace(WORKSPACE)
+    assert render_workspace(ws, WORKSPACE) == WORKSPACE
+    assert parse_workspace(render_workspace(ws)) == ws
+    # the built-in kinds aren't written out; changed or new ones are, states and all
+    assert "[kind." not in render_workspace(parse_workspace(KINDS))
+    text = ('[kind.chore]\nlike = "task"\nstale_after = "10d"\n'
+            '[kind.video]\nlevel = "project"\ndone_when = ["link.added host=youtube.com"]\nstates = [\n'
+            '  { name = "Script", category = "active" },\n  { name = "Cut review", category = "review" },\n'
+            '  { name = "Published", category = "done" },\n]\n')
+    ws = parse_workspace(text)
+    out = render_workspace(ws)
+    assert '{name = "Cut review", category = "review"}' in out
+    assert parse_workspace(out) == ws
+    ws["teams"]["film"] = {"title": "Film", "members": ["@james"], "mirrors": {}}
+    out = render_workspace(ws, text)
+    assert out.startswith('[kind.chore]\nlike = "task"') and "[team.film]" in out
+    assert parse_workspace(out)["teams"]["film"]["members"] == ["@james"]
+
+
+def test_a_sprint_number_from_its_name():
+    c = Cadence.from_table({"length": "1w", "first": "2026-10-05", "name": "Week {n} build"})
+    assert c.number_in("Week 3 build") == 3 and c.sprint(3)["name"] == "Week 3 build"
+    assert c.number_in("Week 3") is None and c.number_in("Week 03 build") is None
+    assert c.number_in("Sprint 3") is None
+
+
+def test_a_projects_goal_and_its_outcome():
+    pf = parse_project(HEAD + 'goal = "Run our work from one board"\n')
+    assert pf.project["goal"] == "Run our work from one board"
+    found = problems(HEAD + 'outcome = "Run our work from one board"\n')
+    assert found == [(4, 1, "outcome is how a project closed: one of completed, not_planned, duplicate; "
+                            "what it's for goes in goal")]
+    pf = parse_project(HEAD + 'state = "Done"\noutcome = "completed"\n')
+    assert pf.project["outcome"] == "completed"
