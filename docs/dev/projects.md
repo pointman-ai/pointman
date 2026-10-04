@@ -52,8 +52,11 @@ later through its own kinds ([section 8](#8--later-creative-kinds)).
 |---|---|---|
 | `initiative` | A long-running goal across projects ("Engine before apps") | projects |
 | `project` | A body of work with an outcome, an owner and a key (`MB`) | epics, tasks, milestones |
-| `epic` | A large piece of a project, finished as a whole | tasks |
+| `epic` | A large piece of a project, finished as a whole. A **sub-epic** is an epic whose parent is an epic. | sub-epics, tasks |
 | `task` | One piece of work. A **subtask** is a task whose parent is a task. | subtasks |
+
+Spark nests epics under umbrella epics (ALA-1767 has seven, spark-triage [2100]), so an epic may hold
+epics. Nothing is forced up into an initiative on import, and the round trip stays exact.
 
 These are levels of **one item type**: they share the same fields, states and API. A level only
 decides what can hold what. Levels are fixed. **Kinds** vary within a level: a task's kind is
