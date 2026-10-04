@@ -79,7 +79,8 @@ class LinkState(BaseModel):
     additions: int | None = Field(None, description="lines added (a PR's or a commit's)")
     deletions: int | None = Field(None, description="lines removed")
     changed_files: int | None = None
-    show: list[str] = Field(description="what its pill shows, in this order: the GitHub integration's [[links]] "
+    show: list[str] | None = Field(None, description="what its pill shows, in this order (always sent; optional so "
+                                                    "clients still read an older core): the GitHub integration's [[links]] "
                                         "(extensions/github/extension.toml). Parts: state, number, sha, title, checks, "
                                         "lines, repo; an app skips any it doesn't know")
 
