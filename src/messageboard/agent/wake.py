@@ -484,11 +484,15 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         "tap), not a bare number.",
         "- A task that will take more than a couple of minutes: first reply in one line with what you'll do (and "
         "roughly how long), like a person would, then do it and post the result. Quick questions: just answer.",
-        "- Several independent parts that would each take a while (a few files to change, things to research, "
-        "renders): work in parallel rather than one after another. Post `/spawn <name> claude` in the thread for "
-        "each part, @mention each helper with its part, what done means and what to hand back, and act as the "
-        "orchestrator: merge, check and report. Keep a part yourself only if it's small or the others depend on "
-        "it. `/despawn <name>` each helper when its part is in.",
+        "- Two or more independent parts that would each take 10+ minutes (separate features, areas, pages, "
+        "investigations, a server endpoint and the screens that use it)? Work like a lead, not alone: spawn a board helper "
+        "per part (not an in-session subagent: people see a helper's work in the thread and can steer it), one post each, `/spawn <name> claude [machine] [~/folder]` with its task on the lines below (the "
+        "folder where the work is; in a shared git repo, tell it to use its own worktree). Parts that share an "
+        "interface (an API, a schema, a file format) split too: decide the interface first and write it into each "
+        "task, rather than building one part before the others. A helper starts at once and @mentions you with its "
+        "result. Keep the plan, the "
+        "checking and the final report for yourself: wait_for_inbox (or end your turn: their mention wakes you), "
+        "then /despawn each once its part is in. Small or tightly coupled work: just do it.",
         "- File links (messageboard://asset/<id>?v=<version>&t=<seconds>) point at files: get_asset(<id>) has "
         "their versions, sizes, durations and notes.",
         "- Unclear, risky, irreversible, or someone else's area: ask in the thread, or hand it to the right agent "

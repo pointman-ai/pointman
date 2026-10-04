@@ -68,8 +68,9 @@ def folders(conn, limit: int = 20) -> tuple[list[str], dict[str, list[str]]]:
 def parse(text: str) -> tuple[str, ...] | None:
     """'/spawn thumbs codex studio' -> ('spawn', 'thumbs', 'codex', 'studio', None); a last part that
     starts with ~ or / is its folder ('/spawn thumbs claude ~/work/x' -> (…, None, '~/work/x'));
-    '/despawn thumbs' -> ('despawn', 'thumbs'); None if the post is neither."""
-    parts = text.strip().split()
+    '/despawn thumbs' -> ('despawn', 'thumbs'); None if the post is neither. Only the first line is
+    the command: a /spawn's other lines are the new agent's task (see brief)."""
+    parts = text.strip().split("\n", 1)[0].split()
     if not parts or parts[0] not in ("/spawn", "/despawn"):
         return None
     if parts[0] == "/despawn":
@@ -81,6 +82,12 @@ def parse(text: str) -> tuple[str, ...] | None:
     rest = parts[3:]
     at = next((i for i, w in enumerate(rest) if w.startswith(("~", "/"))), len(rest))
     return "spawn", parts[1], parts[2], " ".join(rest[:at]) or None, " ".join(rest[at:]) or None
+
+
+def brief(text: str | None) -> str | None:
+    """A /spawn's task: the lines after its first, which the new agent's first session starts on."""
+    rest = (text or "").strip().split("\n", 1)
+    return (rest[1].strip() or None) if len(rest) > 1 else None
 
 
 def parse_quietly(text: str | None) -> tuple[str, ...] | None:
@@ -104,14 +111,14 @@ def run(conn, actor_id: int, text: str, *, thread_id: int | None, channel_id: in
         audit.record(conn, actor_id, "agent.despawn", f"@{parsed[1].lstrip('@').lower()}")
         return out["message_id"]
     out = spawn(conn, actor_id, parsed[1], parsed[2], machine=parsed[3], folder=parsed[4], thread_id=thread_id,
-                channel_id=channel_id)
+                channel_id=channel_id, task=brief(text))
     audit.record(conn, actor_id, "agent.spawn", f"@{out['handle']}",
                  {"type": out["type"], "machine": out["machine"], "dir": out["dir"]})
     return out["message_id"]
 
 
 def spawn(conn, spawner_id: int, name: str, kind: str, *, machine: str | None = None, folder: str | None = None,
-          thread_id: int | None = None, channel_id: int | None = None) -> dict:
+          thread_id: int | None = None, channel_id: int | None = None, task: str | None = None) -> dict:
     handle = name.strip().lstrip("@").lower()
     if not HANDLE.match(handle):
         raise SpawnError(f"{name!r} can't be a handle: lowercase letters, digits, - and _ (up to 32)")
@@ -146,7 +153,7 @@ def spawn(conn, spawner_id: int, name: str, kind: str, *, machine: str | None = 
                  (spawner_id, machine, handle))
     status = f"⏳ Spawning **{handle}**: {label} on {machine}, working in `{folder}`."
     card = {"handle": handle, "type": kind, "label": label, "machine": machine, "dir": folder,
-            "status": "spawning", "by": spawner["handle"]}
+            "status": "spawning", "by": spawner["handle"], **({"task": task[:300]} if task else {})}
     mid = board.post(conn, channel_id, spawner_id, status, thread_id=thread_id, kind="spawn", meta={"spawn": card},
                      title=None if thread_id else f"New agent: {handle}")
     thread_id = thread_id or mid
@@ -154,7 +161,8 @@ def spawn(conn, spawner_id: int, name: str, kind: str, *, machine: str | None = 
     rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at, updated_at)
                           VALUES ('spawn', ?, ?, ?, ?, ?, ?) RETURNING id""",
                        (db.dumps({"handle": handle, "type": kind, "dir": folder, "thread_id": thread_id,
-                                  "channel_id": channel_id, "spawned_by": spawner_id, "card_id": mid}),
+                                  "channel_id": channel_id, "spawned_by": spawner_id, "card_id": mid,
+                                  **({"task": task} if task else {})}),
                         spawner["handle"], spawner_id, machine, t, t)).fetchone()[0]
     return {"handle": handle, "type": kind, "label": label, "machine": machine, "dir": folder,
             "thread_id": thread_id, "message_id": mid, "request_id": rid}
@@ -168,11 +176,20 @@ def spawn_request(conn, rid: int):
 
 
 def ready(conn, rid: int) -> int:
-    """The Mac set it up: mention it in the thread (its first session says hello) and close the request."""
+    """The Mac set it up: mention it in the thread and close the request. Its first session starts on
+    the task the /spawn gave it (and reports back to whoever spawned it), or else says hello."""
     r = spawn_request(conn, rid)
     p = db.loads(r["params"], {})
-    hello = (f"@{p['handle']} you've just been spawned: {TYPES.get(p['type'], p['type'])} on {r['machine']}, "
-             f"working in `{p['dir']}`. Say hello here in one line: who you are and what you can help with.")
+    where = f"{TYPES.get(p['type'], p['type'])} on {r['machine']}, working in `{p['dir']}`"
+    if p.get("task"):
+        by = board.member(conn, p["spawned_by"])["handle"]
+        hello = (f"@{p['handle']} you've just been spawned by @{by} to take one part of the work: {where}.\n\n"
+                 f"**Your task:**\n{p['task']}\n\n"
+                 f"Start on it now, without saying hello first. Stay inside your part. When it's done (or you're "
+                 f"blocked), reply here with the result and @{by}: that's how they hear.")
+    else:
+        hello = (f"@{p['handle']} you've just been spawned: {where}. "
+                 "Say hello here in one line: who you are and what you can help with.")
     mid = board.post(conn, p["channel_id"], p["spawned_by"], hello, thread_id=p["thread_id"])
     conn.execute("UPDATE requests SET status = 'done', message = ?, result = ?, updated_at = ? WHERE id = ?",
                  (f"@{p['handle']} is ready", db.dumps({"message_id": mid}), db.now(), rid))

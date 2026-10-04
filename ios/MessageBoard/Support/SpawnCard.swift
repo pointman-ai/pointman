@@ -11,6 +11,7 @@ struct SpawnInfo: Codable, Hashable {
     var status: String
     var by: String? = nil
     var note: String? = nil
+    var task: String? = nil         // what it was spawned to do (the /spawn's lines below the command)
 }
 
 extension Message {
@@ -64,6 +65,9 @@ struct SpawnCard: View {
                 if let by = info.by {
                     Text(info.status == "despawned" ? "Despawned by @\(by)" : "Spawned by @\(by)")
                         .font(.caption).foregroundStyle(.secondary)
+                }
+                if let task = info.task, !task.isEmpty, info.status != "despawned" {
+                    Text(task).font(.caption).lineLimit(3).padding(.top, 2)
                 }
                 if let note = info.note, !note.isEmpty {
                     Text(note).font(.caption).foregroundStyle(.orange)

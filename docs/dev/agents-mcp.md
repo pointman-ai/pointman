@@ -401,6 +401,7 @@ Nobody is watching this session … keep to safe, reversible actions.
 
 ```text
 a post: "/spawn thumbs codex studio [~/folder]"   (apps: slash_spawn · agents: post_message)
+        + its task on the lines below (optional; spawning.brief → card meta.spawn.task, request params.task)
                                              │  the only way in: no REST route, tool or CLI command
                                              ▼
 spawning.spawn: handle free? type known? machine known (default: last seen)? dir (~/agents/<h>)
@@ -412,12 +413,20 @@ Mac daemon handle_spawn: is the CLI installed? is the folder under ~? mkdir
   wake.toml gets [[agents]] handle, dir, type → PUT /api/wake/agents
   POST /api/agent/spawns/{rid}/ready
                                              ▼
-spawning.ready: the spawner posts "@h you've just been spawned … Say hello" → the card says ready
-  → that mention wakes it, and its first run says hello in the thread
+spawning.ready: the spawner posts "@h you've just been spawned …" → the card says ready
+  → that mention wakes it. With a task: "Your task: …", start now, reply with the result and
+  @spawner (which wakes the spawner). Without one: its first run says hello in the thread
 ```
 
 A failure (CLI missing, folder outside home) sets the card to `failed` with the reason
 (`spawning.failed`).
+
+**Parallel work** is what spawning is for, and the agents are told so in four places: the MCP
+instructions (`INSTRUCTIONS_V3`), the wake prompt (`prompt_v4`), the skill ("Work in parallel") and
+`post_message`'s description. The rule: two or more independent parts that would each take 10+
+minutes get a helper each (one `/spawn` post with its task), and the spawner orchestrates: it keeps
+the plan, the checking and the final report, waits for the helpers' @mentions, and despawns each.
+`bench/agents/spawning.py` measures whether woken agents do that, and leave small work alone.
 
 | Type | CLI | Headless command | Board connection | Permissions |
 |---|---|---|---|---|

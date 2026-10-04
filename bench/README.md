@@ -223,3 +223,37 @@ everything (`mcp = "all"`).
 The same "reply pong" DM, before and after tonight's changes: the agent
 started 3.4 s → **0.5 s** after the post, and the reply appeared 63 s →
 **9.0 s** after (the final check at 01:50, with everything live).
+
+## Splitting work across spawned helpers (`agents/spawning.py`)
+
+James saw agents work through several independent parts one after another
+when spawning helpers and orchestrating them would have been faster. Each
+trial wakes `@claude` the way the Mac does (wake prompt v4, the board as its
+only MCP server) on a throwaway board with a stand-in Mac that "sets up"
+whatever it spawns, in a standalone copy of this repo (no remote, no
+`deploy/`, no `mb` on PATH). It's cut off at 6 minutes: what's measured is
+the decision, scored from the transcript by `agents/spawning_report.py`.
+
+Tasks: three large ones that split (update three docs pages; an error-handling
+audit of four areas; a server endpoint plus the iOS and Mac screens that use
+it), and two that shouldn't (a one-function fix, a quick question).
+
+| Arm | What it had | Large tasks split (2+ helpers) | Helpers with a task | Hidden subagents instead | Small tasks that spawned | First spawn |
+|---|---|---|---|---|---|---|
+| main | the prompts before this (one "spawn help when needed" line, in the skill and `post_message`) | 0/9 | – | 6/9 runs | 0/5 | – |
+| new | a parallel-work rule in the MCP instructions, wake prompt, skill and `post_message`; `/spawn` carries the task | 6/9 (features 0/3) | 21/21 | 0 | 0/5 | – |
+| new2 | + "parts that share an interface split too: decide it first, put it in each task" | 6/8 (features 3/4) | 19/19 | 2 runs | 0/4 | 94 s |
+| **new3** (live) | + "board helpers, not in-session subagents" | **6/6** | **20/20** | **0** | **0/4** | **79 s** |
+
+- **Before:** the agent never spawned. On the docs and the audit it used
+  Claude Code's own subagents, which nobody can see or steer from the board;
+  on the features it built them one by one.
+- **`/spawn` with a task:** the lines after `/spawn <name> <type> …` are the
+  helper's task. It starts on it in its first session and @mentions its
+  spawner with the result, instead of saying hello and waiting to be briefed
+  (two wakes saved per helper).
+- **Features stayed sequential** until the rule said shared-interface parts
+  split too: the lead then posted the `/api/stats` contract once and spawned
+  server, iOS and Mac helpers against it, each in its own worktree.
+- **Small work stayed small:** no arm spawned for the one-function fix or the
+  question.

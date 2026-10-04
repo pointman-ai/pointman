@@ -19,7 +19,7 @@ def listing(conn, member_id: int) -> list[dict]:
     folders, by_machine = spawning.folders(conn)
     return [
         {"name": "spawn", "usage": "/spawn <name> <claude|codex|gemini> [machine] [~/folder]",
-         "summary": "Start a new agent and bring it into this thread",
+         "summary": "Start a new agent in this thread; lines below the command are its task, which it starts on at once",
          "args": [{"name": "name", "hint": "a new handle: lowercase letters, digits, - and _"},
                   {"name": "type", "choices": list(spawning.TYPES)},
                   {"name": "machine", "optional": True, "rest": True, "choices": spawning.machines(conn)},

@@ -25,6 +25,11 @@ def test_parse():
         "spawn", "docs", "claude", "M4 Max", "~/Documents/message-board")
     assert spawning.parse("/spawn docs claude /Users/j/work") == ("spawn", "docs", "claude", None, "/Users/j/work")
     assert spawning.parse("/despawn @thumbs") == ("despawn", "@thumbs")
+    # only the first line is the command: a /spawn's other lines are the new agent's task
+    task = "/spawn docs claude M4 Max ~/work\nWrite docs/dev/server.md.\nReply with the commit."
+    assert spawning.parse(task) == ("spawn", "docs", "claude", "M4 Max", "~/work")
+    assert spawning.brief(task) == "Write docs/dev/server.md.\nReply with the commit."
+    assert spawning.brief("/spawn docs claude") is None and spawning.brief("/spawn docs claude\n  \n") is None
     assert spawning.parse("hello /spawn x y") is None and spawning.parse("/spawner x y") is None
     with pytest.raises(spawning.SpawnError, match="usage"):
         spawning.parse("/spawn thumbs")
@@ -293,3 +298,23 @@ def test_a_spawned_agent_renames_itself_and_its_machine_follows(world):
     mid = c.post(f"/api/threads/{tid}/posts", json={"body": "@sketcher draw it"}, headers=james).json()["id"]
     pending = c.get("/api/wake/next", params={"wait": 0}, headers=world["mac"]).json()["pending"]
     assert mid in [i["id"] for i in pending.get("sketcher", [])]
+
+
+def test_a_spawn_with_a_task_starts_on_it_and_reports_to_its_spawner(world):
+    c, james, tid = world["c"], world["james"], world["tid"]
+    scene = make_token(world["tmp"] / "server", "scene", "member", "agent")
+    text, err = call(c, scene, "post_message", thread_id=tid,
+                     text="/spawn docs-server claude\nWrite docs/dev/server.md: the schema and long polls.\n"
+                          "Reply with the commit.")
+    assert not err and "starts on its task and @mentions you" in text
+    card = c.get(f"/api/threads/{tid}", headers=james).json()["posts"][-1]
+    assert card["kind"] == "spawn" and card["meta"]["spawn"]["task"].startswith("Write docs/dev/server.md")
+    world["agent"]().poll_requests()
+    hello = c.get(f"/api/threads/{tid}", headers=james).json()["posts"][-1]
+    assert hello["author"]["handle"] == "scene"
+    assert hello["body"].startswith("@docs-server you've just been spawned by @scene to take one part of the work")
+    assert "**Your task:**\nWrite docs/dev/server.md: the schema and long polls.\nReply with the commit." in hello["body"]
+    assert "reply here with the result and @scene" in hello["body"]
+    # it wakes the new agent, not the one that spawned it
+    pending = c.get("/api/wake/next", params={"wait": 0}, headers=world["mac"]).json()["pending"]
+    assert hello["id"] in [i["id"] for i in pending.get("docs-server", [])] and "scene" not in pending
