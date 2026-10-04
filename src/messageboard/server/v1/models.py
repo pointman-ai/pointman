@@ -842,6 +842,16 @@ class MemberChanges(BaseModel):
     unlock_all: bool | None = Field(None, description="open everything the apps unlock, for testing")
 
 
+class ApiCallOut(BaseModel):
+    day: str
+    method: str
+    route: str
+    caller: str = Field(description="the token's name (none: no token)")
+    kind: str | None = Field(None, description="app | node | agent")
+    count: int
+    last_at: str
+
+
 EventOut.model_rebuild()
 EventPage.model_rebuild()
 SearchOut.model_rebuild()

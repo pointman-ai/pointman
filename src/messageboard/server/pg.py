@@ -880,6 +880,17 @@ CREATE TABLE IF NOT EXISTS docs_pages (
     published_at double precision NOT NULL,
     PRIMARY KEY (workspace_id, name)
 );
+-- who still calls /api (api_usage.py)
+CREATE TABLE IF NOT EXISTS api_calls (
+    day text NOT NULL,
+    method text NOT NULL,
+    route text NOT NULL,
+    caller text NOT NULL,
+    kind text,
+    count bigint NOT NULL,
+    last_at double precision NOT NULL,
+    PRIMARY KEY (day, method, route, caller)
+);
 -- pairing codes for new devices (pairing.py)
 CREATE TABLE IF NOT EXISTS pairings (
     code_hash text PRIMARY KEY,

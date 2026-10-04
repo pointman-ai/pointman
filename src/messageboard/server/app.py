@@ -28,6 +28,7 @@ from urllib.parse import quote
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.routing import APIRoute
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse,
                                StreamingResponse)
 from mcp.server.transport_security import TransportSecuritySettings
@@ -36,7 +37,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_registry, audit, avatars, board, commands, db, decisions, design, docs, github, github_app, mcp_tools, node_binding, oauth, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, usage, v1, vault, waking
+from . import admin, agent_registry, api_usage, audit, avatars, board, commands, db, decisions, design, docs, github, github_app, mcp_tools, node_binding, oauth, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, usage, v1, vault, waking
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -3088,11 +3089,48 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                         "last_seen": r["last_seen"]})
         return out
 
-    # API v1 (v1/, docs/dev/api-v1.md): beside /api, which keeps working until the apps have moved
-    app.mount("/v1", v1.build(ctx))
+    # API v1 (v1/, docs/dev/api-v1.md): beside /api, which keeps working until everything has moved
+    v1_app = v1.build(ctx)
+    app.mount("/v1", v1_app)
+
+    # /v1/node: every route a node uses, served by the same handlers under /v1, so a node moves off
+    # /api by changing one prefix (/api/X -> /v1/node/X). Node-only routes, and the few others nodes
+    # call. Errors there take /v1's shape ({"error": {"code", "message"}}).
+    node_also = {("GET", "/api/health"), ("GET", "/api/me"), ("GET", "/api/status"), ("GET", "/api/notes"),
+                 ("GET", "/api/requests"), ("PATCH", "/api/requests/{rid}"), ("GET", "/api/runs"),
+                 ("GET", "/api/syncs"), ("PATCH", "/api/syncs/{sid}"), ("GET", "/api/assets/{asset_id}"),
+                 ("DELETE", "/api/assets/{asset_id}"), ("POST", "/api/channels/{cid}/messages"),
+                 ("GET", "/api/channel/next"), ("DELETE", "/api/channel/{session_id}"), ("POST", "/api/uploads"),
+                 ("PUT", "/api/uploads/{uid}"), ("POST", "/api/uploads/{uid}/complete"), ("GET", "/api/blobs/{sha}"),
+                 ("PUT", "/api/blobs/{sha}")}
+
+    def alias_node_routes() -> int:
+        n = 0
+        for r in list(app.router.routes):
+            if not isinstance(r, APIRoute) or not r.path.startswith("/api/"):
+                continue
+            node = node_only in {d.call for d in r.dependant.dependencies}
+            for method in sorted(r.methods or ()):
+                if node or (method, r.path) in node_also:
+                    v1_app.add_api_route("/node" + r.path[len("/api"):], r.endpoint, methods=[method],
+                                         name=f"node_{r.name}", include_in_schema=False)
+                    n += 1
+        return n
 
     # MCP for agents at /mcp (mounted last: it catches whatever the routes above don't)
     app.router.routes.append(Mount("/", app=mcp_server.streamable_http_app(
         streamable_http_path="/mcp", stateless_http=True, json_response=True,
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))))
+    alias_node_routes()      # (after every /api route is defined)
+
+    @app.middleware("http")
+    async def count_api_calls(request: Request, call_next):
+        """Every /api request, by route and caller (api_usage.py), so /api can go once nothing calls it."""
+        response = await call_next(request)
+        if request.url.path.startswith("/api/"):
+            route = getattr(request.scope.get("route"), "path", None) or request.url.path
+            if api_usage.count(request.method, route, request.headers.get("authorization")):
+                asyncio.get_running_loop().run_in_executor(None, api_usage.flush, db_path)
+        return response
+
     return app

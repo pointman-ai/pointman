@@ -5,12 +5,13 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+import time
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
 from .. import audit, avatars, board, db as core_db, pairing, sessions, vault
 from .common import FAILED_AUTH, ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, person, workspace
-from .models import (AppOut, AuditOut, MachineDecision, MachineKeyOut, MeChanges, MeOut, MemberOut, NodeOut,
+from .models import (ApiCallOut, AppOut, AuditOut, MachineDecision, MachineKeyOut, MeChanges, MeOut, MemberOut, NodeOut,
                      MemberChanges, NewPairing, NodePublishingOut, Page, Pair, Paired, PairingOut, ProgressOut, SessionOut, StatusCountsOut, StatusOut, PublishingFailureOut, PublishingJobOut,
                      PushDevice, PushRegistered, WorkspaceOut)
 
@@ -247,6 +248,19 @@ def list_members(request: Request, w: Workspace = Depends(workspace), c: sqlite3
     and whether they're here now. Agents taken away (/despawn) aren't listed."""
     return members_out(c, request.app.state.ctx, w,
                        c.execute(MEMBER_SELECT + " ORDER BY m.kind = 'agent', m.handle", (w.id,)).fetchall())
+
+
+@router.get("/workspaces/{ws}/api-calls", response_model=list[ApiCallOut], tags=["workspaces"])
+def list_api_calls(days: int = Query(1, ge=1, le=30), w: Workspace = Depends(workspace),
+                   c: sqlite3.Connection = Depends(conn)):
+    """Who still calls /api, and how often: by day, route and caller, the busiest first. /api goes once
+    a day passes with none. Owners and admins."""
+    if w.role not in ("owner", "admin"):
+        raise ApiError(403, "forbidden", "for a workspace's owners and admins")
+    since = time.strftime("%Y-%m-%d", time.gmtime(core_db.now() - (days - 1) * 86400))
+    return [ApiCallOut(day=r["day"], method=r["method"], route=r["route"], caller=r["caller"], kind=r["kind"],
+                       count=r["count"], last_at=iso(r["last_at"]))
+            for r in c.execute("SELECT * FROM api_calls WHERE day >= ? ORDER BY day DESC, count DESC", (since,))]
 
 
 @router.get("/workspaces/{ws}/audit", response_model=Page[AuditOut], tags=["workspaces"])

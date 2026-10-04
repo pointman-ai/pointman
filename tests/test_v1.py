@@ -1095,3 +1095,41 @@ def test_unlocking_everything_for_testing(env):
     assert c.get("/v1/me/progress", headers=james).json()["unlock_all"] is True
     assert c.get("/v1/me/progress", headers=olive).json()["unlock_all"] is False
     assert c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"][0]["action"] == "member.unlock_all"
+
+
+def test_nodes_reach_core_through_v1(env):
+    c, mac, james = env["client"], env["mac"], env["james"]
+    # the same routes as /api, under /v1/node: a heartbeat, a job claimed and finished, a publish
+    assert c.post("/v1/node/agent/heartbeat", json={"info": {"hostname": "studio", "version": "0.2.0"}},
+                  headers=mac).status_code == 200
+    job = c.post("/v1/workspaces/ws_1/jobs", json={"kind": "node_ping"}, headers=james).json()
+    claimed = c.post("/v1/node/requests/claim", json={"kinds": ["node_ping"], "machine": "studio"}, headers=mac).json()
+    assert claimed["id"] == int(job["id"][4:])
+    assert c.patch(f"/v1/node/requests/{claimed['id']}", json={"status": "done", "message": "pong"},
+                   headers=mac).status_code == 200
+    assert c.get(f"/v1/workspaces/ws_1/jobs/{job['id']}", headers=james).json()["status"] == "done"
+    assert c.get("/v1/node/wake/pending", headers=mac).status_code == 200
+    # still only nodes, and errors in /v1's shape
+    r = c.post("/v1/node/requests/claim", json={"kinds": ["node_ping"]}, headers=james)
+    assert r.status_code == 403 and r.json()["error"]["code"] == "forbidden"
+    # the node routes aren't in the apps' spec
+    assert not any(p.startswith("/node") for p in c.get("/v1/openapi.json").json()["paths"])
+
+
+def test_who_still_calls_api(env):
+    from messageboard.server import api_usage
+
+    c, james, mac = env["client"], env["james"], env["mac"]
+    api_usage.flush(env["data"] / "board.db")
+    c.get("/api/me", headers=james)
+    c.get("/api/me", headers=james)
+    c.post("/api/agent/heartbeat", json={"info": {}}, headers=mac)
+    c.get("/v1/me", headers=james)                    # /v1 isn't counted
+    api_usage.flush(env["data"] / "board.db")
+    calls = {(x["method"], x["route"], x["caller"]): x for x in c.get("/v1/workspaces/ws_1/api-calls",
+                                                                     headers=james).json()}
+    me = next(v for k, v in calls.items() if k[1] == "/api/me")
+    assert me["count"] == 2 and me["kind"] == "app"
+    assert any(k[1] == "/api/agent/heartbeat" and v["kind"] == "node" for k, v in calls.items())
+    assert not any(k[1].startswith("/v1") for k in calls)
+    assert c.get("/v1/workspaces/ws_1/api-calls", headers=env["scene"]).status_code == 403

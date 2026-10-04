@@ -223,6 +223,16 @@ the workspace's owners and admins, through an app, audited. Items carry a `works
 all in the first); storing and sharing still go through the nodes and MCP (`share_secret`,
 `store_secret`).
 
+## Nodes on /v1, and retiring /api
+
+- **`/v1/node/…`** serves every route a node uses with the same handlers as `/api`: a node moves by
+  changing one prefix (`/api/X` becomes `/v1/node/X`, e.g. `/v1/node/requests/claim`,
+  `/v1/node/agent/heartbeat`). Node-only routes stay node-only (a node's own token) and keep their
+  machine binding; errors there take /v1's shape. They're left out of the apps' spec.
+- **Who still calls /api** is counted by day, route and caller (`api_usage.py`; owners and admins
+  read it at `GET /v1/workspaces/{ws}/api-calls`). The apps are off it; `mb` and the nodes are moving.
+  `/api` goes once a day passes with no calls.
+
 ## Audit
 
 `audit.py` records who did what, with the token and its kind, per workspace: edits and deletes
