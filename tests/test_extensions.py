@@ -34,6 +34,54 @@ description = "Go."
 """
 
 
+SERVICE = """
+[extension]
+id = "github"
+name = "GitHub"
+version = "0.1.0"
+publisher = "aurelio"
+summary = "For tests."
+
+[[links]]
+kind = "pull"
+match = "https://github.com/{owner}/{repo}/pull/{number}"
+show = ["state", "number", "checks", "lines"]
+"""
+
+
+def test_a_service_runs_in_core_and_says_what_its_links_show():
+    m = load(ROOT / "extensions" / "github")
+    assert m.service and m.run is None and not m.commands
+    assert [(x.kind, list(x.show)) for x in m.links] == [
+        ("pull", ["state", "number", "checks", "lines"]), ("issue", ["state", "number"]),
+        ("commit", ["sha", "checks", "lines"])]
+    assert not load(ROOT / "extensions" / "blender").service
+    for old, new, reason in (
+            ('show = ["state", "number", "checks", "lines"]', 'show = ["state", "sparkles"]', "show"),
+            ('show = ["state", "number", "checks", "lines"]', 'show = ["state", "state"]', "appears twice"),
+            ('show = ["state", "number", "checks", "lines"]', 'show = []', "show"),
+            ('match = "https://', 'match = "http://', "match"),
+            ('summary = "For tests."', 'summary = "For tests."\n[[commands]]\nkind = "github.x"\ntitle = "X"\n'
+                                       'params = { type = "object" }', "need a process")):
+        assert old in SERVICE
+        with pytest.raises(ManifestError, match=reason):
+            parse(SERVICE.replace(old, new, 1))
+    with pytest.raises(ManifestError, match="appears twice"):
+        parse(SERVICE + SERVICE[SERVICE.index("[[links]]"):])
+    # one that runs still says where
+    with pytest.raises(ManifestError, match="platforms"):
+        parse(MINIMAL.replace('platforms = ["macos-arm64"]\n', ""))
+
+
+def test_the_registry_keeps_services_apart(tmp_path):
+    from messageboard.server.registry import Registry
+
+    r = Registry(ROOT / "extensions")
+    assert "github" in r.services and "github" not in r.manifests and "blender" in r.manifests
+    assert r.links("github", "pull") == ["state", "number", "checks", "lines"] and r.links("github", "release") is None
+    assert "github." not in " ".join(r.command_kinds())
+
+
 @pytest.mark.parametrize("ext", ["resolve", "blender"])
 def test_ours_load(ext):
     m = load(ROOT / "extensions" / ext)
@@ -90,5 +138,5 @@ def test_in_range():
 
 def test_schema_for_other_languages():
     s = json_schema()
-    assert set(s["required"]) == {"extension", "run"}
-    assert "Command" in s["$defs"]
+    assert set(s["required"]) == {"extension"}          # run: none for a service (GitHub), which runs in core
+    assert "Command" in s["$defs"] and "Link" in s["$defs"]

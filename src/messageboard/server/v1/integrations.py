@@ -140,6 +140,9 @@ def list_integrations(request: Request, w: Workspace = Depends(workspace), c: sq
         state="ready" if connected and follows else "not_connected" if not connected else "available",
         detail={"connected": connected, "hook_url": f"{str(request.base_url).rstrip('/')}/v1/hooks/github",
                 "follows": follows, "installations": installs,
+                # what each kind of GitHub link shows as its pill, in order (extensions/github/extension.toml)
+                "links": [x.model_dump() for x in (registry.services["github"].links
+                                                   if registry and "github" in registry.services else [])],
                 # the App: install links from POST …/github/installations, repos to follow from …/github/repos
                 "app": {"slug": gh_app.slug, "owner": gh_app.owner, "url": gh_app.html_url} if gh_app else None}))
     # agents that can make designs: resident Claude Code ones (the agent registry), which live in an

@@ -75,7 +75,14 @@ class FakeGitHub:
         if m := re.fullmatch(r"/repos/([^/]+/[^/]+)", path):
             return httpx.Response(200 if m[1] in self.repos else 404, json={"full_name": m[1]})
         if path == "/repos/pointman-ai/message-board/pulls/42":
-            return httpx.Response(200, json={**PR, "state": "open", "head": {"sha": "abc1234"}})
+            return httpx.Response(200, json={**PR, "state": "open", "head": {"sha": "abc1234"}, "additions": 120,
+                                             "deletions": 30, "changed_files": 4})
+        if path == "/repos/pointman-ai/message-board/pulls/43":
+            return httpx.Response(200, json={**PR, "number": 43, "state": "closed", "merged": True,
+                                             "head": {"sha": "abc1234"}, "additions": 5, "deletions": 0})
+        if path == "/repos/pointman-ai/message-board/commits/abc1234":
+            return httpx.Response(200, json={"sha": "abc1234" + "0" * 33, "commit": {"message": "Pills\n\nBody"},
+                                             "stats": {"additions": 7, "deletions": 2}, "files": [{}, {}]})
         if path == "/repos/pointman-ai/message-board/commits/abc1234/check-runs":
             return httpx.Response(200, json={"check_runs": self.checks})
         return httpx.Response(404, json={})
@@ -250,11 +257,22 @@ def test_repos_and_live_link_state(made):
     url = "https://github.com/pointman-ai/message-board/pull/42/files"
     got = c.get("/v1/workspaces/ws_1/github/link", params={"url": url}, headers=made["james"]).json()
     assert got == {"repo": "pointman-ai/message-board", "kind": "pull", "state": "open", "title": "Install the App",
-                   "number": 42, "checks": "failing"}
+                   "number": 42, "checks": "failing", "sha": None, "additions": 120, "deletions": 30,
+                   "changed_files": 4, "show": ["state", "number", "checks", "lines"]}
     asked = len(fake.calls)
     fake.checks = [{"status": "completed", "conclusion": "success"}]
     again = c.get("/v1/workspaces/ws_1/github/link", params={"url": url + "#discussion"}, headers=made["james"]).json()
     assert again["checks"] == "failing" and len(fake.calls) == asked        # kept for a minute
+
+    # a merged PR keeps its CI; a commit shows its short hash, CI and lines, in the toml's order
+    merged = c.get("/v1/workspaces/ws_1/github/link", params={"url": url.replace("/42/files", "/43")},
+                   headers=made["james"]).json()
+    assert (merged["state"], merged["checks"], merged["additions"]) == ("merged", "passing", 5)
+    commit = c.get("/v1/workspaces/ws_1/github/link", headers=made["james"],
+                   params={"url": "https://github.com/pointman-ai/message-board/commit/abc1234"}).json()
+    assert (commit["kind"], commit["sha"], commit["title"], commit["additions"], commit["deletions"]) == (
+        "commit", "abc1234", "Pills", 7, 2)
+    assert commit["show"] == ["sha", "checks", "lines"] and commit["changed_files"] == 2
 
     # a repo whose owner the workspace never installed it on, and links that aren't GitHub's
     r = c.get("/v1/workspaces/ws_1/github/link", params={"url": "https://github.com/torvalds/linux/pull/1"},
@@ -314,3 +332,39 @@ def test_agents_ask_through_connect_github(env, fake):  # noqa: F811
     github_app.save(CONVERSION)
     text, err = call(c, scene, "connect_github")
     assert not err and "https://github.com/apps/message-board/installations/new?state=" in text
+
+
+def test_the_pill_is_what_githubs_toml_says(made, tmp_path):
+    """The parts and their order come from extensions/github/extension.toml's [[links]]."""
+    from messageboard.server.registry import Registry
+
+    c = made["client"]
+    connect(made)
+    folder = tmp_path / "extensions" / "github"
+    folder.mkdir(parents=True)
+    folder.joinpath("extension.toml").write_text('''
+[extension]
+id = "github"
+name = "GitHub"
+version = "0.1.0"
+publisher = "aurelio"
+summary = "For tests."
+
+[[links]]
+kind = "pull"
+match = "https://github.com/{owner}/{repo}/pull/{number}"
+show = ["number", "lines", "state"]
+''')
+    made["env"]["app"].state.ctx.registry = Registry(tmp_path / "extensions")
+    v1 = next(r.app for r in made["env"]["app"].routes if getattr(r, "path", "") == "/v1")
+    v1.state.ctx.registry = made["env"]["app"].state.ctx.registry
+    url = "https://github.com/pointman-ai/message-board/pull/42"
+    assert c.get("/v1/workspaces/ws_1/github/link", params={"url": url}, headers=made["james"]).json()["show"] == [
+        "number", "lines", "state"]
+    # a kind the toml leaves out: today's parts
+    commit = "https://github.com/pointman-ai/message-board/commit/abc1234"
+    assert c.get("/v1/workspaces/ws_1/github/link", params={"url": commit}, headers=made["james"]).json()["show"] == [
+        "sha", "checks", "lines"]
+    gh = next(i for i in c.get("/v1/workspaces/ws_1/integrations", headers=made["james"]).json() if i["id"] == "github")
+    assert gh["detail"]["links"] == [{"kind": "pull", "match": "https://github.com/{owner}/{repo}/pull/{number}",
+                                      "show": ["number", "lines", "state"]}]

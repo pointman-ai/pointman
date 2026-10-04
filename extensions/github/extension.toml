@@ -1,0 +1,28 @@
+# GitHub: core's integration (the `service` kind): its webhooks come to core, so it has no process
+# and runs on no node (server/github.py, server/github_app.py). Format: docs/dev/extensions.md.
+#
+# [[links]]: what a GitHub link in a post shows as its pill, part by part in this order (James,
+# thread 868 [1948]). Parts: state (an icon, as GitHub draws it), number, sha, title, checks (CI:
+# passing, failing, in progress), lines (+added −removed), repo.
+
+[extension]
+id = "github"
+name = "GitHub"
+version = "0.1.0"
+publisher = "aurelio"
+summary = "PRs, reviews, CI, issues and releases from the repos a channel follows, and live link pills."
+
+[[links]]
+kind = "pull"
+match = "https://github.com/{owner}/{repo}/pull/{number}"
+show = ["state", "number", "checks", "lines"]
+
+[[links]]
+kind = "issue"
+match = "https://github.com/{owner}/{repo}/issues/{number}"
+show = ["state", "number"]
+
+[[links]]
+kind = "commit"
+match = "https://github.com/{owner}/{repo}/commit/{sha}"
+show = ["sha", "checks", "lines"]

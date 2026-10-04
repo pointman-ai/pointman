@@ -28,6 +28,9 @@ RANGE_PART = re.compile(r"^(>=|<=|>|<|==)\s*(\d+(?:\.\d+){0,2})$")
 Platform = Literal["macos-arm64", "macos-x86_64", "linux-x86_64", "linux-arm64", "windows-x86_64"]
 # What the apps already draw. A new kind is a change to the apps, never to an extension.
 OutputKind = Literal["image", "video", "sequence", "model", "page", "audio", "document", "progress"]
+# What a link's pill can show, in the order an integration's [[links]] gives (James, thread 868
+# [1948]). Also what the apps already draw: a new part is a change to the apps, never to an integration.
+LinkPart = Literal["state", "number", "sha", "title", "checks", "lines", "repo"]
 
 
 class ManifestError(ValueError):
@@ -74,8 +77,8 @@ class Extension(_Strict):
     version: str = Field(pattern=VERSION)
     publisher: str = Field(pattern=ID, description="only `aurelio` is trusted until third-party extensions have a trust model")
     summary: str = Field(min_length=1, max_length=200)
-    node: str = Field(description='node API versions it works with, as ">=0.1,<1"')
-    platforms: list[Platform] = Field(min_length=1)
+    node: str = Field(default=">=0.1,<1", description='node API versions it works with, as ">=0.1,<1"')
+    platforms: list[Platform] = Field(default=[], description="where it runs; none for a service, which runs in core")
 
     @field_validator("node")
     @classmethod
@@ -157,9 +160,25 @@ class Mcp(_Strict):
                                      description="what sessions are told about it, if the server says nothing")
 
 
+class Link(_Strict):
+    """A link to the service in a post, drawn as a pill: these parts, in this order. state: an icon
+    as the service draws it (a PR's open, draft, merged, closed); number: #42; sha: a commit's short
+    hash; title; checks: CI's icon (passing, failing, in progress); lines: +120 −30; repo."""
+    kind: str = Field(pattern=r"^[a-z][a-z0-9_]*$", description="the service's name for it: pull, issue, commit")
+    match: str = Field(pattern=r"^https://", description="what such a link looks like, {placeholders} for its parts: "
+                                                         "https://github.com/{owner}/{repo}/pull/{number}")
+    show: list[LinkPart] = Field(min_length=1)
+
+    @field_validator("show")
+    @classmethod
+    def _once(cls, v: list[str]) -> list[str]:
+        _unique(v, "part")
+        return v
+
+
 class Manifest(_Strict):
     extension: Extension
-    run: Run
+    run: Run | None = Field(default=None, description="its process; none for a service (GitHub), which runs in core")
     detect: Detect = Detect()
     permissions: Permissions = Permissions()
     settings: dict = Field(default_factory=lambda: {"type": "object", "properties": {}},
@@ -169,6 +188,12 @@ class Manifest(_Strict):
     events: list[Event] = []
     files: list[Files] = []
     mcp: Mcp | None = None
+    links: list[Link] = []
+
+    @property
+    def service(self) -> bool:
+        """Runs in core, not on a node (GitHub): nothing to install or start."""
+        return self.run is None
 
     @field_validator("settings")
     @classmethod
@@ -184,6 +209,11 @@ class Manifest(_Strict):
     @model_validator(mode="after")
     def _names(self) -> Manifest:
         ext = self.extension.id
+        if self.run is None and (self.commands or self.tools or self.events or self.mcp):
+            raise ValueError("commands, tools, events and an MCP server need a process: add [run]")
+        if self.run is not None and not self.extension.platforms:
+            raise ValueError("extension.platforms: say where it runs")
+        _unique([link.kind for link in self.links], "link kind")
         kinds = [c.kind for c in self.commands]
         for kind in kinds:
             if not re.fullmatch(rf"{ext}\.[a-z][a-z0-9_]*", kind):

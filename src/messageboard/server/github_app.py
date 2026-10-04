@@ -504,7 +504,8 @@ def repos(conn, workspace_id: int) -> list[dict]:
 
 
 def link_state(conn, workspace_id: int, url: str) -> dict:
-    """What a GitHub link is now: a PR's or issue's state and title, and its CI. Asked as the
+    """What a GitHub link is now: a PR's or issue's state and title, its CI, and the lines it adds and
+    removes. Asked as the
     workspace's installation on the repo's owner, so only repos the workspace was given answer;
     kept for a minute."""
     m = LINK.match(url or "")
@@ -526,7 +527,8 @@ def link_state(conn, workspace_id: int, url: str) -> dict:
         d = r.json()
         state = "merged" if d.get("merged") else "draft" if d.get("draft") and d.get("state") == "open" else d.get("state")
         out = {"kind": "pull", "state": state, "title": d.get("title"), "number": d.get("number"),
-               "checks": _checks(repo, (d.get("head") or {}).get("sha"), inst["id"]) if state != "merged" else None}
+               "checks": _checks(repo, (d.get("head") or {}).get("sha"), inst["id"]),
+               "additions": d.get("additions"), "deletions": d.get("deletions"), "changed_files": d.get("changed_files")}
     elif kind == "issues":
         r = call("GET", f"/repos/{repo}/issues/{ref}", installation=inst["id"])
         if r.status_code != 200:
@@ -541,8 +543,11 @@ def link_state(conn, workspace_id: int, url: str) -> dict:
         if r.status_code != 200:
             raise GitHubError("GitHub doesn't show that commit to this workspace", 404)
         d = r.json()
+        stats = d.get("stats") or {}
         out = {"kind": "commit", "state": None, "title": ((d.get("commit") or {}).get("message") or "").split("\n")[0],
-               "sha": d.get("sha"), "checks": _checks(repo, d.get("sha"), inst["id"])}
+               "sha": (d.get("sha") or "")[:7] or None, "checks": _checks(repo, d.get("sha"), inst["id"]),
+               "additions": stats.get("additions"), "deletions": stats.get("deletions"),
+               "changed_files": len(d["files"]) if isinstance(d.get("files"), list) else None}
     out["repo"] = repo
     with _lock:
         if len(_links) > 5000:

@@ -94,9 +94,9 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | | `name`, `summary` | yes | What the apps show |
 | | `version` | yes | Semver. A node runs one version of each extension at a time |
 | | `publisher` | yes | `aurelio` until third-party extensions have a trust model (PRD) |
-| | `node` | yes | The node API range, as `>=0.1,<1`. A node outside it won't start the extension |
-| | `platforms` | yes | Any of `macos-arm64`, `macos-x86_64`, `linux-x86_64`, `linux-arm64`, `windows-x86_64` |
-| `run` | `command` | yes | argv, run from the package's folder |
+| | `node` | no | The node API range, as `>=0.1,<1` (the default). A node outside it won't start the extension |
+| | `platforms` | if it has `run` | Any of `macos-arm64`, `macos-x86_64`, `linux-x86_64`, `linux-arm64`, `windows-x86_64` |
+| `run` | `command` | for anything with a process | argv, run from the package's folder. A `service` (GitHub) has no `run`: it runs in core, so core's registry keeps it apart (`registry.services`), nothing installs it, and it may only have `links` and `settings` |
 | | `runtime` | yes | `python3.12` etc. (the node makes a uv environment from the package's lockfile, so extensions never share dependencies) or `binary` |
 | `detect` | per platform | no | Paths whose presence means the machine could use it. Only for suggestions; never installs anything |
 | `permissions` | `drives_apps`, `network`, `gpu`, `secrets`, `folders` | no | Shown when someone adds it. `secrets` are vault names; the node opens only those, for this extension, through the vault's one-use tickets |
@@ -116,6 +116,7 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | | `preview` | no | The command that turns such a file into something every app can show (`blender.preview`) |
 | `mcp` | `url` | for the `mcp` kind | The MCP server's Streamable HTTP endpoint. The extension is its client, and sessions reach it with `mb mcp --server <id>` |
 | | `scopes`, `instructions` | no | The OAuth scopes to ask for; what sessions are told about it if the server says nothing |
+| `links[]` | `kind`, `match`, `show` | yes | How a link to the service shows in a post: a pill with the parts in `show`, in that order (James, thread 868 [1948]). `kind` is the service's name for it (`pull`), `match` what such a link looks like (`https://github.com/{owner}/{repo}/pull/{number}`). Parts: `state` (an icon, as the service draws it), `number`, `sha`, `title`, `checks` (CI: passing, failing, in progress), `lines` (+added −removed), `repo`. As with outputs, a new part is a change to the apps; an app skips a part it doesn't know |
 
 ### Outputs: the viewing half is data
 
@@ -583,6 +584,14 @@ their query written to the access log.
 **Connecting a repo without the App** (a plain webhook, as before): `MB_GITHUB_WEBHOOK_SECRET` in
 core's environment (core never makes one itself: thread 1832 [1868]), the repo's webhook with the
 same secret, the hook URL and the events above, then `POST /v1/workspaces/ws_1/github/follows`.
+
+**Link pills** ([`extensions/github/extension.toml`](../../extensions/github/extension.toml)): its
+`[[links]]` say what each kind of GitHub link shows, in order: a PR its state, number, CI and lines
+(`["state", "number", "checks", "lines"]`), an issue its state and number, a commit its short hash, CI
+and lines. `GET …/github/link?url=` returns those parts' values (`additions`, `deletions`,
+`changed_files`, `sha` as well as state, number, title and checks) and `show`, the order; the
+integrations list has the whole table under GitHub's `detail.links`. Editing the toml changes every
+app's pills when core next starts.
 
 **Next:** a thread replying on its PR (the App can already write), and a follow command in a thread.
 

@@ -31,6 +31,8 @@ class Registry:
     def __init__(self, path: Path | None = None):
         self.path = path if path is not None else folder()
         self.manifests: dict[str, manifest.Manifest] = {}
+        # services run in core, not on nodes (GitHub): kept apart, so nothing offers to install or route to them
+        self.services: dict[str, manifest.Manifest] = {}
         if self.path is None:
             return
         for f in sorted(self.path.glob("*/extension.toml")):
@@ -39,8 +41,14 @@ class Registry:
             except (manifest.ManifestError, ValueError, OSError) as e:
                 log.warning("extensions: %s left out: %s", f, e)
                 continue
-            self.manifests[m.extension.id] = m
-        log.info("extensions: %s", ", ".join(self.manifests) or "none")
+            (self.services if m.service else self.manifests)[m.extension.id] = m
+        log.info("extensions: %s; services: %s", ", ".join(self.manifests) or "none", ", ".join(self.services) or "none")
+
+    def links(self, service: str, kind: str) -> list[str] | None:
+        """What a service's link of this kind shows, in order ([[links]] in its extension.toml)."""
+        m = self.services.get(service)
+        link = next((x for x in (m.links if m else []) if x.kind == kind), None)
+        return list(link.show) if link else None
 
     def command_kinds(self) -> set[str]:
         return {c.kind for m in self.manifests.values() for c in m.commands}

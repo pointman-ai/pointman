@@ -75,6 +75,13 @@ class LinkState(BaseModel):
     title: str | None = None
     number: int | None = None
     checks: str | None = Field(None, description="CI: passing, failing or pending; null when there's none")
+    sha: str | None = Field(None, description="a commit's short hash")
+    additions: int | None = Field(None, description="lines added (a PR's or a commit's)")
+    deletions: int | None = Field(None, description="lines removed")
+    changed_files: int | None = None
+    show: list[str] = Field(description="what its pill shows, in this order: the GitHub integration's [[links]] "
+                                        "(extensions/github/extension.toml). Parts: state, number, sha, title, checks, "
+                                        "lines, repo; an app skips any it doesn't know")
 
 
 class FollowIn(BaseModel):
@@ -90,6 +97,8 @@ class FollowOut(BaseModel):
 
 
 EVENTS = github_app.EVENTS
+# a pill's parts when the integration's extension.toml says nothing for a kind
+SHOW = {"pull": ["state", "number", "checks", "lines"], "issue": ["state", "number"], "commit": ["sha", "checks", "lines"]}
 
 
 def follow_out(row) -> FollowOut:
@@ -331,11 +340,14 @@ def list_repos(w: Workspace = Depends(workspace), c: sqlite3.Connection = Depend
 
 
 @router.get("/workspaces/{ws}/github/link", response_model=LinkState, tags=["github"])
-def link_state(url: str = Query(..., examples=["https://github.com/pointman-ai/message-board/pull/42"]),
+def link_state(request: Request, url: str = Query(..., examples=["https://github.com/pointman-ai/message-board/pull/42"]),
                w: Workspace = Depends(workspace), c: sqlite3.Connection = Depends(conn)):
     """What a GitHub link is now, for its pill: a PR's or issue's state and title, and its CI. Only
     for repos the workspace's installations cover; asked again after a minute."""
     try:
-        return LinkState(**github_app.link_state(c, w.id, url))
+        got = github_app.link_state(c, w.id, url)
     except github_app.GitHubError as e:
         raise _error(e) from None
+    registry = getattr(request.app.state.ctx, "registry", None)
+    show = (registry.links("github", got["kind"]) if registry else None) or SHOW.get(got["kind"], ["state", "number"])
+    return LinkState(**got, show=show)
