@@ -51,6 +51,22 @@ enum GitHub {
         }
     }
 
+    /// What a pill shows, in order, as the GitHub integration's toml says (core's `show`): `state`
+    /// (its icon), `number`, `sha` (a commit's), `repo`, `title`, `checks` (CI's icon) and `lines`
+    /// (+added −removed). Parts it doesn't know are skipped; nil (a core that doesn't say) draws
+    /// today's pill.
+    static let parts: Set = ["state", "number", "sha", "repo", "title", "checks", "lines"]
+    static func show(_ live: BoardV1.GitHubLink?) -> [String]? {
+        guard let shown = live?.show?.filter(parts.contains), !shown.isEmpty else { return nil }
+        return shown
+    }
+
+    /// Lines added and removed, as GitHub shows them on a PR: "+120 −30".
+    static func lines(_ live: BoardV1.GitHubLink?) -> (added: String, removed: String, words: String)? {
+        guard let a = live?.additions, let d = live?.deletions else { return nil }
+        return ("+\(a)", "\u{2212}\(d)", "\(a) line\(a == 1 ? "" : "s") added, \(d) removed")
+    }
+
     /// Whether a state can still change, so it's worth asking again soon.
     static func settled(_ live: BoardV1.GitHubLink) -> Bool {
         ["merged", "closed", "not_planned"].contains(live.state ?? "") && live.checks != "pending"

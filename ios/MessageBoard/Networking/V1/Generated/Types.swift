@@ -65,11 +65,34 @@ internal protocol APIProtocol: Sendable {
     func githubHook(_ input: Operations.GithubHook.Input) async throws -> Operations.GithubHook.Output
     /// Me
     ///
-    /// Who this token is: the person (or agent, or node), their workspaces, and the app it's from.
+    /// Who this token is: the person (or agent, or node), their profile, their workspaces, and the
+    /// app it's from.
     ///
     /// - Remark: HTTP `GET /me`.
     /// - Remark: Generated from `#/paths//me/get(me)`.
     func me(_ input: Operations.Me.Input) async throws -> Operations.Me.Output
+    /// Edit Me
+    ///
+    /// Your name, handle (unique, at most once a day) and profile's description. Agents change
+    /// theirs over MCP (set_name, set_profile).
+    ///
+    /// - Remark: HTTP `PATCH /me`.
+    /// - Remark: Generated from `#/paths//me/patch(editMe)`.
+    func editMe(_ input: Operations.EditMe.Input) async throws -> Operations.EditMe.Output
+    /// Set Avatar
+    ///
+    /// Your picture, from a photo (the body, up to 20 MB): kept as a 512 px square.
+    ///
+    /// - Remark: HTTP `PUT /me/avatar`.
+    /// - Remark: Generated from `#/paths//me/avatar/put(setAvatar)`.
+    func setAvatar(_ input: Operations.SetAvatar.Input) async throws -> Operations.SetAvatar.Output
+    /// Remove Avatar
+    ///
+    /// Take your picture away: your initials show instead.
+    ///
+    /// - Remark: HTTP `DELETE /me/avatar`.
+    /// - Remark: Generated from `#/paths//me/avatar/delete(removeAvatar)`.
+    func removeAvatar(_ input: Operations.RemoveAvatar.Input) async throws -> Operations.RemoveAvatar.Output
     /// List Workspaces
     ///
     /// - Remark: HTTP `GET /workspaces`.
@@ -119,7 +142,7 @@ internal protocol APIProtocol: Sendable {
     /// List Channels
     ///
     /// Channels you can see in the workspace, and your DMs, most recently active first, each with
-    /// what's unread for you.
+    /// what's unread for you and its newest post.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/channels`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/get(listChannels)`.
@@ -424,6 +447,13 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /workspaces/{ws}/notes/{note}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/notes/{note}/delete(deleteNote)`.
     func deleteNote(_ input: Operations.DeleteNote.Input) async throws -> Operations.DeleteNote.Output
+    /// Get Post
+    ///
+    /// One post by its id, with its thread (a permalink, or a reply's number).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/posts/{post}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/get(getPost)`.
+    func getPost(_ input: Operations.GetPost.Input) async throws -> Operations.GetPost.Output
     /// Edit Post
     ///
     /// Edit your own post. Mentions follow the new text.
@@ -518,7 +548,7 @@ internal protocol APIProtocol: Sendable {
     func revokeSecret(_ input: Operations.RevokeSecret.Input) async throws -> Operations.RevokeSecret.Output
     /// Get Thread
     ///
-    /// A thread, with what's unread for you and where you've read to.
+    /// A thread, with what's unread for you, where you've read to, and who's in it now.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/threads/{thr}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/get(getThread)`.
@@ -548,7 +578,7 @@ internal protocol APIProtocol: Sendable {
     func listPins(_ input: Operations.ListPins.Input) async throws -> Operations.ListPins.Output
     /// List Posts
     ///
-    /// A thread's posts, oldest first, starting after `after` (a post id).
+    /// A thread's posts, oldest first after `after`; or (order=newest) newest first, before `after`.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/threads/{thr}/posts`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/posts/get(listPosts)`.
@@ -674,12 +704,53 @@ extension APIProtocol {
     }
     /// Me
     ///
-    /// Who this token is: the person (or agent, or node), their workspaces, and the app it's from.
+    /// Who this token is: the person (or agent, or node), their profile, their workspaces, and the
+    /// app it's from.
     ///
     /// - Remark: HTTP `GET /me`.
     /// - Remark: Generated from `#/paths//me/get(me)`.
     internal func me(headers: Operations.Me.Input.Headers = .init()) async throws -> Operations.Me.Output {
         try await me(Operations.Me.Input(headers: headers))
+    }
+    /// Edit Me
+    ///
+    /// Your name, handle (unique, at most once a day) and profile's description. Agents change
+    /// theirs over MCP (set_name, set_profile).
+    ///
+    /// - Remark: HTTP `PATCH /me`.
+    /// - Remark: Generated from `#/paths//me/patch(editMe)`.
+    internal func editMe(
+        headers: Operations.EditMe.Input.Headers = .init(),
+        body: Operations.EditMe.Input.Body
+    ) async throws -> Operations.EditMe.Output {
+        try await editMe(Operations.EditMe.Input(
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Set Avatar
+    ///
+    /// Your picture, from a photo (the body, up to 20 MB): kept as a 512 px square.
+    ///
+    /// - Remark: HTTP `PUT /me/avatar`.
+    /// - Remark: Generated from `#/paths//me/avatar/put(setAvatar)`.
+    internal func setAvatar(
+        headers: Operations.SetAvatar.Input.Headers = .init(),
+        body: Operations.SetAvatar.Input.Body
+    ) async throws -> Operations.SetAvatar.Output {
+        try await setAvatar(Operations.SetAvatar.Input(
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Remove Avatar
+    ///
+    /// Take your picture away: your initials show instead.
+    ///
+    /// - Remark: HTTP `DELETE /me/avatar`.
+    /// - Remark: Generated from `#/paths//me/avatar/delete(removeAvatar)`.
+    internal func removeAvatar(headers: Operations.RemoveAvatar.Input.Headers = .init()) async throws -> Operations.RemoveAvatar.Output {
+        try await removeAvatar(Operations.RemoveAvatar.Input(headers: headers))
     }
     /// List Workspaces
     ///
@@ -786,7 +857,7 @@ extension APIProtocol {
     /// List Channels
     ///
     /// Channels you can see in the workspace, and your DMs, most recently active first, each with
-    /// what's unread for you.
+    /// what's unread for you and its newest post.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/channels`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/get(listChannels)`.
@@ -1457,6 +1528,21 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Get Post
+    ///
+    /// One post by its id, with its thread (a permalink, or a reply's number).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/posts/{post}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/get(getPost)`.
+    internal func getPost(
+        path: Operations.GetPost.Input.Path,
+        headers: Operations.GetPost.Input.Headers = .init()
+    ) async throws -> Operations.GetPost.Output {
+        try await getPost(Operations.GetPost.Input(
+            path: path,
+            headers: headers
+        ))
+    }
     /// Edit Post
     ///
     /// Edit your own post. Mentions follow the new text.
@@ -1665,7 +1751,7 @@ extension APIProtocol {
     }
     /// Get Thread
     ///
-    /// A thread, with what's unread for you and where you've read to.
+    /// A thread, with what's unread for you, where you've read to, and who's in it now.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/threads/{thr}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/get(getThread)`.
@@ -1729,7 +1815,7 @@ extension APIProtocol {
     }
     /// List Posts
     ///
-    /// A thread's posts, oldest first, starting after `after` (a post id).
+    /// A thread's posts, oldest first after `after`; or (order=newest) newest first, before `after`.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/threads/{thr}/posts`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/posts/get(listPosts)`.

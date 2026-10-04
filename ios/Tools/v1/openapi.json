@@ -412,6 +412,11 @@
    },
    "AuthorOut": {
     "properties": {
+     "avatar_url": {
+      "description": "their picture, signed; none: initials",
+      "title": "Avatar Url",
+      "type": "string"
+     },
      "handle": {
       "title": "Handle",
       "type": "string"
@@ -502,6 +507,10 @@
       "title": "Kind",
       "type": "string"
      },
+     "last_post": {
+      "$ref": "#/components/schemas/LastPostOut",
+      "description": "its newest post (who, the start of it, when)"
+     },
      "last_post_at": {
       "title": "Last Post At",
       "type": "string"
@@ -511,9 +520,9 @@
       "description": "the thread with the newest post"
      },
      "members": {
-      "description": "a DM's members (handles), besides you",
+      "description": "who a DM is with, besides you",
       "items": {
-       "type": "string"
+       "$ref": "#/components/schemas/AuthorOut"
       },
       "title": "Members",
       "type": "array"
@@ -700,6 +709,14 @@
       "title": "Post Id",
       "type": "string"
      },
+     "present": {
+      "description": "thread.present: who's in the thread now",
+      "items": {
+       "$ref": "#/components/schemas/PresentOut"
+      },
+      "title": "Present",
+      "type": "array"
+     },
      "read_through": {
       "description": "thread.read: read up to this post",
       "title": "Read Through",
@@ -714,7 +731,7 @@
       "type": "string"
      },
      "type": {
-      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished)",
+      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed)",
       "examples": [
        "post.created"
       ],
@@ -1508,10 +1525,24 @@
    },
    "LinkState": {
     "properties": {
+     "additions": {
+      "description": "lines added (a PR's or a commit's)",
+      "title": "Additions",
+      "type": "integer"
+     },
+     "changed_files": {
+      "title": "Changed Files",
+      "type": "integer"
+     },
      "checks": {
       "description": "CI: passing, failing or pending; null when there's none",
       "title": "Checks",
       "type": "string"
+     },
+     "deletions": {
+      "description": "lines removed",
+      "title": "Deletions",
+      "type": "integer"
      },
      "kind": {
       "description": "pull, issue or commit",
@@ -1525,6 +1556,19 @@
      "repo": {
       "title": "Repo",
       "type": "string"
+     },
+     "sha": {
+      "description": "a commit's short hash",
+      "title": "Sha",
+      "type": "string"
+     },
+     "show": {
+      "description": "what its pill shows, in this order (always sent; optional so clients still read an older core): the GitHub integration's [[links]] (extensions/github/extension.toml). Parts: state, number, sha, title, checks, lines, repo; an app skips any it doesn't know",
+      "items": {
+       "type": "string"
+      },
+      "title": "Show",
+      "type": "array"
      },
      "state": {
       "description": "open, draft, merged, closed or not_planned",
@@ -1617,11 +1661,46 @@
     "title": "MachineKeyOut",
     "type": "object"
    },
+   "MeChanges": {
+    "description": "Only what's sent changes.",
+    "properties": {
+     "description": {
+      "maxLength": 2000,
+      "title": "Description",
+      "type": "string"
+     },
+     "handle": {
+      "description": "unique; at most once a day",
+      "maxLength": 40,
+      "minLength": 2,
+      "title": "Handle",
+      "type": "string"
+     },
+     "name": {
+      "maxLength": 80,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "title": "MeChanges",
+    "type": "object"
+   },
    "MeOut": {
     "properties": {
      "app": {
       "$ref": "#/components/schemas/AppOut",
       "description": "the app this request came from, if it's an app"
+     },
+     "avatar_url": {
+      "description": "their picture (512 px square WebP), signed; none: initials",
+      "title": "Avatar Url",
+      "type": "string"
+     },
+     "description": {
+      "description": "their profile: what they work on, what they're good at",
+      "title": "Description",
+      "type": "string"
      },
      "designs": {
       "default": false,
@@ -1684,6 +1763,16 @@
    },
    "MemberOut": {
     "properties": {
+     "avatar_url": {
+      "description": "their picture (512 px square WebP), signed; none: initials",
+      "title": "Avatar Url",
+      "type": "string"
+     },
+     "description": {
+      "description": "their profile: what they work on, what they're good at",
+      "title": "Description",
+      "type": "string"
+     },
      "designs": {
       "default": false,
       "description": "an agent that can make designs (Claude Design): a resident Claude Code agent, signed in to claude.ai",
@@ -2357,6 +2446,22 @@
     "title": "PinOut",
     "type": "object"
    },
+   "PostInThread": {
+    "properties": {
+     "post": {
+      "$ref": "#/components/schemas/PostOut"
+     },
+     "thread": {
+      "$ref": "#/components/schemas/ThreadOut"
+     }
+    },
+    "required": [
+     "post",
+     "thread"
+    ],
+    "title": "PostInThread",
+    "type": "object"
+   },
    "PostOut": {
     "properties": {
      "author": {
@@ -2449,6 +2554,41 @@
      "created_at"
     ],
     "title": "PostOut",
+    "type": "object"
+   },
+   "PresentOut": {
+    "description": "An agent in a thread now: active (working there, or read or did something there just now) or\nwatching (in the thread, its session open, doing nothing here).",
+    "properties": {
+     "doing": {
+      "title": "Doing",
+      "type": "string"
+     },
+     "member": {
+      "$ref": "#/components/schemas/AuthorOut"
+     },
+     "state": {
+      "description": "active | watching",
+      "title": "State",
+      "type": "string"
+     },
+     "until": {
+      "description": "when an active face goes, unless something new happens",
+      "title": "Until",
+      "type": "string"
+     },
+     "working": {
+      "default": false,
+      "description": "a run of it is working on this thread",
+      "title": "Working",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "member",
+     "state",
+     "until"
+    ],
+    "title": "PresentOut",
     "type": "object"
    },
    "PublishOut": {
@@ -2992,6 +3132,14 @@
       "description": "unread posts that @mention you",
       "title": "Mentions",
       "type": "integer"
+     },
+     "present": {
+      "description": "who's in it now (one thread's read only; `thread.present` events keep it current)",
+      "items": {
+       "$ref": "#/components/schemas/PresentOut"
+      },
+      "title": "Present",
+      "type": "array"
      },
      "preview": {
       "description": "the start of the first post's words",
@@ -3572,7 +3720,7 @@
   },
   "/me": {
    "get": {
-    "description": "Who this token is: the person (or agent, or node), their workspaces, and the app it's from.",
+    "description": "Who this token is: the person (or agent, or node), their profile, their workspaces, and the\napp it's from.",
     "operationId": "me",
     "responses": {
      "200": {
@@ -3592,6 +3740,114 @@
      }
     ],
     "summary": "Me",
+    "tags": [
+     "you"
+    ]
+   },
+   "patch": {
+    "description": "Your name, handle (unique, at most once a day) and profile's description. Agents change\ntheirs over MCP (set_name, set_profile).",
+    "operationId": "editMe",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MeChanges"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MeOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Edit Me",
+    "tags": [
+     "you"
+    ]
+   }
+  },
+  "/me/avatar": {
+   "delete": {
+    "description": "Take your picture away: your initials show instead.",
+    "operationId": "removeAvatar",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MeOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Remove Avatar",
+    "tags": [
+     "you"
+    ]
+   },
+   "put": {
+    "description": "Your picture, from a photo (the body, up to 20 MB): kept as a 512 px square.",
+    "operationId": "setAvatar",
+    "requestBody": {
+     "content": {
+      "image/*": {
+       "schema": {
+        "format": "binary",
+        "type": "string"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MeOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Set Avatar",
     "tags": [
      "you"
     ]
@@ -3988,7 +4244,7 @@
   },
   "/workspaces/{ws}/channels": {
    "get": {
-    "description": "Channels you can see in the workspace, and your DMs, most recently active first, each with\nwhat's unread for you.",
+    "description": "Channels you can see in the workspace, and your DMs, most recently active first, each with\nwhat's unread for you and its newest post.",
     "operationId": "listChannels",
     "parameters": [
      {
@@ -6500,6 +6756,61 @@
      "conversations"
     ]
    },
+   "get": {
+    "description": "One post by its id, with its thread (a permalink, or a reply's number).",
+    "operationId": "getPost",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "post",
+      "required": true,
+      "schema": {
+       "title": "Post",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PostInThread"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Post",
+    "tags": [
+     "conversations"
+    ]
+   },
    "patch": {
     "description": "Edit your own post. Mentions follow the new text.",
     "operationId": "editPost",
@@ -7283,7 +7594,7 @@
   },
   "/workspaces/{ws}/threads/{thr}": {
    "get": {
-    "description": "A thread, with what's unread for you and where you've read to.",
+    "description": "A thread, with what's unread for you, where you've read to, and who's in it now.",
     "operationId": "getThread",
     "parameters": [
      {
@@ -7527,7 +7838,7 @@
   },
   "/workspaces/{ws}/threads/{thr}/posts": {
    "get": {
-    "description": "A thread's posts, oldest first, starting after `after` (a post id).",
+    "description": "A thread's posts, oldest first after `after`; or (order=newest) newest first, before `after`.",
     "operationId": "listPosts",
     "parameters": [
      {
@@ -7567,6 +7878,22 @@
        "minimum": 1,
        "title": "Limit",
        "type": "integer"
+      }
+     },
+     {
+      "description": "newest: the latest first, so a long thread opens on its newest posts; `next` pages back",
+      "in": "query",
+      "name": "order",
+      "required": false,
+      "schema": {
+       "default": "oldest",
+       "description": "newest: the latest first, so a long thread opens on its newest posts; `next` pages back",
+       "enum": [
+        "oldest",
+        "newest"
+       ],
+       "title": "Order",
+       "type": "string"
       }
      }
     ],

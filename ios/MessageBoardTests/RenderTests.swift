@@ -162,6 +162,39 @@ final class RenderTests: XCTestCase {
         })
     }
 
+    /// GitHub PR pills as the integration's toml says (James, 868 [1948]): the state's icon, the
+    /// number, CI's mark and the lines added and removed, in that order; then another order.
+    func testRenderGitHubPills() throws {
+        let repo = "https://github.com/jamescalam/message-board"
+        func pr(_ n: Int, _ state: String, _ checks: String?, _ added: Int, _ removed: Int,
+                show: [String] = ["state", "number", "checks", "lines"]) -> BoardV1.GitHubLink {
+            BoardV1.GitHubLink(additions: added, checks: checks, deletions: removed, kind: "pull", number: n,
+                               repo: "jamescalam/message-board", show: show, state: state, title: "Pills show CI and lines")
+        }
+        let states: [String: BoardV1.GitHubLink] = [
+            "\(repo)/pull/42": pr(42, "open", "passing", 120, 30),
+            "\(repo)/pull/43": pr(43, "open", "pending", 8, 2),
+            "\(repo)/pull/44": pr(44, "draft", "failing", 512, 77),
+            "\(repo)/pull/41": pr(41, "merged", "passing", 1204, 389),
+            "\(repo)/pull/40": pr(40, "closed", nil, 3, 3),
+            "\(repo)/pull/45": pr(45, "open", "passing", 64, 12, show: ["checks", "lines", "number", "title"]),
+            "\(repo)/commit/9aaf82f": BoardV1.GitHubLink(additions: 410, checks: "failing", deletions: 96, kind: "commit",
+                                                         repo: "jamescalam/message-board", sha: "9aaf82f",
+                                                         show: ["sha", "checks", "lines"], title: "API v1 for the thread screen"),
+        ]
+        let body = """
+        Open, CI passing: \(repo)/pull/42
+        CI running: \(repo)/pull/43 and draft, failing: \(repo)/pull/44
+        Merged: \(repo)/pull/41 · closed: \(repo)/pull/40
+        Named by its author: [the pills PR](\(repo)/pull/42)
+        Another order (checks, lines, number, title): \(repo)/pull/45
+        A commit: \(repo)/commit/9aaf82f
+        As before, no state yet: \(repo)/pull/46
+        """
+        let attributed = MessageText.attributed(body)
+        try render("github-pills", Pills(attributed: attributed, states: states).padding(16))
+    }
+
     func testRenderInbox() throws { try render("inbox", try inbox()) }
 
     /// Loading, can't load, offline, and a stale screen's banner.
@@ -287,5 +320,20 @@ final class ThreadKeyboardTests: XCTestCase {
         UIView.animate(withDuration: 0.3) { host.additionalSafeAreaInsets.bottom = 336; host.view.layoutIfNeeded() }
         try await Task.sleep(for: .seconds(1.5))
         XCTAssertLessThan(hiddenBelow(scroll), 2, "the newest post stays above the keyboard")
+    }
+}
+
+/// A post's text with its pills, as LivePillText draws it, with the states given.
+private struct Pills: View {
+    @Environment(\.colorScheme) private var scheme
+    let attributed: AttributedString
+    let states: [String: BoardV1.GitHubLink]
+
+    var body: some View {
+        PillText.text(attributed, dark: scheme == .dark, live: { states[$0.absoluteString] })
+            .textRenderer(PillText.Renderer(dark: scheme == .dark))
+            .font(.body)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

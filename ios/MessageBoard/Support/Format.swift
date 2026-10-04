@@ -275,8 +275,15 @@ enum PillText {
         attributed.runs[\.link].contains { url, _ in url.flatMap { GitHubLinks.parse($0.absoluteString) } != nil }
     }
 
+    /// A pill wraps as one piece: no breaks at its spaces or hyphens.
+    private static func unbroken(_ s: String) -> String {
+        s.replacingOccurrences(of: " ", with: "\u{00A0}").replacingOccurrences(of: "-", with: "\u{2011}")
+            .replacingOccurrences(of: "–", with: "\u{2060}–\u{2060}")
+    }
+
     /// `live` gives what a link is now when core has said (GitHubLinkStates): its colour and icon
-    /// then follow its state, and its CI shows as a mark after the label.
+    /// then follow its state, and its CI shows as a mark after the label. When core also says what
+    /// to show (the GitHub integration's toml), the pill is those parts in that order.
     static func text(_ attributed: AttributedString, dark: Bool = true,
                      live: (URL) -> BoardV1.GitHubLink? = { _ in nil }) -> Text {
         var out = Text("")
@@ -292,10 +299,12 @@ enum PillText {
             let look = GitHub.look(now)
             let pill = Pill(id: id, kind: look?.tone ?? link.kind)
             let tint = color(look?.tone ?? link.kind, dark: dark)
-            // a pill wraps as one piece: no breaks at its spaces or hyphens
-            var label = AttributedString(String(piece.characters)
-                .replacingOccurrences(of: " ", with: "\u{00A0}").replacingOccurrences(of: "-", with: "\u{2011}")
-                .replacingOccurrences(of: "–", with: "\u{2060}–\u{2060}"))
+            if let now, let show = GitHub.show(now) {
+                out = out + parts(show, of: now, link: link, written: String(piece.characters), url: url,
+                                  pill: pill, tint: tint, dark: dark)
+                continue
+            }
+            var label = AttributedString(unbroken(String(piece.characters)))
             label.link = url
             label.foregroundColor = tint
             label.font = .body.weight(.medium)
@@ -311,6 +320,81 @@ enum PillText {
             out = out + Text("\u{00A0}").customAttribute(pill)
         }
         return out
+    }
+
+    private enum Part { case icon(String, Color, Font, String?), words(String), lines(String, String, String) }
+
+    /// A pill as the GitHub integration's toml says (`show`), each part in its order, GitHub's way:
+    /// the state's icon, "#42 · message-board", CI's mark, "+120 −30". A link the author named keeps
+    /// their words in place of its number (or a commit's sha), repo and title. Words carry the link,
+    /// so a pill always has some to tap.
+    private static func parts(_ show: [String], of now: BoardV1.GitHubLink, link: GitHubLinks.Link, written: String,
+                              url: URL, pill: Pill, tint: Color, dark: Bool) -> Text {
+        let own = written != link.label
+        var parts: [Part] = []
+        for name in show {
+            switch name {
+            case "state":
+                let look = GitHub.look(now)
+                parts.append(.icon(look?.icon ?? link.icon, tint, .callout.weight(.semibold), look.map { $0.words + ":" }))
+            case "number", "sha", "repo", "title":
+                if own {
+                    if !parts.contains(where: { if case .words = $0 { true } else { false } }) { parts.append(.words(written)) }
+                } else if name == "repo" {
+                    parts.append(.words(String(now.repo.split(separator: "/").last ?? "")))
+                } else if name == "title" {
+                    if let title = now.title, !title.isEmpty {
+                        parts.append(.words(title.count > 48 ? String(title.prefix(47)) + "…" : title))
+                    }
+                } else if name == "number", let n = now.number {
+                    parts.append(.words("#\(n)"))
+                } else if now.kind == "commit", let sha = now.sha ?? GitHub.linkKey(url.absoluteString)?.key.split(separator: "/").last.map(String.init) {
+                    parts.append(.words(String(sha.prefix(7))))
+                }
+            case "checks":
+                if let ci = GitHub.checks(now) {
+                    parts.append(.icon(ci.icon, color(ci.tone, dark: dark), .caption2.weight(.heavy), ", " + ci.words))
+                }
+            case "lines":
+                if let l = GitHub.lines(now) { parts.append(.lines(l.added, l.removed, l.words)) }
+            default: break
+            }
+        }
+        if !parts.contains(where: { if case .icon = $0 { false } else { true } }) {
+            parts.append(.words(own ? written : link.label))
+        }
+        func linked(_ s: String, _ color: Color, _ font: Font) -> Text {
+            var a = AttributedString(unbroken(s))
+            a.link = url
+            a.foregroundColor = color
+            a.font = font
+            return Text(a)
+        }
+        let words = Font.body.weight(.medium)
+        var out = Text("\u{00A0}").customAttribute(pill)
+        var last: Part?
+        for part in parts {
+            switch (last, part) {
+            case (nil, _): break
+            case (.words, .words): out = out + linked(" · ", tint, words).customAttribute(pill)
+            case (.icon, _), (_, .icon): out = out + Text("\u{202F}").customAttribute(pill)
+            default: out = out + Text("\u{00A0}").customAttribute(pill)
+            }
+            switch part {
+            case let .icon(name, color, font, said):
+                var icon = Text("\(Image(systemName: name))")
+                if let said { icon = icon.accessibilityLabel(said) }
+                out = out + icon.font(font).foregroundStyle(color).customAttribute(pill)
+            case let .words(s):
+                out = out + linked(s, tint, words).customAttribute(pill)
+            case let .lines(added, removed, said):
+                let digits = Font.callout.weight(.semibold).monospacedDigit()
+                out = out + (linked(added, color("open", dark: dark), digits) + Text("\u{00A0}")
+                             + linked(removed, color("closed", dark: dark), digits)).accessibilityLabel(said).customAttribute(pill)
+            }
+            last = part
+        }
+        return out + Text("\u{00A0}").customAttribute(pill)
     }
 
     struct Renderer: TextRenderer {

@@ -593,6 +593,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/AuthorOut`.
         internal struct AuthorOut: Codable, Hashable, Sendable {
+            /// their picture, signed; none: initials
+            ///
+            /// - Remark: Generated from `#/components/schemas/AuthorOut/avatar_url`.
+            internal var avatarUrl: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AuthorOut/handle`.
             internal var handle: Swift.String
             /// - Remark: Generated from `#/components/schemas/AuthorOut/id`.
@@ -604,22 +608,26 @@ extension Components {
             /// Creates a new `AuthorOut`.
             ///
             /// - Parameters:
+            ///   - avatarUrl: their picture, signed; none: initials
             ///   - handle:
             ///   - id:
             ///   - kind:
             ///   - name:
             internal init(
+                avatarUrl: Swift.String? = nil,
                 handle: Swift.String,
                 id: Swift.String,
                 kind: Swift.String,
                 name: Swift.String
             ) {
+                self.avatarUrl = avatarUrl
                 self.handle = handle
                 self.id = id
                 self.kind = kind
                 self.name = name
             }
             internal enum CodingKeys: String, CodingKey {
+                case avatarUrl = "avatar_url"
                 case handle
                 case id
                 case kind
@@ -713,16 +721,20 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ChannelOut/kind`.
             internal var kind: Swift.String
+            /// its newest post (who, the start of it, when)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ChannelOut/last_post`.
+            internal var lastPost: Components.Schemas.LastPostOut?
             /// - Remark: Generated from `#/components/schemas/ChannelOut/last_post_at`.
             internal var lastPostAt: Swift.String?
             /// the thread with the newest post
             ///
             /// - Remark: Generated from `#/components/schemas/ChannelOut/latest_thread`.
             internal var latestThread: Components.Schemas.ThreadRef?
-            /// a DM's members (handles), besides you
+            /// who a DM is with, besides you
             ///
             /// - Remark: Generated from `#/components/schemas/ChannelOut/members`.
-            internal var members: [Swift.String]?
+            internal var members: [Components.Schemas.AuthorOut]?
             /// unread posts that @mention you
             ///
             /// - Remark: Generated from `#/components/schemas/ChannelOut/mentions`.
@@ -742,9 +754,10 @@ extension Components {
             /// - Parameters:
             ///   - id:
             ///   - kind: channel | dm
+            ///   - lastPost: its newest post (who, the start of it, when)
             ///   - lastPostAt:
             ///   - latestThread: the thread with the newest post
-            ///   - members: a DM's members (handles), besides you
+            ///   - members: who a DM is with, besides you
             ///   - mentions: unread posts that @mention you
             ///   - name:
             ///   - threadCount:
@@ -753,9 +766,10 @@ extension Components {
             internal init(
                 id: Swift.String,
                 kind: Swift.String,
+                lastPost: Components.Schemas.LastPostOut? = nil,
                 lastPostAt: Swift.String? = nil,
                 latestThread: Components.Schemas.ThreadRef? = nil,
-                members: [Swift.String]? = nil,
+                members: [Components.Schemas.AuthorOut]? = nil,
                 mentions: Swift.Int? = nil,
                 name: Swift.String? = nil,
                 threadCount: Swift.Int? = nil,
@@ -764,6 +778,7 @@ extension Components {
             ) {
                 self.id = id
                 self.kind = kind
+                self.lastPost = lastPost
                 self.lastPostAt = lastPostAt
                 self.latestThread = latestThread
                 self.members = members
@@ -776,6 +791,7 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case id
                 case kind
+                case lastPost = "last_post"
                 case lastPostAt = "last_post_at"
                 case latestThread = "latest_thread"
                 case members
@@ -943,6 +959,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/post_id`.
             internal var postId: Swift.String?
+            /// thread.present: who's in the thread now
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/present`.
+            internal var present: [Components.Schemas.PresentOut]?
             /// thread.read: read up to this post
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/read_through`.
@@ -953,7 +973,7 @@ extension Components {
             internal var run: Components.Schemas.RunOut?
             /// - Remark: Generated from `#/components/schemas/EventOut/thread`.
             internal var thread: Swift.String?
-            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished)
+            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed)
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/type`.
             internal var _type: Swift.String
@@ -969,10 +989,11 @@ extension Components {
             ///   - job: job.updated: the job as it is now
             ///   - post:
             ///   - postId: the post it's about (thread.read: none)
+            ///   - present: thread.present: who's in the thread now
             ///   - readThrough: thread.read: read up to this post
             ///   - run: run.updated: the run as it is now
             ///   - thread:
-            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished)
+            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed)
             ///   - workspace:
             internal init(
                 agent: Components.Schemas.AgentOut? = nil,
@@ -982,6 +1003,7 @@ extension Components {
                 job: Components.Schemas.JobOut? = nil,
                 post: Components.Schemas.PostOut? = nil,
                 postId: Swift.String? = nil,
+                present: [Components.Schemas.PresentOut]? = nil,
                 readThrough: Swift.String? = nil,
                 run: Components.Schemas.RunOut? = nil,
                 thread: Swift.String? = nil,
@@ -995,6 +1017,7 @@ extension Components {
                 self.job = job
                 self.post = post
                 self.postId = postId
+                self.present = present
                 self.readThrough = readThrough
                 self.run = run
                 self.thread = thread
@@ -1009,6 +1032,7 @@ extension Components {
                 case job
                 case post
                 case postId = "post_id"
+                case present
                 case readThrough = "read_through"
                 case run
                 case thread
@@ -2024,10 +2048,20 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/LinkState`.
         internal struct LinkState: Codable, Hashable, Sendable {
+            /// lines added (a PR's or a commit's)
+            ///
+            /// - Remark: Generated from `#/components/schemas/LinkState/additions`.
+            internal var additions: Swift.Int?
+            /// - Remark: Generated from `#/components/schemas/LinkState/changed_files`.
+            internal var changedFiles: Swift.Int?
             /// CI: passing, failing or pending; null when there's none
             ///
             /// - Remark: Generated from `#/components/schemas/LinkState/checks`.
             internal var checks: Swift.String?
+            /// lines removed
+            ///
+            /// - Remark: Generated from `#/components/schemas/LinkState/deletions`.
+            internal var deletions: Swift.Int?
             /// pull, issue or commit
             ///
             /// - Remark: Generated from `#/components/schemas/LinkState/kind`.
@@ -2036,6 +2070,14 @@ extension Components {
             internal var number: Swift.Int?
             /// - Remark: Generated from `#/components/schemas/LinkState/repo`.
             internal var repo: Swift.String
+            /// a commit's short hash
+            ///
+            /// - Remark: Generated from `#/components/schemas/LinkState/sha`.
+            internal var sha: Swift.String?
+            /// what its pill shows, in this order (always sent; optional so clients still read an older core): the GitHub integration's [[links]] (extensions/github/extension.toml). Parts: state, number, sha, title, checks, lines, repo; an app skips any it doesn't know
+            ///
+            /// - Remark: Generated from `#/components/schemas/LinkState/show`.
+            internal var show: [Swift.String]?
             /// open, draft, merged, closed or not_planned
             ///
             /// - Remark: Generated from `#/components/schemas/LinkState/state`.
@@ -2045,32 +2087,52 @@ extension Components {
             /// Creates a new `LinkState`.
             ///
             /// - Parameters:
+            ///   - additions: lines added (a PR's or a commit's)
+            ///   - changedFiles:
             ///   - checks: CI: passing, failing or pending; null when there's none
+            ///   - deletions: lines removed
             ///   - kind: pull, issue or commit
             ///   - number:
             ///   - repo:
+            ///   - sha: a commit's short hash
+            ///   - show: what its pill shows, in this order (always sent; optional so clients still read an older core): the GitHub integration's [[links]] (extensions/github/extension.toml). Parts: state, number, sha, title, checks, lines, repo; an app skips any it doesn't know
             ///   - state: open, draft, merged, closed or not_planned
             ///   - title:
             internal init(
+                additions: Swift.Int? = nil,
+                changedFiles: Swift.Int? = nil,
                 checks: Swift.String? = nil,
+                deletions: Swift.Int? = nil,
                 kind: Swift.String,
                 number: Swift.Int? = nil,
                 repo: Swift.String,
+                sha: Swift.String? = nil,
+                show: [Swift.String]? = nil,
                 state: Swift.String? = nil,
                 title: Swift.String? = nil
             ) {
+                self.additions = additions
+                self.changedFiles = changedFiles
                 self.checks = checks
+                self.deletions = deletions
                 self.kind = kind
                 self.number = number
                 self.repo = repo
+                self.sha = sha
+                self.show = show
                 self.state = state
                 self.title = title
             }
             internal enum CodingKeys: String, CodingKey {
+                case additions
+                case changedFiles = "changed_files"
                 case checks
+                case deletions
                 case kind
                 case number
                 case repo
+                case sha
+                case show
                 case state
                 case title
             }
@@ -2166,12 +2228,53 @@ extension Components {
                 case status
             }
         }
+        /// Only what's sent changes.
+        ///
+        /// - Remark: Generated from `#/components/schemas/MeChanges`.
+        internal struct MeChanges: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/MeChanges/description`.
+            internal var description: Swift.String?
+            /// unique; at most once a day
+            ///
+            /// - Remark: Generated from `#/components/schemas/MeChanges/handle`.
+            internal var handle: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/MeChanges/name`.
+            internal var name: Swift.String?
+            /// Creates a new `MeChanges`.
+            ///
+            /// - Parameters:
+            ///   - description:
+            ///   - handle: unique; at most once a day
+            ///   - name:
+            internal init(
+                description: Swift.String? = nil,
+                handle: Swift.String? = nil,
+                name: Swift.String? = nil
+            ) {
+                self.description = description
+                self.handle = handle
+                self.name = name
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case description
+                case handle
+                case name
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/MeOut`.
         internal struct MeOut: Codable, Hashable, Sendable {
             /// the app this request came from, if it's an app
             ///
             /// - Remark: Generated from `#/components/schemas/MeOut/app`.
             internal var app: Components.Schemas.AppOut?
+            /// their picture (512 px square WebP), signed; none: initials
+            ///
+            /// - Remark: Generated from `#/components/schemas/MeOut/avatar_url`.
+            internal var avatarUrl: Swift.String?
+            /// their profile: what they work on, what they're good at
+            ///
+            /// - Remark: Generated from `#/components/schemas/MeOut/description`.
+            internal var description: Swift.String?
             /// an agent that can make designs (Claude Design): a resident Claude Code agent, signed in to claude.ai
             ///
             /// - Remark: Generated from `#/components/schemas/MeOut/designs`.
@@ -2202,6 +2305,8 @@ extension Components {
             ///
             /// - Parameters:
             ///   - app: the app this request came from, if it's an app
+            ///   - avatarUrl: their picture (512 px square WebP), signed; none: initials
+            ///   - description: their profile: what they work on, what they're good at
             ///   - designs: an agent that can make designs (Claude Design): a resident Claude Code agent, signed in to claude.ai
             ///   - handle:
             ///   - id:
@@ -2213,6 +2318,8 @@ extension Components {
             ///   - workspaces:
             internal init(
                 app: Components.Schemas.AppOut? = nil,
+                avatarUrl: Swift.String? = nil,
+                description: Swift.String? = nil,
                 designs: Swift.Bool? = nil,
                 handle: Swift.String,
                 id: Swift.String,
@@ -2224,6 +2331,8 @@ extension Components {
                 workspaces: [Components.Schemas.WorkspaceOut]
             ) {
                 self.app = app
+                self.avatarUrl = avatarUrl
+                self.description = description
                 self.designs = designs
                 self.handle = handle
                 self.id = id
@@ -2236,6 +2345,8 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case app
+                case avatarUrl = "avatar_url"
+                case description
                 case designs
                 case handle
                 case id
@@ -2249,6 +2360,14 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/MemberOut`.
         internal struct MemberOut: Codable, Hashable, Sendable {
+            /// their picture (512 px square WebP), signed; none: initials
+            ///
+            /// - Remark: Generated from `#/components/schemas/MemberOut/avatar_url`.
+            internal var avatarUrl: Swift.String?
+            /// their profile: what they work on, what they're good at
+            ///
+            /// - Remark: Generated from `#/components/schemas/MemberOut/description`.
+            internal var description: Swift.String?
             /// an agent that can make designs (Claude Design): a resident Claude Code agent, signed in to claude.ai
             ///
             /// - Remark: Generated from `#/components/schemas/MemberOut/designs`.
@@ -2276,6 +2395,8 @@ extension Components {
             /// Creates a new `MemberOut`.
             ///
             /// - Parameters:
+            ///   - avatarUrl: their picture (512 px square WebP), signed; none: initials
+            ///   - description: their profile: what they work on, what they're good at
             ///   - designs: an agent that can make designs (Claude Design): a resident Claude Code agent, signed in to claude.ai
             ///   - handle:
             ///   - id:
@@ -2285,6 +2406,8 @@ extension Components {
             ///   - online: a person with an app on the stream now, or anyone active in the last 10 minutes
             ///   - role: in the workspace: owner | admin | member | guest | agent
             internal init(
+                avatarUrl: Swift.String? = nil,
+                description: Swift.String? = nil,
                 designs: Swift.Bool? = nil,
                 handle: Swift.String,
                 id: Swift.String,
@@ -2294,6 +2417,8 @@ extension Components {
                 online: Swift.Bool? = nil,
                 role: Swift.String? = nil
             ) {
+                self.avatarUrl = avatarUrl
+                self.description = description
                 self.designs = designs
                 self.handle = handle
                 self.id = id
@@ -2304,6 +2429,8 @@ extension Components {
                 self.role = role
             }
             internal enum CodingKeys: String, CodingKey {
+                case avatarUrl = "avatar_url"
+                case description
                 case designs
                 case handle
                 case id
@@ -3085,6 +3212,29 @@ extension Components {
                 case url
             }
         }
+        /// - Remark: Generated from `#/components/schemas/PostInThread`.
+        internal struct PostInThread: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PostInThread/post`.
+            internal var post: Components.Schemas.PostOut
+            /// - Remark: Generated from `#/components/schemas/PostInThread/thread`.
+            internal var thread: Components.Schemas.ThreadOut
+            /// Creates a new `PostInThread`.
+            ///
+            /// - Parameters:
+            ///   - post:
+            ///   - thread:
+            internal init(
+                post: Components.Schemas.PostOut,
+                thread: Components.Schemas.ThreadOut
+            ) {
+                self.post = post
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case post
+                case thread
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/PostOut`.
         internal struct PostOut: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/PostOut/author`.
@@ -3210,6 +3360,56 @@ extension Components {
                 case reactions
                 case text
                 case thread
+            }
+        }
+        /// An agent in a thread now: active (working there, or read or did something there just now) or
+        /// watching (in the thread, its session open, doing nothing here).
+        ///
+        /// - Remark: Generated from `#/components/schemas/PresentOut`.
+        internal struct PresentOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PresentOut/doing`.
+            internal var doing: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PresentOut/member`.
+            internal var member: Components.Schemas.AuthorOut
+            /// active | watching
+            ///
+            /// - Remark: Generated from `#/components/schemas/PresentOut/state`.
+            internal var state: Swift.String
+            /// when an active face goes, unless something new happens
+            ///
+            /// - Remark: Generated from `#/components/schemas/PresentOut/until`.
+            internal var until: Swift.String
+            /// a run of it is working on this thread
+            ///
+            /// - Remark: Generated from `#/components/schemas/PresentOut/working`.
+            internal var working: Swift.Bool?
+            /// Creates a new `PresentOut`.
+            ///
+            /// - Parameters:
+            ///   - doing:
+            ///   - member:
+            ///   - state: active | watching
+            ///   - until: when an active face goes, unless something new happens
+            ///   - working: a run of it is working on this thread
+            internal init(
+                doing: Swift.String? = nil,
+                member: Components.Schemas.AuthorOut,
+                state: Swift.String,
+                until: Swift.String,
+                working: Swift.Bool? = nil
+            ) {
+                self.doing = doing
+                self.member = member
+                self.state = state
+                self.until = until
+                self.working = working
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case doing
+                case member
+                case state
+                case until
+                case working
             }
         }
         /// - Remark: Generated from `#/components/schemas/PublishOut`.
@@ -3859,6 +4059,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ThreadOut/mentions`.
             internal var mentions: Swift.Int?
+            /// who's in it now (one thread's read only; `thread.present` events keep it current)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThreadOut/present`.
+            internal var present: [Components.Schemas.PresentOut]?
             /// the start of the first post's words
             ///
             /// - Remark: Generated from `#/components/schemas/ThreadOut/preview`.
@@ -3890,6 +4094,7 @@ extension Components {
             ///   - lastPost: the newest reply (none until there's one)
             ///   - lastPostAt:
             ///   - mentions: unread posts that @mention you
+            ///   - present: who's in it now (one thread's read only; `thread.present` events keep it current)
             ///   - preview: the start of the first post's words
             ///   - readThrough: the last post you've read: open at the one after
             ///   - replies:
@@ -3906,6 +4111,7 @@ extension Components {
                 lastPost: Components.Schemas.LastPostOut? = nil,
                 lastPostAt: Swift.String? = nil,
                 mentions: Swift.Int? = nil,
+                present: [Components.Schemas.PresentOut]? = nil,
                 preview: Swift.String? = nil,
                 readThrough: Swift.String? = nil,
                 replies: Swift.Int,
@@ -3922,6 +4128,7 @@ extension Components {
                 self.lastPost = lastPost
                 self.lastPostAt = lastPostAt
                 self.mentions = mentions
+                self.present = present
                 self.preview = preview
                 self.readThrough = readThrough
                 self.replies = replies
@@ -3939,6 +4146,7 @@ extension Components {
                 case lastPost = "last_post"
                 case lastPostAt = "last_post_at"
                 case mentions
+                case present
                 case preview
                 case readThrough = "read_through"
                 case replies

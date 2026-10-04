@@ -37,6 +37,21 @@ final class GitHubTests: XCTestCase {
         XCTAssertFalse(GitHub.settled(live("pull", "open")))
     }
 
+    func testPillsShowWhatTheTomlSays() {
+        var pr = live("pull", "open", checks: "pending")
+        XCTAssertNil(GitHub.show(pr))                                           // a core that doesn't say: today's pill
+        pr.show = ["lines", "state", "sparkles", "number"]
+        XCTAssertEqual(GitHub.show(pr), ["lines", "state", "number"])           // its order; unknown parts skipped
+        pr.show = ["sparkles"]
+        XCTAssertNil(GitHub.show(pr))
+        XCTAssertNil(GitHub.lines(pr))
+        pr.additions = 120
+        pr.deletions = 1
+        XCTAssertEqual(GitHub.lines(pr)?.added, "+120")
+        XCTAssertEqual(GitHub.lines(pr)?.removed, "\u{2212}1")
+        XCTAssertEqual(GitHub.lines(pr)?.words, "120 lines added, 1 removed")
+    }
+
     func testReposFollowedFirstAndWhere() {
         let repos = [BoardV1.GitHubRepo(account: "jamescalam", followedIn: [], _private: false, repo: "jamescalam/youtube"),
                      BoardV1.GitHubRepo(account: "pointman-ai", followedIn: ["ch_2"], _private: true, repo: "pointman-ai/loft"),
