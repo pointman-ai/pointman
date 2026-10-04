@@ -901,6 +901,14 @@ CREATE TABLE IF NOT EXISTS mirror_cursors (
     tool text PRIMARY KEY,
     event_id bigint NOT NULL
 );
+CREATE TABLE IF NOT EXISTS mirror_polls (
+    project_id bigint NOT NULL,
+    tool text NOT NULL,
+    cursor text,
+    at double precision NOT NULL,
+    error text,
+    PRIMARY KEY (project_id, tool)
+);
 CREATE TABLE IF NOT EXISTS github_deploys (
     repo text NOT NULL,
     track text NOT NULL,

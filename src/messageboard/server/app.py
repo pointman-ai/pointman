@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_registry, api_usage, audit, avatars, board, commands, db, decisions, design, docs, github, github_app, github_evidence, github_mirror, mcp_tools, node_binding, oauth, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, usage, v1, vault, waking
+from . import admin, agent_registry, api_usage, audit, avatars, board, commands, db, decisions, design, docs, github, github_app, github_evidence, github_mirror, linear_mirror, mcp_tools, node_binding, oauth, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, usage, v1, vault, waking
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -604,15 +604,16 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     await asyncio.sleep(30)
 
         async def mirroring():
-            """Board-led projects' copies (github_mirror.py): what changed on the board goes out, on every
-            change and at least once a minute (to retry what failed)."""
+            """Projects' copies: GitHub for board-led ones (github_mirror.py), Linear for Linear-led ones
+            (linear_mirror.py). The board's changes go out on every change; Linear is read once a minute."""
             while not changes.closing:
                 seen = changes.version
-                try:
-                    if n := await asyncio.to_thread(github_mirror.sync_once, db_path):
-                        log.info("github mirror: wrote %d issue(s)", n)
-                except Exception:  # noqa: BLE001 - one bad pass mustn't stop the mirror
-                    log.exception("github mirror failed")
+                for name, sync in (("github", github_mirror.sync_once), ("linear", linear_mirror.sync_once)):
+                    try:
+                        if n := await asyncio.to_thread(sync, db_path):
+                            log.info("%s mirror: %d item(s)", name, n)
+                    except Exception:  # noqa: BLE001 - one bad pass mustn't stop the mirrors
+                        log.exception("%s mirror failed", name)
                 await changes.wait(seen, 60)
 
         task = asyncio.create_task(janitor())
