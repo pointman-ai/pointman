@@ -260,8 +260,10 @@ def parse_project(text: str, kinds: dict[str, dict] | None = None) -> ProjectFil
             ck.add(("project", "key"), 'the project needs a key in capitals, like key = "MB"')
         if "title" not in project:
             ck.add(("project",), "the project needs a title")
-        if "state" in project:
-            kind = project.setdefault("kind", "project")
+        kind = project.setdefault("kind", "project")
+        if kinds.get(kind, {}).get("level") != "project":
+            ck.add(("project", "kind"), f"{kind!r} isn't a kind of project{_hint(kind, kinds)}")
+        elif "state" in project:
             name = m.state_name(kinds, kind, project["state"])
             if name is None:
                 ck.add(("project", "state"), f"a project has no state {project['state']!r}")

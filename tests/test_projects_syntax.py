@@ -307,14 +307,15 @@ def test_from_api_turns_core_items_into_file_items():
         {"id": "item_2", "ref": "MB-1", "slug": "e", "level": "epic", "kind": "epic", "title": "E",
          "state": "Building", "category": "active", "parent": "item_1", "doers": [], "x": {}, "rank": "b",
          "revision": 3, "ready": True, "attention": []},
-        {"id": "item_3", "ref": "MB-2", "level": "task", "kind": "task", "title": "Write the parser",
+        {"id": "item_3", "ref": "MB-2", "level": "task", "kind": "bug", "title": "Write the parser",
          "state": "Todo", "category": "todo", "parent": "item_2", "needs": ["MB-1", "ALA-7"],
-         "owner": "@pm", "rank": "c", "revision": 1, "ready": False, "attention": ["blocked"]},
+         "done_when": ["pr.merged"], "lead": "pm", "project": "MB",
+         "owner": "pm", "doers": ["scene"], "rank": "c", "revision": 1, "ready": False, "attention": ["blocked"]},
     ]
     assert from_api(api) == [
         {"ref": "MB-1", "slug": "e", "level": "epic", "kind": "epic", "title": "E", "state": "Building"},
-        {"ref": "MB-2", "slug": "write-the-parser", "level": "task", "kind": "task", "title": "Write the parser",
-         "state": "Todo", "parent": "e", "needs": ["e", "ALA-7"], "owner": "@pm"},
+        {"ref": "MB-2", "slug": "write-the-parser", "level": "task", "kind": "bug", "title": "Write the parser",
+         "state": "Todo", "parent": "e", "needs": ["e", "ALA-7"], "owner": "@pm", "doers": ["@scene"]},
     ]
     pf = parse_project(render_project(ProjectFile(project={"key": "MB", "title": "MB"}, items=from_api(api))))
     assert diff(pf.items, from_api(api), base=from_api(api)) == ([], [])
