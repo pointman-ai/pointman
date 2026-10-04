@@ -194,7 +194,9 @@ def test_every_tool_names_the_same_words(tool):
     assert set(t["kinds"]) == {"task", "bug", "feature"}
     assert t["sprint"]["match"] == "dates"                       # Linear numbers its cycles itself
     assert t["led_by"]["default"] in {"board", tool}
-    assert set(t["led_by"]["board"]) >= {"state", "sprint", "parent", "owner", "title", "comments"}
+    assert set(t["led_by"]["board"]) >= {"state", "sprint", "rank", "parent", "owner", "title",
+                                         "comments"}
+    assert "rank" in t["fields"]                                  # both keep a manual order
 
 
 def test_sprint_is_cycle_and_iteration():

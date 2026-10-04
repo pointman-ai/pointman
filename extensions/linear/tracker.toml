@@ -197,6 +197,7 @@ due = "dueDate"                    # a project's is `targetDate`
 start = "startDate"                # projects only; issues have none
 estimate = "estimate"              # a number; the team's scale goes to x.linear.estimate_scale
 labels = "labels"
+rank = "sortOrder"                 # a float; sub-issues have subIssueSortOrder (core's rank, [2098])
 parent = "parent"
 in = ["project", "cycle", "projectMilestone"]
 comments = "comments"
@@ -224,6 +225,7 @@ default = "linear"
 [led_by.board]
 state = "board"
 sprint = "board"
+rank = "board"
 parent = "board"
 owner = "board"
 priority = "board"

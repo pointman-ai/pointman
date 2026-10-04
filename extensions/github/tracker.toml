@@ -138,6 +138,8 @@ due = "field:Target date"
 start = "field:Start date"
 estimate = "field:Effort"
 labels = "labels"
+rank = "position"                  # the item's place on the mirrored Project: items ordered by
+                                   # POSITION, moved with updateProjectV2ItemPosition (core's rank, [2098])
 parent = "parent"                  # sub-issues, nested
 in = ["project", "milestone"]
 comments = "comments"
@@ -167,6 +169,7 @@ default = "board"
 [led_by.board]
 state = "board"
 sprint = "board"
+rank = "board"
 parent = "board"
 owner = "board"
 priority = "board"
