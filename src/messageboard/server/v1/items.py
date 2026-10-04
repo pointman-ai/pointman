@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, Header, Query, Response
 
 from .. import db as core_db
 from .. import projects as pj
+from ..project_evidence import after_move
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, once
 from .models import (ItemChanges, ItemOut, MilestoneOut, MoveOut, NewItem, NewMilestone, NewMove, NewSprint, Page,
@@ -306,6 +307,7 @@ def move_item(item: str, body: NewMove, idempotency_key: str | None = Header(Non
 
     def make():
         mid = errors(lambda: pj.move(c, it, body.to, p.member_id, reason=body.reason, outcome=body.outcome))
+        after_move(c, pj.item(c, w.id, it["id"]), p.member_id)   # the last open child closes its parent
         return move_out(c, c.execute("SELECT * FROM item_moves WHERE id = ?", (mid,)).fetchone()).model_dump()
     return once(c, p, idempotency_key, make)
 
@@ -316,6 +318,8 @@ def undo_move(move: str, w: Workspace = Depends(workspace), p=Depends(actor), c:
     writer(w, p)
     with core_db.transaction(c):
         back = errors(lambda: pj.undo(c, w.id, decode("move", move), p.member_id))
+        moved = c.execute("SELECT item_id FROM item_moves WHERE id = ?", (back,)).fetchone()[0]
+        after_move(c, pj.item(c, w.id, moved), p.member_id)
     return move_out(c, c.execute("SELECT * FROM item_moves WHERE id = ?", (back,)).fetchone())
 
 

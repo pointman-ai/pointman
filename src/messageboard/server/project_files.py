@@ -18,6 +18,7 @@ import json
 from .. import projects as syntax
 from . import db
 from . import projects as pj
+from .project_evidence import after_move
 
 KEEP = 100   # file revisions kept per project, for edits made from an older one
 
@@ -309,6 +310,7 @@ class _Apply:
                         parent_id=cols.pop("parent_id"), slug=op["slug"], doers=people.get("doers", ()),
                         reviewers=people.get("reviewers", ()), links=rels.get("links", ()), **cols)
         self.ids[op["slug"]] = iid
+        self.closed.append(iid)
         ref = self.conn.execute("SELECT ref FROM items WHERE id = ?", (iid,)).fetchone()[0]
         if ref:
             self.ids[ref] = iid
@@ -318,7 +320,7 @@ class _Apply:
     def run(self, ops: list[dict]) -> dict[str, str]:
         """The diff's operations, in its order (creates first, parents before children); relations to
         new items once they all exist. Returns the refs the new items got, by slug."""
-        made, self.later = {}, []
+        made, self.later, self.closed = {}, [], []
         for op in ops:
             if op["op"] == "create":
                 made[op["slug"]] = self.create(op)
@@ -339,15 +341,22 @@ class _Apply:
                 pj.update(self.conn, it, self.by, cols, people=people or None, relations=rels or None)
             elif op["op"] == "move":
                 if pj.state_for(pj.kind(self.conn, self.ws, it["kind"]), op["to"])["name"] == it["state"]:
-                    self.conn.execute("UPDATE items SET outcome = ?, revision = revision + 1 WHERE id = ?",
-                                      (op.get("outcome"), it["id"]))   # only the outcome changed
+                    # there already (only its outcome changed, or a child closing closed it just now)
+                    if op.get("outcome") and op["outcome"] != it["outcome"]:
+                        self.conn.execute("UPDATE items SET outcome = ?, revision = revision + 1 WHERE id = ?",
+                                          (op["outcome"], it["id"]))
                 else:
                     pj.move(self.conn, it, op["to"], self.by, reason="file", outcome=op.get("outcome"))
+                    self.closed.append(it["id"])
             elif op["op"] == "drop":
-                pj.move(self.conn, it, "dropped", self.by, reason="taken out of the file", outcome="not_planned")
+                if it["category"] != "dropped":
+                    pj.move(self.conn, it, "dropped", self.by, reason="taken out of the file", outcome="not_planned")
+                    self.closed.append(it["id"])
         for iid, rels in self.later:
             if rels:
                 pj._relations(self.conn, self.ws, iid, **{k: [self.item(x) for x in v] for k, v in rels.items()})
+        for iid in self.closed:   # parents whose last open child just closed (after_move skips the rest)
+            after_move(self.conn, pj.item(self.conn, self.ws, iid), self.by)
         return made
 
 
@@ -441,6 +450,7 @@ def apply(conn, workspace_id: int, key: str, text: str, by: int | None, revision
     if pstate:
         project = pj.item(conn, workspace_id, project["id"])
         pj.move(conn, project, pstate[0], by, reason="file", outcome=pstate[1])
+        after_move(conn, pj.item(conn, workspace_id, project["id"]), by)
         ops.append({"op": "move", "ref": key.upper(), "to": pstate[0]})
     for tool, spec in mirrors.items():
         if spec is None:

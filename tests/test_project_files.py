@@ -266,3 +266,29 @@ def test_only_owners_and_admins_change_the_workspace_file(env):  # noqa: F811
     assert put_ws(c, env["scene"], WORKSPACE).status_code == 403
     assert put_ws(c, env["james"], WORKSPACE + "[nonsense]\n").status_code == 422
     assert c.get(f"{BASE}/projects.toml", headers=env["mac"]).status_code == 403
+
+
+def test_an_epic_closes_with_its_last_task(env):  # noqa: F811
+    """pm's after_move (project_evidence.py): by hand, by undo and by file."""
+    c, james = env["client"], env["james"]
+    text = put(c, james, FILE).json()["text"]
+    c.post(f"{BASE}/items/MB-2/moves", json={"to": "done"}, headers=james)
+    assert c.get(f"{BASE}/items/MB-1", headers=james).json()["category"] == "backlog"   # MB-3 is still open
+    last = c.post(f"{BASE}/items/MB-3/moves", json={"to": "dropped"}, headers=james).json()
+    epic = c.get(f"{BASE}/items/MB-1", headers=james).json()
+    assert (epic["state"], epic["outcome"]) == ("Done", "completed")
+    assert c.get(f"{BASE}/items/MB-1/evidence", headers=james).json()[0]["by"] == "james"
+    # undoing the last close reopens the task; the epic stays as it is (a person can move it back)
+    c.post(f"{BASE}/moves/{last['id']}/undo", headers=james)
+    assert c.get(f"{BASE}/items/MB-3", headers=james).json()["category"] == "backlog"
+    c.post(f"{BASE}/items/MB-1/moves", json={"to": "Building"}, headers=james)
+    # closing it in the file closes the epic too, and the file says so
+    rev = c.get(f"{BASE}/projects/MB/toml", headers=james).json()["revision"]
+    now = c.get(f"{BASE}/projects/MB/toml", headers=james).json()["text"]
+    at = now.index("[task.toml-routes]")
+    r = put(c, james, now[:at] + now[at:].replace('state = "Backlog"', 'state = "Done"', 1), revision=rev)
+    assert r.status_code == 200, r.text
+    assert c.get(f"{BASE}/items/MB-1", headers=james).json()["state"] == "Done"
+    at = r.json()["text"].index("[epic.projects]")
+    assert 'state = "Done"' in r.json()["text"][at:r.json()["text"].index("[task.core-model]")]
+    assert text  # (the first file, for reference)

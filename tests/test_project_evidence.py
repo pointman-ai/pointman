@@ -66,11 +66,12 @@ def test_a_move_by_hand_closes_the_epic_too(env):
     make(c, james, level="epic", title="Projects", parent="MB")
     make(c, james, level="task", title="Only task", parent="MB-1")
     assert c.post(f"{BASE}/items/MB-2/moves", json={"to": "done"}, headers=james).status_code == 201
+    # the moves route calls after_move: the epic closed with its only task, once
+    assert c.get(f"{BASE}/items/MB-1", headers=james).json()["state"] == "Done"
     conn = db.connect(env["data"] / "board.db")
     with db.transaction(conn):
         from messageboard.server import projects as pj
-        moved = after_move(conn, pj.item(conn, 1, "MB-2"))
-    assert [(m["ref"], m["to"]) for m in moved] == [("MB-1", "Done")]
+        assert after_move(conn, pj.item(conn, 1, "MB-2")) == []
     # held items stay put
     make(c, james, level="task", title="Held one", parent="MB", held="waiting on James")
     with db.transaction(conn):
