@@ -7,7 +7,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from .. import audit, board, db as core_db, vault
+from .. import audit, board, db as core_db, design, vault
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, person, workspace
 from .models import AppOut, AuditOut, MachineDecision, MachineKeyOut, MeOut, MemberOut, NodeOut, Page, WorkspaceOut
 
@@ -74,8 +74,10 @@ def list_members(request: Request, w: Workspace = Depends(workspace), c: sqlite3
     streams = getattr(request.app.state.ctx, "streams", None)
     on_stream = {a.member_id for a in streams.apps.values()} if streams else set()
     recent = core_db.now() - board.LIVE_SECONDS      # (used the board in the last 10 minutes)
+    ds = design.designers(c, w.id)
     return [MemberOut(id=encode("member", r["id"]), handle=r["handle"], name=r["name"], kind=r["kind"], role=r["role"],
-                      online=r["id"] in on_stream or (r["last_seen"] or 0) > recent, last_seen_at=iso(r["last_seen"]))
+                      online=r["id"] in on_stream or (r["last_seen"] or 0) > recent, last_seen_at=iso(r["last_seen"]),
+                      designs=r["id"] in ds)
             for r in c.execute("""SELECT m.id, m.handle, m.name, m.kind, m.last_seen, w.role FROM members m
                                   JOIN workspace_members w ON w.member_id = m.id AND w.workspace_id = ?
                                   WHERE m.despawned_at IS NULL

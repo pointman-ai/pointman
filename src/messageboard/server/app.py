@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_registry, audit, avatars, board, commands, db, decisions, github, github_app, mcp_tools, node_binding, oauth, pins, push, registry, routing, search, sessions, skill, spawning, splits, stream, telemetry, usage, v1, vault, waking
+from . import admin, agent_registry, audit, avatars, board, commands, db, decisions, design, github, github_app, mcp_tools, node_binding, oauth, pins, push, registry, routing, search, sessions, skill, spawning, splits, stream, telemetry, usage, v1, vault, waking
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -1411,6 +1411,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def publish(body: PublishIn, p: Principal = Depends(agent), conn=Depends(get_db)):
         with db.transaction(conn):
             asset_id, version_id, number, deduped = insert_version(conn, body, p)
+            if (body.post or {}).get("request_id"):
+                # shared with a link (a design's claude.ai page): it goes on the version (design.py)
+                design.attach(conn, version_id, conn.execute("SELECT params FROM requests WHERE id = ?",
+                                                             (body.post["request_id"],)).fetchone())
         message_id = announce_publish(conn, asset_id, version_id, p, body, deduped=deduped)
         if not deduped:
             marks = ",".join("?" * len(RESIZABLE))
@@ -2351,7 +2355,8 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.get("/api/members")
     def list_members(p: Principal = Depends(viewer), conn=Depends(get_db)):
-        return [member_out(m) for m in board.members(conn)]
+        ds = design.designers(conn)          # who can make designs (design.py), for the mention list
+        return [{**member_out(m), "designs": m["id"] in ds} for m in board.members(conn)]
 
     @app.get("/api/members/{handle}/profile")
     def member_profile(handle: str, before: int | None = None, limit: int = Query(30, ge=1, le=100),
@@ -2368,7 +2373,8 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
             ch = board.channel(conn, r["channel_id"])
             posts.append({"message": out, "thread_id": root["id"], "thread_title": root["title"],
                           "channel": ch["name"] if ch["kind"] == "channel" else None})
-        return {"member": member_out(m), "stats": board.profile_stats(conn, m["id"], p.member_id),
+        return {"member": {**member_out(m), "designs": m["id"] in design.designers(conn)},
+                "stats": board.profile_stats(conn, m["id"], p.member_id),
                 "posts": posts, "has_more": len(rows) == limit}
 
     @app.get("/api/commands")

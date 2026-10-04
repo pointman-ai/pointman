@@ -31,6 +31,8 @@ class MemberOut(BaseModel):
     online: bool = Field(False, description="a person with an app on the stream now, or anyone active in "
                                             "the last 10 minutes")
     last_seen_at: str | None = None
+    designs: bool = Field(False, description="an agent that can make designs (Claude Design): a resident Claude "
+                                            "Code agent, signed in to claude.ai")
 
 
 class AppOut(BaseModel):
@@ -309,6 +311,13 @@ class VersionOut(BaseModel):
     notes: int = 0
     renditions: list[RenditionOut]
     page_url: str | None = Field(None, description="a page (HTML): where it opens, sandboxed")
+    link: "LinkOut | None" = Field(None, description="where it opens elsewhere, for a button on its card: a design's "
+                                                   "claude.ai page (Open in Claude)")
+
+
+class LinkOut(BaseModel):
+    url: str = Field(examples=["https://claude.ai/design/p/0f3c"])
+    label: str = Field(examples=["Open in Claude"])
 
 
 class FileOut(BaseModel):

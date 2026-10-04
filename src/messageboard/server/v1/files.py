@@ -39,7 +39,7 @@ from .. import audit, board
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, once
-from .models import (FileOut, NewFile, NewNote, NewVersion, NoteChanges, NoteOut, Page, RenditionOut, StartUpload,
+from .models import (FileOut, LinkOut, NewFile, NewNote, NewVersion, NoteChanges, NoteOut, Page, RenditionOut, StartUpload,
                      UploadOut, UploadPartOut, VersionOut)
 
 router = APIRouter()
@@ -76,8 +76,10 @@ def file_row(c: sqlite3.Connection, ctx, w: Workspace, p, file: str) -> sqlite3.
 
 
 def version_out(v: dict) -> VersionOut:
+    link = (v.get("meta") or {}).get("link")
     return VersionOut(id=encode("version", v["id"]), number=v["number"], created_at=iso(v["created_at"]),
                       caption=v["caption"], by=v["published_by"], notes=v["note_count"], page_url=v["page_url"],
+                      link=LinkOut(**link) if isinstance(link, dict) and link.get("url") else None,
                       renditions=[RenditionOut(**{k: f.get(k) for k in RenditionOut.model_fields})
                                   for f in v["files"]])
 
