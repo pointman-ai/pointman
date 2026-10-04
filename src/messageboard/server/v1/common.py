@@ -33,9 +33,13 @@ CODES = {400: "invalid_request", 401: "unauthenticated", 403: "forbidden", 404: 
 
 
 class ApiError(Exception):
-    def __init__(self, status: int, code: str, message: str, headers: dict[str, str] | None = None):
+    """`more`: what else the error says, beside its code and message (a file's problems, a conflict's
+    fields), in the same {"error": {...}} object."""
+
+    def __init__(self, status: int, code: str, message: str, headers: dict[str, str] | None = None,
+                 more: dict | None = None):
         super().__init__(message)
-        self.status, self.code, self.message, self.headers = status, code, message, headers
+        self.status, self.code, self.message, self.headers, self.more = status, code, message, headers, more
 
 
 # ---------------------------------------------------------------- rate limits
@@ -99,12 +103,12 @@ def iso(t: float | None) -> str | None:
 
 
 def install_errors(app: FastAPI) -> None:
-    def body(status: int, code: str, message: str) -> JSONResponse:
-        return JSONResponse({"error": {"code": code, "message": message}}, status_code=status)
+    def body(status: int, code: str, message: str, more: dict | None = None) -> JSONResponse:
+        return JSONResponse({"error": {**(more or {}), "code": code, "message": message}}, status_code=status)
 
     @app.exception_handler(ApiError)
     async def api_error(_, e: ApiError):
-        r = body(e.status, e.code, e.message)
+        r = body(e.status, e.code, e.message, e.more)
         r.headers.update(e.headers or {})
         return r
 

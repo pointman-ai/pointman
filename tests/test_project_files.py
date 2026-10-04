@@ -1,0 +1,173 @@
+"""A project as its TOML file on /v1 (MB-14 phase 2; server/project_files.py): read, edit, apply."""
+
+from messageboard.server import db
+from tests.test_board import env  # noqa: F401  (env is a fixture)
+from tests.test_v1 import app_token
+
+BASE = "/v1/workspaces/ws_1"
+
+FILE = """\
+# The board's own work. A comment the board keeps.
+[project]
+key = "MB"
+title = "Message Board"
+owner = "@james"
+target = 2026-11-01
+
+[milestone.v1]
+title = "API v1"
+target = 2026-10-20
+
+[epic.projects]
+title = "Projects"
+owner = "@scene"
+milestone = "v1"
+
+[task.core-model]
+title = "Core model"
+parent = "projects"
+doers = ["@scene"]
+priority = "high"
+
+[task.toml-routes]
+title = "TOML routes"   # this one too
+parent = "projects"
+needs = ["core-model"]
+kind = "feature"
+"""
+
+
+def put(c, headers, text, revision=None, key="MB"):
+    h = {**headers, **({"If-Match": str(revision)} if revision is not None else {})}
+    return c.put(f"{BASE}/projects/{key}/toml", json={"text": text}, headers=h)
+
+
+def test_a_file_makes_a_project_and_reads_back_the_same(env):  # noqa: F811
+    c, james = env["client"], env["james"]
+    r = put(c, james, FILE)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["created"] == {"projects": "MB-1", "core-model": "MB-2", "toml-routes": "MB-3"}
+    assert out["revision"] == 1 and r.headers["ETag"] == "1"
+    # refs and states are filled in; comments, order and the author's layout stay
+    text = out["text"]
+    assert text.startswith("# The board's own work. A comment the board keeps.")
+    assert 'title = "TOML routes"   # this one too' in text
+    assert 'ref = "MB-3"' in text and 'state = "Backlog"' in text
+    task = c.get(f"{BASE}/items/MB-3", headers=james).json()
+    assert task["kind"] == "feature" and task["needs"] == ["MB-2"] and task["parent"] == c.get(
+        f"{BASE}/items/MB-1", headers=james).json()["id"]
+    assert task["done_when"] == ["pr.merged", "deploy.succeeded"]
+    epic = c.get(f"{BASE}/items/MB-1", headers=james).json()
+    assert epic["owner"] == "scene" and epic["milestone"] == "v1"
+    mb = c.get(f"{BASE}/items/MB", headers=james).json()
+    assert mb["owner"] == "james" and mb["target"] == "2026-11-01"
+    # read back: the same text and revision; applying it again changes nothing
+    got = c.get(f"{BASE}/projects/MB/toml", headers=james)
+    assert got.json() == {"project": "MB", "revision": 1, "text": text} and got.headers["ETag"] == "1"
+    again = put(c, james, text, revision=1).json()
+    assert again["operations"] == [] and again["revision"] == 1 and again["text"] == text
+
+
+def test_editing_the_file_updates_moves_and_drops(env):  # noqa: F811
+    c, james = env["client"], env["james"]
+    text = put(c, james, FILE).json()["text"]
+    edited = text.replace('title = "Core model"', 'title = "Core model and routes"')
+    at = edited.index("[task.core-model]")
+    edited = edited[:at] + edited[at:].replace('state = "Backlog"', 'state = "In progress"', 1)
+    # toml-routes taken out of the file
+    start = edited.index("[task.toml-routes]")
+    edited = edited[:start].rstrip() + "\n"
+    out = put(c, james, edited, revision=1)
+    assert out.status_code == 200, out.text
+    out = out.json()
+    kinds = sorted(o["op"] for o in out["operations"])
+    assert kinds == ["drop", "move", "update"], out["operations"]
+    assert out["revision"] == 2
+    task = c.get(f"{BASE}/items/MB-2", headers=james).json()
+    assert task["title"] == "Core model and routes" and task["category"] == "active"
+    dropped = c.get(f"{BASE}/items/MB-3", headers=james).json()
+    assert dropped["category"] == "dropped" and dropped["outcome"] == "not_planned"
+    log = c.get(f"{BASE}/items/MB-2/evidence", headers=james).json()
+    assert log[0]["reason"] == "file" and log[0]["by"] == "james"
+    # never deleted: a dropped item stays out of the file, and the file reads back as applied
+    now = c.get(f"{BASE}/projects/MB/toml", headers=james).json()
+    assert "toml-routes" not in now["text"] and now == {"project": "MB", "revision": 2, "text": out["text"]}
+    # naming it again brings it back
+    back = now["text"] + '\n[task.toml-routes]\nref = "MB-3"\ntitle = "TOML routes"\nstate = "Todo"\n'
+    r = put(c, james, back, revision=2)
+    assert r.status_code == 200, r.text
+    again = c.get(f"{BASE}/items/MB-3", headers=james).json()
+    assert again["category"] == "todo" and again["outcome"] is None
+    # an epic dropped on the board: its tasks name it by ref, and the file still parses
+    c.post(f"{BASE}/items/MB-1/moves", json={"to": "dropped"}, headers=james)
+    text = c.get(f"{BASE}/projects/MB/toml", headers=james).json()["text"]
+    assert "[epic.projects]" not in text and 'parent = "MB-1"' in text
+    assert put(c, james, text, revision=c.get(f"{BASE}/projects/MB/toml", headers=james).json()["revision"]
+               ).json()["operations"] == []
+
+
+def test_changes_on_the_board_meanwhile_merge_or_conflict(env):  # noqa: F811
+    c, james, scene = env["client"], env["james"], env["scene"]
+    text = put(c, james, FILE).json()["text"]
+    # someone moves and retitles MB-2 on the board after the file was read
+    c.patch(f"{BASE}/items/MB-2", json={"title": "Core model (board)"}, headers=scene)
+    c.post(f"{BASE}/items/MB-2/moves", json={"to": "active"}, headers=scene)
+    # the file changing something else merges
+    other = text.replace('priority = "high"', 'priority = "urgent"')
+    r = put(c, james, other, revision=1)
+    assert r.status_code == 200, r.text
+    task = c.get(f"{BASE}/items/MB-2", headers=james).json()
+    assert (task["title"], task["priority"], task["category"]) == ("Core model (board)", "urgent", "active")
+    assert 'title = "Core model (board)"' in r.json()["text"]
+    # the file changing the same field to something else is a conflict, and nothing is applied
+    clash = text.replace('title = "Core model"', 'title = "Core model (file)"').replace(
+        'title = "Projects"', 'title = "Projects!"')
+    r = put(c, james, clash, revision=1)
+    assert r.status_code == 409, r.text
+    err = r.json()["error"]
+    assert err["code"] == "conflict" and err["revision"] == 2 and r.headers["ETag"] == "2"
+    assert [(x["ref"], x["field"]) for x in err["conflicts"]] == [("MB-2", "title")]
+    assert err["conflicts"][0]["current"] == "Core model (board)"
+    assert c.get(f"{BASE}/items/MB-1", headers=james).json()["title"] == "Projects"
+    # an unknown revision is a conflict too: read the file again
+    assert put(c, james, text, revision=99).status_code == 409
+
+
+def test_a_file_with_mistakes_is_refused_whole(env):  # noqa: F811
+    c, james = env["client"], env["james"]
+    bad = FILE.replace('priority = "high"', 'priority = "high"\ncolour = "red"').replace(
+        'needs = ["core-model"]', 'needs = ["nothing"]')
+    r = put(c, james, bad)
+    assert r.status_code == 422
+    err = r.json()["error"]
+    assert err["code"] == "invalid_request"
+    assert [(p["line"], "colour" in p["message"] or "nothing" in p["message"]) for p in err["problems"]] == [
+        (22, True), (27, True)], err["problems"]
+    assert c.get(f"{BASE}/items/MB", headers=james).status_code == 404
+    # a file for another project, a stranger as owner, a sprint nobody made: nothing applied
+    assert put(c, james, FILE, key="XY").status_code == 422
+    r = put(c, james, FILE.replace('owner = "@scene"', 'owner = "@nobody"'))
+    assert r.status_code == 422 and "@nobody" in r.json()["error"]["message"]
+    r = put(c, james, FILE.replace('priority = "high"', 'sprint = "S9"'))
+    assert r.status_code == 422 and "S9" in r.json()["error"]["message"]
+    assert c.get(f"{BASE}/items/MB", headers=james).status_code == 404
+
+
+def test_who_reads_and_writes_project_files(env):  # noqa: F811
+    c, james = env["client"], env["james"]
+    put(c, james, FILE)
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()["id"]
+        conn.execute("UPDATE workspace_members SET role = 'guest' WHERE member_id = ?", (scene,))
+    finally:
+        conn.close()
+    guest = app_token(env["data"], "scene", "x")
+    assert c.get(f"{BASE}/projects/MB/toml", headers=guest).status_code == 200
+    assert put(c, guest, FILE).status_code == 403
+    assert c.get(f"{BASE}/projects/MB/toml", headers=env["mac"]).status_code == 403
+    assert c.get(f"{BASE}/projects/MB-1/toml", headers=james).status_code == 404
+    # an agent edits files too
+    assert put(c, env["editor"], c.get(f"{BASE}/projects/MB/toml", headers=james).json()["text"],
+               revision=1).status_code == 200

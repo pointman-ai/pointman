@@ -7,7 +7,7 @@ Mounted at /v1 beside today's /api, which keeps working until the apps have move
 from fastapi import FastAPI
 
 from ... import __version__
-from . import agents, conversations, docs, events, extensions, files, github, integrations, items, jobs, people, secrets, syncs, usage
+from . import agents, conversations, docs, events, extensions, files, github, integrations, items, jobs, people, project_files, secrets, syncs, usage
 from . import common
 from .common import install_errors
 
@@ -37,6 +37,7 @@ def build(ctx) -> FastAPI:
     app.include_router(secrets.router)
     app.include_router(jobs.router)
     app.include_router(items.router)
+    app.include_router(project_files.router)
     app.include_router(syncs.router)
     app.include_router(usage.router)
     app.include_router(extensions.router)

@@ -18,41 +18,21 @@ from __future__ import annotations
 import json
 import re
 
+from ..projects import model as spec
 from . import audit, db
 
-LEVELS = ("initiative", "project", "epic", "task")
+# the model's words are the file syntax's (messageboard/projects, pm's): one list, so a field or a
+# state means the same in core, in files and in the tool maps
+LEVELS = spec.LEVELS
 PARENTS = {"initiative": (), "project": ("initiative",), "epic": ("project", "epic"),   # sub-epics (Spark's umbrellas)
            "task": ("project", "epic", "task")}
-CATEGORIES = ("triage", "backlog", "todo", "active", "review", "done", "dropped")
-OPEN = ("triage", "backlog", "todo", "active", "review")
-OUTCOMES = ("completed", "not_planned", "duplicate")
-PRIORITIES = ("urgent", "high", "normal", "low")
-HILLS = ("uphill", "crest", "downhill")
-REF = re.compile(r"^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$")   # pm's parser has the same (messageboard/projects)
-KEY = re.compile(r"^[A-Z][A-Z0-9]{1,9}$")
-SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
-
-_TASK_STATES = [{"name": "Triage", "category": "triage"}, {"name": "Backlog", "category": "backlog"},
-                {"name": "Todo", "category": "todo"}, {"name": "In progress", "category": "active"},
-                {"name": "In review", "category": "review"}, {"name": "Done", "category": "done"},
-                {"name": "Canceled", "category": "dropped"}]
-KINDS = {
-    "task": {"level": "task", "states": _TASK_STATES, "stale_after": "5d"},
-    "bug": {"like": "task", "done_when": ["pr.merged"]},
-    "feature": {"like": "task", "done_when": ["pr.merged", "deploy.succeeded"]},
-    "epic": {"level": "epic", "done_when": ["children.closed"],
-             "states": [{"name": "Shaping", "category": "backlog"}, {"name": "Planned", "category": "todo"},
-                        {"name": "Building", "category": "active"}, {"name": "Done", "category": "done"},
-                        {"name": "Dropped", "category": "dropped"}]},
-    "project": {"level": "project",
-                "states": [{"name": "Proposed", "category": "triage"}, {"name": "Planned", "category": "todo"},
-                           {"name": "Active", "category": "active"}, {"name": "Done", "category": "done"},
-                           {"name": "Dropped", "category": "dropped"}]},
-    "initiative": {"level": "initiative",
-                   "states": [{"name": "Proposed", "category": "triage"}, {"name": "Planned", "category": "todo"},
-                              {"name": "Active", "category": "active"}, {"name": "Done", "category": "done"},
-                              {"name": "Dropped", "category": "dropped"}]},
-}
+CATEGORIES = spec.CATEGORIES
+OPEN = spec.OPEN_CATEGORIES
+OUTCOMES = spec.OUTCOMES
+PRIORITIES = spec.PRIORITIES
+HILLS = spec.HILL
+REF, KEY, SLUG = spec.REF, spec.KEY, spec.SLUG
+KINDS = spec.KINDS
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS items (               -- initiatives, projects, epics, tasks (projects.py)
@@ -157,6 +137,12 @@ CREATE TABLE IF NOT EXISTS milestones (
     extra TEXT,                                  -- JSON: x.<tool>.*
     UNIQUE (project_id, slug)
 );
+CREATE TABLE IF NOT EXISTS project_mirrors (     -- a project file's [project.<tool>] tables: how it's mirrored
+    project_id INTEGER NOT NULL,
+    tool TEXT NOT NULL,                          -- github | linear | jira
+    spec TEXT NOT NULL,                          -- JSON, as the file has it (the tool maps read it)
+    PRIMARY KEY (project_id, tool)
+);
 CREATE TABLE IF NOT EXISTS project_files (       -- each project file core served or took, as items: the base
     id INTEGER PRIMARY KEY,                      -- an edit to it is diffed against (If-Match: its revision)
     workspace_id INTEGER NOT NULL,
@@ -229,7 +215,7 @@ def migrate(db_path) -> None:
 
 def kind(conn, workspace_id: int, name: str) -> dict:
     """A kind, with its `like` resolved: level, states, done_when, stale_after."""
-    seen = set()
+    asked, seen = name, set()
     spec: dict = {}
     while name and name not in seen:
         seen.add(name)
@@ -241,7 +227,7 @@ def kind(conn, workspace_id: int, name: str) -> dict:
         name = mine.get("like")
     spec.pop("like", None)
     if spec.get("level") not in LEVELS or not spec.get("states"):
-        raise ProjectError("a kind needs a level and states")
+        raise ProjectError(f"kind {asked!r} needs a level and states")
     return spec
 
 
@@ -384,7 +370,7 @@ def _check(conn, workspace_id: int, level: str, fields: dict) -> dict:
 def create(conn, workspace_id: int, by: int | None, *, level: str, title: str, kind_name: str | None = None,
            key: str | None = None, ref: str | None = None, state: str | None = None, parent_id: int | None = None,
            doers: list[int] = (), reviewers: list[int] = (), needs: list[int] = (), links: list[str] = (),
-           slug: str | None = None, **fields) -> int:
+           slug: str | None = None, outcome: str | None = None, **fields) -> int:
     """A new item. A project needs its key; anything under a project gets the next ref in it (or the
     `ref` its leading tool gave it). Inside the caller's transaction."""
     if level not in LEVELS:
@@ -420,8 +406,14 @@ def create(conn, workspace_id: int, by: int | None, *, level: str, title: str, k
     else:
         slug = _slug_for(conn, workspace_id, level, project_id, title)
     s = state_for(k, state) if state else first_state(k)
+    closed = s["category"] in ("done", "dropped")
+    if outcome is not None and (outcome not in OUTCOMES or not closed):
+        raise ProjectError(f"outcome: one of {', '.join(OUTCOMES)}, for a done or dropped item")
+    if closed:
+        fields["outcome"] = outcome or ("completed" if s["category"] == "done" else "not_planned")
+        fields["closed_at"] = db.now()
     t = db.now()
-    cols = {k_: v for k_, v in fields.items() if k_ in FIELDS and k_ != "kind"}
+    cols = {k_: v for k_, v in fields.items() if (k_ in FIELDS or k_ in ("outcome", "closed_at")) and k_ != "kind"}
     iid = conn.execute(
         f"""INSERT INTO items (workspace_id, level, kind, ref, slug, project_id, title, state, category, rank,
                                created_by, created_at, updated_at{''.join(', ' + c for c in cols)})

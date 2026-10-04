@@ -1033,6 +1033,24 @@ class NewMilestone(BaseModel):
     body: str | None = Field(None, max_length=100_000)
 
 
+
+class ProjectFileOut(BaseModel):
+    project: str = Field(examples=["MB"], description="its key")
+    revision: int = Field(description="send it back as If-Match with your edit")
+    text: str = Field(description="the project's file, TOML (docs/dev/projects.md section 2)")
+
+
+class ProjectFileIn(BaseModel):
+    text: str = Field(max_length=1_000_000, description="the whole file, TOML")
+
+
+class ProjectFileApplied(BaseModel):
+    project: str
+    revision: int = Field(description="the file's revision now")
+    text: str = Field(description="the file as applied: new items' refs and states filled in, comments kept")
+    operations: list[dict] = Field(description="what changed: create, update, move, drop, milestone.*")
+    created: dict[str, str | None] = Field(description="new items' refs, by slug")
+
 EventOut.model_rebuild()
 EventPage.model_rebuild()
 SearchOut.model_rebuild()

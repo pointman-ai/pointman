@@ -256,8 +256,21 @@ The model for the board's own tracking, as pm's spec has it (`docs/dev/projects.
   owners and admins through an app, and is audited; an item with items under it can't be deleted.
 - **Events:** `item.created`, `item.updated` and `item.moved` (with the item and the move) go to the
   whole workspace (`channel` null). A move is one event, not an `item.updated` as well.
-- Next: the TOML file routes (`GET/PUT …/projects/{key}/toml`, one transaction, 422 with line and
-  column) wrap pm's `messageboard/projects/` parser. pm builds the MCP tools and `mb projects`.
+- **A project as its file** (`server/project_files.py`, `v1/project_files.py`), in the TOML syntax of
+  pm's `messageboard/projects/`, whose words core imports so there's one list:
+  - `GET …/projects/{key}/toml` gives `{project, revision, text}`. The text keeps the comments and
+    order of the last file applied; every file served is kept (`project_files`, the last 100) as the
+    base an edit is diffed against.
+  - `PUT …/projects/{key}/toml {text}` applies a file in one transaction, or nothing. With If-Match
+    (the revision read), it's a three-way merge: what the author changed since, onto what's there now.
+    A field changed on both sides to different values is a 409 `conflict` listing each (`conflicts`,
+    with base, file and current); without If-Match the file wins and nothing is dropped.
+  - A file with mistakes is a 422 listing each with its line and column (`problems`). So is a member,
+    item or sprint it names that doesn't exist.
+  - An item taken out of the file is dropped (moved, reason "taken out of the file"), never deleted.
+    Dropped items are left out of the file; naming one again by its ref brings it back.
+  - A new key makes the project. The answer is the file as applied, with refs and states filled in.
+- pm builds the MCP tools and `mb projects` on these routes.
 
 ## Audit
 
