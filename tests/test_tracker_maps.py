@@ -212,10 +212,19 @@ def test_who_leads_by_default():
 
 def is_linear_epic(issue: dict) -> bool:
     epic = tracker("linear")["epic"]
-    return issue["title"].startswith(epic["title_prefix"]) or epic["label"] in issue.get("labels", [])
+    labels = {label.lower() for label in issue.get("labels", [])}
+    return bool(labels & {label.lower() for label in epic["labels"]}) or any(
+        re.search(title, issue["title"]) for title in epic["titles"])
 
 
 def test_spark_epics_are_found():
-    assert is_linear_epic({"title": "[EPIC] Settings Page Cleanup"})            # ALA-1886
-    assert is_linear_epic({"title": "Orbit", "labels": ["Epic"]})
+    # every way Spark marks one (spark-triage, 2065 [2100])
+    assert is_linear_epic({"title": "[EPIC] Settings Page Cleanup", "labels": ["EPIC"]})   # ALA-1886
+    assert is_linear_epic({"title": "Studio & Beacon", "labels": ["EPIC"]})        # ALA-1661
+    assert is_linear_epic({"title": "[EPIC] Voice v2"})                                 # no label
+    assert is_linear_epic({"title": "EPIC: Codex"})                                     # ALA-935
+    assert is_linear_epic({"title": "Epic 3 — Reporting"})                              # Autograph
     assert not is_linear_epic({"title": "Store why a document failed and show it"})
+    assert not is_linear_epic({"title": "Epic Games login fails", "labels": ["Bug"]})
+    new = tracker("linear")["epic"]["new"]
+    assert is_linear_epic({"title": new["title_prefix"] + "Projects", "labels": [new["label"]]})

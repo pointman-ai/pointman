@@ -38,15 +38,19 @@ sprint = "Cycle"
 label = "Label"
 estimate = "Estimate"
 
-# Linear has no epics. Spark makes one a parent issue titled "[EPIC] …" with its tasks as
-# sub-issues (https://linear.app/acmestudio/issue/ALA-1886, "[EPIC] Settings Page Cleanup"). Import: an
-# issue is an epic when its title has the prefix or it carries the label. Export: the prefix goes on
-# the title, and the board's title is shown without it. An epic takes no PR evidence: Linear's own
-# GitHub automation closed ALA-1886 when a PR attached to it merged (2 Oct), so PRs reference tasks
-# and the epic closes when its tasks do.
+# Linear has no epics. Spark makes one a parent issue with its tasks as sub-issues, usually titled
+# "[EPIC] …" and labelled EPIC (about 60, e.g. https://linear.app/acmestudio/issue/ALA-1886). Some
+# have only one of the two, or an older title: "EPIC: …" (ALA-935), "Epic 3 — …" (the Autograph
+# Phase II client project). spark-triage checked them all (2065 [2100]). So an issue is an epic when
+# it has the label or a title that matches; titles are kept as they are. An epic the board makes
+# gets Spark's usual form, prefix and label.
+# Epics nest: ALA-1767 holds seven epics, so an epic under an epic stays an epic.
+# An epic takes no PR evidence: Linear's own GitHub automation closed ALA-1886 when a PR attached to
+# it merged (2 Oct), so PRs reference tasks and the epic closes when its tasks do.
 [epic]
-title_prefix = "[EPIC] "
-label = "Epic"
+labels = ["EPIC"]                  # compared ignoring case
+titles = ['^\[EPIC\]', '^EPIC:', '^Epic \d+ —']
+new = { title_prefix = "[EPIC] ", label = "EPIC" }
 
 # Task kinds. Linear has no issue types, but a new workspace comes with Bug and Feature labels.
 [kinds]
