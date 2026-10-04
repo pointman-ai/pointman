@@ -19,7 +19,7 @@ import json
 import re
 
 from ..projects import model as spec
-from . import audit, db
+from . import audit, board, db
 
 # the model's words are the file syntax's (messageboard/projects, pm's): one list, so a field or a
 # state means the same in core, in files and in the tool maps
@@ -73,6 +73,8 @@ CREATE TABLE IF NOT EXISTS items (               -- initiatives, projects, epics
     lead_id INTEGER,                             -- a project's lead (with its owner)
     team TEXT,                                   -- a project's team (the workspace file's [team.<slug>])
     goal TEXT,                                   -- what it's for, in a sentence (a project's, an initiative's)
+    thread_id INTEGER,                           -- its own thread, made when first asked for
+    channel_id INTEGER,                          -- a project's: where its items' threads go (else #projects)
     UNIQUE (workspace_id, ref)
 );
 CREATE INDEX IF NOT EXISTS items_project ON items(workspace_id, project_id, category);
@@ -138,6 +140,13 @@ CREATE TABLE IF NOT EXISTS milestones (
     extra TEXT,                                  -- JSON: x.<tool>.*
     UNIQUE (project_id, slug)
 );
+CREATE TABLE IF NOT EXISTS item_runs (            -- agents' runs that changed an item: who's at work on it
+    item_id INTEGER NOT NULL,
+    run_id INTEGER NOT NULL,
+    at REAL NOT NULL,
+    PRIMARY KEY (item_id, run_id)
+);
+CREATE INDEX IF NOT EXISTS item_runs_run ON item_runs(run_id);
 CREATE TABLE IF NOT EXISTS project_mirrors (     -- a project file's [project.<tool>] tables: how it's mirrored
     project_id INTEGER NOT NULL,
     tool TEXT NOT NULL,                          -- github | linear | jira
@@ -192,7 +201,7 @@ class Conflict(ProjectError):
         self.revision = revision
 
 
-ADDED = {"items": ("lead_id INTEGER", "team TEXT", "goal TEXT"),
+ADDED = {"items": ("lead_id INTEGER", "team TEXT", "goal TEXT", "thread_id INTEGER", "channel_id INTEGER"),
          "milestones": ("why TEXT", "body TEXT", "ref TEXT", "extra TEXT")}
 
 
@@ -304,7 +313,7 @@ def rank_near(conn, item: dict, *, before: dict | None = None, after: dict | Non
 
 FIELDS = ("title", "body", "held", "owner_id", "priority", "estimate", "target", "deadline", "why", "appetite",
           "hill", "labels", "done_when", "extra", "sprint_id", "milestone_id", "parent_id", "kind", "slug",
-          "lead_id", "team", "goal")
+          "lead_id", "team", "goal", "channel_id")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -472,6 +481,13 @@ def update(conn, it: dict, by: int | None, changes: dict, *, revision: int | Non
             raise ProjectError(f"a {changes['kind']} is a {k['level']}, not a {it['level']}")
         state_for(k, it["state"]) if any(s["name"] == it["state"] for s in k["states"]) else None
     changes = _check(conn, it["workspace_id"], it["level"], changes)
+    if changes.get("parent_id") is not None:   # never under itself, however far down
+        up, steps = changes["parent_id"], 0
+        while up is not None and steps < 100:
+            if up == it["id"]:
+                raise ProjectError("that would put it under itself")
+            row = conn.execute("SELECT parent_id FROM items WHERE id = ?", (up,)).fetchone()
+            up, steps = (row[0] if row else None), steps + 1
     if changes.get("slug") and changes["slug"] != it["slug"] and \
             _taken(conn, it["workspace_id"], it["level"], it["project_id"], changes["slug"], but=it["id"]):
         raise ProjectError(f"slug {changes['slug']!r} is taken here")
@@ -532,10 +548,56 @@ def delete(conn, it: dict, by_principal) -> None:
         raise ProjectError("it has items under it: move or delete those first")
     for sql in ("DELETE FROM item_people WHERE item_id = ?", "DELETE FROM item_links WHERE item_id = ? OR target_id = ?",
                 "DELETE FROM item_moves WHERE item_id = ?", "DELETE FROM item_evidence WHERE item_id = ?",
+                "DELETE FROM item_runs WHERE item_id = ?",
                 "DELETE FROM items WHERE id = ?"):
         conn.execute(sql, (it["id"],) * sql.count("?"))
     audit.by(conn, by_principal, "item.delete", f"item_{it['id']}", {"ref": it["ref"], "title": it["title"]},
              it["workspace_id"])
+
+
+# ---------------------------------------------------------------- who's at work, and where to talk
+
+
+def touched(conn, member_id: int | None, item_ids) -> None:
+    """Someone changed these items: if they're an agent with a live run, the items are its work, and
+    show it at work on them (`working`) until the run ends."""
+    ids = {i for i in item_ids if i}
+    if not member_id or not ids:
+        return
+    for (run,) in conn.execute("SELECT id FROM agent_runs WHERE member_id = ? AND status = 'running'",
+                               (member_id,)).fetchall():
+        for iid in ids:
+            conn.execute("""INSERT INTO item_runs (item_id, run_id, at) VALUES (?, ?, ?)
+                            ON CONFLICT (item_id, run_id) DO NOTHING""", (iid, run, db.now()))
+
+
+def _projects_channel(conn, workspace_id: int, by: int) -> int:
+    """Where items' threads go when their project names no channel: #projects, made when first needed."""
+    name = "projects" if workspace_id == 1 else f"projects-{workspace_id}"
+    row = conn.execute("SELECT id FROM channels WHERE name = ? AND workspace_id = ?", (name, workspace_id)).fetchone()
+    if row:
+        return row[0]
+    cid = board.create_channel(conn, name, "Threads for project items: each item's talk, PRs and runs", by)
+    conn.execute("UPDATE channels SET workspace_id = ? WHERE id = ?", (workspace_id, cid))
+    return cid
+
+
+def thread_for(conn, it: dict, by: int) -> int:
+    """The item's own thread, made the first time it's asked for: in its project's channel (else
+    #projects), titled with its ref. Inside the caller's transaction."""
+    if it["thread_id"] and conn.execute("SELECT 1 FROM messages WHERE id = ? AND deleted = 0",
+                                        (it["thread_id"],)).fetchone():
+        return it["thread_id"]
+    project = conn.execute("SELECT channel_id FROM items WHERE id = ?", (it["project_id"],)).fetchone() \
+        if it["project_id"] else None
+    channel = project["channel_id"] if project and project["channel_id"] else \
+        _projects_channel(conn, it["workspace_id"], by)
+    title = f"{it['ref']} · {it['title']}" if it["ref"] else it["title"]
+    body = (it["body"] or "").strip()[:4000] or f"Talk about {it['ref'] or 'this item'} here."
+    tid = board.post(conn, channel, by, body, title=title, meta={"item": f"item_{it['id']}"})
+    conn.execute("UPDATE items SET thread_id = ?, revision = revision + 1, updated_at = ? WHERE id = ?",
+                 (tid, db.now(), it["id"]))
+    return tid
 
 
 # ---------------------------------------------------------------- what the board works out

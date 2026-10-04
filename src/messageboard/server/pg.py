@@ -1181,6 +1181,8 @@ CREATE TABLE IF NOT EXISTS items (
     lead_id bigint,
     team text,
     goal text,
+    thread_id bigint,
+    channel_id bigint,
     UNIQUE (workspace_id, ref)
 );
 CREATE INDEX IF NOT EXISTS items_project ON items(workspace_id, project_id, category);
@@ -1259,6 +1261,13 @@ CREATE TABLE IF NOT EXISTS milestones (
     extra text,
     UNIQUE (project_id, slug)
 );
+CREATE TABLE IF NOT EXISTS item_runs (
+    item_id bigint NOT NULL,
+    run_id bigint NOT NULL,
+    at double precision NOT NULL,
+    PRIMARY KEY (item_id, run_id)
+);
+CREATE INDEX IF NOT EXISTS item_runs_run ON item_runs(run_id);
 CREATE TABLE IF NOT EXISTS project_mirrors (
     project_id bigint NOT NULL,
     tool text NOT NULL,
@@ -1278,6 +1287,8 @@ CREATE TABLE IF NOT EXISTS project_files (
 ALTER TABLE items ADD COLUMN IF NOT EXISTS lead_id bigint;
 ALTER TABLE items ADD COLUMN IF NOT EXISTS team text;
 ALTER TABLE items ADD COLUMN IF NOT EXISTS goal text;
+ALTER TABLE items ADD COLUMN IF NOT EXISTS thread_id bigint;
+ALTER TABLE items ADD COLUMN IF NOT EXISTS channel_id bigint;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS why text;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS body text;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS ref text;

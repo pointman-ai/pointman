@@ -16,8 +16,8 @@ from .. import projects as pj
 from ..project_evidence import after_move
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, once
-from .models import (ItemChanges, ItemOut, MilestoneOut, MoveOut, NewItem, NewMilestone, NewMove, NewSprint, Page,
-                     RankChange, SprintOut)
+from .models import (ItemChanges, ItemOut, ItemThreadOut, MilestoneOut, MoveOut, NewItem, NewMilestone, NewMove,
+                     NewSprint, Page, RankChange, SprintOut)
 
 router = APIRouter()
 
@@ -104,6 +104,8 @@ def items_out(c: sqlite3.Connection, rows: list[dict]) -> list[ItemOut]:
     milestones = {r[0]: r[1] for r in c.execute(
         f"SELECT id, slug FROM milestones WHERE id IN ({marks(ids)})", [r["milestone_id"] for r in rows])} \
         if any(r["milestone_id"] for r in rows) else {}
+    progress = _progress(c, rows)
+    working = _working(c, rows)
     kinds: dict[tuple[int, str], dict] = {}
     out = []
     for r in rows:
@@ -114,6 +116,8 @@ def items_out(c: sqlite3.Connection, rows: list[dict]) -> list[ItemOut]:
             except pj.ProjectError:
                 k = {"done_when": [], "stale_after": None}
         attention = pj.attention(c, r, pj.days(k.get("stale_after")))
+        if working.get(r["id"]):
+            attention.append("working")
         out.append(ItemOut(
             id=encode("item", r["id"]), ref=r["ref"], slug=r["slug"], level=r["level"], kind=r["kind"], title=r["title"], body=r["body"],
             state=r["state"], category=r["category"], outcome=r["outcome"], held=r["held"],
@@ -127,8 +131,53 @@ def items_out(c: sqlite3.Connection, rows: list[dict]) -> list[ItemOut]:
             estimate=r["estimate"], target=r["target"], deadline=r["deadline"], why=r["why"], appetite=r["appetite"],
             hill=r["hill"], labels=core_db.loads(r["labels"]) or [], rank=r["rank"], x=core_db.loads(r["extra"]) or {},
             attention=attention, ready=r["category"] in pj.OPEN and not r["held"] and "blocked" not in attention,
+            working=sorted(working.get(r["id"], ())), progress=progress.get(r["id"]),
+            thread=encode("thread", r["thread_id"]), channel=encode("channel", r["channel_id"]),
             revision=r["revision"], created_at=iso(r["created_at"]), updated_at=iso(r["updated_at"]),
             closed_at=iso(r["closed_at"])))
+    return out
+
+
+def _progress(c: sqlite3.Connection, rows: list[dict]) -> dict[int, dict[str, int]]:
+    """Epics: the tasks under them, however deep; projects: their tasks; initiatives: their projects.
+    By category, in a fixed number of queries."""
+    out: dict[int, dict[str, int]] = {}
+    epics = [r["id"] for r in rows if r["level"] == "epic"]
+    if epics:
+        for root, cat, n in c.execute(
+                f"""WITH RECURSIVE tree(root, id, depth) AS (
+                        SELECT parent_id, id, 1 FROM items WHERE parent_id IN ({marks(epics)})
+                        UNION ALL SELECT t.root, i.id, t.depth + 1 FROM items i JOIN tree t ON i.parent_id = t.id
+                        WHERE t.depth < 50)
+                    SELECT t.root, i.category, COUNT(*) FROM tree t JOIN items i ON i.id = t.id
+                    WHERE i.level = 'task' GROUP BY t.root, i.category""", epics):
+            out.setdefault(root, {})[cat] = n
+    for level, col, under in (("project", "project_id", "task"), ("initiative", "parent_id", "project")):
+        ids = [r["id"] for r in rows if r["level"] == level]
+        if ids:
+            for root, cat, n in c.execute(f"""SELECT {col}, category, COUNT(*) FROM items WHERE {col} IN ({marks(ids)})
+                                             AND level = ? GROUP BY {col}, category""", (*ids, under)):
+                out.setdefault(root, {})[cat] = n
+    for r in rows:
+        if r["level"] != "task":
+            out.setdefault(r["id"], {})
+    return out
+
+
+def _working(c: sqlite3.Connection, rows: list[dict]) -> dict[int, set[str]]:
+    """Who's at work on each item now: a live run in its thread, or one that changed it (item_runs)."""
+    out: dict[int, set[str]] = {}
+    ids = [r["id"] for r in rows]
+    for iid, handle in c.execute(f"""SELECT ir.item_id, m.handle FROM item_runs ir JOIN agent_runs r ON r.id = ir.run_id
+                                     JOIN members m ON m.id = r.member_id
+                                     WHERE r.status = 'running' AND ir.item_id IN ({marks(ids)})""", ids):
+        out.setdefault(iid, set()).add(handle)
+    threads = {r["thread_id"]: r["id"] for r in rows if r["thread_id"]}
+    if threads:
+        for tid, handle in c.execute(f"""SELECT r.thread_id, m.handle FROM agent_runs r JOIN members m ON m.id = r.member_id
+                                         WHERE r.status = 'running' AND r.thread_id IN ({marks(threads)})""",
+                                     list(threads)):
+            out.setdefault(threads[tid], set()).add(handle)
     return out
 
 
@@ -235,6 +284,7 @@ def new_item(body: NewItem, idempotency_key: str | None = Header(None), w: Works
             priority=body.priority, estimate=body.estimate, target=body.target, deadline=body.deadline, why=body.why,
             appetite=body.appetite, hill=body.hill, held=body.held, labels=body.labels, done_when=body.done_when,
             extra=body.x))
+        pj.touched(c, p.member_id, [iid])
         return one(c, w, iid).model_dump()
     return once(c, p, idempotency_key, make)
 
@@ -270,6 +320,14 @@ def edit_item(item: str, body: ItemChanges, if_match: str | None = Header(None),
         changes["sprint_id"] = sprint_id(c, w, body.sprint)
     if "milestone" in sent:
         changes["milestone_id"] = milestone_id(c, it["project_id"], body.milestone)
+    if "channel" in sent:
+        if it["level"] != "project":
+            raise ApiError(400, "invalid_request", "a project names the channel its items' threads go in")
+        cid = decode("channel", body.channel) if body.channel else None
+        if cid is not None and not c.execute("""SELECT 1 FROM channels WHERE id = ? AND workspace_id = ?
+                                                AND kind = 'channel'""", (cid, w.id)).fetchone():
+            raise ApiError(400, "invalid_request", "a channel in this workspace (not a DM)")
+        changes["channel_id"] = cid
     people = {r: [member_id(c, w, h) for h in getattr(body, r + "s")] for r in ("doer", "reviewer") if r + "s" in sent}
     people = {k + "s": v for k, v in people.items()}
     relations = {r: [item_row(c, w, x)["id"] for x in getattr(body, r)] for r in ("needs", "relates", "duplicates")
@@ -280,6 +338,7 @@ def edit_item(item: str, body: ItemChanges, if_match: str | None = Header(None),
     with core_db.transaction(c):
         errors(lambda: pj.update(c, it, p.member_id, changes, revision=revision, people=people or None,
                                  relations=relations or None))
+        pj.touched(c, p.member_id, [it["id"]])
     return one(c, w, it["id"])
 
 
@@ -308,6 +367,7 @@ def move_item(item: str, body: NewMove, idempotency_key: str | None = Header(Non
     def make():
         mid = errors(lambda: pj.move(c, it, body.to, p.member_id, reason=body.reason, outcome=body.outcome))
         after_move(c, pj.item(c, w.id, it["id"]), p.member_id)   # the last open child closes its parent
+        pj.touched(c, p.member_id, [it["id"]])
         return move_out(c, c.execute("SELECT * FROM item_moves WHERE id = ?", (mid,)).fetchone()).model_dump()
     return once(c, p, idempotency_key, make)
 
@@ -320,7 +380,20 @@ def undo_move(move: str, w: Workspace = Depends(workspace), p=Depends(actor), c:
         back = errors(lambda: pj.undo(c, w.id, decode("move", move), p.member_id))
         moved = c.execute("SELECT item_id FROM item_moves WHERE id = ?", (back,)).fetchone()[0]
         after_move(c, pj.item(c, w.id, moved), p.member_id)
+        pj.touched(c, p.member_id, [moved])
     return move_out(c, c.execute("SELECT * FROM item_moves WHERE id = ?", (back,)).fetchone())
+
+
+@router.post("/workspaces/{ws}/items/{item}/thread", response_model=ItemThreadOut, tags=["projects"])
+def item_thread(item: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """The item's own thread, made the first time it's asked for (in its project's channel, else
+    #projects), titled with its ref: its talk, PRs and agents' runs. Read and reply with the thread routes."""
+    it = item_row(c, w, item)
+    if it["thread_id"] is None and w.role == "guest":
+        raise ApiError(403, "forbidden", "guests read items' threads once someone has started them")
+    with core_db.transaction(c):
+        tid = pj.thread_for(c, pj.item(c, w.id, it["id"]), p.member_id)
+    return ItemThreadOut(item=encode("item", it["id"]), thread=encode("thread", tid))
 
 
 @router.get("/workspaces/{ws}/items/{item}/evidence", response_model=list[MoveOut], tags=["projects"])
@@ -342,6 +415,7 @@ def rank_item(item: str, body: RankChange, w: Workspace = Depends(workspace), p=
         rank = errors(lambda: pj.rank_near(c, it, before=before, after=after))
         c.execute("UPDATE items SET rank = ?, revision = revision + 1, updated_at = ? WHERE id = ?",
                   (rank, core_db.now(), it["id"]))
+        pj.touched(c, p.member_id, [it["id"]])
     return one(c, w, it["id"])
 
 

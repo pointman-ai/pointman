@@ -252,6 +252,11 @@ The model for the board's own tracking, as pm's spec has it (`docs/dev/projects.
 - **One manual order:** `rank` is a fractional base-36 string. `POST …/items/{item}/rank` puts an
   item before or after another; lists sort by it and page with `after`.
 - **Sprints** (a team's dated groups) and **milestones** (a project's) are named groups.
+- **For the kanban:** each item carries `progress` (epics: their tasks however deep; projects: their
+  tasks; initiatives: their projects; counts by category), `working` (agents with a live run in the
+  item's thread, or one that changed it: `item_runs`), and `thread`. `POST …/items/{item}/thread`
+  makes an item's own thread the first time (in the project's `channel`, else #projects). Runs
+  starting and ending come as `run.updated`, so an app refreshes `working` on those.
 - **Who:** members and agents change items, guests only read them, and nodes neither. Deleting is for
   owners and admins through an app, and is audited; an item with items under it can't be deleted.
 - **Events:** `item.created`, `item.updated` and `item.moved` (with the item and the move) go to the

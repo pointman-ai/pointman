@@ -60,8 +60,18 @@ def put_project_file(key: str, body: ProjectFileIn, response: Response, if_match
         raise ApiError(422, "invalid_request", str(e)) from None
     except LookupError as e:
         raise ApiError(404, "not_found", str(e)) from None
+    with core_db.transaction(c):   # an agent's edits are its work (`working`)
+        changed = [o["ref"] for o in out["operations"] if o.get("ref")] + [r for r in out["created"].values() if r]
+        pj.touched(c, p.member_id, [i for i in (_id(c, w, r) for r in changed) if i])
     response.headers["ETag"] = str(out["revision"])
     return out
+
+
+def _id(c, w: Workspace, ref: str) -> int | None:
+    try:
+        return pj.item(c, w.id, ref)["id"]
+    except LookupError:
+        return None
 
 
 def _owners(w: Workspace, p) -> None:

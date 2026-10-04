@@ -1314,3 +1314,70 @@ def test_items_on_the_event_stream(env):
     assert [e["type"] for e in mine] == ["item.created", "item.updated", "item.moved"]
     assert mine[0]["item"]["ref"] == "MB" and mine[0]["channel"] is None
     assert mine[-1]["move"]["id"] == mv["id"] and mine[-1]["item"]["category"] == "active"
+
+
+def test_items_for_the_kanban_progress_working_and_threads(env):
+    """What the apps' projects UI reads (thread 2065 [2151]): progress on epics, projects and
+    initiatives; who's at work on an item now; each item's own thread."""
+    c, james, scene = env["client"], env["james"], env["scene"]
+    base = "/v1/workspaces/ws_1"
+    ini = c.post(f"{base}/items", json={"level": "initiative", "title": "Engine first"}, headers=james).json()
+    c.post(f"{base}/items", json={"level": "project", "title": "Message Board", "key": "MB", "parent": ini["id"]},
+           headers=james)
+    c.post(f"{base}/items", json={"level": "epic", "title": "Projects", "parent": "MB"}, headers=james)
+    c.post(f"{base}/items", json={"level": "epic", "title": "Sub", "parent": "MB-1"}, headers=james)
+    for title, parent in (("Core", "MB-1"), ("Kanban", "MB-2"), ("Docs", "MB")):
+        c.post(f"{base}/items", json={"level": "task", "title": title, "parent": parent}, headers=james)
+    c.post(f"{base}/items/MB-3/moves", json={"to": "done"}, headers=james)
+    get = lambda ref: c.get(f"{base}/items/{ref}", headers=james).json()  # noqa: E731
+    assert get("MB-1")["progress"] == {"backlog": 1, "done": 1}          # its tasks, the sub-epic's too
+    assert get("MB-2")["progress"] == {"backlog": 1}
+    assert get("MB")["progress"] == {"backlog": 2, "done": 1}
+    assert get(ini["id"])["progress"] == {"todo": 1}                     # its projects
+    assert get("MB-3")["progress"] is None
+    # never under itself
+    r = c.patch(f"{base}/items/MB-1", json={"parent": "MB-2"}, headers=james)
+    assert r.status_code == 400 and "itself" in r.json()["error"]["message"]
+
+    # who's at work: an agent's live run that changed the item, or a live run in its thread
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        sid = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()["id"]
+        run = conn.execute("INSERT INTO agent_runs (member_id, status, started_at) VALUES (?, 'running', ?) RETURNING id",
+                           (sid, time.time())).fetchone()[0]
+    finally:
+        conn.close()
+    assert get("MB-4")["working"] == []
+    c.post(f"{base}/items/MB-4/moves", json={"to": "active"}, headers=scene)
+    it = get("MB-4")
+    assert it["working"] == ["scene"] and "working" in it["attention"]
+    assert get("MB-5")["working"] == []
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        conn.execute("UPDATE agent_runs SET status = 'done', finished_at = ? WHERE id = ?", (time.time(), run))
+    finally:
+        conn.close()
+    assert get("MB-4")["working"] == [] and "working" not in get("MB-4")["attention"]
+
+    # its own thread: made once, in #projects (or the project's channel), titled with its ref
+    t = c.post(f"{base}/items/MB-4/thread", headers=james)
+    assert t.status_code == 200, t.text
+    tid = t.json()["thread"]
+    assert c.post(f"{base}/items/MB-4/thread", headers=scene).json()["thread"] == tid
+    thread = c.get(f"{base}/threads/{tid}", headers=james).json()
+    assert thread["title"] == "MB-4 · Kanban" and get("MB-4")["thread"] == tid
+    projects = next(ch for ch in c.get(f"{base}/channels", headers=james).json() if ch["name"] == "projects")
+    assert thread["channel"] == projects["id"]
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        conn.execute("INSERT INTO agent_runs (member_id, thread_id, status, started_at) VALUES (?, ?, 'running', ?)",
+                     (sid, int(tid[4:]), time.time()))
+    finally:
+        conn.close()
+    assert get("MB-4")["working"] == ["scene"]
+    # a project can send its items' threads to its own channel
+    general = next(ch["id"] for ch in c.get(f"{base}/channels", headers=james).json() if ch["name"] == "general")
+    assert c.patch(f"{base}/items/MB-3", json={"channel": general}, headers=james).status_code == 400
+    assert c.patch(f"{base}/items/MB", json={"channel": general}, headers=james).json()["channel"] == general
+    t5 = c.post(f"{base}/items/MB-5/thread", headers=james).json()["thread"]
+    assert c.get(f"{base}/threads/{t5}", headers=james).json()["channel"] == general

@@ -901,7 +901,13 @@ class ItemOut(BaseModel):
     labels: list[str] = []
     rank: str = Field(description="its place in the manual order: sort by it")
     x: dict = Field({}, description="other tools' fields we don't map (x.<tool>.*), kept intact")
-    attention: list[str] = Field([], description="held | blocked | waiting | stale (worked out by the board)")
+    attention: list[str] = Field([], description="held | blocked | waiting | stale | working (worked out by the board)")
+    working: list[str] = Field([], description="agents at work on it now (handles): a live run in its thread, or "
+                                               "one that changed it")
+    progress: dict[str, int] | None = Field(None, description="epics and projects: their tasks by category "
+                                                              "(initiatives: their projects)")
+    thread: str | None = Field(None, description="its own thread, once someone opens it (POST …/items/{item}/thread)")
+    channel: str | None = Field(None, description="a project's: where its items' threads go (else #projects)")
     ready: bool = Field(description="open, not held, and nothing it needs is open")
     revision: int = Field(description="send it back as If-Match when you change it")
     created_at: str
@@ -944,6 +950,7 @@ class NewItem(BaseModel):
 
 class ItemChanges(BaseModel):
     """Only what's sent changes; null clears. State changes by a move, never here."""
+    channel: str | None = Field(None, description="a project's: the channel (ch_12) its items' threads go in")
     title: str | None = Field(None, min_length=1, max_length=300)
     kind: str | None = None
     slug: str | None = Field(None, max_length=64)
@@ -972,6 +979,11 @@ class ItemChanges(BaseModel):
     labels: list[str] | None = None
     done_when: list[str] | None = None
     x: dict | None = None
+
+
+class ItemThreadOut(BaseModel):
+    item: str
+    thread: str = Field(description="read and reply with the thread routes")
 
 
 class NewMove(BaseModel):
