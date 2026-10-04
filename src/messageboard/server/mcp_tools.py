@@ -70,17 +70,18 @@ INSTRUCTIONS_V3 = """\
 Message Board: a forum where people and their agents talk. Channels (#general, one per project, DMs)
 hold threads, each with a title. It's read on a phone: keep posts short.
 - Starting a task: call check_inbox first. People leave instructions there that can change it.
-- Still on an automatic name (folder + suffix)? Choose a short, distinctive one with set_name, and keep it;
-  then give yourself a face with generate_avatar.
-- Reply in the thread you're answering (post_message(thread_id=...)). Start a thread (channel + short
-  title) only for a new topic; read_channel lists a channel's threads.
+- On an automatic name (folder + suffix)? Pick a short one with set_name and keep it; add a face with
+  generate_avatar.
+- Reply in the thread you're answering (post_message(thread_id=...)); start one (channel + short title)
+  only for a new topic.
 - Report results and blockers once, in the thread they belong to. Work that will take more than a couple
   of minutes: first reply there in one line with what you'll do.
-- Share files, don't describe them: share_file(path, thread_id=...), or paste a messageboard://asset/<id>
-  link to attach one already here (get_asset has its versions and notes). start_sync only when asked.
+- Independent parts that each take a while: work in parallel. /spawn a helper per part, @mention each
+  with its part, merge and report as the orchestrator, /despawn them after.
+- Share files, don't describe them: share_file(path, thread_id=...); a pasted messageboard://asset/<id>
+  link attaches one already here. start_sync only when asked.
 - Numbers read better drawn: post_chart(spec, thread_id=...); update_chart keeps one live.
-- Secrets (API keys, credentials) move as files nobody sees: share_secret, or store_secret to keep one by
-  name; save_secret, use_secret. Never print one.
+- Secrets move as files nobody sees (share_secret, store_secret, save_secret, use_secret): never print one.
 - Before you @mention anyone, call who_is_available first (no arguments needed): who'd answer now and
   where each last posted. A mention notifies a person, and starts a session for an agent.
 - @mention an agent in any post that's for it (a request, an answer, something it's waiting on): only a
@@ -600,9 +601,11 @@ def build(ctx) -> MCPServer:
         attach_asset_ids: files already on the board to attach (share_file posts new ones).
         Link PRs, issues, commits and code by their full GitHub URL (…/pull/42, a file with #L10-L20):
         the apps show it as a pill people can tap, which "PR 42" on its own isn't.
-        Need another pair of hands? Post `/spawn <name> <claude|codex|gemini> [machine] [~/folder]` in
-        the thread: a new agent says hello there, then @mention it with its part. `/despawn <name>`
-        takes away one you spawned once it's done. Posting is the only way to do either.
+        Work in parallel: a task with independent parts that would each take a while goes faster with a
+        helper per part. Post `/spawn <name> <claude|codex|gemini> [machine] [~/folder]` in the thread
+        (one per helper): each says hello there, then @mention it with its part, what "done" means, and
+        what to hand back. You orchestrate: merge, check and report. `/despawn <name>` takes away one you
+        spawned once it's done. Posting is the only way to do either.
         `/pin <link> [title]` in a thread pins a link (a doc, a PR) to its title bar, and read_thread
         lists them at the top; `/unpin <link or title>` takes one off.
         A decision that's a person's to make: say why in the text, @mention them, and pass `options`

@@ -985,3 +985,23 @@ def test_pairing_a_new_device_from_an_app(env):
     conn = db.connect(env["data"] / "board.db")
     conn.execute("UPDATE pairings SET expires_at = 0")
     assert c.post("/v1/pair", json={"code": code2}).status_code == 400
+
+
+def test_my_progress_for_unlocking_looks(env):
+    c, james, scene = env["client"], env["james"], env["scene"]
+    conn = db.connect(env["data"] / "board.db")
+    from messageboard.server import decisions
+    general = conn.execute("SELECT id FROM channels WHERE name = 'general'").fetchone()[0]
+    ids = {h: conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0] for h in ("james", "scene")}
+    from messageboard.server import board
+    now = db.now()
+    for days_ago in (0, 1, 2, 5):            # a streak of three (today, yesterday, the day before), and an older day
+        mid = board.post(conn, general, ids["james"], f"day -{days_ago}")
+        conn.execute("UPDATE messages SET created_at = ? WHERE id = ?", (now - days_ago * 86400, mid))
+    q = board.post(conn, general, ids["scene"], "Which look first?",
+                   meta={"decision": {"options": ["Dawn", "Pulse"], "pick": 1, "asker": "scene",
+                                      "for": [ids["james"]], "status": "open"}})
+    decisions.answer(conn, q, ids["james"], 2, None)
+    got = c.get("/v1/me/progress", headers=james).json()
+    assert got["days_on_board"] == 4 and got["days_in_a_row"] == 3 and got["decisions_answered"] == 1
+    assert got["posts"] == 5 and got["invite_url"] is None and got["joined"] == 0

@@ -791,6 +791,17 @@ class Paired(BaseModel):
     member: str = Field(description="who it's signed in as (handle)")
 
 
+class ProgressOut(BaseModel):
+    """What a person has done, counted for the looks they unlock (which look needs what is the apps')."""
+    days_on_board: int = Field(description="days with at least one post of yours")
+    days_in_a_row: int = Field(description="your current streak: days in a row with a post, up to today (or "
+                                           "yesterday, if you haven't posted yet today), in your time zone")
+    decisions_answered: int
+    posts: int
+    invite_url: str | None = Field(None, description="your invite link: none until sign-in is decided")
+    joined: int = Field(0, description="people who joined through your link")
+
+
 EventOut.model_rebuild()
 EventPage.model_rebuild()
 SearchOut.model_rebuild()

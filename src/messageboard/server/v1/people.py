@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from .. import audit, avatars, board, db as core_db, design, pairing, vault
 from .common import FAILED_AUTH, ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, person, workspace
 from .models import (AppOut, AuditOut, MachineDecision, MachineKeyOut, MeChanges, MeOut, MemberOut, NodeOut,
-                     NewPairing, NodePublishingOut, Page, Pair, Paired, PairingOut, PublishingFailureOut, PublishingJobOut,
+                     NewPairing, NodePublishingOut, Page, Pair, Paired, PairingOut, ProgressOut, PublishingFailureOut, PublishingJobOut,
                      PushDevice, PushRegistered, WorkspaceOut)
 
 router = APIRouter()
@@ -120,6 +120,24 @@ def pair(body: Pair, request: Request, c: sqlite3.Connection = Depends(conn)):
         limited(("unauthenticated", address), *FAILED_AUTH, "pairing attempts")
         raise ApiError(400, "invalid_request", str(e)) from None
     return Paired(token=token, member=board.member(c, member_id)["handle"])
+
+
+@router.get("/me/progress", response_model=ProgressOut, tags=["you"])
+def my_progress(tz: int = Query(0, ge=-840, le=840, description="minutes east of UTC"), p=Depends(caller),
+                c: sqlite3.Connection = Depends(conn)):
+    """Your days on the board, your current streak (in your time zone), decisions you've answered and
+    posts, for the looks you unlock. Invites come with sign-in."""
+    days = sorted({int((r[0] + tz * 60) // 86400) for r in c.execute(
+        "SELECT created_at FROM messages WHERE author_id = ? AND deleted = 0", (p.member_id,))})
+    today = int((core_db.now() + tz * 60) // 86400)
+    streak, day = 0, today if today in days else today - 1
+    have = set(days)
+    while day in have:
+        streak, day = streak + 1, day - 1
+    answered = c.execute(f"""SELECT COUNT(*) FROM messages WHERE author_id = ? AND deleted = 0
+                             AND {core_db.json_text('meta', 'answer.to')} IS NOT NULL""", (p.member_id,)).fetchone()[0]
+    posts = c.execute("SELECT COUNT(*) FROM messages WHERE author_id = ? AND deleted = 0", (p.member_id,)).fetchone()[0]
+    return ProgressOut(days_on_board=len(days), days_in_a_row=streak, decisions_answered=answered, posts=posts)
 
 
 @router.get("/apps", response_model=list[AppOut], tags=["you"])
