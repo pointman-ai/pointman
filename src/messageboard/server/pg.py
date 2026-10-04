@@ -866,6 +866,41 @@ CREATE TABLE IF NOT EXISTS github_ci (
     conclusion text NOT NULL,
     at double precision NOT NULL
 );
+-- a board item's copies in outside tools (mirrors.py)
+CREATE TABLE IF NOT EXISTS mirror_items (
+    item_id bigint NOT NULL,
+    tool text NOT NULL,
+    workspace_id bigint NOT NULL,
+    remote_id text NOT NULL,
+    remote_key text,
+    url text,
+    sent text,
+    remote_updated text,
+    synced_at double precision,
+    PRIMARY KEY (item_id, tool),
+    UNIQUE (tool, remote_id)
+);
+CREATE TABLE IF NOT EXISTS identities (
+    workspace_id bigint NOT NULL,
+    tool text NOT NULL,
+    remote_id text NOT NULL,
+    member_id bigint NOT NULL,
+    name text,
+    PRIMARY KEY (workspace_id, tool, remote_id)
+);
+CREATE INDEX IF NOT EXISTS identities_member ON identities(member_id, tool);
+CREATE TABLE IF NOT EXISTS mirror_pending (
+    item_id bigint NOT NULL,
+    tool text NOT NULL,
+    tries integer NOT NULL DEFAULT 0,
+    error text,
+    at double precision NOT NULL,
+    PRIMARY KEY (item_id, tool)
+);
+CREATE TABLE IF NOT EXISTS mirror_cursors (
+    tool text PRIMARY KEY,
+    event_id bigint NOT NULL
+);
 CREATE TABLE IF NOT EXISTS github_deploys (
     repo text NOT NULL,
     track text NOT NULL,
