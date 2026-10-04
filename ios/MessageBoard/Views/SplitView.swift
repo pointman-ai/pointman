@@ -39,7 +39,7 @@ struct SplitView: View {
 
     @ViewBuilder private var middle: some View {
         switch model.sidebarPick {
-        case .today: TodayView { model.show($0) }
+        case .today: TodayView(open: { model.show($0) }, go: { model.go(to: $0) })
         case .inbox: InboxView()
         case .machines: MachinesView()
         case .channel(let id): CategoryView(channelId: id).id(id)

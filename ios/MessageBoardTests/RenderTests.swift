@@ -228,10 +228,24 @@ final class RenderTests: XCTestCase {
         let today = try working + [run(3, "loupe", "Loupe", "done", ago: 5000), run(4, "patchbay", "Patchbay", "done", ago: 7000),
                                    run(5, "scene", "Scene", "done", ago: 9000)]
         let state = TodayState(needs: needs, working: working, today: today, machinesOnline: 2, machines: 2,
-                               events: events.sorted { $0.message.createdAt > $1.message.createdAt })
-        XCTAssertEqual(state.sentence, "Shipwright and Boardsmith are working; 2 things are waiting on you.")
+                               done: TodayState.results(events, since: now - 86_400))
+        XCTAssertEqual(state.done.count, 2, "only ✅ results, not the decision")
         try render("today", TodayContent(state: state, loaded: true, open: { _ in }).background { SkyBackground() },
                    looks: [(.light, .large), (.dark, .large), (.dark, .accessibility3)])
+        for theme in [Look.dusk, .aurora, .loft] {        // the themes you unlock, as designed
+            try render("today-\(theme.rawValue)", TodayContent(state: state, loaded: true, open: { _ in })
+                .background { SkyBackground() }.environment(\.look, theme), looks: [(.dark, .large)])
+        }
+    }
+
+    /// Settings › Theme: every theme's swatch, the one picked, and the ones you unlock with how far you are.
+    func testRenderThemes() throws {
+        let progress = ThemeProgress(daysOnBoard: 18, daysInARow: 5, decisionsAnswered: 41)
+        try render("themes", VStack(alignment: .leading, spacing: Space.s) {
+            ForEach(Look.allCases) { theme in
+                ThemeRow(theme: theme, picked: theme == .automatic, open: theme.goal == nil, progress: progress)
+            }
+        }.padding(16), looks: [(.light, .large), (.dark, .large)])
     }
 
     func testRenderInbox() throws { try render("inbox", try inbox()) }

@@ -35,8 +35,8 @@ struct RootView: View {
             }
         }
         .animation(.default, value: model.notice)
+        .lookScheme()                                 // inside the app's tint: a theme's own shade wins
         .tint(Color("AccentColor"))
-        .lookScheme()
         // links inside messages (messageboard://asset/…) open in the app, in the current tab
         .environment(\.openURL, OpenURLAction { url in
             if let page = Docs.page(for: url) {           // our docs, rendered in the app
@@ -94,7 +94,7 @@ struct MainTabs: View {
     private var tabs: some View {
         @Bindable var model = model
         return TabView(selection: $model.tab) {
-            stack(.today) { TodayView { model.open($0, in: .today) } }
+            stack(.today) { TodayView(open: { model.open($0, in: .today) }, go: { model.go(to: $0) }) }
                 .tabItem { Label("Today", systemImage: "sun.horizon.fill") }
                 .tag(Tab.today)
             stack(.board) { BoardView() }

@@ -71,7 +71,7 @@ struct BoardSplitView: View {
                     SearchResultsView(query: nav.search)
                 } else {
                     switch nav.sidebar {
-                    case .today: TodayView { nav.open($0) }
+                    case .today: TodayView(open: { nav.open($0) }, go: { nav.sidebar = $0 == .needsYou ? .needsYou : .machines })
                     case .channel(let id): ThreadListView(channelId: id).id(id)
                     case .usage: TelemetryView()
                     case .needsYou: NeedsYouListView()
