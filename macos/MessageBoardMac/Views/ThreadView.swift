@@ -309,7 +309,7 @@ struct ThreadView: View {
     private func load() async {
         guard let api = model.api else { return }
         do {
-            let t = try await model.threadDetail(threadId)
+            let t = try await api.forumThread(threadId)
             if readUpTo == 0 {                 // before this load marks it read
                 firstUnread = ReadPlace.firstUnread(in: t.posts, unread: t.thread.unread, me: model.me?.id)
                 newCount = t.thread.unread
@@ -459,7 +459,7 @@ struct ThreadView: View {
 
     private func react(_ m: Message, _ emoji: String) async {
         await attempt("Couldn't react") { api in
-            let r = try await api.react(to: m.id, emoji: emoji)
+            let r = try await api.react(to: m, emoji: emoji)
             if let i = posts.firstIndex(where: { $0.id == m.id }) { posts[i] = r.message }
         }
     }

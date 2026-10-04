@@ -79,6 +79,8 @@ struct MacView: View {
     @State private var runs: [AgentRun] = []
     @State private var toast: String?
     @State private var renderTimeline: String?
+    /// Resolve on the Mac: its node's latest status, from the integrations list
+    @State private var resolveStatus: ResolveStatus?
 
     var body: some View {
         List {
@@ -191,7 +193,7 @@ struct MacView: View {
 
     @ViewBuilder
     private var resolveSection: some View {
-        let resolve = model.agent?.info.resolve
+        let resolve = resolveStatus
         Section {
             if let r = resolve, r.connected {
                 LabeledContent("Project", value: r.project ?? "–")
@@ -263,6 +265,7 @@ struct MacView: View {
         await model.refreshStatus()
         if let api = model.api, let r = try? await api.requests() { requests = r }
         if let api = model.api, let r = try? await api.recentRuns() { runs = r }
+        if let api = model.api, let a = model.agent { resolveStatus = try? await api.resolve(on: a.info.hostname ?? a.name) }
     }
 
     private func ask(_ kind: String, _ params: [String: JSONValue], _ message: String) async {

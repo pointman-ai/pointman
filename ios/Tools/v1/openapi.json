@@ -1027,6 +1027,11 @@
       "title": "Open Notes",
       "type": "integer"
      },
+     "path": {
+      "description": "its path on the machine it came from (Copy path, Republish)",
+      "title": "Path",
+      "type": "string"
+     },
      "project": {
       "description": "the project it's in (slug)",
       "title": "Project",
@@ -1054,6 +1059,7 @@
      "name",
      "kind",
      "project",
+     "path",
      "created_at",
      "updated_at",
      "version_count"
@@ -1071,6 +1077,16 @@
      "dir": {
       "title": "Dir",
       "type": "boolean"
+     },
+     "file": {
+      "description": "the board file it published, when it's on the board",
+      "title": "File",
+      "type": "string"
+     },
+     "kind": {
+      "description": "a file's kind (image, video, \u2026)",
+      "title": "Kind",
+      "type": "string"
      },
      "mtime": {
       "default": 0,
@@ -1946,6 +1962,10 @@
       "title": "Role",
       "type": "string"
      },
+     "session": {
+      "$ref": "#/components/schemas/SessionOut",
+      "description": "an agent session: where it runs and whether it's open"
+     },
      "workspaces": {
       "items": {
        "$ref": "#/components/schemas/WorkspaceOut"
@@ -2016,6 +2036,10 @@
       "description": "in the workspace: owner | admin | member | guest | agent",
       "title": "Role",
       "type": "string"
+     },
+     "session": {
+      "$ref": "#/components/schemas/SessionOut",
+      "description": "an agent session: where it runs and whether it's open"
      }
     },
     "required": [
@@ -2533,10 +2557,25 @@
       "title": "Id",
       "type": "string"
      },
+     "post": {
+      "description": "the post it made, when it @mentioned someone",
+      "title": "Post",
+      "type": "string"
+     },
      "resolved": {
       "default": false,
       "title": "Resolved",
       "type": "boolean"
+     },
+     "sync_info": {
+      "additionalProperties": true,
+      "title": "Sync Info",
+      "type": "object"
+     },
+     "synced_at": {
+      "description": "when the machine with the project last applied it (a marker)",
+      "title": "Synced At",
+      "type": "string"
      },
      "text": {
       "title": "Text",
@@ -3586,6 +3625,82 @@
     "title": "SecretVersionOut",
     "type": "object"
    },
+   "SessionOut": {
+    "properties": {
+     "folder": {
+      "title": "Folder",
+      "type": "string"
+     },
+     "machine": {
+      "title": "Machine",
+      "type": "string"
+     },
+     "open": {
+      "default": false,
+      "title": "Open",
+      "type": "boolean"
+     },
+     "parent": {
+      "description": "the agent it's a session of (handle)",
+      "title": "Parent",
+      "type": "string"
+     }
+    },
+    "title": "SessionOut",
+    "type": "object"
+   },
+   "SignIn": {
+    "properties": {
+     "machine": {
+      "description": "a machine whose node runs the integration",
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Machine",
+      "type": "string"
+     },
+     "wait": {
+      "default": 20,
+      "description": "seconds to wait for the node to make the link",
+      "maximum": 30.0,
+      "minimum": 0.0,
+      "title": "Wait",
+      "type": "number"
+     }
+    },
+    "required": [
+     "machine"
+    ],
+    "title": "SignIn",
+    "type": "object"
+   },
+   "SignInOut": {
+    "properties": {
+     "message": {
+      "title": "Message",
+      "type": "string"
+     },
+     "request_id": {
+      "title": "Request Id",
+      "type": "integer"
+     },
+     "status": {
+      "description": "queued | running | done | failed | cancelled",
+      "title": "Status",
+      "type": "string"
+     },
+     "url": {
+      "description": "the link to open (once the node has made it)",
+      "title": "Url",
+      "type": "string"
+     }
+    },
+    "required": [
+     "request_id",
+     "status"
+    ],
+    "title": "SignInOut",
+    "type": "object"
+   },
    "StartUpload": {
     "properties": {
      "mime": {
@@ -3610,6 +3725,80 @@
      "size"
     ],
     "title": "StartUpload",
+    "type": "object"
+   },
+   "StatusCountsOut": {
+    "properties": {
+     "bytes_stored": {
+      "description": "the bytes this workspace's files use",
+      "title": "Bytes Stored",
+      "type": "integer"
+     },
+     "files": {
+      "title": "Files",
+      "type": "integer"
+     },
+     "open_jobs": {
+      "title": "Open Jobs",
+      "type": "integer"
+     },
+     "open_notes": {
+      "title": "Open Notes",
+      "type": "integer"
+     },
+     "versions": {
+      "title": "Versions",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "files",
+     "versions",
+     "open_notes",
+     "open_jobs",
+     "bytes_stored"
+    ],
+    "title": "StatusCountsOut",
+    "type": "object"
+   },
+   "StatusOut": {
+    "description": "Core and this workspace: its version, where files are kept, and counts.",
+    "properties": {
+     "api": {
+      "title": "Api",
+      "type": "string"
+     },
+     "counts": {
+      "$ref": "#/components/schemas/StatusCountsOut"
+     },
+     "database": {
+      "description": "sqlite | postgres",
+      "title": "Database",
+      "type": "string"
+     },
+     "storage": {
+      "description": "local | s3",
+      "title": "Storage",
+      "type": "string"
+     },
+     "time": {
+      "title": "Time",
+      "type": "string"
+     },
+     "version": {
+      "title": "Version",
+      "type": "string"
+     }
+    },
+    "required": [
+     "version",
+     "api",
+     "storage",
+     "database",
+     "time",
+     "counts"
+    ],
+    "title": "StatusOut",
     "type": "object"
    },
    "SyncItemOut": {
@@ -3674,6 +3863,14 @@
    "SyncOut": {
     "description": "A folder or file on a node that posts into this thread whenever it changes.",
     "properties": {
+     "id": {
+      "description": "DELETE \u2026/syncs/{id} stops it",
+      "examples": [
+       "sync_4"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
      "path": {
       "title": "Path",
       "type": "string"
@@ -3980,6 +4177,13 @@
       "$ref": "#/components/schemas/LinkOut",
       "description": "where it opens elsewhere, for a button on its card: a design's claude.ai page (Open in Claude)"
      },
+     "meta": {
+      "additionalProperties": true,
+      "default": {},
+      "description": "render details and the like, as the publisher gave them",
+      "title": "Meta",
+      "type": "object"
+     },
      "notes": {
       "default": 0,
       "title": "Notes",
@@ -4000,6 +4204,26 @@
       },
       "title": "Renditions",
       "type": "array"
+     },
+     "source": {
+      "additionalProperties": true,
+      "description": "where it came from (the project, the render)",
+      "title": "Source",
+      "type": "object"
+     },
+     "timeline": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "items": {},
+        "type": "array"
+       }
+      ],
+      "description": "Resolve's tracks and markers, for a timeline's strip",
+      "title": "Timeline"
      }
     },
     "required": [
@@ -6974,6 +7198,73 @@
     ]
    }
   },
+  "/workspaces/{ws}/integrations/{extension}/sign-in": {
+   "post": {
+    "description": "Sign in to an integration (Spacesheep) on a machine: its node makes the link, which comes back\nas `url` within `wait` seconds (or follow the request). Your own sign-in, for you alone.",
+    "operationId": "signIn",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "extension",
+      "required": true,
+      "schema": {
+       "title": "Extension",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SignIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SignInOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Sign In",
+    "tags": [
+     "integrations"
+    ]
+   }
+  },
   "/workspaces/{ws}/integrations/{ext}/install": {
    "post": {
     "description": "Add an extension to a machine (owners and admins): its node fetches the package from core,\nchecks it, installs it in its own folder and starts it. Follow the returned request.",
@@ -8829,6 +9120,54 @@
     "summary": "Revoke Secret",
     "tags": [
      "secrets"
+    ]
+   }
+  },
+  "/workspaces/{ws}/status": {
+   "get": {
+    "description": "Core's version, where it keeps files and its database, and this workspace's counts: files,\nversions, open notes and jobs, and the bytes its files use.",
+    "operationId": "status",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/StatusOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Status",
+    "tags": [
+     "workspaces"
     ]
    }
   },

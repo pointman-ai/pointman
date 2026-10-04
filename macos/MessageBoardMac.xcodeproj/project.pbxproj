@@ -42,6 +42,7 @@
 		5F0A65C41694CA932EB9D9E8 /* ProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52E58BD71C59494FF0CA4FD5 /* ProfileView.swift */; };
 		5F73E71228A3C130278837EB /* ChartGalleryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74177D024BF849E2C3EEB322 /* ChartGalleryTests.swift */; };
 		607B61371EE133EB5DEDEB97 /* Types+Components+Schemas.swift in Sources */ = {isa = PBXBuildFile; fileRef = A09931A7231133872DCDC73C /* Types+Components+Schemas.swift */; };
+		62DAABD7A1647FFEF6790B4C /* BoardV1+Board.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4601F56F9F192B12589797E /* BoardV1+Board.swift */; };
 		6AFC8E757AD099DD30762C38 /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B88628D1B7870E1EC79C137 /* Keychain.swift */; };
 		6F62E5772F9C090E12B537E2 /* Looks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DAC36C7CD4AF2D6F42B04F7 /* Looks.swift */; };
 		700622E10CCB850C98CE2D9F /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4193E3324916943FAA73B9E /* Models.swift */; };
@@ -166,6 +167,7 @@
 		A850E9C2236D26398BD83CBC /* Sheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sheets.swift; sourceTree = "<group>"; };
 		A9D4F865F324E00A7CE12EBD /* Format.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Format.swift; path = ../ios/MessageBoard/Support/Format.swift; sourceTree = "<group>"; };
 		AED868E5BA7B3B3EC15F5E43 /* ChartWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChartWindow.swift; sourceTree = "<group>"; };
+		B4601F56F9F192B12589797E /* BoardV1+Board.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BoardV1+Board.swift"; sourceTree = "<group>"; };
 		B6E1D88E2D4F3D66ECB6E310 /* Pins.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Pins.swift; path = ../ios/MessageBoard/Support/Pins.swift; sourceTree = "<group>"; };
 		BBEEB3605ED55C528DB78097 /* LivePosts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LivePosts.swift; path = ../ios/MessageBoard/Support/LivePosts.swift; sourceTree = "<group>"; };
 		BF9C520871534B0EDDF4CD16 /* MediaCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaCache.swift; sourceTree = "<group>"; };
@@ -246,6 +248,7 @@
 			isa = PBXGroup;
 			children = (
 				E67C20857FD817C042F1419D /* BoardV1.swift */,
+				B4601F56F9F192B12589797E /* BoardV1+Board.swift */,
 				302B008306C4CC35B48A9957 /* V1Models.swift */,
 				A387BA6ED8B34D279E3BC5A6 /* Generated */,
 			);
@@ -535,6 +538,7 @@
 				386F4B34FB3A8B390ACAB071 /* AppModel.swift in Sources */,
 				CF558C73AFB5712F6DB3243C /* AssetDetailView.swift in Sources */,
 				B2BBC25E4CFFC8452DE40429 /* Board.swift in Sources */,
+				62DAABD7A1647FFEF6790B4C /* BoardV1+Board.swift in Sources */,
 				E97181A46D6C84537CA2481F /* BoardV1.swift in Sources */,
 				3B7A95FF73C5842FC3E1AE60 /* ChartSpec.swift in Sources */,
 				D2269ED63659BE3EA6E8D31F /* ChartView.swift in Sources */,

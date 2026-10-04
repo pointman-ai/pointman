@@ -244,6 +244,7 @@ struct CategoryView: View {
     @State private var channel: Channel?
     @State private var threads: [ForumThread] = []
     @State private var hasMore = false
+    @State private var nextPage: String?
     @State private var loaded = false
     @State private var failure: LoadFailure?
     @State private var newThread = false
@@ -325,30 +326,31 @@ struct CategoryView: View {
             channel = try await ch
             let p = try await page
             let fresh = Set(p.threads.map(\.id))
-            let older = threads.filter { !fresh.contains($0.id) && ($0.lastPostId ?? 0) < (p.threads.last?.lastPostId ?? 0) }
+            let older = threads.filter { !fresh.contains($0.id) && $0.lastPostAt < (p.threads.last?.lastPostAt ?? 0) }
             let merged = p.threads + older
             if merged != threads { threads = merged }
             model.channelCache[channelId] = merged
-            model.prefetch(threads: merged.filter { $0.unread > 0 }.map { ($0.id, $0.lastPostId) })
-            if !loaded { hasMore = p.hasMore }
+            model.prefetch(threads: merged.filter { $0.unread > 0 }.map { ($0.id, $0.lastPostAt) })
+            if !loaded { hasMore = p.hasMore; nextPage = p.next }
             loaded = true
             failure = nil
         } catch { failure = LoadFailure(error) }
     }
 
     private func loadMore() async {
-        guard let api = model.api, let last = threads.last?.lastPostId else { return }
-        if let page = try? await api.threads(in: channelId, before: last) {
+        guard let api = model.api, let after = nextPage else { return }
+        if let page = try? await api.threads(in: channelId, after: after) {
             threads += page.threads.filter { t in !threads.contains { $0.id == t.id } }
             hasMore = page.hasMore
+            nextPage = page.next
         } else {
             hasMore = false
         }
     }
 
     private func markAllRead() async {
-        guard let api = model.api, let newest = threads.compactMap(\.lastPostId).max() else { return }
-        try? await api.markRead(channel: channelId, upTo: newest)
+        guard let api = model.api else { return }
+        try? await api.markChannelRead(channelId)
         await load()
         await model.refreshBoard()
     }
@@ -708,7 +710,7 @@ struct ThreadView: View {
     private func load() async {
         guard let api = model.api else { return }
         do {
-            let t = try await model.threadDetail(threadId)
+            let t = try await api.forumThread(threadId)
             if readUpTo == 0 {                 // before this load marks it read
                 firstUnread = ReadPlace.firstUnread(in: t.posts, unread: t.thread.unread, me: model.me?.id)
                 newCount = t.thread.unread
@@ -834,7 +836,7 @@ struct ThreadView: View {
 
     private func react(_ m: Message, _ emoji: String) async {
         await attempt("Couldn't react") { api in
-            let r = try await api.react(to: m.id, emoji: emoji)
+            let r = try await api.react(to: m, emoji: emoji)
             if let i = posts.firstIndex(where: { $0.id == m.id }) { posts[i] = r.message }
         }
     }
@@ -1012,7 +1014,7 @@ struct InboxView: View {
         }
         .refreshable { await load() }
         // only while on screen: loading marks the inbox seen (a covered inbox would eat new badges)
-        .onChange(of: model.changeEtag) { _, _ in if onScreen { Task { await load() } } }
+        .onChange(of: model.boardRev) { _, _ in if onScreen { Task { await load() } } }
         .onAppear {
             onScreen = true
             Perf.start("inbox")

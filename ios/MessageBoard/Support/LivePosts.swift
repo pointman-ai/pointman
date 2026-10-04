@@ -4,8 +4,8 @@ import SwiftUI
 // the stream pushes the same events). The open thread shows someone's new post the moment it's
 // written, without asking core for the thread again (a round trip from Bali is about 220 ms). Only
 // posts that can be drawn whole from the event come this way: words, no files, no decision. Those
-// wait for the thread's reload, which still follows every change (/api/changes carries the badges)
-// and fills in what the event leaves out, so nothing appears half drawn. Shared with the Mac.
+// wait for the thread's reload, which follows every change (the channel's revision goes up) and
+// fills in what the event leaves out, so nothing appears half drawn. Shared with the Mac.
 
 enum LivePosts {
     /// How many arrived posts are kept per thread, for a thread that opens a moment later.

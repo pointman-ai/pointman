@@ -563,18 +563,15 @@ move onto it screen by screen. `/api` stays until every screen has moved and the
 | Settings › Integrations | (none) | `GET /v1/workspaces/{ws}/integrations` (patchbay's one list) | built: extensions, services (GitHub), and MCP servers (Spacesheep); where each is, and in red first what needs you (not connected, failing on a node); hidden on a core without `/v1` |
 | Settings › Integrations › GitHub | (none) | `GET …/github/installations`, `POST …/github/installations` (links), `DELETE …/github/installations/{id}`, `GET …/github/repos`, `GET`/`POST`/`DELETE …/github/follows`, `POST …/github/app`, `GET /v1/github` | built (`Support/GitHub.swift`): the accounts connected through the board's GitHub App, Connect (opens GitHub's install page, or its sign-in for an App installed before), Disconnect for owners and admins, and the repos with the channels following each; a repo's screen follows or stops it in a channel with a tap. Before the App exists the owner gets "Make the GitHub App" (core DMs them a one-time link). Pushed on iPhone and iPad, a sheet on the Mac. It reloads when the app comes back from the browser |
 | GitHub link pills: what a PR or issue is now | (none) | `GET …/github/link?url=` | built (`GitHubLinkStates`): only for links to accounts the workspace installed the App on, once a minute a link while it's on screen (ten once it's merged or closed) |
-| A thread and its posts | `GET /api/threads/{id}` | `GET …/threads/{thr}` and `…/threads/{thr}/posts` (200 a page, all pages) | behind Settings › Advanced › "Load threads through API v1" (off by default): `AppModel.threadDetail` |
-| The media pager's list | `GET /api/threads/{id}/attachments` | `GET …/threads/{thr}/files` | same switch: `AppModel.threadFiles` |
+| A thread and its posts | `GET /api/threads/{id}` | `GET …/threads/{thr}` and `…/threads/{thr}/posts` (200 a page, all pages) | built: `API.forumThread` |
+| The media pager's list | `GET /api/threads/{id}/attachments` | `GET …/threads/{thr}/files` | built: `API.threadMedia` |
 
 **The thread screen on `/v1`.** `Networking/V1/V1Models.swift` turns `/v1`'s shapes into the apps'
 own models (`Message`, `Attachment`, `ForumThread`, `ThreadMedia`), so the views don't change. Each
 file keeps its renditions (role, sha256, size, dimensions, signed links), so the image cache and the
-pager are keyed by the same content hashes as before. Whatever `/v1` can't answer falls back to
-`/api` and the thread still opens (a "Perf" mark says so): a core without `/v1`, a failure, or a
-reply's number used as a thread's (`/api` finds that post's thread, but `/v1` answers `not_found`).
-`V1ThreadTests` in `MacAppTests` compares every field the screen draws, through both, against a real
-core (`TEST_RUNNER_MB_SERVER`, `TEST_RUNNER_MB_TOKEN`, `TEST_RUNNER_MB_THREAD`): a thread with an
-image and its thumbnail, a reaction and a decision, plus the media list.
+pager are keyed by the same content hashes as before. There's no `/api` to fall back to: every
+call the apps make is on `/v1`, and a link to a post opens its thread by asking for the post first
+(`GET …/posts/{post}`), since core takes a thread's id for a thread.
 
 ### Live posts from core's events
 

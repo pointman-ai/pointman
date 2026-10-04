@@ -138,10 +138,11 @@ struct BoardSplitView: View {
         _ = await (board, status)
         Notifier.badge(model.inboxUnread)
         if let api = model.api { await Notifier.check(api, openThread: nil) }
+        // core's events reload what changed the moment it does (followEvents); this catches up now
+        // and then, or every 10 s while events can't be followed
         var tick = 0
         while !Task.isCancelled {
-            if await model.followChanges() { continue }
-            try? await Task.sleep(for: .seconds(model.liveUpdates ? 3 : 10))
+            try? await Task.sleep(for: .seconds(model.liveUpdates ? 60 : 10))
             await model.refreshBoard()
             if tick % 3 == 0 { await model.refreshStatus() }
             tick += 1

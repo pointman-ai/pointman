@@ -150,7 +150,7 @@ final class RenderTests: XCTestCase {
         
         | | SQLite | Postgres |
         |---|---|---|
-        | `/api/changes` summary | 2.3 ms | 7.9 ms |
+        | a page of `/v1` events | 2.3 ms | 7.9 ms |
         | inbox / a thread / a reply | 0.2 / 0.55 / 0.1 ms | 0.3 / 0.5 / 0.4 ms |
         | **A commit waking the apps' long polls** | **62 ms** (polled) | **4.8 ms** (`NOTIFY`) |
         

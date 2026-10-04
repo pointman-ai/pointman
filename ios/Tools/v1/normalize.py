@@ -2,7 +2,7 @@
 
 Pydantic writes an optional field as `anyOf: [<its type>, {"type": "null"}]`, which the generator
 skips ("Schema null is not supported"), so those fields would vanish from the Swift types. Here each
-becomes its type, and a property drops out of `required`: the Swift field is an optional, which
+becomes its type (or the anyOf of its types, without the null), and a property drops out of `required`: the Swift field is an optional, which
 reads both a null and a missing value. Nothing else changes.
 """
 
@@ -11,14 +11,15 @@ import sys
 
 
 def unwrap(schema):
-    """`anyOf: [X, null]` -> X (keeping the outer description and title); None if it isn't one."""
+    """`anyOf: [X, null]` -> X (keeping the outer description and title), and `anyOf: [X, Y, null]`
+    -> `anyOf: [X, Y]` (a version's timeline: an object or a list); None if it has no null."""
     options = schema.get("anyOf")
-    if not isinstance(options, list) or len(options) != 2:
+    if not isinstance(options, list) or len(options) < 2:
         return None
     rest = [o for o in options if o != {"type": "null"}]
-    if len(rest) != 1:
+    if len(rest) == len(options) or not rest:
         return None
-    inner = dict(rest[0])
+    inner = dict(rest[0]) if len(rest) == 1 else {"anyOf": rest}
     for key in ("description", "title", "default", "examples"):
         if key in schema and key not in inner:
             inner[key] = schema[key]

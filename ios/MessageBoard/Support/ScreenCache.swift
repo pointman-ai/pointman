@@ -20,17 +20,17 @@ extension AppModel {
     }
 
     /// Fetch threads ahead (at most three at a time), skipping ones already up to date.
-    func prefetch(threads: [(id: Int, lastPostId: Int?)]) {
+    func prefetch(threads: [(id: Int, lastPostAt: Double?)]) {
         guard let api else { return }
         let wanted = threads.filter { t in
             !prefetching.contains(t.id)
-                && (threadCache[t.id].map { $0.posts.last?.id ?? 0 < (t.lastPostId ?? 0) } ?? true)
+                && (threadCache[t.id].map { $0.posts.last?.createdAt ?? 0 < (t.lastPostAt ?? 0) } ?? true)
         }.prefix(3)
         for t in wanted {
             prefetching.insert(t.id)
             Task(priority: .utility) {
                 defer { prefetching.remove(t.id) }
-                if let detail = try? await threadDetail(t.id) { remember(detail) }
+                if let detail = try? await api.forumThread(t.id) { remember(detail) }
             }
         }
     }

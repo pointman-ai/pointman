@@ -138,11 +138,11 @@ struct ProfileView: View {
     }
 
     private func loadMore() async {
-        guard let api = model.api, let last = posts.last?.id,
-              let more = try? await api.profile(handle, before: last) else { return }
-        posts += more.posts
+        guard let api = model.api, let after = profile?.next,
+              let more = try? await api.profile(handle, after: after) else { return }
+        posts += more.posts.filter { p in !posts.contains { $0.id == p.id } }
         if let p = profile {
-            profile = MemberProfile(member: p.member, stats: p.stats, posts: p.posts, hasMore: more.hasMore)
+            profile = MemberProfile(member: p.member, stats: p.stats, posts: p.posts, next: more.next)
         }
     }
 

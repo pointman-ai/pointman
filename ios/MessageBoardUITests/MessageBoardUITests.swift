@@ -65,6 +65,12 @@ final class MessageBoardUITests: XCTestCase {
         return out
     }
 
+    /// The test board's workspace (GET /v1/me), for its /v1 paths: `v1("channels/ch_1/threads")`.
+    private func v1(_ path: String) throws -> String {
+        let ws = ((try get("/v1/me"))["workspaces"] as? [[String: Any]])?.first?["id"] as? String
+        return "/v1/workspaces/\(try XCTUnwrap(ws))/" + path
+    }
+
     private func stamp() -> Int { Int(Date().timeIntervalSince1970 * 10) % 1_000_000 }
 
     private func openGeneral(_ app: XCUIApplication) {
@@ -179,7 +185,7 @@ final class MessageBoardUITests: XCTestCase {
     func testAssetLinkInAThreadOpensFile() throws {
         let asset = env["DAILIES_IMAGE"] ?? "2"
         let title = "Link \(stamp())"
-        try api("/api/channels/1/threads", ["title": title, "body": "Look at messageboard://asset/\(asset) please"])
+        try api(try v1("channels/ch_1/threads"), ["title": title, "text": "Look at messageboard://asset/\(asset) please"])
         let app = try launch()
         openGeneral(app)
         XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10))
@@ -194,16 +200,12 @@ final class MessageBoardUITests: XCTestCase {
     /// Open a file in a thread, swipe to the next and back; the full-screen view swipes too, and
     /// the page behind follows it.
     func testSwipeBetweenFilesInAThread() throws {
-        var seen = Set<Int>()
-        let items = ((try get("/api/feed?kind=image&limit=40"))["items"] as? [[String: Any]] ?? []).filter {
-            seen.insert(($0["asset"] as? [String: Any])?["id"] as? Int ?? 0).inserted
-        }.prefix(3)
+        let items = ((try get(try v1("files?kind=image&limit=40")))["items"] as? [[String: Any]] ?? []).prefix(3)
         guard items.count == 3 else { throw XCTSkip("needs 3 images on the test server") }
-        let ids = items.map { ($0["asset"] as! [String: Any])["id"] as! Int }
-        let atts = items.map { ["asset_id": ($0["asset"] as! [String: Any])["id"]!,
-                                "version_id": ($0["version"] as! [String: Any])["id"]!] }
+        let files = items.map { $0["id"] as! String }                               // file_12: each at its latest version
+        let ids = files.map { Int($0.split(separator: "_").last!)! }
         let title = "Swipe \(stamp())"
-        try api("/api/channels/1/threads", ["title": title, "body": "three frames", "attachments": atts])
+        try api(try v1("channels/ch_1/threads"), ["title": title, "text": "three frames", "files": files])
         let app = try launch()
         openGeneral(app)
         XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10))
@@ -244,8 +246,8 @@ final class MessageBoardUITests: XCTestCase {
     func testMentionSuggestsWhoIsActiveHere() throws {
         guard let other = env["DAILIES_OTHER_TOKEN"] else { throw XCTSkip("set TEST_RUNNER_DAILIES_OTHER_TOKEN") }
         let title = "Who \(stamp())"
-        let thread = try api("/api/channels/1/threads", ["title": title, "body": "anyone around?"])
-        try api("/api/threads/\(thread["id"] as? Int ?? 0)/posts", ["body": "here"], token: other)
+        let thread = try api(try v1("channels/ch_1/threads"), ["title": title, "text": "anyone around?"])
+        try api(try v1("threads/\(thread["id"] as? String ?? "")/posts"), ["text": "here"], token: other)
         let app = try launch()
         openGeneral(app)
         XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 10))
@@ -273,18 +275,18 @@ final class MessageBoardUITests: XCTestCase {
         XCTAssertTrue(app.buttons["new-thread"].waitForExistence(timeout: 10))
         sleep(2)   // let the first long poll settle
         let title = "Live \(stamp())"
-        let thread = try api("/api/channels/1/threads", ["title": title, "body": "from the other side"], token: other)
+        let thread = try api(try v1("channels/ch_1/threads"), ["title": title, "text": "from the other side"], token: other)
         var t = Date()
         XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 3), "new thread didn't appear within 3 s")
         print(String(format: "LIVE-LATENCY thread %.2fs", Date().timeIntervalSince(t)))
         app.staticTexts[title].tap()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 10))
         sleep(2)
-        let id = thread["id"] as? Int ?? 0
+        let posts = try v1("threads/\(thread["id"] as? String ?? "")/posts")
         for n in 1...3 {
             let text = "live reply \(n) \(stamp())"
             t = Date()
-            try api("/api/threads/\(id)/posts", ["body": text], token: other)
+            try api(posts, ["text": text], token: other)
             XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: 3), "reply didn't appear within 3 s")
             print(String(format: "LIVE-LATENCY reply %.2fs", Date().timeIntervalSince(t)))
             sleep(1)

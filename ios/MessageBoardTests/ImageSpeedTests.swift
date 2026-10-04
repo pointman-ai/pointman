@@ -14,9 +14,19 @@ final class ImageSpeedTests: XCTestCase {
         api = API(baseURL: server, token: token)
     }
 
+    /// The newest images' renditions in this role (API v1's files, newest first, 100 a page).
     private func files(role: String, count: Int, offset: Int) async throws -> [FileRef] {
-        let page = try await api.feed(kind: "image", limit: 200)
-        return Array(page.items.compactMap { $0.version.file(role) }.dropFirst(offset).prefix(count))
+        let v1 = BoardV1(api)
+        let ws = try await v1.workspace().id
+        var found: [FileRef] = [], after: String?
+        repeat {
+            guard case .ok(let ok) = try await v1.client.listFiles(path: .init(ws: ws), query: .init(kind: "image", after: after, limit: 100))
+            else { break }
+            let page = try ok.body.json
+            found += page.items.compactMap { f in f.latest?.renditions.first { $0.role == role }.map(V1Models.fileRef) }
+            after = page.next
+        } while after != nil && found.count < offset + count
+        return Array(found.dropFirst(offset).prefix(count))
     }
 
     private func time(_ label: String, _ files: [FileRef], maxPixel: CGFloat?) async {

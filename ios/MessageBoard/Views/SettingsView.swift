@@ -10,7 +10,6 @@ struct SettingsView: View {
     @State private var pairing = false
 
     var body: some View {
-        @Bindable var model = model
         NavigationStack {
             Form {
                 Section("Theme") { LookPicker() }
@@ -54,13 +53,6 @@ struct SettingsView: View {
                     Button("Clear everything, including offline", role: .destructive) {
                         Task { await MediaCache.shared.clear(offline: true); await loadSizes() }
                     }
-                }
-                Section {
-                    Toggle("Load threads through API v1", isOn: $model.threadsOnV1)
-                } header: {
-                    Text("Advanced")
-                } footer: {
-                    Text("Testing core's new API: threads should look exactly the same. Turn it off if anything's missing.")
                 }
                 Section {
                     Button("Disconnect this phone", role: .destructive) { confirmUnpair = true }

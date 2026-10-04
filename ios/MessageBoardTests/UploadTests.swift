@@ -31,10 +31,10 @@ final class UploadTests: XCTestCase {
                      Double(size) / 1e6 / seconds))
         XCTAssertEqual(sha, sha256Hex(data))
         XCTAssertEqual(progress.last ?? 0, 1, accuracy: 0.0001)
-        // the server knows it now: asking again is free
-        let again: UploadStart = try await api.send("POST", "/api/uploads",
-                                                     UploadStartBody(sha256: sha, size: data.count, mime: "video/mp4"))
-        XCTAssertTrue(again.exists)
+        // core knows it now: uploading it again sends nothing, done at once
+        var again: [Double] = []
+        _ = try await api.upload(data, mime: "video/mp4") { again.append($0) }
+        XCTAssertEqual(again, [1])
     }
 
     func testSmallUploadStillWorks() async throws {

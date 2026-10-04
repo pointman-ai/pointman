@@ -1,6 +1,6 @@
 import SwiftUI
 
-// The board's search (GET /api/search, thread 868): results are threads, best first, each opening
+// The board's search (GET /v1/workspaces/{ws}/search, thread 868): results are threads, best first, each opening
 // at its best matching post, with the words that matched in bold (Mail's search). Filters live in
 // the query, written the way the board reads them (from:@x in:#y has:file is:decision
 // after:/before:YYYY-MM-DD), and show as chips (Slack's search filters): tapping a chip writes its

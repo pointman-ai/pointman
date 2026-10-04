@@ -39,11 +39,14 @@ struct BoardV1 {
     }
 
     let client: Client
+    /// who's asking: the key this token's workspace is kept under (`workspace()`)
+    private let token: String
 
     init(base: URL, token: String, transport: (any ClientTransport)? = nil) {
+        self.token = token
         client = Client(serverURL: base.appending(path: "v1"),
                         transport: transport ?? URLSessionTransport(configuration: .init(session: API.session)),
-                        middlewares: [Bearer(token: token)])
+                        middlewares: [Bearer(token: token), Moved(base: base)])
     }
 
     init(_ api: API) { self.init(base: api.baseURL, token: api.token) }
@@ -91,6 +94,27 @@ struct BoardV1 {
         }
     }
 
+    /// This app's workspace (the first of GET /me's) and your role in it: asked of core once per
+    /// token, then kept for every call after.
+    func workspace() async throws -> Workspace {
+        if let known = await BoardV1.workspaces.get(token) { return known }
+        let me = try await me()
+        Directory.shared.learn(me: me.handle)
+        guard let first = me.workspaces.first else {
+            throw Failure(status: 404, code: "not_found", message: "You're not in a workspace on this board.")
+        }
+        await BoardV1.workspaces.set(token, first)
+        return first
+    }
+
+    private static let workspaces = Workspaces()
+
+    private actor Workspaces {
+        private var known: [String: Workspace] = [:]
+        func get(_ token: String) -> Workspace? { known[token] }
+        func set(_ token: String, _ w: Workspace) { known[token] = w }
+    }
+
     // MARK: a workspace
 
     /// The nodes in a workspace: which machine each is on, online or not, its version and disk.
@@ -132,17 +156,19 @@ struct BoardV1 {
     }
 
     /// A thread and every post in it, oldest first, as the thread screen shows them (the apps' own
-    /// models, through V1Models). Posts come 200 a page; the thread and the first page side by side.
-    func threadDetail(_ id: Int, in ws: String, members: [Member]) async throws -> ThreadDetail? {
+    /// models, through V1Models), with its pins. Posts come 200 a page; the thread, its pins and the
+    /// first page side by side.
+    func threadDetail(_ id: Int, in ws: String) async throws -> ThreadDetail? {
         let thr = "thr_\(id)"
         async let head = thread(thr, in: ws)
+        async let pinned = pins(thr, in: ws)
         var page = try await posts(thr, in: ws, after: nil)
         var all = page.items
         while let next = page.next {
             page = try await posts(thr, in: ws, after: next)
             all += page.items
         }
-        return V1Models.detail(try await head, posts: all, members: members)
+        return V1Models.detail(try await head, posts: all, pins: try await pinned)
     }
 
     func thread(_ thr: String, in ws: String) async throws -> V1Models.Thread {
@@ -363,6 +389,24 @@ private struct Bearer: ClientMiddleware {
         var request = request
         request.headerFields[.authorization] = "Bearer \(token)"
         return try await next(request, body, baseURL)
+    }
+}
+
+/// The old address answers everything with the board's new one (`mb serve --moved-to`): the app
+/// follows it (AppModel.follow).
+private struct Moved: ClientMiddleware {
+    let base: URL
+
+    func intercept(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String,
+                   next: @Sendable (HTTPRequest, HTTPBody?, URL) async throws -> (HTTPResponse, HTTPBody?))
+        async throws -> (HTTPResponse, HTTPBody?) {
+        let (response, responseBody) = try await next(request, body, baseURL)
+        if let name = HTTPField.Name("X-MB-Moved-To"), let moved = response.headerFields[name],
+           let url = URL(string: moved), url != base {
+            NotificationCenter.default.post(name: .boardMoved, object: nil, userInfo: ["url": url])
+            throw APIError.moved(url)
+        }
+        return (response, responseBody)
     }
 }
 

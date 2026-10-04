@@ -44,7 +44,7 @@ struct RootView: View {
                 return .handled
             }
             guard let route = AppModel.route(for: url) else { return .systemAction }
-            model.open(route)
+            model.openLink(route)
             return .handled
         })
         .fullScreenCover(item: $reading) { SafariView(url: $0.url).ignoresSafeArea() }
@@ -66,16 +66,16 @@ struct MainTabs: View {
         }
         .onChange(of: wantsColumns, initial: true) { _, on in model.useColumns(on) }
         .task {
-            // keep the board, the Mac's status and the badges fresh while the app is open: a long poll
-            // that answers the moment something changes, or plain polling against an older server
+            // keep the board, the Mac's status and the badges fresh while the app is open: core's
+            // events reload what changed the moment it does (followEvents), and this catches up now
+            // and then, or every 10 s while events can't be followed
             await model.preferFallback()
             async let board: Void = model.refreshBoard()
             async let status: Void = model.refreshStatus()
             _ = await (board, status)
             var tick = 0
             while !Task.isCancelled {
-                if await model.followChanges() { continue }
-                try? await Task.sleep(for: .seconds(model.liveUpdates ? 3 : 10))
+                try? await Task.sleep(for: .seconds(model.liveUpdates ? 60 : 10))
                 await model.refreshBoard()
                 if tick % 3 == 0 {
                     await model.refreshStatus()

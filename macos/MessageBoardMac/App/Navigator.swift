@@ -40,6 +40,9 @@ final class Navigator {
     /// The open thread's posts should take the keys, the newest selected (⇧Tab in the reply box,
     /// → in the list, ⌥⌘↑): PostKeys.swift.
     var postsFocus = false
+    /// The thread a post is in (MainWindow sets it): a link to a post opens that thread at it, since
+    /// core takes a thread's id for a thread.
+    @ObservationIgnored var threadOf: ((Int) async -> Int?)?
 
     /// Something from outside (a link, a notification, a search result): go there.
     func open(_ route: Route) {
@@ -74,6 +77,10 @@ final class Navigator {
            let thread = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
                .first(where: { $0.name == "thread" })?.value.flatMap(Int.init) {
             route = .asset(id, seek: seek, version: version, thread: thread)
+        }
+        if case .thread(let id, let focus) = route, focus == id, let threadOf {
+            Task { open(.thread(await threadOf(id) ?? id, focus: id)) }
+            return true
         }
         open(route)
         return true

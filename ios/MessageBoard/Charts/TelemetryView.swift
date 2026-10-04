@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The telemetry board: what the agents used (tokens, working time, woken runs), who wrote to whom,
 /// and each machine's CPU, memory, GPU and temperature. The board keeps the layout (which panels,
-/// how big, in what order: GET /api/telemetry, changed with PUT /api/telemetry/layout or the
+/// how big, in what order: GET /v1/workspaces/{ws}/telemetry, changed with PUT …/telemetry/layout or the
 /// telemetry_layout MCP tool) and turns each panel into a chart spec, so this is the same chart
 /// cards a posted chart draws. Shared with the Mac.
 struct TelemetryView: View {
@@ -95,15 +95,7 @@ struct TelemetryView: View {
             panels = try await api.telemetry(days: days)
             error = nil
         } catch {
-            // a board from before the telemetry layout: its usage charts, stat cards first
-            if let charts = try? await api.usageCharts(days: days) {
-                panels = charts.enumerated().map { i, spec in
-                    TelemetryPanel(panel: "\(i)", size: spec.type == "stat" ? "small" : "full", spec: spec)
-                }
-                self.error = nil
-            } else {
-                self.error = "Couldn't load telemetry: \(error.localizedDescription)"
-            }
+            self.error = "Couldn't load telemetry: \(error.localizedDescription)"
         }
     }
 }

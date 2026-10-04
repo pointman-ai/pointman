@@ -1,24 +1,24 @@
 import Foundation
 
-// API v1's shapes as the apps' own models (Message, Attachment, ForumThread…), so a screen can move
-// onto /v1 without its views changing (docs/dev/apps.md, section 12). Ids become numbers through
-// BoardV1.number while the rest of the apps keep /api's integer ids. Files keep their renditions'
-// content hashes, so the image cache and the file pager work the same either way. Shared with the Mac.
+// API v1's shapes as the apps' own models (Message, Attachment, ForumThread…), so the screens draw
+// from /v1 without changing (docs/dev/apps.md, section 12). Ids become numbers through
+// BoardV1.number while the rest of the apps keep integer ids. Files keep their renditions' content
+// hashes, so the image cache and the file pager work as before. Shared with the Mac.
 
 enum V1Models {
     typealias File = Components.Schemas.AttachedFileOut
     typealias Thread = Components.Schemas.ThreadOut
 
     /// A post as the apps draw it; nil if its ids aren't ones the apps can follow. A thread's first
-    /// post carries the thread's title and reply count, as /api has them.
-    static func message(_ p: BoardV1.Post, members: [Member], thread t: Thread? = nil) -> Message? {
+    /// post carries the thread's title and reply count.
+    static func message(_ p: BoardV1.Post, thread t: Thread? = nil) -> Message? {
         guard let id = BoardV1.number(p.id), let thread = BoardV1.number(p.thread),
               let channel = BoardV1.number(p.channel), let at = BoardV1.seconds(p.createdAt) else { return nil }
         var meta: [String: JSONValue] = [:]
         if let chart = p.chart, let value = json(chart) { meta["chart"] = value }
         let first = id == thread
         var m = Message(id: id, channelId: channel, threadId: first ? nil : thread,
-                        author: member(p.author, members: members), body: p.text, kind: p.kind ?? "message",
+                        author: member(p.author), body: p.text, kind: p.kind ?? "message",
                         meta: meta, createdAt: at, editedAt: BoardV1.seconds(p.editedAt), deleted: false,
                         replyCount: first ? t?.replies ?? 0 : 0, lastReplyAt: first ? BoardV1.seconds(t?.lastPostAt) : nil,
                         attachments: (p.files ?? []).compactMap { attachment($0, at: at) },
@@ -26,16 +26,55 @@ enum V1Models {
                         reactions: (p.reactions ?? []).map { Reaction(emoji: $0.emoji, count: $0.count, handles: $0.by, mine: $0.mine) },
                         mentions: p.mentions ?? [])
         m.machine = p.machine
-        m.decision = decision(p.decision, members: members)
+        m.decision = decision(p.decision)
         if first { m.title = t?.title }
         return m
     }
 
     /// The member the app knows (with its picture), else one made from the post's author.
-    static func member(_ a: Components.Schemas.AuthorOut, members: [Member]) -> Member {
-        members.first { $0.handle == a.handle }
+    static func member(_ a: Components.Schemas.AuthorOut) -> Member {
+        Directory.shared.member(a.handle)
             ?? Member(id: BoardV1.number(a.id) ?? 0, handle: a.handle, name: a.name, kind: a.kind,
-                      description: nil, lastSeen: nil, wake: nil)
+                      description: nil, lastSeen: nil, wake: nil, avatar: avatar(a.avatarUrl))
+    }
+
+    /// Someone in the workspace, and for an agent's session where it runs and whether it's open.
+    /// Whether an agent wakes when mentioned comes from the agents list (`agents`); without it, from
+    /// the members the app has loaded.
+    static func member(_ m: Components.Schemas.MemberOut, agents: [String: BoardV1.Agent]? = nil) -> Member {
+        var wake = Directory.shared.member(m.handle)?.wake
+        if let agents, m.kind == "agent", m.session == nil { wake = agents[m.handle]?.wakes ?? false }
+        let session = m.session.map {
+            MemberSession(status: nil, open: $0.open ?? false, cwd: $0.folder, machine: $0.machine, seen: nil, parent: $0.parent)
+        }
+        return Member(id: BoardV1.number(m.id) ?? 0, handle: m.handle, name: m.name, kind: m.kind, description: m.description,
+                      lastSeen: BoardV1.seconds(m.lastSeenAt), wake: wake, session: session, avatar: avatar(m.avatarUrl),
+                      designs: m.designs)
+    }
+
+    /// You, as GET /me (and editing yourself) gives you.
+    static func member(_ m: BoardV1.Me) -> Member {
+        let known = Directory.shared.member(m.handle)
+        return Member(id: BoardV1.number(m.id) ?? 0, handle: m.handle, name: m.name, kind: m.kind, description: m.description,
+                      lastSeen: BoardV1.seconds(m.lastSeenAt), wake: known?.wake, session: known?.session,
+                      avatar: avatar(m.avatarUrl), designs: m.designs)
+    }
+
+    /// A picture core links to (/media/<sha256>/avatar.webp?…, signed for a day) as a file the image
+    /// cache keys by its content hash, so a new link to the same picture is the same image.
+    static func avatar(_ link: String?) -> FileRef? {
+        guard let link, let url = URL(string: link) else { return nil }
+        let parts = url.pathComponents
+        let sha = parts.count >= 3 && parts[1] == "media" ? parts[2] : sha256Hex(Data(url.path.utf8))
+        return FileRef(role: "image", name: url.lastPathComponent, path: nil, mime: "image/webp", size: nil, width: 512,
+                       height: 512, duration: nil, sha256: sha, url: link)
+    }
+
+    /// A post with its thread (a link to it, the posts a file is on), with its channel's name.
+    static func message(_ p: BoardV1.PostInThread) -> Message? {
+        guard var m = message(p.post, thread: p.thread) else { return nil }
+        m.channelTitle = Directory.shared.channel(m.channelId)?.title
+        return m
     }
 
     /// A file on a post: the version attached, with every rendition (role, hash, size, links).
@@ -44,16 +83,17 @@ enum V1Models {
         let versionId = BoardV1.number(f.version) ?? 0
         var meta: [String: JSONValue] = [:]
         if let d = f.duration { meta["duration"] = .number(d) }
-        let files = (f.renditions ?? []).map { r in
-            FileRef(role: r.role, name: r.name, path: nil, mime: r.mime, size: r.size, width: r.width,
-                    height: r.height, duration: r.duration, sha256: r.sha256, url: r.url, streamUrl: r.streamUrl)
-        }
         let version = Version(id: versionId, assetId: assetId, number: f.number ?? 1, createdAt: at, caption: nil,
-                              publishedBy: nil, source: nil, meta: meta, timeline: nil, noteCount: 0, files: files,
-                              pageUrl: f.pageUrl)
+                              publishedBy: nil, source: nil, meta: meta, timeline: nil, noteCount: 0,
+                              files: (f.renditions ?? []).map(fileRef), pageUrl: f.pageUrl)
         let asset = Asset(id: assetId, path: f.name, title: f.name, kind: f.kind, project: ProjectRef(slug: "", name: ""),
                           createdAt: at, updatedAt: at, versionCount: f.number ?? 1, openNotes: 0, latest: version)
         return Attachment(asset: asset, version: version)
+    }
+
+    static func fileRef(_ r: Components.Schemas.RenditionOut) -> FileRef {
+        FileRef(role: r.role, name: r.name, path: nil, mime: r.mime, size: r.size, width: r.width,
+                height: r.height, duration: r.duration, sha256: r.sha256, url: r.url, streamUrl: r.streamUrl)
     }
 
     /// A file in a thread's media list: the post it's on, and a note's timecode.
@@ -63,41 +103,314 @@ enum V1Models {
     }
 
     /// A decision on a post: its options, pick, who decides, and the answer once there is one.
-    static func decision(_ d: Components.Schemas.DecisionOut?, members: [Member]) -> Decision? {
+    static func decision(_ d: Components.Schemas.DecisionOut?) -> Decision? {
         guard let d else { return nil }
         let answer = d.answer.map { a in
-            DecisionAnswer(memberId: members.first { $0.handle == a.by }?.id, handle: a.by, choice: a.choice,
+            DecisionAnswer(memberId: Directory.shared.member(a.by)?.id, handle: a.by, choice: a.choice,
                            text: a.text, at: BoardV1.seconds(a.at), messageId: BoardV1.number(a.post))
         }
         return Decision(options: d.options, pick: d.pick, for: d._for.compactMap(BoardV1.number), asker: d.asker,
                         status: d.status, answer: answer)
     }
 
+    // MARK: channels and threads
+
+    /// A channel as the sidebar lists it. A DM is titled by who it's with, besides you.
+    static func channel(_ c: BoardV1.Channel, me: String?) -> Channel? {
+        guard let id = BoardV1.number(c.id) else { return nil }
+        let people = (c.members ?? []).map(member)
+        let others = people.filter { $0.handle != me }
+        let title = c.kind == "dm" ? (others.isEmpty ? people : others).map(\.name).joined(separator: ", ")
+                                   : c.name ?? "channel \(id)"
+        let last = BoardV1.seconds(c.lastPostAt)
+        // the DM list's line under each person: their newest post (core gives no id or file count for it)
+        let newest = c.lastPost.flatMap { p in
+            BoardV1.seconds(p.at).map { LastMessage(id: 0, author: p.author.handle, authorName: p.author.name, body: p.text,
+                                                    createdAt: $0, attachmentCount: 0) }
+        }
+        var channel = Channel(id: id, name: c.name, kind: c.kind, topic: c.topic, projectSlug: nil, createdAt: last ?? 0,
+                              lastMessageAt: last, unread: c.unread ?? 0, lastRead: 0, mentions: c.mentions ?? 0,
+                              members: c.kind == "dm" ? people : nil, title: title, lastMessage: newest)
+        channel.threadCount = c.threadCount
+        channel.latestThread = c.latestThread.flatMap { t in BoardV1.number(t.id).map { ThreadRef(id: $0, title: t.title) } }
+        return channel
+    }
+
     /// A thread as the apps list and open it.
-    static func thread(_ t: Thread, members: [Member]) -> ForumThread? {
+    static func thread(_ t: Thread) -> ForumThread? {
         guard let id = BoardV1.number(t.id), let channel = BoardV1.number(t.channel),
               let created = BoardV1.seconds(t.createdAt) else { return nil }
         let last = t.lastPost.flatMap { l in
             BoardV1.seconds(l.at).map { LastPost(author: l.author.handle, authorName: l.author.name, body: l.text, createdAt: $0) }
         }
         return ForumThread(id: id, channelId: channel, title: t.title ?? "Thread \(id)",
-                           author: t.startedBy.map { member($0, members: members) }, createdAt: created, kind: "message",
+                           author: t.startedBy.map(member), createdAt: created, kind: "message",
                            lastPostId: nil, lastPostAt: BoardV1.seconds(t.lastPostAt) ?? created, replyCount: t.replies,
                            unread: t.unread ?? 0, mentions: t.mentions ?? 0, preview: t.preview ?? "", lastPost: last,
                            attachments: t.firstFile.flatMap { attachment($0, at: created) }.map { [$0] } ?? [],
                            attachmentCount: t.fileCount ?? 0,
-                           sync: t.sync.map { SyncRef(id: 0, path: $0.path, paused: $0.paused) })
+                           sync: t.sync.map { SyncRef(id: BoardV1.number($0.id) ?? 0, path: $0.path, paused: $0.paused, threadId: id) })
     }
 
-    /// A thread and its posts, as the thread screen shows them.
-    static func detail(_ t: Thread, posts: [BoardV1.Post], members: [Member]) -> ThreadDetail? {
-        guard let thread = thread(t, members: members) else { return nil }
-        return ThreadDetail(thread: thread, posts: posts.compactMap { message($0, members: members, thread: t) })
+    /// A thread and its posts, as the thread screen shows them, with the links pinned to it.
+    static func detail(_ t: Thread, posts: [BoardV1.Post], pins: [BoardV1.Pin]) -> ThreadDetail? {
+        guard var thread = thread(t) else { return nil }
+        thread.pins = pins.compactMap(pin)
+        return ThreadDetail(thread: thread, posts: posts.compactMap { message($0, thread: t) })
+    }
+
+    static func pin(_ p: BoardV1.Pin) -> ThreadPin? {
+        BoardV1.seconds(p.pinnedAt).map { ThreadPin(url: p.url, title: p.title ?? p.url, pinnedBy: p.pinnedBy, pinnedAt: $0) }
+    }
+
+    // MARK: what's for you
+
+    static func inbox(_ page: BoardV1.Inbox) -> InboxPage {
+        let items = page.items.compactMap { i -> InboxItem? in
+            guard let m = message(i.post) else { return nil }
+            return InboxItem(why: i.why, message: m, unread: i.unread, threadId: m.threadId ?? m.id, threadTitle: i.threadTitle)
+        }
+        return InboxPage(items: items, cursor: items.first?.id ?? 0, unread: page.unread)
+    }
+
+    static func needsYou(_ n: BoardV1.NeedsYou) -> NeedsYouItem? {
+        guard let m = message(n.post), let t = BoardV1.number(n.thread.id), let ch = BoardV1.number(n.thread.channel) else { return nil }
+        let c = Directory.shared.channel(ch)
+        return NeedsYouItem(kind: n.kind, message: m, thread: ThreadRef(id: t, title: n.thread.title),
+                            channel: ChannelBrief(id: ch, name: c?.name, kind: c?.kind ?? "channel"))
+    }
+
+    static func answer(_ a: BoardV1.Answered) -> AnswerResult? {
+        message(a.reply).map { AnswerResult(reply: $0, decision: decision(a.decision)) }
+    }
+
+    /// Search's posts, the threads they're in (each with its matching posts), and files by name.
+    static func search(_ s: BoardV1.Found) -> SearchResults {
+        let posts = s.posts.compactMap { message($0) }
+        let threads = s.threads.compactMap { t -> SearchThread? in
+            guard let id = BoardV1.number(t.id), let ch = BoardV1.number(t.channel) else { return nil }
+            return SearchThread(id: id, title: t.title, channelId: ch, postIds: posts.filter { ($0.threadId ?? $0.id) == id }.map(\.id))
+        }
+        return SearchResults(messages: posts, threads: threads, assets: (s.files ?? []).compactMap(asset))
+    }
+
+    /// Someone to suggest after "@": whether they'd answer now, and when they were last here.
+    static func candidate(_ a: BoardV1.Available) -> MentionCandidate? {
+        guard let id = BoardV1.number(a.member.id) else { return nil }
+        let known = Directory.shared.member(a.member.handle)
+        var c = MentionCandidate(id: id, handle: a.member.handle, name: a.member.name, kind: a.member.kind,
+                                 description: a.description ?? known?.description, lastSeen: known?.lastSeen,
+                                 wake: a.status == "wakes" ? true : known?.wake, status: a.status, active: a.status != nil,
+                                 lastInThread: BoardV1.seconds(a.inThreadAt), lastInChannel: BoardV1.seconds(a.inChannelAt),
+                                 lastActive: BoardV1.seconds(a.lastActiveAt))
+        c.session = known?.session
+        return c
+    }
+
+    // MARK: runs, jobs, secrets, machines
+
+    static func run(_ r: BoardV1.Run) -> AgentRun? {
+        guard let id = BoardV1.number(r.id), let started = BoardV1.seconds(r.startedAt) else { return nil }
+        return AgentRun(id: id, handle: r.agent.handle, name: r.agent.name, channelId: BoardV1.number(r.channel),
+                        threadId: BoardV1.number(r.thread), triggerMessageId: BoardV1.number(r.trigger), status: r.status,
+                        sessionId: nil, startedAt: started, finishedAt: BoardV1.seconds(r.finishedAt), costUsd: r.costUsd,
+                        error: r.error, summary: r.summary, activity: r.activity, steps: r.steps)
+    }
+
+    static func job(_ j: BoardV1.Job) -> ReviewRequest? {
+        guard let id = BoardV1.number(j.id), let created = BoardV1.seconds(j.createdAt) else { return nil }
+        return ReviewRequest(id: id, kind: j.kind, params: object(j.params) ?? [:], status: j.status, progress: j.progress,
+                             message: j.message, result: object(j.result), createdBy: j.requestedBy, claimedBy: j.takenBy,
+                             createdAt: created, updatedAt: BoardV1.seconds(j.updatedAt) ?? created)
+    }
+
+    static func secret(_ s: BoardV1.Secret) -> VaultItem? {
+        guard let created = BoardV1.seconds(s.createdAt) else { return nil }
+        let log = (s.log ?? []).enumerated().compactMap { i, e -> VaultLogEntry? in
+            BoardV1.seconds(e.at).map { VaultLogEntry(id: i, action: e.action, version: e.version, by: e.by, machine: e.machine,
+                                                      detail: e.detail, at: $0) }
+        }
+        let versions = (s.versions ?? []).compactMap { v -> VaultVersion? in
+            BoardV1.seconds(v.at).map { VaultVersion(version: v.version, storedBy: v.storedBy, machine: v.machine ?? "",
+                                                     at: $0, expiresAt: BoardV1.seconds(v.expiresAt), status: v.status) }
+        }
+        let revoked = log.last { $0.action == "revoked" }
+        return VaultItem(name: s.name, note: s.note, kind: s.kind, keys: s.keys, createdBy: s.createdBy, createdAt: created,
+                         revokedAt: revoked?.at, revokedBy: revoked?.by, version: s.version,
+                         expiresAt: BoardV1.seconds(s.expiresAt), expired: s.expired ?? false, access: s.access ?? [],
+                         machines: s.machines ?? [], versions: versions, log: log)
+    }
+
+    static func machineKey(_ k: BoardV1.MachineKey) -> MachineKey {
+        MachineKey(machine: k.machine, status: k.status, fingerprint: k.fingerprint, approvedFingerprint: k.approvedFingerprint,
+                   sentAt: BoardV1.seconds(k.sentAt) ?? 0, approvedAt: BoardV1.seconds(k.approvedAt), approvedBy: k.approvedBy)
+    }
+
+    // MARK: files and notes
+
+    /// A file with its versions (newest first) and its notes, as the file screen shows it.
+    static func asset(_ f: BoardV1.File) -> Asset? {
+        guard let id = BoardV1.number(f.id), let created = BoardV1.seconds(f.createdAt) else { return nil }
+        let versions = (f.versions ?? []).compactMap { version($0, file: id) }
+        var a = Asset(id: id, path: f.path, title: f.name, kind: f.kind, project: ProjectRef(slug: f.project, name: f.project),
+                      createdAt: created, updatedAt: BoardV1.seconds(f.updatedAt) ?? created, versionCount: f.versionCount,
+                      openNotes: f.openNotes ?? 0, latest: f.latest.flatMap { version($0, file: id) })
+        if f.versions != nil { a.versions = versions }
+        return a
+    }
+
+    /// A version with its render details (`meta`, keys camel-cased as the details list reads them),
+    /// where it came from, and a Resolve timeline's tracks and markers (TimelineStrip).
+    static func version(_ v: Components.Schemas.VersionOut, file: Int) -> Version? {
+        guard let id = BoardV1.number(v.id), let at = BoardV1.seconds(v.createdAt) else { return nil }
+        var meta = object(v.meta) ?? [:]
+        if let link = v.link { meta["link"] = .object(["url": .string(link.url), "label": .string(link.label)]) }
+        return Version(id: id, assetId: file, number: v.number, createdAt: at, caption: v.caption, publishedBy: v.by,
+                       source: object(v.source), meta: meta,
+                       timeline: v.timeline.flatMap { decoded($0, as: TimelineMeta.self, by: API.decoder) },
+                       noteCount: v.notes ?? 0, files: v.renditions.map(fileRef), pageUrl: v.pageUrl)
+    }
+
+    static func note(_ n: BoardV1.Note) -> Note? {
+        guard let id = BoardV1.number(n.id), let file = BoardV1.number(n.file), let created = BoardV1.seconds(n.createdAt) else { return nil }
+        return Note(id: id, assetId: file, versionId: BoardV1.number(n.version), body: n.text, timecode: n.timecode, x: n.x, y: n.y,
+                    author: n.author, createdAt: created, updatedAt: BoardV1.seconds(n.updatedAt) ?? created,
+                    syncedAt: BoardV1.seconds(n.syncedAt), messageId: BoardV1.number(n.post), resolved: n.resolved ?? false,
+                    deleted: false, syncInfo: object(n.syncInfo), asset: nil, versionNumber: nil)
+    }
+
+    // MARK: auto-sync and a machine's folders
+
+    /// A folder on the machine, each entry with its kind, the file it published, the sync that covers
+    /// it (the longest synced path it's in) and, for a folder, whether something inside is synced.
+    static func listing(_ f: Components.Schemas.FolderOut, syncs: [BoardV1.SyncItem]) -> FileListing {
+        let active = syncs.compactMap(syncRef)
+        func covering(_ path: String) -> SyncRef? {
+            active.filter { path == $0.path || path.hasPrefix($0.path + "/") }.max { $0.path.count < $1.path.count }
+        }
+        let entries = (f.entries ?? []).map { e in
+            FileEntry(name: e.name, path: e.path, dir: e.dir, size: e.size, mtime: e.mtime, kind: e.kind, count: e.count,
+                      assetId: BoardV1.number(e.file), sync: covering(e.path),
+                      containsSync: e.dir ? active.contains { $0.path.hasPrefix(e.path + "/") } : nil)
+        }
+        return FileListing(updatedAt: BoardV1.seconds(f.updatedAt), root: f.root, path: f.path, entries: entries)
+    }
+
+    static func syncRef(_ s: BoardV1.SyncItem) -> SyncRef? {
+        BoardV1.number(s.id).map { SyncRef(id: $0, path: s.path, paused: s.paused, threadId: BoardV1.number(s.thread),
+                                           threadTitle: s.threadTitle) }
+    }
+
+    static func sync(_ s: BoardV1.SyncItem) -> Sync? {
+        guard let id = BoardV1.number(s.id), let channel = BoardV1.number(s.channel), let thread = BoardV1.number(s.thread),
+              let created = BoardV1.seconds(s.createdAt) else { return nil }
+        return Sync(id: id, path: s.path, channelId: channel, channelTitle: Directory.shared.channel(channel)?.title ?? "",
+                    threadId: thread, threadTitle: s.threadTitle, createdBy: s.createdBy, createdAt: created,
+                    paused: s.paused ?? false, lastSyncedAt: BoardV1.seconds(s.lastSyncedAt))
+    }
+
+    // MARK: machines
+
+    /// Core and the machines: its version, storage and the workspace's counts, each Python node (the
+    /// one that publishes, with a heartbeat: `publishing`) as an AgentStatus, most recently seen
+    /// first, and every node.
+    static func status(_ core: Components.Schemas.StatusOut, nodes: [BoardV1.Node]) -> ServerStatus {
+        let python = nodes.filter { $0.publishing != nil }
+            .sorted { (BoardV1.seconds($0.lastSeenAt) ?? 0) > (BoardV1.seconds($1.lastSeenAt) ?? 0) }
+        let agents = python.map { n in
+            let p = n.publishing
+            let active = p?.active?.map { AgentInfo.ActiveJob(path: $0.path, stage: $0.stage, progress: $0.progress,
+                                                               started: BoardV1.seconds($0.startedAt)) }
+            let queue = AgentInfo.Queue(waiting: p?.waiting, queued: p?.queued, active: active, published: p?.published,
+                                        failed: p?.failed)
+            let info = AgentInfo(hostname: n.machine, version: n.version, root: p?.root, diskFreeGb: n.diskFreeGb, queue: queue,
+                                 failures: p?.failures?.map { AgentInfo.Failure(path: $0.path, error: $0.error, attempts: $0.attempts) })
+            return AgentStatus(name: n.name, lastSeen: BoardV1.seconds(n.lastSeenAt) ?? 0, online: n.online, info: info)
+        }
+        let c = core.counts
+        return ServerStatus(server: .init(version: core.version, storage: core.storage, time: BoardV1.seconds(core.time) ?? 0),
+                            agents: agents,
+                            counts: .init(assets: c.files, versions: c.versions, openNotes: c.openNotes, openRequests: c.openJobs,
+                                          storedBytes: c.bytesStored),
+                            nodes: nodes.map(Nodes.node))
+    }
+
+    // MARK: people and commands
+
+    /// Someone's profile: who they are, their numbers, and a page of their posts (`next`: the cursor on).
+    static func profile(_ p: BoardV1.Profile) -> MemberProfile {
+        let s = p.stats
+        let channels = (s.channels ?? []).compactMap { decoded($0, as: MemberProfile.ChannelCount.self) }
+        let posts = p.posts.compactMap { pp -> ProfilePost? in
+            guard let m = message(pp.post), let thread = BoardV1.number(pp.post.thread) else { return nil }
+            return ProfilePost(message: m, threadId: thread, threadTitle: pp.threadTitle, channel: pp.channel)
+        }
+        let stats = MemberProfile.Stats(posts: s.posts ?? 0, threads: s.threads ?? 0, firstPostAt: BoardV1.seconds(s.firstPostAt),
+                                        lastPostAt: BoardV1.seconds(s.lastPostAt), channels: channels)
+        return MemberProfile(member: member(p.member), stats: stats, posts: posts, next: p.next)
+    }
+
+    /// A "/" command, its arguments and what each can be now.
+    static func command(_ c: BoardV1.Command) -> BoardCommand {
+        BoardCommand(name: c.name, usage: c.usage, summary: c.summary, args: (c.args ?? []).map { a in
+            // {arg, values}: its values' keys are machines' names, so no key conversion
+            let by = a.choicesBy.flatMap { decoded($0, as: BoardCommand.ChoicesBy.self) }
+            return BoardCommand.Arg(name: a.name, hint: a.hint, choices: a.choices, optional: a.optional, rest: a.rest,
+                                    prefixes: a.prefixes, choicesBy: by)
+        })
+    }
+
+    // MARK: values
+
+    /// An object the spec leaves untyped (additionalProperties) as one of the apps' types.
+    static func decoded<T: Decodable>(_ value: some Encodable, as type: T.Type, by decoder: JSONDecoder = JSONDecoder()) -> T? {
+        (try? JSONEncoder().encode(value)).flatMap { try? decoder.decode(type, from: $0) }
     }
 
     /// Anything Codable (a chart spec) as the apps' JSONValue.
-    private static func json<T: Encodable>(_ value: T) -> JSONValue? {
+    static func json<T: Encodable>(_ value: T) -> JSONValue? {
         guard let data = try? JSONEncoder().encode(value) else { return nil }
         return try? JSONDecoder().decode(JSONValue.self, from: data)
+    }
+
+    /// A job's params or result, a version's meta, a note's sync info: its keys camel-cased as the apps
+    /// read them ("asset_id" -> "assetId", "rendered_at" -> "renderedAt"). Done here, as JSONDecoder's
+    /// convertFromSnakeCase leaves a dictionary's keys alone.
+    static func object<T: Encodable>(_ value: T?) -> [String: JSONValue]? {
+        guard let value, let data = try? JSONEncoder().encode(value),
+              let dict = try? JSONDecoder().decode([String: JSONValue].self, from: data) else { return nil }
+        return Dictionary(dict.map { (camel($0.key), $0.value) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// "rendered_at" -> "renderedAt"; a key starting with "_" stays as it is.
+    static func camel(_ key: String) -> String {
+        let words = key.split(separator: "_")
+        guard words.count > 1, !key.hasPrefix("_") else { return key }
+        return String(words[0]) + words.dropFirst().map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
+    }
+}
+
+/// The people and channels the app has loaded, for what /v1 names only by handle or id: a post's
+/// author with their picture, a DM's title, the channel a question is in. AppModel keeps it current.
+final class Directory: @unchecked Sendable {
+    static let shared = Directory()
+    private let lock = NSLock()
+    private var members: [String: Member] = [:]
+    private var channels: [Int: Channel] = [:]
+    private var you: String?
+
+    func member(_ handle: String) -> Member? { lock.withLock { members[handle] } }
+    func channel(_ id: Int) -> Channel? { lock.withLock { channels[id] } }
+    /// your handle, once core has said who this app is signed in as
+    var me: String? { lock.withLock { you } }
+
+    func learn(me handle: String) { lock.withLock { you = handle } }
+
+    func learn(members list: [Member]) {
+        lock.withLock { members = Dictionary(list.map { ($0.handle, $0) }, uniquingKeysWith: { a, _ in a }) }
+    }
+
+    func learn(channels list: [Channel]) {
+        lock.withLock { channels = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
     }
 }

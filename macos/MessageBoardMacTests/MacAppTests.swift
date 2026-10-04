@@ -592,7 +592,7 @@ final class PostTableTests: XCTestCase {
     
     | | SQLite | Postgres |
     |---|---|---|
-    | `/api/changes` summary | 2.3 ms | 7.9 ms |
+    | a page of `/v1` events | 2.3 ms | 7.9 ms |
     | inbox / a thread / a reply | 0.2 / 0.55 / 0.1 ms | 0.3 / 0.5 / 0.4 ms |
     | **A commit waking the apps' long polls** | **62 ms** (polled) | **4.8 ms** (`NOTIFY`) |
     
@@ -1597,7 +1597,7 @@ final class IntegrationsTests: XCTestCase {
          {"id": "github", "kind": "service", "name": "GitHub", "summary": "PRs, CI and issues in their threads.", "state": "not_connected"},
          {"id": "claude-design", "kind": "login", "name": "Claude Design", "summary": "Designs from agents.", "state": "ready"},
          {"id": "spacesheep", "kind": "mcp", "name": "Spacesheep", "summary": "Pages agents publish.", "state": "unknown",
-          "detail": {"server": "https://spacesheep.dev/mcp", "sign_in": "/api/integrations/spacesheep/sign-in"},
+          "detail": {"server": "https://spacesheep.dev/mcp", "sign_in": "/v1/workspaces/ws_1/integrations/spacesheep/sign-in"},
           "nodes": [{"machine": "studio", "node": "mac", "via": "heartbeat", "state": "running"},
                     {"machine": "studio", "node": "mac-rust", "via": "stream", "state": "running"},
                     {"machine": "nixos", "node": "nixos", "via": "heartbeat", "state": "off"}]},
@@ -1630,7 +1630,7 @@ final class IntegrationsTests: XCTestCase {
     func testSigningInIsOfferedWhereANodeRunsIt() throws {
         let all = try list()
         let spacesheep = try XCTUnwrap(all.first { $0.id == "spacesheep" })
-        XCTAssertEqual(Integrations.signInPath(spacesheep), "/api/integrations/spacesheep/sign-in")
+        XCTAssertEqual(Integrations.signInPath(spacesheep), "/v1/workspaces/ws_1/integrations/spacesheep/sign-in")
         XCTAssertEqual(Integrations.signInMachines(spacesheep), ["studio"])     // running, each machine once
         XCTAssertNil(Integrations.signInPath(try XCTUnwrap(all.first { $0.id == "blender" })))
     }
@@ -1768,69 +1768,6 @@ final class AgentSettingsTests: XCTestCase {
         XCTAssertEqual(after.source, "core")
         XCTAssertNotNil(after.updatedBy)
         _ = try await v1.editAgent("scene", in: ws, .init(resident: before.resident ?? false))
-    }
-}
-
-/// A thread through API v1, mapped onto the apps' models (Networking/V1/V1Models.swift), against
-/// the same thread through /api: what the thread screen would draw from each.
-final class V1ThreadTests: XCTestCase {
-    /// Against a real core (TEST_RUNNER_MB_SERVER, TEST_RUNNER_MB_TOKEN, TEST_RUNNER_MB_THREAD: a thread
-    /// with files, reactions and a decision): every field the screen draws matches.
-    @MainActor func testThreadMatchesAPI() async throws {
-        let env = ProcessInfo.processInfo.environment
-        guard let server = env["MB_SERVER"].flatMap(URL.init(string:)), let token = env["MB_TOKEN"],
-              let id = env["MB_THREAD"].flatMap(Int.init) else {
-            throw XCTSkip("set TEST_RUNNER_MB_SERVER, TEST_RUNNER_MB_TOKEN and TEST_RUNNER_MB_THREAD")
-        }
-        let api = API(baseURL: server, token: token)
-        let v1 = BoardV1(base: server, token: token)
-        let members: [Member] = try await api.members()
-        let old = try await api.forumThread(id)
-        let me = try await v1.me()
-        let ws = try XCTUnwrap(me.workspaces.first?.id)
-        let detail = try await v1.threadDetail(id, in: ws, members: members)
-        let new = try XCTUnwrap(detail)
-        XCTAssertEqual(Self.thread(new.thread), Self.thread(old.thread))
-        XCTAssertEqual(new.posts.map(\.id), old.posts.map(\.id))
-        for (a, b) in zip(new.posts, old.posts) {
-            XCTAssertEqual(Self.post(a), Self.post(b), "post \(a.id)")
-            XCTAssertEqual(a.createdAt, b.createdAt, accuracy: 0.01, "post \(a.id)")     // /v1's times are to the millisecond
-        }
-        // the media pager's list: the same files, in the same order, each with its renditions
-        let oldMedia = try await api.threadMedia(id), newMedia = try await v1.threadFiles(id, in: ws)
-        XCTAssertEqual(newMedia.map(Self.media), oldMedia.map(Self.media))
-    }
-
-    /// What the media pager reads of a file in a thread.
-    static func media(_ m: ThreadMedia) -> [String] {
-        ["\(m.id) post \(m.messageId) \(m.asset.kind) \(m.asset.title) #\(m.version?.number ?? 0) at \(m.timecode ?? -1)"]
-            + (m.version?.files ?? []).map { "  \($0.role) \($0.sha256.prefix(12)) \($0.width ?? 0)x\($0.height ?? 0)" }
-    }
-
-    /// What the thread screen reads of a thread, as one comparable line per field.
-    static func thread(_ t: ForumThread) -> [String] {
-        ["id \(t.id)", "channel \(t.channelId)", "title \(t.title)", "author \(t.author?.handle ?? "-")",
-         "replies \(t.replyCount)", "files \(t.attachmentCount)", "sync \(t.sync?.path ?? "-")"]
-    }
-
-    /// What a post row reads of a post.
-    static func post(_ m: Message) -> [String] {
-        var out = ["id \(m.id)", "thread \(m.threadId.map(String.init) ?? "-")", "channel \(m.channelId)",
-                   "author \(m.author?.handle ?? "-")", "text \(m.body)", "kind \(m.kind)",
-                   "edited \(m.editedAt != nil)",
-                   "title \(m.title ?? "-")", "replies \(m.replyCount)", "machine \(m.machine ?? "-")",
-                   "mentions \(m.mentions)", "chart \(m.meta["chart"] != nil)", "files \(m.attachmentCount)"]
-        for r in m.reactions { out.append("reaction \(r.emoji) \(r.count) \(r.handles) \(r.mine)") }
-        for a in m.attachments {
-            out.append("file \(a.asset.id) \(a.asset.kind) \(a.asset.title) v\(a.version?.id ?? 0) #\(a.version?.number ?? 0)")
-            for f in a.version?.files ?? [] {
-                out.append("  \(f.role) \(f.sha256.prefix(12)) \(f.width ?? 0)x\(f.height ?? 0) \(f.mime ?? "-") \(f.size ?? 0)")
-            }
-        }
-        if let d = m.decision {
-            out.append("decision \(d.options) pick \(d.pick ?? 0) for \(d.for ?? []) asker \(d.asker ?? "-") \(d.status)")
-        }
-        return out
     }
 }
 

@@ -416,6 +416,14 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/integrations`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/get(listIntegrations)`.
     func listIntegrations(_ input: Operations.ListIntegrations.Input) async throws -> Operations.ListIntegrations.Output
+    /// Sign In
+    ///
+    /// Sign in to an integration (Spacesheep) on a machine: its node makes the link, which comes back
+    /// as `url` within `wait` seconds (or follow the request). Your own sign-in, for you alone.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{extension}/sign-in`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{extension}/sign-in/post(signIn)`.
+    func signIn(_ input: Operations.SignIn.Input) async throws -> Operations.SignIn.Output
     /// Install Extension
     ///
     /// Add an extension to a machine (owners and admins): its node fetches the package from core,
@@ -632,6 +640,14 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/secrets/{name}/revoke`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{name}/revoke/post(revokeSecret)`.
     func revokeSecret(_ input: Operations.RevokeSecret.Input) async throws -> Operations.RevokeSecret.Output
+    /// Status
+    ///
+    /// Core's version, where it keeps files and its database, and this workspace's counts: files,
+    /// versions, open notes and jobs, and the bytes its files use.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/status`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/status/get(status)`.
+    func status(_ input: Operations.Status.Input) async throws -> Operations.Status.Output
     /// List Syncs
     ///
     /// What's synced, into threads you can see.
@@ -1581,6 +1597,24 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Sign In
+    ///
+    /// Sign in to an integration (Spacesheep) on a machine: its node makes the link, which comes back
+    /// as `url` within `wait` seconds (or follow the request). Your own sign-in, for you alone.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{extension}/sign-in`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{extension}/sign-in/post(signIn)`.
+    internal func signIn(
+        path: Operations.SignIn.Input.Path,
+        headers: Operations.SignIn.Input.Headers = .init(),
+        body: Operations.SignIn.Input.Body
+    ) async throws -> Operations.SignIn.Output {
+        try await signIn(Operations.SignIn.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Install Extension
     ///
     /// Add an extension to a machine (owners and admins): its node fetches the package from core,
@@ -2057,6 +2091,22 @@ extension APIProtocol {
         headers: Operations.RevokeSecret.Input.Headers = .init()
     ) async throws -> Operations.RevokeSecret.Output {
         try await revokeSecret(Operations.RevokeSecret.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Status
+    ///
+    /// Core's version, where it keeps files and its database, and this workspace's counts: files,
+    /// versions, open notes and jobs, and the bytes its files use.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/status`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/status/get(status)`.
+    internal func status(
+        path: Operations.Status.Input.Path,
+        headers: Operations.Status.Input.Headers = .init()
+    ) async throws -> Operations.Status.Output {
+        try await status(Operations.Status.Input(
             path: path,
             headers: headers
         ))

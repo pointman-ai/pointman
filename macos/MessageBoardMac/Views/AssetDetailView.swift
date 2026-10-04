@@ -679,7 +679,7 @@ struct AssetPager: View {
     }
 
     private func load() async {
-        guard let media = try? await model.threadFiles(threadId) else { return }
+        guard let api = model.api, let media = try? await api.threadMedia(threadId) else { return }
         model.threadMedia[threadId] = media
         let fresh = AssetPager.pages(from: media, start: startKey, assetId: assetId, version: version)
         if fresh != pages { pages = fresh }

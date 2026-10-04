@@ -53,13 +53,14 @@ final class AppModel {
     var members: [Member] = []
     @ObservationIgnored private var membersLoaded = Date.distantPast
     var inboxUnread = 0
-    /// open decisions and questions for you (from /api/changes)
+    /// open decisions and questions for you
     var needsYou = 0
     var boardError: String?
 
-    // live updates (/api/changes): a revision per channel that open views watch
+    // live updates (API v1's events): a revision per channel that open views watch
     var channelRevs: [Int: String] = [:]
-    var changeEtag: String?
+    /// goes up with every page of events: lists across channels (inbox, Needs you) reload on it
+    var boardRev = 0
     var liveUpdates = false
     /// each thread's files in order, for swiping between them (kept from the thread's own view)
     var threadMedia: [Int: [ThreadMedia]] = [:]
@@ -73,7 +74,8 @@ final class AppModel {
     @ObservationIgnored var inboxCache: InboxPage?
     @ObservationIgnored var needsYouCache: [NeedsYouItem]?
     @ObservationIgnored var prefetching: Set<Int> = []
-    private var lastChanges: Changes?
+    /// a reload of the badges asked for by events, a moment after the last of a burst
+    @ObservationIgnored private var boardReload: Task<Void, Never>?
 
     /// "Moved to board.aurelio.ai" after following the board to its new address.
     var notice: String?
@@ -84,13 +86,10 @@ final class AppModel {
     var lastStatusAt: Date?
     /// what's wrong with the machines (Support/MachineHealth.swift), and when you last looked at them
     var machineProblems: [MachineProblem] = []
-    /// core's list of nodes (API v1); nil from a core without it
+    /// core's list of nodes (API v1)
     var nodes: [NodeInfo]?
-    @ObservationIgnored private var nodesMissingAt: Date?
     /// what GitHub links in posts are now, for their pills (Support/GitHub.swift)
     let gitHubLinks = GitHubLinkStates()
-    /// this app's workspace on API v1 (GET /v1/me), once known
-    @ObservationIgnored private var workspace: String?
     /// others' new posts as they arrive on API v1's events, by thread (Support/LivePosts.swift)
     var arrived: [Int: [Message]] = [:]
     @ObservationIgnored private var eventCursor: String?
@@ -111,46 +110,11 @@ final class AppModel {
         Docs.learn(docs.map { (source: $0.source, page: $0.pageUrl) })
     }
 
-    /// This app's workspace on API v1: asked of core once (GET /v1/me), then kept, with your role in it.
+    /// This app's workspace on API v1 (asked of core once per token: BoardV1.workspace), with your role in it.
     func workspaceID(_ v1: BoardV1) async throws -> String? {
-        if let workspace { return workspace }
-        let first = try await v1.me().workspaces.first
-        workspace = first?.id
-        workspaceRole = first?.role
-        return workspace
-    }
-
-    /// Threads load through API v1 instead of /api (Settings › Advanced; off until it's proven).
-    var threadsOnV1: Bool = UserDefaults.standard.bool(forKey: "MBThreadsOnV1") {
-        didSet { UserDefaults.standard.set(threadsOnV1, forKey: "MBThreadsOnV1") }
-    }
-
-    /// A thread and its posts for the thread screen: through API v1 when that's switched on, else
-    /// /api. Anything v1 can't answer (a post's number rather than a thread's, a core without v1, a
-    /// failure) goes to /api, so a thread always opens.
-    func threadDetail(_ id: Int) async throws -> ThreadDetail {
-        guard let api else { throw APIError.notPaired }
-        if threadsOnV1 {
-            let v1 = BoardV1(api)
-            let started = Date()
-            if let ws = try? await workspaceID(v1), let detail = try? await v1.threadDetail(id, in: ws, members: members) {
-                Perf.mark("thread \(id) from v1 in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
-                return detail
-            }
-            Perf.mark("thread \(id): v1 couldn't, so /api")
-        }
-        return try await api.forumThread(id)
-    }
-
-    /// A thread's files for the media pager, by the same route as the thread itself.
-    func threadFiles(_ id: Int) async throws -> [ThreadMedia] {
-        guard let api else { throw APIError.notPaired }
-        if threadsOnV1 {
-            let v1 = BoardV1(api)
-            if let ws = try? await workspaceID(v1), let media = try? await v1.threadFiles(id, in: ws) { return media }
-            Perf.mark("thread \(id) files: v1 couldn't, so /api")
-        }
-        return try await api.threadMedia(id)
+        let w = try await v1.workspace()
+        workspaceRole = w.role
+        return w.id
     }
 
     /// Owners and admins change how agents run.
@@ -276,27 +240,32 @@ final class AppModel {
         return PairingLink(url: url, token: token, code: code, name: q["name"])
     }
 
-    /// Channels, who's here and the inbox count; the tab bar badges come from this.
+    /// Channels, who's here, the inbox count and what's waiting on you; the badges come from this.
     func refreshBoard() async {
         guard let api else { return }
         do {
             // all at once: from far away each request is a round trip (~0.2 s)
             // members again every minute: agents rename themselves and get pictures, and the faces
-            // and "working on this" rows find them here (posts carry their own author)
+            // and "working on this" rows find them here (posts carry only their author's name). The
+            // first time, before the channels: a DM is titled by the names of who it's with.
             let needMe = me == nil, needMembers = members.isEmpty || Date().timeIntervalSince(membersLoaded) > 60
+            async let people = needMembers ? (try? await api.members()) : nil
+            if members.isEmpty { learn(await people) }
             async let chans = api.channels()
             async let unread = api.unreadInbox()
+            async let waiting = try? api.needsYou().count
             async let who = needMe ? (try? await api.whoami())?.member : nil
-            async let people = needMembers ? (try? await api.members()) : nil
-            channels = try await chans
+            let list = try await chans
+            if list != channels {
+                channels = list
+                Directory.shared.learn(channels: list)
+            }
             let before = inboxUnread
             inboxUnread = try await unread
+            if let n = await waiting { needsYou = n }
             prefetchLists(inboxChanged: inboxUnread != before)
             if let w = await who { me = w }
-            if let p = await people {
-                membersLoaded = Date()
-                if p != members { members = p }
-            }
+            learn(await people)
             boardError = nil
         } catch {
             boardError = error.localizedDescription
@@ -304,22 +273,18 @@ final class AppModel {
         }
     }
 
-    /// One long poll. True if it worked (loop straight away); false: fall back to polling for a bit.
-    func followChanges() async -> Bool {
-        guard let api else { return false }
-        do {
-            let c = try await api.changes(after: changeEtag, feedSince: nil)
-            liveUpdates = true
-            if c.etag != changeEtag { await apply(c) }
-            return true
-        } catch {
-            if case APIError.http(404, _) = error { liveUpdates = false }   // an older server: poll instead
-            return false
-        }
+    /// Everyone on the board, for the faces on posts and the @ list (and V1Models, through Directory).
+    private func learn(_ people: [Member]?) {
+        guard let people else { return }
+        membersLoaded = Date()
+        Directory.shared.learn(members: people)
+        if people != members { members = people }
     }
 
     /// Follows API v1's events while the app runs: someone's new post goes to `arrived` the moment
-    /// it's written, for the open thread to show. Returns when this core has no events (an older one).
+    /// it's written, for the open thread to show; the channel it's in gets a new revision, so the
+    /// screens showing it reload; and the badges reload a moment after a burst. Runs and jobs
+    /// refresh the machines. Returns when this core has no events (an older one).
     func followEvents() async {
         // a switch to fall back to reloads alone (`defaults write … MBLiveEvents -bool NO`, or -MBLiveEvents NO)
         let defaults = UserDefaults.standard
@@ -337,7 +302,15 @@ final class AppModel {
                 let starting = eventCursor == nil
                 eventCursor = page.next ?? eventCursor
                 pause = 2
-                if starting || page.gap { continue }     // from now on; a gap is caught up by the reloads
+                liveUpdates = true
+                if starting { continue }                 // from now on
+                if page.gap {                            // too far behind to catch up from events
+                    for id in channels.map(\.id) { channelRevs[id] = eventCursor }
+                    boardRev += 1
+                    reloadBoardSoon()
+                    continue
+                }
+                apply(page.items)
                 for e in page.items {
                     guard let post = LivePosts.message(e, members: members), post.message.author?.id != me?.id else { continue }
                     Perf.mark("post \(post.message.id) arrived on events")
@@ -346,26 +319,36 @@ final class AppModel {
                     arrived[post.thread] = Array(list.suffix(LivePosts.keep))
                 }
             } catch let e as BoardV1.Failure where e.status == 404 {
+                liveUpdates = false
                 return                                   // a core without API v1
             } catch {
+                liveUpdates = false
                 try? await Task.sleep(for: .seconds(pause))
                 pause = min(pause * 2, 60)
             }
         }
     }
 
-    private func apply(_ c: Changes) async {
-        let before = lastChanges
-        lastChanges = c
-        changeEtag = c.etag
-        channelRevs = Dictionary(c.channels.map { ($0.id, $0.rev) }, uniquingKeysWith: { a, _ in a })
-        inboxUnread = c.inboxUnread
-        needsYou = c.needsYou ?? 0
-        // the list itself (order, previews, names) only when something in it moved
-        let list = c.channels.map { [$0.id, $0.unread, $0.mentions, $0.lastMessageId ?? 0] }
-        let known = channels.map { [$0.id, $0.unread, $0.mentions, $0.lastMessage?.id ?? 0] }
-        if before == nil || list != known { await refreshBoard() }
-        if before?.macOnline != c.macOnline || before?.openRequests != c.openRequests { await refreshStatus() }
+    /// What a page of events changes: the channels they happened in, the badges, the machines.
+    private func apply(_ events: [BoardV1.Event]) {
+        guard !events.isEmpty else { return }
+        boardRev += 1
+        for e in events {
+            if let ch = BoardV1.number(e.channel) { channelRevs[ch] = e.cursor }
+        }
+        reloadBoardSoon()
+        if events.contains(where: { $0._type == "run.updated" || $0._type == "job.updated" }) {
+            Task { await refreshStatus() }
+        }
+    }
+
+    /// The channels' counts, the inbox and Needs you, once a burst of events has passed.
+    private func reloadBoardSoon() {
+        boardReload?.cancel()
+        boardReload = Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            if !Task.isCancelled { await refreshBoard() }
+        }
     }
 
     /// DMs and mentions waiting, like Slack's badge.
@@ -391,10 +374,8 @@ final class AppModel {
         do {
             async let runs = try? api.recentRuns(limit: 30)
             async let keys = try? api.machineKeys()
-            async let listed = nodeList(api)
             let s = try await api.status()
-            let n = await listed
-            if n != nodes { nodes = n }
+            if s.nodes != nodes { nodes = s.nodes }
             status = s
             statusError = nil
             lastStatusAt = Date()
@@ -402,24 +383,6 @@ final class AppModel {
             if problems != machineProblems { machineProblems = problems }
         } catch {
             statusError = error.localizedDescription
-        }
-    }
-
-    /// Core's nodes, from API v1; a core without it is asked again every five minutes, not every refresh.
-    private func nodeList(_ api: API) async -> [NodeInfo]? {
-        if let missing = nodesMissingAt, Date().timeIntervalSince(missing) < 300 { return nil }
-        let v1 = BoardV1(api)
-        do {
-            guard let ws = try await workspaceID(v1) else { return nil }
-            let list = try await v1.nodes(in: ws).map(Nodes.node)
-            nodesMissingAt = nil
-            return list
-        } catch let e as BoardV1.Failure where e.status == 404 {
-            nodesMissingAt = Date()     // a core from before API v1
-            workspace = nil
-            return nil
-        } catch {
-            return nodes                // a failed request: keep what's shown
         }
     }
 
@@ -495,9 +458,19 @@ final class AppModel {
     func handle(url: URL) -> PairingLink? {
         if let pairing = AppModel.parsePairing(url.absoluteString) { return pairing }
         if let route = AppModel.route(for: url) {
-            open(route, in: tab == .mac ? .board : tab)
+            openLink(route, in: tab == .mac ? .board : tab)
         }
         return nil
+    }
+
+    /// Opens a link's route. A link to a post (messageboard://message/1893) opens its thread at it:
+    /// core takes a thread's id for a thread, so the post's thread is asked for first.
+    func openLink(_ route: Route, in tab: Tab? = nil) {
+        guard case .thread(let id, let focus) = route, focus == id, let api else { return open(route, in: tab) }
+        Task {
+            let post = try? await api.message(id)
+            open(.thread(post.map { $0.threadId ?? $0.id } ?? id, focus: id), in: tab)
+        }
     }
 
     /// messageboard://asset/12?v=34&t=81.5, messageboard://channel/3, messageboard://thread/40

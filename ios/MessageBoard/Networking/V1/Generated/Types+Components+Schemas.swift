@@ -1377,6 +1377,10 @@ extension Components {
             internal var name: Swift.String
             /// - Remark: Generated from `#/components/schemas/FileOut/open_notes`.
             internal var openNotes: Swift.Int?
+            /// its path on the machine it came from (Copy path, Republish)
+            ///
+            /// - Remark: Generated from `#/components/schemas/FileOut/path`.
+            internal var path: Swift.String
             /// the project it's in (slug)
             ///
             /// - Remark: Generated from `#/components/schemas/FileOut/project`.
@@ -1398,6 +1402,7 @@ extension Components {
             ///   - latest:
             ///   - name:
             ///   - openNotes:
+            ///   - path: its path on the machine it came from (Copy path, Republish)
             ///   - project: the project it's in (slug)
             ///   - updatedAt:
             ///   - versionCount:
@@ -1409,6 +1414,7 @@ extension Components {
                 latest: Components.Schemas.VersionOut? = nil,
                 name: Swift.String,
                 openNotes: Swift.Int? = nil,
+                path: Swift.String,
                 project: Swift.String,
                 updatedAt: Swift.String,
                 versionCount: Swift.Int,
@@ -1420,6 +1426,7 @@ extension Components {
                 self.latest = latest
                 self.name = name
                 self.openNotes = openNotes
+                self.path = path
                 self.project = project
                 self.updatedAt = updatedAt
                 self.versionCount = versionCount
@@ -1432,6 +1439,7 @@ extension Components {
                 case latest
                 case name
                 case openNotes = "open_notes"
+                case path
                 case project
                 case updatedAt = "updated_at"
                 case versionCount = "version_count"
@@ -1446,6 +1454,14 @@ extension Components {
             internal var count: Swift.Int?
             /// - Remark: Generated from `#/components/schemas/FolderEntryOut/dir`.
             internal var dir: Swift.Bool
+            /// the board file it published, when it's on the board
+            ///
+            /// - Remark: Generated from `#/components/schemas/FolderEntryOut/file`.
+            internal var file: Swift.String?
+            /// a file's kind (image, video, …)
+            ///
+            /// - Remark: Generated from `#/components/schemas/FolderEntryOut/kind`.
+            internal var kind: Swift.String?
             /// - Remark: Generated from `#/components/schemas/FolderEntryOut/mtime`.
             internal var mtime: Swift.Double?
             /// - Remark: Generated from `#/components/schemas/FolderEntryOut/name`.
@@ -1459,6 +1475,8 @@ extension Components {
             /// - Parameters:
             ///   - count: files inside (a folder)
             ///   - dir:
+            ///   - file: the board file it published, when it's on the board
+            ///   - kind: a file's kind (image, video, …)
             ///   - mtime:
             ///   - name:
             ///   - path:
@@ -1466,6 +1484,8 @@ extension Components {
             internal init(
                 count: Swift.Int? = nil,
                 dir: Swift.Bool,
+                file: Swift.String? = nil,
+                kind: Swift.String? = nil,
                 mtime: Swift.Double? = nil,
                 name: Swift.String,
                 path: Swift.String,
@@ -1473,6 +1493,8 @@ extension Components {
             ) {
                 self.count = count
                 self.dir = dir
+                self.file = file
+                self.kind = kind
                 self.mtime = mtime
                 self.name = name
                 self.path = path
@@ -1481,6 +1503,8 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case count
                 case dir
+                case file
+                case kind
                 case mtime
                 case name
                 case path
@@ -2585,6 +2609,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/MeOut/role`.
             internal var role: Swift.String?
+            /// an agent session: where it runs and whether it's open
+            ///
+            /// - Remark: Generated from `#/components/schemas/MeOut/session`.
+            internal var session: Components.Schemas.SessionOut?
             /// - Remark: Generated from `#/components/schemas/MeOut/workspaces`.
             internal var workspaces: [Components.Schemas.WorkspaceOut]
             /// Creates a new `MeOut`.
@@ -2601,6 +2629,7 @@ extension Components {
             ///   - name:
             ///   - online: a person with an app on the stream now, or anyone active in the last 10 minutes
             ///   - role: in the workspace: owner | admin | member | guest | agent
+            ///   - session: an agent session: where it runs and whether it's open
             ///   - workspaces:
             internal init(
                 app: Components.Schemas.AppOut? = nil,
@@ -2614,6 +2643,7 @@ extension Components {
                 name: Swift.String,
                 online: Swift.Bool? = nil,
                 role: Swift.String? = nil,
+                session: Components.Schemas.SessionOut? = nil,
                 workspaces: [Components.Schemas.WorkspaceOut]
             ) {
                 self.app = app
@@ -2627,6 +2657,7 @@ extension Components {
                 self.name = name
                 self.online = online
                 self.role = role
+                self.session = session
                 self.workspaces = workspaces
             }
             internal enum CodingKeys: String, CodingKey {
@@ -2641,6 +2672,7 @@ extension Components {
                 case name
                 case online
                 case role
+                case session
                 case workspaces
             }
         }
@@ -2678,6 +2710,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/MemberOut/role`.
             internal var role: Swift.String?
+            /// an agent session: where it runs and whether it's open
+            ///
+            /// - Remark: Generated from `#/components/schemas/MemberOut/session`.
+            internal var session: Components.Schemas.SessionOut?
             /// Creates a new `MemberOut`.
             ///
             /// - Parameters:
@@ -2691,6 +2727,7 @@ extension Components {
             ///   - name:
             ///   - online: a person with an app on the stream now, or anyone active in the last 10 minutes
             ///   - role: in the workspace: owner | admin | member | guest | agent
+            ///   - session: an agent session: where it runs and whether it's open
             internal init(
                 avatarUrl: Swift.String? = nil,
                 description: Swift.String? = nil,
@@ -2701,7 +2738,8 @@ extension Components {
                 lastSeenAt: Swift.String? = nil,
                 name: Swift.String,
                 online: Swift.Bool? = nil,
-                role: Swift.String? = nil
+                role: Swift.String? = nil,
+                session: Components.Schemas.SessionOut? = nil
             ) {
                 self.avatarUrl = avatarUrl
                 self.description = description
@@ -2713,6 +2751,7 @@ extension Components {
                 self.name = name
                 self.online = online
                 self.role = role
+                self.session = session
             }
             internal enum CodingKeys: String, CodingKey {
                 case avatarUrl = "avatar_url"
@@ -2725,6 +2764,7 @@ extension Components {
                 case name
                 case online
                 case role
+                case session
             }
         }
         /// - Remark: Generated from `#/components/schemas/NeedsYouItem`.
@@ -3356,8 +3396,36 @@ extension Components {
             internal var file: Swift.String
             /// - Remark: Generated from `#/components/schemas/NoteOut/id`.
             internal var id: Swift.String
+            /// the post it made, when it @mentioned someone
+            ///
+            /// - Remark: Generated from `#/components/schemas/NoteOut/post`.
+            internal var post: Swift.String?
             /// - Remark: Generated from `#/components/schemas/NoteOut/resolved`.
             internal var resolved: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/NoteOut/sync_info`.
+            internal struct SyncInfoPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `SyncInfoPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/NoteOut/sync_info`.
+            internal var syncInfo: Components.Schemas.NoteOut.SyncInfoPayload?
+            /// when the machine with the project last applied it (a marker)
+            ///
+            /// - Remark: Generated from `#/components/schemas/NoteOut/synced_at`.
+            internal var syncedAt: Swift.String?
             /// - Remark: Generated from `#/components/schemas/NoteOut/text`.
             internal var text: Swift.String
             /// seconds into a video or audio
@@ -3383,7 +3451,10 @@ extension Components {
             ///   - createdAt:
             ///   - file:
             ///   - id:
+            ///   - post: the post it made, when it @mentioned someone
             ///   - resolved:
+            ///   - syncInfo:
+            ///   - syncedAt: when the machine with the project last applied it (a marker)
             ///   - text:
             ///   - timecode: seconds into a video or audio
             ///   - updatedAt:
@@ -3395,7 +3466,10 @@ extension Components {
                 createdAt: Swift.String,
                 file: Swift.String,
                 id: Swift.String,
+                post: Swift.String? = nil,
                 resolved: Swift.Bool? = nil,
+                syncInfo: Components.Schemas.NoteOut.SyncInfoPayload? = nil,
+                syncedAt: Swift.String? = nil,
                 text: Swift.String,
                 timecode: Swift.Double? = nil,
                 updatedAt: Swift.String,
@@ -3407,7 +3481,10 @@ extension Components {
                 self.createdAt = createdAt
                 self.file = file
                 self.id = id
+                self.post = post
                 self.resolved = resolved
+                self.syncInfo = syncInfo
+                self.syncedAt = syncedAt
                 self.text = text
                 self.timecode = timecode
                 self.updatedAt = updatedAt
@@ -3420,7 +3497,10 @@ extension Components {
                 case createdAt = "created_at"
                 case file
                 case id
+                case post
                 case resolved
+                case syncInfo = "sync_info"
+                case syncedAt = "synced_at"
                 case text
                 case timecode
                 case updatedAt = "updated_at"
@@ -4736,6 +4816,109 @@ extension Components {
                 case version
             }
         }
+        /// - Remark: Generated from `#/components/schemas/SessionOut`.
+        internal struct SessionOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SessionOut/folder`.
+            internal var folder: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SessionOut/machine`.
+            internal var machine: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SessionOut/open`.
+            internal var open: Swift.Bool?
+            /// the agent it's a session of (handle)
+            ///
+            /// - Remark: Generated from `#/components/schemas/SessionOut/parent`.
+            internal var parent: Swift.String?
+            /// Creates a new `SessionOut`.
+            ///
+            /// - Parameters:
+            ///   - folder:
+            ///   - machine:
+            ///   - open:
+            ///   - parent: the agent it's a session of (handle)
+            internal init(
+                folder: Swift.String? = nil,
+                machine: Swift.String? = nil,
+                open: Swift.Bool? = nil,
+                parent: Swift.String? = nil
+            ) {
+                self.folder = folder
+                self.machine = machine
+                self.open = open
+                self.parent = parent
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case folder
+                case machine
+                case open
+                case parent
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SignIn`.
+        internal struct SignIn: Codable, Hashable, Sendable {
+            /// a machine whose node runs the integration
+            ///
+            /// - Remark: Generated from `#/components/schemas/SignIn/machine`.
+            internal var machine: Swift.String
+            /// seconds to wait for the node to make the link
+            ///
+            /// - Remark: Generated from `#/components/schemas/SignIn/wait`.
+            internal var wait: Swift.Double?
+            /// Creates a new `SignIn`.
+            ///
+            /// - Parameters:
+            ///   - machine: a machine whose node runs the integration
+            ///   - wait: seconds to wait for the node to make the link
+            internal init(
+                machine: Swift.String,
+                wait: Swift.Double? = nil
+            ) {
+                self.machine = machine
+                self.wait = wait
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case machine
+                case wait
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SignInOut`.
+        internal struct SignInOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SignInOut/message`.
+            internal var message: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SignInOut/request_id`.
+            internal var requestId: Swift.Int
+            /// queued | running | done | failed | cancelled
+            ///
+            /// - Remark: Generated from `#/components/schemas/SignInOut/status`.
+            internal var status: Swift.String
+            /// the link to open (once the node has made it)
+            ///
+            /// - Remark: Generated from `#/components/schemas/SignInOut/url`.
+            internal var url: Swift.String?
+            /// Creates a new `SignInOut`.
+            ///
+            /// - Parameters:
+            ///   - message:
+            ///   - requestId:
+            ///   - status: queued | running | done | failed | cancelled
+            ///   - url: the link to open (once the node has made it)
+            internal init(
+                message: Swift.String? = nil,
+                requestId: Swift.Int,
+                status: Swift.String,
+                url: Swift.String? = nil
+            ) {
+                self.message = message
+                self.requestId = requestId
+                self.status = status
+                self.url = url
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case message
+                case requestId = "request_id"
+                case status
+                case url
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/StartUpload`.
         internal struct StartUpload: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/StartUpload/mime`.
@@ -4763,6 +4946,102 @@ extension Components {
                 case mime
                 case sha256
                 case size
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/StatusCountsOut`.
+        internal struct StatusCountsOut: Codable, Hashable, Sendable {
+            /// the bytes this workspace's files use
+            ///
+            /// - Remark: Generated from `#/components/schemas/StatusCountsOut/bytes_stored`.
+            internal var bytesStored: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/StatusCountsOut/files`.
+            internal var files: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/StatusCountsOut/open_jobs`.
+            internal var openJobs: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/StatusCountsOut/open_notes`.
+            internal var openNotes: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/StatusCountsOut/versions`.
+            internal var versions: Swift.Int
+            /// Creates a new `StatusCountsOut`.
+            ///
+            /// - Parameters:
+            ///   - bytesStored: the bytes this workspace's files use
+            ///   - files:
+            ///   - openJobs:
+            ///   - openNotes:
+            ///   - versions:
+            internal init(
+                bytesStored: Swift.Int,
+                files: Swift.Int,
+                openJobs: Swift.Int,
+                openNotes: Swift.Int,
+                versions: Swift.Int
+            ) {
+                self.bytesStored = bytesStored
+                self.files = files
+                self.openJobs = openJobs
+                self.openNotes = openNotes
+                self.versions = versions
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case bytesStored = "bytes_stored"
+                case files
+                case openJobs = "open_jobs"
+                case openNotes = "open_notes"
+                case versions
+            }
+        }
+        /// Core and this workspace: its version, where files are kept, and counts.
+        ///
+        /// - Remark: Generated from `#/components/schemas/StatusOut`.
+        internal struct StatusOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/StatusOut/api`.
+            internal var api: Swift.String
+            /// - Remark: Generated from `#/components/schemas/StatusOut/counts`.
+            internal var counts: Components.Schemas.StatusCountsOut
+            /// sqlite | postgres
+            ///
+            /// - Remark: Generated from `#/components/schemas/StatusOut/database`.
+            internal var database: Swift.String
+            /// local | s3
+            ///
+            /// - Remark: Generated from `#/components/schemas/StatusOut/storage`.
+            internal var storage: Swift.String
+            /// - Remark: Generated from `#/components/schemas/StatusOut/time`.
+            internal var time: Swift.String
+            /// - Remark: Generated from `#/components/schemas/StatusOut/version`.
+            internal var version: Swift.String
+            /// Creates a new `StatusOut`.
+            ///
+            /// - Parameters:
+            ///   - api:
+            ///   - counts:
+            ///   - database: sqlite | postgres
+            ///   - storage: local | s3
+            ///   - time:
+            ///   - version:
+            internal init(
+                api: Swift.String,
+                counts: Components.Schemas.StatusCountsOut,
+                database: Swift.String,
+                storage: Swift.String,
+                time: Swift.String,
+                version: Swift.String
+            ) {
+                self.api = api
+                self.counts = counts
+                self.database = database
+                self.storage = storage
+                self.time = time
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case api
+                case counts
+                case database
+                case storage
+                case time
+                case version
             }
         }
         /// A folder or file on a node that's published into a thread whenever it changes.
@@ -4842,6 +5121,10 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/SyncOut`.
         internal struct SyncOut: Codable, Hashable, Sendable {
+            /// DELETE …/syncs/{id} stops it
+            ///
+            /// - Remark: Generated from `#/components/schemas/SyncOut/id`.
+            internal var id: Swift.String?
             /// - Remark: Generated from `#/components/schemas/SyncOut/path`.
             internal var path: Swift.String
             /// - Remark: Generated from `#/components/schemas/SyncOut/paused`.
@@ -4849,16 +5132,20 @@ extension Components {
             /// Creates a new `SyncOut`.
             ///
             /// - Parameters:
+            ///   - id: DELETE …/syncs/{id} stops it
             ///   - path:
             ///   - paused:
             internal init(
+                id: Swift.String? = nil,
                 path: Swift.String,
                 paused: Swift.Bool
             ) {
+                self.id = id
                 self.path = path
                 self.paused = paused
             }
             internal enum CodingKeys: String, CodingKey {
+                case id
                 case path
                 case paused
             }
@@ -5262,6 +5549,30 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/VersionOut/link`.
             internal var link: Components.Schemas.LinkOut?
+            /// render details and the like, as the publisher gave them
+            ///
+            /// - Remark: Generated from `#/components/schemas/VersionOut/meta`.
+            internal struct MetaPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `MetaPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// render details and the like, as the publisher gave them
+            ///
+            /// - Remark: Generated from `#/components/schemas/VersionOut/meta`.
+            internal var meta: Components.Schemas.VersionOut.MetaPayload?
             /// - Remark: Generated from `#/components/schemas/VersionOut/notes`.
             internal var notes: Swift.Int?
             /// - Remark: Generated from `#/components/schemas/VersionOut/number`.
@@ -5272,6 +5583,101 @@ extension Components {
             internal var pageUrl: Swift.String?
             /// - Remark: Generated from `#/components/schemas/VersionOut/renditions`.
             internal var renditions: [Components.Schemas.RenditionOut]
+            /// where it came from (the project, the render)
+            ///
+            /// - Remark: Generated from `#/components/schemas/VersionOut/source`.
+            internal struct SourcePayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `SourcePayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// where it came from (the project, the render)
+            ///
+            /// - Remark: Generated from `#/components/schemas/VersionOut/source`.
+            internal var source: Components.Schemas.VersionOut.SourcePayload?
+            /// Resolve's tracks and markers, for a timeline's strip
+            ///
+            /// - Remark: Generated from `#/components/schemas/VersionOut/timeline`.
+            internal struct TimelinePayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/VersionOut/timeline/value1`.
+                internal struct Value1Payload: Codable, Hashable, Sendable {
+                    /// A container of undocumented properties.
+                    internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                    /// Creates a new `Value1Payload`.
+                    ///
+                    /// - Parameters:
+                    ///   - additionalProperties: A container of undocumented properties.
+                    internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                        self.additionalProperties = additionalProperties
+                    }
+                    internal init(from decoder: any Swift.Decoder) throws {
+                        additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                    }
+                    internal func encode(to encoder: any Swift.Encoder) throws {
+                        try encoder.encodeAdditionalProperties(additionalProperties)
+                    }
+                }
+                /// - Remark: Generated from `#/components/schemas/VersionOut/timeline/value1`.
+                internal var value1: Components.Schemas.VersionOut.TimelinePayload.Value1Payload?
+                /// - Remark: Generated from `#/components/schemas/VersionOut/timeline/value2`.
+                internal var value2: [OpenAPIRuntime.OpenAPIValueContainer]?
+                /// Creates a new `TimelinePayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                ///   - value2:
+                internal init(
+                    value1: Components.Schemas.VersionOut.TimelinePayload.Value1Payload? = nil,
+                    value2: [OpenAPIRuntime.OpenAPIValueContainer]? = nil
+                ) {
+                    self.value1 = value1
+                    self.value2 = value2
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self.value1 = try .init(from: decoder)
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self.value2 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
+                        [
+                            self.value1,
+                            self.value2
+                        ],
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
+                        self.value2
+                    ])
+                    try self.value1?.encode(to: encoder)
+                }
+            }
+            /// Resolve's tracks and markers, for a timeline's strip
+            ///
+            /// - Remark: Generated from `#/components/schemas/VersionOut/timeline`.
+            internal var timeline: Components.Schemas.VersionOut.TimelinePayload?
             /// Creates a new `VersionOut`.
             ///
             /// - Parameters:
@@ -5280,30 +5686,39 @@ extension Components {
             ///   - createdAt:
             ///   - id:
             ///   - link: where it opens elsewhere, for a button on its card: a design's claude.ai page (Open in Claude)
+            ///   - meta: render details and the like, as the publisher gave them
             ///   - notes:
             ///   - number:
             ///   - pageUrl: a page (HTML): where it opens, sandboxed
             ///   - renditions:
+            ///   - source: where it came from (the project, the render)
+            ///   - timeline: Resolve's tracks and markers, for a timeline's strip
             internal init(
                 by: Swift.String? = nil,
                 caption: Swift.String? = nil,
                 createdAt: Swift.String,
                 id: Swift.String,
                 link: Components.Schemas.LinkOut? = nil,
+                meta: Components.Schemas.VersionOut.MetaPayload? = nil,
                 notes: Swift.Int? = nil,
                 number: Swift.Int,
                 pageUrl: Swift.String? = nil,
-                renditions: [Components.Schemas.RenditionOut]
+                renditions: [Components.Schemas.RenditionOut],
+                source: Components.Schemas.VersionOut.SourcePayload? = nil,
+                timeline: Components.Schemas.VersionOut.TimelinePayload? = nil
             ) {
                 self.by = by
                 self.caption = caption
                 self.createdAt = createdAt
                 self.id = id
                 self.link = link
+                self.meta = meta
                 self.notes = notes
                 self.number = number
                 self.pageUrl = pageUrl
                 self.renditions = renditions
+                self.source = source
+                self.timeline = timeline
             }
             internal enum CodingKeys: String, CodingKey {
                 case by
@@ -5311,10 +5726,13 @@ extension Components {
                 case createdAt = "created_at"
                 case id
                 case link
+                case meta
                 case notes
                 case number
                 case pageUrl = "page_url"
                 case renditions
+                case source
+                case timeline
             }
         }
         /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut`.

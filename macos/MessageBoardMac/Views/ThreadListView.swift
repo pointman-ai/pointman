@@ -13,6 +13,7 @@ struct ThreadListView: View {
     @State private var channel: Channel?
     @State private var threads: [ForumThread] = []
     @State private var hasMore = false
+    @State private var nextPage: String?
     @State private var loaded = false
     @State private var failure: LoadFailure?
     @FocusState private var listFocused: Bool
@@ -126,12 +127,12 @@ struct ThreadListView: View {
             channel = try await ch
             let p = try await page
             let fresh = Set(p.threads.map(\.id))
-            let older = threads.filter { !fresh.contains($0.id) && ($0.lastPostId ?? 0) < (p.threads.last?.lastPostId ?? 0) }
+            let older = threads.filter { !fresh.contains($0.id) && $0.lastPostAt < (p.threads.last?.lastPostAt ?? 0) }
             let merged = p.threads + older
             if merged != threads { threads = merged }
             model.channelCache[channelId] = merged
-            model.prefetch(threads: merged.filter { $0.unread > 0 }.map { ($0.id, $0.lastPostId) })
-            if !loaded { hasMore = p.hasMore }
+            model.prefetch(threads: merged.filter { $0.unread > 0 }.map { ($0.id, $0.lastPostAt) })
+            if !loaded { hasMore = p.hasMore; nextPage = p.next }
             loaded = true
             failure = nil
             api.prefetchImages(threads.prefix(30).map { ($0.attachments.first?.thumb, 240) })
@@ -139,18 +140,19 @@ struct ThreadListView: View {
     }
 
     private func loadMore() async {
-        guard let api = model.api, let last = threads.last?.lastPostId else { return }
-        if let page = try? await api.threads(in: channelId, before: last) {
+        guard let api = model.api, let after = nextPage else { return }
+        if let page = try? await api.threads(in: channelId, after: after) {
             threads += page.threads.filter { t in !threads.contains { $0.id == t.id } }
             hasMore = page.hasMore
+            nextPage = page.next
         } else {
             hasMore = false
         }
     }
 
     private func markAllRead() async {
-        guard let api = model.api, let newest = threads.compactMap(\.lastPostId).max() else { return }
-        try? await api.markRead(channel: channelId, upTo: newest)
+        guard let api = model.api else { return }
+        try? await api.markChannelRead(channelId)
         await load()
         await model.refreshBoard()
     }
@@ -310,7 +312,7 @@ struct InboxListView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             if loaded, let failure { StaleBanner(failure: failure) { await load() } }
         }
-        .onChange(of: model.changeEtag) { _, _ in Task { await load() } }
+        .onChange(of: model.boardRev) { _, _ in Task { await load() } }
         .onChange(of: active) { _, now in if now == .key { Task { await load() } } }
         .onReceive(NotificationCenter.default.publisher(for: .refresh)) { _ in Task { await load() } }
         .onAppear {
@@ -460,7 +462,7 @@ struct NeedsYouListView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             if loaded, let failure { StaleBanner(failure: failure) { await load() } }
         }
-        .onChange(of: model.changeEtag) { _, _ in Task { await load() } }
+        .onChange(of: model.boardRev) { _, _ in Task { await load() } }
         .onReceive(NotificationCenter.default.publisher(for: .refresh)) { _ in Task { await load() } }
         .onAppear {
             Perf.start("needs-you")

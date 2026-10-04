@@ -3,8 +3,8 @@ import SwiftUI
 // Machines and their nodes (James's words, thread 1777 [1798]): a machine is the computer, and a
 // node is what runs agents on it. Core lists them on API v1 (GET /v1/workspaces/{ws}/nodes): the
 // Python node, and nodes on the stream (docs/dev/stream.md; boardsmith's Rust node), which take
-// over jobs one kind at a time, so a machine's row says which node does what. A core without v1
-// leaves the Python nodes from /api/status. Shared with the Mac.
+// over jobs one kind at a time, so a machine's row says which node does what. The Python node's
+// heartbeat (publishing, disk) comes in the same list (V1Models.status). Shared with the Mac.
 
 /// One node, as core knows it.
 struct NodeInfo: Codable, Identifiable, Hashable {
@@ -35,9 +35,9 @@ struct MachineNodes: Identifiable {
 }
 
 enum Nodes {
-    /// Every machine with its nodes: core's list where it has one, with the Python nodes from
-    /// /api/status added if core's list leaves them out. Machines keep /api/status's order (most
-    /// recently seen first); a machine only core's list knows comes after.
+    /// Every machine with its nodes: core's list, with the Python nodes' heartbeats (`status.agents`)
+    /// added if the list leaves them out. Machines with a Python node come first, most recently seen
+    /// first; a machine with only other nodes comes after.
     static func machines(status: ServerStatus?, nodes listed: [NodeInfo]?) -> [MachineNodes] {
         let agents = status?.agents ?? []
         var order: [String] = []
@@ -72,7 +72,7 @@ enum Nodes {
                         kinds: stream ? (n.kinds ?? []) : nil, online: n.online, lastSeen: BoardV1.seconds(n.lastSeenAt))
     }
 
-    /// The Python node, from its heartbeat in /api/status.
+    /// The Python node, from its heartbeat.
     static func node(_ a: AgentStatus) -> NodeInfo {
         NodeInfo(node: a.name, machine: machine(of: a), version: a.info.version, via: "http",
                  online: a.online, lastSeen: a.lastSeen)

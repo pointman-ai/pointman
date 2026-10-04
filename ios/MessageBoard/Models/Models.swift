@@ -81,28 +81,6 @@ struct Asset: Codable, Hashable, Identifiable {
     var parentPath: String { path.split(separator: "/").dropLast().joined(separator: "/") }
 }
 
-struct FeedItem: Codable, Hashable, Identifiable {
-    let asset: Asset
-    let version: Version
-    var id: Int { version.id }
-}
-
-struct FeedPage: Codable {
-    let items: [FeedItem]
-    let next: String?
-}
-
-struct Project: Codable, Hashable, Identifiable {
-    let slug: String
-    let name: String
-    let createdAt: Double
-    let updatedAt: Double
-    let assetCount: Int
-    let kinds: [String: Int]
-    let coverUrl: String?
-    var id: String { slug }
-}
-
 struct NoteAsset: Codable, Hashable {
     let title: String
     let kind: String
@@ -179,6 +157,9 @@ struct ReviewRequest: Codable, Hashable, Identifiable {
     }
 }
 
+/// Core and the machines (GET /v1/workspaces/{ws}/status and …/nodes; V1Models.status): core's
+/// version and storage, the workspace's counts, each Python node's heartbeat as `agents`
+/// (publishing, disk), and every node.
 struct ServerStatus: Codable {
     struct Server: Codable { let version: String; let storage: String; let time: Double }
     struct Counts: Codable {
@@ -191,6 +172,7 @@ struct ServerStatus: Codable {
     let server: Server
     let agents: [AgentStatus]
     let counts: Counts
+    var nodes: [NodeInfo]? = nil
 }
 
 struct AgentStatus: Codable, Identifiable {
@@ -226,11 +208,10 @@ struct AgentInfo: Codable {
     let diskFreeGb: Double?
     let queue: Queue?
     let failures: [Failure]?
-    let resolve: ResolveStatus?
-    let lastScan: Double?
-    let lastError: String?
 }
 
+/// What Resolve is doing on a machine: the latest status its node sent, from the integrations list
+/// (API.resolve(on:)).
 struct ResolveStatus: Codable {
     struct Timeline: Codable {
         let name: String
@@ -325,21 +306,6 @@ struct NoteBody: Encodable {
 struct NotePatchBody: Encodable {
     var body: String? = nil
     var resolved: Bool? = nil
-}
-
-struct RequestBody: Encodable {
-    let kind: String
-    let params: [String: JSONValue]
-}
-
-struct CancelBody: Encodable {
-    let status = "cancelled"
-}
-
-struct PushRegisterBody: Encodable {
-    let token: String
-    let deviceName: String
-    let environment: String
 }
 
 // MARK: - JSON values of unknown shape (meta, params, results)

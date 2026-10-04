@@ -132,8 +132,6 @@ struct VaultLogEntry: Codable, Hashable, Identifiable {
     let at: Double
 }
 
-struct VaultList: Codable { let items: [VaultItem] }
-
 struct VaultRevoked: Codable { let ok: Bool; let savedAt: [String] }
 
 struct Sync: Codable, Hashable, Identifiable {
@@ -190,6 +188,8 @@ struct ThreadPin: Codable, Hashable, Identifiable {
 struct ThreadPage: Codable {
     let threads: [ForumThread]
     let hasMore: Bool
+    /// where the next page starts (API v1's cursor)
+    var next: String? = nil
 }
 
 struct ThreadDetail: Codable {
@@ -227,7 +227,7 @@ struct Attachment: Codable, Hashable {
     }
 }
 
-/// One file posted in a thread (GET /api/threads/{id}/attachments): what swiping pages over.
+/// One file posted in a thread (GET /v1/workspaces/{ws}/threads/{thr}/files): what swiping pages over.
 struct ThreadMedia: Codable, Hashable, Identifiable {
     let messageId: Int
     let asset: Asset
@@ -258,7 +258,7 @@ struct MemberSession: Codable, Hashable {
     var folder: String { cwd.map { ($0 as NSString).lastPathComponent } ?? "?" }
 }
 
-/// Someone to suggest after "@" (GET /api/mention-candidates): whether they'd answer now, and
+/// Someone to suggest after "@" (GET /v1/workspaces/{ws}/available): whether they'd answer now, and
 /// when they were last active in this thread, this board, or anywhere.
 struct MentionCandidate: Codable, Hashable, Identifiable {
     let id: Int
@@ -298,12 +298,9 @@ struct MentionCandidate: Codable, Hashable, Identifiable {
     }
 }
 
-struct MentionCandidatePage: Codable {
-    let members: [MentionCandidate]
-}
-
-/// A command a post can start with ("/spawn …"), from GET /api/commands: its usage line and its
-/// arguments in order, each with what it can be right now (types, machines, agents to despawn).
+/// A command a post can start with ("/spawn …"), from GET /v1/workspaces/{ws}/commands: its usage
+/// line and its arguments in order, each with what it can be right now (types, machines, agents to
+/// despawn).
 struct BoardCommand: Codable, Hashable, Identifiable {
     struct Arg: Codable, Hashable {
         let name: String
@@ -324,14 +321,6 @@ struct BoardCommand: Codable, Hashable, Identifiable {
     let summary: String
     let args: [Arg]
     var id: String { name }
-}
-
-struct BoardCommandPage: Codable {
-    let commands: [BoardCommand]
-}
-
-struct ThreadMediaPage: Codable {
-    let items: [ThreadMedia]
 }
 
 struct Reaction: Codable, Hashable {
@@ -356,16 +345,32 @@ struct Message: Codable, Hashable, Identifiable {
     let lastReplyAt: Double?
     let attachments: [Attachment]
     let attachmentCount: Int
-    let reactions: [Reaction]
+    var reactions: [Reaction]
     let mentions: [String]
     var title: String? = nil          // a thread's first post: the thread's title
-    var channelTitle: String? = nil   // only from /api/assets/{id}/messages
+    var channelTitle: String? = nil   // only on the posts a file is on (API.assetMessages)
     var machine: String? = nil        // the computer an agent posted it from ("Mac", "PC")
     /// an agent's question with options, answered with a tap (Support/DecisionCard.swift)
     var decision: Decision? = nil
 
     var date: Date { Date(timeIntervalSince1970: createdAt) }
     var isDailies: Bool { kind == "dailies" }
+
+    /// This post with your reaction put on or taken off (core answers a reaction with no post).
+    func reacting(_ emoji: String, on: Bool, as handle: String) -> Message {
+        var m = self
+        var list = reactions
+        if let i = list.firstIndex(where: { $0.emoji == emoji }) {
+            let r = list[i]
+            let handles = on ? r.handles + [handle] : r.handles.filter { $0 != handle }
+            if handles.isEmpty && !on { list.remove(at: i) }
+            else { list[i] = Reaction(emoji: emoji, count: max(0, r.count + (on ? 1 : -1)), handles: handles, mine: on) }
+        } else if on {
+            list.append(Reaction(emoji: emoji, count: 1, handles: [handle], mine: true))
+        }
+        m.reactions = list
+        return m
+    }
 }
 
 /// A decision an agent asked for: 2–4 short options numbered from 1, its pick, and who decides
@@ -413,7 +418,7 @@ struct DecisionAnswer: Codable, Hashable {
     let messageId: Int?
 }
 
-/// Something waiting on you (GET /api/needs-you): a decision for you, or an agent's question that
+/// Something waiting on you (GET /v1/workspaces/{ws}/needs-you): a decision for you, or an agent's question that
 /// @mentions you and you haven't replied to since. Done takes it off the list.
 struct NeedsYouItem: Codable, Hashable, Identifiable {
     let kind: String                 // decision | question
@@ -432,7 +437,7 @@ struct ChannelBrief: Codable, Hashable {
 
 struct NeedsYouPage: Codable { let items: [NeedsYouItem] }
 
-/// POST /api/messages/{id}/answer: your reply in the thread, and the decision as it is now.
+/// Answering a decision (POST …/posts/{post}/answer): your reply in the thread, and the decision as it is now.
 struct AnswerResult: Codable {
     let reply: Message
     let decision: Decision?
@@ -478,15 +483,17 @@ struct AgentRun: Codable, Hashable, Identifiable {
     }
 }
 
-/// Someone's profile (GET /api/members/{handle}/profile): who they are, what they've been up to,
-/// and their posts you can see, newest first.
-struct MemberProfile: Decodable {
+/// Someone's profile (GET /v1/workspaces/{ws}/members/{handle}): who they are, what they've been
+/// up to, and a page of their posts you can see, newest first.
+struct MemberProfile {
     let member: Member
     let stats: Stats
     let posts: [ProfilePost]
-    let hasMore: Bool
+    /// where the next page starts (API v1's cursor); nil: there's no more
+    let next: String?
+    var hasMore: Bool { next != nil }
 
-    struct Stats: Decodable {
+    struct Stats {
         let posts: Int
         let threads: Int
         let firstPostAt: Double?
@@ -500,22 +507,12 @@ struct MemberProfile: Decodable {
     }
 }
 
-struct ProfilePost: Decodable, Identifiable {
+struct ProfilePost: Identifiable {
     let message: Message
     let threadId: Int
     let threadTitle: String?
     let channel: String?        // nil: a DM
     var id: Int { message.id }
-}
-
-struct MessagePage: Codable {
-    let messages: [Message]
-    let hasMore: Bool
-}
-
-struct ThreadPayload: Codable {
-    let root: Message
-    let replies: [Message]
 }
 
 struct InboxItem: Codable, Hashable, Identifiable {
@@ -533,12 +530,8 @@ struct InboxPage: Codable {
     let unread: Int
 }
 
-struct SignInBody: Encodable {
-    let machine: String
-    let wait: Double
-}
-
-/// POST /api/integrations/{id}/sign-in: the node's request, and the link to open once it's made.
+/// Signing in to an integration on a machine (API.startSignIn): the node's request, and the link to
+/// open once it's made.
 struct SignInStart: Codable {
     let requestId: Int
     let status: String
@@ -546,18 +539,13 @@ struct SignInStart: Codable {
     let url: String?
 }
 
-struct AnswerBody: Encodable {
-    let choice: Int?
-    let text: String?
-}
-
 struct ReactionResult: Codable {
     let on: Bool
     let message: Message
 }
 
-/// GET /api/search: the posts that match, best first, the threads they're in (in the same order,
-/// each with its matching posts' ids; nil from an older server) and files by name.
+/// Search (GET /v1/workspaces/{ws}/search): the posts that match, best first, the threads they're in
+/// (in the same order, each with its matching posts' ids) and files by name.
 struct SearchResults: Codable {
     let messages: [Message]
     var threads: [SearchThread]? = nil
@@ -571,87 +559,12 @@ struct SearchThread: Codable, Hashable {
     let postIds: [Int]
 }
 
-/// GET /api/changes: badges, per-channel revisions and the Mac, returned as soon as they change.
-struct Changes: Codable {
-    let etag: String
-    let channels: [ChannelChange]
-    let inboxUnread: Int
-    let dailiesNew: Int?
-    let openRequests: Int
-    let openNotes: Int
-    let macOnline: Bool
-    /// open decisions and questions waiting on you (GET /api/needs-you)
-    var needsYou: Int? = nil
-}
-
-struct ChannelChange: Codable, Hashable {
-    let id: Int
-    let unread: Int
-    let mentions: Int
-    let lastMessageId: Int?
-    let rev: String
-}
-
-struct UploadStart: Codable {
-    let exists: Bool
-    let id: String?
-    let received: Int?
-    // direct uploads (S3 storage): PUT each part straight to its presigned URL
-    var mode: String? = nil
-    var partSize: Int? = nil
-    var partCount: Int? = nil
-    var parts: [UploadPart]? = nil
-}
-
-struct UploadPart: Codable {
-    let number: Int
-    let url: String
-}
-
-struct UploadProgress: Codable {
-    let received: Int
-}
-
 struct CreatedAttachment: Codable {
     let id: Int
     let versionId: Int
 }
 
 // MARK: - request bodies
-
-struct MessageBody: Encodable {
-    struct Ref: Encodable { let assetId: Int; let versionId: Int? }
-    let body: String
-    let threadId: Int?
-    let attachments: [Ref]
-}
-
-struct ReadBody: Encodable { let messageId: Int }
-struct ThreadReadBody: Encodable { let messageId: Int? }
-struct NewThreadBody: Encodable {
-    let title: String
-    let body: String
-    let attachments: [MessageBody.Ref]
-}
-struct RenameBody: Encodable { let title: String }
-struct SyncBody: Encodable {
-    let path: String
-    let channelId: Int?
-    let threadId: Int?
-    let title: String?
-    let includeExisting: Bool
-}
-struct ReactionBody: Encodable { let emoji: String }
-struct DMBody: Encodable { let handle: String }
-struct ChannelBody: Encodable { let name: String; let topic: String? }
-struct EditBody: Encodable { let body: String }
-struct UploadStartBody: Encodable {
-    let sha256: String
-    let size: Int
-    let mime: String
-    var direct = true
-    var partSize: Int? = 5 * 1024 * 1024
-}
 
 struct FileBody: Encodable {
     let role: String
@@ -662,10 +575,4 @@ struct FileBody: Encodable {
     let width: Int?
     let height: Int?
     let duration: Double?
-}
-
-struct AttachmentUploadBody: Encodable {
-    let name: String
-    let kind: String
-    let files: [FileBody]
 }

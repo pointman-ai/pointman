@@ -165,7 +165,8 @@ enum Integrations {
         return failing.isEmpty ? nil : "Not working on " + failing.joined(separator: ", ")
     }
 
-    /// Where to ask for a sign-in link, for one that signs in per person (Spacesheep), else nil.
+    /// Where to ask for a sign-in link (POST /v1/workspaces/{ws}/integrations/{id}/sign-in), for one
+    /// that signs in per person (Spacesheep), else nil.
     static func signInPath(_ i: BoardV1.Integration) -> String? {
         i.detail?.additionalProperties.value["sign_in"] as? String
     }
@@ -271,8 +272,8 @@ struct IntegrationRow: View {
                 }
             }
             Spacer(minLength: Space.s)
-            if let path = Integrations.signInPath(integration), !Integrations.signInMachines(integration).isEmpty {
-                signIn(path)
+            if Integrations.signInPath(integration) != nil, !Integrations.signInMachines(integration).isEmpty {
+                signIn
             }
             if let manage {
                 Button(integration.state == "not_connected" ? "Connect…" : "Repos…", action: manage)
@@ -332,29 +333,29 @@ struct IntegrationRow: View {
 
     /// Sign In: on the one machine running it, or a choice of them. The node makes the link, which
     /// opens in the browser; the page it ends on says how it went.
-    @ViewBuilder private func signIn(_ path: String) -> some View {
+    @ViewBuilder private var signIn: some View {
         let machines = Integrations.signInMachines(integration)
         if signingIn {
             ProgressView().controlSize(.small)
         } else if machines.count == 1 {
-            Button("Sign In") { Task { await start(path, on: machines[0]) } }
+            Button("Sign In") { Task { await start(on: machines[0]) } }
                 .buttonStyle(.borderless)
                 .accessibilityLabel("Sign in to \(integration.name)")
         } else {
             Menu("Sign In") {
-                ForEach(machines, id: \.self) { m in Button("On \(m)") { Task { await start(path, on: m) } } }
+                ForEach(machines, id: \.self) { m in Button("On \(m)") { Task { await start(on: m) } } }
             }
             .menuStyle(.button).buttonStyle(.borderless).fixedSize()
             .accessibilityLabel("Sign in to \(integration.name)")
         }
     }
 
-    private func start(_ path: String, on machine: String) async {
+    private func start(on machine: String) async {
         guard let api = model.api else { return }
         signingIn = true
         defer { signingIn = false }
         do {
-            let started = try await api.startSignIn(path, machine: machine)
+            let started = try await api.startSignIn(integration.id, machine: machine)
             if let link = started.url.flatMap(URL.init(string:)) {
                 signInProblem = nil
                 openURL(link)
