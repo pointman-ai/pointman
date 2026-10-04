@@ -205,6 +205,49 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "channel-after-reply")
     }
 
+    /// A long reply, typed on the keyboard and sent, leaves the box empty (James on the iPad, 1018
+    /// [2073]: it sent, but its text stayed in the box). Longer than the box's six lines, ending on a
+    /// word the keyboard is still suggesting for.
+    func testLongReplyEmptiesTheBox() throws { try longReply() }
+
+    /// The same, with the app putting the sent text back into the field the way the keyboard did on
+    /// James's iPad (-ComposerLeftovers): the box still ends up empty.
+    func testLongReplyEmptiesTheBoxWhenTheKeyboardPutsItBack() throws { try longReply(["-ComposerLeftovers", "YES"]) }
+
+    private func longReply(_ args: [String] = []) throws {
+        let made = try api(try v1("channels/ch_1/threads"), ["title": "Long \(stamp())", "text": "Somewhere to reply"])
+        let thread = try XCTUnwrap((made["id"] as? String)?.split(separator: "_").last.map(String.init))
+        let app = try launch(["-DailiesThread", thread] + args)
+        let composer = app.textFields["composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        composer.tap()
+        let words = "So the goal is a singular syntax that we can use to define and track projects, and the syntax "
+            + "that powers our native project management features. Please research the theory and concepts behind "
+            + "good project management tracking that informs the designs behind successful apps like Linear, and "
+            + "what they don't do well that we could do better. Consider that we want to support a variety of work "
+            + "types, from creatives to engineers, and build something truly amazing and useful"
+        composer.typeText(words)
+        // the last word by its keys, as a person types, so the keyboard predicts as it goes
+        for key in ["return", "W", "e"] {
+            let k = app.keyboards.keys[key].exists ? app.keyboards.keys[key] : app.keyboards.buttons[key]
+            XCTAssertTrue(k.waitForExistence(timeout: 3), "key \(key)")
+            k.tap()
+        }
+        shot(app, "long-reply-typed")
+        app.buttons["send"].tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'truly amazing and useful'")).firstMatch
+            .waitForExistence(timeout: 10), "the reply is in the thread")
+        for _ in 0..<4 {                     // and the box stays empty, not just for a moment
+            let value = composer.value as? String ?? ""
+            XCTAssertTrue(value.isEmpty || value == "Reply", "the box still has: \(value.suffix(60))")
+            sleep(1)
+        }
+        shot(app, "long-reply-sent")
+        // the next reply starts in an empty box
+        app.typeText("Next one")
+        XCTAssertEqual(app.textFields["composer"].value as? String, "Next one")
+    }
+
     func testAssetLinkInAThreadOpensFile() throws {
         let asset = env["DAILIES_IMAGE"] ?? "2"
         let title = "Link \(stamp())"

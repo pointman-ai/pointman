@@ -536,7 +536,11 @@ struct Composer: View {
                     .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .padding(.bottom, 4)
                     .accessibilityIdentifier("composer")
-                Button(action: onSend) {
+                Button {
+                    let sent = text
+                    onSend()
+                    if text.isEmpty && focused { KeyboardLeftovers.clear(sent: sent) { text.isEmpty } }
+                } label: {
                     Group {
                         if sending || uploading { ProgressView() } else {
                             Image(systemName: "arrow.up.circle.fill").font(.system(size: 28))
@@ -581,6 +585,51 @@ struct Composer: View {
         }
     }
 
+}
+
+/// After a send, the reply box's text field must show what the box holds: nothing. The keyboard can
+/// put text back into the field without SwiftUI hearing of it (a word it was still predicting,
+/// dictation), and on James's iPad a sent reply stayed in the box with Send greyed out (thread
+/// 1018 [2073]). So the focused field is checked, as UIKit has it, as the keyboard settles, and
+/// emptied if it still shows text. The field and the keyboard stay as they are.
+enum KeyboardLeftovers {
+    static func clear(sent: String, while empty: @escaping @MainActor () -> Bool) {
+        Task { @MainActor in
+            #if DEBUG
+            // -ComposerLeftovers YES: put back the sent text, as the keyboard did (MessageBoardUITests)
+            if UserDefaults.standard.bool(forKey: "ComposerLeftovers"), let field = focusedField() {
+                field.setText(String(sent.split(separator: "\n", omittingEmptySubsequences: false).dropLast().joined(separator: "\n")))
+            }
+            #endif
+            for wait in [0, 150, 600] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                guard empty(), let field = focusedField(), field.hasText else { continue }
+                field.setText("")
+                Perf.mark("composer: emptied what the keyboard left after a send")
+            }
+        }
+    }
+
+    /// The text field with the keyboard, in this app's key window.
+    @MainActor private static func focusedField() -> (UIView & UITextInput)? {
+        let window = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows).first { $0.isKeyWindow }
+        func search(_ view: UIView) -> (UIView & UITextInput)? {
+            if view.isFirstResponder, let field = view as? (UIView & UITextInput) { return field }
+            for sub in view.subviews { if let found = search(sub) { return found } }
+            return nil
+        }
+        return window.flatMap(search)
+    }
+}
+
+private extension UITextInput where Self: UIView {
+    /// Text set as UIKit's own, with nothing left for the keyboard or Undo to bring back.
+    func setText(_ value: String) {
+        unmarkText()
+        if let view = self as? UITextView { view.text = value } else if let field = self as? UITextField { field.text = value }
+        undoManager?.removeAllActions()
+    }
 }
 
 /// Where a composer is, so "@" can suggest who's been active there.
