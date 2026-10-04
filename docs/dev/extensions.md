@@ -395,6 +395,30 @@ signing in from a session and from the app, calls, refreshing an expired token, 
 once by the right machine, another person's session refused, and no token or code in core's
 database, its log or anything a session sees.
 
+### Publishing the docs through Spacesheep
+
+The developer docs are pages on Spacesheep, so the apps open a doc link as its rendered page
+rather than Markdown on GitHub (James, thread 868 [1922]; the apps' side is loupe's, [1923])
+([`server/docs.py`](../../src/messageboard/server/docs.py),
+[`agent/docs_publish.py`](../../src/messageboard/agent/docs_publish.py)).
+
+- **When:** each push to main that changes `docs/dev` (the GitHub App's `push` event), or
+  `POST /v1/workspaces/{ws}/docs/publish`. Core queues one `docs.publish` job; a newer push while it
+  waits moves it to the newer commit.
+- **Where:** a node running the Spacesheep extension that has chosen to publish: `docs_repo` in
+  its `agent.toml` names a checkout of the repo (off unless set, since publishing runs the repo's
+  `build.py` there: the node has the last word). It clones the checkout at that commit
+  (sharing its objects; the working tree people edit is never touched), runs
+  `docs/dev/tools/build.py`, and stages, uploads and deploys only the pages whose HTML changed, as
+  the owner, through the extension that holds their sign-in. A page's footer dates it by its
+  file's last commit, so an unchanged page is the same bytes.
+- **Every page:** `build.py` builds every Markdown page in `docs/dev` (not only its first ten), links
+  each to the others' published pages (new ones too, by where they'll be), and lists them in
+  `pages.json` with the title, emoji and line each space shows.
+- **What core keeps:** each page's name, source, title, URL, space and hash (`docs_pages`).
+  `GET /v1/workspaces/{ws}/docs` lists them with each source's GitHub URL and its page, so the apps
+  turn a GitHub doc link into the page.
+
 ## The five, day one
 
 | Integration | Kind | Today | First step |
@@ -427,6 +451,9 @@ Everything is built and core is deployed. These steps need James, or a restart h
 4. **Spacesheep** (James, once, from the phone): Settings › Integrations › Spacesheep › Sign in.
    Then give sessions the node's server instead of Claude Code's own:
    `claude mcp add --scope user spacesheep -- ~/.local/bin/mb mcp --server spacesheep`.
+   To have the Mac publish the docs on each push to main that changes them (once the GitHub App is
+   installed on the repo), add `docs_repo = "~/Documents/message-board"` to its `agent.toml`;
+   `POST /v1/workspaces/ws_1/docs/publish` publishes them on asking.
 5. **GitHub** (James, as an App under pointman-ai: thread 868 [1909]): open the one-time link core
    DMs you (`POST /v1/workspaces/ws_1/github/app`) on a computer and tap **Create GitHub App**. Then
    **Install on GitHub** on the page you land on, and pick the repos. Then

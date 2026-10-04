@@ -1,10 +1,13 @@
 """Build the developer docs as HTML pages for Spacesheep:
 
-    uv run --with markdown python docs/dev/tools/build.py [--urls spaces.json] [--out DIR]
+    uv run --with markdown python docs/dev/tools/build.py [--urls spaces.json] [--prefix URL] [--out DIR]
 
 Each Markdown page in docs/dev becomes DIR/<name>/index.html (one space each), and the index of
 them all DIR/index/index.html. urls.json maps a page's name to its published URL so the pages link
-to each other; without it they link by relative path (../<name>/), which works for a local preview.
+to each other; --prefix gives the rest theirs (prefix + name: where they'll be published); without
+either they link by relative path (../<name>/), which works for a local preview. DIR/pages.json
+lists every page built, with what Spacesheep shows for it: the node publishes from it on each push
+to main (agent/docs_publish.py).
 """
 
 from __future__ import annotations
@@ -46,6 +49,32 @@ PAGES = [
      "integrations, multi-user", "Planning the next steps (draft for review)"),
 ]
 TITLES = {name: title for name, title, *_ in PAGES}
+INDEX = ("index", "Message Board developer docs", "📋",
+         "Index of the Message Board developer docs: start-here path, system diagram, every page and a task finder")
+
+
+def more_pages() -> list[tuple[str, str, str, str, str]]:
+    """Pages in docs/dev beyond PAGES (the newer ones: the stream, core, extensions…), each with its
+    first heading as its title and its first paragraph's first sentence as its line."""
+    out = []
+    known = {n for n, *_ in PAGES}
+    for path in sorted(DEV.glob("*.md")):
+        name = path.stem
+        if name in known or name.lower() == "readme":
+            continue
+        text = path.read_text(encoding="utf-8")
+        head = re.search(r"^# (.+)$", text, flags=re.M)
+        title = re.sub(r"[`*]", "", head[1]).strip() if head else name.replace("-", " ").title()
+        para = next((b.strip() for b in re.split(r"\n\s*\n", text)
+                     if b.strip() and not b.lstrip().startswith(("#", "|", "```", "-", ">", "<"))
+                     and not re.match(r"\*\*(Status|Owner|PRD)\b", b.lstrip())), "")   # (a page's status block)
+        para = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", re.sub(r"[`*]", "", " ".join(para.split())))
+        para = re.sub(r"^[A-Z][^:.]{0,48}:\s+", "", para)        # a leading label: "Status:", "James (thread …):"
+        line = re.split(r"(?<=\.)\s", para, maxsplit=1)[0].rstrip(".")
+        line = line if len(line) <= 160 else line[:157].rsplit(" ", 1)[0] + "…"
+        line = line[:1].upper() + line[1:]
+        out.append((name, title, "📄", line, ""))
+    return out
 
 CSS = """
 :root{--bg:#fbfbfc;--surface:#ffffff;--ink:#1c1d21;--muted:#6b6f78;--faint:#9aa0aa;--line:#9aa0aa;
@@ -124,6 +153,13 @@ document.addEventListener('DOMContentLoaded',function(){var b=document.querySele
 b.onclick=function(){var dark=r.dataset.theme?r.dataset.theme==='dark':matchMedia('(prefers-color-scheme: dark)').matches;
 r.dataset.theme=dark?'light':'dark';try{localStorage.setItem(k,r.dataset.theme)}catch(e){}}})})();
 </script>"""
+
+
+def changed_on(path: str) -> str:
+    """The day a file (or folder) last changed in git, so a page rebuilt without changes is the same
+    page, byte for byte (publishing redeploys only what changed); today when git can't say."""
+    out = subprocess.run(["git", "log", "-1", "--format=%cs", "--", path], cwd=REPO, capture_output=True, text=True)
+    return out.stdout.strip() or dt.date.today().isoformat()
 
 
 def repo_files() -> list[str]:
@@ -248,9 +284,9 @@ def page(name: str, title: str, body: str, toc: list[tuple], urls: dict[str, str
     if toc:
         side = '<aside class="toc"><b>On this page</b>' + "".join(
             f'<a class="h{lv}" href="#{hid}">{html.escape(html.unescape(t))}</a>' for lv, hid, t in toc) + "</aside>"
-    when = dt.date.today().isoformat()
+    when = changed_on(f"docs/dev/{source}" if source else "docs/dev")
     foot = (f'Source: <a href="{GITHUB}docs/dev/{source}">docs/dev/{source}</a> · ' if source else "") + \
-        f'Message Board developer docs · built {when}'
+        f'Message Board developer docs · updated {when}'
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(title)} · Message Board docs</title><style>{CSS}</style>{THEME_JS}</head>
@@ -278,7 +314,7 @@ def index_page(urls: dict[str, str], files: list[str], present: dict[str, str]) 
         items = "".join(f"<li>{html.escape(re.sub(r'^\d+[.)]\s*|[`*]', '', h))}</li>" for h in heads)
         cards.append(f'<a class="card" data-ss-id="card-{n}" href="{html.escape(urls.get(n, f"../{n}/"))}"><span class="e">{emoji}</span>'
                      f'<h3>{html.escape(t)}</h3><p>{html.escape(line)}</p><ul>{items}</ul>'
-                     f'<div class="for">{html.escape(who)} · {max(1, round(w / 230))} min read</div></a>')
+                     f'<div class="for">{html.escape(who) + " · " if who else ""}{max(1, round(w / 230))} min read</div></a>')
 
     def u(n: str) -> str:
         return html.escape(urls.get(n, f"../{n}/"))
@@ -328,10 +364,17 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--urls", type=Path, default=DEV / "tools" / "spaces.json",
                     help="each page's published URL (and Spacesheep space); default: the live site")
+    ap.add_argument("--prefix", default="",
+                    help="the published URL of a page not in --urls is this plus its name (e.g. "
+                         "https://spacesheep.dev/@james/message-board-)")
     ap.add_argument("--out", type=Path, default=DEV / "tools" / "out")
     args = ap.parse_args()
+    PAGES.extend(more_pages())
+    TITLES.update({name: title for name, title, *_ in PAGES})
     urls = json.loads(args.urls.read_text()) if args.urls and args.urls.exists() else {}
     urls = {k: v["url"] if isinstance(v, dict) else v for k, v in urls.items()}
+    if args.prefix:
+        urls = {**{n: args.prefix + n for n, *_ in PAGES}, **urls}
     files = repo_files()
     present = {}
     for n, *_ in PAGES:
@@ -348,6 +391,11 @@ def main() -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(index_page(urls, files, present), encoding="utf-8")
     print(f"{'index':13} {'':6}       → {out}")
+    # what was built, for publishing: each page's space shows its title, emoji and line
+    listing = [{"name": INDEX[0], "title": INDEX[1], "emoji": INDEX[2], "description": INDEX[3], "source": None}]
+    listing += [{"name": n, "title": f"Message Board · {t}", "emoji": e, "description": line,
+                 "source": f"docs/dev/{n}.md"} for n, t, e, line, _ in PAGES if n in present]
+    (args.out / "pages.json").write_text(json.dumps(listing, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":

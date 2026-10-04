@@ -92,6 +92,9 @@ class AgentConfig:
     # ["resolve"] moves the Resolve bridge out. Each is a folder <extensions_dir>/<id> with extension.toml
     extensions: list[str] = field(default_factory=list)
     extensions_dir: str = "~/.local/share/message-board/extensions"
+    # a checkout of the repo whose docs this node publishes through Spacesheep (docs_publish.py): off
+    # unless set, since publishing runs the repo's docs/dev/tools/build.py here (the node has the last word)
+    docs_repo: str = ""
 
     # ---------------------------------------------------------------- rules
 
@@ -138,7 +141,7 @@ def load(path: Path = CONFIG_PATH) -> AgentConfig:
     cfg.video = base
     for key in ("stable_seconds", "scan_interval", "notes_file", "min_free_gb", "resolve", "blender", "keep_awake", "dailies",
                 "auto_render_idle_minutes", "upload_parallel", "upload_part_mb", "admin_token", "light_workers",
-                "extensions", "extensions_dir"):
+                "extensions", "extensions_dir", "docs_repo"):
         if key in d:
             setattr(cfg, key, d[key])
     if "ignore" in d:

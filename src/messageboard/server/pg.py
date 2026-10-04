@@ -865,6 +865,20 @@ CREATE TABLE IF NOT EXISTS github_ci (
     conclusion text NOT NULL,
     at double precision NOT NULL
 );
+-- the docs as published pages (docs.py)
+CREATE TABLE IF NOT EXISTS docs_pages (
+    workspace_id bigint NOT NULL,
+    name text NOT NULL,
+    repo text NOT NULL,
+    source text,
+    title text,
+    url text NOT NULL,
+    space text,
+    sha text,
+    commit_sha text,
+    published_at double precision NOT NULL,
+    PRIMARY KEY (workspace_id, name)
+);
 -- the GitHub App (github_app.py): installations a workspace connected, and its one-time links' states
 CREATE TABLE IF NOT EXISTS github_installations (
     id bigint PRIMARY KEY,

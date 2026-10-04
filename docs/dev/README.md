@@ -28,9 +28,11 @@ The Rust node and its crates have READMEs of their own: [`node/`](../../node/REA
 
 The pages are also published as a website on Spacesheep, with a contents sidebar and themed
 diagrams: **[spacesheep.dev/@james/message-board-docs](https://spacesheep.dev/@james/message-board-docs)**
-(the index; one space per page). `tools/spaces.json` maps each page to its URL and space, so a
-rebuild links the live pages to each other. To rebuild it, then redeploy each changed page to its
-space:
+(the index; one space per page). **They publish themselves:** on each push to main that changes
+`docs/dev`, the Mac's node rebuilds them at that commit and redeploys the pages that changed,
+through the Spacesheep integration ([extensions.md](extensions.md#publishing-the-docs-through-spacesheep));
+`POST /v1/workspaces/ws_1/docs/publish` does it on asking. `tools/spaces.json` maps the first pages
+to their URL and space; core keeps the rest. To redraw the diagrams, or preview the pages locally:
 
 ```bash
 python3 docs/dev/tools/diagrams.py                          # redraw docs/dev/diagrams/*.svg

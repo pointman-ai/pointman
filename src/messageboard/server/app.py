@@ -36,7 +36,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_registry, audit, avatars, board, commands, db, decisions, design, github, github_app, mcp_tools, node_binding, oauth, pins, push, registry, routing, search, sessions, skill, spawning, splits, stream, telemetry, usage, v1, vault, waking
+from . import admin, agent_registry, audit, avatars, board, commands, db, decisions, design, docs, github, github_app, mcp_tools, node_binding, oauth, pins, push, registry, routing, search, sessions, skill, spawning, splits, stream, telemetry, usage, v1, vault, waking
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -492,6 +492,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     waking.migrate(_c)          # core waking resident agents (waking.py)
     _c.close()
     github.migrate(db_path)     # repos channels follow, deliveries handled (github.py)
+    docs.migrate(db_path)       # the docs as published pages (docs.py)
     github_app.configure(data_dir)
     github_app.migrate(db_path)  # the GitHub App's installations (github_app.py)
     node_binding.migrate(db_path)     # the machine each node token speaks for (node_binding.py)
@@ -1671,6 +1672,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             # a finished wake keeps no prompt (it can quote posts and DMs): only what it was for
             kept = {k: v for k, v in (db.loads(r["params"], {}) or {}).items() if k in ("run_id", "handle", "thread")}
             conn.execute("UPDATE requests SET params = ? WHERE id = ?", (db.dumps(kept), rid))
+        if r["kind"] == docs.KIND and body.status == "done" and r["status"] != "done":
+            with db.transaction(conn):
+                docs.on_done(conn, conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone())
         if r["parent_id"] or r["kind"] == splits.JOIN or body.status == "cancelled":
             # a part of a render split across machines, its join, or a render cancelled (splits.py)
             with db.transaction(conn):

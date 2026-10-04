@@ -33,6 +33,7 @@ from ..extensions.manifest import load
 from . import vault
 from .client import ServerError
 from .config import AgentConfig
+from .docs_publish import KIND as DOCS, DocsError, DocsPublisher
 from .extensions import wanted
 
 log = logging.getLogger(__name__)
@@ -56,6 +57,8 @@ class McpIntegrations:
                     methods={"oauth.load": partial(self._load, ext_id), "oauth.save": partial(self._save, ext_id)})
             except (ExtensionError, ValueError, OSError) as e:      # not installed, or a bad manifest
                 log.warning("extension %s can't start: %s", ext_id, e)
+        # the developer docs, published through Spacesheep on each push to main (docs_publish.py)
+        self.docs = DocsPublisher(cfg.docs_repo, lambda: self.hosts.get("spacesheep"))
         self.socket_path = Path(socket_path or state_dir / "mcp.sock")
         self.redirect_uri = client.server.rstrip("/") + "/oauth/callback"
         self._who: dict[str, tuple[float, dict]] = {}
@@ -102,10 +105,18 @@ class McpIntegrations:
     # ------------------------------------------------------------ requests from core
 
     def kinds(self) -> list[str]:
-        return ["oauth_start", "oauth_code"] if self.hosts else []
+        if not self.hosts:
+            return []
+        return ["oauth_start", "oauth_code"] + ([DOCS] if self.docs.available() else [])
 
     def handle(self, req: dict, finish: Callable[..., None]) -> None:
         params = req.get("params") or {}
+        if req["kind"] == DOCS:
+            try:
+                finish(req, "done", *self.docs.publish(params))
+            except (DocsError, ExtensionError) as e:
+                finish(req, "failed", f"publishing the docs: {e}")
+            return
         ext_id = str(params.get("extension") or "")
         host = self.hosts.get(ext_id)
         if host is None:

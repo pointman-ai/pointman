@@ -12,7 +12,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from .. import audit, github, github_app
+from .. import audit, docs, github, github_app
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, workspace
 from .conversations import visible
@@ -134,6 +134,8 @@ async def github_hook(request: Request):
                 if event in ("installation", "installation_repositories"):
                     github_app.on_installation(c, event, payload)
                     return 0
+                if event == "push":
+                    docs.on_push(c, payload)           # docs/dev changed on main: publish them (docs.py)
                 return len(github.deliver(c, event, request.headers.get("x-github-delivery"), payload))
         finally:
             c.close()
