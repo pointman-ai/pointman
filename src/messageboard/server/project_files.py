@@ -150,11 +150,10 @@ def cadence_sprint(conn, workspace_id: int, team: str | None, name: str) -> int 
     if not table:
         return None
     cad = syntax.Cadence.from_table(table)
-    head, _, tail = cad.name.partition("{n}")
-    number = name[len(head):len(name) - len(tail)] if name.startswith(head) and name.endswith(tail) else ""
-    if not number.isdigit() or int(number) < 1 or int(number) > 10_000:
+    n = cad.number_in(name)
+    if n is None:
         return None
-    s = cad.sprint(int(number))
+    s = cad.sprint(n)
     return conn.execute("""INSERT INTO sprints (workspace_id, team, name, start, finish, created_at)
                            VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, team, name) DO UPDATE SET
                            start = excluded.start RETURNING id""",
@@ -531,10 +530,7 @@ def export_workspace(conn, workspace_id: int, *, dropped: bool = False) -> tuple
 
 
 def _render_workspace(data: dict, base_text: str | None) -> str:
-    render = getattr(syntax, "render_workspace", None)
-    if render is None:   # until the syntax has its writer: the file as last applied
-        return base_text or ""
-    return render(data, base_text=base_text)
+    return syntax.render_workspace(data, base_text=base_text)
 
 
 def read_workspace(conn, workspace_id: int) -> tuple[str, int]:

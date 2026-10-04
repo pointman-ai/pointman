@@ -62,11 +62,20 @@ def test_a_file_makes_a_project_and_reads_back_the_same(env):  # noqa: F811
     assert epic["owner"] == "scene" and epic["milestone"] == "v1"
     mb = c.get(f"{BASE}/items/MB", headers=james).json()
     assert mb["owner"] == "james" and mb["target"] == "2026-11-01"
+    # a project's goal is its own field; outcome is only how it closed
+    g = put(c, james, out["text"].replace('owner = "@james"', 'owner = "@james"\ngoal = "One board for the work"'),
+            revision=1)
+    assert g.status_code == 200, g.text
+    assert c.get(f"{BASE}/items/MB", headers=james).json()["goal"] == "One board for the work"
+    assert put(c, james, FILE.replace('owner = "@james"', 'owner = "@james"\noutcome = "Ship it"')).status_code == 422
+    c.patch(f"{BASE}/items/MB", json={"goal": None}, headers=james)
+    out = put(c, james, g.json()["text"].replace('goal = "One board for the work"\n', ''), revision=g.json()["revision"]).json()
     # read back: the same text and revision; applying it again changes nothing
+    text, rev = out["text"], out["revision"]
     got = c.get(f"{BASE}/projects/MB/toml", headers=james)
-    assert got.json() == {"project": "MB", "revision": 1, "text": text} and got.headers["ETag"] == "1"
-    again = put(c, james, text, revision=1).json()
-    assert again["operations"] == [] and again["revision"] == 1 and again["text"] == text
+    assert got.json() == {"project": "MB", "revision": rev, "text": text} and got.headers["ETag"] == str(rev)
+    again = put(c, james, text, revision=rev).json()
+    assert again["operations"] == [] and again["revision"] == rev and again["text"] == text
 
 
 def test_editing_the_file_updates_moves_and_drops(env):  # noqa: F811
@@ -208,6 +217,7 @@ def test_the_workspace_file_sets_teams_kinds_and_initiatives(env):  # noqa: F811
         ("team.set", "mb"), ("kind.set", "video"), ("create", "engine-first")}
     got = c.get(f"{BASE}/projects.toml", headers=env["scene"]).json()
     assert got["revision"] == out["revision"] and "[kind.video]" in got["text"]
+    assert got["text"] == out["text"] and got["text"].startswith("# Workspace: James and his agents")
     ini = c.get(f"{BASE}/items", params={"level": "initiative"}, headers=james).json()["items"]
     assert [(i["slug"], i["owner"]) for i in ini] == [("engine-first", "james")]
     # a project in the team, under the initiative: its sprints come from the team's cadence
@@ -236,6 +246,12 @@ def test_the_workspace_file_sets_teams_kinds_and_initiatives(env):  # noqa: F811
                                            '{ name = "Edit", category = "review" }'), revision=rev)
     assert r.status_code == 200, r.text
     assert c.get(f"{BASE}/items/MB-2", headers=james).json()["category"] == "review"
+    # what changes on the board shows in the file: an initiative moved there
+    c.post(f"{BASE}/items/{ini[0]['id']}/moves", json={"to": "active"}, headers=james)
+    got = c.get(f"{BASE}/projects.toml", headers=james).json()
+    assert 'state = "Active"' in got["text"] and got["revision"] == r.json()["revision"] + 1
+    r = put_ws(c, james, got["text"], revision=got["revision"])
+    assert r.status_code == 200 and r.json()["operations"] == []
     # an initiative taken out is dropped
     rev = r.json()["revision"]
     text = r.json()["text"]
