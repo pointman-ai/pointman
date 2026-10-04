@@ -1,0 +1,141 @@
+# GitHub ⇄ the board's project items: how issues, Projects and their fields map onto the projects
+# syntax. A draft until pm's syntax spec lands (thread 2065); the format and the board's side are
+# described at the top of extensions/linear/tracker.toml. Only the GitHub sync reads this file: core's
+# registry reads extension.toml.
+#
+# A GitHub issue's state lives in two places:
+# - on the issue: open or closed, with a reason. This gives done, dropped and the outcome.
+# - on each Project (v2) it's in: that Project's Status field, whose options are free text. This
+#   gives the finer category while the issue is open.
+# A closed issue goes by the issue. An open one goes by the Status of the Project mirrored to the
+# item's board project; if several Projects are mirrored, the newest change wins.
+
+[tracker]
+tool = "github"
+version = 1
+
+# Every item is an issue; sub-issues give the parent. A GitHub Project is a view across repos, not
+# an item: a board project mirrors one with `in`. Draft issues on a Project come in as tasks in
+# that project only, and nothing on the board becomes a draft.
+[levels]
+default = "Issue"
+
+# Board kind = the organization's issue type. Any other kind goes on with no type, kept in x.github.
+[kinds]
+bug = "Bug"
+feature = "Feature"
+task = "Task"
+
+[issue.import]
+open = { category = "backlog" }    # with no Project Status: the first state, as Linear's GitHub sync does
+completed = { category = "done", outcome = "completed" }
+not_planned = { category = "dropped", outcome = "not_planned" }
+duplicate = { category = "dropped", outcome = "duplicate" }
+closed = { category = "done", outcome = "completed" }    # closed before reasons existed (null)
+
+# A Project's Status options, by name. The defaults are the names GitHub's templates use (Todo,
+# In progress, Done; Backlog, Ready, In review in the Kanban one).
+[[status.import]]
+name = "(?i)^(triage|inbox|new)$"
+category = "triage"
+
+[[status.import]]
+name = "(?i)backlog|icebox|later"
+category = "backlog"
+
+[[status.import]]
+name = "(?i)^(todo|to do|ready|next|planned)$"
+category = "todo"
+
+[[status.import]]
+name = "(?i)review|qa|approv|verif|sign.?off"
+category = "review"
+
+[[status.import]]
+name = "(?i)hold|pause|parked"
+category = "active"
+held = true
+
+[[status.import]]
+name = "(?i)progress|doing|started|active"
+category = "active"
+
+[[status.import]]
+name = "(?i)^(done|shipped|released|complete[d]?)$"
+category = "done"
+outcome = "completed"
+
+# An option that matches nothing above keeps its name as x.github.status, and the category comes
+# from the issue (open → backlog).
+
+# Board → GitHub. done and dropped close the issue with their reason (duplicate also sends
+# duplicate_issue_id); every other category opens it, or reopens it with reason "reopened". On a
+# mirrored Project, Status takes the option with the item's state name if there is one, else the
+# first of these the Project has (names compared ignoring case). held with no hold option leaves
+# Status alone.
+[issue.export]
+done = { state = "closed", state_reason = "completed" }
+dropped = { state = "closed", state_reason = "not_planned" }    # or "duplicate"
+
+[status.export]
+triage = ["Triage", "Backlog", "Todo"]
+backlog = ["Backlog", "Todo"]
+todo = ["Ready", "Todo"]
+active = ["In progress"]
+review = ["In review", "In progress"]
+held = ["On hold", "Paused"]
+done = ["Done"]
+dropped = []                       # closed as not planned; the Status isn't touched
+
+# Issue fields are organization-wide (GA July 2026). Four come preset: Priority, Effort, Start date
+# and Target date. Priority's options are matched by name.
+[priority]
+urgent = "(?i)urgent|critical|p0"
+high = "(?i)high|p1"
+normal = "(?i)medium|normal|p2"
+low = "(?i)low|p3"
+
+# Board field = GitHub field. Anything not here goes to x.github.<field> and back, untouched.
+[fields]
+title = "title"
+body = "body"                      # GitHub Markdown
+owner = "assignees[0]"             # GitHub has no accountable person: the first assignee stands in
+doers = "assignees"                # people, and agents with a GitHub identity (Copilot, an App)
+due = "field:Target date"
+start = "field:Start date"
+estimate = "field:Effort"
+labels = "labels"
+parent = "parent"                  # sub-issues, nested
+in = ["project", "milestone"]
+comments = "comments"
+links = "development"              # linked branches and PRs
+
+# Typed relations. Duplicates are a close reason with the original's id, not a relation.
+[relations]
+blocks = "blocking"                # the issue_dependencies API is blocked_by / blocking
+relates = "relates_to"
+duplicates = "state_reason:duplicate"
+
+# PRs are evidence, not items: they feed "done when" rules (opened, ready for review, review
+# requested, merged, closed). Linear's PR automations do the same for its states.
+[pull_requests]
+role = "evidence"
+
+[ownership]
+state = "origin"
+title = "both"
+body = "both"
+owner = "both"
+due = "both"
+labels = "both"
+comments = "both"
+relations = "both"
+
+# Webhooks come through the GitHub App (server/github_app.py). It already gets issues, issue_comment
+# and pull_request. A two-way sync also needs sub_issues, issue_dependencies, issue_relates_to and
+# projects_v2_item, plus organization Projects permission, which the org owner has to approve.
+# projects_v2_item fires for organization Projects only, so a person's own Projects are polled.
+[events]
+webhooks = ["issues", "issue_comment", "sub_issues", "issue_dependencies", "issue_relates_to",
+            "pull_request", "projects_v2_item"]
+reconcile_minutes = 15
