@@ -1267,6 +1267,11 @@ def test_projects_items_moves_and_rank(env):
     m = c.post(f"{base}/milestones", json={"project": "MB", "slug": "v1", "title": "v1", "target": "2026-11-01"},
                headers=james)
     assert m.status_code == 201 and m.json()["project"] == "MB"
+    # (filtered, on Postgres too: a parameter only compared with NULL has no type there)
+    assert [x["name"] for x in c.get(f"{base}/sprints", params={"team": "board"}, headers=james).json()] == ["S1"]
+    assert c.get(f"{base}/sprints", params={"team": "other"}, headers=james).json() == []
+    assert [x["slug"] for x in c.get(f"{base}/milestones", params={"project": "MB"}, headers=james).json()] == ["v1"]
+    assert [x["slug"] for x in c.get(f"{base}/milestones", headers=james).json()] == ["v1"]
     it = c.patch(f"{base}/items/MB-2", json={"sprint": "S1", "milestone": "v1"}, headers=james).json()
     assert (it["sprint"], it["milestone"]) == ("S1", "v1")
     assert [i["ref"] for i in c.get(f"{base}/items", params={"milestone": "v1"}, headers=james).json()["items"]] == ["MB-2"]

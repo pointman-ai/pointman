@@ -347,8 +347,8 @@ def rank_item(item: str, body: RankChange, w: Workspace = Depends(workspace), p=
 @router.get("/workspaces/{ws}/sprints", response_model=list[SprintOut], tags=["projects"])
 def list_sprints(team: str | None = None, w: Workspace = Depends(workspace), p=Depends(actor),
                  c: sqlite3.Connection = Depends(conn)):
-    rows = c.execute("SELECT * FROM sprints WHERE workspace_id = ? AND (? IS NULL OR team = ?) ORDER BY start",
-                     (w.id, team, team)).fetchall()
+    rows = c.execute(f"SELECT * FROM sprints WHERE workspace_id = ? {'AND team = ?' if team else ''} ORDER BY start",
+                     (w.id, team) if team else (w.id,)).fetchall()
     return [SprintOut(id=encode("sprint", r["id"]), team=r["team"], name=r["name"], start=r["start"], finish=r["finish"])
             for r in rows]
 
@@ -369,9 +369,9 @@ def new_sprint(body: NewSprint, w: Workspace = Depends(workspace), p=Depends(act
 def list_milestones(project: str | None = None, w: Workspace = Depends(workspace), p=Depends(actor),
                     c: sqlite3.Connection = Depends(conn)):
     pid = item_row(c, w, project)["id"] if project else None
-    rows = c.execute("""SELECT m.*, i.ref AS project_ref FROM milestones m JOIN items i ON i.id = m.project_id
-                        WHERE m.workspace_id = ? AND (? IS NULL OR m.project_id = ?) ORDER BY m.target, m.id""",
-                     (w.id, pid, pid)).fetchall()
+    rows = c.execute(f"""SELECT m.*, i.ref AS project_ref FROM milestones m JOIN items i ON i.id = m.project_id
+                         WHERE m.workspace_id = ? {'AND m.project_id = ?' if pid else ''} ORDER BY m.target, m.id""",
+                     (w.id, pid) if pid else (w.id,)).fetchall()
     return [MilestoneOut(id=encode("milestone", r["id"]), project=r["project_ref"], slug=r["slug"], title=r["title"],
                          target=r["target"], deadline=r["deadline"], why=r["why"], body=r["body"]) for r in rows]
 
