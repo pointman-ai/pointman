@@ -25,8 +25,12 @@ _NOT_CLOSING = re.compile(r"\b(?:part of|ref(?:s|erences?)?|related to|relates t
                           r"\s*:?\s*$", re.I)
 _LIST_GAP = re.compile(r"^\s*(?:,|&|and)?\s*(?:,|&|and)?\s*$", re.I)
 
-WORK_STARTED = ("branch.created", "pr.opened", "run.started", "version.added")
+WORK_STARTED = ("branch.created", "commit.pushed", "pr.opened", "run.started", "version.added")
 OPEN_BEFORE_WORK = ("triage", "backlog", "todo")
+CHANGES_REQUESTED = ("pr.changes_requested", "version.changes_requested")
+# what code does: it moves tasks only. Epics, projects and initiatives close when their children do.
+CODE_EVENTS = ("branch.created", "commit.pushed", "pr.opened", "pr.review_requested", "pr.changes_requested",
+               "pr.merged", "pr.closed", "checks.failed", "deploy.succeeded", "release.published")
 
 
 @dataclass(frozen=True)
@@ -84,7 +88,8 @@ def move_for(item: dict, event: str, *, detail: dict | None = None, seen: Iterab
     the item doesn't close it ("Part of MB-12"); it can still start the work.
 
     Evidence never moves a held or closed item, and only moves forward, except that "changes
-    requested" sends an item in review back to work."""
+    requested" sends an item in review back to work. Code (branches, commits, PRs, deploys) moves
+    tasks only: epics, projects and initiatives close through children.closed."""
     kinds = kinds or m.DEFAULT_KINDS
     detail = detail or {}
     kind_name = item.get("kind") or item.get("level")
@@ -94,6 +99,8 @@ def move_for(item: dict, event: str, *, detail: dict | None = None, seen: Iterab
         return None
     cat = m.category(kinds, kind_name, state)
     if cat is None or cat in m.CLOSED_CATEGORIES:
+        return None
+    if event in CODE_EVENTS and item.get("level", "task") != "task":
         return None
     why = event + (f": {detail['url']}" if detail.get("url") else f": {detail['title']}" if detail.get("title") else "")
 
@@ -114,7 +121,34 @@ def move_for(item: dict, event: str, *, detail: dict | None = None, seen: Iterab
     if (event == "pr.review_requested" or (event == "version.added" and item.get("reviewers"))) and cat == "active":
         to = m.first_state(kinds, kind_name, "review")
         return {"to": to, "reason": why} if to else None
-    if event == "version.changes_requested" and cat == "review":
+    if event in CHANGES_REQUESTED and cat == "review":
         to = m.first_state(kinds, kind_name, "active")
         return {"to": to, "reason": why} if to else None
     return None
+
+
+def push_events(branch: str, default_branch: str, created: bool, commits: list[dict],
+                keys: Iterable[str]) -> list[tuple[str, Ref, dict]]:
+    """What a push says about items, as (event, ref, detail), for core's apply. commits: [{id, message,
+    url}], oldest first, as GitHub's push payload has them.
+
+    - A new branch other than the default: its name's refs, as branch.created.
+    - On the default branch (work committed straight to main): a ref after a closing word ("Fixes
+      MB-14") counts as pr.merged, the way GitHub closes issues from commits; any other ref as
+      commit.pushed.
+    - On any other branch: every ref as commit.pushed; closing words wait for the merge.
+    """
+    out: list[tuple[str, Ref, dict]] = []
+    on_default = branch == default_branch
+    if created and not on_default:
+        for r in find_refs(branch, keys):
+            out.append(("branch.created", Ref(r.ref, False), {"branch": branch}))
+    for c in commits:
+        detail = {"sha": c.get("id"), "url": c.get("url"), "title": (c.get("message") or "").split("\n", 1)[0],
+                  "branch": branch}
+        for r in find_refs(c.get("message") or "", keys):
+            if on_default and r.closes:
+                out.append(("pr.merged", r, {**detail, "via": "commit"}))
+            else:
+                out.append(("commit.pushed", Ref(r.ref, False), detail))
+    return out

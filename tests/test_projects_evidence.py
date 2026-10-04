@@ -1,7 +1,7 @@
 """Evidence (docs/dev/projects.md section 4): refs in branches, PRs and commits, and the moves events
 cause under the default rules and an item's done_when."""
 
-from messageboard.projects.evidence import Ref, find_refs, move_for
+from messageboard.projects.evidence import Ref, find_refs, move_for, push_events
 from messageboard.projects.model import resolve_kinds, KINDS
 
 KEYS = ["MB", "ALA"]
@@ -66,3 +66,32 @@ def test_done_when_filters():
     assert move_for(video, "link.added", detail={"host": "YouTube.com", "url": "https://youtube.com/watch?v=1"},
                     kinds=kinds) == {"to": "Published", "outcome": "completed",
                                      "reason": "link.added: https://youtube.com/watch?v=1"}
+
+
+def test_pr_changes_requested_sends_it_back_to_work():
+    assert move_for({**TASK, "state": "In review"}, "pr.changes_requested")["to"] == "In progress"
+
+
+def test_code_moves_tasks_only():
+    epic = {"ref": "MB-1", "level": "epic", "kind": "epic", "state": "Planned"}
+    for event in ("branch.created", "commit.pushed", "pr.opened", "pr.merged"):
+        assert move_for(epic, event) is None
+    assert move_for({**epic, "state": "Building"}, "children.closed") == {
+        "to": "Done", "outcome": "completed", "reason": "children.closed"}
+
+
+def test_push_events_on_main_and_on_a_branch():
+    commits = [{"id": "a1", "url": "https://github.com/x/y/commit/a1", "message": "Fixes MB-14: the parser\n\nPart of MB-12"},
+               {"id": "b2", "url": "https://github.com/x/y/commit/b2", "message": "Tidy MB-15"}]
+    on_main = push_events("main", "main", False, commits, KEYS)
+    assert [(e, r.ref, r.closes) for e, r, _ in on_main] == [
+        ("pr.merged", "MB-14", True), ("commit.pushed", "MB-12", False), ("commit.pushed", "MB-15", False)]
+    assert on_main[0][2] == {"sha": "a1", "url": "https://github.com/x/y/commit/a1", "title": "Fixes MB-14: the parser",
+                             "branch": "main", "via": "commit"}
+    on_branch = push_events("pm/mb-14-parser", "main", True, commits[:1], KEYS)
+    assert [(e, r.ref) for e, r, _ in on_branch] == [
+        ("branch.created", "MB-14"), ("commit.pushed", "MB-14"), ("commit.pushed", "MB-12")]
+    # pushed straight to main with a closing word: a bug closes, as if its PR merged
+    assert move_for(BUG, on_main[0][0], detail=on_main[0][2]) == {
+        "to": "Done", "outcome": "completed", "reason": "pr.merged: https://github.com/x/y/commit/a1"}
+    assert move_for(TASK, "commit.pushed")["to"] == "In progress"
