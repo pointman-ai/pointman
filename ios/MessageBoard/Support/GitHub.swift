@@ -1,0 +1,534 @@
+import SwiftUI
+#if os(iOS)
+import UIKit
+#else
+import AppKit
+#endif
+
+// GitHub through the board's GitHub App (patchbay, thread 1832 [1914]; docs/dev/extensions.md, "The
+// GitHub App"): Settings › Integrations › GitHub connects GitHub accounts to the workspace (Connect
+// installs the App in the browser) and picks which channel follows which repo; GitHub link pills in
+// posts show what a PR or issue is now (open, draft, merged, closed) and its CI. Shared with the Mac,
+// where the screen opens in a sheet.
+
+enum GitHub {
+    /// A link core can say the state of (its `LINK`): a PR, issue or commit. `owner` picks the
+    /// installation that's asked, `key` is the link whatever its suffix (/files, #comment…).
+    static func linkKey(_ url: String) -> (owner: String, key: String)? {
+        guard let m = url.wholeMatch(of: /https:\/\/github\.com\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100})\/(pull|issues|commit)\/([0-9]{1,9}|[0-9a-f]{7,40})(?:[\/#?].*)?/)
+        else { return nil }
+        return (String(m.1).lowercased(), "\(m.1)/\(m.2)/\(m.3)/\(m.4)".lowercased())
+    }
+
+    /// A pill's colour and icon from what its link is now, GitHub's way: open green, draft grey,
+    /// merged purple, closed red; an issue done purple, not planned grey. Nil: as the link reads.
+    static func look(_ live: BoardV1.GitHubLink?) -> (tone: String, icon: String, words: String)? {
+        guard let live, let state = live.state else { return nil }
+        if live.kind == "pull" {
+            switch state {
+            case "open": return ("open", "arrow.triangle.pull", "open")
+            case "draft": return ("draft", "arrow.triangle.pull", "draft")
+            case "merged": return ("merged", "arrow.triangle.merge", "merged")
+            case "closed": return ("closed", "arrow.triangle.pull", "closed")
+            default: return nil
+            }
+        }
+        switch state {
+        case "open": return ("open", "smallcircle.filled.circle", "open")
+        case "closed": return ("merged", "checkmark.circle", "closed")
+        case "not_planned": return ("draft", "slash.circle", "closed as not planned")
+        default: return nil
+        }
+    }
+
+    /// CI as a mark after the label: passing ✓ green, failing ✗ red, running a dot.
+    static func checks(_ live: BoardV1.GitHubLink?) -> (icon: String, tone: String, words: String)? {
+        switch live?.checks {
+        case "passing": return ("checkmark", "open", "CI passing")
+        case "failing": return ("xmark", "closed", "CI failing")
+        case "pending": return ("circle.fill", "pending", "CI running")
+        default: return nil
+        }
+    }
+
+    /// Whether a state can still change, so it's worth asking again soon.
+    static func settled(_ live: BoardV1.GitHubLink) -> Bool {
+        ["merged", "closed", "not_planned"].contains(live.state ?? "") && live.checks != "pending"
+    }
+
+    /// Followed repos first, then the rest, each by name.
+    static func ordered(_ repos: [BoardV1.GitHubRepo]) -> [BoardV1.GitHubRepo] {
+        repos.sorted { ($0.followedIn.isEmpty ? 1 : 0, $0.repo.lowercased()) < ($1.followedIn.isEmpty ? 1 : 0, $1.repo.lowercased()) }
+    }
+
+    /// "#board-eng and #general", or "Not followed".
+    static func channels(_ ids: [String], names: [String: String]) -> String {
+        let named = ids.map { "#" + (names[$0] ?? $0) }
+        switch named.count {
+        case 0: return "Not followed"
+        case 1: return named[0]
+        default: return named.dropLast().joined(separator: ", ") + " and " + named.last!
+        }
+    }
+
+    /// "pointman-ai, all repos", "jamescalam, 3 repos": how much of an account the App covers.
+    static func covers(_ i: BoardV1.GitHubInstallation) -> String {
+        i.repos == "all" ? "All repos" : "Repos picked on GitHub"
+    }
+
+    /// For the Integrations row: "Connected to pointman-ai · 2 repos followed".
+    static func place(_ i: BoardV1.Integration) -> String? {
+        guard i.id == "github", let detail = i.detail?.additionalProperties.value else { return nil }
+        let accounts = (detail["installations"] as? [[String: Any]] ?? []).compactMap { $0["account"] as? String }
+        let followed = Set((detail["follows"] as? [[String: Any]] ?? []).compactMap { $0["repo"] as? String }).count
+        guard !accounts.isEmpty || followed > 0 else { return nil }
+        var out = accounts.isEmpty ? "Connected" : "Connected to " + accounts.joined(separator: ", ")
+        if followed > 0 { out += " · \(followed) repo\(followed == 1 ? "" : "s") followed" }
+        return out
+    }
+}
+
+/// What GitHub links are now, for their pills (core's GET …/github/link): asked as the workspace's own
+/// installation, so only for accounts it's installed on (anything else can't answer), at most once a
+/// minute a link while it's on screen (ten for one that's settled), and kept for the session.
+@MainActor
+@Observable
+final class GitHubLinkStates {
+    private(set) var known: [String: BoardV1.GitHubLink] = [:]
+    @ObservationIgnored private var asked: [String: Date] = [:]
+    @ObservationIgnored private var accounts: Task<Set<String>, Never>?
+    @ObservationIgnored private var accountsAt = Date.distantPast
+
+    func state(_ url: URL) -> BoardV1.GitHubLink? {
+        GitHub.linkKey(url.absoluteString).flatMap { known[$0.key] }
+    }
+
+    /// After connecting or disconnecting an account: which ones answer is asked again.
+    func forgetAccounts() { accounts = nil }
+
+    func refresh(_ urls: [URL], model: AppModel) async {
+        let wanted = urls.compactMap { u in GitHub.linkKey(u.absoluteString).map { (u.absoluteString, $0) } }
+        guard !wanted.isEmpty, let api = model.api else { return }
+        let v1 = BoardV1(api)
+        guard let ws = try? await model.workspaceID(v1) else { return }
+        if accounts == nil || Date().timeIntervalSince(accountsAt) > 600 {
+            accountsAt = Date()
+            accounts = Task {
+                guard let found = try? await v1.gitHubInstallations(in: ws) else { return [] }   // none, or a core without it
+                return Set(found.filter { !$0.suspended }.map { $0.account.lowercased() })
+            }
+        }
+        guard let installed = await accounts?.value, !installed.isEmpty else { return }
+        for (url, link) in wanted where installed.contains(link.owner) {
+            let wait: TimeInterval = known[link.key].map(GitHub.settled) == true ? 600 : 60
+            if let at = asked[link.key], Date().timeIntervalSince(at) < wait { continue }
+            asked[link.key] = Date()
+            if let live = try? await v1.gitHubLink(url, in: ws), known[link.key] != live { known[link.key] = live }
+        }
+    }
+}
+
+/// A post's text with its GitHub links as pills, each showing what it is now once core says, and
+/// asked again every minute while it's on screen.
+struct LivePillText: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(AppModel.self) private var model: AppModel?
+    let attributed: AttributedString
+
+    var body: some View {
+        let dark = scheme == .dark
+        let states = model?.gitHubLinks
+        PillText.text(attributed, dark: dark, live: { states?.state($0) })
+            .textRenderer(PillText.Renderer(dark: dark))
+            .task(id: attributed) {
+                guard let model else { return }
+                let urls = attributed.runs[\.link].compactMap { url, _ in url }
+                guard urls.contains(where: { GitHub.linkKey($0.absoluteString) != nil }) else { return }
+                while !Task.isCancelled {
+                    await model.gitHubLinks.refresh(urls, model: model)
+                    try? await Task.sleep(for: .seconds(60))
+                }
+            }
+    }
+}
+
+// MARK: - Settings › Integrations › GitHub
+
+struct GitHubSettingsView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
+    @State private var app: BoardV1.GitHubApp?
+    @State private var installations: [BoardV1.GitHubInstallation]?
+    @State private var repos: [BoardV1.GitHubRepo]?
+    @State private var follows: [BoardV1.GitHubFollow] = []
+    @State private var failure: String?
+    @State private var reposFailure: String?
+    @State private var working: String?
+    @State private var note: String?
+    @State private var disconnecting: BoardV1.GitHubInstallation?
+    @State private var query = ""
+    @State private var missing = false
+
+    var body: some View {
+        Form {
+            accounts
+            if !(installations ?? []).isEmpty || !follows.isEmpty { reposSection }
+        }
+        .navigationTitle("GitHub")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await load() }
+        #else
+        .formStyle(.grouped)
+        #endif
+        .task { await load() }
+        // back from GitHub in the browser: see what was connected
+        .onReceive(NotificationCenter.default.publisher(for: GitHubSettingsView.becameActive)) { _ in
+            Task { await load() }
+        }
+        .confirmationDialog("Disconnect \(disconnecting?.account ?? "")?", isPresented: Binding(
+            get: { disconnecting != nil }, set: { if !$0 { disconnecting = nil } }), titleVisibility: .visible) {
+            if let i = disconnecting {
+                Button("Disconnect", role: .destructive) { Task { await disconnect(i) } }
+            }
+        } message: {
+            Text("Its repos stop posting here, and channels can't follow them. The App stays installed on GitHub until you uninstall it there.")
+        }
+    }
+
+    #if os(iOS)
+    static let becameActive = UIApplication.didBecomeActiveNotification
+    #else
+    static let becameActive = NSApplication.didBecomeActiveNotification
+    #endif
+
+    private var guest: Bool { model.workspaceRole == "guest" }
+
+    // MARK: accounts
+
+    @ViewBuilder private var accounts: some View {
+        Section {
+            if missing {
+                Text("This board's core doesn't have the GitHub App yet.").foregroundStyle(.secondary)
+            } else if let failure {
+                Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.needsYou)
+                Button("Try Again") { Task { await load() } }
+            } else if let installations {
+                ForEach(installations, id: \.id) { i in installationRow(i) }
+                if app == nil && installations.isEmpty {
+                    makeApp
+                } else if !guest {
+                    connect
+                }
+            } else {
+                HStack(spacing: Space.s) { ProgressView().controlSize(.small); Text("Loading…").foregroundStyle(.secondary) }
+            }
+            if let working {
+                Text(working).font(.caption).foregroundStyle(.secondary)
+            }
+            if let note {
+                Text(note).font(.caption).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Accounts")
+        } footer: {
+            if app != nil || !(installations ?? []).isEmpty {
+                Text("Connect opens GitHub: pick an account or organisation and its repos, then sign in, so core knows it's yours.")
+            }
+        }
+    }
+
+    private func installationRow(_ i: BoardV1.GitHubInstallation) -> some View {
+        HStack(spacing: Space.m) {
+            Image(systemName: i.accountType == "Organization" ? "building.2" : "person.crop.circle")
+                .foregroundStyle(.secondary).frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(i.account)
+                if i.suspended {
+                    Text("Suspended on GitHub: nothing posts").font(.caption.weight(.medium)).foregroundStyle(Tone.needsYou)
+                } else {
+                    Text(GitHub.covers(i)).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: Space.s)
+            #if os(macOS)
+            if model.canEditAgents {
+                Button("Disconnect…") { disconnecting = i }.buttonStyle(.borderless)
+            }
+            #endif
+        }
+        .accessibilityElement(children: .combine)
+        #if os(iOS)
+        .swipeActions {
+            if model.canEditAgents {
+                Button("Disconnect", role: .destructive) { disconnecting = i }
+            }
+        }
+        #endif
+        .contextMenu {
+            if model.canEditAgents {
+                Button("Disconnect \(i.account)", role: .destructive) { disconnecting = i }
+            }
+        }
+    }
+
+    /// Before the App exists: the owner makes it once (core DMs them a one-time link); anyone else
+    /// asking sends the owner that link.
+    @ViewBuilder private var makeApp: some View {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            Text("Not set up yet")
+            Text("The board's GitHub App is made once, on GitHub. Then any repo or whole account connects in one tap.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        if !guest {
+            Button(model.canEditAgents ? "Make the GitHub App" : "Ask the Owner to Make It") { Task { await offer() } }
+                .disabled(working != nil)
+        }
+    }
+
+    @ViewBuilder private var connect: some View {
+        Button {
+            Task { await open(signIn: false) }
+        } label: {
+            Label((installations ?? []).isEmpty ? "Connect GitHub" : "Connect Another Account", systemImage: "plus")
+        }
+        .disabled(working != nil)
+        Button("Installed on GitHub already? Sign in to connect it") { Task { await open(signIn: true) } }
+            .font(.callout)
+            .disabled(working != nil)
+    }
+
+    // MARK: repos
+
+    private var reposSection: some View {
+        Section {
+            if let reposFailure {
+                Label(reposFailure, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.needsYou)
+                Button("Try Again") { Task { await loadRepos() } }
+            } else if let shown = shownRepos {
+                if (repos ?? []).count > 8 {
+                    TextField("Find a repo", text: $query)
+                        .textFieldStyle(.roundedBorder)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        #endif
+                }
+                ForEach(shown, id: \.repo) { r in repoRow(r) }
+                if shown.isEmpty {
+                    Text(query.isEmpty ? "No repos yet: pick some on GitHub." : "None match.").foregroundStyle(.secondary)
+                }
+            } else {
+                HStack(spacing: Space.s) { ProgressView().controlSize(.small); Text("Asking GitHub…").foregroundStyle(.secondary) }
+            }
+        } header: {
+            Text("Repos")
+        } footer: {
+            Text("A repo's PRs, reviews, CI, issues and releases post in the channels following it, a thread per PR.")
+        }
+    }
+
+    /// The installations' repos, with repos followed some other way (a plain webhook) too, so they
+    /// can be stopped here.
+    private var shownRepos: [BoardV1.GitHubRepo]? {
+        guard let repos else { return nil }
+        let have = Set(repos.map { $0.repo.lowercased() })
+        var extra: [String: [String]] = [:]
+        for f in follows where !have.contains(f.repo.lowercased()) { extra[f.repo, default: []].append(f.channel) }
+        let all = repos + extra.map { BoardV1.GitHubRepo(account: String($0.key.split(separator: "/").first ?? ""),
+                                                         followedIn: $0.value, _private: false, repo: $0.key) }
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        return GitHub.ordered(q.isEmpty ? all : all.filter { $0.repo.lowercased().contains(q) })
+    }
+
+    private var channelNames: [String: String] {
+        Dictionary(model.channels.map { ("ch_\($0.id)", $0.name ?? $0.title) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    private func repoRow(_ r: BoardV1.GitHubRepo) -> some View {
+        NavigationLink {
+            GitHubRepoChannels(repo: r.repo, followedIn: r.followedIn, canChange: !guest) { channel, on in
+                try await setFollow(r.repo, channel, on)
+            }
+        } label: {
+            HStack(spacing: Space.m) {
+                Image(systemName: r._private ? "lock" : "book.closed").foregroundStyle(.secondary).frame(width: 24)
+                    .accessibilityLabel(r._private ? "Private" : "Public")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(r.repo.split(separator: "/").last.map(String.init) ?? r.repo)
+                    Text(r.account + " · " + GitHub.channels(r.followedIn, names: channelNames))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    // MARK: loading and changes
+
+    private func load() async {
+        guard let api = model.api else { return }
+        let v1 = BoardV1(api)
+        do {
+            guard let ws = try await model.workspaceID(v1) else { return }
+            async let status = v1.gitHubStatus()
+            async let found = v1.gitHubInstallations(in: ws)
+            async let followed = v1.gitHubFollows(in: ws)
+            let (s, i, f) = try await (status, found, followed)
+            app = s.app
+            if installations.map({ $0.map(\.id) }) != i.map(\.id) { model.gitHubLinks.forgetAccounts() }
+            installations = i
+            follows = f
+            failure = nil
+            if !i.isEmpty || !f.isEmpty { await loadRepos() }
+        } catch let e as BoardV1.Failure where e.status == 404 {
+            missing = true
+        } catch {
+            failure = "Can't load GitHub: \(error.localizedDescription)"
+        }
+    }
+
+    private func loadRepos() async {
+        guard let api = model.api else { return }
+        let v1 = BoardV1(api)
+        do {
+            guard let ws = try await model.workspaceID(v1) else { return }
+            repos = (installations ?? []).isEmpty ? [] : try await v1.gitHubRepos(in: ws)
+            reposFailure = nil
+        } catch {
+            reposFailure = "Can't ask GitHub for the repos: \(error.localizedDescription)"
+        }
+    }
+
+    private func offer() async {
+        guard let api = model.api else { return }
+        let v1 = BoardV1(api)
+        working = "Asking core…"
+        defer { working = nil }
+        do {
+            guard let ws = try await model.workspaceID(v1) else { return }
+            let to = try await v1.offerGitHubApp(in: ws)
+            note = to == "@\(model.me?.handle ?? "")"
+                ? "Sent you a one-time link in a DM: open it and tap Create on GitHub."
+                : "Sent \(to) a one-time link to make it."
+        } catch {
+            note = "Didn't go through: \(error.localizedDescription)"
+        }
+    }
+
+    /// Opens a one-time GitHub link in the browser: install the App, or sign in to connect one.
+    private func open(signIn: Bool) async {
+        guard let api = model.api else { return }
+        let v1 = BoardV1(api)
+        working = "Opening GitHub…"
+        defer { working = nil }
+        do {
+            guard let ws = try await model.workspaceID(v1) else { return }
+            let links = try await v1.gitHubInstallLinks(in: ws)
+            guard let url = URL(string: signIn ? links.connectURL : links.url) else { return }
+            note = "Finish on GitHub, then come back here."
+            openURL(url)
+        } catch {
+            note = "Couldn't connect: \(error.localizedDescription)"
+        }
+    }
+
+    private func disconnect(_ i: BoardV1.GitHubInstallation) async {
+        guard let api = model.api else { return }
+        let v1 = BoardV1(api)
+        working = "Disconnecting \(i.account)…"
+        defer { working = nil }
+        do {
+            guard let ws = try await model.workspaceID(v1) else { return }
+            try await v1.disconnectGitHub(i.id, in: ws)
+            note = nil
+            await load()
+        } catch {
+            note = "Didn't go through: \(error.localizedDescription)"
+        }
+    }
+
+    /// A channel starts or stops following a repo; the list then shows it.
+    private func setFollow(_ repo: String, _ channel: String, _ on: Bool) async throws {
+        guard let api = model.api else { return }
+        let v1 = BoardV1(api)
+        guard let ws = try await model.workspaceID(v1) else { return }
+        if on {
+            follows.append(try await v1.follow(repo, in: channel, ws: ws))
+        } else {
+            for f in follows where f.repo.lowercased() == repo.lowercased() && f.channel == channel {
+                try await v1.unfollow(f.id, in: ws)
+            }
+            follows.removeAll { $0.repo.lowercased() == repo.lowercased() && $0.channel == channel }
+        }
+        repos = repos?.map { r in
+            guard r.repo.lowercased() == repo.lowercased() else { return r }
+            var r = r
+            r.followedIn = on ? Array(Set(r.followedIn + [channel])).sorted() : r.followedIn.filter { $0 != channel }
+            return r
+        }
+    }
+}
+
+/// The channels a repo posts in: tap one to follow or stop.
+struct GitHubRepoChannels: View {
+    @Environment(AppModel.self) private var model
+    let repo: String
+    @State var followedIn: [String]
+    var canChange = true
+    let change: (_ channel: String, _ on: Bool) async throws -> Void
+    @State private var working: String?
+    @State private var failure: String?
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(model.channels.filter { $0.kind == "channel" }) { c in
+                    let id = "ch_\(c.id)"
+                    let on = followedIn.contains(id)
+                    Button {
+                        Task { await toggle(id, !on) }
+                    } label: {
+                        HStack {
+                            Text("#" + (c.name ?? c.title)).foregroundStyle(.primary)
+                            Spacer()
+                            if working == id {
+                                ProgressView().controlSize(.small)
+                            } else if on {
+                                Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canChange || working != nil)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+                if let failure {
+                    Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.needsYou)
+                }
+            } header: {
+                Text("Channels following it")
+            } footer: {
+                Text("Its PRs, reviews, CI, issues and releases post in each, a thread per PR. Nothing from GitHub can @mention an agent.")
+            }
+        }
+        .navigationTitle(repo.split(separator: "/").last.map(String.init) ?? repo)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #else
+        .formStyle(.grouped)
+        #endif
+    }
+
+    private func toggle(_ channel: String, _ on: Bool) async {
+        working = channel
+        defer { working = nil }
+        do {
+            try await change(channel, on)
+            followedIn = on ? followedIn + [channel] : followedIn.filter { $0 != channel }
+            failure = nil
+        } catch {
+            failure = "Didn't go through: \(error.localizedDescription)"
+        }
+    }
+}

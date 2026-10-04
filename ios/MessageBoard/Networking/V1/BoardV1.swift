@@ -213,6 +213,107 @@ struct BoardV1 {
         }
     }
 
+    // MARK: GitHub (docs/dev/extensions.md, "The GitHub App")
+
+    typealias GitHubInstallation = Components.Schemas.InstallationOut
+    typealias GitHubRepo = Components.Schemas.RepoOut
+    typealias GitHubFollow = Components.Schemas.FollowOut
+    typealias GitHubLink = Components.Schemas.LinkState
+    typealias GitHubApp = Components.Schemas.GitHubAppOut
+
+    /// Whether core takes GitHub's deliveries, and the board's GitHub App once it's made.
+    func gitHubStatus() async throws -> Components.Schemas.GitHubStatus {
+        switch try await client.githubStatus() {
+        case .ok(let ok): return try ok.body.json
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Asks for the board's GitHub App to be made: core DMs the owner a one-time link (whoever makes
+    /// it owns it). Gives who got the link ("@james").
+    func offerGitHubApp(in ws: String) async throws -> String {
+        switch try await client.offerApp(path: .init(ws: ws)) {
+        case .accepted(let a): return try a.body.json.sentTo
+        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't take that.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Links that connect GitHub to the workspace, each good once for an hour: `url` installs the
+    /// App on an account and its repos; `connectURL` signs in to connect one installed before.
+    func gitHubInstallLinks(in ws: String) async throws -> (url: String, connectURL: String) {
+        switch try await client.installLinks(path: .init(ws: ws)) {
+        case .ok(let ok):
+            let links = try ok.body.json
+            return (links.url, links.connectUrl)
+        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a workspace's id.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// The GitHub accounts and organisations connected to the workspace through the App.
+    func gitHubInstallations(in ws: String) async throws -> [GitHubInstallation] {
+        switch try await client.listInstallations(path: .init(ws: ws)) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a workspace's id.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Disconnects one from the workspace (owners and admins); uninstalling it is on GitHub.
+    func disconnectGitHub(_ installation: String, in ws: String) async throws {
+        switch try await client.removeInstallation(path: .init(installation: installation, ws: ws)) {
+        case .noContent: return
+        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't an installation.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// The repos the workspace's installations cover, and the channels following each.
+    func gitHubRepos(in ws: String) async throws -> [GitHubRepo] {
+        switch try await client.listRepos(path: .init(ws: ws)) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a workspace's id.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Which channel follows which repo, with the follow's id to stop it by.
+    func gitHubFollows(in ws: String) async throws -> [GitHubFollow] {
+        switch try await client.listFollows(path: .init(ws: ws)) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a workspace's id.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// A channel follows a repo: its PRs, reviews, CI, issues, pushes and releases post there.
+    func follow(_ repo: String, in channel: String, ws: String) async throws -> GitHubFollow {
+        switch try await client.addFollow(path: .init(ws: ws), body: .json(.init(channel: channel, repo: repo))) {
+        case .created(let created): return try created.body.json
+        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't take that repo.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    func unfollow(_ follow: String, in ws: String) async throws {
+        switch try await client.removeFollow(path: .init(follow: follow, ws: ws)) {
+        case .noContent: return
+        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a follow.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// What a link to a PR, issue or commit is now (open, draft, merged, closed; its CI), for its
+    /// pill. Only for repos the workspace's installations cover; core keeps each for a minute.
+    func gitHubLink(_ url: String, in ws: String) async throws -> GitHubLink {
+        switch try await client.linkState(path: .init(ws: ws), query: .init(url: url)) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a GitHub link.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
     // MARK: times
 
     /// Core's times (RFC 3339, UTC) as seconds since 1970, as the rest of the apps keep them.

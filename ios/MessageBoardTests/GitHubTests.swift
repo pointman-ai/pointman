@@ -1,0 +1,68 @@
+import XCTest
+@testable import MessageBoard
+
+/// GitHub through the board's App (Support/GitHub.swift, shared with the Mac): which links core can
+/// say the state of, how a pill looks once it has, and the Integrations row.
+final class GitHubTests: XCTestCase {
+    private func live(_ kind: String, _ state: String?, checks: String? = nil) -> BoardV1.GitHubLink {
+        BoardV1.GitHubLink(checks: checks, kind: kind, number: 42, repo: "pointman-ai/message-board", state: state, title: "A PR")
+    }
+
+    func testOnlyPRsIssuesAndCommitsAreAsked() {
+        let pr = GitHub.linkKey("https://github.com/Pointman-AI/message-board/pull/42/files#diff-1")
+        XCTAssertEqual(pr?.owner, "pointman-ai")
+        XCTAssertEqual(pr?.key, "pointman-ai/message-board/pull/42")           // its suffix doesn't matter
+        XCTAssertEqual(GitHub.linkKey("https://github.com/jamescalam/message-board/issues/7")?.key, "jamescalam/message-board/issues/7")
+        XCTAssertEqual(GitHub.linkKey("https://github.com/jamescalam/message-board/commit/abc1234")?.key,
+                       "jamescalam/message-board/commit/abc1234")
+        XCTAssertNil(GitHub.linkKey("https://github.com/jamescalam/message-board/blob/main/README.md#L10"))
+        XCTAssertNil(GitHub.linkKey("https://github.com/jamescalam/message-board"))
+        XCTAssertNil(GitHub.linkKey("http://github.com/jamescalam/message-board/pull/42"))
+    }
+
+    func testPillsLookAsOnGitHub() {
+        XCTAssertNil(GitHub.look(nil))                                           // not known: as the link reads
+        XCTAssertEqual(GitHub.look(live("pull", "open"))?.tone, "open")
+        XCTAssertEqual(GitHub.look(live("pull", "draft"))?.tone, "draft")
+        XCTAssertEqual(GitHub.look(live("pull", "merged"))?.icon, "arrow.triangle.merge")
+        XCTAssertEqual(GitHub.look(live("pull", "closed"))?.tone, "closed")
+        XCTAssertEqual(GitHub.look(live("issue", "closed"))?.words, "closed")     // done: purple, as GitHub
+        XCTAssertEqual(GitHub.look(live("issue", "closed"))?.tone, "merged")
+        XCTAssertEqual(GitHub.look(live("issue", "not_planned"))?.tone, "draft")
+        XCTAssertNil(GitHub.look(live("commit", nil)))
+        XCTAssertEqual(GitHub.checks(live("pull", "open", checks: "failing"))?.words, "CI failing")
+        XCTAssertNil(GitHub.checks(live("pull", "merged")))
+        XCTAssertTrue(GitHub.settled(live("pull", "merged")))
+        XCTAssertFalse(GitHub.settled(live("pull", "closed", checks: "pending")))
+        XCTAssertFalse(GitHub.settled(live("pull", "open")))
+    }
+
+    func testReposFollowedFirstAndWhere() {
+        let repos = [BoardV1.GitHubRepo(account: "jamescalam", followedIn: [], _private: false, repo: "jamescalam/youtube"),
+                     BoardV1.GitHubRepo(account: "pointman-ai", followedIn: ["ch_2"], _private: true, repo: "pointman-ai/loft"),
+                     BoardV1.GitHubRepo(account: "jamescalam", followedIn: [], _private: false, repo: "jamescalam/Atlas")]
+        XCTAssertEqual(GitHub.ordered(repos).map(\.repo), ["pointman-ai/loft", "jamescalam/Atlas", "jamescalam/youtube"])
+        let names = ["ch_2": "board-eng", "ch_3": "loft"]
+        XCTAssertEqual(GitHub.channels([], names: names), "Not followed")
+        XCTAssertEqual(GitHub.channels(["ch_2", "ch_3", "ch_9"], names: names), "#board-eng, #loft and #ch_9")
+    }
+
+    func testTheIntegrationsRowSaysWhatsConnected() throws {
+        let json = #"""
+        [{"id": "github", "kind": "service", "name": "GitHub", "summary": "PRs.", "state": "ready",
+          "detail": {"connected": true, "hook_url": "https://core/v1/hooks/github",
+                     "installations": [{"id": "ghi_77", "account": "pointman-ai", "repos": "selected", "suspended": false},
+                                       {"id": "ghi_78", "account": "jamescalam", "repos": "all", "suspended": false}],
+                     "follows": [{"repo": "jamescalam/message-board", "channel": "ch_2"},
+                                 {"repo": "jamescalam/message-board", "channel": "ch_3"},
+                                 {"repo": "pointman-ai/loft", "channel": "ch_3"}],
+                     "app": {"slug": "message-board", "owner": "pointman-ai"}}},
+         {"id": "github", "kind": "service", "name": "GitHub", "summary": "PRs.", "state": "not_connected",
+          "detail": {"connected": false, "follows": [], "installations": [], "app": null}}]
+        """#
+        let rows = try JSONDecoder().decode([BoardV1.Integration].self, from: Data(json.utf8))
+        XCTAssertEqual(Integrations.place(rows[0]), "Connected to pointman-ai, jamescalam · 2 repos followed")
+        XCTAssertNil(GitHub.place(rows[1]))
+        XCTAssertEqual(Integrations.problem(rows[1]), "Not connected")
+    }
+}

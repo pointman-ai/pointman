@@ -261,6 +261,11 @@ enum PillText {
         case "commit": return dark ? .orange : rgb(188, 76, 0)
         case "file", "folder": return dark ? .blue : rgb(9, 105, 218)
         case "branch", "release", "run": return dark ? .teal : rgb(14, 118, 130)
+        // what a link is now (GitHub.look): open green, merged purple, closed red, draft grey
+        case "open": return dark ? .green : rgb(26, 127, 55)
+        case "merged": return dark ? .purple : rgb(137, 60, 180)
+        case "closed": return dark ? .red : rgb(207, 34, 46)
+        case "pending": return dark ? .yellow : rgb(154, 103, 0)
         default: return dark ? .gray : rgb(87, 96, 106)
         }
     }
@@ -270,7 +275,10 @@ enum PillText {
         attributed.runs[\.link].contains { url, _ in url.flatMap { GitHubLinks.parse($0.absoluteString) } != nil }
     }
 
-    static func text(_ attributed: AttributedString, dark: Bool = true) -> Text {
+    /// `live` gives what a link is now when core has said (GitHubLinkStates): its colour and icon
+    /// then follow its state, and its CI shows as a mark after the label.
+    static func text(_ attributed: AttributedString, dark: Bool = true,
+                     live: (URL) -> BoardV1.GitHubLink? = { _ in nil }) -> Text {
         var out = Text("")
         var id = 0
         for (url, range) in attributed.runs[\.link] {
@@ -280,8 +288,10 @@ enum PillText {
                 continue
             }
             id += 1
-            let pill = Pill(id: id, kind: link.kind)
-            let tint = color(link.kind, dark: dark)
+            let now = live(url)
+            let look = GitHub.look(now)
+            let pill = Pill(id: id, kind: look?.tone ?? link.kind)
+            let tint = color(look?.tone ?? link.kind, dark: dark)
             // a pill wraps as one piece: no breaks at its spaces or hyphens
             var label = AttributedString(String(piece.characters)
                 .replacingOccurrences(of: " ", with: "\u{00A0}").replacingOccurrences(of: "-", with: "\u{2011}")
@@ -289,11 +299,16 @@ enum PillText {
             label.link = url
             label.foregroundColor = tint
             label.font = .body.weight(.medium)
+            var icon = Text("\u{00A0}\(Image(systemName: look?.icon ?? link.icon))\u{202F}")
+            if let look { icon = icon.accessibilityLabel(look.words + ":") }
             out = out
-                + Text("\u{00A0}\(Image(systemName: link.icon))\u{202F}").font(.callout.weight(.semibold))
-                    .foregroundStyle(tint).customAttribute(pill)
+                + icon.font(.callout.weight(.semibold)).foregroundStyle(tint).customAttribute(pill)
                 + Text(label).customAttribute(pill)
-                + Text("\u{00A0}").customAttribute(pill)
+            if let ci = GitHub.checks(now) {
+                out = out + Text("\u{202F}\(Image(systemName: ci.icon))").accessibilityLabel(", " + ci.words)
+                    .font(.caption2.weight(.heavy)).foregroundStyle(color(ci.tone, dark: dark)).customAttribute(pill)
+            }
+            out = out + Text("\u{00A0}").customAttribute(pill)
         }
         return out
     }

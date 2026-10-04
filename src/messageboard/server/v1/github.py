@@ -22,7 +22,7 @@ MAX_BODY = 5 << 20
 BAD_SIGNATURES = (0.2, 10.0)      # per address: a secret can't be guessed by trying many
 
 
-class AppOut(BaseModel):
+class GitHubAppOut(BaseModel):
     slug: str = Field(examples=["message-board"])
     owner: str | None = Field(None, description="the account or organisation that owns it")
     url: str | None = Field(None, description="its page on GitHub")
@@ -33,7 +33,7 @@ class GitHubStatus(BaseModel):
                                         "GitHub's deliveries")
     hook_url: str = Field(description="where a repo webhook or a GitHub App sends its events (content type JSON)")
     events: list[str] = Field(description="the events worth sending")
-    app: AppOut | None = Field(None, description="the GitHub App, once it's made: people install it to connect repos")
+    app: GitHubAppOut | None = Field(None, description="the GitHub App, once it's made: people install it to connect repos")
 
 
 class AppIn(BaseModel):
@@ -146,7 +146,7 @@ def github_status(request: Request, p=Depends(caller)):
     base = str(request.base_url).rstrip("/")
     a = github_app.app()
     return GitHubStatus(connected=bool(github_app.webhook_secrets()), hook_url=f"{base}/v1/hooks/github",
-                        events=EVENTS, app=AppOut(slug=a.slug, owner=a.owner, url=a.html_url) if a else None)
+                        events=EVENTS, app=GitHubAppOut(slug=a.slug, owner=a.owner, url=a.html_url) if a else None)
 
 
 @router.get("/workspaces/{ws}/github/follows", response_model=list[FollowOut], tags=["github"])

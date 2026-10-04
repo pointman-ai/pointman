@@ -64,7 +64,7 @@ struct MessageText: View {
                                          me: model?.me?.handle)
         Group {
             if PillText.has(attributed) {       // GitHub links drawn as pills (copy from the post's menu)
-                PillText.text(attributed, dark: scheme == .dark).textRenderer(PillText.Renderer(dark: scheme == .dark))
+                LivePillText(attributed: attributed)
             } else {
                 LinkText.text(attributed).textSelection(.enabled)
             }

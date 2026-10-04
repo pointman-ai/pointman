@@ -314,6 +314,33 @@ extension Components {
                 case reply
             }
         }
+        /// - Remark: Generated from `#/components/schemas/AppIn`.
+        internal struct AppIn: Codable, Hashable, Sendable {
+            /// its name on GitHub (unique there)
+            ///
+            /// - Remark: Generated from `#/components/schemas/AppIn/name`.
+            internal var name: Swift.String?
+            /// the organisation that owns the App; null for the owner's own account
+            ///
+            /// - Remark: Generated from `#/components/schemas/AppIn/org`.
+            internal var org: Swift.String?
+            /// Creates a new `AppIn`.
+            ///
+            /// - Parameters:
+            ///   - name: its name on GitHub (unique there)
+            ///   - org: the organisation that owns the App; null for the owner's own account
+            internal init(
+                name: Swift.String? = nil,
+                org: Swift.String? = nil
+            ) {
+                self.name = name
+                self.org = org
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case name
+                case org
+            }
+        }
         /// An app signed in as you: the iPhone, iPad or Mac app, `mb`. Each signs in on its own and is
         /// signed out on its own.
         ///
@@ -1255,9 +1282,46 @@ extension Components {
                 case repo
             }
         }
+        /// - Remark: Generated from `#/components/schemas/GitHubAppOut`.
+        internal struct GitHubAppOut: Codable, Hashable, Sendable {
+            /// the account or organisation that owns it
+            ///
+            /// - Remark: Generated from `#/components/schemas/GitHubAppOut/owner`.
+            internal var owner: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/GitHubAppOut/slug`.
+            internal var slug: Swift.String
+            /// its page on GitHub
+            ///
+            /// - Remark: Generated from `#/components/schemas/GitHubAppOut/url`.
+            internal var url: Swift.String?
+            /// Creates a new `GitHubAppOut`.
+            ///
+            /// - Parameters:
+            ///   - owner: the account or organisation that owns it
+            ///   - slug:
+            ///   - url: its page on GitHub
+            internal init(
+                owner: Swift.String? = nil,
+                slug: Swift.String,
+                url: Swift.String? = nil
+            ) {
+                self.owner = owner
+                self.slug = slug
+                self.url = url
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case owner
+                case slug
+                case url
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/GitHubStatus`.
         internal struct GitHubStatus: Codable, Hashable, Sendable {
-            /// core has a webhook secret, so it accepts GitHub's deliveries
+            /// the GitHub App, once it's made: people install it to connect repos
+            ///
+            /// - Remark: Generated from `#/components/schemas/GitHubStatus/app`.
+            internal var app: Components.Schemas.GitHubAppOut?
+            /// core has a webhook secret (a repo webhook's or the App's), so it accepts GitHub's deliveries
             ///
             /// - Remark: Generated from `#/components/schemas/GitHubStatus/connected`.
             internal var connected: Swift.Bool
@@ -1272,19 +1336,23 @@ extension Components {
             /// Creates a new `GitHubStatus`.
             ///
             /// - Parameters:
-            ///   - connected: core has a webhook secret, so it accepts GitHub's deliveries
+            ///   - app: the GitHub App, once it's made: people install it to connect repos
+            ///   - connected: core has a webhook secret (a repo webhook's or the App's), so it accepts GitHub's deliveries
             ///   - events: the events worth sending
             ///   - hookUrl: where a repo webhook or a GitHub App sends its events (content type JSON)
             internal init(
+                app: Components.Schemas.GitHubAppOut? = nil,
                 connected: Swift.Bool,
                 events: [Swift.String],
                 hookUrl: Swift.String
             ) {
+                self.app = app
                 self.connected = connected
                 self.events = events
                 self.hookUrl = hookUrl
             }
             internal enum CodingKeys: String, CodingKey {
+                case app
                 case connected
                 case events
                 case hookUrl = "hook_url"
@@ -1373,6 +1441,82 @@ extension Components {
                 case items
                 case next
                 case unread
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/InstallLinks`.
+        internal struct InstallLinks: Codable, Hashable, Sendable {
+            /// for an App installed already: sign in with GitHub to connect it
+            ///
+            /// - Remark: Generated from `#/components/schemas/InstallLinks/connect_url`.
+            internal var connectUrl: Swift.String
+            /// install the App on an account or organisation, then come back
+            ///
+            /// - Remark: Generated from `#/components/schemas/InstallLinks/url`.
+            internal var url: Swift.String
+            /// Creates a new `InstallLinks`.
+            ///
+            /// - Parameters:
+            ///   - connectUrl: for an App installed already: sign in with GitHub to connect it
+            ///   - url: install the App on an account or organisation, then come back
+            internal init(
+                connectUrl: Swift.String,
+                url: Swift.String
+            ) {
+                self.connectUrl = connectUrl
+                self.url = url
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case connectUrl = "connect_url"
+                case url
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/InstallationOut`.
+        internal struct InstallationOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/InstallationOut/account`.
+            internal var account: Swift.String
+            /// - Remark: Generated from `#/components/schemas/InstallationOut/account_type`.
+            internal var accountType: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/InstallationOut/created_at`.
+            internal var createdAt: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/InstallationOut/id`.
+            internal var id: Swift.String
+            /// all or selected
+            ///
+            /// - Remark: Generated from `#/components/schemas/InstallationOut/repos`.
+            internal var repos: Swift.String
+            /// - Remark: Generated from `#/components/schemas/InstallationOut/suspended`.
+            internal var suspended: Swift.Bool
+            /// Creates a new `InstallationOut`.
+            ///
+            /// - Parameters:
+            ///   - account:
+            ///   - accountType:
+            ///   - createdAt:
+            ///   - id:
+            ///   - repos: all or selected
+            ///   - suspended:
+            internal init(
+                account: Swift.String,
+                accountType: Swift.String? = nil,
+                createdAt: Swift.String? = nil,
+                id: Swift.String,
+                repos: Swift.String,
+                suspended: Swift.Bool
+            ) {
+                self.account = account
+                self.accountType = accountType
+                self.createdAt = createdAt
+                self.id = id
+                self.repos = repos
+                self.suspended = suspended
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case account
+                case accountType = "account_type"
+                case createdAt = "created_at"
+                case id
+                case repos
+                case suspended
             }
         }
         /// - Remark: Generated from `#/components/schemas/IntegrationFilesOut`.
@@ -1791,6 +1935,59 @@ extension Components {
                 case at
                 case channel
                 case thread
+                case title
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/LinkState`.
+        internal struct LinkState: Codable, Hashable, Sendable {
+            /// CI: passing, failing or pending; null when there's none
+            ///
+            /// - Remark: Generated from `#/components/schemas/LinkState/checks`.
+            internal var checks: Swift.String?
+            /// pull, issue or commit
+            ///
+            /// - Remark: Generated from `#/components/schemas/LinkState/kind`.
+            internal var kind: Swift.String
+            /// - Remark: Generated from `#/components/schemas/LinkState/number`.
+            internal var number: Swift.Int?
+            /// - Remark: Generated from `#/components/schemas/LinkState/repo`.
+            internal var repo: Swift.String
+            /// open, draft, merged, closed or not_planned
+            ///
+            /// - Remark: Generated from `#/components/schemas/LinkState/state`.
+            internal var state: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/LinkState/title`.
+            internal var title: Swift.String?
+            /// Creates a new `LinkState`.
+            ///
+            /// - Parameters:
+            ///   - checks: CI: passing, failing or pending; null when there's none
+            ///   - kind: pull, issue or commit
+            ///   - number:
+            ///   - repo:
+            ///   - state: open, draft, merged, closed or not_planned
+            ///   - title:
+            internal init(
+                checks: Swift.String? = nil,
+                kind: Swift.String,
+                number: Swift.Int? = nil,
+                repo: Swift.String,
+                state: Swift.String? = nil,
+                title: Swift.String? = nil
+            ) {
+                self.checks = checks
+                self.kind = kind
+                self.number = number
+                self.repo = repo
+                self.state = state
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case checks
+                case kind
+                case number
+                case repo
+                case state
                 case title
             }
         }
@@ -2588,6 +2785,31 @@ extension Components {
                 case y
             }
         }
+        /// - Remark: Generated from `#/components/schemas/OfferOut`.
+        internal struct OfferOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/OfferOut/message`.
+            internal var message: Swift.String
+            /// who got the one-time link (the board's owner)
+            ///
+            /// - Remark: Generated from `#/components/schemas/OfferOut/sent_to`.
+            internal var sentTo: Swift.String
+            /// Creates a new `OfferOut`.
+            ///
+            /// - Parameters:
+            ///   - message:
+            ///   - sentTo: who got the one-time link (the board's owner)
+            internal init(
+                message: Swift.String,
+                sentTo: Swift.String
+            ) {
+                self.message = message
+                self.sentTo = sentTo
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case message
+                case sentTo = "sent_to"
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/Page_AuditOut_`.
         internal struct PageAuditOut: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Page_AuditOut_/items`.
@@ -3023,6 +3245,43 @@ extension Components {
                 case streamUrl = "stream_url"
                 case url
                 case width
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/RepoOut`.
+        internal struct RepoOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RepoOut/account`.
+            internal var account: Swift.String
+            /// channels following it
+            ///
+            /// - Remark: Generated from `#/components/schemas/RepoOut/followed_in`.
+            internal var followedIn: [Swift.String]
+            /// - Remark: Generated from `#/components/schemas/RepoOut/private`.
+            internal var _private: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/RepoOut/repo`.
+            internal var repo: Swift.String
+            /// Creates a new `RepoOut`.
+            ///
+            /// - Parameters:
+            ///   - account:
+            ///   - followedIn: channels following it
+            ///   - _private:
+            ///   - repo:
+            internal init(
+                account: Swift.String,
+                followedIn: [Swift.String],
+                _private: Swift.Bool,
+                repo: Swift.String
+            ) {
+                self.account = account
+                self.followedIn = followedIn
+                self._private = _private
+                self.repo = repo
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case account
+                case followedIn = "followed_in"
+                case _private = "private"
+                case repo
             }
         }
         /// An agent's run: a session woken for a post, from start to finish.

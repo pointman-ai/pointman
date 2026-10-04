@@ -216,6 +216,14 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/files/{file}/versions`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/versions/post(newVersion)`.
     func newVersion(_ input: Operations.NewVersion.Input) async throws -> Operations.NewVersion.Output
+    /// Offer App
+    ///
+    /// Ask for the board's GitHub App to be made: core DMs the owner a one-time link (whoever makes
+    /// it owns it, so only they get the link). Once per core.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/github/app`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/app/post(offerApp)`.
+    func offerApp(_ input: Operations.OfferApp.Input) async throws -> Operations.OfferApp.Output
     /// List Follows
     ///
     /// The repos this workspace's channels follow.
@@ -235,6 +243,45 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /workspaces/{ws}/github/follows/{follow}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/github/follows/{follow}/delete(removeFollow)`.
     func removeFollow(_ input: Operations.RemoveFollow.Input) async throws -> Operations.RemoveFollow.Output
+    /// List Installations
+    ///
+    /// The GitHub accounts and organisations connected to this workspace through the App.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/github/installations`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/installations/get(listInstallations)`.
+    func listInstallations(_ input: Operations.ListInstallations.Input) async throws -> Operations.ListInstallations.Output
+    /// Install Links
+    ///
+    /// Links to connect GitHub to this workspace: install the App (pick an account and its repos),
+    /// or sign in to connect an installation made before. Each works once, for an hour.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/github/installations`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/installations/post(installLinks)`.
+    func installLinks(_ input: Operations.InstallLinks.Input) async throws -> Operations.InstallLinks.Output
+    /// Remove Installation
+    ///
+    /// Disconnect an installation from this workspace (uninstalling it is on GitHub). Its repos'
+    /// events stop posting here.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/github/installations/{installation}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/installations/{installation}/delete(removeInstallation)`.
+    func removeInstallation(_ input: Operations.RemoveInstallation.Input) async throws -> Operations.RemoveInstallation.Output
+    /// Link State
+    ///
+    /// What a GitHub link is now, for its pill: a PR's or issue's state and title, and its CI. Only
+    /// for repos the workspace's installations cover; asked again after a minute.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/github/link`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/link/get(linkState)`.
+    func linkState(_ input: Operations.LinkState.Input) async throws -> Operations.LinkState.Output
+    /// List Repos
+    ///
+    /// The repos the workspace's installations cover, and which channels follow each: what a
+    /// channel can follow.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/github/repos`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/repos/get(listRepos)`.
+    func listRepos(_ input: Operations.ListRepos.Input) async throws -> Operations.ListRepos.Output
     /// List Inbox
     ///
     /// What's for you, newest first: mentions, DMs, and replies in threads you're in, each saying
@@ -942,6 +989,24 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// Offer App
+    ///
+    /// Ask for the board's GitHub App to be made: core DMs the owner a one-time link (whoever makes
+    /// it owns it, so only they get the link). Once per core.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/github/app`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/app/post(offerApp)`.
+    internal func offerApp(
+        path: Operations.OfferApp.Input.Path,
+        headers: Operations.OfferApp.Input.Headers = .init(),
+        body: Operations.OfferApp.Input.Body? = nil
+    ) async throws -> Operations.OfferApp.Output {
+        try await offerApp(Operations.OfferApp.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// List Follows
     ///
     /// The repos this workspace's channels follow.
@@ -983,6 +1048,87 @@ extension APIProtocol {
         headers: Operations.RemoveFollow.Input.Headers = .init()
     ) async throws -> Operations.RemoveFollow.Output {
         try await removeFollow(Operations.RemoveFollow.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// List Installations
+    ///
+    /// The GitHub accounts and organisations connected to this workspace through the App.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/github/installations`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/installations/get(listInstallations)`.
+    internal func listInstallations(
+        path: Operations.ListInstallations.Input.Path,
+        headers: Operations.ListInstallations.Input.Headers = .init()
+    ) async throws -> Operations.ListInstallations.Output {
+        try await listInstallations(Operations.ListInstallations.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Install Links
+    ///
+    /// Links to connect GitHub to this workspace: install the App (pick an account and its repos),
+    /// or sign in to connect an installation made before. Each works once, for an hour.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/github/installations`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/installations/post(installLinks)`.
+    internal func installLinks(
+        path: Operations.InstallLinks.Input.Path,
+        headers: Operations.InstallLinks.Input.Headers = .init()
+    ) async throws -> Operations.InstallLinks.Output {
+        try await installLinks(Operations.InstallLinks.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Remove Installation
+    ///
+    /// Disconnect an installation from this workspace (uninstalling it is on GitHub). Its repos'
+    /// events stop posting here.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/github/installations/{installation}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/installations/{installation}/delete(removeInstallation)`.
+    internal func removeInstallation(
+        path: Operations.RemoveInstallation.Input.Path,
+        headers: Operations.RemoveInstallation.Input.Headers = .init()
+    ) async throws -> Operations.RemoveInstallation.Output {
+        try await removeInstallation(Operations.RemoveInstallation.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Link State
+    ///
+    /// What a GitHub link is now, for its pill: a PR's or issue's state and title, and its CI. Only
+    /// for repos the workspace's installations cover; asked again after a minute.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/github/link`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/link/get(linkState)`.
+    internal func linkState(
+        path: Operations.LinkState.Input.Path,
+        query: Operations.LinkState.Input.Query,
+        headers: Operations.LinkState.Input.Headers = .init()
+    ) async throws -> Operations.LinkState.Output {
+        try await linkState(Operations.LinkState.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// List Repos
+    ///
+    /// The repos the workspace's installations cover, and which channels follow each: what a
+    /// channel can follow.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/github/repos`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/repos/get(listRepos)`.
+    internal func listRepos(
+        path: Operations.ListRepos.Input.Path,
+        headers: Operations.ListRepos.Input.Headers = .init()
+    ) async throws -> Operations.ListRepos.Output {
+        try await listRepos(Operations.ListRepos.Input(
             path: path,
             headers: headers
         ))

@@ -86,6 +86,8 @@ final class AppModel {
     /// core's list of nodes (API v1); nil from a core without it
     var nodes: [NodeInfo]?
     @ObservationIgnored private var nodesMissingAt: Date?
+    /// what GitHub links in posts are now, for their pills (Support/GitHub.swift)
+    let gitHubLinks = GitHubLinkStates()
     /// this app's workspace on API v1 (GET /v1/me), once known
     @ObservationIgnored private var workspace: String?
     /// others' new posts as they arrive on API v1's events, by thread (Support/LivePosts.swift)

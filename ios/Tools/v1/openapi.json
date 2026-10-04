@@ -213,6 +213,26 @@
     "title": "AnswerResult",
     "type": "object"
    },
+   "AppIn": {
+    "properties": {
+     "name": {
+      "default": "Message Board",
+      "description": "its name on GitHub (unique there)",
+      "maxLength": 34,
+      "minLength": 3,
+      "title": "Name",
+      "type": "string"
+     },
+     "org": {
+      "default": "pointman-ai",
+      "description": "the organisation that owns the App; null for the owner's own account",
+      "title": "Org",
+      "type": "string"
+     }
+    },
+    "title": "AppIn",
+    "type": "object"
+   },
    "AppOut": {
     "description": "An app signed in as you: the iPhone, iPad or Mac app, `mb`. Each signs in on its own and is\nsigned out on its own.",
     "properties": {
@@ -934,10 +954,40 @@
     "title": "FollowOut",
     "type": "object"
    },
+   "GitHubAppOut": {
+    "properties": {
+     "owner": {
+      "description": "the account or organisation that owns it",
+      "title": "Owner",
+      "type": "string"
+     },
+     "slug": {
+      "examples": [
+       "message-board"
+      ],
+      "title": "Slug",
+      "type": "string"
+     },
+     "url": {
+      "description": "its page on GitHub",
+      "title": "Url",
+      "type": "string"
+     }
+    },
+    "required": [
+     "slug"
+    ],
+    "title": "GitHubAppOut",
+    "type": "object"
+   },
    "GitHubStatus": {
     "properties": {
+     "app": {
+      "$ref": "#/components/schemas/GitHubAppOut",
+      "description": "the GitHub App, once it's made: people install it to connect repos"
+     },
      "connected": {
-      "description": "core has a webhook secret, so it accepts GitHub's deliveries",
+      "description": "core has a webhook secret (a repo webhook's or the App's), so it accepts GitHub's deliveries",
       "title": "Connected",
       "type": "boolean"
      },
@@ -1028,6 +1078,72 @@
      "unread"
     ],
     "title": "InboxPage",
+    "type": "object"
+   },
+   "InstallLinks": {
+    "properties": {
+     "connect_url": {
+      "description": "for an App installed already: sign in with GitHub to connect it",
+      "title": "Connect Url",
+      "type": "string"
+     },
+     "url": {
+      "description": "install the App on an account or organisation, then come back",
+      "title": "Url",
+      "type": "string"
+     }
+    },
+    "required": [
+     "url",
+     "connect_url"
+    ],
+    "title": "InstallLinks",
+    "type": "object"
+   },
+   "InstallationOut": {
+    "properties": {
+     "account": {
+      "examples": [
+       "pointman-ai"
+      ],
+      "title": "Account",
+      "type": "string"
+     },
+     "account_type": {
+      "examples": [
+       "Organization"
+      ],
+      "title": "Account Type",
+      "type": "string"
+     },
+     "created_at": {
+      "title": "Created At",
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       "ghi_51234567"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "repos": {
+      "description": "all or selected",
+      "title": "Repos",
+      "type": "string"
+     },
+     "suspended": {
+      "title": "Suspended",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "id",
+     "account",
+     "repos",
+     "suspended"
+    ],
+    "title": "InstallationOut",
     "type": "object"
    },
    "IntegrationFilesOut": {
@@ -1310,6 +1426,43 @@
      "at"
     ],
     "title": "LastSeenOut",
+    "type": "object"
+   },
+   "LinkState": {
+    "properties": {
+     "checks": {
+      "description": "CI: passing, failing or pending; null when there's none",
+      "title": "Checks",
+      "type": "string"
+     },
+     "kind": {
+      "description": "pull, issue or commit",
+      "title": "Kind",
+      "type": "string"
+     },
+     "number": {
+      "title": "Number",
+      "type": "integer"
+     },
+     "repo": {
+      "title": "Repo",
+      "type": "string"
+     },
+     "state": {
+      "description": "open, draft, merged, closed or not_planned",
+      "title": "State",
+      "type": "string"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "repo",
+     "kind"
+    ],
+    "title": "LinkState",
     "type": "object"
    },
    "MachineDecision": {
@@ -1944,6 +2097,28 @@
     "title": "NoteOut",
     "type": "object"
    },
+   "OfferOut": {
+    "properties": {
+     "message": {
+      "examples": [
+       "msg_1912"
+      ],
+      "title": "Message",
+      "type": "string"
+     },
+     "sent_to": {
+      "description": "who got the one-time link (the board's owner)",
+      "title": "Sent To",
+      "type": "string"
+     }
+    },
+    "required": [
+     "sent_to",
+     "message"
+    ],
+    "title": "OfferOut",
+    "type": "object"
+   },
    "Page_AuditOut_": {
     "properties": {
      "items": {
@@ -2287,6 +2462,41 @@
      "url"
     ],
     "title": "RenditionOut",
+    "type": "object"
+   },
+   "RepoOut": {
+    "properties": {
+     "account": {
+      "title": "Account",
+      "type": "string"
+     },
+     "followed_in": {
+      "description": "channels following it",
+      "items": {
+       "type": "string"
+      },
+      "title": "Followed In",
+      "type": "array"
+     },
+     "private": {
+      "title": "Private",
+      "type": "boolean"
+     },
+     "repo": {
+      "examples": [
+       "pointman-ai/message-board"
+      ],
+      "title": "Repo",
+      "type": "string"
+     }
+    },
+    "required": [
+     "repo",
+     "private",
+     "account",
+     "followed_in"
+    ],
+    "title": "RepoOut",
     "type": "object"
    },
    "RunOut": {
@@ -4540,6 +4750,64 @@
     ]
    }
   },
+  "/workspaces/{ws}/github/app": {
+   "post": {
+    "description": "Ask for the board's GitHub App to be made: core DMs the owner a one-time link (whoever makes\nit owns it, so only they get the link). Once per core.",
+    "operationId": "offerApp",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AppIn",
+        "title": "Body"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OfferOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Offer App",
+    "tags": [
+     "github"
+    ]
+   }
+  },
   "/workspaces/{ws}/github/follows": {
    "get": {
     "description": "The repos this workspace's channels follow.",
@@ -4692,6 +4960,266 @@
      }
     ],
     "summary": "Remove Follow",
+    "tags": [
+     "github"
+    ]
+   }
+  },
+  "/workspaces/{ws}/github/installations": {
+   "get": {
+    "description": "The GitHub accounts and organisations connected to this workspace through the App.",
+    "operationId": "listInstallations",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/InstallationOut"
+         },
+         "title": "Response Listinstallations",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Installations",
+    "tags": [
+     "github"
+    ]
+   },
+   "post": {
+    "description": "Links to connect GitHub to this workspace: install the App (pick an account and its repos),\nor sign in to connect an installation made before. Each works once, for an hour.",
+    "operationId": "installLinks",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InstallLinks"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Install Links",
+    "tags": [
+     "github"
+    ]
+   }
+  },
+  "/workspaces/{ws}/github/installations/{installation}": {
+   "delete": {
+    "description": "Disconnect an installation from this workspace (uninstalling it is on GitHub). Its repos'\nevents stop posting here.",
+    "operationId": "removeInstallation",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "installation",
+      "required": true,
+      "schema": {
+       "title": "Installation",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Remove Installation",
+    "tags": [
+     "github"
+    ]
+   }
+  },
+  "/workspaces/{ws}/github/link": {
+   "get": {
+    "description": "What a GitHub link is now, for its pill: a PR's or issue's state and title, and its CI. Only\nfor repos the workspace's installations cover; asked again after a minute.",
+    "operationId": "linkState",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "url",
+      "required": true,
+      "schema": {
+       "examples": [
+        "https://github.com/pointman-ai/message-board/pull/42"
+       ],
+       "title": "Url",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/LinkState"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Link State",
+    "tags": [
+     "github"
+    ]
+   }
+  },
+  "/workspaces/{ws}/github/repos": {
+   "get": {
+    "description": "The repos the workspace's installations cover, and which channels follow each: what a\nchannel can follow.",
+    "operationId": "listRepos",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/RepoOut"
+         },
+         "title": "Response Listrepos",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Repos",
     "tags": [
      "github"
     ]

@@ -37,6 +37,10 @@ def test_the_spec_is_served_and_names_every_route(env):
               "/workspaces/{ws}/jobs/{job}/cancel", "/workspaces/{ws}/machines",
               "/workspaces/{ws}/machines/{machine}/approve"):
         assert p in paths, p
+    # two models with one name get their module's path as a name instead
+    # ("messageboard__server__v1__models__AppOut"), which renames the type every generated client uses
+    clashes = [n for n in spec["components"]["schemas"] if n.startswith("messageboard__")]
+    assert not clashes, clashes
 
 
 def test_me_workspaces_and_errors(env):

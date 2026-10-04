@@ -682,6 +682,48 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "apps-3-gone")
     }
 
+    /// Settings › Integrations › GitHub: the connected accounts, the repos and the channels following
+    /// each; a channel follows a repo with a tap. Then a thread's GitHub pills show what each link is
+    /// now. Needs a core with the GitHub App and installations for the workspace (a stand-in GitHub,
+    /// as in tests/test_github_app.py) and TEST_RUNNER_DAILIES_GH_THREAD, a thread with PR and issue links.
+    func testGitHubSettingsAndPills() throws {
+        let app = try launch()
+        let settings = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        settings.tap()
+        let gitHub = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'GitHub'")).firstMatch
+        XCTAssertTrue(scroll(app, to: gitHub), "GitHub in Integrations")
+        shot(app, "github-1-integrations")
+        gitHub.tap()
+        let repo = app.buttons.matching(NSPredicate(format: "label CONTAINS 'semantic-router'")).firstMatch
+        XCTAssertTrue(repo.waitForExistence(timeout: 10), "the installations' repos")
+        shot(app, "github-2-screen")
+        app.swipeUp()
+        shot(app, "github-3-repos")
+        repo.tap()
+        let channel = app.buttons["#loft"]
+        XCTAssertTrue(channel.waitForExistence(timeout: 5))
+        if app.images["checkmark"].waitForExistence(timeout: 2) {      // from a run before: stop it first
+            channel.tap()
+            XCTAssertTrue(app.images["checkmark"].waitForNonExistence(timeout: 10))
+        }
+        channel.tap()
+        XCTAssertTrue(app.images["checkmark"].waitForExistence(timeout: 10), "it follows now")
+        shot(app, "github-4-follow")
+        app.navigationBars.buttons.firstMatch.tap()
+        let followed = app.buttons.matching(NSPredicate(format: "label CONTAINS 'semantic-router' AND label CONTAINS '#loft'")).firstMatch
+        XCTAssertTrue(followed.waitForExistence(timeout: 5), "the list shows the channel")
+        shot(app, "github-5-back")
+        if let thread = env["DAILIES_GH_THREAD"] {
+            app.navigationBars.buttons.firstMatch.tap()
+            XCTAssertTrue(app.buttons["Done"].firstMatch.waitForExistence(timeout: 5))
+            app.buttons["Done"].firstMatch.tap()
+            app.open(URL(string: "messageboard://thread/\(thread)")!)
+            sleep(6)
+            shot(app, "github-6-pills")
+        }
+    }
+
     /// The Machines tab lists the machines; the Mac's row opens its page (Resolve, requests, files).
     private func openMac(_ app: XCUIApplication) {
         let row = app.buttons["open-mac"]

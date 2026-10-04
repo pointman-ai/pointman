@@ -14,13 +14,18 @@ struct IntegrationsSection: View {
     @State private var failure: String?
     @State private var missing = false
     @State private var canEdit = false
+    @State private var gitHubOpen = false
 
     var body: some View {
         if !missing {
             Section {
                 ForEach(Integrations.ordered(integrations), id: \.id) { i in
-                    IntegrationRow(integration: i, canEdit: canEdit) { change in
-                        try await apply(change, to: i)
+                    if i.id == "github" {
+                        gitHub(i)
+                    } else {
+                        IntegrationRow(integration: i, canEdit: canEdit) { change in
+                            try await apply(change, to: i)
+                        }
                     }
                 }
                 if integrations.isEmpty && failure == nil {
@@ -36,7 +41,29 @@ struct IntegrationsSection: View {
                 Text("Added on a machine's node, and used by its agents. What they make shows here with nothing to install.")
             }
             .task { await load() }
+            #if os(macOS)
+            .sheet(isPresented: $gitHubOpen, onDismiss: { Task { await load() } }) {
+                NavigationStack {
+                    GitHubSettingsView()
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { gitHubOpen = false } } }
+                }
+                .frame(minWidth: 460, minHeight: 520)
+            }
+            #endif
         }
+    }
+
+    /// GitHub opens its own screen: accounts to connect, and which channel follows which repo.
+    @ViewBuilder private func gitHub(_ i: BoardV1.Integration) -> some View {
+        #if os(iOS)
+        NavigationLink {
+            GitHubSettingsView().onDisappear { Task { await load() } }
+        } label: {
+            IntegrationRow(integration: i).accessibilityElement(children: .combine)
+        }
+        #else
+        IntegrationRow(integration: i, manage: { gitHubOpen = true })
+        #endif
     }
 
     private func load() async {
@@ -113,6 +140,7 @@ enum Integrations {
 
     /// Where it is or how it's set up: "On studio and nixos", "Connected", "Not on a machine yet".
     static func place(_ i: BoardV1.Integration) -> String {
+        if let gitHub = GitHub.place(i) { return gitHub }
         var seen = Set<String>()                    // a machine with two nodes (Python and Rust) once
         let at = (i.nodes ?? []).compactMap { $0.machine ?? $0.node }.filter { seen.insert($0).inserted }
         if i.kind == "extension" || !at.isEmpty {
@@ -174,6 +202,8 @@ struct IntegrationRow: View {
     let integration: BoardV1.Integration
     var canEdit = false
     var change: (Integrations.Change) async throws -> Void = { _ in }
+    /// on the Mac, where Settings has no pushes: opens its own screen in a sheet (GitHub)
+    var manage: (() -> Void)? = nil
     @State private var signingIn = false
     @State private var signInProblem: String?
     @State private var working: String?
@@ -182,6 +212,7 @@ struct IntegrationRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: Space.m) {
             Image(systemName: Integrations.icon(integration)).foregroundStyle(.secondary).frame(width: 24)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(integration.name)
                 Text(integration.summary).font(.caption).foregroundStyle(.secondary)
@@ -203,6 +234,11 @@ struct IntegrationRow: View {
             Spacer(minLength: Space.s)
             if let path = Integrations.signInPath(integration), !Integrations.signInMachines(integration).isEmpty {
                 signIn(path)
+            }
+            if let manage {
+                Button(integration.state == "not_connected" ? "Connect…" : "Repos…", action: manage)
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Set up \(integration.name)")
             }
         }
         .accessibilityElement(children: .contain)
