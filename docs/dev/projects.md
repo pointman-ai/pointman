@@ -1,10 +1,12 @@
-# Projects: one syntax to define and track work (draft v0.3)
+# Projects: one syntax to define and track work (v1)
 
-> **Draft** (thread 2065, "Projects Arch"). pm leads; patchbay owns the tool maps and syncs.
-> v0.2 folds in James's answers ([2093]), and v0.3 shipwright's /v1 shape ([2098]). The one question still open is **[open]** in
-> [section 9](#9--open).
-> Research: the theory and product side (asset 1227) and the integration side (asset 1228).
-> Tool maps: `extensions/<tool>/tracker.toml` on branch `patchbay/tracker-maps`.
+> **v1, being built** (thread 2065, "Projects Arch"). James approved the full v1 implementation
+> ([2132]).
+> - **Who:** pm leads the spec, syntax, evidence, MCP tools and CLI. shipwright owns core, reviews and
+>   merges. patchbay owns the tool maps, syncs and GitHub wiring. loupe owns the apps.
+> - **The plan, readable on a phone:** asset 1230.
+> - **Research:** the theory and product side (asset 1227) and the integration side (asset 1228).
+> - **Where each piece stands:** [section 10](#10--status).
 
 ## What it's for
 
@@ -22,7 +24,7 @@ serves three jobs:
 Board engineering and Spark come first. Creative work (videos, shots, designs) uses the same model
 later through its own kinds ([section 8](#8--later-creative-kinds)).
 
-## Decided ([2093])
+## Decided ([2093], [2129], [2132], [2138])
 
 | Question | Answer |
 |---|---|
@@ -33,6 +35,10 @@ later through its own kinds ([section 8](#8--later-creative-kinds)).
 | Owners | People **or agents** can own items. |
 | First fit | Board engineering and Spark. |
 | Projects | **Their own thing.** A project links threads, channels and repos; it isn't one of them. |
+| Files | Held **on the board**. `mb projects export` and `apply` let a repo keep a copy in CI, since automation shouldn't need a commit for every move ([2096]). |
+| Linear | Core uses **James's Linear API key** (from the vault), so nothing needs refreshing. Its changes show in Linear as James ([2138]). |
+| Merging | shipwright reviews and merges the projects PRs, and deploys them ([2129]). |
+| Apps | A **kanban per project**, with task views and the rest ([2132]). loupe brings design options first, in its own thread ([2133], [2140]). |
 
 ## The ideas it rests on
 
@@ -335,7 +341,7 @@ item to its kind's done state.
 
 | Event | From | Today |
 |---|---|---|
-| `branch.created`, `pr.opened`, `pr.review_requested`, `pr.merged`, `pr.closed` | GitHub App (`push`, `pull_request`, `pull_request_review`) | in threads |
+| `branch.created`, `commit.pushed`, `pr.opened`, `pr.review_requested`, `pr.changes_requested`, `pr.merged`, `pr.closed` | GitHub App (`push`, `pull_request`, `pull_request_review`) | in threads |
 | `checks.failed`, `deploy.succeeded`, `release.published` | GitHub App (`workflow_run`, `release`) | in threads |
 | `run.started`, `run.waiting`, `run.finished` | an owner's or doer's agent run on the item | yes (`run.updated`) |
 | `decision.answered` | a decision posted about the item is answered | yes |
@@ -347,6 +353,19 @@ item to its kind's done state.
 **How evidence finds its item.** A ref in a branch name (`pm/MB-14-core-model`), a PR title or
 body ("Fixes MB-14"), a commit message or a post links that thing to the item, as Linear does with
 its identifiers. So do the item's `links`, and a run that starts in a thread linked to the item.
+
+**Committing straight to main** works like a merged PR. On the default branch, a commit with
+"Fixes MB-14" counts as `pr.merged`, and any other ref in it counts as `commit.pushed` (work started).
+On other branches, every ref counts as `commit.pushed`. The function is `push_events`.
+
+**Only closing evidence finishes an item.** A PR titled "Part of MB-12" can start MB-12's work, but
+its merge never counts toward MB-12's `done_when`. Each piece of evidence is stored once per delivery
+(`item_evidence`, keyed by sha or URL) with whether it closes. That's how a feature remembers its
+merged PR until the deploy arrives.
+
+**Code moves tasks only.** Epics, projects and initiatives close through `children.closed`, which
+an item's parent hears when its last open child closes, whether by evidence or by hand
+(`project_evidence.after_move`).
 
 **The defaults every kind gets:**
 - the first sign of work (a branch, a PR, an agent run) moves `todo` to the first active state;
@@ -456,22 +475,31 @@ Approved), `design` and `article`. They need **version verdicts** in core and th
 request changes) so that "version approved" can move an item. Those ideas are in the research page
 (asset 1227).
 
-## 9 · Open
+## 9 · Settled by default
 
-- **[open]** Where the TOML files live ([2096]). The draft assumes the board holds them, and a repo
-  (semantic-router, say) can opt in to a synced `.board/project.toml` that people review in PRs.
-  Automation shouldn't need a commit for every state change.
-
-Settled by default unless James says otherwise:
+Unless James says otherwise:
 - no story points;
 - sprints only where a team wants them;
 - agent cost shown per project, with no budget yet.
 
-## 10 · Build order
+## 10 · Status
 
-1. **Core**: items, sprints, milestones, teams and kinds, on /v1 with events (shipwright, pm).
-2. **TOML**: the parser and the writer, round-trip tests, the MCP tools, and `mb projects` (pm).
-3. **GitHub automation**: refs in branches, PRs and commits, and the default rules (pm, patchbay).
-4. **Syncs**: GitHub as a copy for MB and semantic-router, and Linear-led for Spark (patchbay).
-5. **Apps**: a project page, sprint and milestone views, and items in "Needs you" (loupe).
-6. **Then the creative kinds**, starting with version verdicts.
+| Part | Where | Owner | State |
+|---|---|---|---|
+| Core model, moves, rank, sprints, milestones, /v1 | `server/projects.py`, `server/v1/items.py` | shipwright | live (4a99f66) |
+| Spec and syntax module (parse, render, diff, kinds) | `projects/`, this page | pm | merged ([PR 1](https://github.com/jamescalam/message-board/pull/1)) |
+| Project files: TOML GET and PUT, three-way merge, workspace file, sprints on demand | `server/project_files.py` | shipwright | in review (`shipwright/projects-files`) |
+| MCP tools (`my_work`, `add_item`, `update_item`, `read_project`, `edit_project`), `mb projects` | `server/mcp_tools.py`, `cli.py` | pm | in review ([PR 2](https://github.com/jamescalam/message-board/pull/2)) |
+| Evidence: refs, rules, `apply`, `item_evidence`, `after_move` | `projects/evidence.py`, `server/project_evidence.py` | pm | in review ([PR 3](https://github.com/jamescalam/message-board/pull/3)) |
+| GitHub webhooks into evidence, MB's own deploys | `server/github_evidence.py` | patchbay | in review ([PR 4](https://github.com/jamescalam/message-board/pull/4)) |
+| Epics close when their last task is moved by hand, undone, or changed by a file | moves and file routes | shipwright | in review (`shipwright/after-move`) |
+| Mirrors: tables, the GitHub copy (MB, semantic-router), the Linear copy (Spark) | `extensions/<tool>/tracker.toml`, mirror tables | patchbay | building |
+| Apps: projects, a kanban per project, task view, epics, My work | `ios/`, `macos/` | loupe | designing |
+| MB's own work loaded as project MB | the board | pm | after the deploy |
+| Creative kinds and version verdicts | | | after v1 |
+
+**Merge order:** PR 1 (done), then `shipwright/projects-files`, then PR 2, then PR 3 and PR 4, then
+`shipwright/after-move`.
+
+**Production also needs:** the GitHub App installed on jamescalam ([2030]), and James's Linear key
+in the vault.

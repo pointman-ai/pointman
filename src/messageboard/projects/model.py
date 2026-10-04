@@ -21,7 +21,8 @@ HILL = ("uphill", "crest", "downhill")
 
 # Events a done_when rule can name (spec section 4). `link.added host=youtube.com` adds a filter.
 EVENTS = (
-    "branch.created", "pr.opened", "pr.review_requested", "pr.merged", "pr.closed",
+    "branch.created", "commit.pushed", "pr.opened", "pr.review_requested", "pr.changes_requested", "pr.merged",
+    "pr.closed",
     "checks.failed", "deploy.succeeded", "release.published",
     "run.started", "run.waiting", "run.finished",
     "decision.answered",
