@@ -3,7 +3,7 @@ import Observation
 import SwiftUI
 
 enum Tab: String, Hashable {
-    case board, inbox, mac
+    case today, board, inbox, mac
 }
 
 enum Route: Hashable {
@@ -20,7 +20,7 @@ enum Route: Hashable {
 #if os(iOS)
 /// What the iPad's sidebar has picked: the list in its middle column (SplitView.swift).
 enum SidebarPick: Hashable {
-    case inbox, machines, channel(Int)
+    case today, inbox, machines, channel(Int)
 }
 #endif
 
@@ -30,15 +30,15 @@ final class AppModel {
     private(set) var api: API?
     var deviceName: String = UserDefaults.standard.string(forKey: "deviceName") ?? "iphone"
 
-    var tab: Tab = .board
-    var paths: [Tab: [Route]] = [.board: [], .inbox: [], .mac: []]
+    var tab: Tab = .today
+    var paths: [Tab: [Route]] = [.today: [], .board: [], .inbox: [], .mac: []]
 
     #if os(iOS)
     // The iPad's columns (SplitView.swift), the Mac's way: while they show, open() goes to them,
     // not to a tab. The right-hand column shows `detailRoot` (a thread, or a folder from Machines)
     // with `detailPath` (files, profiles) opened on top of it.
     var columns = false
-    var sidebarPick: SidebarPick? = .inbox {
+    var sidebarPick: SidebarPick? = .today {
         didSet { if case .channel(let id)? = sidebarPick { lastChannel = id } }
     }
     /// the channel ⌘2 goes back to
@@ -472,15 +472,15 @@ final class AppModel {
         guard on != columns else { return }
         if on {
             let carried = paths[tab] ?? []
-            paths = [.board: [], .inbox: [], .mac: []]
-            sidebarPick = tab == .inbox ? .inbox : tab == .mac ? .machines : sidebarPick
+            paths = [.today: [], .board: [], .inbox: [], .mac: []]
+            sidebarPick = tab == .today ? .today : tab == .inbox ? .inbox : tab == .mac ? .machines : sidebarPick
             columns = true
             for route in carried { show(route, from: tab) }
         } else {
             var stack: [Route] = []
             if case .channel(let id)? = sidebarPick { stack.append(.channel(id)) }
             if let detailRoot { stack.append(detailRoot) }
-            tab = sidebarPick == .inbox ? .inbox : sidebarPick == .machines ? .mac : .board
+            tab = sidebarPick == .today ? .today : sidebarPick == .inbox ? .inbox : sidebarPick == .machines ? .mac : .board
             paths[tab] = stack + detailPath
             columns = false
             detailRoot = nil

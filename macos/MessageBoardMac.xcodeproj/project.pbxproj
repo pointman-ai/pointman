@@ -43,6 +43,7 @@
 		5F73E71228A3C130278837EB /* ChartGalleryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74177D024BF849E2C3EEB322 /* ChartGalleryTests.swift */; };
 		607B61371EE133EB5DEDEB97 /* Types+Components+Schemas.swift in Sources */ = {isa = PBXBuildFile; fileRef = A09931A7231133872DCDC73C /* Types+Components+Schemas.swift */; };
 		6AFC8E757AD099DD30762C38 /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B88628D1B7870E1EC79C137 /* Keychain.swift */; };
+		6F62E5772F9C090E12B537E2 /* Looks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DAC36C7CD4AF2D6F42B04F7 /* Looks.swift */; };
 		700622E10CCB850C98CE2D9F /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4193E3324916943FAA73B9E /* Models.swift */; };
 		72A6137DE3E25FFAACE32F9C /* Sheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = A850E9C2236D26398BD83CBC /* Sheets.swift */; };
 		775CA063333DC3DA31212531 /* MediaCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF9C520871534B0EDDF4CD16 /* MediaCache.swift */; };
@@ -76,6 +77,7 @@
 		DECCAF5AF8F30F0114D3C323 /* SpawnCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAD0A02A0AE3BEDDB0ACEBA9 /* SpawnCard.swift */; };
 		DEDE9D2083E4364F9338A4ED /* DecisionCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6948F922580A8233BF53D60F /* DecisionCard.swift */; };
 		E1178B7E1607ED0A9B5281DB /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23440450EA7E43567B67A33F /* SettingsView.swift */; };
+		E4E21EE692C71DED55215E52 /* Today.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A39A6DBA2C77E3B0912C549 /* Today.swift */; };
 		E4FD481E1FF0A96929863C33 /* Navigator.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9DEF5FC1A44144FDCE8244B /* Navigator.swift */; };
 		E53E6BF7264F5AE6B94C86BF /* Search.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A9CC6FFF039A6FA93520510 /* Search.swift */; };
 		E542B8B419DF0637FBEDE522 /* SignedInApps.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D19E7DE5138008E2C59B24C /* SignedInApps.swift */; };
@@ -110,6 +112,7 @@
 		23440450EA7E43567B67A33F /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		23BCC7812A8DBF43DB8FFBCB /* Commands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Commands.swift; path = ../ios/MessageBoard/Support/Commands.swift; sourceTree = "<group>"; };
 		248A8DA965F97E0214073054 /* LoadStates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LoadStates.swift; path = ../ios/MessageBoard/Support/LoadStates.swift; sourceTree = "<group>"; };
+		2A39A6DBA2C77E3B0912C549 /* Today.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Today.swift; path = ../ios/MessageBoard/Support/Today.swift; sourceTree = "<group>"; };
 		2A9CC6FFF039A6FA93520510 /* Search.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Search.swift; path = ../ios/MessageBoard/Support/Search.swift; sourceTree = "<group>"; };
 		2ABFEC635762DB01074F27B7 /* Board.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Board.swift; sourceTree = "<group>"; };
 		2C485214ADD1E90180706614 /* Types+Components+Headers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Types+Components+Headers.swift"; sourceTree = "<group>"; };
@@ -125,6 +128,7 @@
 		446B8C3253883F52F101C6D6 /* API.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = API.swift; path = ../ios/MessageBoard/Networking/API.swift; sourceTree = "<group>"; };
 		460EF87E8309B8E84B96FA6A /* Types+Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Types+Components.swift"; sourceTree = "<group>"; };
 		49C8C2A11B3940148A25F91B /* DebugSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugSnapshot.swift; sourceTree = "<group>"; };
+		4DAC36C7CD4AF2D6F42B04F7 /* Looks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Looks.swift; path = ../ios/MessageBoard/Support/Looks.swift; sourceTree = "<group>"; };
 		4EE42910E700290C11CFABF0 /* Tokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Tokens.swift; path = ../ios/MessageBoard/Support/Tokens.swift; sourceTree = "<group>"; };
 		52E58BD71C59494FF0CA4FD5 /* ProfileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileView.swift; sourceTree = "<group>"; };
 		5593E2B53BEF6ECB8C3A88DB /* MessageBoardMac.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MessageBoardMac.entitlements; sourceTree = "<group>"; };
@@ -263,6 +267,7 @@
 				6B88628D1B7870E1EC79C137 /* Keychain.swift */,
 				BBEEB3605ED55C528DB78097 /* LivePosts.swift */,
 				248A8DA965F97E0214073054 /* LoadStates.swift */,
+				4DAC36C7CD4AF2D6F42B04F7 /* Looks.swift */,
 				75957F8D1B253E7FB6744337 /* MachineHealth.swift */,
 				C39513EFB0CEFAED3EF5240A /* Machines.swift */,
 				440423F34A982FF77B3CCAAA /* NeedsYou.swift */,
@@ -281,6 +286,7 @@
 				2A9CC6FFF039A6FA93520510 /* Search.swift */,
 				5D19E7DE5138008E2C59B24C /* SignedInApps.swift */,
 				9DA9D856BF67F6E17623F16B /* TimelineStrip.swift */,
+				2A39A6DBA2C77E3B0912C549 /* Today.swift */,
 				4EE42910E700290C11CFABF0 /* Tokens.swift */,
 				1BA5885BD97156483DE9680F /* Vault.swift */,
 				9EF5DE04DEF970079229B965 /* Charts */,
@@ -544,6 +550,7 @@
 				6AFC8E757AD099DD30762C38 /* Keychain.swift in Sources */,
 				28CB2B55C3D5239B361F0E1F /* LivePosts.swift in Sources */,
 				C5E16AA5AD778298725DA50F /* LoadStates.swift in Sources */,
+				6F62E5772F9C090E12B537E2 /* Looks.swift in Sources */,
 				E8819BF7404355F4AC10AA6A /* MachineHealth.swift in Sources */,
 				2C10A4E31FF12099AF4EC692 /* Machines.swift in Sources */,
 				2626F806E2039364629B1108 /* MainWindow.swift in Sources */,
@@ -580,6 +587,7 @@
 				86244939393D4A4AA12E1567 /* ThreadListView.swift in Sources */,
 				C81496EDFF7698124917053D /* ThreadView.swift in Sources */,
 				A96ABC435384ED053555263F /* TimelineStrip.swift in Sources */,
+				E4E21EE692C71DED55215E52 /* Today.swift in Sources */,
 				DB7DA1B75D1B74F60D5AE726 /* Tokens.swift in Sources */,
 				551130DA02899146F2C2494B /* Types+Components+Headers.swift in Sources */,
 				3D838137DAEFAEA75732FA7F /* Types+Components+Parameters.swift in Sources */,

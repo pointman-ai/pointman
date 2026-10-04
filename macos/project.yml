@@ -71,6 +71,10 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Tokens.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/Looks.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Support/Today.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/MachineHealth.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/LoadStates.swift

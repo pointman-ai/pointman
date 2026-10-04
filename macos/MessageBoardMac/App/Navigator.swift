@@ -4,6 +4,7 @@ import SwiftUI
 
 /// What the sidebar shows as selected.
 enum SidebarItem: Hashable {
+    case today
     case needsYou
     case inbox
     case usage
@@ -25,7 +26,7 @@ struct FileWindow: Codable, Hashable {
 @MainActor
 @Observable
 final class Navigator {
-    var sidebar: SidebarItem? = .inbox
+    var sidebar: SidebarItem? = .today
     var thread: Int?
     /// a post to scroll to and highlight in the open thread
     var focus: Int?

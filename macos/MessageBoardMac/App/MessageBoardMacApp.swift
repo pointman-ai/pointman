@@ -13,6 +13,7 @@ struct MessageBoardMacApp: App {
             MainWindow()
                 .environment(model)
                 .environment(nav)
+                .lookScheme()
                 .onAppear {
                     delegate.model = model
                     delegate.nav = nav
@@ -23,18 +24,18 @@ struct MessageBoardMacApp: App {
 
         WindowGroup("File", id: "file", for: FileWindow.self) { $ref in
             if let ref {
-                FileWindowView(ref: ref).environment(model).environment(nav)
+                FileWindowView(ref: ref).environment(model).environment(nav).lookScheme()
             }
         }
         .defaultSize(width: 980, height: 760)
 
         WindowGroup("Chart", id: "chart", for: ChartWindowRef.self) { $ref in
-            if let ref { ChartWindowView(ref: ref).environment(model) }
+            if let ref { ChartWindowView(ref: ref).environment(model).lookScheme() }
         }
         .defaultSize(width: 860, height: 720)
 
         Settings {
-            SettingsView().environment(model)
+            SettingsView().environment(model).lookScheme()
         }
     }
 }

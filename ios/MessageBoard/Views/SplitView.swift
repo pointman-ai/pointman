@@ -28,6 +28,7 @@ struct SplitView: View {
                     } else {
                         ContentUnavailableView("No thread open", systemImage: "bubble.left.and.bubble.right",
                                                description: Text("Pick a thread from the list."))
+                            .background { SkyBackground() }
                     }
                 }
                 .navigationDestination(for: Route.self) { RouteView(route: $0) }
@@ -38,6 +39,7 @@ struct SplitView: View {
 
     @ViewBuilder private var middle: some View {
         switch model.sidebarPick {
+        case .today: TodayView { model.show($0) }
         case .inbox: InboxView()
         case .machines: MachinesView()
         case .channel(let id): CategoryView(channelId: id).id(id)
@@ -46,7 +48,7 @@ struct SplitView: View {
     }
 }
 
-/// The iPad's sidebar: Inbox and Machines, then the channels and DMs, with their counts.
+/// The iPad's sidebar: Today, Inbox and Machines, then the channels and DMs, with their counts.
 struct BoardSidebar: View {
     @Environment(AppModel.self) private var model
     @State private var newChannel = false
@@ -59,6 +61,9 @@ struct BoardSidebar: View {
     var body: some View {
         @Bindable var model = model
         List(selection: $model.sidebarPick) {
+            Label("Today", systemImage: "sun.horizon.fill")
+                .tag(SidebarPick.today)
+                .accessibilityIdentifier("sidebar-today")
             Label("Inbox", systemImage: "tray.fill")
                 .badge(model.inboxUnread)
                 .tag(SidebarPick.inbox)
@@ -152,7 +157,7 @@ extension AppModel {
             if case .channel? = sidebarPick { return }
             if let id = lastChannel ?? channels.first(where: { !$0.isDM })?.id { sidebarPick = .channel(id) }
         } else {
-            tab = pick == .inbox ? .inbox : pick == .machines ? .mac : .board
+            tab = pick == .today ? .today : pick == .inbox ? .inbox : pick == .machines ? .mac : .board
         }
     }
 }

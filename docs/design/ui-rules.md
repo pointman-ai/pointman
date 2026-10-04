@@ -32,6 +32,20 @@ compile it.
   and glows for a moment; at the newest post, the thread follows new posts down. With Reduce
   Motion, fades only.
 
+## Two looks: Dawn by day, Pulse by night
+
+The apps' skies come from `ios/MessageBoard/Support/Looks.swift` (James, thread 649 [1987];
+designed in Open Design, [1971]-[1983]). **Dawn** is light: sand and cream under a soft sunrise.
+**Pulse** is dark: a calm night sky, ink blue to near black. Automatic follows the system's light
+and dark; Settings › Appearance picks one. Colours keep their meanings above; only the sky and
+the surfaces change.
+
+- **A screen on the sky:** `.lookSky()` on its List or ScrollView. In a plain list, rows get
+  `.listRowBackground(Color.clear)` (or their selected tint), never the system's.
+- **A card on the sky:** `LookSurface()` as its fill (`.background(LookSurface(), in: shape)`),
+  `Sky.of(scheme).edge` for its border, `.track` for an empty ring or bar.
+- **Big numbers** (Today's rings): SF Pro Rounded, light, tabular figures.
+
 ## The rules
 
 1. **Every action answers within 100 ms.** Show a pressed state at once, progress after 400 ms,

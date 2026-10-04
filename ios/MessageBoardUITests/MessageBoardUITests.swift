@@ -72,6 +72,53 @@ final class MessageBoardUITests: XCTestCase {
         app.staticTexts["general"].tap()
     }
 
+    /// Each tab in each look (James, 649 [1987]): Today, Board, a channel, Inbox and Machines on
+    /// Dawn's and Pulse's skies. Screenshots are the test's attachments.
+    func testLooksTour() throws {
+        for look in ["dawn", "pulse"] {
+            let app = try launch(["-look", look])
+            XCTAssertTrue(app.staticTexts["Today"].firstMatch.waitForExistence(timeout: 15))
+            sleep(2)
+            shot(app, "\(look)-today")
+            app.tabBars.buttons["Board"].tap()
+            sleep(2)
+            shot(app, "\(look)-board")
+            let channel = app.cells.firstMatch
+            if channel.waitForExistence(timeout: 5) {
+                channel.tap()
+                sleep(2)
+                shot(app, "\(look)-channel")
+            }
+            app.tabBars.buttons["Inbox"].tap()
+            sleep(2)
+            shot(app, "\(look)-inbox")
+            let post = app.cells.element(boundBy: 1)
+            if post.waitForExistence(timeout: 5) {
+                post.tap()
+                sleep(3)
+                shot(app, "\(look)-thread")
+                app.navigationBars.buttons.element(boundBy: 0).tap()
+            }
+            app.tabBars.buttons["Machines"].tap()
+            sleep(2)
+            shot(app, "\(look)-machines")
+            app.terminate()
+        }
+    }
+
+    /// The iPad in landscape, in the look DAILIES_LOOK: Today in the middle column. Screenshot it with
+    /// `xcrun simctl io <device> screenshot` while DAILIES_HOLD keeps it up (rotate it by 90°).
+    func testLooksIPad() throws {
+        let app = try launch(["-look", env["DAILIES_LOOK"] ?? "pulse"])
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(app.staticTexts["Today"].firstMatch.waitForExistence(timeout: 15))
+        Thread.sleep(forTimeInterval: 3)
+        if let hold = env["DAILIES_HOLD"].flatMap(Double.init) {
+            print("ipad-hold: landscape")
+            Thread.sleep(forTimeInterval: hold)
+        }
+    }
+
     func testStartThreadThenReply() throws {
         let app = try launch()
         openGeneral(app)

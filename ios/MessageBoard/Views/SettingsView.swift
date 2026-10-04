@@ -13,6 +13,7 @@ struct SettingsView: View {
         @Bindable var model = model
         NavigationStack {
             Form {
+                Section("Appearance") { LookPicker() }
                 Section("Server") {
                     if let me = model.me {
                         LabeledContent("You're", value: "@\(me.handle) (\(me.name))")

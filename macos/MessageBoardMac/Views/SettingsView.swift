@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// ⌘, : who you are, which board, notifications and the cache.
+/// ⌘, : the look, who you are, which board, notifications and the cache.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var notify = Notifier.enabled
@@ -10,6 +10,7 @@ struct SettingsView: View {
     var body: some View {
         @Bindable var model = model
         Form {
+            Section("Appearance") { LookPicker() }
             Section("Board") {
                 if let api = model.api {
                     LabeledContent("Server", value: api.baseURL.absoluteString)

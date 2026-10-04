@@ -88,9 +88,10 @@ final class RenderTests: XCTestCase {
         }
     }
 
-    private func render<V: View>(_ name: String, _ view: V, width: CGFloat = 390) throws {
+    private func render<V: View>(_ name: String, _ view: V, width: CGFloat = 390,
+                                 looks: [(ColorScheme, DynamicTypeSize)] = [(.light, .large), (.dark, .accessibility3)]) throws {
         let model = try model()
-        for (scheme, size) in [(ColorScheme.light, DynamicTypeSize.large), (.dark, .accessibility3)] {
+        for (scheme, size) in looks {
             let content = view
                 .frame(width: width, alignment: .topLeading)
                 .background(scheme == .dark ? Color.black : Color.white)
@@ -101,7 +102,7 @@ final class RenderTests: XCTestCase {
             renderer.scale = 2
             let png = try XCTUnwrap(renderer.uiImage?.pngData())
             let url = FileManager.default.temporaryDirectory
-                .appendingPathComponent("\(name)-\(scheme == .dark ? "dark-ax3" : "light").png")
+                .appendingPathComponent("\(name)-\(scheme == .dark ? "dark" : "light")\(size.isAccessibilitySize ? "-ax3" : "").png")
             try png.write(to: url)
             print("render:", url.path)
         }
@@ -193,6 +194,44 @@ final class RenderTests: XCTestCase {
         """
         let attributed = MessageText.attributed(body)
         try render("github-pills", Pills(attributed: attributed, states: states).padding(16))
+    }
+
+    /// Today in both looks (James, 649 [1987]): Dawn by day, Pulse by night, and Pulse at the largest size.
+    func testRenderToday() throws {
+        func run(_ id: Int, _ handle: String, _ name: String, _ status: String, ago: Double) throws -> AgentRun {
+            try decode(AgentRun.self, ["id": id, "handle": handle, "name": name, "status": status, "started_at": now - ago])
+        }
+        let decision: [String: Any] = ["options": ["FLUX on this Mac", "OpenAI gpt-image-1", "Gemini image"], "pick": 1,
+                                       "for": [9], "asker": "boardsmith", "status": "open"]
+        let needs = try [
+            decode(NeedsYouItem.self, ["kind": "decision",
+                                       "message": message(1201, by: boardsmith, "@james which image generator for avatars?",
+                                                          ago: 600, decision: decision),
+                                       "thread": ["id": 649, "title": "UI/UX"],
+                                       "channel": ["id": 3, "name": "board-eng", "kind": "channel"]]),
+            decode(NeedsYouItem.self, ["kind": "question",
+                                       "message": message(1202, by: shipwright, "@james can the node graph store move into its own package?",
+                                                          ago: 1320),
+                                       "thread": ["id": 868, "title": "Architecture"],
+                                       "channel": ["id": 3, "name": "board-eng", "kind": "channel"]]),
+        ]
+        let events = try [
+            decode(InboxItem.self, ["message": message(1203, by: shipwright, "✅ **Inbox keeps Needs you on top** on iPhone, iPad and Mac.", ago: 900),
+                                    "why": "mention", "unread": true, "thread_id": 649, "thread_title": "UI/UX"]),
+            decode(InboxItem.self, ["message": message(1204, by: boardsmith, "@james which image generator for avatars?", ago: 600,
+                                                       decision: decision),
+                                    "why": "mention", "unread": true, "thread_id": 649, "thread_title": "UI/UX"]),
+            decode(InboxItem.self, ["message": message(1205, by: boardsmith, "✅ The stream works in production.", ago: 3600),
+                                    "why": "reply", "unread": false, "thread_id": 1808, "thread_title": "The stream and the node"]),
+        ]
+        let working = try [run(1, "shipwright", "Shipwright", "running", ago: 840), run(2, "boardsmith", "Boardsmith", "running", ago: 300)]
+        let today = try working + [run(3, "loupe", "Loupe", "done", ago: 5000), run(4, "patchbay", "Patchbay", "done", ago: 7000),
+                                   run(5, "scene", "Scene", "done", ago: 9000)]
+        let state = TodayState(needs: needs, working: working, today: today, machinesOnline: 2, machines: 2,
+                               events: events.sorted { $0.message.createdAt > $1.message.createdAt })
+        XCTAssertEqual(state.sentence, "Shipwright and Boardsmith are working; 2 things are waiting on you.")
+        try render("today", TodayContent(state: state, loaded: true, open: { _ in }).background { SkyBackground() },
+                   looks: [(.light, .large), (.dark, .large), (.dark, .accessibility3)])
     }
 
     func testRenderInbox() throws { try render("inbox", try inbox()) }

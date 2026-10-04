@@ -44,6 +44,7 @@ struct BoardView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .lookSky()
         .overlay { BoardSearchView(query: $query) }  // while searching: the results, over the channels
         .navigationTitle("Board")
         .searchable(text: $query, prompt: "Search the board")
@@ -101,6 +102,7 @@ struct BoardSearchView: View {
                                 RouteLink(route: .thread(hit.thread, focus: hit.focus)) {
                                     SearchHitRow(hit: hit, words: words, channel: channel(hit.channelId), me: model.me)
                                 }
+                                .listRowBackground(Color.clear)
                             }
                         } header: {
                             Text(hits.count == 1 ? "1 thread" : "\(hits.count) threads")
@@ -110,6 +112,7 @@ struct BoardSearchView: View {
                         Section("Files") {
                             ForEach(assets) { a in
                                 RouteLink(route: .asset(a.id)) { SearchFileRow(asset: a) }
+                                    .listRowBackground(Color.clear)
                             }
                         }
                     }
@@ -117,7 +120,7 @@ struct BoardSearchView: View {
             }
             .listStyle(.plain)
             .scrollDismissesKeyboard(.immediately)
-            .background(Color(.systemBackground))
+            .lookSky()
             .overlay {
                 if !asked.isEmpty, failure == nil, let results, results.messages.isEmpty, results.assets.isEmpty,
                    shownFor == asked {
@@ -255,7 +258,7 @@ struct CategoryView: View {
             ForEach(threads) { t in
                 RouteLink(route: .thread(t.id)) { ThreadRow(thread: t) }
                     .listRowBackground(model.isOpen(.thread(t.id)) ? Color.accentColor.opacity(Fill.chip)
-                                       : t.id == focus ? Color.accentColor.opacity(0.08) : nil)
+                                       : t.id == focus ? Color.accentColor.opacity(0.08) : Color.clear)
                     .onAppear { if t.id == threads.first?.id { Perf.end("channel", "\(threads.count) threads") } }
             }
             if hasMore {
@@ -263,6 +266,7 @@ struct CategoryView: View {
             }
         }
         .listStyle(.plain)
+        .lookSky()
         .navigationTitle(channel?.title ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -592,6 +596,7 @@ struct ThreadView: View {
                 }
             }
         }
+        .background { SkyBackground() }
         .navigationTitle(thread?.title ?? "Thread")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -967,7 +972,7 @@ struct InboxView: View {
                     ForEach(needs) { item in
                         Button { open(item) } label: { NeedsYouRow(item: item) }
                             .buttonStyle(.plain)
-                            .listRowBackground(model.isOpen(.thread(item.thread.id)) ? Color.accentColor.opacity(Fill.chip) : nil)
+                            .listRowBackground(model.isOpen(.thread(item.thread.id)) ? Color.accentColor.opacity(Fill.chip) : Color.clear)
                             .swipeActions(edge: .trailing) {
                                 Button { Task { await done(item) } } label: { Label("Done", systemImage: "checkmark") }
                                     .tint(.green)
@@ -981,7 +986,7 @@ struct InboxView: View {
                 ForEach(items) { item in
                     Button { open(item) } label: { InboxRow(item: item, channel: channelTitle(item.message.channelId)) }
                         .buttonStyle(.plain)
-                        .listRowBackground(model.isOpen(.thread(threadId(item))) ? Color.accentColor.opacity(Fill.chip) : nil)
+                        .listRowBackground(model.isOpen(.thread(threadId(item))) ? Color.accentColor.opacity(Fill.chip) : Color.clear)
                         .onAppear { if item.id == items.first?.id { Perf.end("inbox", "\(items.count) items") } }
                 }
             } header: {
@@ -989,6 +994,7 @@ struct InboxView: View {
             }
         }
         .listStyle(.plain)
+        .lookSky()
         .overlay {
             if loaded && items.isEmpty && needs.isEmpty {
                 ContentUnavailableView("Nothing for you yet", systemImage: "tray",

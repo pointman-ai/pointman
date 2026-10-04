@@ -56,6 +56,7 @@ struct MachinesView: View {
                 StaleBanner(failure: LoadFailure(message: error, offline: false)) { await model.refreshStatus() }
             }
         }
+        .lookSky()
         .navigationTitle("Machines")
         .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
         .refreshable { await model.refreshStatus() }

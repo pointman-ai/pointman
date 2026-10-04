@@ -78,6 +78,7 @@ struct BoardSplitView: View {
                     SearchResultsView(query: nav.search)
                 } else {
                     switch nav.sidebar {
+                    case .today: TodayView { nav.open($0) }
                     case .channel(let id): ThreadListView(channelId: id).id(id)
                     case .usage: TelemetryView()
                     case .needsYou: NeedsYouListView()
@@ -189,6 +190,8 @@ struct Sidebar: View {
     var body: some View {
         @Bindable var nav = nav
         List(selection: $nav.sidebar) {
+            Label("Today", systemImage: "sun.horizon")
+                .tag(SidebarItem.today)
             HStack {                              // red: it's waiting on you
                 Label("Needs you", systemImage: "hand.point.up.left")
                 Spacer(minLength: 4)
