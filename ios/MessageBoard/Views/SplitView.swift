@@ -41,6 +41,7 @@ struct SplitView: View {
         switch model.sidebarPick {
         case .today: TodayView(open: { model.show($0) }, go: { model.go(to: $0) })
         case .inbox: InboxView()
+        case .projects: ProjectsView()
         case .machines: MachinesView()
         case .channel(let id): CategoryView(channelId: id).id(id)
         case nil: ContentUnavailableView("Nothing picked", systemImage: "sidebar.left")
@@ -68,6 +69,9 @@ struct BoardSidebar: View {
                 .badge(model.inboxUnread)
                 .tag(SidebarPick.inbox)
                 .accessibilityIdentifier("sidebar-inbox")
+            Label("Projects", systemImage: "square.split.3x1.fill")
+                .tag(SidebarPick.projects)
+                .accessibilityIdentifier("sidebar-projects")
             Label("Machines", systemImage: "desktopcomputer")
                 .badge(model.machinesBadge)
                 .tag(SidebarPick.machines)

@@ -213,6 +213,50 @@
     "title": "AnswerResult",
     "type": "object"
    },
+   "ApiCallOut": {
+    "properties": {
+     "caller": {
+      "description": "the token's name (none: no token)",
+      "title": "Caller",
+      "type": "string"
+     },
+     "count": {
+      "title": "Count",
+      "type": "integer"
+     },
+     "day": {
+      "title": "Day",
+      "type": "string"
+     },
+     "kind": {
+      "description": "app | node | agent",
+      "title": "Kind",
+      "type": "string"
+     },
+     "last_at": {
+      "title": "Last At",
+      "type": "string"
+     },
+     "method": {
+      "title": "Method",
+      "type": "string"
+     },
+     "route": {
+      "title": "Route",
+      "type": "string"
+     }
+    },
+    "required": [
+     "day",
+     "method",
+     "route",
+     "caller",
+     "count",
+     "last_at"
+    ],
+    "title": "ApiCallOut",
+    "type": "object"
+   },
    "AppIn": {
     "properties": {
      "name": {
@@ -788,9 +832,17 @@
       "title": "Cursor",
       "type": "string"
      },
+     "item": {
+      "$ref": "#/components/schemas/ItemOut",
+      "description": "item.created / item.updated / item.moved: the item as it is now"
+     },
      "job": {
       "$ref": "#/components/schemas/JobOut",
       "description": "job.updated: the job as it is now"
+     },
+     "move": {
+      "$ref": "#/components/schemas/MoveOut",
+      "description": "item.moved: the move"
      },
      "post": {
       "$ref": "#/components/schemas/PostOut"
@@ -822,7 +874,7 @@
       "type": "string"
      },
      "type": {
-      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed)",
+      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | item.created | item.updated | item.moved",
       "examples": [
        "post.created"
       ],
@@ -1570,6 +1622,469 @@
     "title": "IntegrationOut",
     "type": "object"
    },
+   "ItemChanges": {
+    "description": "Only what's sent changes; null clears. State changes by a move, never here.",
+    "properties": {
+     "appetite": {
+      "title": "Appetite",
+      "type": "string"
+     },
+     "body": {
+      "maxLength": 100000,
+      "title": "Body",
+      "type": "string"
+     },
+     "channel": {
+      "description": "a project's: the channel (ch_12) its items' threads go in",
+      "title": "Channel",
+      "type": "string"
+     },
+     "deadline": {
+      "title": "Deadline",
+      "type": "string"
+     },
+     "doers": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Doers",
+      "type": "array"
+     },
+     "done_when": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Done When",
+      "type": "array"
+     },
+     "duplicates": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Duplicates",
+      "type": "array"
+     },
+     "estimate": {
+      "title": "Estimate",
+      "type": "number"
+     },
+     "goal": {
+      "maxLength": 2000,
+      "title": "Goal",
+      "type": "string"
+     },
+     "held": {
+      "title": "Held",
+      "type": "string"
+     },
+     "hill": {
+      "title": "Hill",
+      "type": "string"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     },
+     "labels": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Labels",
+      "type": "array"
+     },
+     "lead": {
+      "title": "Lead",
+      "type": "string"
+     },
+     "links": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Links",
+      "type": "array"
+     },
+     "milestone": {
+      "title": "Milestone",
+      "type": "string"
+     },
+     "needs": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Needs",
+      "type": "array"
+     },
+     "owner": {
+      "title": "Owner",
+      "type": "string"
+     },
+     "parent": {
+      "title": "Parent",
+      "type": "string"
+     },
+     "priority": {
+      "title": "Priority",
+      "type": "string"
+     },
+     "relates": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Relates",
+      "type": "array"
+     },
+     "reviewers": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Reviewers",
+      "type": "array"
+     },
+     "slug": {
+      "maxLength": 64,
+      "title": "Slug",
+      "type": "string"
+     },
+     "sprint": {
+      "title": "Sprint",
+      "type": "string"
+     },
+     "target": {
+      "title": "Target",
+      "type": "string"
+     },
+     "team": {
+      "title": "Team",
+      "type": "string"
+     },
+     "title": {
+      "maxLength": 300,
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+     },
+     "why": {
+      "title": "Why",
+      "type": "string"
+     },
+     "x": {
+      "additionalProperties": true,
+      "title": "X",
+      "type": "object"
+     }
+    },
+    "title": "ItemChanges",
+    "type": "object"
+   },
+   "ItemOut": {
+    "description": "An initiative, project, epic or task (docs/dev/projects.md). Status is in three parts: the\nkind's `state`, its fixed `category`, and an `outcome` once closed.",
+    "properties": {
+     "appetite": {
+      "title": "Appetite",
+      "type": "string"
+     },
+     "attention": {
+      "default": [],
+      "description": "held | blocked | waiting | stale | working (worked out by the board)",
+      "items": {
+       "type": "string"
+      },
+      "title": "Attention",
+      "type": "array"
+     },
+     "body": {
+      "title": "Body",
+      "type": "string"
+     },
+     "category": {
+      "description": "triage | backlog | todo | active | review | done | dropped",
+      "title": "Category",
+      "type": "string"
+     },
+     "channel": {
+      "description": "a project's: where its items' threads go (else #projects)",
+      "title": "Channel",
+      "type": "string"
+     },
+     "closed_at": {
+      "title": "Closed At",
+      "type": "string"
+     },
+     "created_at": {
+      "title": "Created At",
+      "type": "string"
+     },
+     "deadline": {
+      "title": "Deadline",
+      "type": "string"
+     },
+     "doers": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Doers",
+      "type": "array"
+     },
+     "done_when": {
+      "default": [],
+      "description": "the evidence that closes it (its own, else its kind's)",
+      "items": {
+       "type": "string"
+      },
+      "title": "Done When",
+      "type": "array"
+     },
+     "duplicates": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Duplicates",
+      "type": "array"
+     },
+     "estimate": {
+      "title": "Estimate",
+      "type": "number"
+     },
+     "goal": {
+      "description": "what it's for, in a sentence (projects, initiatives)",
+      "title": "Goal",
+      "type": "string"
+     },
+     "held": {
+      "description": "paused on purpose, and why",
+      "title": "Held",
+      "type": "string"
+     },
+     "hill": {
+      "title": "Hill",
+      "type": "string"
+     },
+     "id": {
+      "description": "stable; refs can change",
+      "examples": [
+       "item_412"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "examples": [
+       "bug"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "labels": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Labels",
+      "type": "array"
+     },
+     "lead": {
+      "description": "a project's lead (handle)",
+      "title": "Lead",
+      "type": "string"
+     },
+     "level": {
+      "description": "initiative | project | epic | task",
+      "title": "Level",
+      "type": "string"
+     },
+     "links": {
+      "default": [],
+      "description": "PRs, threads, files, pages",
+      "items": {
+       "type": "string"
+      },
+      "title": "Links",
+      "type": "array"
+     },
+     "milestone": {
+      "title": "Milestone",
+      "type": "string"
+     },
+     "needs": {
+      "default": [],
+      "description": "items that must finish first (refs, else ids)",
+      "items": {
+       "type": "string"
+      },
+      "title": "Needs",
+      "type": "array"
+     },
+     "outcome": {
+      "description": "once closed: completed | not_planned | duplicate",
+      "title": "Outcome",
+      "type": "string"
+     },
+     "owner": {
+      "description": "who's accountable (handle): a person or an agent",
+      "title": "Owner",
+      "type": "string"
+     },
+     "parent": {
+      "description": "the item it's under (id)",
+      "title": "Parent",
+      "type": "string"
+     },
+     "priority": {
+      "title": "Priority",
+      "type": "string"
+     },
+     "progress": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "description": "epics and projects: their tasks by category (initiatives: their projects)",
+      "title": "Progress",
+      "type": "object"
+     },
+     "project": {
+      "description": "the project it's in (its key)",
+      "title": "Project",
+      "type": "string"
+     },
+     "rank": {
+      "description": "its place in the manual order: sort by it",
+      "title": "Rank",
+      "type": "string"
+     },
+     "ready": {
+      "description": "open, not held, and nothing it needs is open",
+      "title": "Ready",
+      "type": "boolean"
+     },
+     "ref": {
+      "description": "its global key (a project's is its key, MB)",
+      "examples": [
+       "MB-14"
+      ],
+      "title": "Ref",
+      "type": "string"
+     },
+     "relates": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Relates",
+      "type": "array"
+     },
+     "reviewers": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Reviewers",
+      "type": "array"
+     },
+     "revision": {
+      "description": "send it back as If-Match when you change it",
+      "title": "Revision",
+      "type": "integer"
+     },
+     "slug": {
+      "description": "its name in its file",
+      "examples": [
+       "core-model"
+      ],
+      "title": "Slug",
+      "type": "string"
+     },
+     "sprint": {
+      "title": "Sprint",
+      "type": "string"
+     },
+     "state": {
+      "examples": [
+       "In review"
+      ],
+      "title": "State",
+      "type": "string"
+     },
+     "target": {
+      "title": "Target",
+      "type": "string"
+     },
+     "team": {
+      "description": "a project's team",
+      "title": "Team",
+      "type": "string"
+     },
+     "thread": {
+      "description": "its own thread, once someone opens it (POST \u2026/items/{item}/thread)",
+      "title": "Thread",
+      "type": "string"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     },
+     "updated_at": {
+      "title": "Updated At",
+      "type": "string"
+     },
+     "why": {
+      "description": "why the deadline is hard",
+      "title": "Why",
+      "type": "string"
+     },
+     "working": {
+      "default": [],
+      "description": "agents at work on it now (handles): a live run in its thread, or one that changed it",
+      "items": {
+       "type": "string"
+      },
+      "title": "Working",
+      "type": "array"
+     },
+     "x": {
+      "additionalProperties": true,
+      "default": {},
+      "description": "other tools' fields we don't map (x.<tool>.*), kept intact",
+      "title": "X",
+      "type": "object"
+     }
+    },
+    "required": [
+     "id",
+     "level",
+     "kind",
+     "title",
+     "state",
+     "category",
+     "rank",
+     "ready",
+     "revision",
+     "created_at",
+     "updated_at"
+    ],
+    "title": "ItemOut",
+    "type": "object"
+   },
+   "ItemThreadOut": {
+    "properties": {
+     "item": {
+      "title": "Item",
+      "type": "string"
+     },
+     "thread": {
+      "description": "read and reply with the thread routes",
+      "title": "Thread",
+      "type": "string"
+     }
+    },
+    "required": [
+     "item",
+     "thread"
+    ],
+    "title": "ItemThreadOut",
+    "type": "object"
+   },
    "JobOut": {
     "description": "Work for a machine: a render, a still, a preview, an extension's command. Its node reports\nprogress and the result (a render's is the file it published).",
     "properties": {
@@ -2050,6 +2565,117 @@
     "title": "MemberOut",
     "type": "object"
    },
+   "MilestoneOut": {
+    "properties": {
+     "body": {
+      "title": "Body",
+      "type": "string"
+     },
+     "deadline": {
+      "title": "Deadline",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "project": {
+      "title": "Project",
+      "type": "string"
+     },
+     "slug": {
+      "title": "Slug",
+      "type": "string"
+     },
+     "target": {
+      "title": "Target",
+      "type": "string"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     },
+     "why": {
+      "title": "Why",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "project",
+     "slug",
+     "title"
+    ],
+    "title": "MilestoneOut",
+    "type": "object"
+   },
+   "MoveOut": {
+    "properties": {
+     "at": {
+      "title": "At",
+      "type": "string"
+     },
+     "by": {
+      "description": "who moved it (handle); none: an automation",
+      "title": "By",
+      "type": "string"
+     },
+     "evidence": {
+      "additionalProperties": true,
+      "description": "what moved it (a merged PR, an approved version\u2026)",
+      "title": "Evidence",
+      "type": "object"
+     },
+     "from_category": {
+      "title": "From Category",
+      "type": "string"
+     },
+     "from_state": {
+      "title": "From State",
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       "move_88"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "item": {
+      "title": "Item",
+      "type": "string"
+     },
+     "reason": {
+      "title": "Reason",
+      "type": "string"
+     },
+     "to_category": {
+      "title": "To Category",
+      "type": "string"
+     },
+     "to_state": {
+      "title": "To State",
+      "type": "string"
+     },
+     "undo_of": {
+      "title": "Undo Of",
+      "type": "string"
+     },
+     "undone_at": {
+      "title": "Undone At",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "item",
+     "to_state",
+     "to_category",
+     "at"
+    ],
+    "title": "MoveOut",
+    "type": "object"
+   },
    "NeedsYouItem": {
     "properties": {
      "kind": {
@@ -2148,6 +2774,175 @@
     "title": "NewFile",
     "type": "object"
    },
+   "NewItem": {
+    "properties": {
+     "appetite": {
+      "title": "Appetite",
+      "type": "string"
+     },
+     "body": {
+      "maxLength": 100000,
+      "title": "Body",
+      "type": "string"
+     },
+     "deadline": {
+      "title": "Deadline",
+      "type": "string"
+     },
+     "doers": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Doers",
+      "type": "array"
+     },
+     "done_when": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Done When",
+      "type": "array"
+     },
+     "estimate": {
+      "title": "Estimate",
+      "type": "number"
+     },
+     "goal": {
+      "maxLength": 2000,
+      "title": "Goal",
+      "type": "string"
+     },
+     "held": {
+      "title": "Held",
+      "type": "string"
+     },
+     "hill": {
+      "title": "Hill",
+      "type": "string"
+     },
+     "key": {
+      "description": "a project's key (MB): 2-10 capitals and digits",
+      "title": "Key",
+      "type": "string"
+     },
+     "kind": {
+      "description": "default: the level's own",
+      "title": "Kind",
+      "type": "string"
+     },
+     "labels": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Labels",
+      "type": "array"
+     },
+     "lead": {
+      "description": "a project's lead (handle)",
+      "title": "Lead",
+      "type": "string"
+     },
+     "level": {
+      "description": "initiative | project | epic | task",
+      "title": "Level",
+      "type": "string"
+     },
+     "links": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Links",
+      "type": "array"
+     },
+     "milestone": {
+      "description": "its slug, in this item's project",
+      "title": "Milestone",
+      "type": "string"
+     },
+     "needs": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Needs",
+      "type": "array"
+     },
+     "owner": {
+      "description": "handle",
+      "title": "Owner",
+      "type": "string"
+     },
+     "parent": {
+      "description": "the item it goes under (id or ref)",
+      "title": "Parent",
+      "type": "string"
+     },
+     "priority": {
+      "title": "Priority",
+      "type": "string"
+     },
+     "ref": {
+      "description": "its leading tool's id (ALA-1893); default: the next in its project",
+      "title": "Ref",
+      "type": "string"
+     },
+     "reviewers": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Reviewers",
+      "type": "array"
+     },
+     "slug": {
+      "maxLength": 64,
+      "title": "Slug",
+      "type": "string"
+     },
+     "sprint": {
+      "title": "Sprint",
+      "type": "string"
+     },
+     "state": {
+      "description": "default: the kind's backlog state",
+      "title": "State",
+      "type": "string"
+     },
+     "target": {
+      "title": "Target",
+      "type": "string"
+     },
+     "team": {
+      "title": "Team",
+      "type": "string"
+     },
+     "title": {
+      "maxLength": 300,
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+     },
+     "why": {
+      "title": "Why",
+      "type": "string"
+     },
+     "x": {
+      "additionalProperties": true,
+      "default": {},
+      "title": "X",
+      "type": "object"
+     }
+    },
+    "required": [
+     "level",
+     "title"
+    ],
+    "title": "NewItem",
+    "type": "object"
+   },
    "NewJob": {
     "properties": {
      "kind": {
@@ -2172,6 +2967,79 @@
      "kind"
     ],
     "title": "NewJob",
+    "type": "object"
+   },
+   "NewMilestone": {
+    "properties": {
+     "body": {
+      "maxLength": 100000,
+      "title": "Body",
+      "type": "string"
+     },
+     "deadline": {
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "title": "Deadline",
+      "type": "string"
+     },
+     "project": {
+      "description": "its key (MB) or id",
+      "title": "Project",
+      "type": "string"
+     },
+     "slug": {
+      "maxLength": 64,
+      "minLength": 1,
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "title": "Slug",
+      "type": "string"
+     },
+     "target": {
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "title": "Target",
+      "type": "string"
+     },
+     "title": {
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+     },
+     "why": {
+      "maxLength": 2000,
+      "title": "Why",
+      "type": "string"
+     }
+    },
+    "required": [
+     "project",
+     "slug",
+     "title"
+    ],
+    "title": "NewMilestone",
+    "type": "object"
+   },
+   "NewMove": {
+    "properties": {
+     "outcome": {
+      "description": "when closing: completed | not_planned | duplicate",
+      "title": "Outcome",
+      "type": "string"
+     },
+     "reason": {
+      "maxLength": 1000,
+      "title": "Reason",
+      "type": "string"
+     },
+     "to": {
+      "description": "a state of its kind (In review), or a category (review)",
+      "title": "To",
+      "type": "string"
+     }
+    },
+    "required": [
+     "to"
+    ],
+    "title": "NewMove",
     "type": "object"
    },
    "NewNote": {
@@ -2292,6 +3160,40 @@
      "name"
     ],
     "title": "NewRendition",
+    "type": "object"
+   },
+   "NewSprint": {
+    "properties": {
+     "finish": {
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "title": "Finish",
+      "type": "string"
+     },
+     "name": {
+      "maxLength": 100,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+     },
+     "start": {
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+      "title": "Start",
+      "type": "string"
+     },
+     "team": {
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Team",
+      "type": "string"
+     }
+    },
+    "required": [
+     "team",
+     "name",
+     "start",
+     "finish"
+    ],
+    "title": "NewSprint",
     "type": "object"
    },
    "NewSync": {
@@ -2453,6 +3355,15 @@
      "publishing": {
       "$ref": "#/components/schemas/NodePublishingOut",
       "description": "what its folder-watching is doing (the Python node's heartbeat)"
+     },
+     "sessions": {
+      "default": [],
+      "description": "its resident agents' sessions (herdr)",
+      "items": {
+       "$ref": "#/components/schemas/ResidentSessionOut"
+      },
+      "title": "Sessions",
+      "type": "array"
      },
      "version": {
       "title": "Version",
@@ -2674,6 +3585,26 @@
      "items"
     ],
     "title": "Page[FileOut]",
+    "type": "object"
+   },
+   "Page_ItemOut_": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/ItemOut"
+      },
+      "title": "Items",
+      "type": "array"
+     },
+     "next": {
+      "title": "Next",
+      "type": "string"
+     }
+    },
+    "required": [
+     "items"
+    ],
+    "title": "Page[ItemOut]",
     "type": "object"
    },
    "Page_JobOut_": {
@@ -3127,6 +4058,94 @@
     "title": "ProgressOut",
     "type": "object"
    },
+   "ProjectFileApplied": {
+    "properties": {
+     "created": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "description": "new items' refs, by slug",
+      "title": "Created",
+      "type": "object"
+     },
+     "operations": {
+      "description": "what changed: create, update, move, drop, milestone.*",
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Operations",
+      "type": "array"
+     },
+     "project": {
+      "title": "Project",
+      "type": "string"
+     },
+     "revision": {
+      "description": "the file's revision now",
+      "title": "Revision",
+      "type": "integer"
+     },
+     "text": {
+      "description": "the file as applied: new items' refs and states filled in, comments kept",
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "project",
+     "revision",
+     "text",
+     "operations",
+     "created"
+    ],
+    "title": "ProjectFileApplied",
+    "type": "object"
+   },
+   "ProjectFileIn": {
+    "properties": {
+     "text": {
+      "description": "the whole file, TOML",
+      "maxLength": 1000000,
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "title": "ProjectFileIn",
+    "type": "object"
+   },
+   "ProjectFileOut": {
+    "properties": {
+     "project": {
+      "description": "its key",
+      "examples": [
+       "MB"
+      ],
+      "title": "Project",
+      "type": "string"
+     },
+     "revision": {
+      "description": "send it back as If-Match with your edit",
+      "title": "Revision",
+      "type": "integer"
+     },
+     "text": {
+      "description": "the project's file, TOML (docs/dev/projects.md section 2)",
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "project",
+     "revision",
+     "text"
+    ],
+    "title": "ProjectFileOut",
+    "type": "object"
+   },
    "PublishOut": {
     "properties": {
      "job": {
@@ -3225,6 +4244,22 @@
      "enabled"
     ],
     "title": "PushRegistered",
+    "type": "object"
+   },
+   "RankChange": {
+    "properties": {
+     "after": {
+      "description": "or just after this one",
+      "title": "After",
+      "type": "string"
+     },
+     "before": {
+      "description": "put it just before this item (id or ref)",
+      "title": "Before",
+      "type": "string"
+     }
+    },
+    "title": "RankChange",
     "type": "object"
    },
    "ReactionOut": {
@@ -3363,6 +4398,34 @@
      "followed_in"
     ],
     "title": "RepoOut",
+    "type": "object"
+   },
+   "ResidentSessionOut": {
+    "properties": {
+     "handle": {
+      "title": "Handle",
+      "type": "string"
+     },
+     "state": {
+      "description": "working | idle | blocked | exited | missing | stopping",
+      "title": "State",
+      "type": "string"
+     },
+     "state_since": {
+      "title": "State Since",
+      "type": "string"
+     },
+     "thread": {
+      "title": "Thread",
+      "type": "string"
+     }
+    },
+    "required": [
+     "handle",
+     "thread",
+     "state"
+    ],
+    "title": "ResidentSessionOut",
     "type": "object"
    },
    "RunOut": {
@@ -3704,6 +4767,39 @@
      "status"
     ],
     "title": "SignInOut",
+    "type": "object"
+   },
+   "SprintOut": {
+    "properties": {
+     "finish": {
+      "title": "Finish",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "start": {
+      "title": "Start",
+      "type": "string"
+     },
+     "team": {
+      "title": "Team",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "team",
+     "name",
+     "start",
+     "finish"
+    ],
+    "title": "SprintOut",
     "type": "object"
    },
    "StartUpload": {
@@ -5153,6 +6249,70 @@
     "summary": "Edit Agent",
     "tags": [
      "agents"
+    ]
+   }
+  },
+  "/workspaces/{ws}/api-calls": {
+   "get": {
+    "description": "Who still calls /api, and how often: by day, route and caller, the busiest first. /api goes once\na day passes with none. Owners and admins.",
+    "operationId": "listApiCalls",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "days",
+      "required": false,
+      "schema": {
+       "default": 1,
+       "maximum": 30,
+       "minimum": 1,
+       "title": "Days",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ApiCallOut"
+         },
+         "title": "Response Listapicalls",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Api Calls",
+    "tags": [
+     "workspaces"
     ]
    }
   },
@@ -7408,6 +8568,684 @@
     ]
    }
   },
+  "/workspaces/{ws}/items": {
+   "get": {
+    "description": "Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer\n(handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`.",
+    "operationId": "listItems",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "project",
+      "required": false,
+      "schema": {
+       "title": "Project",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "level",
+      "required": false,
+      "schema": {
+       "title": "Level",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "kind",
+      "required": false,
+      "schema": {
+       "title": "Kind",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "category",
+      "required": false,
+      "schema": {
+       "title": "Category",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "owner",
+      "required": false,
+      "schema": {
+       "title": "Owner",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "doer",
+      "required": false,
+      "schema": {
+       "title": "Doer",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "sprint",
+      "required": false,
+      "schema": {
+       "title": "Sprint",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "milestone",
+      "required": false,
+      "schema": {
+       "title": "Milestone",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "parent",
+      "required": false,
+      "schema": {
+       "title": "Parent",
+       "type": "string"
+      }
+     },
+     {
+      "description": "only open items that aren't held or blocked",
+      "in": "query",
+      "name": "ready",
+      "required": false,
+      "schema": {
+       "description": "only open items that aren't held or blocked",
+       "title": "Ready",
+       "type": "boolean"
+      }
+     },
+     {
+      "description": "only items you own or do",
+      "in": "query",
+      "name": "mine",
+      "required": false,
+      "schema": {
+       "default": false,
+       "description": "only items you own or do",
+       "title": "Mine",
+       "type": "boolean"
+      }
+     },
+     {
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "title": "After",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 100,
+       "maximum": 500,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Page_ItemOut_"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Items",
+    "tags": [
+     "projects"
+    ]
+   },
+   "post": {
+    "description": "A new initiative, project (with its key), epic or task (under its parent; it gets the next ref\nin its project).",
+    "operationId": "newItem",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "idempotency-key",
+      "required": false,
+      "schema": {
+       "title": "Idempotency-Key",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewItem"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ItemOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "New Item",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/workspaces/{ws}/items/{item}": {
+   "delete": {
+    "description": "Delete an item for good: owners and admins only, audited. (Taking it out of a file drops it.)",
+    "operationId": "deleteItem",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "item",
+      "required": true,
+      "schema": {
+       "title": "Item",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Delete Item",
+    "tags": [
+     "projects"
+    ]
+   },
+   "get": {
+    "description": "One item, by id (item_412) or ref (MB-14, a project's key).",
+    "operationId": "getItem",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "item",
+      "required": true,
+      "schema": {
+       "title": "Item",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ItemOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Item",
+    "tags": [
+     "projects"
+    ]
+   },
+   "patch": {
+    "description": "Change an item's fields (never its state: that's a move). With If-Match (its revision), only if\nnobody changed it since; a stale one is 409 conflict, with the current revision.",
+    "operationId": "editItem",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "item",
+      "required": true,
+      "schema": {
+       "title": "Item",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "if-match",
+      "required": false,
+      "schema": {
+       "title": "If-Match",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ItemChanges"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ItemOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Edit Item",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/workspaces/{ws}/items/{item}/evidence": {
+   "get": {
+    "description": "Every move the item has made, newest first: who or what moved it, why, on what evidence.",
+    "operationId": "evidence",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "item",
+      "required": true,
+      "schema": {
+       "title": "Item",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/MoveOut"
+         },
+         "title": "Response Evidence",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Evidence",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/workspaces/{ws}/items/{item}/moves": {
+   "post": {
+    "description": "The only way an item's state changes: to a state of its kind, or a category. Logged with who\nand why; closing it sets its outcome.",
+    "operationId": "moveItem",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "item",
+      "required": true,
+      "schema": {
+       "title": "Item",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "idempotency-key",
+      "required": false,
+      "schema": {
+       "title": "Idempotency-Key",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewMove"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MoveOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Move Item",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/workspaces/{ws}/items/{item}/rank": {
+   "post": {
+    "description": "Put an item just before or just after another, in the one manual order boards and backlogs use.",
+    "operationId": "rankItem",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "item",
+      "required": true,
+      "schema": {
+       "title": "Item",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RankChange"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ItemOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Rank Item",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/workspaces/{ws}/items/{item}/thread": {
+   "post": {
+    "description": "The item's own thread, made the first time it's asked for (in its project's channel, else\n#projects), titled with its ref: its talk, PRs and agents' runs. Read and reply with the thread routes.",
+    "operationId": "itemThread",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "item",
+      "required": true,
+      "schema": {
+       "title": "Item",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ItemThreadOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Item Thread",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
   "/workspaces/{ws}/jobs": {
    "get": {
     "description": "The workspace's jobs, the newest first.",
@@ -8039,6 +9877,178 @@
     ]
    }
   },
+  "/workspaces/{ws}/milestones": {
+   "get": {
+    "operationId": "listMilestones",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "project",
+      "required": false,
+      "schema": {
+       "title": "Project",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/MilestoneOut"
+         },
+         "title": "Response Listmilestones",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Milestones",
+    "tags": [
+     "projects"
+    ]
+   },
+   "post": {
+    "operationId": "newMilestone",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewMilestone"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MilestoneOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "New Milestone",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/workspaces/{ws}/moves/{move}/undo": {
+   "post": {
+    "description": "Put the item back where that move took it from, if nothing has moved it since.",
+    "operationId": "undoMove",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "move",
+      "required": true,
+      "schema": {
+       "title": "Move",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MoveOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Undo Move",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
   "/workspaces/{ws}/needs-you": {
    "get": {
     "description": "What's waiting on you, newest first: decisions for you, and agents' questions you haven't answered.",
@@ -8660,6 +10670,250 @@
     ]
    }
   },
+  "/workspaces/{ws}/projects.toml": {
+   "get": {
+    "description": "The workspace file (TOML): teams and their sprint cadences, initiatives, and kinds.",
+    "operationId": "getWorkspaceFile",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectFileOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Workspace File",
+    "tags": [
+     "projects"
+    ]
+   },
+   "put": {
+    "description": "Apply the workspace file, as a project file is: one transaction, three ways with If-Match. A\nkind is refused while items would be left in a state it no longer has. Owners and admins.",
+    "operationId": "putWorkspaceFile",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "if-match",
+      "required": false,
+      "schema": {
+       "title": "If-Match",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProjectFileIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectFileApplied"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Put Workspace File",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/workspaces/{ws}/projects/{key}/toml": {
+   "get": {
+    "description": "The project's file (TOML) as it is now, keeping the comments and order of the last one applied.\nSend `revision` back as If-Match with your edit.",
+    "operationId": "getProjectFile",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "key",
+      "required": true,
+      "schema": {
+       "title": "Key",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectFileOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Project File",
+    "tags": [
+     "projects"
+    ]
+   },
+   "put": {
+    "description": "Apply a project file (making the project, if its key is new), in one transaction. With If-Match\n(the revision you read), what you changed is merged with what changed on the board since, and an\nitem you took out is dropped; without it, the file wins and nothing is dropped. Answers with the\nfile as applied: new items' refs and states filled in, your comments kept.",
+    "operationId": "putProjectFile",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "key",
+      "required": true,
+      "schema": {
+       "title": "Key",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "header",
+      "name": "if-match",
+      "required": false,
+      "schema": {
+       "title": "If-Match",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProjectFileIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProjectFileApplied"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Put Project File",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
   "/workspaces/{ws}/runs": {
    "get": {
     "description": "Agents' runs you can see, the newest first.",
@@ -9190,6 +11444,121 @@
     "summary": "Revoke Secret",
     "tags": [
      "secrets"
+    ]
+   }
+  },
+  "/workspaces/{ws}/sprints": {
+   "get": {
+    "operationId": "listSprints",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "team",
+      "required": false,
+      "schema": {
+       "title": "Team",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/SprintOut"
+         },
+         "title": "Response Listsprints",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Sprints",
+    "tags": [
+     "projects"
+    ]
+   },
+   "post": {
+    "operationId": "newSprint",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewSprint"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SprintOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "New Sprint",
+    "tags": [
+     "projects"
     ]
    }
   },

@@ -1,0 +1,115 @@
+import Foundation
+import OpenAPIRuntime
+
+// Projects on API v1 (docs/dev/projects.md): items at four levels (initiative, project, epic, task),
+// moves (the only way an item's state changes, each one logged and undoable), the manual order,
+// sprints and milestones. Ids are /v1's (`item_412`); an item can also be named by its ref (`MB-14`).
+// Shared with the Mac.
+
+extension BoardV1 {
+    typealias Item = Components.Schemas.ItemOut
+    typealias Move = Components.Schemas.MoveOut
+    typealias Sprint = Components.Schemas.SprintOut
+    typealias Milestone = Components.Schemas.MilestoneOut
+
+    /// What to list: any mix of these, as core's filters (`mine`: what you own or do).
+    struct ItemFilter: Hashable {
+        var project: String?
+        var level: String?
+        var category: String?
+        var owner: String?
+        var sprint: String?
+        var milestone: String?
+        var parent: String?
+        var mine: Bool?
+    }
+
+    /// One page of items in their manual order (`after`: the last page's `next`).
+    func items(_ filter: ItemFilter, in ws: String, after: String? = nil, limit: Int = 200) async throws -> (items: [Item], next: String?) {
+        let query = Operations.ListItems.Input.Query(
+            project: filter.project, level: filter.level, category: filter.category, owner: filter.owner,
+            sprint: filter.sprint, milestone: filter.milestone, parent: filter.parent, mine: filter.mine,
+            after: after, limit: limit)
+        switch try await client.listItems(path: .init(ws: ws), query: query) {
+        case .ok(let ok):
+            let page = try ok.body.json
+            return (page.items, page.next)
+        case .unprocessableContent: throw Failure.invalid("Core couldn't read that filter.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Every item that matches, following the pages.
+    func allItems(_ filter: ItemFilter, in ws: String) async throws -> [Item] {
+        var all: [Item] = []
+        var after: String?
+        repeat {
+            let page = try await items(filter, in: ws, after: after)
+            all += page.items
+            after = page.next
+        } while after != nil
+        return all
+    }
+
+    func item(_ item: String, in ws: String) async throws -> Item {
+        switch try await client.getItem(path: .init(item: item, ws: ws)) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure.invalid("That isn't an item's id or ref.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Moves an item to a state of its kind ("In review"), with why. Undo it with `undo(_:)`.
+    func move(_ item: String, to state: String, reason: String? = nil, outcome: String? = nil, in ws: String,
+              key: String = UUID().uuidString) async throws -> Move {
+        switch try await client.moveItem(path: .init(item: item, ws: ws), headers: .init(idempotencyKey: key),
+                                         body: .json(.init(outcome: outcome, reason: reason, to: state))) {
+        case .created(let created): return try created.body.json
+        case .unprocessableContent: throw Failure.invalid("Core couldn't make that move.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Takes a move back: the item returns to where it was, and the undo is logged too.
+    func undo(_ move: String, in ws: String) async throws -> Move {
+        switch try await client.undoMove(path: .init(move: move, ws: ws)) {
+        case .created(let created): return try created.body.json
+        case .unprocessableContent: throw Failure.invalid("That isn't a move's id.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Puts an item just before or just after another in the manual order.
+    func rank(_ item: String, before: String? = nil, after: String? = nil, in ws: String) async throws -> Item {
+        switch try await client.rankItem(path: .init(item: item, ws: ws), body: .json(.init(after: after, before: before))) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure.invalid("Core couldn't place it there.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// An item's moves, newest first: by hand or on evidence (a PR, a deploy, a run), each with why.
+    func moves(of item: String, in ws: String) async throws -> [Move] {
+        switch try await client.evidence(path: .init(item: item, ws: ws)) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure.invalid("That isn't an item's id or ref.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    func sprints(team: String? = nil, in ws: String) async throws -> [Sprint] {
+        switch try await client.listSprints(path: .init(ws: ws), query: .init(team: team)) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure.invalid("That isn't a team.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    func milestones(project: String? = nil, in ws: String) async throws -> [Milestone] {
+        switch try await client.listMilestones(path: .init(ws: ws), query: .init(project: project)) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure.invalid("That isn't a project.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+}

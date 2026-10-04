@@ -1,0 +1,179 @@
+import SwiftUI
+
+// The Projects tab on the iPhone, and the Projects section of the iPad's sidebar (design: thread 2141,
+// the options page [2149]): My work on top, then the projects, each opening its board. Colours keep
+// their meanings (ui-rules.md): red only for what waits on you or failed, the accent for work going
+// on, green for done.
+
+struct ProjectsView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let projects = model.projects
+        List {
+            Section {
+                NavigationLink(value: Route.myWork) { MyWorkRow() }
+                    .listRowBackground(Color.clear)
+            }
+            Section("Projects") {
+                ForEach(projects.projects, id: \.id) { p in
+                    NavigationLink(value: Route.project(p.ref ?? p.id)) { ProjectRow(project: p) }
+                        .listRowBackground(Color.clear)
+                }
+            }
+        }
+        .overlay {
+            if projects.projects.isEmpty {
+                if let failure = projects.failure {
+                    LoadFailedView(failure: failure) { await load() }
+                } else if !projects.loadedOnce {
+                    LoadingView()
+                } else {
+                    ContentUnavailableView("No projects yet", systemImage: "square.split.3x1",
+                                           description: Text("A project made with `mb projects apply` or by an agent shows here."))
+                }
+            }
+        }
+        .lookSky()
+        .navigationTitle("Projects")
+        .task { await load() }
+        .refreshable { await load() }
+    }
+
+    private func load() async {
+        guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else { return }
+        await model.projects.loadProjects(api, ws: ws)
+    }
+}
+
+/// A project: its key, name, state and lead.
+struct ProjectRow: View {
+    @Environment(AppModel.self) private var model
+    let project: BoardV1.Item
+
+    var body: some View {
+        HStack(spacing: Space.m) {
+            ProjectKey(key: project.ref ?? "?")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(project.title).font(.body.weight(.semibold)).lineLimit(1)
+                Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if let lead = project.lead ?? project.owner {
+                Avatar(member: model.members.first { $0.handle == lead }, size: 24)
+            }
+            if project.progress != nil { ProgressRing(progress: project.progress?.additionalProperties) }
+        }
+        .padding(.vertical, Space.xs)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// "Active · 6 open · team mb"
+    private var line: String {
+        var parts = [project.state]
+        if let p = project.progress?.additionalProperties {
+            let open = p.filter { !["done", "dropped"].contains($0.key) }.values.reduce(0, +)
+            parts.append("\(open) open")
+        }
+        if let team = project.team { parts.append("team \(team)") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// My work's row on top of Projects: what's waiting on you, and what you're doing.
+struct MyWorkRow: View {
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("My work").font(.body.weight(.semibold))
+                Text("What you own, do and review, in every project").font(.subheadline).foregroundStyle(.secondary)
+            }
+        } icon: {
+            Image(systemName: "person.crop.circle.badge.checkmark").font(.title2).foregroundStyle(Tone.new)
+        }
+        .padding(.vertical, Space.xs)
+    }
+}
+
+/// My work, across projects: reviews waiting on you first, then what you own or do, by where it
+/// stands. Held items get their own section, since a person holds them on purpose.
+struct MyWorkView: View {
+    @Environment(AppModel.self) private var model
+    @State private var mine: [BoardV1.Item] = []
+    @State private var reviews: [BoardV1.Item] = []
+    @State private var failure: LoadFailure?
+    @State private var loaded = false
+
+    var body: some View {
+        List {
+            group("Waiting on you", reviews, tone: Tone.needsYou)
+            group("Held", mine.filter { $0.held != nil })
+            ForEach([ProjectColumn.review, .active, .todo, .triage, .backlog]) { column in
+                group(column.title, mine.filter { $0.held == nil && $0.category == column.rawValue && !reviews.contains($0) })
+            }
+        }
+        .overlay {
+            if mine.isEmpty && reviews.isEmpty {
+                if let failure { LoadFailedView(failure: failure) { await load() } }
+                else if !loaded { LoadingView() }
+                else { ContentUnavailableView("Nothing on your plate", systemImage: "checkmark.circle",
+                                              description: Text("Items you own, do or review show here.")) }
+            }
+        }
+        .lookSky()
+        .navigationTitle("My work")
+        .task { await load() }
+        .refreshable { await load() }
+    }
+
+    @ViewBuilder private func group(_ title: String, _ items: [BoardV1.Item], tone: Color? = nil) -> some View {
+        if !items.isEmpty {
+            Section {
+                ForEach(items, id: \.id) { item in
+                    NavigationLink(value: Route.item(item.id)) { MyWorkItemRow(item: item) }
+                        .listRowBackground(Color.clear)
+                }
+            } header: {
+                HStack {
+                    Text(title)
+                    Spacer()
+                    if let tone { CountBadge(text: "\(items.count)", tone: tone) }
+                }
+            }
+        }
+    }
+
+    private func load() async {
+        guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else { return }
+        let v1 = BoardV1(api)
+        do {
+            async let own = v1.allItems(.init(level: "task", mine: true), in: ws)
+            async let inReview = v1.allItems(.init(level: "task", category: "review"), in: ws)
+            let me = model.me?.handle
+            mine = try await own.filter { !["done", "dropped"].contains($0.category) }
+            reviews = try await inReview.filter { item in me.map { (item.reviewers ?? []).contains($0) } ?? false }
+            for item in mine + reviews { model.projects.took(item) }
+            failure = nil
+        } catch {
+            failure = LoadFailure(error)
+        }
+        loaded = true
+    }
+}
+
+struct MyWorkItemRow: View {
+    let item: BoardV1.Item
+
+    var body: some View {
+        HStack(spacing: Space.m) {
+            if let column = ProjectColumn(rawValue: item.category) { ColumnDot(column: column) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title).font(.body.weight(.semibold)).lineLimit(2)
+                Text([item.ref, item.state, item.held].compactMap { $0 }.joined(separator: " · "))
+                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .padding(.vertical, Space.xs)
+        .accessibilityElement(children: .combine)
+    }
+}

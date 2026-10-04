@@ -314,6 +314,63 @@ extension Components {
                 case reply
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ApiCallOut`.
+        internal struct ApiCallOut: Codable, Hashable, Sendable {
+            /// the token's name (none: no token)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ApiCallOut/caller`.
+            internal var caller: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ApiCallOut/count`.
+            internal var count: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/ApiCallOut/day`.
+            internal var day: Swift.String
+            /// app | node | agent
+            ///
+            /// - Remark: Generated from `#/components/schemas/ApiCallOut/kind`.
+            internal var kind: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ApiCallOut/last_at`.
+            internal var lastAt: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ApiCallOut/method`.
+            internal var method: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ApiCallOut/route`.
+            internal var route: Swift.String
+            /// Creates a new `ApiCallOut`.
+            ///
+            /// - Parameters:
+            ///   - caller: the token's name (none: no token)
+            ///   - count:
+            ///   - day:
+            ///   - kind: app | node | agent
+            ///   - lastAt:
+            ///   - method:
+            ///   - route:
+            internal init(
+                caller: Swift.String,
+                count: Swift.Int,
+                day: Swift.String,
+                kind: Swift.String? = nil,
+                lastAt: Swift.String,
+                method: Swift.String,
+                route: Swift.String
+            ) {
+                self.caller = caller
+                self.count = count
+                self.day = day
+                self.kind = kind
+                self.lastAt = lastAt
+                self.method = method
+                self.route = route
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case caller
+                case count
+                case day
+                case kind
+                case lastAt = "last_at"
+                case method
+                case route
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/AppIn`.
         internal struct AppIn: Codable, Hashable, Sendable {
             /// its name on GitHub (unique there)
@@ -1080,10 +1137,18 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/cursor`.
             internal var cursor: Swift.String
+            /// item.created / item.updated / item.moved: the item as it is now
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/item`.
+            internal var item: Components.Schemas.ItemOut?
             /// job.updated: the job as it is now
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/job`.
             internal var job: Components.Schemas.JobOut?
+            /// item.moved: the move
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/move`.
+            internal var move: Components.Schemas.MoveOut?
             /// - Remark: Generated from `#/components/schemas/EventOut/post`.
             internal var post: Components.Schemas.PostOut?
             /// the post it's about (thread.read: none)
@@ -1104,7 +1169,7 @@ extension Components {
             internal var run: Components.Schemas.RunOut?
             /// - Remark: Generated from `#/components/schemas/EventOut/thread`.
             internal var thread: Swift.String?
-            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed)
+            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | item.created | item.updated | item.moved
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/type`.
             internal var _type: Swift.String
@@ -1117,21 +1182,25 @@ extension Components {
             ///   - at:
             ///   - channel:
             ///   - cursor: pass back as `after` to continue from here
+            ///   - item: item.created / item.updated / item.moved: the item as it is now
             ///   - job: job.updated: the job as it is now
+            ///   - move: item.moved: the move
             ///   - post:
             ///   - postId: the post it's about (thread.read: none)
             ///   - present: thread.present: who's in the thread now
             ///   - readThrough: thread.read: read up to this post
             ///   - run: run.updated: the run as it is now
             ///   - thread:
-            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed)
+            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | item.created | item.updated | item.moved
             ///   - workspace:
             internal init(
                 agent: Components.Schemas.AgentOut? = nil,
                 at: Swift.String,
                 channel: Swift.String? = nil,
                 cursor: Swift.String,
+                item: Components.Schemas.ItemOut? = nil,
                 job: Components.Schemas.JobOut? = nil,
+                move: Components.Schemas.MoveOut? = nil,
                 post: Components.Schemas.PostOut? = nil,
                 postId: Swift.String? = nil,
                 present: [Components.Schemas.PresentOut]? = nil,
@@ -1145,7 +1214,9 @@ extension Components {
                 self.at = at
                 self.channel = channel
                 self.cursor = cursor
+                self.item = item
                 self.job = job
+                self.move = move
                 self.post = post
                 self.postId = postId
                 self.present = present
@@ -1160,7 +1231,9 @@ extension Components {
                 case at
                 case channel
                 case cursor
+                case item
                 case job
+                case move
                 case post
                 case postId = "post_id"
                 case present
@@ -2090,6 +2163,620 @@ extension Components {
                 case summary
             }
         }
+        /// Only what's sent changes; null clears. State changes by a move, never here.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ItemChanges`.
+        internal struct ItemChanges: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/appetite`.
+            internal var appetite: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/body`.
+            internal var body: Swift.String?
+            /// a project's: the channel (ch_12) its items' threads go in
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/channel`.
+            internal var channel: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/deadline`.
+            internal var deadline: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/doers`.
+            internal var doers: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/done_when`.
+            internal var doneWhen: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/duplicates`.
+            internal var duplicates: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/estimate`.
+            internal var estimate: Swift.Double?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/goal`.
+            internal var goal: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/held`.
+            internal var held: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/hill`.
+            internal var hill: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/kind`.
+            internal var kind: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/labels`.
+            internal var labels: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/lead`.
+            internal var lead: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/links`.
+            internal var links: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/milestone`.
+            internal var milestone: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/needs`.
+            internal var needs: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/owner`.
+            internal var owner: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/parent`.
+            internal var parent: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/priority`.
+            internal var priority: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/relates`.
+            internal var relates: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/reviewers`.
+            internal var reviewers: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/slug`.
+            internal var slug: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/sprint`.
+            internal var sprint: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/target`.
+            internal var target: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/team`.
+            internal var team: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/title`.
+            internal var title: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/why`.
+            internal var why: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/x`.
+            internal struct XPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `XPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/x`.
+            internal var x: Components.Schemas.ItemChanges.XPayload?
+            /// Creates a new `ItemChanges`.
+            ///
+            /// - Parameters:
+            ///   - appetite:
+            ///   - body:
+            ///   - channel: a project's: the channel (ch_12) its items' threads go in
+            ///   - deadline:
+            ///   - doers:
+            ///   - doneWhen:
+            ///   - duplicates:
+            ///   - estimate:
+            ///   - goal:
+            ///   - held:
+            ///   - hill:
+            ///   - kind:
+            ///   - labels:
+            ///   - lead:
+            ///   - links:
+            ///   - milestone:
+            ///   - needs:
+            ///   - owner:
+            ///   - parent:
+            ///   - priority:
+            ///   - relates:
+            ///   - reviewers:
+            ///   - slug:
+            ///   - sprint:
+            ///   - target:
+            ///   - team:
+            ///   - title:
+            ///   - why:
+            ///   - x:
+            internal init(
+                appetite: Swift.String? = nil,
+                body: Swift.String? = nil,
+                channel: Swift.String? = nil,
+                deadline: Swift.String? = nil,
+                doers: [Swift.String]? = nil,
+                doneWhen: [Swift.String]? = nil,
+                duplicates: [Swift.String]? = nil,
+                estimate: Swift.Double? = nil,
+                goal: Swift.String? = nil,
+                held: Swift.String? = nil,
+                hill: Swift.String? = nil,
+                kind: Swift.String? = nil,
+                labels: [Swift.String]? = nil,
+                lead: Swift.String? = nil,
+                links: [Swift.String]? = nil,
+                milestone: Swift.String? = nil,
+                needs: [Swift.String]? = nil,
+                owner: Swift.String? = nil,
+                parent: Swift.String? = nil,
+                priority: Swift.String? = nil,
+                relates: [Swift.String]? = nil,
+                reviewers: [Swift.String]? = nil,
+                slug: Swift.String? = nil,
+                sprint: Swift.String? = nil,
+                target: Swift.String? = nil,
+                team: Swift.String? = nil,
+                title: Swift.String? = nil,
+                why: Swift.String? = nil,
+                x: Components.Schemas.ItemChanges.XPayload? = nil
+            ) {
+                self.appetite = appetite
+                self.body = body
+                self.channel = channel
+                self.deadline = deadline
+                self.doers = doers
+                self.doneWhen = doneWhen
+                self.duplicates = duplicates
+                self.estimate = estimate
+                self.goal = goal
+                self.held = held
+                self.hill = hill
+                self.kind = kind
+                self.labels = labels
+                self.lead = lead
+                self.links = links
+                self.milestone = milestone
+                self.needs = needs
+                self.owner = owner
+                self.parent = parent
+                self.priority = priority
+                self.relates = relates
+                self.reviewers = reviewers
+                self.slug = slug
+                self.sprint = sprint
+                self.target = target
+                self.team = team
+                self.title = title
+                self.why = why
+                self.x = x
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case appetite
+                case body
+                case channel
+                case deadline
+                case doers
+                case doneWhen = "done_when"
+                case duplicates
+                case estimate
+                case goal
+                case held
+                case hill
+                case kind
+                case labels
+                case lead
+                case links
+                case milestone
+                case needs
+                case owner
+                case parent
+                case priority
+                case relates
+                case reviewers
+                case slug
+                case sprint
+                case target
+                case team
+                case title
+                case why
+                case x
+            }
+        }
+        /// An initiative, project, epic or task (docs/dev/projects.md). Status is in three parts: the
+        /// kind's `state`, its fixed `category`, and an `outcome` once closed.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ItemOut`.
+        internal struct ItemOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ItemOut/appetite`.
+            internal var appetite: Swift.String?
+            /// held | blocked | waiting | stale | working (worked out by the board)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/attention`.
+            internal var attention: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/ItemOut/body`.
+            internal var body: Swift.String?
+            /// triage | backlog | todo | active | review | done | dropped
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/category`.
+            internal var category: Swift.String
+            /// a project's: where its items' threads go (else #projects)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/channel`.
+            internal var channel: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemOut/closed_at`.
+            internal var closedAt: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemOut/created_at`.
+            internal var createdAt: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ItemOut/deadline`.
+            internal var deadline: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemOut/doers`.
+            internal var doers: [Swift.String]?
+            /// the evidence that closes it (its own, else its kind's)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/done_when`.
+            internal var doneWhen: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/ItemOut/duplicates`.
+            internal var duplicates: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/ItemOut/estimate`.
+            internal var estimate: Swift.Double?
+            /// what it's for, in a sentence (projects, initiatives)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/goal`.
+            internal var goal: Swift.String?
+            /// paused on purpose, and why
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/held`.
+            internal var held: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemOut/hill`.
+            internal var hill: Swift.String?
+            /// stable; refs can change
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/id`.
+            internal var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ItemOut/kind`.
+            internal var kind: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ItemOut/labels`.
+            internal var labels: [Swift.String]?
+            /// a project's lead (handle)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/lead`.
+            internal var lead: Swift.String?
+            /// initiative | project | epic | task
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/level`.
+            internal var level: Swift.String
+            /// PRs, threads, files, pages
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/links`.
+            internal var links: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/ItemOut/milestone`.
+            internal var milestone: Swift.String?
+            /// items that must finish first (refs, else ids)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/needs`.
+            internal var needs: [Swift.String]?
+            /// once closed: completed | not_planned | duplicate
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/outcome`.
+            internal var outcome: Swift.String?
+            /// who's accountable (handle): a person or an agent
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/owner`.
+            internal var owner: Swift.String?
+            /// the item it's under (id)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/parent`.
+            internal var parent: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemOut/priority`.
+            internal var priority: Swift.String?
+            /// epics and projects: their tasks by category (initiatives: their projects)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/progress`.
+            internal struct ProgressPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: [String: Swift.Int]
+                /// Creates a new `ProgressPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: [String: Swift.Int] = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// epics and projects: their tasks by category (initiatives: their projects)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/progress`.
+            internal var progress: Components.Schemas.ItemOut.ProgressPayload?
+            /// the project it's in (its key)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/project`.
+            internal var project: Swift.String?
+            /// its place in the manual order: sort by it
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/rank`.
+            internal var rank: Swift.String
+            /// open, not held, and nothing it needs is open
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/ready`.
+            internal var ready: Swift.Bool
+            /// its global key (a project's is its key, MB)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/ref`.
+            internal var ref: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemOut/relates`.
+            internal var relates: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/ItemOut/reviewers`.
+            internal var reviewers: [Swift.String]?
+            /// send it back as If-Match when you change it
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/revision`.
+            internal var revision: Swift.Int
+            /// its name in its file
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/slug`.
+            internal var slug: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemOut/sprint`.
+            internal var sprint: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemOut/state`.
+            internal var state: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ItemOut/target`.
+            internal var target: Swift.String?
+            /// a project's team
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/team`.
+            internal var team: Swift.String?
+            /// its own thread, once someone opens it (POST …/items/{item}/thread)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/thread`.
+            internal var thread: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ItemOut/title`.
+            internal var title: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ItemOut/updated_at`.
+            internal var updatedAt: Swift.String
+            /// why the deadline is hard
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/why`.
+            internal var why: Swift.String?
+            /// agents at work on it now (handles): a live run in its thread, or one that changed it
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/working`.
+            internal var working: [Swift.String]?
+            /// other tools' fields we don't map (x.<tool>.*), kept intact
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/x`.
+            internal struct XPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `XPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// other tools' fields we don't map (x.<tool>.*), kept intact
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/x`.
+            internal var x: Components.Schemas.ItemOut.XPayload?
+            /// Creates a new `ItemOut`.
+            ///
+            /// - Parameters:
+            ///   - appetite:
+            ///   - attention: held | blocked | waiting | stale | working (worked out by the board)
+            ///   - body:
+            ///   - category: triage | backlog | todo | active | review | done | dropped
+            ///   - channel: a project's: where its items' threads go (else #projects)
+            ///   - closedAt:
+            ///   - createdAt:
+            ///   - deadline:
+            ///   - doers:
+            ///   - doneWhen: the evidence that closes it (its own, else its kind's)
+            ///   - duplicates:
+            ///   - estimate:
+            ///   - goal: what it's for, in a sentence (projects, initiatives)
+            ///   - held: paused on purpose, and why
+            ///   - hill:
+            ///   - id: stable; refs can change
+            ///   - kind:
+            ///   - labels:
+            ///   - lead: a project's lead (handle)
+            ///   - level: initiative | project | epic | task
+            ///   - links: PRs, threads, files, pages
+            ///   - milestone:
+            ///   - needs: items that must finish first (refs, else ids)
+            ///   - outcome: once closed: completed | not_planned | duplicate
+            ///   - owner: who's accountable (handle): a person or an agent
+            ///   - parent: the item it's under (id)
+            ///   - priority:
+            ///   - progress: epics and projects: their tasks by category (initiatives: their projects)
+            ///   - project: the project it's in (its key)
+            ///   - rank: its place in the manual order: sort by it
+            ///   - ready: open, not held, and nothing it needs is open
+            ///   - ref: its global key (a project's is its key, MB)
+            ///   - relates:
+            ///   - reviewers:
+            ///   - revision: send it back as If-Match when you change it
+            ///   - slug: its name in its file
+            ///   - sprint:
+            ///   - state:
+            ///   - target:
+            ///   - team: a project's team
+            ///   - thread: its own thread, once someone opens it (POST …/items/{item}/thread)
+            ///   - title:
+            ///   - updatedAt:
+            ///   - why: why the deadline is hard
+            ///   - working: agents at work on it now (handles): a live run in its thread, or one that changed it
+            ///   - x: other tools' fields we don't map (x.<tool>.*), kept intact
+            internal init(
+                appetite: Swift.String? = nil,
+                attention: [Swift.String]? = nil,
+                body: Swift.String? = nil,
+                category: Swift.String,
+                channel: Swift.String? = nil,
+                closedAt: Swift.String? = nil,
+                createdAt: Swift.String,
+                deadline: Swift.String? = nil,
+                doers: [Swift.String]? = nil,
+                doneWhen: [Swift.String]? = nil,
+                duplicates: [Swift.String]? = nil,
+                estimate: Swift.Double? = nil,
+                goal: Swift.String? = nil,
+                held: Swift.String? = nil,
+                hill: Swift.String? = nil,
+                id: Swift.String,
+                kind: Swift.String,
+                labels: [Swift.String]? = nil,
+                lead: Swift.String? = nil,
+                level: Swift.String,
+                links: [Swift.String]? = nil,
+                milestone: Swift.String? = nil,
+                needs: [Swift.String]? = nil,
+                outcome: Swift.String? = nil,
+                owner: Swift.String? = nil,
+                parent: Swift.String? = nil,
+                priority: Swift.String? = nil,
+                progress: Components.Schemas.ItemOut.ProgressPayload? = nil,
+                project: Swift.String? = nil,
+                rank: Swift.String,
+                ready: Swift.Bool,
+                ref: Swift.String? = nil,
+                relates: [Swift.String]? = nil,
+                reviewers: [Swift.String]? = nil,
+                revision: Swift.Int,
+                slug: Swift.String? = nil,
+                sprint: Swift.String? = nil,
+                state: Swift.String,
+                target: Swift.String? = nil,
+                team: Swift.String? = nil,
+                thread: Swift.String? = nil,
+                title: Swift.String,
+                updatedAt: Swift.String,
+                why: Swift.String? = nil,
+                working: [Swift.String]? = nil,
+                x: Components.Schemas.ItemOut.XPayload? = nil
+            ) {
+                self.appetite = appetite
+                self.attention = attention
+                self.body = body
+                self.category = category
+                self.channel = channel
+                self.closedAt = closedAt
+                self.createdAt = createdAt
+                self.deadline = deadline
+                self.doers = doers
+                self.doneWhen = doneWhen
+                self.duplicates = duplicates
+                self.estimate = estimate
+                self.goal = goal
+                self.held = held
+                self.hill = hill
+                self.id = id
+                self.kind = kind
+                self.labels = labels
+                self.lead = lead
+                self.level = level
+                self.links = links
+                self.milestone = milestone
+                self.needs = needs
+                self.outcome = outcome
+                self.owner = owner
+                self.parent = parent
+                self.priority = priority
+                self.progress = progress
+                self.project = project
+                self.rank = rank
+                self.ready = ready
+                self.ref = ref
+                self.relates = relates
+                self.reviewers = reviewers
+                self.revision = revision
+                self.slug = slug
+                self.sprint = sprint
+                self.state = state
+                self.target = target
+                self.team = team
+                self.thread = thread
+                self.title = title
+                self.updatedAt = updatedAt
+                self.why = why
+                self.working = working
+                self.x = x
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case appetite
+                case attention
+                case body
+                case category
+                case channel
+                case closedAt = "closed_at"
+                case createdAt = "created_at"
+                case deadline
+                case doers
+                case doneWhen = "done_when"
+                case duplicates
+                case estimate
+                case goal
+                case held
+                case hill
+                case id
+                case kind
+                case labels
+                case lead
+                case level
+                case links
+                case milestone
+                case needs
+                case outcome
+                case owner
+                case parent
+                case priority
+                case progress
+                case project
+                case rank
+                case ready
+                case ref
+                case relates
+                case reviewers
+                case revision
+                case slug
+                case sprint
+                case state
+                case target
+                case team
+                case thread
+                case title
+                case updatedAt = "updated_at"
+                case why
+                case working
+                case x
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ItemThreadOut`.
+        internal struct ItemThreadOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ItemThreadOut/item`.
+            internal var item: Swift.String
+            /// read and reply with the thread routes
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemThreadOut/thread`.
+            internal var thread: Swift.String
+            /// Creates a new `ItemThreadOut`.
+            ///
+            /// - Parameters:
+            ///   - item:
+            ///   - thread: read and reply with the thread routes
+            internal init(
+                item: Swift.String,
+                thread: Swift.String
+            ) {
+                self.item = item
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case item
+                case thread
+            }
+        }
         /// Work for a machine: a render, a still, a preview, an extension's command. Its node reports
         /// progress and the result (a render's is the file it published).
         ///
@@ -2768,6 +3455,172 @@ extension Components {
                 case session
             }
         }
+        /// - Remark: Generated from `#/components/schemas/MilestoneOut`.
+        internal struct MilestoneOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/MilestoneOut/body`.
+            internal var body: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/MilestoneOut/deadline`.
+            internal var deadline: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/MilestoneOut/id`.
+            internal var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/MilestoneOut/project`.
+            internal var project: Swift.String
+            /// - Remark: Generated from `#/components/schemas/MilestoneOut/slug`.
+            internal var slug: Swift.String
+            /// - Remark: Generated from `#/components/schemas/MilestoneOut/target`.
+            internal var target: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/MilestoneOut/title`.
+            internal var title: Swift.String
+            /// - Remark: Generated from `#/components/schemas/MilestoneOut/why`.
+            internal var why: Swift.String?
+            /// Creates a new `MilestoneOut`.
+            ///
+            /// - Parameters:
+            ///   - body:
+            ///   - deadline:
+            ///   - id:
+            ///   - project:
+            ///   - slug:
+            ///   - target:
+            ///   - title:
+            ///   - why:
+            internal init(
+                body: Swift.String? = nil,
+                deadline: Swift.String? = nil,
+                id: Swift.String,
+                project: Swift.String,
+                slug: Swift.String,
+                target: Swift.String? = nil,
+                title: Swift.String,
+                why: Swift.String? = nil
+            ) {
+                self.body = body
+                self.deadline = deadline
+                self.id = id
+                self.project = project
+                self.slug = slug
+                self.target = target
+                self.title = title
+                self.why = why
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case body
+                case deadline
+                case id
+                case project
+                case slug
+                case target
+                case title
+                case why
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/MoveOut`.
+        internal struct MoveOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/MoveOut/at`.
+            internal var at: Swift.String
+            /// who moved it (handle); none: an automation
+            ///
+            /// - Remark: Generated from `#/components/schemas/MoveOut/by`.
+            internal var by: Swift.String?
+            /// what moved it (a merged PR, an approved version…)
+            ///
+            /// - Remark: Generated from `#/components/schemas/MoveOut/evidence`.
+            internal struct EvidencePayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `EvidencePayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// what moved it (a merged PR, an approved version…)
+            ///
+            /// - Remark: Generated from `#/components/schemas/MoveOut/evidence`.
+            internal var evidence: Components.Schemas.MoveOut.EvidencePayload?
+            /// - Remark: Generated from `#/components/schemas/MoveOut/from_category`.
+            internal var fromCategory: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/MoveOut/from_state`.
+            internal var fromState: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/MoveOut/id`.
+            internal var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/MoveOut/item`.
+            internal var item: Swift.String
+            /// - Remark: Generated from `#/components/schemas/MoveOut/reason`.
+            internal var reason: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/MoveOut/to_category`.
+            internal var toCategory: Swift.String
+            /// - Remark: Generated from `#/components/schemas/MoveOut/to_state`.
+            internal var toState: Swift.String
+            /// - Remark: Generated from `#/components/schemas/MoveOut/undo_of`.
+            internal var undoOf: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/MoveOut/undone_at`.
+            internal var undoneAt: Swift.String?
+            /// Creates a new `MoveOut`.
+            ///
+            /// - Parameters:
+            ///   - at:
+            ///   - by: who moved it (handle); none: an automation
+            ///   - evidence: what moved it (a merged PR, an approved version…)
+            ///   - fromCategory:
+            ///   - fromState:
+            ///   - id:
+            ///   - item:
+            ///   - reason:
+            ///   - toCategory:
+            ///   - toState:
+            ///   - undoOf:
+            ///   - undoneAt:
+            internal init(
+                at: Swift.String,
+                by: Swift.String? = nil,
+                evidence: Components.Schemas.MoveOut.EvidencePayload? = nil,
+                fromCategory: Swift.String? = nil,
+                fromState: Swift.String? = nil,
+                id: Swift.String,
+                item: Swift.String,
+                reason: Swift.String? = nil,
+                toCategory: Swift.String,
+                toState: Swift.String,
+                undoOf: Swift.String? = nil,
+                undoneAt: Swift.String? = nil
+            ) {
+                self.at = at
+                self.by = by
+                self.evidence = evidence
+                self.fromCategory = fromCategory
+                self.fromState = fromState
+                self.id = id
+                self.item = item
+                self.reason = reason
+                self.toCategory = toCategory
+                self.toState = toState
+                self.undoOf = undoOf
+                self.undoneAt = undoneAt
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case at
+                case by
+                case evidence
+                case fromCategory = "from_category"
+                case fromState = "from_state"
+                case id
+                case item
+                case reason
+                case toCategory = "to_category"
+                case toState = "to_state"
+                case undoOf = "undo_of"
+                case undoneAt = "undone_at"
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/NeedsYouItem`.
         internal struct NeedsYouItem: Codable, Hashable, Sendable {
             /// decision | question
@@ -2880,6 +3733,233 @@ extension Components {
                 case renditions
             }
         }
+        /// - Remark: Generated from `#/components/schemas/NewItem`.
+        internal struct NewItem: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/NewItem/appetite`.
+            internal var appetite: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NewItem/body`.
+            internal var body: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NewItem/deadline`.
+            internal var deadline: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NewItem/doers`.
+            internal var doers: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/NewItem/done_when`.
+            internal var doneWhen: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/NewItem/estimate`.
+            internal var estimate: Swift.Double?
+            /// - Remark: Generated from `#/components/schemas/NewItem/goal`.
+            internal var goal: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NewItem/held`.
+            internal var held: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NewItem/hill`.
+            internal var hill: Swift.String?
+            /// a project's key (MB): 2-10 capitals and digits
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewItem/key`.
+            internal var key: Swift.String?
+            /// default: the level's own
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewItem/kind`.
+            internal var kind: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NewItem/labels`.
+            internal var labels: [Swift.String]?
+            /// a project's lead (handle)
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewItem/lead`.
+            internal var lead: Swift.String?
+            /// initiative | project | epic | task
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewItem/level`.
+            internal var level: Swift.String
+            /// - Remark: Generated from `#/components/schemas/NewItem/links`.
+            internal var links: [Swift.String]?
+            /// its slug, in this item's project
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewItem/milestone`.
+            internal var milestone: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NewItem/needs`.
+            internal var needs: [Swift.String]?
+            /// handle
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewItem/owner`.
+            internal var owner: Swift.String?
+            /// the item it goes under (id or ref)
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewItem/parent`.
+            internal var parent: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NewItem/priority`.
+            internal var priority: Swift.String?
+            /// its leading tool's id (ALA-1893); default: the next in its project
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewItem/ref`.
+            internal var ref: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NewItem/reviewers`.
+            internal var reviewers: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/NewItem/slug`.
+            internal var slug: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NewItem/sprint`.
+            internal var sprint: Swift.String?
+            /// default: the kind's backlog state
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewItem/state`.
+            internal var state: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NewItem/target`.
+            internal var target: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NewItem/team`.
+            internal var team: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NewItem/title`.
+            internal var title: Swift.String
+            /// - Remark: Generated from `#/components/schemas/NewItem/why`.
+            internal var why: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NewItem/x`.
+            internal struct XPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `XPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/NewItem/x`.
+            internal var x: Components.Schemas.NewItem.XPayload?
+            /// Creates a new `NewItem`.
+            ///
+            /// - Parameters:
+            ///   - appetite:
+            ///   - body:
+            ///   - deadline:
+            ///   - doers:
+            ///   - doneWhen:
+            ///   - estimate:
+            ///   - goal:
+            ///   - held:
+            ///   - hill:
+            ///   - key: a project's key (MB): 2-10 capitals and digits
+            ///   - kind: default: the level's own
+            ///   - labels:
+            ///   - lead: a project's lead (handle)
+            ///   - level: initiative | project | epic | task
+            ///   - links:
+            ///   - milestone: its slug, in this item's project
+            ///   - needs:
+            ///   - owner: handle
+            ///   - parent: the item it goes under (id or ref)
+            ///   - priority:
+            ///   - ref: its leading tool's id (ALA-1893); default: the next in its project
+            ///   - reviewers:
+            ///   - slug:
+            ///   - sprint:
+            ///   - state: default: the kind's backlog state
+            ///   - target:
+            ///   - team:
+            ///   - title:
+            ///   - why:
+            ///   - x:
+            internal init(
+                appetite: Swift.String? = nil,
+                body: Swift.String? = nil,
+                deadline: Swift.String? = nil,
+                doers: [Swift.String]? = nil,
+                doneWhen: [Swift.String]? = nil,
+                estimate: Swift.Double? = nil,
+                goal: Swift.String? = nil,
+                held: Swift.String? = nil,
+                hill: Swift.String? = nil,
+                key: Swift.String? = nil,
+                kind: Swift.String? = nil,
+                labels: [Swift.String]? = nil,
+                lead: Swift.String? = nil,
+                level: Swift.String,
+                links: [Swift.String]? = nil,
+                milestone: Swift.String? = nil,
+                needs: [Swift.String]? = nil,
+                owner: Swift.String? = nil,
+                parent: Swift.String? = nil,
+                priority: Swift.String? = nil,
+                ref: Swift.String? = nil,
+                reviewers: [Swift.String]? = nil,
+                slug: Swift.String? = nil,
+                sprint: Swift.String? = nil,
+                state: Swift.String? = nil,
+                target: Swift.String? = nil,
+                team: Swift.String? = nil,
+                title: Swift.String,
+                why: Swift.String? = nil,
+                x: Components.Schemas.NewItem.XPayload? = nil
+            ) {
+                self.appetite = appetite
+                self.body = body
+                self.deadline = deadline
+                self.doers = doers
+                self.doneWhen = doneWhen
+                self.estimate = estimate
+                self.goal = goal
+                self.held = held
+                self.hill = hill
+                self.key = key
+                self.kind = kind
+                self.labels = labels
+                self.lead = lead
+                self.level = level
+                self.links = links
+                self.milestone = milestone
+                self.needs = needs
+                self.owner = owner
+                self.parent = parent
+                self.priority = priority
+                self.ref = ref
+                self.reviewers = reviewers
+                self.slug = slug
+                self.sprint = sprint
+                self.state = state
+                self.target = target
+                self.team = team
+                self.title = title
+                self.why = why
+                self.x = x
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case appetite
+                case body
+                case deadline
+                case doers
+                case doneWhen = "done_when"
+                case estimate
+                case goal
+                case held
+                case hill
+                case key
+                case kind
+                case labels
+                case lead
+                case level
+                case links
+                case milestone
+                case needs
+                case owner
+                case parent
+                case priority
+                case ref
+                case reviewers
+                case slug
+                case sprint
+                case state
+                case target
+                case team
+                case title
+                case why
+                case x
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/NewJob`.
         internal struct NewJob: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/NewJob/kind`.
@@ -2925,6 +4005,94 @@ extension Components {
                 case kind
                 case machine
                 case params
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/NewMilestone`.
+        internal struct NewMilestone: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/NewMilestone/body`.
+            internal var body: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NewMilestone/deadline`.
+            internal var deadline: Swift.String?
+            /// its key (MB) or id
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewMilestone/project`.
+            internal var project: Swift.String
+            /// - Remark: Generated from `#/components/schemas/NewMilestone/slug`.
+            internal var slug: Swift.String
+            /// - Remark: Generated from `#/components/schemas/NewMilestone/target`.
+            internal var target: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NewMilestone/title`.
+            internal var title: Swift.String
+            /// - Remark: Generated from `#/components/schemas/NewMilestone/why`.
+            internal var why: Swift.String?
+            /// Creates a new `NewMilestone`.
+            ///
+            /// - Parameters:
+            ///   - body:
+            ///   - deadline:
+            ///   - project: its key (MB) or id
+            ///   - slug:
+            ///   - target:
+            ///   - title:
+            ///   - why:
+            internal init(
+                body: Swift.String? = nil,
+                deadline: Swift.String? = nil,
+                project: Swift.String,
+                slug: Swift.String,
+                target: Swift.String? = nil,
+                title: Swift.String,
+                why: Swift.String? = nil
+            ) {
+                self.body = body
+                self.deadline = deadline
+                self.project = project
+                self.slug = slug
+                self.target = target
+                self.title = title
+                self.why = why
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case body
+                case deadline
+                case project
+                case slug
+                case target
+                case title
+                case why
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/NewMove`.
+        internal struct NewMove: Codable, Hashable, Sendable {
+            /// when closing: completed | not_planned | duplicate
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewMove/outcome`.
+            internal var outcome: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NewMove/reason`.
+            internal var reason: Swift.String?
+            /// a state of its kind (In review), or a category (review)
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewMove/to`.
+            internal var to: Swift.String
+            /// Creates a new `NewMove`.
+            ///
+            /// - Parameters:
+            ///   - outcome: when closing: completed | not_planned | duplicate
+            ///   - reason:
+            ///   - to: a state of its kind (In review), or a category (review)
+            internal init(
+                outcome: Swift.String? = nil,
+                reason: Swift.String? = nil,
+                to: Swift.String
+            ) {
+                self.outcome = outcome
+                self.reason = reason
+                self.to = to
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case outcome
+                case reason
+                case to
             }
         }
         /// - Remark: Generated from `#/components/schemas/NewNote`.
@@ -3069,6 +4237,41 @@ extension Components {
                 case role
                 case sha256
                 case width
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/NewSprint`.
+        internal struct NewSprint: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/NewSprint/finish`.
+            internal var finish: Swift.String
+            /// - Remark: Generated from `#/components/schemas/NewSprint/name`.
+            internal var name: Swift.String
+            /// - Remark: Generated from `#/components/schemas/NewSprint/start`.
+            internal var start: Swift.String
+            /// - Remark: Generated from `#/components/schemas/NewSprint/team`.
+            internal var team: Swift.String
+            /// Creates a new `NewSprint`.
+            ///
+            /// - Parameters:
+            ///   - finish:
+            ///   - name:
+            ///   - start:
+            ///   - team:
+            internal init(
+                finish: Swift.String,
+                name: Swift.String,
+                start: Swift.String,
+                team: Swift.String
+            ) {
+                self.finish = finish
+                self.name = name
+                self.start = start
+                self.team = team
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case finish
+                case name
+                case start
+                case team
             }
         }
         /// - Remark: Generated from `#/components/schemas/NewSync`.
@@ -3236,6 +4439,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NodeOut/publishing`.
             internal var publishing: Components.Schemas.NodePublishingOut?
+            /// its resident agents' sessions (herdr)
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeOut/sessions`.
+            internal var sessions: [Components.Schemas.ResidentSessionOut]?
             /// - Remark: Generated from `#/components/schemas/NodeOut/version`.
             internal var version: Swift.String?
             /// how it's connected: stream (the node stream) | http (today's daemon)
@@ -3256,6 +4463,7 @@ extension Components {
             ///   - opens: the sealed-secret formats it can open
             ///   - platform:
             ///   - publishing: what its folder-watching is doing (the Python node's heartbeat)
+            ///   - sessions: its resident agents' sessions (herdr)
             ///   - version:
             ///   - via: how it's connected: stream (the node stream) | http (today's daemon)
             internal init(
@@ -3270,6 +4478,7 @@ extension Components {
                 opens: [Swift.String]? = nil,
                 platform: Swift.String? = nil,
                 publishing: Components.Schemas.NodePublishingOut? = nil,
+                sessions: [Components.Schemas.ResidentSessionOut]? = nil,
                 version: Swift.String? = nil,
                 via: Swift.String? = nil
             ) {
@@ -3284,6 +4493,7 @@ extension Components {
                 self.opens = opens
                 self.platform = platform
                 self.publishing = publishing
+                self.sessions = sessions
                 self.version = version
                 self.via = via
             }
@@ -3299,6 +4509,7 @@ extension Components {
                 case opens
                 case platform
                 case publishing
+                case sessions
                 case version
                 case via
             }
@@ -3571,6 +4782,29 @@ extension Components {
             ///   - next:
             internal init(
                 items: [Components.Schemas.FileOut],
+                next: Swift.String? = nil
+            ) {
+                self.items = items
+                self.next = next
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case items
+                case next
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/Page_ItemOut_`.
+        internal struct PageItemOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/Page_ItemOut_/items`.
+            internal var items: [Components.Schemas.ItemOut]
+            /// - Remark: Generated from `#/components/schemas/Page_ItemOut_/next`.
+            internal var next: Swift.String?
+            /// Creates a new `PageItemOut`.
+            ///
+            /// - Parameters:
+            ///   - items:
+            ///   - next:
+            internal init(
+                items: [Components.Schemas.ItemOut],
                 next: Swift.String? = nil
             ) {
                 self.items = items
@@ -4193,6 +5427,149 @@ extension Components {
                 case unlockAll = "unlock_all"
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ProjectFileApplied`.
+        internal struct ProjectFileApplied: Codable, Hashable, Sendable {
+            /// new items' refs, by slug
+            ///
+            /// - Remark: Generated from `#/components/schemas/ProjectFileApplied/created`.
+            internal struct CreatedPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: [String: Swift.String]
+                /// Creates a new `CreatedPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: [String: Swift.String] = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// new items' refs, by slug
+            ///
+            /// - Remark: Generated from `#/components/schemas/ProjectFileApplied/created`.
+            internal var created: Components.Schemas.ProjectFileApplied.CreatedPayload
+            /// - Remark: Generated from `#/components/schemas/ProjectFileApplied/OperationsPayload`.
+            internal struct OperationsPayloadPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `OperationsPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// what changed: create, update, move, drop, milestone.*
+            ///
+            /// - Remark: Generated from `#/components/schemas/ProjectFileApplied/operations`.
+            internal typealias OperationsPayload = [Components.Schemas.ProjectFileApplied.OperationsPayloadPayload]
+            /// what changed: create, update, move, drop, milestone.*
+            ///
+            /// - Remark: Generated from `#/components/schemas/ProjectFileApplied/operations`.
+            internal var operations: Components.Schemas.ProjectFileApplied.OperationsPayload
+            /// - Remark: Generated from `#/components/schemas/ProjectFileApplied/project`.
+            internal var project: Swift.String
+            /// the file's revision now
+            ///
+            /// - Remark: Generated from `#/components/schemas/ProjectFileApplied/revision`.
+            internal var revision: Swift.Int
+            /// the file as applied: new items' refs and states filled in, comments kept
+            ///
+            /// - Remark: Generated from `#/components/schemas/ProjectFileApplied/text`.
+            internal var text: Swift.String
+            /// Creates a new `ProjectFileApplied`.
+            ///
+            /// - Parameters:
+            ///   - created: new items' refs, by slug
+            ///   - operations: what changed: create, update, move, drop, milestone.*
+            ///   - project:
+            ///   - revision: the file's revision now
+            ///   - text: the file as applied: new items' refs and states filled in, comments kept
+            internal init(
+                created: Components.Schemas.ProjectFileApplied.CreatedPayload,
+                operations: Components.Schemas.ProjectFileApplied.OperationsPayload,
+                project: Swift.String,
+                revision: Swift.Int,
+                text: Swift.String
+            ) {
+                self.created = created
+                self.operations = operations
+                self.project = project
+                self.revision = revision
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case created
+                case operations
+                case project
+                case revision
+                case text
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ProjectFileIn`.
+        internal struct ProjectFileIn: Codable, Hashable, Sendable {
+            /// the whole file, TOML
+            ///
+            /// - Remark: Generated from `#/components/schemas/ProjectFileIn/text`.
+            internal var text: Swift.String
+            /// Creates a new `ProjectFileIn`.
+            ///
+            /// - Parameters:
+            ///   - text: the whole file, TOML
+            internal init(text: Swift.String) {
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case text
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ProjectFileOut`.
+        internal struct ProjectFileOut: Codable, Hashable, Sendable {
+            /// its key
+            ///
+            /// - Remark: Generated from `#/components/schemas/ProjectFileOut/project`.
+            internal var project: Swift.String
+            /// send it back as If-Match with your edit
+            ///
+            /// - Remark: Generated from `#/components/schemas/ProjectFileOut/revision`.
+            internal var revision: Swift.Int
+            /// the project's file, TOML (docs/dev/projects.md section 2)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ProjectFileOut/text`.
+            internal var text: Swift.String
+            /// Creates a new `ProjectFileOut`.
+            ///
+            /// - Parameters:
+            ///   - project: its key
+            ///   - revision: send it back as If-Match with your edit
+            ///   - text: the project's file, TOML (docs/dev/projects.md section 2)
+            internal init(
+                project: Swift.String,
+                revision: Swift.Int,
+                text: Swift.String
+            ) {
+                self.project = project
+                self.revision = revision
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case project
+                case revision
+                case text
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/PublishOut`.
         internal struct PublishOut: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/PublishOut/job`.
@@ -4318,6 +5695,33 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case enabled
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/RankChange`.
+        internal struct RankChange: Codable, Hashable, Sendable {
+            /// or just after this one
+            ///
+            /// - Remark: Generated from `#/components/schemas/RankChange/after`.
+            internal var after: Swift.String?
+            /// put it just before this item (id or ref)
+            ///
+            /// - Remark: Generated from `#/components/schemas/RankChange/before`.
+            internal var before: Swift.String?
+            /// Creates a new `RankChange`.
+            ///
+            /// - Parameters:
+            ///   - after: or just after this one
+            ///   - before: put it just before this item (id or ref)
+            internal init(
+                after: Swift.String? = nil,
+                before: Swift.String? = nil
+            ) {
+                self.after = after
+                self.before = before
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case after
+                case before
             }
         }
         /// - Remark: Generated from `#/components/schemas/ReactionOut`.
@@ -4490,6 +5894,43 @@ extension Components {
                 case followedIn = "followed_in"
                 case _private = "private"
                 case repo
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ResidentSessionOut`.
+        internal struct ResidentSessionOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ResidentSessionOut/handle`.
+            internal var handle: Swift.String
+            /// working | idle | blocked | exited | missing | stopping
+            ///
+            /// - Remark: Generated from `#/components/schemas/ResidentSessionOut/state`.
+            internal var state: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ResidentSessionOut/state_since`.
+            internal var stateSince: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ResidentSessionOut/thread`.
+            internal var thread: Swift.String
+            /// Creates a new `ResidentSessionOut`.
+            ///
+            /// - Parameters:
+            ///   - handle:
+            ///   - state: working | idle | blocked | exited | missing | stopping
+            ///   - stateSince:
+            ///   - thread:
+            internal init(
+                handle: Swift.String,
+                state: Swift.String,
+                stateSince: Swift.String? = nil,
+                thread: Swift.String
+            ) {
+                self.handle = handle
+                self.state = state
+                self.stateSince = stateSince
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case handle
+                case state
+                case stateSince = "state_since"
+                case thread
             }
         }
         /// An agent's run: a session woken for a post, from start to finish.
@@ -4926,6 +6367,47 @@ extension Components {
                 case requestId = "request_id"
                 case status
                 case url
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SprintOut`.
+        internal struct SprintOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SprintOut/finish`.
+            internal var finish: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SprintOut/id`.
+            internal var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SprintOut/name`.
+            internal var name: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SprintOut/start`.
+            internal var start: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SprintOut/team`.
+            internal var team: Swift.String
+            /// Creates a new `SprintOut`.
+            ///
+            /// - Parameters:
+            ///   - finish:
+            ///   - id:
+            ///   - name:
+            ///   - start:
+            ///   - team:
+            internal init(
+                finish: Swift.String,
+                id: Swift.String,
+                name: Swift.String,
+                start: Swift.String,
+                team: Swift.String
+            ) {
+                self.finish = finish
+                self.id = id
+                self.name = name
+                self.start = start
+                self.team = team
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case finish
+                case id
+                case name
+                case start
+                case team
             }
         }
         /// - Remark: Generated from `#/components/schemas/StartUpload`.

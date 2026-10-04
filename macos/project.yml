@@ -105,6 +105,12 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/LivePosts.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/Projects.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Support/ProjectBoard.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Support/ProjectItem.swift
+        group: Shared
       - path: ../ios/MessageBoard/Viewers/PlayerModel.swift
         group: Shared
       - path: ../ios/MessageBoard/Viewers/TimelineStrip.swift

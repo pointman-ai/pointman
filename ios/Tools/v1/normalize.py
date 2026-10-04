@@ -3,7 +3,8 @@
 Pydantic writes an optional field as `anyOf: [<its type>, {"type": "null"}]`, which the generator
 skips ("Schema null is not supported"), so those fields would vanish from the Swift types. Here each
 becomes its type (or the anyOf of its types, without the null), and a property drops out of `required`: the Swift field is an optional, which
-reads both a null and a missing value. Nothing else changes.
+reads both a null and a missing value. A map's values and a list's items lose the null the same way.
+Nothing else changes.
 """
 
 import json
@@ -44,11 +45,13 @@ def walk(node):
                     required.remove(name)
         if "required" in node and not required:
             del node["required"]
-    schema = node.get("schema")
-    if isinstance(schema, dict):
-        inner = unwrap(schema)
-        if inner is not None:
-            node["schema"] = inner
+    # a request's or answer's schema, a map's values (`dict[str, str | None]`) and a list's items
+    for key in ("schema", "additionalProperties", "items"):
+        sub = node.get(key)
+        if isinstance(sub, dict):
+            inner = unwrap(sub)
+            if inner is not None:
+                node[key] = inner
     for value in node.values():
         walk(value)
 

@@ -3,7 +3,7 @@ import Observation
 import SwiftUI
 
 enum Tab: String, Hashable {
-    case today, board, inbox, mac
+    case today, board, inbox, projects, mac
 }
 
 enum Route: Hashable {
@@ -15,12 +15,15 @@ enum Route: Hashable {
     case message(Int)                        // every attachment of one post
     case profile(String)                     // someone's profile and posts (by handle)
     case doc(URL)                            // one of our docs, rendered (Support/Docs.swift)
+    case project(String)                     // a project's board, by key (MB)
+    case item(String)                        // one item of a project, by id
+    case myWork                              // what you own, do and review, in every project
 }
 
 #if os(iOS)
 /// What the iPad's sidebar has picked: the list in its middle column (SplitView.swift).
 enum SidebarPick: Hashable {
-    case today, inbox, machines, channel(Int)
+    case today, inbox, projects, machines, channel(Int)
 }
 #endif
 
@@ -31,7 +34,7 @@ final class AppModel {
     var deviceName: String = UserDefaults.standard.string(forKey: "deviceName") ?? "iphone"
 
     var tab: Tab = .today
-    var paths: [Tab: [Route]] = [.today: [], .board: [], .inbox: [], .mac: []]
+    var paths: [Tab: [Route]] = [.today: [], .board: [], .inbox: [], .projects: [], .mac: []]
 
     #if os(iOS)
     // The iPad's columns (SplitView.swift), the Mac's way: while they show, open() goes to them,
@@ -90,6 +93,8 @@ final class AppModel {
     var nodes: [NodeInfo]?
     /// what GitHub links in posts are now, for their pills (Support/GitHub.swift)
     let gitHubLinks = GitHubLinkStates()
+    /// projects and their boards (Support/Projects.swift)
+    let projects = ProjectsModel()
     /// others' new posts as they arrive on API v1's events, by thread (Support/LivePosts.swift)
     var arrived: [Int: [Message]] = [:]
     @ObservationIgnored private var eventCursor: String?
@@ -438,15 +443,15 @@ final class AppModel {
         guard on != columns else { return }
         if on {
             let carried = paths[tab] ?? []
-            paths = [.today: [], .board: [], .inbox: [], .mac: []]
-            sidebarPick = tab == .today ? .today : tab == .inbox ? .inbox : tab == .mac ? .machines : sidebarPick
+            paths = [.today: [], .board: [], .inbox: [], .projects: [], .mac: []]
+            sidebarPick = tab == .today ? .today : tab == .inbox ? .inbox : tab == .projects ? .projects : tab == .mac ? .machines : sidebarPick
             columns = true
             for route in carried { show(route, from: tab) }
         } else {
             var stack: [Route] = []
             if case .channel(let id)? = sidebarPick { stack.append(.channel(id)) }
             if let detailRoot { stack.append(detailRoot) }
-            tab = sidebarPick == .today ? .today : sidebarPick == .inbox ? .inbox : sidebarPick == .machines ? .mac : .board
+            tab = sidebarPick == .today ? .today : sidebarPick == .inbox ? .inbox : sidebarPick == .projects ? .projects : sidebarPick == .machines ? .mac : .board
             paths[tab] = stack + detailPath
             columns = false
             detailRoot = nil

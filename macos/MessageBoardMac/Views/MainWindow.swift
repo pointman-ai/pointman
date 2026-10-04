@@ -76,15 +76,23 @@ struct BoardSplitView: View {
                     case .usage: TelemetryView()
                     case .needsYou: NeedsYouListView()
                     case .machines: MachinesListView()
+                    case .project(let key): ProjectBoardView(key: key, open: { nav.item = $0 }).id(key)
                     case .inbox, nil: InboxListView()
                     }
                 }
             }
-            .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 420)
+            .navigationSplitViewColumnWidth(min: onBoard ? 540 : 260, ideal: onBoard ? 900 : 320, max: onBoard ? 2400 : 420)
         } detail: {
             NavigationStack(path: $nav.detailPath) {
                 Group {
-                    if let thread = nav.thread {
+                    if onBoard {
+                        if let item = nav.item {
+                            ProjectItemView(id: item).id(item)
+                        } else {
+                            ContentUnavailableView("No card selected", systemImage: "square.split.3x1",
+                                                   description: Text("Pick a card to see where it stands and how it got there."))
+                        }
+                    } else if let thread = nav.thread {
                         ThreadView(threadId: thread, focus: nav.focus).id(thread)
                     } else {
                         ContentUnavailableView("No thread selected", systemImage: "bubble.left.and.bubble.right",
@@ -124,6 +132,12 @@ struct BoardSplitView: View {
         .sheet(isPresented: $keyMap) { KeyMapSheet() }
     }
 
+    /// a project's board is in the middle, so it gets the room
+    private var onBoard: Bool {
+        if case .project? = nav.sidebar { return true }
+        return false
+    }
+
     private var currentChannel: Int? {
         if case .channel(let id) = nav.sidebar { return id }
         return model.channels.first { !$0.isDM }?.id
@@ -152,6 +166,7 @@ struct BoardSplitView: View {
 
 struct RouteView: View {
     @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav
     let route: Route
 
     var body: some View {
@@ -167,7 +182,9 @@ struct RouteView: View {
         case .thread(let id, let focus): ThreadView(threadId: id, focus: focus)
         case .profile(let handle): ProfileView(handle: handle)
         case .doc(let url): DocPageView(url: url)
-        case .channel, .folder, .requests: EmptyView()
+        case .project(let key): ProjectBoardView(key: key, open: { nav.detailPath.append(.item($0)) })
+        case .item(let id): ProjectItemView(id: id)
+        case .channel, .folder, .requests, .myWork: EmptyView()
         }
     }
 }
@@ -209,6 +226,14 @@ struct Sidebar: View {
                 }
             }
             .tag(SidebarItem.machines)
+            if !model.projects.projects.isEmpty {
+                Section("Projects") {
+                    ForEach(model.projects.projects, id: \.id) { p in
+                        Label { Text(p.title) } icon: { ProjectKey(key: p.ref ?? "?", size: 18) }
+                            .tag(SidebarItem.project(p.ref ?? p.id))
+                    }
+                }
+            }
             Section("Channels") {
                 ForEach(channels) { c in
                     SidebarChannelRow(channel: c).tag(SidebarItem.channel(c.id))
@@ -222,6 +247,10 @@ struct Sidebar: View {
         }
         .listStyle(.sidebar)
         .onChange(of: nav.sidebar) { _, _ in nav.search = "" }
+        .task {
+            guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else { return }
+            await model.projects.loadProjects(api, ws: ws)
+        }
         .safeAreaInset(edge: .bottom) { MacStatusFooter() }
         .toolbar {
             ToolbarItem {

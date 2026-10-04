@@ -155,6 +155,14 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `PATCH /workspaces/{ws}/agents/{handle}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/{handle}/patch(editAgent)`.
     func editAgent(_ input: Operations.EditAgent.Input) async throws -> Operations.EditAgent.Output
+    /// List Api Calls
+    ///
+    /// Who still calls /api, and how often: by day, route and caller, the busiest first. /api goes once
+    /// a day passes with none. Owners and admins.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/api-calls`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/api-calls/get(listApiCalls)`.
+    func listApiCalls(_ input: Operations.ListApiCalls.Input) async throws -> Operations.ListApiCalls.Output
     /// List Audit
     ///
     /// Who did what, newest first: edits and deletes (with what the post said), apps signed out,
@@ -439,6 +447,74 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{ext}/remove`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/remove/post(removeExtension)`.
     func removeExtension(_ input: Operations.RemoveExtension.Input) async throws -> Operations.RemoveExtension.Output
+    /// List Items
+    ///
+    /// Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer
+    /// (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/items`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/get(listItems)`.
+    func listItems(_ input: Operations.ListItems.Input) async throws -> Operations.ListItems.Output
+    /// New Item
+    ///
+    /// A new initiative, project (with its key), epic or task (under its parent; it gets the next ref
+    /// in its project).
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/items`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/post(newItem)`.
+    func newItem(_ input: Operations.NewItem.Input) async throws -> Operations.NewItem.Output
+    /// Get Item
+    ///
+    /// One item, by id (item_412) or ref (MB-14, a project's key).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/items/{item}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/get(getItem)`.
+    func getItem(_ input: Operations.GetItem.Input) async throws -> Operations.GetItem.Output
+    /// Edit Item
+    ///
+    /// Change an item's fields (never its state: that's a move). With If-Match (its revision), only if
+    /// nobody changed it since; a stale one is 409 conflict, with the current revision.
+    ///
+    /// - Remark: HTTP `PATCH /workspaces/{ws}/items/{item}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/patch(editItem)`.
+    func editItem(_ input: Operations.EditItem.Input) async throws -> Operations.EditItem.Output
+    /// Delete Item
+    ///
+    /// Delete an item for good: owners and admins only, audited. (Taking it out of a file drops it.)
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/items/{item}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/delete(deleteItem)`.
+    func deleteItem(_ input: Operations.DeleteItem.Input) async throws -> Operations.DeleteItem.Output
+    /// Evidence
+    ///
+    /// Every move the item has made, newest first: who or what moved it, why, on what evidence.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/items/{item}/evidence`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/evidence/get(evidence)`.
+    func evidence(_ input: Operations.Evidence.Input) async throws -> Operations.Evidence.Output
+    /// Move Item
+    ///
+    /// The only way an item's state changes: to a state of its kind, or a category. Logged with who
+    /// and why; closing it sets its outcome.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/items/{item}/moves`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/moves/post(moveItem)`.
+    func moveItem(_ input: Operations.MoveItem.Input) async throws -> Operations.MoveItem.Output
+    /// Rank Item
+    ///
+    /// Put an item just before or just after another, in the one manual order boards and backlogs use.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/items/{item}/rank`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/rank/post(rankItem)`.
+    func rankItem(_ input: Operations.RankItem.Input) async throws -> Operations.RankItem.Output
+    /// Item Thread
+    ///
+    /// The item's own thread, made the first time it's asked for (in its project's channel, else
+    /// #projects), titled with its ref: its talk, PRs and agents' runs. Read and reply with the thread routes.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/items/{item}/thread`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/thread/post(itemThread)`.
+    func itemThread(_ input: Operations.ItemThread.Input) async throws -> Operations.ItemThread.Output
     /// List Jobs
     ///
     /// The workspace's jobs, the newest first.
@@ -513,6 +589,23 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `PATCH /workspaces/{ws}/members/{handle}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/members/{handle}/patch(editMember)`.
     func editMember(_ input: Operations.EditMember.Input) async throws -> Operations.EditMember.Output
+    /// List Milestones
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/milestones`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/milestones/get(listMilestones)`.
+    func listMilestones(_ input: Operations.ListMilestones.Input) async throws -> Operations.ListMilestones.Output
+    /// New Milestone
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/milestones`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/milestones/post(newMilestone)`.
+    func newMilestone(_ input: Operations.NewMilestone.Input) async throws -> Operations.NewMilestone.Output
+    /// Undo Move
+    ///
+    /// Put the item back where that move took it from, if nothing has moved it since.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/moves/{move}/undo`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/moves/{move}/undo/post(undoMove)`.
+    func undoMove(_ input: Operations.UndoMove.Input) async throws -> Operations.UndoMove.Output
     /// List Needs You
     ///
     /// What's waiting on you, newest first: decisions for you, and agents' questions you haven't answered.
@@ -590,6 +683,39 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /workspaces/{ws}/posts/{post}/reactions/{emoji}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/reactions/{emoji}/delete(removeReaction)`.
     func removeReaction(_ input: Operations.RemoveReaction.Input) async throws -> Operations.RemoveReaction.Output
+    /// Get Workspace File
+    ///
+    /// The workspace file (TOML): teams and their sprint cadences, initiatives, and kinds.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/projects.toml`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects.toml/get(getWorkspaceFile)`.
+    func getWorkspaceFile(_ input: Operations.GetWorkspaceFile.Input) async throws -> Operations.GetWorkspaceFile.Output
+    /// Put Workspace File
+    ///
+    /// Apply the workspace file, as a project file is: one transaction, three ways with If-Match. A
+    /// kind is refused while items would be left in a state it no longer has. Owners and admins.
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/projects.toml`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects.toml/put(putWorkspaceFile)`.
+    func putWorkspaceFile(_ input: Operations.PutWorkspaceFile.Input) async throws -> Operations.PutWorkspaceFile.Output
+    /// Get Project File
+    ///
+    /// The project's file (TOML) as it is now, keeping the comments and order of the last one applied.
+    /// Send `revision` back as If-Match with your edit.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/projects/{key}/toml`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/toml/get(getProjectFile)`.
+    func getProjectFile(_ input: Operations.GetProjectFile.Input) async throws -> Operations.GetProjectFile.Output
+    /// Put Project File
+    ///
+    /// Apply a project file (making the project, if its key is new), in one transaction. With If-Match
+    /// (the revision you read), what you changed is merged with what changed on the board since, and an
+    /// item you took out is dropped; without it, the file wins and nothing is dropped. Answers with the
+    /// file as applied: new items' refs and states filled in, your comments kept.
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/projects/{key}/toml`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/toml/put(putProjectFile)`.
+    func putProjectFile(_ input: Operations.PutProjectFile.Input) async throws -> Operations.PutProjectFile.Output
     /// List Runs
     ///
     /// Agents' runs you can see, the newest first.
@@ -648,6 +774,16 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/secrets/{name}/revoke`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{name}/revoke/post(revokeSecret)`.
     func revokeSecret(_ input: Operations.RevokeSecret.Input) async throws -> Operations.RevokeSecret.Output
+    /// List Sprints
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/sprints`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/sprints/get(listSprints)`.
+    func listSprints(_ input: Operations.ListSprints.Input) async throws -> Operations.ListSprints.Output
+    /// New Sprint
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/sprints`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/sprints/post(newSprint)`.
+    func newSprint(_ input: Operations.NewSprint.Input) async throws -> Operations.NewSprint.Output
     /// Status
     ///
     /// Core's version, where it keeps files and its database, and this workspace's counts: files,
@@ -1034,6 +1170,24 @@ extension APIProtocol {
             path: path,
             headers: headers,
             body: body
+        ))
+    }
+    /// List Api Calls
+    ///
+    /// Who still calls /api, and how often: by day, route and caller, the busiest first. /api goes once
+    /// a day passes with none. Owners and admins.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/api-calls`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/api-calls/get(listApiCalls)`.
+    internal func listApiCalls(
+        path: Operations.ListApiCalls.Input.Path,
+        query: Operations.ListApiCalls.Input.Query = .init(),
+        headers: Operations.ListApiCalls.Input.Headers = .init()
+    ) async throws -> Operations.ListApiCalls.Output {
+        try await listApiCalls(Operations.ListApiCalls.Input(
+            path: path,
+            query: query,
+            headers: headers
         ))
     }
     /// List Audit
@@ -1658,6 +1812,156 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// List Items
+    ///
+    /// Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer
+    /// (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/items`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/get(listItems)`.
+    internal func listItems(
+        path: Operations.ListItems.Input.Path,
+        query: Operations.ListItems.Input.Query = .init(),
+        headers: Operations.ListItems.Input.Headers = .init()
+    ) async throws -> Operations.ListItems.Output {
+        try await listItems(Operations.ListItems.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// New Item
+    ///
+    /// A new initiative, project (with its key), epic or task (under its parent; it gets the next ref
+    /// in its project).
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/items`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/post(newItem)`.
+    internal func newItem(
+        path: Operations.NewItem.Input.Path,
+        headers: Operations.NewItem.Input.Headers = .init(),
+        body: Operations.NewItem.Input.Body
+    ) async throws -> Operations.NewItem.Output {
+        try await newItem(Operations.NewItem.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Get Item
+    ///
+    /// One item, by id (item_412) or ref (MB-14, a project's key).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/items/{item}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/get(getItem)`.
+    internal func getItem(
+        path: Operations.GetItem.Input.Path,
+        headers: Operations.GetItem.Input.Headers = .init()
+    ) async throws -> Operations.GetItem.Output {
+        try await getItem(Operations.GetItem.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Edit Item
+    ///
+    /// Change an item's fields (never its state: that's a move). With If-Match (its revision), only if
+    /// nobody changed it since; a stale one is 409 conflict, with the current revision.
+    ///
+    /// - Remark: HTTP `PATCH /workspaces/{ws}/items/{item}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/patch(editItem)`.
+    internal func editItem(
+        path: Operations.EditItem.Input.Path,
+        headers: Operations.EditItem.Input.Headers = .init(),
+        body: Operations.EditItem.Input.Body
+    ) async throws -> Operations.EditItem.Output {
+        try await editItem(Operations.EditItem.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Delete Item
+    ///
+    /// Delete an item for good: owners and admins only, audited. (Taking it out of a file drops it.)
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/items/{item}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/delete(deleteItem)`.
+    internal func deleteItem(
+        path: Operations.DeleteItem.Input.Path,
+        headers: Operations.DeleteItem.Input.Headers = .init()
+    ) async throws -> Operations.DeleteItem.Output {
+        try await deleteItem(Operations.DeleteItem.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Evidence
+    ///
+    /// Every move the item has made, newest first: who or what moved it, why, on what evidence.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/items/{item}/evidence`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/evidence/get(evidence)`.
+    internal func evidence(
+        path: Operations.Evidence.Input.Path,
+        headers: Operations.Evidence.Input.Headers = .init()
+    ) async throws -> Operations.Evidence.Output {
+        try await evidence(Operations.Evidence.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Move Item
+    ///
+    /// The only way an item's state changes: to a state of its kind, or a category. Logged with who
+    /// and why; closing it sets its outcome.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/items/{item}/moves`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/moves/post(moveItem)`.
+    internal func moveItem(
+        path: Operations.MoveItem.Input.Path,
+        headers: Operations.MoveItem.Input.Headers = .init(),
+        body: Operations.MoveItem.Input.Body
+    ) async throws -> Operations.MoveItem.Output {
+        try await moveItem(Operations.MoveItem.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Rank Item
+    ///
+    /// Put an item just before or just after another, in the one manual order boards and backlogs use.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/items/{item}/rank`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/rank/post(rankItem)`.
+    internal func rankItem(
+        path: Operations.RankItem.Input.Path,
+        headers: Operations.RankItem.Input.Headers = .init(),
+        body: Operations.RankItem.Input.Body
+    ) async throws -> Operations.RankItem.Output {
+        try await rankItem(Operations.RankItem.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Item Thread
+    ///
+    /// The item's own thread, made the first time it's asked for (in its project's channel, else
+    /// #projects), titled with its ref: its talk, PRs and agents' runs. Read and reply with the thread routes.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/items/{item}/thread`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/thread/post(itemThread)`.
+    internal func itemThread(
+        path: Operations.ItemThread.Input.Path,
+        headers: Operations.ItemThread.Input.Headers = .init()
+    ) async throws -> Operations.ItemThread.Output {
+        try await itemThread(Operations.ItemThread.Input(
+            path: path,
+            headers: headers
+        ))
+    }
     /// List Jobs
     ///
     /// The workspace's jobs, the newest first.
@@ -1820,6 +2124,51 @@ extension APIProtocol {
             path: path,
             headers: headers,
             body: body
+        ))
+    }
+    /// List Milestones
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/milestones`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/milestones/get(listMilestones)`.
+    internal func listMilestones(
+        path: Operations.ListMilestones.Input.Path,
+        query: Operations.ListMilestones.Input.Query = .init(),
+        headers: Operations.ListMilestones.Input.Headers = .init()
+    ) async throws -> Operations.ListMilestones.Output {
+        try await listMilestones(Operations.ListMilestones.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// New Milestone
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/milestones`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/milestones/post(newMilestone)`.
+    internal func newMilestone(
+        path: Operations.NewMilestone.Input.Path,
+        headers: Operations.NewMilestone.Input.Headers = .init(),
+        body: Operations.NewMilestone.Input.Body
+    ) async throws -> Operations.NewMilestone.Output {
+        try await newMilestone(Operations.NewMilestone.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Undo Move
+    ///
+    /// Put the item back where that move took it from, if nothing has moved it since.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/moves/{move}/undo`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/moves/{move}/undo/post(undoMove)`.
+    internal func undoMove(
+        path: Operations.UndoMove.Input.Path,
+        headers: Operations.UndoMove.Input.Headers = .init()
+    ) async throws -> Operations.UndoMove.Output {
+        try await undoMove(Operations.UndoMove.Input(
+            path: path,
+            headers: headers
         ))
     }
     /// List Needs You
@@ -1993,6 +2342,75 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Get Workspace File
+    ///
+    /// The workspace file (TOML): teams and their sprint cadences, initiatives, and kinds.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/projects.toml`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects.toml/get(getWorkspaceFile)`.
+    internal func getWorkspaceFile(
+        path: Operations.GetWorkspaceFile.Input.Path,
+        headers: Operations.GetWorkspaceFile.Input.Headers = .init()
+    ) async throws -> Operations.GetWorkspaceFile.Output {
+        try await getWorkspaceFile(Operations.GetWorkspaceFile.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Put Workspace File
+    ///
+    /// Apply the workspace file, as a project file is: one transaction, three ways with If-Match. A
+    /// kind is refused while items would be left in a state it no longer has. Owners and admins.
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/projects.toml`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects.toml/put(putWorkspaceFile)`.
+    internal func putWorkspaceFile(
+        path: Operations.PutWorkspaceFile.Input.Path,
+        headers: Operations.PutWorkspaceFile.Input.Headers = .init(),
+        body: Operations.PutWorkspaceFile.Input.Body
+    ) async throws -> Operations.PutWorkspaceFile.Output {
+        try await putWorkspaceFile(Operations.PutWorkspaceFile.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Get Project File
+    ///
+    /// The project's file (TOML) as it is now, keeping the comments and order of the last one applied.
+    /// Send `revision` back as If-Match with your edit.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/projects/{key}/toml`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/toml/get(getProjectFile)`.
+    internal func getProjectFile(
+        path: Operations.GetProjectFile.Input.Path,
+        headers: Operations.GetProjectFile.Input.Headers = .init()
+    ) async throws -> Operations.GetProjectFile.Output {
+        try await getProjectFile(Operations.GetProjectFile.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Put Project File
+    ///
+    /// Apply a project file (making the project, if its key is new), in one transaction. With If-Match
+    /// (the revision you read), what you changed is merged with what changed on the board since, and an
+    /// item you took out is dropped; without it, the file wins and nothing is dropped. Answers with the
+    /// file as applied: new items' refs and states filled in, your comments kept.
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/projects/{key}/toml`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/toml/put(putProjectFile)`.
+    internal func putProjectFile(
+        path: Operations.PutProjectFile.Input.Path,
+        headers: Operations.PutProjectFile.Input.Headers = .init(),
+        body: Operations.PutProjectFile.Input.Body
+    ) async throws -> Operations.PutProjectFile.Output {
+        try await putProjectFile(Operations.PutProjectFile.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// List Runs
     ///
     /// Agents' runs you can see, the newest first.
@@ -2119,6 +2537,36 @@ extension APIProtocol {
         try await revokeSecret(Operations.RevokeSecret.Input(
             path: path,
             headers: headers
+        ))
+    }
+    /// List Sprints
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/sprints`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/sprints/get(listSprints)`.
+    internal func listSprints(
+        path: Operations.ListSprints.Input.Path,
+        query: Operations.ListSprints.Input.Query = .init(),
+        headers: Operations.ListSprints.Input.Headers = .init()
+    ) async throws -> Operations.ListSprints.Output {
+        try await listSprints(Operations.ListSprints.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// New Sprint
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/sprints`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/sprints/post(newSprint)`.
+    internal func newSprint(
+        path: Operations.NewSprint.Input.Path,
+        headers: Operations.NewSprint.Input.Headers = .init(),
+        body: Operations.NewSprint.Input.Body
+    ) async throws -> Operations.NewSprint.Output {
+        try await newSprint(Operations.NewSprint.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// Status

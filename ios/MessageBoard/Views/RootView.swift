@@ -105,6 +105,9 @@ struct MainTabs: View {
                 .tabItem { Label("Inbox", systemImage: "tray.fill") }
                 .badge(model.inboxUnread)
                 .tag(Tab.inbox)
+            stack(.projects) { ProjectsView() }
+                .tabItem { Label("Projects", systemImage: "square.split.3x1.fill") }
+                .tag(Tab.projects)
             stack(.mac) { MachinesView() }
                 .tabItem { Label("Machines", systemImage: "desktopcomputer") }
                 .badge(model.machinesBadge)
@@ -141,6 +144,9 @@ struct RouteView: View {
         case .thread(let id, let focus): ThreadView(threadId: id, focus: focus)
         case .message(let id): MessageAttachmentsView(messageId: id)
         case .doc(let url): SafariView(url: url).ignoresSafeArea()
+        case .project(let key): ProjectBoardView(key: key, open: { model.open(.item($0)) })
+        case .item(let id): ProjectItemView(id: id)
+        case .myWork: MyWorkView()
         }
     }
 }

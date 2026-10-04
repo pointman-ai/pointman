@@ -10,6 +10,7 @@ enum SidebarItem: Hashable {
     case usage
     case machines
     case channel(Int)
+    case project(String)        // a project's board, by key
 }
 
 /// A file opened in a window of its own.
@@ -28,6 +29,8 @@ struct FileWindow: Codable, Hashable {
 final class Navigator {
     var sidebar: SidebarItem? = .today
     var thread: Int?
+    /// the card open beside a project's board (its item's id)
+    var item: String?
     /// a post to scroll to and highlight in the open thread
     var focus: Int?
     var detailPath: [Route] = []
@@ -54,6 +57,12 @@ final class Navigator {
             show(thread: id, focus: focus)
         case .asset, .message, .profile, .doc:
             detailPath.append(route)
+        case .project(let key):
+            sidebar = .project(key)
+        case .item(let id):
+            item = id
+        case .myWork:
+            break
         case .folder, .requests:
             break
         }

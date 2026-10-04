@@ -135,6 +135,62 @@ final class MessageBoardUITests: XCTestCase {
         }
     }
 
+    /// Projects (thread 2141): the Projects tab, a project's board paged column by column, a card,
+    /// and a move with its Undo, in Dawn and Pulse. Needs a project MB on the test core.
+    func testProjectsTour() throws {
+        for look in ["dawn", "pulse"] {
+            let app = try launch(["-look", look])
+            XCTAssertTrue(app.tabBars.buttons["Projects"].waitForExistence(timeout: 15))
+            app.tabBars.buttons["Projects"].tap()
+            let project = app.staticTexts["Message Board"].firstMatch
+            XCTAssertTrue(project.waitForExistence(timeout: 10))
+            sleep(1)
+            shot(app, "\(look)-projects")
+            project.tap()
+            XCTAssertTrue(app.staticTexts["In progress"].firstMatch.waitForExistence(timeout: 10) || app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'In progress'")).firstMatch.waitForExistence(timeout: 5))
+            sleep(2)
+            shot(app, "\(look)-board")
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'In review'")).firstMatch.tap()
+            sleep(2)
+            shot(app, "\(look)-board-review")
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'In progress'")).firstMatch.tap()
+            sleep(1)
+            let card = app.buttons.containing(NSPredicate(format: "label CONTAINS[c] 'kanban per project'")).firstMatch
+            if card.waitForExistence(timeout: 5) {
+                card.press(forDuration: 1.0)
+                let moveTo = app.buttons["Move to"].firstMatch
+                if moveTo.waitForExistence(timeout: 3) {
+                    moveTo.tap()
+                    let review = app.buttons["In review"].firstMatch
+                    if review.waitForExistence(timeout: 3) { review.tap() }
+                    sleep(1)
+                    shot(app, "\(look)-moved")
+                    let undo = app.buttons["Undo"].firstMatch
+                    if undo.waitForExistence(timeout: 3) { undo.tap() }
+                    sleep(1)
+                }
+                card.tap()
+                sleep(2)
+                shot(app, "\(look)-item")
+            }
+            app.terminate()
+        }
+    }
+
+    /// Projects on the iPad in landscape: the board's columns side by side in the right-hand column.
+    func testProjectsIPad() throws {
+        let app = try launch(["-look", env["DAILIES_LOOK"] ?? "dawn"])
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let projects = app.descendants(matching: .any)["sidebar-projects"].firstMatch
+        XCTAssertTrue(projects.waitForExistence(timeout: 15))
+        projects.tap()
+        let project = app.staticTexts["Message Board"].firstMatch
+        XCTAssertTrue(project.waitForExistence(timeout: 10))
+        project.tap()
+        sleep(3)
+        shot(app, "ipad-board")
+    }
+
     /// The iPad in landscape, in the look DAILIES_LOOK: Today in the middle column. Screenshot it with
     /// `xcrun simctl io <device> screenshot` while DAILIES_HOLD keeps it up (rotate it by 90°).
     func testLooksIPad() throws {
