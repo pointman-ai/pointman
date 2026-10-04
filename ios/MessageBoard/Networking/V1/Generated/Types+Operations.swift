@@ -9343,7 +9343,7 @@ internal enum Operations {
     /// List Integrations
     ///
     /// Every integration the workspace can use, and its state: extensions with the nodes that run
-    /// them, GitHub, Claude Design and Spacesheep. An app shows an extension's results whenever any
+    /// them, GitHub and Spacesheep. An app shows an extension's results whenever any
     /// node has it; `files` says which file types each understands and what opens them.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/integrations`.
@@ -11843,6 +11843,204 @@ internal enum Operations {
             /// - Throws: An error if `self` is not `.unprocessableContent`.
             /// - SeeAlso: `.unprocessableContent`.
             internal var unprocessableContent: Operations.GetProfile.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Edit Member
+    ///
+    /// Change a member: open everything the apps unlock for them (testing). Owners and admins, through
+    /// an app; audited.
+    ///
+    /// - Remark: HTTP `PATCH /workspaces/{ws}/members/{handle}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/members/{handle}/patch(editMember)`.
+    internal enum EditMember {
+        internal static let id: Swift.String = "editMember"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/members/{handle}/PATCH/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/members/{handle}/PATCH/path/handle`.
+                internal var handle: Swift.String
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/members/{handle}/PATCH/path/ws`.
+                internal var ws: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - handle:
+                ///   - ws:
+                internal init(
+                    handle: Swift.String,
+                    ws: Swift.String
+                ) {
+                    self.handle = handle
+                    self.ws = ws
+                }
+            }
+            internal var path: Operations.EditMember.Input.Path
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/members/{handle}/PATCH/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.EditMember.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.EditMember.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.EditMember.Input.Headers
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/members/{handle}/PATCH/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/members/{handle}/PATCH/requestBody/content/application\/json`.
+                case json(Components.Schemas.MemberChanges)
+            }
+            internal var body: Operations.EditMember.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.EditMember.Input.Path,
+                headers: Operations.EditMember.Input.Headers = .init(),
+                body: Operations.EditMember.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/members/{handle}/PATCH/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/members/{handle}/PATCH/responses/200/content/application\/json`.
+                    case json(Components.Schemas.MemberOut)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.MemberOut {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.EditMember.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.EditMember.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/members/{handle}/patch(editMember)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.EditMember.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.EditMember.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            internal struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/members/{handle}/PATCH/responses/422/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/members/{handle}/PATCH/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.EditMember.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.EditMember.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/members/{handle}/patch(editMember)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.EditMember.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Operations.EditMember.Output.UnprocessableContent {
                 get throws {
                     switch self {
                     case let .unprocessableContent(response):

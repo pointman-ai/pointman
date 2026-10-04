@@ -723,6 +723,22 @@ final class SidebarFoldTests: XCTestCase {
     }
 }
 
+/// Themes you unlock (Looks.swift): earned by core's counts, kept once earned, or all open when an
+/// owner unlocks them for you (unlock_all), which isn't kept.
+final class ThemeUnlockTests: XCTestCase {
+    func testEarnedKeptOrUnlockedForYou() {
+        let early = ThemeProgress(daysOnBoard: 3, daysInARow: 2, decisionsAnswered: 10)
+        XCTAssertTrue(Look.pulse.open(early, earned: []))                     // free
+        XCTAssertFalse(Look.dusk.open(early, earned: []))
+        XCTAssertTrue(Look.dusk.open(early, earned: ["dusk"]))                // earned before: stays
+        XCTAssertTrue(Look.loft.open(ThemeProgress(decisionsAnswered: 50), earned: []))
+        var unlocked = early
+        unlocked.unlockAll = true
+        for theme in Look.allCases { XCTAssertTrue(theme.open(unlocked, earned: []), theme.rawValue) }
+        XCTAssertFalse(Look.aurora.reached(unlocked), "unlocked for you isn't earned, so it isn't kept")
+    }
+}
+
 /// ⌘K: what matches what's typed, best first (Jump, in JumpSheet.swift).
 final class JumpTests: XCTestCase {
     private func member(_ id: Int, _ handle: String, _ name: String, kind: String = "agent") -> Member {

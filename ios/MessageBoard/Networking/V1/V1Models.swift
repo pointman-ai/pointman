@@ -48,8 +48,7 @@ enum V1Models {
             MemberSession(status: nil, open: $0.open ?? false, cwd: $0.folder, machine: $0.machine, seen: nil, parent: $0.parent)
         }
         return Member(id: BoardV1.number(m.id) ?? 0, handle: m.handle, name: m.name, kind: m.kind, description: m.description,
-                      lastSeen: BoardV1.seconds(m.lastSeenAt), wake: wake, session: session, avatar: avatar(m.avatarUrl),
-                      designs: m.designs)
+                      lastSeen: BoardV1.seconds(m.lastSeenAt), wake: wake, session: session, avatar: avatar(m.avatarUrl))
     }
 
     /// You, as GET /me (and editing yourself) gives you.
@@ -57,7 +56,7 @@ enum V1Models {
         let known = Directory.shared.member(m.handle)
         return Member(id: BoardV1.number(m.id) ?? 0, handle: m.handle, name: m.name, kind: m.kind, description: m.description,
                       lastSeen: BoardV1.seconds(m.lastSeenAt), wake: known?.wake, session: known?.session,
-                      avatar: avatar(m.avatarUrl), designs: m.designs)
+                      avatar: avatar(m.avatarUrl))
     }
 
     /// A picture core links to (/media/<sha256>/avatar.webp?…, signed for a day) as a file the image

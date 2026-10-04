@@ -215,26 +215,6 @@ struct WorkLink: View {
     }
 }
 
-/// "Can make designs": beside an agent in the @ list and on its profile (Claude Design, [1763]).
-struct DesignerMark: View {
-    var label = false
-
-    var body: some View {
-        if label {
-            HStack(spacing: Space.xs) {
-                Image(systemName: "paintpalette")
-                Text("Can make designs")
-            }
-            .font(.caption).foregroundStyle(.secondary)
-            .accessibilityElement(children: .combine)
-        } else {
-            Image(systemName: "paintpalette").font(.caption2).foregroundStyle(.secondary)
-                .accessibilityLabel("can make designs")
-                .help("Can make designs with Claude Design")
-        }
-    }
-}
-
 struct IntegrationRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(AppModel.self) private var model

@@ -799,7 +799,6 @@ struct MentionSuggestions: View {
                 Avatar(member: c.member, size: 22)
                 Text("@\(c.handle)").font(.callout.weight(.semibold))
                 MentionStatus(candidate: c)
-                if model.members.first(where: { $0.handle == c.handle })?.designs == true { DesignerMark() }
                 Text(detail(c)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 0)
             }

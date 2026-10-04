@@ -1503,7 +1503,7 @@
      "detail": {
       "additionalProperties": true,
       "default": {},
-      "description": "kind-specific: GitHub's follows and hook, Claude Design's needs",
+      "description": "kind-specific: GitHub's follows and hook",
       "title": "Detail",
       "type": "object"
      },
@@ -1722,14 +1722,14 @@
     "properties": {
      "label": {
       "examples": [
-       "Open in Claude"
+       "Open in Figma"
       ],
       "title": "Label",
       "type": "string"
      },
      "url": {
       "examples": [
-       "https://claude.ai/design/p/0f3c"
+       "https://www.figma.com/design/0f3c"
       ],
       "title": "Url",
       "type": "string"
@@ -1921,12 +1921,6 @@
       "title": "Description",
       "type": "string"
      },
-     "designs": {
-      "default": false,
-      "description": "an agent that can make designs (Claude Design): a resident Claude Code agent, signed in to claude.ai",
-      "title": "Designs",
-      "type": "boolean"
-     },
      "handle": {
       "title": "Handle",
       "type": "string"
@@ -1984,6 +1978,17 @@
     "title": "MeOut",
     "type": "object"
    },
+   "MemberChanges": {
+    "properties": {
+     "unlock_all": {
+      "description": "open everything the apps unlock, for testing",
+      "title": "Unlock All",
+      "type": "boolean"
+     }
+    },
+    "title": "MemberChanges",
+    "type": "object"
+   },
    "MemberOut": {
     "properties": {
      "avatar_url": {
@@ -1995,12 +2000,6 @@
       "description": "their profile: what they work on, what they're good at",
       "title": "Description",
       "type": "string"
-     },
-     "designs": {
-      "default": false,
-      "description": "an agent that can make designs (Claude Design): a resident Claude Code agent, signed in to claude.ai",
-      "title": "Designs",
-      "type": "boolean"
      },
      "handle": {
       "title": "Handle",
@@ -3111,6 +3110,12 @@
      "posts": {
       "title": "Posts",
       "type": "integer"
+     },
+     "unlock_all": {
+      "default": false,
+      "description": "everything that unlocks is open to you (for testing; set by an owner or admin)",
+      "title": "Unlock All",
+      "type": "boolean"
      }
     },
     "required": [
@@ -4175,7 +4180,7 @@
      },
      "link": {
       "$ref": "#/components/schemas/LinkOut",
-      "description": "where it opens elsewhere, for a button on its card: a design's claude.ai page (Open in Claude)"
+      "description": "where it opens elsewhere, for a button on its card (Open in Figma, Open link)"
      },
      "meta": {
       "additionalProperties": true,
@@ -7148,7 +7153,7 @@
   },
   "/workspaces/{ws}/integrations": {
    "get": {
-    "description": "Every integration the workspace can use, and its state: extensions with the nodes that run\nthem, GitHub, Claude Design and Spacesheep. An app shows an extension's results whenever any\nnode has it; `files` says which file types each understands and what opens them.",
+    "description": "Every integration the workspace can use, and its state: extensions with the nodes that run\nthem, GitHub and Spacesheep. An app shows an extension's results whenever any\nnode has it; `files` says which file types each understands and what opens them.",
     "operationId": "listIntegrations",
     "parameters": [
      {
@@ -7964,6 +7969,71 @@
      }
     ],
     "summary": "Get Profile",
+    "tags": [
+     "workspaces"
+    ]
+   },
+   "patch": {
+    "description": "Change a member: open everything the apps unlock for them (testing). Owners and admins, through\nan app; audited.",
+    "operationId": "editMember",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "handle",
+      "required": true,
+      "schema": {
+       "title": "Handle",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MemberChanges"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MemberOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Edit Member",
     "tags": [
      "workspaces"
     ]

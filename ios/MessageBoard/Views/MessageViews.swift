@@ -657,7 +657,6 @@ struct MentionSuggestions: View {
                     HStack(spacing: 5) {
                         Text("@\(c.handle)").font(.subheadline.weight(.semibold))
                         statusBadge(c)
-                        if model.members.first(where: { $0.handle == c.handle })?.designs == true { DesignerMark() }
                     }
                     Text(detail(c)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }

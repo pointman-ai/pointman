@@ -15,8 +15,6 @@ struct Member: Codable, Hashable, Identifiable {
     var session: MemberSession? = nil
     /// a profile picture (512 px): drawn by the board for an agent, uploaded by a person
     var avatar: FileRef? = nil
-    /// can make designs (Claude Design: a resident Claude Code agent)
-    var designs: Bool? = nil
 
     var isAgent: Bool { kind == "agent" }
     var isSession: Bool { session != nil }

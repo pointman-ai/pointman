@@ -103,7 +103,8 @@ extension BoardV1 {
         switch try await client.myProgress(query: .init(tz: TimeZone.current.secondsFromGMT() / 60)) {
         case .ok(let ok):
             let p = try ok.body.json
-            return ThemeProgress(daysOnBoard: p.daysOnBoard, daysInARow: p.daysInARow, decisionsAnswered: p.decisionsAnswered)
+            return ThemeProgress(daysOnBoard: p.daysOnBoard, daysInARow: p.daysInARow, decisionsAnswered: p.decisionsAnswered,
+                                 unlockAll: p.unlockAll ?? false)
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't count that.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }

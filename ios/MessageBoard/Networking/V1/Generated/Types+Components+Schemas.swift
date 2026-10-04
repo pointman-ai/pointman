@@ -1991,7 +1991,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/IntegrationOut/could_add`.
             internal var couldAdd: [Swift.String]?
-            /// kind-specific: GitHub's follows and hook, Claude Design's needs
+            /// kind-specific: GitHub's follows and hook
             ///
             /// - Remark: Generated from `#/components/schemas/IntegrationOut/detail`.
             internal struct DetailPayload: Codable, Hashable, Sendable {
@@ -2011,7 +2011,7 @@ extension Components {
                     try encoder.encodeAdditionalProperties(additionalProperties)
                 }
             }
-            /// kind-specific: GitHub's follows and hook, Claude Design's needs
+            /// kind-specific: GitHub's follows and hook
             ///
             /// - Remark: Generated from `#/components/schemas/IntegrationOut/detail`.
             internal var detail: Components.Schemas.IntegrationOut.DetailPayload?
@@ -2045,7 +2045,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - couldAdd: extensions: machines that have the app it drives (from its manifest's detect) but don't run it: "Blender is installed here: add it?"
-            ///   - detail: kind-specific: GitHub's follows and hook, Claude Design's needs
+            ///   - detail: kind-specific: GitHub's follows and hook
             ///   - files: file types it understands
             ///   - id:
             ///   - kind: extension | service | login | mcp
@@ -2585,10 +2585,6 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/MeOut/description`.
             internal var description: Swift.String?
-            /// an agent that can make designs (Claude Design): a resident Claude Code agent, signed in to claude.ai
-            ///
-            /// - Remark: Generated from `#/components/schemas/MeOut/designs`.
-            internal var designs: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/MeOut/handle`.
             internal var handle: Swift.String
             /// - Remark: Generated from `#/components/schemas/MeOut/id`.
@@ -2621,7 +2617,6 @@ extension Components {
             ///   - app: the app this request came from, if it's an app
             ///   - avatarUrl: their picture (512 px square WebP), signed; none: initials
             ///   - description: their profile: what they work on, what they're good at
-            ///   - designs: an agent that can make designs (Claude Design): a resident Claude Code agent, signed in to claude.ai
             ///   - handle:
             ///   - id:
             ///   - kind: human | agent
@@ -2635,7 +2630,6 @@ extension Components {
                 app: Components.Schemas.AppOut? = nil,
                 avatarUrl: Swift.String? = nil,
                 description: Swift.String? = nil,
-                designs: Swift.Bool? = nil,
                 handle: Swift.String,
                 id: Swift.String,
                 kind: Swift.String,
@@ -2649,7 +2643,6 @@ extension Components {
                 self.app = app
                 self.avatarUrl = avatarUrl
                 self.description = description
-                self.designs = designs
                 self.handle = handle
                 self.id = id
                 self.kind = kind
@@ -2664,7 +2657,6 @@ extension Components {
                 case app
                 case avatarUrl = "avatar_url"
                 case description
-                case designs
                 case handle
                 case id
                 case kind
@@ -2674,6 +2666,23 @@ extension Components {
                 case role
                 case session
                 case workspaces
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/MemberChanges`.
+        internal struct MemberChanges: Codable, Hashable, Sendable {
+            /// open everything the apps unlock, for testing
+            ///
+            /// - Remark: Generated from `#/components/schemas/MemberChanges/unlock_all`.
+            internal var unlockAll: Swift.Bool?
+            /// Creates a new `MemberChanges`.
+            ///
+            /// - Parameters:
+            ///   - unlockAll: open everything the apps unlock, for testing
+            internal init(unlockAll: Swift.Bool? = nil) {
+                self.unlockAll = unlockAll
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case unlockAll = "unlock_all"
             }
         }
         /// - Remark: Generated from `#/components/schemas/MemberOut`.
@@ -2686,10 +2695,6 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/MemberOut/description`.
             internal var description: Swift.String?
-            /// an agent that can make designs (Claude Design): a resident Claude Code agent, signed in to claude.ai
-            ///
-            /// - Remark: Generated from `#/components/schemas/MemberOut/designs`.
-            internal var designs: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/MemberOut/handle`.
             internal var handle: Swift.String
             /// - Remark: Generated from `#/components/schemas/MemberOut/id`.
@@ -2719,7 +2724,6 @@ extension Components {
             /// - Parameters:
             ///   - avatarUrl: their picture (512 px square WebP), signed; none: initials
             ///   - description: their profile: what they work on, what they're good at
-            ///   - designs: an agent that can make designs (Claude Design): a resident Claude Code agent, signed in to claude.ai
             ///   - handle:
             ///   - id:
             ///   - kind: human | agent
@@ -2731,7 +2735,6 @@ extension Components {
             internal init(
                 avatarUrl: Swift.String? = nil,
                 description: Swift.String? = nil,
-                designs: Swift.Bool? = nil,
                 handle: Swift.String,
                 id: Swift.String,
                 kind: Swift.String,
@@ -2743,7 +2746,6 @@ extension Components {
             ) {
                 self.avatarUrl = avatarUrl
                 self.description = description
-                self.designs = designs
                 self.handle = handle
                 self.id = id
                 self.kind = kind
@@ -2756,7 +2758,6 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case avatarUrl = "avatar_url"
                 case description
-                case designs
                 case handle
                 case id
                 case kind
@@ -4151,6 +4152,10 @@ extension Components {
             internal var joined: Swift.Int?
             /// - Remark: Generated from `#/components/schemas/ProgressOut/posts`.
             internal var posts: Swift.Int
+            /// everything that unlocks is open to you (for testing; set by an owner or admin)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ProgressOut/unlock_all`.
+            internal var unlockAll: Swift.Bool?
             /// Creates a new `ProgressOut`.
             ///
             /// - Parameters:
@@ -4160,13 +4165,15 @@ extension Components {
             ///   - inviteUrl: your invite link: none until sign-in is decided
             ///   - joined: people who joined through your link
             ///   - posts:
+            ///   - unlockAll: everything that unlocks is open to you (for testing; set by an owner or admin)
             internal init(
                 daysInARow: Swift.Int,
                 daysOnBoard: Swift.Int,
                 decisionsAnswered: Swift.Int,
                 inviteUrl: Swift.String? = nil,
                 joined: Swift.Int? = nil,
-                posts: Swift.Int
+                posts: Swift.Int,
+                unlockAll: Swift.Bool? = nil
             ) {
                 self.daysInARow = daysInARow
                 self.daysOnBoard = daysOnBoard
@@ -4174,6 +4181,7 @@ extension Components {
                 self.inviteUrl = inviteUrl
                 self.joined = joined
                 self.posts = posts
+                self.unlockAll = unlockAll
             }
             internal enum CodingKeys: String, CodingKey {
                 case daysInARow = "days_in_a_row"
@@ -4182,6 +4190,7 @@ extension Components {
                 case inviteUrl = "invite_url"
                 case joined
                 case posts
+                case unlockAll = "unlock_all"
             }
         }
         /// - Remark: Generated from `#/components/schemas/PublishOut`.
@@ -5545,7 +5554,7 @@ extension Components {
             internal var createdAt: Swift.String
             /// - Remark: Generated from `#/components/schemas/VersionOut/id`.
             internal var id: Swift.String
-            /// where it opens elsewhere, for a button on its card: a design's claude.ai page (Open in Claude)
+            /// where it opens elsewhere, for a button on its card (Open in Figma, Open link)
             ///
             /// - Remark: Generated from `#/components/schemas/VersionOut/link`.
             internal var link: Components.Schemas.LinkOut?
@@ -5685,7 +5694,7 @@ extension Components {
             ///   - caption:
             ///   - createdAt:
             ///   - id:
-            ///   - link: where it opens elsewhere, for a button on its card: a design's claude.ai page (Open in Claude)
+            ///   - link: where it opens elsewhere, for a button on its card (Open in Figma, Open link)
             ///   - meta: render details and the like, as the publisher gave them
             ///   - notes:
             ///   - number:

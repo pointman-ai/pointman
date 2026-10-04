@@ -410,7 +410,7 @@ internal protocol APIProtocol: Sendable {
     /// List Integrations
     ///
     /// Every integration the workspace can use, and its state: extensions with the nodes that run
-    /// them, GitHub, Claude Design and Spacesheep. An app shows an extension's results whenever any
+    /// them, GitHub and Spacesheep. An app shows an extension's results whenever any
     /// node has it; `files` says which file types each understands and what opens them.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/integrations`.
@@ -505,6 +505,14 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/members/{handle}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/members/{handle}/get(getProfile)`.
     func getProfile(_ input: Operations.GetProfile.Input) async throws -> Operations.GetProfile.Output
+    /// Edit Member
+    ///
+    /// Change a member: open everything the apps unlock for them (testing). Owners and admins, through
+    /// an app; audited.
+    ///
+    /// - Remark: HTTP `PATCH /workspaces/{ws}/members/{handle}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/members/{handle}/patch(editMember)`.
+    func editMember(_ input: Operations.EditMember.Input) async throws -> Operations.EditMember.Output
     /// List Needs You
     ///
     /// What's waiting on you, newest first: decisions for you, and agents' questions you haven't answered.
@@ -1583,7 +1591,7 @@ extension APIProtocol {
     /// List Integrations
     ///
     /// Every integration the workspace can use, and its state: extensions with the nodes that run
-    /// them, GitHub, Claude Design and Spacesheep. An app shows an extension's results whenever any
+    /// them, GitHub and Spacesheep. An app shows an extension's results whenever any
     /// node has it; `files` says which file types each understands and what opens them.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/integrations`.
@@ -1794,6 +1802,24 @@ extension APIProtocol {
             path: path,
             query: query,
             headers: headers
+        ))
+    }
+    /// Edit Member
+    ///
+    /// Change a member: open everything the apps unlock for them (testing). Owners and admins, through
+    /// an app; audited.
+    ///
+    /// - Remark: HTTP `PATCH /workspaces/{ws}/members/{handle}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/members/{handle}/patch(editMember)`.
+    internal func editMember(
+        path: Operations.EditMember.Input.Path,
+        headers: Operations.EditMember.Input.Headers = .init(),
+        body: Operations.EditMember.Input.Body
+    ) async throws -> Operations.EditMember.Output {
+        try await editMember(Operations.EditMember.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// List Needs You
