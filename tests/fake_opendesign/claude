@@ -1,0 +1,8 @@
+#!/usr/bin/env python3
+"""A stand-in for Claude Code under Open Design: says how it was started, and writes the page."""
+import json, os, sys
+from pathlib import Path
+prompt = sys.stdin.read()
+Path("claude-argv.json").write_text(json.dumps({"argv": sys.argv[1:], "mb_env": sorted(k for k in os.environ if k.startswith("MB_"))}))
+Path("index.html").write_text(f"<!doctype html><title>Design</title><h1>{prompt}</h1>")
+print(json.dumps({"type": "result", "subtype": "success"}))

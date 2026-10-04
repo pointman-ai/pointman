@@ -139,6 +139,7 @@ The timers in the main loop are only a safety net. A share from the app gets cla
 | `light_workers` | 6 | Light publishing threads |
 | `extensions` | `[]` | Extensions run in their own process: `"resolve"` moves the Resolve bridge out; `"blender"` (or any other) takes its command kinds from requests ([Extensions](extensions.md#on-the-python-node-today)) |
 | `extensions_dir` | `~/.local/share/message-board/extensions` | Where they're installed, one folder per extension |
+| `extension_settings` | `{}` | Each extension's settings on this machine, as `[extension_settings.opendesign]` with `path = …`; left out, its manifest's defaults |
 
 `DEFAULT_IGNORE` skips dotfiles and dot-folders, `__pycache__`, `node_modules`, `*.egg-info`, `site-packages`, app and
 project bundles (`*.app`, `*.fcpbundle`, `*.logicx`, `*.cmproj`, …), Blender backups (`*.blend1`, `*.blend@`), `~*`

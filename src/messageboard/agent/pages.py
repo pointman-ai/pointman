@@ -61,7 +61,9 @@ def _rewrite(html: str, mapping: dict[str, str]) -> str:
     return sub(CSS_URL, 1, sub(QUOTED, 2, html))
 
 
-def build_page(src: Path, root: Path, work: Path, progress: Progress) -> Build:
+def build_page(src: Path, root: Path, work: Path, progress: Progress, still: Path | None = None) -> Build:
+    """The page with the local files it mentions, and a thumb: from `still` (a picture of the page
+    someone already took, as an extension does with its scripts run) or Quick Look's."""
     progress("page", None)
     html = src.read_text(encoding="utf-8", errors="replace")
     root = root.resolve()
@@ -103,8 +105,9 @@ def build_page(src: Path, root: Path, work: Path, progress: Progress) -> Build:
     page = work / src.name
     page.write_text(html, encoding="utf-8")
     files.insert(0, OutFile("page", page, src.name, "text/html", rel=src.name))
-    thumb = _snapshot(page, work)
-    if thumb:
+    if still is not None:
+        files += _from_still(still, work)
+    elif thumb := _snapshot(page, work):
         files.append(thumb)
     title = re.search(r"<title>(.*?)</title>", html, re.IGNORECASE | re.DOTALL)
     meta = {"title": title.group(1).strip() if title else None, "files": len(files) - 1, "bytes": total}
@@ -115,6 +118,19 @@ def _subdir(work: Path, name: str) -> Path:
     d = work / f"_{name}"
     d.mkdir(exist_ok=True)
     return d
+
+
+def _from_still(still: Path, work: Path) -> list[OutFile]:
+    """A still of the whole page as its preview, and its top as the thumb."""
+    from PIL import Image
+
+    with Image.open(still) as im:
+        rgb = im.convert("RGB")
+        preview = work / "preview.jpg"
+        rgb.save(preview, "JPEG", quality=88)
+        top = rgb.crop((0, 0, rgb.width, min(rgb.height, int(rgb.width * 0.625))))
+        return [OutFile("preview", preview, "preview.jpg", "image/jpeg", width=rgb.width, height=rgb.height),
+                media.save_thumb(top, work / "thumb.jpg")]
 
 
 def _snapshot(page: Path, work: Path) -> OutFile | None:

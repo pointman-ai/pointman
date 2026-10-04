@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""A stand-in for `node apps/daemon/dist/cli.js --no-open --port N`: Open Design's daemon API, as
+far as the opendesign extension uses it. A run starts Claude Code the way Open Design does (through
+CLAUDE_BIN, asking for bypassPermissions) and the fake claude writes the page."""
+
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+port = int(sys.argv[sys.argv.index("--port") + 1])
+data = Path(os.environ["OD_DATA_DIR"])
+log = data / "fake-calls.jsonl"
+projects: dict[str, dict] = {}
+runs: dict[str, dict] = {}
+
+
+def record(**kw):
+    with open(log, "a") as f:
+        f.write(json.dumps(kw) + "\n")
+
+
+def run(rid: str):
+    r = runs[rid]
+    folder = data / "projects" / r["project"]
+    folder.mkdir(parents=True, exist_ok=True)
+    r["events"].append(("start", {"runId": rid}))
+    if "slow" in r["prompt"]:
+        for _ in range(300):
+            if r.get("cancel"):
+                r["events"].append(("end", {"status": "canceled"}))
+                return
+            time.sleep(0.1)
+    p = subprocess.run([os.environ["CLAUDE_BIN"], "-p", "--input-format", "stream-json", "--output-format",
+                        "stream-json", "--verbose", "--permission-mode", "bypassPermissions"],
+                       input=r["prompt"], text=True, cwd=folder, capture_output=True)
+    r["events"].append(("agent", {"type": "text", "text": p.stdout[-200:]}))
+    if "fail" in r["prompt"]:
+        r["events"].append(("end", {"status": "failed", "failureDetail": "the model gave up"}))
+        return
+    r["events"].append(("end", {"status": "succeeded", "artifactPaths": ["index.html"]}))
+
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def body(self):
+        n = int(self.headers.get("content-length") or 0)
+        return json.loads(self.rfile.read(n) or b"{}")
+
+    def send(self, code, obj):
+        raw = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        parts = self.path.strip("/").split("/")
+        if self.path == "/api/health":
+            return self.send(200, {"ok": True, "version": "0.23.1-fake"})
+        if parts[:2] == ["api", "projects"] and len(parts) == 3:
+            return self.send(200, projects[parts[2]]) if parts[2] in projects else self.send(404, {"error": "no"})
+        if parts[:2] == ["api", "runs"] and len(parts) == 4 and parts[3] == "events":
+            r = runs[parts[2]]
+            self.send_response(200)
+            self.send_header("content-type", "text/event-stream")
+            self.end_headers()
+            sent = 0
+            while True:
+                while sent < len(r["events"]):
+                    name, d = r["events"][sent]
+                    self.wfile.write(f"event: {name}\ndata: {json.dumps(d)}\n\n".encode())
+                    self.wfile.flush()
+                    sent += 1
+                    if name == "end":
+                        return
+                time.sleep(0.05)
+        self.send(404, {})
+
+    def do_PATCH(self):
+        pid = self.path.strip("/").split("/")[2]
+        b = self.body()
+        record(call="patch_project", id=pid, **b)
+        projects[pid].update(b)
+        self.send(200, projects[pid])
+
+    def do_POST(self):
+        parts = self.path.strip("/").split("/")
+        b = self.body()
+        if self.path == "/api/projects":
+            record(call="create_project", **b)
+            projects[b["id"]] = b
+            return self.send(201, b)
+        if parts[:2] == ["api", "plugins"] and parts[3] == "apply":
+            record(call="apply", plugin=parts[2], **b)
+            return self.send(200, {"appliedPlugin": {"snapshotId": "s1"}})
+        if self.path == "/api/runs":
+            record(call="run", **b)
+            rid = f"run-{len(runs) + 1}"
+            runs[rid] = {"project": b["projectId"], "prompt": b["pluginInputs"]["prompt"], "events": []}
+            threading.Thread(target=run, args=(rid,), daemon=True).start()
+            return self.send(202, {"runId": rid})
+        if parts[:2] == ["api", "runs"] and parts[3] == "cancel":
+            record(call="cancel", run=parts[2])
+            runs[parts[2]]["cancel"] = True
+            return self.send(200, {})
+        self.send(404, {})
+
+
+ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()

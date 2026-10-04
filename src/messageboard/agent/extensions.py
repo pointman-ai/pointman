@@ -31,7 +31,7 @@ from PIL import Image
 from ..env import env
 from ..extensions.host import ExtensionError, ExtensionHost, Output, find
 from ..extensions.manifest import VERSION, load
-from . import media, sequences
+from . import media, pages, sequences
 from .config import AgentConfig
 from .resolve import ResolveUnavailable
 
@@ -168,7 +168,8 @@ class NodeExtensions:
         try:
             host = ExtensionHost(find(Path(self.cfg.extensions_dir), ext_id), node=self.cfg.name,
                                  machine=self.cfg.name, state_dir=self.state_dir, env=self.env,
-                                 roots=[self.cfg.root, *self._roots()])
+                                 roots=[self.cfg.root, *self._roots()],
+                                 settings=dict(self.cfg.extension_settings.get(ext_id) or {}))
         except (ExtensionError, ValueError) as e:      # not installed, or a bad manifest
             log.warning("extension %s can't start: %s", ext_id, e)
             return None
@@ -500,6 +501,14 @@ class NodeExtensions:
             build = (media.build_image if out.kind == "image" else media.build_video)(out.path, work, report)
             path, project = self._place(out.path, req, meta)
             title = out.path.name
+        elif out.kind == "page":
+            # a design (opendesign.make): the page with what it uses from its own folder, and the
+            # extension's still as its preview, else the node's own thumb
+            poster = next((o for o in outputs if o.role == "poster" and o.kind == "image"), None)
+            build = pages.build_page(out.path, out.path.parent, work, report,
+                                     still=poster.path if poster is not None else None)
+            path, project = self._place(out.path, req, meta)
+            title = str(meta.get("title") or build.meta.get("title") or meta.get("file") or out.path.stem)
         elif out.kind == "model":
             files = [media.OutFile("usdz", out.path, out.path.name, media.mime_of(out.path))]
             poster = next((o for o in outputs if o.role == "poster" and o.kind == "image"), None)
@@ -530,7 +539,8 @@ class NodeExtensions:
         except ValueError:
             ext = req["kind"].split(".")[0]
             source = Path(meta.get("file") or path.parent.name).stem
-            return f"{ext}/{source}/{path.name}", {"slug": ext, "name": ext.title()}
+            # publish_as: one name for every version, whatever the file's called this time
+            return f"{ext}/{source}/{meta.get('publish_as') or path.name}", {"slug": ext, "name": ext.title()}
 
 
 def frames_of(spec: str) -> list[int]:
@@ -572,4 +582,9 @@ def summary(kind: str, result) -> str:
         if r.get("missing"):
             line += f", {len(r['missing'])} missing"
         return line + (f" in {r['seconds']:.0f} s" if r.get("seconds") else "")
-    return {"blender.render": "Blender render", "blender.preview": "Blender preview"}.get(kind, kind)
+    if kind == "opendesign.make" and r.get("project"):
+        took = f" in {max(1, round(r['seconds'] / 60))} min" if r.get("seconds") else ""
+        return (f"{'Revised' if r.get('revised') else 'Designed'} with Open Design{took}. To revise it, run "
+                f"opendesign.make again with project {r['project']}")
+    return {"blender.render": "Blender render", "blender.preview": "Blender preview",
+            "opendesign.make": "Open Design"}.get(kind, kind)

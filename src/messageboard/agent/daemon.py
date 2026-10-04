@@ -895,7 +895,8 @@ class Agent:
         within a few seconds of one opening, closing or going busy/idle."""
         last, sent = None, 0.0
         while not self.stop.is_set():
-            live = agent_sessions.live_sessions()
+            # sessions an extension runs (Open Design's designs) are its own, not the board's members
+            live = [s for s in agent_sessions.live_sessions() if not _inside(s.get("cwd"), STATE_DIR / "extensions")]
             key = json.dumps([(s["session_id"], s["status"], s["name"], s["token_hash"]) for s in live])
             if key != last or time.time() - sent > 60:
                 try:
@@ -1181,6 +1182,13 @@ class Agent:
                 self.bridge.close()
             self.ext_jobs.stop()
             self.integrations.stop()
+
+
+def _inside(path: str | None, folder: Path) -> bool:
+    try:
+        return bool(path) and Path(path).resolve().is_relative_to(folder.resolve())
+    except OSError:
+        return False
 
 
 def exit_after(seconds: float) -> threading.Timer:
