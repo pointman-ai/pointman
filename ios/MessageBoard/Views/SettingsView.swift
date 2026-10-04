@@ -12,7 +12,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Theme") { LookPicker() }
+                Section { ThemeLink() }
                 Section("Server") {
                     if let me = model.me {
                         LabeledContent("You're", value: "@\(me.handle) (\(me.name))")

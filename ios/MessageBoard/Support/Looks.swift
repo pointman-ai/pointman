@@ -266,6 +266,26 @@ struct LookPicker: View {
     }
 }
 
+/// The iPhone's Settings row for the theme: its name, opening the five (so Settings stays short).
+struct ThemeLink: View {
+    @AppStorage(Look.key) private var look = Look.automatic
+
+    var body: some View {
+        NavigationLink {
+            Form {
+                Section {
+                    LookPicker()
+                } footer: {
+                    Text("Dusk, Aurora and Loft open as you use the board: days in a row, days on it, and decisions you answer.")
+                }
+            }
+            .navigationTitle("Theme")
+        } label: {
+            LabeledContent("Theme", value: look.name)
+        }
+    }
+}
+
 /// One theme in Settings: its swatch, name and line, then a tick, or the ring of what earns it.
 struct ThemeRow: View {
     let theme: Look
