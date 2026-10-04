@@ -1061,3 +1061,24 @@ def test_signing_in_to_an_integration_on_v1(env):
     sheep = next((i for i in c.get("/v1/workspaces/ws_1/integrations", headers=james).json() if i["kind"] == "mcp"), None)
     if sheep:
         assert sheep["detail"]["sign_in"] == f"/v1/workspaces/ws_1/integrations/{sheep['id']}/sign-in"
+
+
+def test_browsing_a_machines_folders(env):
+    import gzip
+    import json as _json
+
+    c, james = env["client"], env["james"]
+    files = [{"path": "renders/loft/a.png", "size": 10, "mtime": 5, "kind": "image"},
+             {"path": "renders/b.mov", "size": 20, "mtime": 9, "kind": "video"},
+             {"path": "notes.txt", "size": 3, "mtime": 2, "kind": "other"}]
+    conn = db.connect(env["data"] / "board.db")
+    conn.execute("INSERT INTO file_index (agent, updated_at, root, data) VALUES ('mac', ?, '~/Documents/youtube', ?)",
+                 (db.now(), gzip.compress(_json.dumps({"files": files}).encode())))
+    top = c.get("/v1/workspaces/ws_1/folders", headers=james)
+    assert top.status_code == 200
+    entries = {e["name"]: e for e in top.json()["entries"]}
+    assert entries["renders"]["dir"] and entries["renders"]["count"] == 2
+    assert entries["notes.txt"]["dir"] is False and entries["notes.txt"]["kind"] == "other"
+    inner = {e["name"]: e for e in c.get("/v1/workspaces/ws_1/folders", params={"path": "renders"},
+                                         headers=james).json()["entries"]}
+    assert inner["b.mov"]["dir"] is False and inner["b.mov"]["size"] == 20 and inner["loft"]["dir"]
