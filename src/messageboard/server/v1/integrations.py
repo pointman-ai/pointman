@@ -28,6 +28,64 @@ from .. import github, github_app
 from .common import ApiError, Workspace, caller, conn, encode, iso, not_found, person, workspace
 
 router = APIRouter()
+
+
+class SignIn(BaseModel):
+    machine: str = Field(min_length=1, max_length=64, description="a machine whose node runs the integration")
+    wait: float = Field(20, ge=0, le=30, description="seconds to wait for the node to make the link")
+
+
+class SignInOut(BaseModel):
+    request_id: int
+    status: str = Field(description="queued | running | done | failed | cancelled")
+    message: str | None = None
+    url: str | None = Field(None, description="the link to open (once the node has made it)")
+
+
+@router.post("/workspaces/{ws}/integrations/{extension}/sign-in", response_model=SignInOut, tags=["integrations"])
+async def sign_in(extension: str, body: SignIn, request: Request, w: Workspace = Depends(workspace), p=Depends(person)):
+    """Sign in to an integration (Spacesheep) on a machine: its node makes the link, which comes back
+    as `url` within `wait` seconds (or follow the request). Your own sign-in, for you alone."""
+    import asyncio
+    import time
+
+    from .. import oauth
+
+    db_path = request.app.state.ctx.db_path
+
+    def queue() -> int:
+        c = core_db.connect(db_path)
+        try:
+            oauth.check_extension(extension)
+            t = core_db.now()
+            with core_db.transaction(c):
+                return c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+                                                          created_at, updated_at)
+                                    VALUES ('oauth_start', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                                 (core_db.dumps({"extension": extension, "person": p.handle, "started_by": p.handle}),
+                                  p.handle, p.member_id, body.machine, w.id, t, t)).fetchone()[0]
+        finally:
+            c.close()
+
+    def get(rid: int):
+        c = core_db.connect(db_path)
+        try:
+            return c.execute("SELECT status, message, result FROM requests WHERE id = ?", (rid,)).fetchone()
+        finally:
+            c.close()
+
+    try:
+        rid = await asyncio.to_thread(queue)
+    except oauth.OAuthError as e:
+        raise ApiError(400, "invalid_request", str(e)) from None
+    deadline = time.monotonic() + body.wait
+    while True:
+        req = await asyncio.to_thread(get, rid)
+        if req["status"] in ("done", "failed", "cancelled") or time.monotonic() >= deadline:
+            break
+        await asyncio.sleep(0.25)
+    return SignInOut(request_id=rid, status=req["status"], message=req["message"],
+                     url=(core_db.loads(req["result"], {}) or {}).get("url"))
 ONLINE = 120          # seconds since a Python node's last heartbeat for it to count
 
 
@@ -119,8 +177,9 @@ def list_integrations(request: Request, w: Workspace = Depends(workspace), c: sq
                   "commands": [cmd.kind for cmd in m.commands]}
         if m.mcp is not None:
             # signed in once per person, on a machine whose node runs it: the link comes back from
-            # POST /api/integrations/{id}/sign-in {"machine": …}
-            detail.update(server=m.mcp.url, sign_in=f"/api/integrations/{e.id}/sign-in")
+            # POST /v1/workspaces/{ws}/integrations/{id}/sign-in {"machine": …}
+            detail.update(server=m.mcp.url,
+                          sign_in=f"/v1/workspaces/{encode('workspace', w.id)}/integrations/{e.id}/sign-in")
         out.append(IntegrationOut(
             id=e.id, kind="mcp" if m.mcp is not None else "extension", name=e.name, summary=e.summary,
             state="ready" if running else "available", nodes=nodes, could_add=could_add,

@@ -148,9 +148,9 @@ def threads_out(c: sqlite3.Connection, ctx, me: int, roots: list[sqlite3.Row]) -
     authors = authors_of(c, [r["author_id"] for r in roots] + [r["author_id"] for r in lasts.values()])
     files = attached(c, ctx, ids)
     syncs: dict[int, SyncOut] = {}
-    for r in c.execute(f"SELECT thread_id, path, paused FROM syncs WHERE thread_id IN ({marks(ids)}) ORDER BY id DESC",
+    for r in c.execute(f"SELECT id, thread_id, path, paused FROM syncs WHERE thread_id IN ({marks(ids)}) ORDER BY id DESC",
                        ids):
-        syncs[r["thread_id"]] = SyncOut(path=r["path"], paused=bool(r["paused"]))
+        syncs[r["thread_id"]] = SyncOut(id=encode("sync", r["id"]), path=r["path"], paused=bool(r["paused"]))
     out = []
     for r in roots:
         last = lasts.get(r["last_post_id"])

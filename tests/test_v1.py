@@ -1005,3 +1005,59 @@ def test_my_progress_for_unlocking_looks(env):
     got = c.get("/v1/me/progress", headers=james).json()
     assert got["days_on_board"] == 4 and got["days_in_a_row"] == 3 and got["decisions_answered"] == 1
     assert got["posts"] == 5 and got["invite_url"] is None and got["joined"] == 0
+
+
+def test_the_last_fields_the_apps_show(env):
+    c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
+    # a version's timeline, meta and source, and a file's path (published by the Mac)
+    import hashlib
+    data = png()
+    sha = hashlib.sha256(data).hexdigest()
+    c.put(f"/api/blobs/{sha}", content=data, headers=mac)
+    pub = c.post("/api/publish", headers=mac, json={
+        "project": {"slug": "loft", "name": "Loft"}, "asset": {"path": "loft/cut.png", "title": "cut", "kind": "image"},
+        "files": [{"role": "image", "sha256": sha, "name": "cut.png", "mime": "image/png"}],
+        "source": {"project": "Loft", "render": "v3"}, "meta": {"fps": 24, "timeline": {"markers": [{"t": 1.5}]}}}).json()
+    f = c.get(f"/v1/workspaces/ws_1/files/file_{pub['asset_id']}", headers=james).json()
+    assert f["path"] == "loft/cut.png"
+    v = f["latest"]
+    assert v["timeline"] == {"markers": [{"t": 1.5}]} and v["meta"] == {"fps": 24} and v["source"]["render"] == "v3"
+    # a note's post, sync time and info
+    n = c.post(f"/v1/workspaces/ws_1/files/file_{pub['asset_id']}/notes", json={"text": "@scene too dark"},
+               headers=james).json()
+    assert n["post"] and n["post"].startswith("post_")
+    c.post(f"/api/notes/{n['id'][5:]}/synced", json={"info": {"marker": "m1"}}, headers=mac)
+    got = c.get(f"/v1/workspaces/ws_1/files/file_{pub['asset_id']}/notes", headers=james).json()[0]
+    assert got["synced_at"] and got["sync_info"] == {"marker": "m1"}
+    # a thread's sync says its id
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
+                   if ch["name"] == "general")
+    t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Renders", "text": "here"},
+               headers=james).json()
+    s = c.post("/v1/workspaces/ws_1/syncs", json={"path": "renders", "thread": t["id"]}, headers=james).json()
+    assert c.get(f"/v1/workspaces/ws_1/threads/{t['id']}", headers=james).json()["sync"]["id"] == s["id"]
+    # an agent session's machine, folder and parent
+    conn = db.connect(env["data"] / "board.db")
+    conn.execute("""UPDATE members SET session_id = 's1', session_status = 'busy', cwd = '/Users/j/loft',
+                    machine = 'studio', parent_id = (SELECT id FROM members WHERE handle = 'james')
+                    WHERE handle = 'editor'""")
+    ed = next(m for m in c.get("/v1/workspaces/ws_1/members", headers=james).json() if m["handle"] == "editor")
+    assert ed["session"] == {"machine": "studio", "folder": "/Users/j/loft", "open": True, "parent": "james"}
+    # core's status and the workspace's counts
+    st = c.get("/v1/workspaces/ws_1/status", headers=james).json()
+    assert st["counts"]["files"] >= 1 and st["counts"]["open_notes"] == 1 and st["counts"]["bytes_stored"] == len(data)
+    assert st["storage"] == "local" and st["database"] in ("sqlite", "postgres") and st["version"]
+
+
+def test_signing_in_to_an_integration_on_v1(env):
+    c, james, scene = env["client"], env["james"], env["scene"]
+    r = c.post("/v1/workspaces/ws_1/integrations/spacesheep/sign-in", json={"machine": "studio", "wait": 0},
+               headers=james).json()
+    assert r["status"] == "queued" and isinstance(r["request_id"], int) and r["url"] is None
+    assert c.post("/v1/workspaces/ws_1/integrations/spacesheep/sign-in", json={"machine": "studio", "wait": 0},
+                  headers=scene).status_code == 403          # a person signs in for themselves
+    assert c.post("/v1/workspaces/ws_1/integrations/Not-An-Id/sign-in", json={"machine": "studio", "wait": 0},
+                  headers=james).status_code == 400
+    sheep = next((i for i in c.get("/v1/workspaces/ws_1/integrations", headers=james).json() if i["kind"] == "mcp"), None)
+    if sheep:
+        assert sheep["detail"]["sign_in"] == f"/v1/workspaces/ws_1/integrations/{sheep['id']}/sign-in"

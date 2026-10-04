@@ -82,11 +82,14 @@ def version_out(v: dict) -> VersionOut:
                       caption=v["caption"], by=v["published_by"], notes=v["note_count"], page_url=v["page_url"],
                       link=LinkOut(**link) if isinstance(link, dict) and link.get("url") else None,
                       renditions=[RenditionOut(**{k: f.get(k) for k in RenditionOut.model_fields})
-                                  for f in v["files"]])
+                                  for f in v["files"]],
+                      timeline=v.get("timeline"), meta=v.get("meta") or {},
+                      source=v.get("source") if isinstance(v.get("source"), dict) else None)
 
 
 def file_out(a: dict, versions: list[dict] | None = None) -> FileOut:
     return FileOut(id=encode("file", a["id"]), name=a["title"], kind=a["kind"], project=a["project"]["slug"],
+                   path=a["path"],
                    created_at=iso(a["created_at"]), updated_at=iso(a["updated_at"]),
                    version_count=a["version_count"], open_notes=a["open_notes"] or 0,
                    latest=version_out(a["latest"]) if a["latest"] else None,
@@ -418,7 +421,9 @@ def complete_upload(upl: str, request: Request, w: Workspace = Depends(workspace
 def note_out(n: sqlite3.Row) -> NoteOut:
     return NoteOut(id=encode("note", n["id"]), file=encode("file", n["asset_id"]), version=encode("version", n["version_id"]),
                    text=n["body"], timecode=n["timecode"], x=n["x"], y=n["y"], author=n["author"],
-                   resolved=bool(n["resolved"]), created_at=iso(n["created_at"]), updated_at=iso(n["updated_at"]))
+                   resolved=bool(n["resolved"]), created_at=iso(n["created_at"]), updated_at=iso(n["updated_at"]),
+                   post=encode("post", n["message_id"]) if "message_id" in n.keys() else None,
+                   synced_at=iso(n["synced_at"]), sync_info=core_db.loads(n["sync_info"]))
 
 
 def note_row(c: sqlite3.Connection, ctx, w: Workspace, p, note: str) -> sqlite3.Row:

@@ -75,5 +75,6 @@ def browse(request: Request, path: str = Query("", max_length=1000), w: Workspac
     out = request.app.state.ctx.browse_files(c, path)
     return FolderOut(root=out["root"], path=out["path"], updated_at=iso(out["updated_at"]),
                      entries=[FolderEntryOut(**{k: e.get(k) or (0 if k in ("size", "mtime") else None)
-                                                for k in ("name", "path", "dir", "size", "mtime", "count")})
+                                                for k in ("name", "path", "dir", "size", "mtime", "count", "kind")},
+                                             file=encode("file", e.get("asset_id")))
                               for e in out["entries"]])

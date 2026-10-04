@@ -35,6 +35,14 @@ class MemberOut(BaseModel):
                                             "Code agent, signed in to claude.ai")
     description: str | None = Field(None, description="their profile: what they work on, what they're good at")
     avatar_url: str | None = Field(None, description="their picture (512 px square WebP), signed; none: initials")
+    session: "SessionOut | None" = Field(None, description="an agent session: where it runs and whether it's open")
+
+
+class SessionOut(BaseModel):
+    machine: str | None = None
+    folder: str | None = None
+    open: bool = False
+    parent: str | None = Field(None, description="the agent it's a session of (handle)")
 
 
 class MeChanges(BaseModel):
@@ -202,6 +210,7 @@ class LastPostOut(BaseModel):
 
 class SyncOut(BaseModel):
     """A folder or file on a node that posts into this thread whenever it changes."""
+    id: str | None = Field(None, examples=["sync_4"], description="DELETE …/syncs/{id} stops it")
     path: str
     paused: bool
 
@@ -367,6 +376,9 @@ class VersionOut(BaseModel):
     page_url: str | None = Field(None, description="a page (HTML): where it opens, sandboxed")
     link: "LinkOut | None" = Field(None, description="where it opens elsewhere, for a button on its card: a design's "
                                                    "claude.ai page (Open in Claude)")
+    timeline: dict | list | None = Field(None, description="Resolve's tracks and markers, for a timeline's strip")
+    meta: dict = Field({}, description="render details and the like, as the publisher gave them")
+    source: dict | None = Field(None, description="where it came from (the project, the render)")
 
 
 class LinkOut(BaseModel):
@@ -379,6 +391,7 @@ class FileOut(BaseModel):
     name: str
     kind: str = Field(examples=["video"], description="image | video | audio | page | model | document | timeline | other")
     project: str = Field(description="the project it's in (slug)")
+    path: str = Field(description="its path on the machine it came from (Copy path, Republish)")
     created_at: str
     updated_at: str
     version_count: int
@@ -570,6 +583,9 @@ class NoteOut(BaseModel):
     resolved: bool = False
     created_at: str
     updated_at: str
+    post: str | None = Field(None, description="the post it made, when it @mentioned someone")
+    synced_at: str | None = Field(None, description="when the machine with the project last applied it (a marker)")
+    sync_info: dict | None = None
 
 
 class NewNote(BaseModel):
@@ -751,6 +767,8 @@ class FolderEntryOut(BaseModel):
     size: int = 0
     mtime: float = 0
     count: int | None = Field(None, description="files inside (a folder)")
+    kind: str | None = Field(None, description="a file's kind (image, video, …)")
+    file: str | None = Field(None, description="the board file it published, when it's on the board")
 
 
 class FolderOut(BaseModel):
@@ -802,9 +820,28 @@ class ProgressOut(BaseModel):
     joined: int = Field(0, description="people who joined through your link")
 
 
+class StatusCountsOut(BaseModel):
+    files: int
+    versions: int
+    open_notes: int
+    open_jobs: int
+    bytes_stored: int = Field(description="the bytes this workspace's files use")
+
+
+class StatusOut(BaseModel):
+    """Core and this workspace: its version, where files are kept, and counts."""
+    version: str
+    api: str
+    storage: str = Field(description="local | s3")
+    database: str = Field(description="sqlite | postgres")
+    time: str
+    counts: StatusCountsOut
+
+
 EventOut.model_rebuild()
 EventPage.model_rebuild()
 SearchOut.model_rebuild()
 AttachedFileOut.model_rebuild()
 ChannelOut.model_rebuild()
 NodeOut.model_rebuild()
+MemberOut.model_rebuild()

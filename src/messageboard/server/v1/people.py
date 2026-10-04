@@ -8,10 +8,10 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from .. import audit, avatars, board, db as core_db, design, pairing, vault
+from .. import audit, avatars, board, db as core_db, design, pairing, sessions, vault
 from .common import FAILED_AUTH, ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, person, workspace
 from .models import (AppOut, AuditOut, MachineDecision, MachineKeyOut, MeChanges, MeOut, MemberOut, NodeOut,
-                     NewPairing, NodePublishingOut, Page, Pair, Paired, PairingOut, ProgressOut, PublishingFailureOut, PublishingJobOut,
+                     NewPairing, NodePublishingOut, Page, Pair, Paired, PairingOut, ProgressOut, SessionOut, StatusCountsOut, StatusOut, PublishingFailureOut, PublishingJobOut,
                      PushDevice, PushRegistered, WorkspaceOut)
 
 router = APIRouter()
@@ -140,6 +140,32 @@ def my_progress(tz: int = Query(0, ge=-840, le=840, description="minutes east of
     return ProgressOut(days_on_board=len(days), days_in_a_row=streak, decisions_answered=answered, posts=posts)
 
 
+@router.get("/workspaces/{ws}/status", response_model=StatusOut, tags=["workspaces"])
+def status(request: Request, w: Workspace = Depends(workspace), c: sqlite3.Connection = Depends(conn)):
+    """Core's version, where it keeps files and its database, and this workspace's counts: files,
+    versions, open notes and jobs, and the bytes its files use."""
+    from ... import __version__
+    from . import API_VERSION
+
+    files = """SELECT a.id FROM assets a JOIN projects pr ON pr.id = a.project_id WHERE pr.workspace_id = ?"""
+    r = c.execute(f"""SELECT (SELECT COUNT(*) FROM ({files}) f) AS files,
+                             (SELECT COUNT(*) FROM versions WHERE asset_id IN ({files})) AS versions,
+                             (SELECT COUNT(*) FROM notes WHERE asset_id IN ({files}) AND deleted = 0 AND resolved = 0)
+                                 AS open_notes,
+                             (SELECT COUNT(*) FROM requests WHERE workspace_id = ? AND status IN ('queued', 'running')
+                                 AND substr(kind, 1, 6) != 'agent.' AND substr(kind, 1, 7) != 'secret_'
+                                 AND substr(kind, 1, 6) != 'oauth_') AS open_jobs,
+                             (SELECT COALESCE(SUM(b.size), 0) FROM blobs b WHERE b.sha256 IN (
+                                 SELECT f.sha256 FROM files f JOIN versions v ON v.id = f.version_id
+                                 WHERE v.asset_id IN ({files}))) AS bytes""",
+                  (w.id, w.id, w.id, w.id, w.id)).fetchone()
+    ctx = request.app.state.ctx
+    return StatusOut(version=__version__, api=API_VERSION, storage=ctx.storage.kind,
+                     database="postgres" if core_db.postgres() else "sqlite", time=iso(core_db.now()),
+                     counts=StatusCountsOut(files=r["files"], versions=r["versions"], open_notes=r["open_notes"],
+                                            open_jobs=r["open_jobs"], bytes_stored=r["bytes"]))
+
+
 @router.get("/apps", response_model=list[AppOut], tags=["you"])
 def list_apps(p=Depends(person), c: sqlite3.Connection = Depends(conn)):
     """The apps signed in as you, most recently used first."""
@@ -171,8 +197,10 @@ def get_workspace(w: Workspace = Depends(workspace)):
     return WorkspaceOut(id=encode("workspace", w.id), slug=w.slug, name=w.name, role=w.role)
 
 
-MEMBER_SELECT = """SELECT m.id, m.handle, m.name, m.kind, m.last_seen, m.description, m.avatar_sha, w.role
+MEMBER_SELECT = """SELECT m.id, m.handle, m.name, m.kind, m.last_seen, m.description, m.avatar_sha, w.role,
+                          m.session_id, m.session_status, m.cwd, m.machine, pm.handle AS parent_handle
                    FROM members m JOIN workspace_members w ON w.member_id = m.id AND w.workspace_id = ?
+                   LEFT JOIN members pm ON pm.id = m.parent_id
                    WHERE m.despawned_at IS NULL"""
 
 
@@ -184,7 +212,9 @@ def members_out(c: sqlite3.Connection, x, w: Workspace, rows) -> list[MemberOut]
     return [MemberOut(id=encode("member", r["id"]), handle=r["handle"], name=r["name"], kind=r["kind"], role=r["role"],
                       online=r["id"] in on_stream or (r["last_seen"] or 0) > recent, last_seen_at=iso(r["last_seen"]),
                       designs=r["id"] in ds, description=r["description"],
-                      avatar_url=x.media_url(r["avatar_sha"], "avatar.webp") if r["avatar_sha"] else None)
+                      avatar_url=x.media_url(r["avatar_sha"], "avatar.webp") if r["avatar_sha"] else None,
+                      session=SessionOut(machine=r["machine"], folder=r["cwd"], open=r["session_status"] in sessions.OPEN,
+                                         parent=r["parent_handle"]) if r["session_id"] else None)
             for r in rows]
 
 
