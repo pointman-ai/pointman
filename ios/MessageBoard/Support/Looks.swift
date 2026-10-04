@@ -278,6 +278,13 @@ struct ThemeLink: View {
                 } footer: {
                     Text("Dusk, Aurora and Loft open as you use the board: days in a row, days on it, and decisions you answer.")
                 }
+                Section {
+                    BackdropPicker()
+                } header: {
+                    Text("Background")
+                } footer: {
+                    Text("Behind Today's rings, like Oura's. Each theme keeps its own.")
+                }
             }
             .navigationTitle("Theme")
         } label: {

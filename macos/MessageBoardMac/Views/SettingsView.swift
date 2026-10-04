@@ -11,6 +11,13 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Section("Theme") { LookPicker() }
+            Section {
+                BackdropPicker()
+            } header: {
+                Text("Background")
+            } footer: {
+                Text("Behind Today's rings, like Oura's. Each theme keeps its own.")
+            }
             Section("Board") {
                 if let api = model.api {
                     LabeledContent("Server", value: api.baseURL.absoluteString)

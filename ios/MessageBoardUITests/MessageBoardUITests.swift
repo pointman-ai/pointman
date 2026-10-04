@@ -80,6 +80,28 @@ final class MessageBoardUITests: XCTestCase {
 
     /// Each tab in each look (James, 649 [1987]): Today, Board, a channel, Inbox and Machines on
     /// Dawn's and Pulse's skies. Screenshots are the test's attachments.
+    /// Background images (649 [2054]): Today with each theme's scene, and Settings › Theme › Background.
+    func testBackgroundsTour() throws {
+        for look in ["pulse", "aurora", "dawn"] {
+            let app = try launch(["-look", look, "-background.\(look)", "scene", "-themesEarned", "aurora,dusk,loft"])
+            XCTAssertTrue(app.staticTexts["Today"].firstMatch.waitForExistence(timeout: 15))
+            sleep(2)
+            shot(app, "background-\(look)-today")
+            if look == "pulse" {
+                app.buttons["Settings"].firstMatch.tap()
+                let theme = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Theme'")).firstMatch
+                XCTAssertTrue(theme.waitForExistence(timeout: 5))
+                theme.tap()
+                let picker = app.descendants(matching: .any)["background-picker"]
+                for _ in 0..<4 where !picker.isHittable { app.swipeUp() }
+                XCTAssertTrue(picker.exists, "Settings › Theme has Background")
+                sleep(1)
+                shot(app, "background-settings")
+            }
+            app.terminate()
+        }
+    }
+
     func testLooksTour() throws {
         for look in ["dawn", "pulse"] {
             let app = try launch(["-look", look])

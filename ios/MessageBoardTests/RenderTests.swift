@@ -239,6 +239,36 @@ final class RenderTests: XCTestCase {
     }
 
     /// Settings › Theme: every theme's swatch, the one picked, and the ones you unlock with how far you are.
+    /// Background images (649 [2054]): each theme's drawn scene behind Today, and Loft with a photo.
+    func testRenderTodayBackgrounds() throws {
+        let defaults = UserDefaults.standard
+        defer {
+            for theme in Look.allCases { defaults.removeObject(forKey: Backdrop.key(theme)) }
+            try? FileManager.default.removeItem(at: BackdropPhotos.url(.loft))
+        }
+        for theme in [Look.dawn, .pulse, .dusk, .aurora] { defaults.set(Backdrop.scene.rawValue, forKey: Backdrop.key(theme)) }
+        // a stand-in photo: warm lamp light on a dark wall
+        let photo = UIGraphicsImageRenderer(size: CGSize(width: 1200, height: 900)).jpegData(withCompressionQuality: 0.9) { ctx in
+            let colors = [UIColor(red: 0.42, green: 0.26, blue: 0.13, alpha: 1).cgColor, UIColor(red: 0.08, green: 0.05, blue: 0.04, alpha: 1).cgColor]
+            let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray, locations: [0, 1])!
+            ctx.cgContext.drawRadialGradient(gradient, startCenter: CGPoint(x: 850, y: 250), startRadius: 0,
+                                             endCenter: CGPoint(x: 850, y: 250), endRadius: 900, options: [.drawsAfterEndLocation])
+        }
+        try BackdropPhotos.save(photo, for: .loft)
+        defaults.set(Backdrop.photo.rawValue, forKey: Backdrop.key(.loft))
+        let state = TodayState(machinesOnline: 2, machines: 2)
+        for theme in Look.allCases where theme != .automatic {
+            let page = VStack(alignment: .leading, spacing: 0) {    // the large title the screen has above it
+                Text("Today").font(.largeTitle.bold()).padding(.horizontal, Space.l).padding(.top, 62)
+                TodayContent(state: state, loaded: true, open: { _ in })
+            }
+                .frame(maxHeight: .infinity, alignment: .top).frame(height: 852)
+                .background { TodayBackdrop() }.background { SkyBackground() }
+                .environment(\.look, theme)
+            try render("today-background-\(theme.rawValue)", page, looks: [(theme == .dawn ? .light : .dark, .large)])
+        }
+    }
+
     func testRenderThemes() throws {
         let progress = ThemeProgress(daysOnBoard: 18, daysInARow: 5, decisionsAnswered: 41)
         try render("themes", VStack(alignment: .leading, spacing: Space.s) {

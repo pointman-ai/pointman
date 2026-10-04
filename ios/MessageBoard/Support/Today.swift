@@ -127,6 +127,7 @@ struct TodayView: View {
                 }
             })
         }
+        .background { TodayBackdrop() }             // a background image, if the theme has one (Backdrops.swift)
         .lookSky()
         .navigationTitle("Today")
         #if os(iOS)
