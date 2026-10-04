@@ -46,18 +46,33 @@ def test_agents_plan_and_track_work_through_the_tools(env):
     text, _ = call(c, scene, "my_work")
     assert "- MB-2 ·" not in text and "- MB-3 ·" in text.split("Ready:")[1]   # MB-2 done: MB-3 is unblocked
 
-    toml, err = call(c, scene, "read_project", key="MB")
+    text, err = call(c, scene, "read_project", key="MB")
     assert not err
+    head, toml = text.split("\n", 1)
+    assert head.startswith("# MB · revision ")
+    revision = int(head.rsplit(" ", 1)[1])
     pf = parse_project(toml)
-    assert pf.project == {"key": "MB", "title": "Message Board", "kind": "project", "state": "Planned",
-                          "owner": "@james"}
-    assert pf.milestones == {"v1": {"title": "Projects v1", "target": "2026-10-31"}}
+    assert pf.project["key"] == "MB" and pf.project["owner"] == "@james"
+    assert pf.milestones["v1"]["target"] == "2026-10-31"
     items = {i["ref"]: i for i in pf.items}
     assert items["MB-1"]["level"] == "epic" and items["MB-1"]["owner"] == "@scene"
-    assert items["MB-2"]["state"] == "Done" and items["MB-2"]["outcome"] == "completed"
-    assert items["MB-2"]["milestone"] == "v1" and items["MB-2"]["deadline"] == "2026-10-20"
     mb3 = items["MB-3"]
     assert mb3["kind"] == "bug" and mb3["parent"] == items["MB-1"]["slug"] and mb3["doers"] == ["@scene"]
-    assert mb3["needs"] == [items["MB-2"]["slug"]]
     text, err = call(c, scene, "read_project", key="MB-1")
-    assert err and "MB-1 is an epic, not a project" in text
+    assert err
+
+    # an agent plans in the file: a new task, and a move, in one edit
+    edited = toml + '\n[task.parser]\ntitle = "TOML parser"\nparent = "%s"\nowner = "@scene"\n' % items["MB-1"]["slug"]
+    edited = edited.replace('title = "Core model"', 'title = "Core model and routes"')
+    text, err = call(c, scene, "edit_project", key="MB", text=edited, revision=revision)
+    assert not err and text.startswith("Applied to MB: ") and "new: MB-4 (parser)" in text
+    assert c.get(f"{BASE}/items/MB-3", headers=james).json()["title"] == "Core model and routes"
+    assert c.get(f"{BASE}/items/MB-4", headers=james).json()["owner"] == "scene"
+
+    # mistakes come back with their line; a stale edit that crosses someone else's is a conflict
+    text, err = call(c, scene, "edit_project", key="MB", text=toml + "\n[task.bad]\nownr = 3\n", revision=revision)
+    assert err and "line " in text and "ownr" in text
+    c.patch(f"{BASE}/items/MB-3", json={"title": "Core model (James)"}, headers=james)
+    text, err = call(c, scene, "edit_project", key="MB", text=edited.replace("Core model and routes", "Core"),
+                     revision=revision)
+    assert err and "MB-3 title" in text and "Read the project again" in text

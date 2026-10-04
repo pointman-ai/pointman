@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import PurePosixPath
 
 import anyio
+from fastapi import Response
 from jsonschema import Draft202012Validator
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -22,10 +23,10 @@ from mcp.server.mcpserver.exceptions import ToolError
 from ..env import env
 from . import avatars, board, charts, db, decisions, design, github_app, node_binding, pins, sessions, spawning, splits, vault
 from . import search as hybrid
-from .. import projects as syntax
 from .v1 import common as v1common
 from .v1 import items as v1items
-from .v1.models import ItemChanges, NewItem, NewMove
+from .v1 import project_files as v1files
+from .v1.models import ItemChanges, NewItem, NewMove, ProjectFileIn
 from . import telemetry as telemetry_board
 from . import usage as telemetry
 
@@ -1545,20 +1546,18 @@ def build(ctx) -> MCPServer:
         try:
             return fn(**args)
         except v1common.ApiError as e:
-            raise ToolError(e.message) from None
+            more = getattr(e, "more", None) or {}
+            lines = [e.message]
+            for prob in more.get("problems") or ():
+                lines.append(f"- line {prob['line']}, column {prob['column']}: {prob['message']}")
+            for c in more.get("conflicts") or ():
+                lines.append(f"- {c.get('ref')} {c.get('field')}: you wrote {c.get('file')!r}, the board now has "
+                             f"{c.get('current')!r} (was {c.get('base')!r})")
+            if more.get("revision") is not None:
+                lines.append(f"Read the project again (revision {more['revision']}) and redo your change.")
+            raise ToolError("\n".join(lines)) from None
         except ValueError as e:                  # a model that didn't validate
             raise ToolError(str(e)) from None
-
-    def project_items(conn, w, p, key: str) -> list[dict]:
-        out, after = [], None
-        while True:
-            page = v1call(v1items.list_items, project=key, level=None, kind=None, category=None, owner=None,
-                          doer=None, sprint=None, milestone=None, parent=None, ready=None, mine=False, after=after,
-                          limit=500, w=w, p=p, c=conn)
-            out += [i.model_dump() for i in page.items]
-            if not page.next:
-                return out
-            after = out[-1]["id"]
 
     def item_line(i: dict) -> str:
         bits = [f"{i['ref'] or i['id']} · {i['state']} · {i['title']}"]
@@ -1644,30 +1643,32 @@ def build(ctx) -> MCPServer:
 
     @mcp.tool()
     async def read_project(key: str, context: Context) -> str:
-        """A whole project as TOML (docs/dev/projects.md): the project, its milestones, epics and
-        tasks, with each item's state, owner, doers, needs and ref. key: MB."""
+        """A whole project as its TOML file (docs/dev/projects.md): the project, its milestones, epics
+        and tasks with their states, owners, doers, needs and refs. key: MB. Change it with
+        edit_project, passing back the revision on the first line."""
         async with session(context) as (conn, p, url):
             w = workspace_of(conn, p)
-            items = project_items(conn, w, p, key)
-            head = next((i for i in items if i["level"] == "project"), None)
-            if head is None:
-                head = v1call(v1items.get_item, item=key, w=w, p=p, c=conn).model_dump()
-            if head["level"] != "project":
-                an = "an" if head["level"][0] in "aei" else "a"
-                raise ToolError(f"{key} is {an} {head['level']}, not a project")
-            project = {"key": head["ref"], "title": head["title"]}
-            for f in ("kind", "state", "target", "deadline", "why", "appetite", "body", "links", "x"):
-                if head.get(f) not in (None, [], {}):
-                    project[f] = head[f]
-            if head.get("owner"):
-                project["owner"] = "@" + head["owner"]
-            if project.get("kind") == "project":
-                del project["kind"]
-            stones = v1call(v1items.list_milestones, project=key, w=w, p=p, c=conn)
-            milestones = {m.slug: {k: v for k, v in (("title", m.title), ("target", m.target),
-                                                     ("deadline", m.deadline)) if v} for m in stones}
-            pf = syntax.ProjectFile(project=project, milestones=milestones, items=syntax.from_api(items))
-            return syntax.render_project(pf)
+            f = v1call(v1files.get_project_file, key=key, response=Response(), w=w, p=p, c=conn)
+            return f"# {f.project} · revision {f.revision}\n{f.text}"
+
+    @mcp.tool()
+    async def edit_project(key: str, text: str, revision: int, context: Context) -> str:
+        """Change a project by sending back its whole TOML file, edited (read it with read_project).
+        revision: the one read_project gave, so what changed on the board since is kept rather than
+        overwritten. Add items as new [task.<slug>] tables, change fields, set a state to move one, or
+        take an item out to drop it. A new key makes a new project. Answers with the file as applied,
+        new refs filled in."""
+        async with session(context) as (conn, p, url):
+            w = workspace_of(conn, p)
+            body = v1call(ProjectFileIn, text=text)
+            out = v1call(v1files.put_project_file, key=key, body=body, response=Response(),
+                         if_match=str(revision), w=w, p=p, c=conn)
+            out = out if isinstance(out, dict) else out.model_dump()
+            ops = out.get("operations") or []
+            done = ", ".join(sorted({o.get("op", "?") for o in ops})) or "nothing to change"
+            made = ", ".join(f"{r} ({s})" for s, r in (out.get("created") or {}).items() if r)
+            return (f"Applied to {out['project']}: {len(ops)} change(s) ({done})"
+                    + (f"; new: {made}" if made else "") + f". Revision {out['revision']}:\n{out['text']}")
 
     # ------------------------------------------------------------ GitHub (github_app.py)
 
