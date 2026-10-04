@@ -85,19 +85,18 @@ struct ProjectBoardView: View {
         }
     }
 
-    /// The iPad and the Mac: every column side by side.
+    /// The iPad and the Mac: every column side by side, in one scroll view both ways (a scroll view
+    /// per column took the navigation bar's inset twice). An empty column is narrower.
     private var sideBySide: some View {
-        ScrollView(.horizontal) {
+        ScrollView([.horizontal, .vertical]) {
             HStack(alignment: .top, spacing: Space.m) {
                 ForEach(columns) { column in
-                    ScrollView(.vertical) {
-                        columnStack(column).padding(.bottom, Space.xl)
-                    }
-                    .scrollIndicators(.never)
-                    .frame(width: 248)
+                    columnStack(column)
+                        .frame(width: counts[column, default: 0] == 0 ? 176 : 248)
                 }
             }
-            .padding(Space.l)
+            .padding(.horizontal, Space.l)
+            .padding(.bottom, Space.xl)
         }
         .refreshable { await load() }
     }

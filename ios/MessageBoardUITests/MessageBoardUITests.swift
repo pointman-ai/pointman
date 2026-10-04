@@ -177,11 +177,11 @@ final class MessageBoardUITests: XCTestCase {
         }
     }
 
-    /// Projects on the iPad in landscape: the board's columns side by side in the right-hand column.
+    /// Projects on the iPad: the board's columns side by side in the right-hand column.
     func testProjectsIPad() throws {
         let app = try launch(["-look", env["DAILIES_LOOK"] ?? "dawn"])
         XCUIDevice.shared.orientation = .landscapeLeft
-        let projects = app.descendants(matching: .any)["sidebar-projects"].firstMatch
+        let projects = app.cells.containing(.staticText, identifier: "Projects").firstMatch
         XCTAssertTrue(projects.waitForExistence(timeout: 15))
         projects.tap()
         let project = app.staticTexts["Message Board"].firstMatch
@@ -189,6 +189,11 @@ final class MessageBoardUITests: XCTestCase {
         project.tap()
         sleep(3)
         shot(app, "ipad-board")
+        // screenshots after a rotation come out clipped: take one with `simctl io` while this holds
+        if let hold = env["DAILIES_HOLD"].flatMap(Double.init) {
+            print("ipad-hold: board")
+            Thread.sleep(forTimeInterval: hold)
+        }
     }
 
     /// The iPad in landscape, in the look DAILIES_LOOK: Today in the middle column. Screenshot it with

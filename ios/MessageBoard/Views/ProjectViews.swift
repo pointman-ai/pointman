@@ -12,12 +12,12 @@ struct ProjectsView: View {
         let projects = model.projects
         List {
             Section {
-                NavigationLink(value: Route.myWork) { MyWorkRow() }
+                RouteLink(route: .myWork) { MyWorkRow() }
                     .listRowBackground(Color.clear)
             }
             Section("Projects") {
                 ForEach(projects.projects, id: \.id) { p in
-                    NavigationLink(value: Route.project(p.ref ?? p.id)) { ProjectRow(project: p) }
+                    RouteLink(route: .project(p.ref ?? p.id)) { ProjectRow(project: p) }
                         .listRowBackground(Color.clear)
                 }
             }
@@ -130,7 +130,7 @@ struct MyWorkView: View {
         if !items.isEmpty {
             Section {
                 ForEach(items, id: \.id) { item in
-                    NavigationLink(value: Route.item(item.id)) { MyWorkItemRow(item: item) }
+                    RouteLink(route: .item(item.id)) { MyWorkItemRow(item: item) }
                         .listRowBackground(Color.clear)
                 }
             } header: {
