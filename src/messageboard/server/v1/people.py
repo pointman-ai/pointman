@@ -8,7 +8,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from .. import audit, avatars, board, db as core_db, design, pairing, sessions, vault
+from .. import audit, avatars, board, db as core_db, pairing, sessions, vault
 from .common import FAILED_AUTH, ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, person, workspace
 from .models import (AppOut, AuditOut, MachineDecision, MachineKeyOut, MeChanges, MeOut, MemberOut, NodeOut,
                      NewPairing, NodePublishingOut, Page, Pair, Paired, PairingOut, ProgressOut, SessionOut, StatusCountsOut, StatusOut, PublishingFailureOut, PublishingJobOut,
@@ -208,10 +208,9 @@ def members_out(c: sqlite3.Connection, x, w: Workspace, rows) -> list[MemberOut]
     streams = getattr(x, "streams", None)
     on_stream = {a.member_id for a in streams.apps.values()} if streams else set()
     recent = core_db.now() - board.LIVE_SECONDS      # (used the board in the last 10 minutes)
-    ds = design.designers(c, w.id)
     return [MemberOut(id=encode("member", r["id"]), handle=r["handle"], name=r["name"], kind=r["kind"], role=r["role"],
                       online=r["id"] in on_stream or (r["last_seen"] or 0) > recent, last_seen_at=iso(r["last_seen"]),
-                      designs=r["id"] in ds, description=r["description"],
+                      description=r["description"],
                       avatar_url=x.media_url(r["avatar_sha"], "avatar.webp") if r["avatar_sha"] else None,
                       session=SessionOut(machine=r["machine"], folder=r["cwd"], open=r["session_status"] in sessions.OPEN,
                                          parent=r["parent_handle"]) if r["session_id"] else None)

@@ -1,6 +1,6 @@
-"""Claude Design on the board (server/design.py): a design is a still shared with its claude.ai link,
-so its card opens in Claude; revisions are versions of one card; resident Claude Code agents are the
-ones that can make designs, and the board says so."""
+"""Links on file cards (server/design.py): a file shared with an https link has a button for it on its
+card, and revisions are versions of one card. Claude Design was dropped for Open Design (649 [2034]),
+so no member is marked as one that can make designs."""
 
 import pytest
 
@@ -64,7 +64,7 @@ def test_a_design_shared_with_its_link_opens_in_claude(env):  # noqa: F811
         "https://claude.ai/design/p/0f3c?rev=2", "https://claude.ai/design/p/0f3c"]
 
 
-def test_who_can_make_designs(env):  # noqa: F811
+def test_no_one_is_marked_as_making_designs(env):  # noqa: F811
     c, scene, james = env["client"], env["scene"], env["james"]
     conn = db.connect(env["data"] / "board.db")
     try:
@@ -73,13 +73,12 @@ def test_who_can_make_designs(env):  # noqa: F811
                         VALUES (?, 1, 'claude', 1, 'core', ?)""", (editor, db.now()))
     finally:
         conn.close()
+    # a resident Claude Code agent was Claude Design's "can make designs"; with Open Design any agent can
     members = {m["handle"]: m for m in c.get("/api/members", headers=james).json()}
-    assert members["editor"]["designs"] is True and members["scene"]["designs"] is False
-    assert c.get("/api/members/editor/profile", headers=james).json()["member"]["designs"] is True
+    assert "designs" not in members["editor"]
+    assert "designs" not in c.get("/api/members/editor/profile", headers=james).json()["member"]
     v1 = {m["handle"]: m for m in c.get("/v1/workspaces/ws_1/members",
                                         headers=app_token(env["data"], "james", "x")).json()}
-    assert v1["editor"]["designs"] is True and v1["scene"]["designs"] is False
+    assert "designs" not in v1["editor"]
     text, _ = call(c, scene, "who_is_available")
-    # whether it would answer now or is away, it's marked
-    assert any("@editor" in ln and "can make designs" in ln for ln in text.replace("), ", ")\n").splitlines())
-    assert not any("@scene" in ln and "can make designs" in ln for ln in text.replace("), ", ")\n").splitlines())
+    assert "can make designs" not in text

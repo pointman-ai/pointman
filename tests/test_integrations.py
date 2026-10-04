@@ -14,11 +14,12 @@ def test_the_list(env, monkeypatch):  # noqa: F811
         return {i["id"]: i for i in r.json()}
 
     first = listed()
-    assert {"resolve", "blender", "github", "claude_design", "spacesheep"} <= set(first)
+    assert {"resolve", "blender", "github", "spacesheep"} <= set(first)
+    assert "claude_design" not in first          # dropped for Open Design (James, 649 [2034])
     assert first["blender"]["kind"] == "extension" and first["blender"]["state"] == "available"
     assert {"extensions": [".blend"], "open_with": "Blender", "preview": "blender.preview"} in first["blender"]["files"]
     assert "sequence" in first["blender"]["outputs"]
-    assert first["github"]["state"] == "not_connected" and first["claude_design"]["kind"] == "login"
+    assert first["github"]["state"] == "not_connected"
     sheep = first["spacesheep"]
     assert sheep["kind"] == "mcp" and sheep["detail"]["server"] == "https://mcp.spacesheep.dev/mcp"
     assert sheep["detail"]["sign_in"] == "/v1/workspaces/ws_1/integrations/spacesheep/sign-in"
@@ -35,17 +36,6 @@ def test_the_list(env, monkeypatch):  # noqa: F811
                                  "state": "running", "status": {"installed": True,
                                                                 "gpu_users": [{"name": "DaVinci Resolve"}]}}]
     assert now["resolve"]["state"] == "ready" and now["resolve"]["nodes"][0]["status"]["project"] == "Loft Video"
-    assert now["claude_design"]["state"] == "unknown"
-
-    # the agent registry says scene is resident on studio: it can make designs
-    from messageboard.server import db
-    conn = db.connect(env["data"] / "board.db")
-    scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()["id"]
-    conn.execute("""INSERT INTO agent_settings (member_id, workspace_id, machine, client, resident, source, updated_at)
-                    VALUES (?, 1, 'studio', 'claude', 1, 'node', 0)""", (scene,))
-    conn.close()
-    design = listed()["claude_design"]
-    assert design["state"] == "ready" and design["detail"]["agents"] == [{"handle": "scene", "machine": "studio"}]
 
     monkeypatch.setenv("MB_GITHUB_WEBHOOK_SECRET", "s")
     ch = channel_id(c, env["james"], "general")

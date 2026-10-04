@@ -4,7 +4,6 @@ Settings › Integrations shows, and what tells an app how to show a file (loupe
 - **extension** (Resolve, Blender): every one in core's catalogue, with the nodes that run it, from
   the stream and from the Python nodes' heartbeats, and each node's latest status.
 - **service** (GitHub): connected to core or not, and which repos the workspace's channels follow.
-- **login** (Claude Design): comes with a person's claude.ai login; nothing to install.
 - **mcp** (Spacesheep): an MCP server a node runs as an extension for its sessions, signed in once
   per person (docs/dev/extensions.md, "MCP servers through the node").
 """
@@ -117,7 +116,7 @@ class IntegrationOut(BaseModel):
                                                   "here: add it?\"")
     outputs: list[str] = Field([], description="the kinds of output it makes, which every app already draws")
     files: list[IntegrationFilesOut] = Field([], description="file types it understands")
-    detail: dict = Field({}, description="kind-specific: GitHub's follows and hook, Claude Design's needs")
+    detail: dict = Field({}, description="kind-specific: GitHub's follows and hook")
 
 
 def _python_nodes(c: sqlite3.Connection, w: Workspace) -> list[dict]:
@@ -162,7 +161,7 @@ def _extension_nodes(request: Request, c: sqlite3.Connection, w: Workspace, ext_
 @router.get("/workspaces/{ws}/integrations", response_model=list[IntegrationOut], tags=["integrations"])
 def list_integrations(request: Request, w: Workspace = Depends(workspace), c: sqlite3.Connection = Depends(conn)):
     """Every integration the workspace can use, and its state: extensions with the nodes that run
-    them, GitHub, Claude Design and Spacesheep. An app shows an extension's results whenever any
+    them, GitHub and Spacesheep. An app shows an extension's results whenever any
     node has it; `files` says which file types each understands and what opens them."""
     out = []
     registry = getattr(request.app.state.ctx, "registry", None)
@@ -204,20 +203,6 @@ def list_integrations(request: Request, w: Workspace = Depends(workspace), c: sq
                                                    if registry and "github" in registry.services else [])],
                 # the App: install links from POST …/github/installations, repos to follow from …/github/repos
                 "app": {"slug": gh_app.slug, "owner": gh_app.owner, "url": gh_app.html_url} if gh_app else None}))
-    # agents that can make designs: resident Claude Code ones (the agent registry), which live in an
-    # interactive session with claude.ai's design tools; headless runs don't have them
-    designers = [(r["handle"], r["machine"]) for r in c.execute(
-        """SELECT m.handle, s.machine FROM agent_settings s JOIN members m ON m.id = s.member_id
-           WHERE s.workspace_id = ? AND s.resident = 1 AND s.client = 'claude' ORDER BY m.handle""", (w.id,))]
-    out.append(IntegrationOut(
-        id="claude_design", kind="login", name="Claude Design",
-        summary="Designs, decks and prototypes, made by agents signed in to claude.ai; each posted as a "
-                "file card with Open in Claude.",
-        state="ready" if designers else "unknown", outputs=["image"],
-        detail={"agents": [{"handle": h, "machine": m} for h, m in designers],
-                "needs": "an interactive Claude Code session signed in to claude.ai: resident agents have "
-                         "one; headless runs can't make designs",
-                "design_system": "the apps' tokens, once someone runs /design-sync"}))
     return out
 
 

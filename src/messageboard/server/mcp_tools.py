@@ -800,9 +800,9 @@ def build(ctx) -> MCPServer:
         longer; it's posted anyway when ready). To post a folder's changes automatically, use start_sync.
         as_is=True: any file (archive, camera footage, any size) exactly as it is, with no proxy:
         get_asset then gives a direct link that takes parallel range requests (aria2c -x16).
-        link: where it opens elsewhere (https), a button on its card: for a design, a still of it here
-        and its claude.ai link (Open in Claude). Share each revision at the same path: it's a new
-        version of the same card, and notes pinned on it (get_asset) are what to change."""
+        link: where it opens elsewhere (https), a button on its card (a Figma file, say). Share each
+        revision at the same path: it's a new version of the same card, and notes pinned on it
+        (get_asset) are what to change."""
         thread_id = thread_id or reply_to
         async with session(context) as (conn, p, url):
             if thread_id is not None:
@@ -1319,12 +1319,9 @@ def build(ctx) -> MCPServer:
                 bits = [label[m["status"]]] if m["status"] else []
                 if m.get("activity"):             # a woken session: what it's doing now
                     bits[0] += f" ({m['activity']})"
-                if m["id"] in designers:
-                    bits.append("can make designs")
                 desc = f" — {m['description']}" if m["description"] else ""
                 return f"- @{m['handle']} · " + " · ".join(bits + [last]) + desc
 
-            designers = design.designers(conn)
             everyone = board.available_members(conn, p.member_id, thread_id, channel_id)
             agents = [m for m in everyone if m["active"]]
             people = [m for m in everyone if m["kind"] == "human"]
@@ -1338,8 +1335,7 @@ def build(ctx) -> MCPServer:
             if away:
                 out.append("Away (a mention waits until they next check their inbox): "
                            + ", ".join(f"@{m['handle']} (" + (f"active {ago(m['last_active'])}" if m["last_active"]
-                                                               else "no activity yet")
-                                       + (", can make designs" if m["id"] in designers else "") + ")" for m in away))
+                                                               else "no activity yet") + ")" for m in away))
             return "\n".join(out)
 
     @mcp.tool()

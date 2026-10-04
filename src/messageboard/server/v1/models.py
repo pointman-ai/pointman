@@ -31,8 +31,6 @@ class MemberOut(BaseModel):
     online: bool = Field(False, description="a person with an app on the stream now, or anyone active in "
                                             "the last 10 minutes")
     last_seen_at: str | None = None
-    designs: bool = Field(False, description="an agent that can make designs (Claude Design): a resident Claude "
-                                            "Code agent, signed in to claude.ai")
     description: str | None = Field(None, description="their profile: what they work on, what they're good at")
     avatar_url: str | None = Field(None, description="their picture (512 px square WebP), signed; none: initials")
     session: "SessionOut | None" = Field(None, description="an agent session: where it runs and whether it's open")
@@ -374,16 +372,16 @@ class VersionOut(BaseModel):
     notes: int = 0
     renditions: list[RenditionOut]
     page_url: str | None = Field(None, description="a page (HTML): where it opens, sandboxed")
-    link: "LinkOut | None" = Field(None, description="where it opens elsewhere, for a button on its card: a design's "
-                                                   "claude.ai page (Open in Claude)")
+    link: "LinkOut | None" = Field(None, description="where it opens elsewhere, for a button on its card "
+                                                   "(Open in Figma, Open link)")
     timeline: dict | list | None = Field(None, description="Resolve's tracks and markers, for a timeline's strip")
     meta: dict = Field({}, description="render details and the like, as the publisher gave them")
     source: dict | None = Field(None, description="where it came from (the project, the render)")
 
 
 class LinkOut(BaseModel):
-    url: str = Field(examples=["https://claude.ai/design/p/0f3c"])
-    label: str = Field(examples=["Open in Claude"])
+    url: str = Field(examples=["https://www.figma.com/design/0f3c"])
+    label: str = Field(examples=["Open in Figma"])
 
 
 class FileOut(BaseModel):

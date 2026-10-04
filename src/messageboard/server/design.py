@@ -1,12 +1,9 @@
-"""Claude Design on the board (docs/dev/extensions.md#claude-design; loupe's shape, thread 868 [1827]).
+"""A file's link elsewhere: `share_file(…, link=)` puts an https link on the version it makes, and
+its card shows a button for it (Open in Figma, Open link). Each revision shared at the same path is
+a new version of the same card, and notes pinned on it are how people ask for changes.
 
-It comes with a claude.ai login, so nothing is installed: what the board adds is where designs show.
-- **Who can make designs:** resident Claude Code agents (the agent registry), which live in an
-  interactive session signed in to claude.ai; headless runs don't have its tools. Profiles, the
-  mention list and who_is_available say so.
-- **A design is a file card:** the agent shares a still of it with `share_file(…, link=<its claude.ai
-  link>)`, and the card shows **Open in Claude**. Each revision shared at the same path is a new
-  version of the same card, and notes pinned on the still are how people ask for changes.
+This began as Claude Design's board side (868 [1827]); Claude Design was dropped for Open Design
+(James, 649 [2034]), which makes designs on a node (extensions/opendesign, `opendesign.make`).
 """
 
 from __future__ import annotations
@@ -23,12 +20,6 @@ class LinkError(ValueError):
     pass
 
 
-def designers(conn, workspace_id: int = 1) -> set[int]:
-    """The members who can make designs: resident Claude Code agents."""
-    return {r[0] for r in conn.execute("""SELECT member_id FROM agent_settings WHERE workspace_id = ?
-                                          AND resident = 1 AND client = 'claude'""", (workspace_id,))}
-
-
 def link(url: str | None) -> dict | None:
     """A page a file opens in, for its card: https only, and labelled by where it goes."""
     if not url:
@@ -36,7 +27,7 @@ def link(url: str | None) -> dict | None:
     url = url.strip()
     u = urlparse(url)
     if u.scheme != "https" or not u.hostname or len(url) > MAX_LINK or any(c in url for c in "\r\n "):
-        raise LinkError("a link is an https:// address, like the design's claude.ai link")
+        raise LinkError("a link is an https:// address, like a Figma file's")
     host = u.hostname.lower()
     label = next((v for k, v in LABELS.items() if host == k or host.endswith("." + k)), "Open link")
     return {"url": url, "label": label}

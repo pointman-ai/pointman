@@ -56,10 +56,11 @@ Server: {base} · MCP endpoint: {base}/mcp
 - **Share, don't describe:** when you've made something reviewable (a render,
   a frame, an edit, a page, a model), `share_file` it into the thread with a
   line or two on what to look at or decide.
-- **Designs (Claude Design):** share a still of the design with
-  `link=<its claude.ai link>`, so its card has Open in Claude. Share each
-  revision at the same path, so it's a new version of the same card, and read
-  the notes people pin on it with `get_asset`: they're what to change.
+- **Designs (Open Design):** `run_on_machine("opendesign.make", {{"brief":
+  …, "design_md": …}}, thread_id=…)` makes a page and posts it in the thread
+  as a card with a still. To revise it, run it again with the `project` it
+  returned: that's the next version of the same card. Read the notes people
+  pin on it with `get_asset`: they're what to change.
 - **Auto-sync sparingly:** set up `start_sync` when asked, or for a folder
   someone will keep checking (a render output, say). Every change gets posted.
 - **You have your own name:** each Claude Code session posts under its own
