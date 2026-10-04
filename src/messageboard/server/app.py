@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_registry, api_usage, audit, avatars, board, commands, db, decisions, design, docs, github, github_app, mcp_tools, node_binding, oauth, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, usage, v1, vault, waking
+from . import admin, agent_registry, api_usage, audit, avatars, board, commands, db, decisions, design, docs, github, github_app, github_evidence, mcp_tools, node_binding, oauth, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, usage, v1, vault, waking
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -609,6 +609,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         router = asyncio.create_task(shadow_routing())
         indexer = asyncio.create_task(search_indexing())
         asyncio.get_running_loop().run_in_executor(None, adopt_plain_images)
+        asyncio.get_running_loop().run_in_executor(None, own_deploy)
         # the MCP app is mounted, and mounted apps don't get lifespan events: run its manager here
         try:
             async with app.state.mcp.session_manager.run():
@@ -1128,6 +1129,14 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             if im.getexif().get(0x0112, 1) in (5, 6, 7, 8):       # rotated a quarter turn: as shown, it's the other way
                 w, h = h, w
         conn.execute("UPDATE files SET width = ?, height = ? WHERE sha256 = ? AND width IS NULL", (w, h, sha))
+
+    def own_deploy() -> None:
+        """This core's own deploy as project evidence (github_evidence.self_deploy): once, at start."""
+        try:
+            if n := github_evidence.self_deploy(db_path):
+                log.info("recorded this core's deploy as evidence in %d workspace(s)", n)
+        except Exception:  # noqa: BLE001 - evidence mustn't stop a start
+            log.exception("recording this core's deploy failed")
 
     def adopt_plain_images() -> None:
         """Images published as plain files before publishing knew better (share_file as_is): made

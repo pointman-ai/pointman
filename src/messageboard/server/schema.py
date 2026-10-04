@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import (agent_registry, api_usage, db, docs, github, github_app, node_binding, oauth, pairing, project_evidence,
-               projects, waking)
+from . import (agent_registry, api_usage, db, docs, github, github_app, github_evidence, node_binding, oauth, pairing,
+               project_evidence, projects, waking)
 
 
 def create(db_path: Path) -> None:
@@ -29,3 +29,4 @@ def create(db_path: Path) -> None:
     api_usage.migrate(db_path)               # who still calls /api (api_usage.py)
     projects.migrate(db_path)                # items, moves, sprints, milestones (projects.py)
     project_evidence.migrate(db_path)        # what outside events said about items (project_evidence.py)
+    github_evidence.migrate(db_path)         # each repo's last deploy and release (github_evidence.py)
