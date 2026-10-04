@@ -5,6 +5,7 @@ covers and live state for links."""
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -12,11 +13,12 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from .. import audit, docs, github, github_app
+from .. import audit, docs, github, github_app, github_evidence
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, workspace
 from .conversations import visible
 
+log = logging.getLogger(__name__)
 router = APIRouter()
 MAX_BODY = 5 << 20
 BAD_SIGNATURES = (0.2, 10.0)      # per address: a secret can't be guessed by trying many
@@ -137,16 +139,33 @@ async def github_hook(request: Request):
     except ValueError:
         raise ApiError(400, "invalid_request", "not JSON") from None
 
+    delivery = request.headers.get("x-github-delivery")
+
     def deliver() -> int:
         c = core_db.connect(request.app.state.ctx.db_path)
         try:
-            with core_db.transaction(c):
-                if event in ("installation", "installation_repositories"):
+            if event in ("installation", "installation_repositories"):
+                with core_db.transaction(c):
                     github_app.on_installation(c, event, payload)
-                    return 0
+                return 0
+            again = github.handled(c, delivery)
+            prepared = None
+            if not again:
+                try:                                   # a deploy's commits, asked of GitHub outside the transaction
+                    prepared = github_evidence.prepare(c, event, payload)
+                except Exception:  # noqa: BLE001 - evidence mustn't cost the post
+                    log.exception("github evidence: couldn't read what %s covers", event)
+            with core_db.transaction(c):
                 if event == "push":
                     docs.on_push(c, payload)           # docs/dev changed on main: publish them (docs.py)
-                return len(github.deliver(c, event, request.headers.get("x-github-delivery"), payload))
+                posted = len(github.deliver(c, event, delivery, payload))
+            if not again:
+                try:                                   # project evidence (github_evidence.py), once per delivery
+                    with core_db.transaction(c):
+                        github_evidence.record(c, event, delivery, payload, prepared)
+                except Exception:  # noqa: BLE001 - evidence mustn't cost the post
+                    log.exception("github evidence failed for %s", event)
+            return posted
         finally:
             c.close()
     return {"ok": True, "posted": await run_in_threadpool(deliver)}
