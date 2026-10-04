@@ -879,6 +879,17 @@ CREATE TABLE IF NOT EXISTS docs_pages (
     published_at double precision NOT NULL,
     PRIMARY KEY (workspace_id, name)
 );
+-- pairing codes for new devices (pairing.py)
+CREATE TABLE IF NOT EXISTS pairings (
+    code_hash text PRIMARY KEY,
+    member_id bigint NOT NULL REFERENCES members(id),
+    name text,
+    asked_by bigint,
+    created_at double precision NOT NULL,
+    expires_at double precision NOT NULL,
+    used_at double precision,
+    token_id bigint
+);
 -- the GitHub App (github_app.py): installations a workspace connected, and its one-time links' states
 CREATE TABLE IF NOT EXISTS github_installations (
     id bigint PRIMARY KEY,

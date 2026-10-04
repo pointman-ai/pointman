@@ -956,3 +956,32 @@ def test_the_rest_of_what_the_apps_call(env):
     # usage and telemetry, as /api draws them
     assert c.get("/v1/workspaces/ws_1/usage", headers=james).status_code == 200
     assert "panels" in c.get("/v1/workspaces/ws_1/telemetry", headers=james).json()
+
+
+def test_pairing_a_new_device_from_an_app(env):
+    c, james, scene = env["client"], env["james"], env["scene"]
+    made = c.post("/v1/me/pairings", json={"name": "iPad"}, headers=james)
+    assert made.status_code == 201
+    code, link = made.json()["code"], made.json()["link"]
+    assert link.startswith("dailies://pair?url=") and link.endswith(f"&code={code}") and "token" not in link
+    # the new device trades it for its own app token, once
+    paired = c.post("/v1/pair", json={"code": code, "name": "James's iPad"}).json()
+    assert paired["member"] == "james" and paired["token"].startswith("mb_")
+    ipad = {"Authorization": f"Bearer {paired['token']}"}
+    me = c.get("/v1/me", headers=ipad).json()
+    assert me["handle"] == "james" and me["app"]["name"] == "James's iPad"
+    assert "James's iPad" in {a["name"] for a in c.get("/v1/apps", headers=james).json()}
+    again = c.post("/v1/pair", json={"code": code})
+    assert again.status_code == 400 and again.json()["error"]["code"] == "invalid_request"
+    assert c.post("/v1/pair", json={"code": "not-a-real-code"}).status_code == 400
+    # audited; only a person's app asks; signing the iPad out stops it at once
+    audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]
+    assert any(a["action"] == "app.paired" for a in audit)
+    assert c.post("/v1/me/pairings", json={}, headers=scene).status_code == 403
+    c.delete(f"/v1/apps/{me['app']['id']}", headers=james)
+    assert c.get("/v1/me", headers=ipad).status_code == 401
+    # expired codes don't work
+    code2 = c.post("/v1/me/pairings", json={}, headers=james).json()["code"]
+    conn = db.connect(env["data"] / "board.db")
+    conn.execute("UPDATE pairings SET expires_at = 0")
+    assert c.post("/v1/pair", json={"code": code2}).status_code == 400

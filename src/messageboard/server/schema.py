@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import agent_registry, db, docs, github, github_app, node_binding, oauth, waking
+from . import agent_registry, db, docs, github, github_app, node_binding, oauth, pairing, waking
 
 
 def create(db_path: Path) -> None:
@@ -24,3 +24,4 @@ def create(db_path: Path) -> None:
     node_binding.migrate(db_path)            # the machine each node token speaks for (node_binding.py)
     agent_registry.migrate(db_path)          # each agent's settings (agent_registry.py)
     oauth.migrate(db_path)                   # sign-ins under way (oauth.py)
+    pairing.migrate(db_path)                 # pairing codes for new devices (pairing.py)

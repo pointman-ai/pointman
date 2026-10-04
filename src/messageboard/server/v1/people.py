@@ -8,11 +8,11 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from .. import audit, avatars, board, db as core_db, design, vault
-from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, person, workspace
+from .. import audit, avatars, board, db as core_db, design, pairing, vault
+from .common import FAILED_AUTH, ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, person, workspace
 from .models import (AppOut, AuditOut, MachineDecision, MachineKeyOut, MeChanges, MeOut, MemberOut, NodeOut,
-                     NodePublishingOut, Page, PublishingFailureOut, PublishingJobOut, PushDevice, PushRegistered,
-                     WorkspaceOut)
+                     NewPairing, NodePublishingOut, Page, Pair, Paired, PairingOut, PublishingFailureOut, PublishingJobOut,
+                     PushDevice, PushRegistered, WorkspaceOut)
 
 router = APIRouter()
 ONLINE_SECONDS = 90
@@ -92,6 +92,34 @@ def register_push(body: PushDevice, request: Request, p=Depends(person), c: sqli
                  environment = excluded.environment, member_id = excluded.member_id""",
               (body.token, body.device_name or p.name, body.environment, p.member_id, core_db.now()))
     return PushRegistered(enabled=bool(request.app.state.ctx.notifier.enabled))
+
+
+@router.post("/me/pairings", response_model=PairingOut, status_code=201, tags=["you"])
+def new_pairing(body: NewPairing, request: Request, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+    """A one-time code to sign a new device in as you (an iPad, a second phone): show `link` as a QR.
+    It works once, for 10 minutes; the device gets its own app, which you can sign out on its own."""
+    from urllib.parse import quote
+
+    try:
+        code, expires = pairing.new_code(c, p.member_id, p.token_id, body.name)
+    except pairing.PairingError as e:
+        raise ApiError(429, "rate_limited", str(e)) from None
+    base = request.app.state.ctx.base_url(request)
+    return PairingOut(code=code, link=f"dailies://pair?url={quote(base, safe='')}&code={code}", expires_at=iso(expires))
+
+
+@router.post("/pair", response_model=Paired, tags=["you"])
+def pair(body: Pair, request: Request, c: sqlite3.Connection = Depends(conn)):
+    """A new device trades a pairing code (from `POST /v1/me/pairings`) for its own app token. No
+    token needed to ask; wrong codes count against the address, like unknown tokens."""
+    address = request.client.host if request.client else "?"
+    try:
+        with core_db.transaction(c):
+            token, member_id = pairing.redeem(c, body.code, body.name)
+    except pairing.PairingError as e:
+        limited(("unauthenticated", address), *FAILED_AUTH, "pairing attempts")
+        raise ApiError(400, "invalid_request", str(e)) from None
+    return Paired(token=token, member=board.member(c, member_id)["handle"])
 
 
 @router.get("/apps", response_model=list[AppOut], tags=["you"])

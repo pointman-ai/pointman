@@ -770,6 +770,27 @@ class PushRegistered(BaseModel):
     enabled: bool = Field(description="core can send pushes now (it has an APNs key)")
 
 
+class NewPairing(BaseModel):
+    name: str | None = Field(None, max_length=64, description="what the new device will be called (it can say)")
+
+
+class PairingOut(BaseModel):
+    """A one-time code a new device trades for its own sign-in: show `link` as a QR."""
+    code: str
+    link: str = Field(description="dailies://pair?url=…&code=…: the QR's contents")
+    expires_at: str
+
+
+class Pair(BaseModel):
+    code: str = Field(min_length=8, max_length=100)
+    name: str | None = Field(None, max_length=64, description="this device's name, as Settings › Apps shows it")
+
+
+class Paired(BaseModel):
+    token: str = Field(description="this device's own app token: keep it in the keychain")
+    member: str = Field(description="who it's signed in as (handle)")
+
+
 EventOut.model_rebuild()
 EventPage.model_rebuild()
 SearchOut.model_rebuild()
