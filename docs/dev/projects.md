@@ -335,7 +335,7 @@ item to its kind's done state.
 
 | Event | From | Today |
 |---|---|---|
-| `branch.created`, `pr.opened`, `pr.review_requested`, `pr.merged`, `pr.closed` | GitHub App (`push`, `pull_request`, `pull_request_review`) | in threads |
+| `branch.created`, `commit.pushed`, `pr.opened`, `pr.review_requested`, `pr.changes_requested`, `pr.merged`, `pr.closed` | GitHub App (`push`, `pull_request`, `pull_request_review`) | in threads |
 | `checks.failed`, `deploy.succeeded`, `release.published` | GitHub App (`workflow_run`, `release`) | in threads |
 | `run.started`, `run.waiting`, `run.finished` | an owner's or doer's agent run on the item | yes (`run.updated`) |
 | `decision.answered` | a decision posted about the item is answered | yes |
@@ -347,6 +347,19 @@ item to its kind's done state.
 **How evidence finds its item.** A ref in a branch name (`pm/MB-14-core-model`), a PR title or
 body ("Fixes MB-14"), a commit message or a post links that thing to the item, as Linear does with
 its identifiers. So do the item's `links`, and a run that starts in a thread linked to the item.
+
+**Committing straight to main** works like a merged PR. On the default branch, a commit with
+"Fixes MB-14" counts as `pr.merged`, and any other ref in it counts as `commit.pushed` (work started).
+On other branches, every ref counts as `commit.pushed`. The function is `push_events`.
+
+**Only closing evidence finishes an item.** A PR titled "Part of MB-12" can start MB-12's work, but
+its merge never counts toward MB-12's `done_when`. Each piece of evidence is stored once per delivery
+(`item_evidence`, keyed by sha or URL) with whether it closes. That's how a feature remembers its
+merged PR until the deploy arrives.
+
+**Code moves tasks only.** Epics, projects and initiatives close through `children.closed`, which
+an item's parent hears when its last open child closes, whether by evidence or by hand
+(`project_evidence.after_move`).
 
 **The defaults every kind gets:**
 - the first sign of work (a branch, a PR, an agent run) moves `todo` to the first active state;
