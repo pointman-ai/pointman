@@ -8,13 +8,17 @@ import SwiftUI
 //   Dusk    earned with 7 days in a row on the board: the hour after sunset, plum and rose to indigo.
 //   Aurora  earned with 30 days on the board: northern lights over a dark sky.
 //   Loft    earned with 50 decisions answered: a lamp-lit studio, walnut and amber.
+//   Hackerman  green code on a black screen, the Matrix's: monospaced type, the code falling behind
+//              Today (James, thread 649 [2168]).
+//   Catppuccin the soothing pastel palette (James, [2171]), in its four flavours: Latte by day and
+//              Mocha by night, or Frappé or Macchiato pinned (Catppuccin, below).
 //
 // Automatic follows the system's light and dark (which can switch at sunset); Settings › Theme picks
 // one for good. Only the sky and the surfaces change: colours keep their meanings (Tokens.swift).
 // What earns a theme is counted by core (GET /v1/me/progress); once earned, it stays. Shared with the Mac.
 
 enum Look: String, CaseIterable, Identifiable {
-    case automatic, dawn, pulse, dusk, aurora, loft
+    case automatic, dawn, pulse, dusk, aurora, loft, hackerman, catppuccin
 
     static let key = "look"
     var id: String { rawValue }
@@ -27,6 +31,8 @@ enum Look: String, CaseIterable, Identifiable {
         case .dusk: "Dusk"
         case .aurora: "Aurora"
         case .loft: "Loft"
+        case .hackerman: "Hackerman"
+        case .catppuccin: "Catppuccin"
         }
     }
 
@@ -38,15 +44,17 @@ enum Look: String, CaseIterable, Identifiable {
         case .dusk: "The hour after sunset"
         case .aurora: "Northern lights over a dark sky"
         case .loft: "A lamp-lit studio at night"
+        case .hackerman: "Green code on a black screen"
+        case .catppuccin: "Soothing pastels, in four flavours"
         }
     }
 
     /// The colour scheme it asks for: nil follows the system's.
     var scheme: ColorScheme? {
         switch self {
-        case .automatic: nil
+        case .automatic, .catppuccin: nil        // Catppuccin: its flavour's (LookScheme)
         case .dawn: .light
-        case .pulse, .dusk, .aurora, .loft: .dark
+        case .pulse, .dusk, .aurora, .loft, .hackerman: .dark
         }
     }
 
@@ -56,6 +64,7 @@ enum Look: String, CaseIterable, Identifiable {
         case .dusk: Sky.hex(0xB7A1FF)
         case .aurora: Sky.hex(0xA69CFF)
         case .loft: Sky.hex(0xC3AAFF)
+        case .hackerman: Sky.hex(0x00FF41)            // phosphor green
         default: nil
         }
     }
@@ -114,6 +123,8 @@ extension BoardV1 {
 extension EnvironmentValues {
     /// The theme picked in Settings (`.lookScheme()` sets it for a window).
     @Entry var look: Look = .automatic
+    /// Catppuccin's flavour, when that's the theme.
+    @Entry var flavour: Catppuccin = .automatic
 }
 
 /// A theme's sky and surfaces.
@@ -135,7 +146,7 @@ struct Sky {
     }
 
     /// The sky for a theme, in the colour scheme in use (Automatic: Dawn in light, Pulse in dark).
-    static func of(_ scheme: ColorScheme, look: Look = .automatic) -> Sky {
+    static func of(_ scheme: ColorScheme, look: Look = .automatic, flavour: Catppuccin = .automatic) -> Sky {
         switch look {
         case .automatic: scheme == .dark ? pulse : dawn
         case .dawn: dawn
@@ -143,8 +154,17 @@ struct Sky {
         case .dusk: dusk
         case .aurora: aurora
         case .loft: loft
+        case .hackerman: hackerman
+        case .catppuccin: flavour.resolved(scheme).sky
         }
     }
+
+    // Hackerman: a CRT's black with a breath of green, and green glass on it
+    static let hackerman = Sky(
+        stops: [.init(color: hex(0x021A0B), location: 0), .init(color: hex(0x010C05), location: 0.3),
+                .init(color: hex(0x000000), location: 1)],
+        surface: hex(0x00FF41).opacity(0.05), edge: hex(0x00FF41).opacity(0.2), track: hex(0x00FF41).opacity(0.12),
+        glows: [.init(color: hex(0x00FF41).opacity(0.08), at: UnitPoint(x: 0.5, y: 0))])
 
     static let pulse = Sky(
         stops: [.init(color: rgb(19, 34, 63), location: 0), .init(color: rgb(8, 15, 31), location: 0.45),
@@ -183,18 +203,34 @@ struct Sky {
     static func hex(_ v: UInt32) -> Color { rgb(Double(v >> 16 & 0xFF), Double(v >> 8 & 0xFF), Double(v & 0xFF)) }
 }
 
+extension EnvironmentValues {
+    /// The theme's sky here: its theme, its flavour (Catppuccin's) and the colour scheme.
+    var sky: Sky { Sky.of(colorScheme, look: look, flavour: flavour) }
+}
+
 /// The theme's surface (a card on the sky), as a fill: `.background(LookSurface(), in: shape)`.
 struct LookSurface: ShapeStyle {
-    func resolve(in environment: EnvironmentValues) -> Color { Sky.of(environment.colorScheme, look: environment.look).surface }
+    func resolve(in environment: EnvironmentValues) -> Color { environment.sky.surface }
+}
+
+/// The edge of a card on the theme's sky.
+struct LookEdge: ShapeStyle {
+    func resolve(in environment: EnvironmentValues) -> Color { environment.sky.edge }
+}
+
+/// A ring's or a bar's empty track on the theme's sky.
+struct LookTrack: ShapeStyle {
+    func resolve(in environment: EnvironmentValues) -> Color { environment.sky.track }
 }
 
 /// The theme's sky, filling the screen behind a list or a page.
 struct SkyBackground: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.look) private var look
+    @Environment(\.flavour) private var flavour
 
     var body: some View {
-        let sky = Sky.of(scheme, look: look)
+        let sky = Sky.of(scheme, look: look, flavour: flavour)
         LinearGradient(stops: sky.stops, startPoint: .top, endPoint: .bottom)
             .overlay {
                 GeometryReader { size in
@@ -231,21 +267,119 @@ private struct LookSky: ViewModifier {
 private struct LookRow: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.look) private var look
+    @Environment(\.flavour) private var flavour
 
     func body(content: Content) -> some View {
-        content.listRowBackground(Sky.of(scheme, look: look).surface)
+        content.listRowBackground(Sky.of(scheme, look: look, flavour: flavour).surface)
     }
 }
 
 private struct LookScheme: ViewModifier {
     @AppStorage(Look.key) private var look = Look.automatic
+    @AppStorage(Catppuccin.key) private var flavour = Catppuccin.automatic
 
     @ViewBuilder func body(content: Content) -> some View {
-        if let accent = look.accent {
+        if look == .catppuccin {
+            content.tint(flavour.accent).preferredColorScheme(flavour.scheme)
+                .environment(\.look, look).environment(\.flavour, flavour)
+        } else if let accent = look.accent {
             content.tint(accent).preferredColorScheme(look.scheme).environment(\.look, look)
+                .fontDesign(look == .hackerman ? .monospaced : nil)   // a terminal's type, everywhere
         } else {
             content.preferredColorScheme(look.scheme).environment(\.look, look)
         }
+    }
+}
+
+/// Catppuccin's flavours (catppuccin.com/palette): Latte is light; Frappé, Macchiato and Mocha get
+/// darker in that order. Automatic is Latte by day and Mocha by night.
+enum Catppuccin: String, CaseIterable, Identifiable {
+    case automatic, latte, frappe, macchiato, mocha
+
+    static let key = "catppuccin"
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .automatic: "Latte by day, Mocha by night"
+        case .latte: "Latte"
+        case .frappe: "Frappé"
+        case .macchiato: "Macchiato"
+        case .mocha: "Mocha"
+        }
+    }
+
+    func resolved(_ scheme: ColorScheme) -> Catppuccin { self == .automatic ? (scheme == .dark ? .mocha : .latte) : self }
+
+    var scheme: ColorScheme? {
+        switch self {
+        case .automatic: nil
+        case .latte: .light
+        case .frappe, .macchiato, .mocha: .dark
+        }
+    }
+
+    /// The flavour's colours, by Catppuccin's names.
+    struct Palette { let crust, mantle, base, surface0, surface1, text, mauve, lavender, pink, peach, rosewater: Color }
+
+    var palette: Palette {
+        let c = Sky.hex
+        switch self {
+        case .latte:
+            return Palette(crust: c(0xDCE0E8), mantle: c(0xE6E9EF), base: c(0xEFF1F5), surface0: c(0xCCD0DA), surface1: c(0xBCC0CC),
+                           text: c(0x4C4F69), mauve: c(0x8839EF), lavender: c(0x7287FD), pink: c(0xEA76CB), peach: c(0xFE640B),
+                           rosewater: c(0xDC8A78))
+        case .frappe:
+            return Palette(crust: c(0x232634), mantle: c(0x292C3C), base: c(0x303446), surface0: c(0x414559), surface1: c(0x51576D),
+                           text: c(0xC6D0F5), mauve: c(0xCA9EE6), lavender: c(0xBABBF1), pink: c(0xF4B8E4), peach: c(0xEF9F76),
+                           rosewater: c(0xF2D5CF))
+        case .macchiato:
+            return Palette(crust: c(0x181926), mantle: c(0x1E2030), base: c(0x24273A), surface0: c(0x363A4F), surface1: c(0x494D64),
+                           text: c(0xCAD3F5), mauve: c(0xC6A0F6), lavender: c(0xB7BDF8), pink: c(0xF5BDE6), peach: c(0xF5A97F),
+                           rosewater: c(0xF4DBD6))
+        case .mocha, .automatic:
+            return Palette(crust: c(0x11111B), mantle: c(0x181825), base: c(0x1E1E2E), surface0: c(0x313244), surface1: c(0x45475A),
+                           text: c(0xCDD6F4), mauve: c(0xCBA6F7), lavender: c(0xB4BEFE), pink: c(0xF5C2E7), peach: c(0xFAB387),
+                           rosewater: c(0xF5E0DC))
+        }
+    }
+
+    /// Flat, as Catppuccin is: the crust at the very top easing into the base; cards on the mantle
+    /// (Latte) or surface0.
+    var sky: Sky {
+        let p = palette
+        let light = self == .latte
+        return Sky(stops: [.init(color: p.crust, location: 0), .init(color: p.base, location: 0.25), .init(color: p.base, location: 1)],
+                   surface: light ? p.mantle : p.surface0, edge: light ? p.surface0 : p.surface1, track: light ? p.surface0 : p.surface1)
+    }
+
+    /// Its mauve, the accent; Automatic's follows light and dark.
+    var accent: Color {
+        guard self == .automatic else { return palette.mauve }
+        return Color.adaptive(light: Catppuccin.latte.palette.mauve, dark: Catppuccin.mocha.palette.mauve)
+    }
+}
+
+extension Color {
+    /// One colour in light, another in dark.
+    static func adaptive(light: Color, dark: Color) -> Color {
+        #if os(macOS)
+        Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(dark) : NSColor(light) })
+        #else
+        Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(dark) : UIColor(light) })
+        #endif
+    }
+}
+
+/// Settings › Theme, under Catppuccin when it's picked: which flavour.
+struct FlavourPicker: View {
+    @AppStorage(Catppuccin.key) private var flavour = Catppuccin.automatic
+
+    var body: some View {
+        Picker("Flavour", selection: $flavour) {
+            ForEach(Catppuccin.allCases) { Text($0.name).tag($0) }
+        }
+        .accessibilityIdentifier("flavour-picker")
     }
 }
 
@@ -264,6 +398,7 @@ struct LookPicker: View {
                 .buttonStyle(.plain)
                 .disabled(!open)
                 .accessibilityAddTraits(look == theme ? .isSelected : [])
+            if theme == .catppuccin && look == .catppuccin { FlavourPicker() }
         }
         .task {
             guard let api = model.api, let got = try? await BoardV1(api).progress() else { return }
@@ -350,6 +485,12 @@ struct ThemeRow: View {
                 HStack(spacing: 0) {
                     LinearGradient(stops: Sky.dawn.stops, startPoint: .top, endPoint: .bottom)
                     LinearGradient(stops: Sky.pulse.stops, startPoint: .top, endPoint: .bottom)
+                }
+            } else if theme == .catppuccin {           // its four flavours
+                HStack(spacing: 0) {
+                    ForEach([Catppuccin.latte, .frappe, .macchiato, .mocha]) { f in
+                        f.palette.base.overlay(alignment: .bottom) { f.palette.mauve.frame(height: 6) }
+                    }
                 }
             } else {
                 LinearGradient(stops: Sky.of(.dark, look: theme).stops, startPoint: .top, endPoint: .bottom)

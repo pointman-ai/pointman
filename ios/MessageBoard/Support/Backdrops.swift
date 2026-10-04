@@ -37,6 +37,8 @@ extension Look {
         case .dusk: "Last light"
         case .aurora: "Northern lights"
         case .loft: "The city at night"
+        case .hackerman: "Falling code"
+        case .catppuccin: "Pastel hills"
         }
     }
 }
@@ -93,9 +95,11 @@ struct BackdropScene: View {
 /// and dusk, and the northern lights for Aurora. The same every time (no randomness at draw).
 struct ThemeScene: View {
     let theme: Look
+    @Environment(\.flavour) private var flavour
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let p = ScenePalette.of(theme)
+        let p = ScenePalette.of(theme, flavour: flavour.resolved(scheme))
         Canvas { ctx, size in
             let w = size.width, h = size.height
             ctx.fill(Path(CGRect(origin: .zero, size: size)),
@@ -146,6 +150,28 @@ struct ThemeScene: View {
                                                      startPoint: CGPoint(x: 0, y: h * (ridge.base - ridge.rise)),
                                                      endPoint: CGPoint(x: 0, y: h)))
             }
+            if let rain = p.rain {                     // columns of code, each a trail fading up from a bright head
+                let glyphs = Array("ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾜﾝ0123456789Z:.=*+<>")
+                let size = rain.size, step = size * 1.25
+                var code = Seeded(state: 1999)
+                var x = size * 0.3
+                while x < w {
+                    let length = 6 + Int(code.next() * 18)
+                    let head = h * (0.15 + code.next() * 0.95)
+                    for i in 0..<length {
+                        let y = head - Double(length - 1 - i) * step
+                        let glyph = glyphs[Int(code.next() * Double(glyphs.count)) % glyphs.count]
+                        guard y > -step, y < h + step else { continue }
+                        let last = i == length - 1
+                        var cell = ctx
+                        cell.opacity = last ? 0.95 : 0.12 + 0.6 * pow(Double(i) / Double(length), 1.6)
+                        cell.draw(Text(String(glyph)).font(.system(size: size, weight: last ? .semibold : .regular, design: .monospaced))
+                                    .foregroundColor(last ? Color(white: 0.9).mix(with: rain.color, by: 0.4) : rain.color),
+                                  at: CGPoint(x: x, y: y))
+                    }
+                    x += size * (1.05 + code.next() * 0.5)
+                }
+            }
             if let city = p.skyline {
                 var x = -w * 0.02
                 var lots = Seeded(state: 21)
@@ -190,8 +216,11 @@ struct ScenePalette {
     /// buildings along the bottom, with lit windows: `base` is the street, `rise` the tallest
     struct Skyline { let base: Double; let rise: Double; let color: Color; let window: Color }
     var skyline: Skyline? = nil
+    /// code falling in columns (Hackerman): the glyphs' green, and how big
+    struct Rain { let color: Color; let size: Double }
+    var rain: Rain? = nil
 
-    static func of(_ theme: Look) -> ScenePalette {
+    static func of(_ theme: Look, flavour: Catppuccin = .mocha) -> ScenePalette {
         let c = Sky.hex
         switch theme {
         case .dawn:
@@ -223,6 +252,20 @@ struct ScenePalette {
                                 ridges: [Ridge(base: 0.64, rise: 0.13, waves: 7, phase: 2.0, top: c(0x143A3B), bottom: c(0x0E2B2E)),
                                          Ridge(base: 0.77, rise: 0.1, waves: 5, phase: 4.1, top: c(0x0A2125), bottom: c(0x061518)),
                                          Ridge(base: 0.9, rise: 0.07, waves: 3, phase: 0.3, top: c(0x040C0F), bottom: c(0x020607))])
+        case .catppuccin:                               // pastel hills in the flavour's own colours
+            let f = flavour.palette, light = flavour == .latte
+            let hill = { (color: Color, by: Double) in color.mix(with: f.base, by: by) }
+            return ScenePalette(sky: [f.crust, f.base, f.mantle],
+                                sun: Sun(at: UnitPoint(x: light ? 0.8 : 0.64, y: light ? 0.72 : 0.17), size: light ? 0.055 : 0.022,
+                                         disc: light ? f.peach.mix(with: .white, by: 0.5) : f.rosewater,
+                                         glow: (light ? f.peach : f.lavender).opacity(light ? 0.45 : 0.3)),
+                                stars: light ? 0 : 60,
+                                ridges: [Ridge(base: 0.62, rise: 0.1, waves: 5, phase: 1.4, top: hill(f.lavender, light ? 0.6 : 0.55), bottom: hill(f.lavender, light ? 0.75 : 0.7)),
+                                         Ridge(base: 0.75, rise: 0.1, waves: 4, phase: 3.0, top: hill(f.mauve, light ? 0.55 : 0.5), bottom: hill(f.mauve, light ? 0.7 : 0.65)),
+                                         Ridge(base: 0.88, rise: 0.08, waves: 3, phase: 4.9, top: hill(f.pink, light ? 0.5 : 0.45), bottom: hill(f.pink, light ? 0.65 : 0.6))])
+        case .hackerman:
+            return ScenePalette(sky: [c(0x021A0B), c(0x010C05), c(0x000000)], ridges: [],
+                                rain: Rain(color: c(0x00FF41), size: 13))
         case .loft:                                     // from the studio's window: the city at night, the lamp's glow
             return ScenePalette(sky: [c(0x140E0A), c(0x2A1B12), c(0x6A4220)],
                                 sun: Sun(at: UnitPoint(x: 0.1, y: 0.1), size: 0.12, disc: .clear, glow: c(0xFFB866).opacity(0.3)),

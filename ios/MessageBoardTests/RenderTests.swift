@@ -239,6 +239,26 @@ final class RenderTests: XCTestCase {
     }
 
     /// Settings › Theme: every theme's swatch, the one picked, and the ones you unlock with how far you are.
+    /// Catppuccin (649 [2171]) in its four flavours, with its scene on.
+    func testRenderCatppuccin() throws {
+        let defaults = UserDefaults.standard
+        defer { defaults.removeObject(forKey: Backdrop.key(.catppuccin)) }
+        defaults.set(true, forKey: "backgroundMigrated")
+        defaults.set(true, forKey: Backdrop.key(.catppuccin))
+        let state = TodayState(machinesOnline: 2, machines: 2)
+        for flavour in [Catppuccin.latte, .frappe, .macchiato, .mocha] {
+            let page = VStack(alignment: .leading, spacing: 0) {
+                Text("Today").font(.largeTitle.bold()).padding(.horizontal, Space.l).padding(.top, 62)
+                TodayContent(state: state, loaded: true, open: { _ in })
+            }
+                .frame(maxHeight: .infinity, alignment: .top).frame(height: 852)
+                .background { TodayBackdrop() }.background { SkyBackground() }
+                .tint(flavour.accent)
+                .environment(\.look, .catppuccin).environment(\.flavour, flavour)
+            try render("catppuccin-\(flavour.rawValue)", page, looks: [(flavour == .latte ? .light : .dark, .large)])
+        }
+    }
+
     /// Background images (649 [2054], [2059]): each theme's scene behind Today, switched on.
     func testRenderTodayBackgrounds() throws {
         let defaults = UserDefaults.standard

@@ -10,8 +10,6 @@ struct ProjectItemView: View {
     /// the Mac opens a thread through its window's navigator (ProjectItemView+Mac)
     @Environment(\.openThread) private var openThreadOnMac
     #endif
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.look) private var look
     @Environment(\.openURL) private var openURL
     let id: String
     @State private var moves: [BoardV1.Move] = []
@@ -28,7 +26,7 @@ struct ProjectItemView: View {
                         fields(item)
                         if let body = item.body, !body.isEmpty {
                             Text(LocalizedStringKey(body)).font(.body).textSelection(.enabled)
-                                .padding(Space.m).frame(maxWidth: .infinity, alignment: .leading).card(scheme, look)
+                                .padding(Space.m).frame(maxWidth: .infinity, alignment: .leading).card()
                         }
                         talk(item)
                         if let needs = item.needs, !needs.isEmpty { section("Needs") { list(needs) } }
@@ -102,7 +100,7 @@ struct ProjectItemView: View {
         }
         .buttonStyle(.plain)
         .hoverTarget()
-        .card(scheme, look)
+        .card()
     }
 
     private func fields(_ item: BoardV1.Item) -> some View {
@@ -117,7 +115,7 @@ struct ProjectItemView: View {
             if let target = item.target ?? item.deadline { row(item.deadline == nil ? "Target" : "Deadline") { Text(target) } }
             if let done = item.doneWhen, !done.isEmpty { row("Done when") { Text(done.map(Self.words).joined(separator: ", then ")).lineLimit(2) } }
         }
-        .card(scheme, look)
+        .card()
     }
 
     private func row(_ name: String, @ViewBuilder _ value: () -> some View) -> some View {
@@ -160,7 +158,7 @@ struct ProjectItemView: View {
                 .padding(.horizontal, Space.m).frame(minHeight: 40)
             }
         }
-        .card(scheme, look)
+        .card()
     }
 
     private func linkList(_ links: [String]) -> some View {
@@ -179,7 +177,7 @@ struct ProjectItemView: View {
                 .hoverTarget()
             }
         }
-        .card(scheme, look)
+        .card()
     }
 
     private var moveList: some View {
@@ -205,7 +203,7 @@ struct ProjectItemView: View {
                 .padding(.horizontal, Space.m).padding(.vertical, Space.s)
             }
         }
-        .card(scheme, look)
+        .card()
     }
 
     // MARK: words
@@ -321,8 +319,8 @@ extension EnvironmentValues {
 
 private extension View {
     /// a card on the theme's sky
-    func card(_ scheme: ColorScheme, _ look: Look) -> some View {
+    func card() -> some View {
         background(LookSurface(), in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Sky.of(scheme, look: look).edge))
+            .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(LookEdge()))
     }
 }

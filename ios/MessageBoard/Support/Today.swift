@@ -70,14 +70,12 @@ struct TodayRing: View {
     let tone: Color
     let title: String
     let detail: String
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.look) private var look
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(spacing: Space.s) {
             ZStack {
-                Circle().stroke(Sky.of(scheme, look: look).track, lineWidth: 7)
+                Circle().stroke(LookTrack(), lineWidth: 7)
                 Circle().trim(from: 0, to: max(0.001, min(1, fill)))
                     .stroke(tone, style: StrokeStyle(lineWidth: 7, lineCap: .round))
                     .rotationEffect(.degrees(-90))

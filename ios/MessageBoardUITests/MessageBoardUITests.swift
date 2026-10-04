@@ -103,6 +103,27 @@ final class MessageBoardUITests: XCTestCase {
         }
     }
 
+    /// Hackerman and Catppuccin (649 [2168], [2171]): Today with their scenes, Catppuccin's flavour
+    /// under it in Settings › Theme.
+    func testNewThemesTour() throws {
+        for (look, extra) in [("hackerman", [String]()), ("catppuccin", ["-catppuccin", "mocha"])] {
+            let app = try launch(["-look", look, "-backgroundOn.\(look)", "YES", "-backgroundMigrated", "YES"] + extra)
+            XCTAssertTrue(app.staticTexts["Today"].firstMatch.waitForExistence(timeout: 15))
+            sleep(2)
+            shot(app, "theme-\(look)-today")
+            app.buttons["Settings"].firstMatch.tap()
+            let theme = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Theme'")).firstMatch
+            XCTAssertTrue(theme.waitForExistence(timeout: 5))
+            theme.tap()
+            sleep(1)
+            if look == "catppuccin" {
+                XCTAssertTrue(app.descendants(matching: .any)["flavour-picker"].waitForExistence(timeout: 5), "the flavour under Catppuccin")
+            }
+            shot(app, "theme-\(look)-settings")
+            app.terminate()
+        }
+    }
+
     func testLooksTour() throws {
         for look in ["dawn", "pulse"] {
             let app = try launch(["-look", look])

@@ -344,8 +344,6 @@ struct ColumnDot: View {
 /// (ui-rules.md, rule 7: four pieces at most).
 struct ProjectCard: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.look) private var look
     let item: BoardV1.Item
 
     var body: some View {
@@ -365,7 +363,7 @@ struct ProjectCard: View {
         .padding(.horizontal, Space.m).padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(LookSurface(), in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Sky.of(scheme, look: look).edge))
+        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(LookEdge()))
         .contentShape(RoundedRectangle(cornerRadius: Radius.card))
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens it")
