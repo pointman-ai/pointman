@@ -4,12 +4,12 @@ Pure code with no database or routes: core's projects model and /v1 (server) cal
 `mb projects` and the MCP tools. Spec: docs/dev/projects.md.
 """
 
-from .diff import diff
+from .diff import diff, from_api
 from .model import CATEGORIES, DEFAULT_KINDS, LEVELS, OUTCOMES
 from .syntax import (Cadence, Problem, ProjectFile, ProjectFileError, parse_project, parse_workspace,
                      render_project)
 
 __all__ = [
-    "CATEGORIES", "DEFAULT_KINDS", "LEVELS", "OUTCOMES", "Cadence", "Problem", "ProjectFile",
+    "CATEGORIES", "DEFAULT_KINDS", "LEVELS", "OUTCOMES", "Cadence", "Problem", "ProjectFile", "from_api",
     "ProjectFileError", "diff", "parse_project", "parse_workspace", "render_project",
 ]

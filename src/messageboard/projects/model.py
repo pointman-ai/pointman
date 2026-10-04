@@ -85,54 +85,82 @@ MILESTONE_FIELDS: dict[str, str] = {
     "x": "table",
 }
 
-REF = re.compile(r"^[A-Z][A-Z0-9]{0,9}-[0-9]+$")
-KEY = re.compile(r"^[A-Z][A-Z0-9]{0,9}$")
+REF = re.compile(r"^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$")
+KEY = re.compile(r"^[A-Z][A-Z0-9]{1,9}$")
 SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 MEMBER = re.compile(r"^@[A-Za-z0-9][A-Za-z0-9_.-]*$")
 DURATION = re.compile(r"^[0-9]+[dw]$")
 
-STATES_TASK = [
-    ("Triage", "triage"), ("Backlog", "backlog"), ("Todo", "todo"), ("In progress", "active"),
-    ("In review", "review"), ("Done", "done"), ("Canceled", "dropped"),
-]
-DEFAULT_KINDS: dict[str, dict] = {
-    "task": {"level": "task", "states": STATES_TASK, "stale_after": "5d", "done_when": []},
-    "bug": {"level": "task", "states": STATES_TASK, "stale_after": "5d", "done_when": ["pr.merged"]},
-    "feature": {"level": "task", "states": STATES_TASK, "stale_after": "5d",
-                "done_when": ["pr.merged", "deploy.succeeded"]},
-    "epic": {"level": "epic", "done_when": ["children.closed"], "states": [
-        ("Shaping", "backlog"), ("Planned", "todo"), ("Building", "active"), ("Done", "done"),
-        ("Dropped", "dropped")]},
-    "project": {"level": "project", "done_when": [], "states": [
-        ("Proposed", "triage"), ("Planned", "todo"), ("Active", "active"), ("Done", "done"),
-        ("Dropped", "dropped")]},
-    "initiative": {"level": "initiative", "done_when": [], "states": [
-        ("Proposed", "triage"), ("Planned", "todo"), ("Active", "active"), ("Done", "done"),
-        ("Dropped", "dropped")]},
+def _states(*pairs: tuple[str, str]) -> list[dict]:
+    return [{"name": n, "category": c} for n, c in pairs]
+
+
+# The built-in kinds, in the shape core keeps them: `like` starts from another kind (resolve_kinds).
+STATES_TASK = _states(("Triage", "triage"), ("Backlog", "backlog"), ("Todo", "todo"),
+                      ("In progress", "active"), ("In review", "review"), ("Done", "done"),
+                      ("Canceled", "dropped"))
+KINDS: dict[str, dict] = {
+    "task": {"level": "task", "states": STATES_TASK, "stale_after": "5d"},
+    "bug": {"like": "task", "done_when": ["pr.merged"]},
+    "feature": {"like": "task", "done_when": ["pr.merged", "deploy.succeeded"]},
+    "epic": {"level": "epic", "done_when": ["children.closed"],
+             "states": _states(("Shaping", "backlog"), ("Planned", "todo"), ("Building", "active"),
+                               ("Done", "done"), ("Dropped", "dropped"))},
+    "project": {"level": "project",
+                "states": _states(("Proposed", "triage"), ("Planned", "todo"), ("Active", "active"),
+                                  ("Done", "done"), ("Dropped", "dropped"))},
+    # Planned is Linear's planned initiatives (extensions/linear/tracker.toml)
+    "initiative": {"level": "initiative",
+                   "states": _states(("Proposed", "triage"), ("Planned", "todo"), ("Active", "active"),
+                                     ("Done", "done"), ("Dropped", "dropped"))},
 }
+
+
+def resolve_kinds(kinds: dict[str, dict]) -> dict[str, dict]:
+    """Kinds with `like` worked out: each gets its base's fields, then its own."""
+    out: dict[str, dict] = {}
+
+    def get(name: str, seen: tuple[str, ...] = ()) -> dict:
+        if name in out:
+            return out[name]
+        spec = dict(kinds[name])
+        base = spec.pop("like", None)
+        if base is not None:
+            if base in seen or base not in kinds:
+                raise ValueError(f"kind {name!r} can't start from {base!r}")
+            spec = {**get(base, seen + (name,)), **spec}
+        out[name] = spec
+        return spec
+
+    for name in kinds:
+        get(name)
+    return out
+
+
+DEFAULT_KINDS = resolve_kinds(KINDS)
 
 
 def category(kinds: dict[str, dict], kind: str, state: str) -> str | None:
     """The category of `state` in `kind`, matched ignoring case; None if the kind has no such state."""
-    for name, cat in kinds.get(kind, {}).get("states", ()):
-        if name.lower() == state.lower():
-            return cat
+    for s in kinds.get(kind, {}).get("states", ()):
+        if s["name"].lower() == state.lower():
+            return s["category"]
     return None
 
 
 def state_name(kinds: dict[str, dict], kind: str, state: str) -> str | None:
     """`state` as the kind spells it ("in review" → "In review"), or None."""
-    for name, _ in kinds.get(kind, {}).get("states", ()):
-        if name.lower() == state.lower():
-            return name
+    for s in kinds.get(kind, {}).get("states", ()):
+        if s["name"].lower() == state.lower():
+            return s["name"]
     return None
 
 
 def first_state(kinds: dict[str, dict], kind: str, cat: str) -> str | None:
     """The kind's first state in category `cat`: where a move by category lands."""
-    for name, c in kinds.get(kind, {}).get("states", ()):
-        if c == cat:
-            return name
+    for s in kinds.get(kind, {}).get("states", ()):
+        if s["category"] == cat:
+            return s["name"]
     return None
 
 

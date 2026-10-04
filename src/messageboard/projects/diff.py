@@ -158,3 +158,40 @@ def _parents_first(creates: list[dict]) -> list[dict]:
             break
         pending = rest
     return out
+
+
+# what core works out or keeps for itself: never in a file
+DERIVED = ("id", "category", "attention", "ready", "revision", "created_at", "updated_at", "closed_at",
+           "rank", "project")
+
+
+def from_api(items: list[dict]) -> list[dict]:
+    """One project's items as core's API gives them (ItemOut) → canonical items for `diff` and
+    `render_project`. Links inside the project become slugs (the API gives a parent's id, and needs
+    as refs or ids); a link to the project itself means no parent. Items with no slug yet get one
+    from their title."""
+    project_ids = {i["id"] for i in items if i.get("level") == "project"}
+    mine = [i for i in items if i.get("level") in ("epic", "task")]
+    taken = {i["slug"] for i in mine if i.get("slug")}
+    slug_of: dict[str, str] = {}
+    for i in mine:
+        slug = i.get("slug")
+        if not slug:
+            slug = m.slugify(i["title"], taken)
+            taken.add(slug)
+        slug_of[i["id"]] = slug
+        if i.get("ref"):
+            slug_of[i["ref"]] = slug
+    out = []
+    for i in mine:
+        c = {k: v for k, v in i.items() if k not in DERIVED and _clean(v) is not None}
+        c["slug"] = slug_of[i["id"]]
+        if c.get("parent") in project_ids:
+            del c["parent"]
+        elif "parent" in c:
+            c["parent"] = slug_of.get(c["parent"], c["parent"])
+        for rel in ("needs", "relates", "duplicates"):
+            if rel in c:
+                c[rel] = [slug_of.get(r, r) for r in c[rel]]
+        out.append(c)
+    return out

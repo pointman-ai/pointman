@@ -211,7 +211,7 @@ def _check_item_semantics(ck: _Checker, path: tuple[str, ...], level: str, item:
     if "state" in item:
         name = m.state_name(kinds, kind, item["state"])
         if name is None:
-            names = ", ".join(n for n, _ in spec["states"])
+            names = ", ".join(s["name"] for s in spec["states"])
             ck.add(path + ("state",), f"{kind} has no state {item['state']!r}; its states are {names}")
         else:
             item["state"] = name
@@ -425,11 +425,11 @@ def parse_workspace(text: str) -> dict:
                         ck.add(at, 'each state is { name = "…", category = "…" } with a category from '
                                    + " · ".join(m.CATEGORIES))
                         break
-                    states.append((s["name"], s["category"]))
+                    states.append({"name": s["name"], "category": s["category"]})
                 else:
                     if not isinstance(value, list) or not states:
                         ck.add(at, "states should be a list of { name, category }")
-                    elif len({n.lower() for n, _ in states}) != len(states):
+                    elif len({s["name"].lower() for s in states}) != len(states):
                         ck.add(at, "two states share a name")
                     kind["states"] = states
             elif key == "done_when":
