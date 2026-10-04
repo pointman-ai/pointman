@@ -71,8 +71,9 @@ outcome = "completed"
 # Board → GitHub. done and dropped close the issue with their reason (duplicate also sends
 # duplicate_issue_id); every other category opens it, or reopens it with reason "reopened". On a
 # mirrored Project, Status takes the option with the item's state name if there is one, else the
-# first of these the Project has (names compared ignoring case). held with no hold option leaves
-# Status alone.
+# first of these the Project has (names compared ignoring case). Held is a flag on the category:
+# (active, held) takes a hold option. Any other held item, or one on a Project with no hold option,
+# keeps its category's option and gets the "On hold" label.
 [issue.export]
 done = { state = "closed", state_reason = "completed" }
 dropped = { state = "closed", state_reason = "not_planned" }    # or "duplicate"
@@ -99,7 +100,8 @@ low = "(?i)low|p3"
 [fields]
 title = "title"
 body = "body"                      # GitHub Markdown
-owner = "assignees[0]"             # GitHub has no accountable person: the first assignee stands in
+owner = "assignees:first_person"   # no accountable person on GitHub: the first assignee who's a
+                                   # person stands in (Copilot or an App can come first)
 doers = "assignees"                # people, and agents with a GitHub identity (Copilot, an App)
 due = "field:Target date"
 start = "field:Start date"

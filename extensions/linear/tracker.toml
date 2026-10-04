@@ -5,15 +5,17 @@
 # The board's side (agreed in 2065, [2081]–[2084]):
 #   category  triage · backlog · todo · active · review · done · dropped
 #   outcome   completed · not_planned · duplicate         (done and dropped only)
-#   held      a pause a person sets on purpose. Waiting and blocked come from relations.
+#   held      a pause a person sets on purpose: a flag on top of the category, not an eighth one.
+#             Waiting and blocked come from relations.
 #   state     the name the item's kind gives it ("Cut review"). Projects and initiatives use the
 #             same set.
 #
 # Import: the first rule that matches a Linear state wins, and gives {category, outcome, held}. The
 # item keeps its kind's state of the same name if it has one, else the category's first state; the
 # Linear name is kept as x.linear.state either way.
-# Export: the item's state name goes to a Linear state of the same name if the team has one. Else
-# the category's list is tried in order and the first state the team has wins.
+# Export reads (category, held): the item's state name goes to a Linear state of the same name if
+# the team has one. Else the category's list is tried in order and the first state the team has
+# wins; for (active, held), the held list instead.
 
 [tracker]
 tool = "linear"
@@ -78,8 +80,9 @@ category = "dropped"
 outcome = "not_planned"
 
 # Board → Linear. A team with triage switched off has no triage state, so triage falls back to
-# backlog. Held picks a hold-named state when the team has one; otherwise the state is left alone
-# and the issue gets the "On hold" label (the sync creates it: labels must exist before they sync).
+# backlog. (active, held) takes a hold-named state when the team has one. Any other held item, or
+# one on a team with no hold state, keeps its category's state and gets the "On hold" label (the
+# sync creates it: labels must exist before they sync).
 # outcome duplicate also adds Linear's duplicate relation to the original.
 [issue.export]
 triage = [{ type = "triage" }, { type = "backlog" }]
@@ -106,7 +109,7 @@ backlog = "backlog"
 todo = "planned"
 active = "started"
 review = "started"                 # nor review: the state name stays in x.linear
-held = "paused"
+held = "paused"                    # for any held project: it comes back as (active, held)
 done = "completed"
 dropped = "canceled"
 
@@ -147,7 +150,8 @@ offTrack = "off_track"
 title = "title"                    # a project's or initiative's is `name`
 body = "description"               # Markdown on both sides
 owner = "assignee"                 # people only: a project's is `lead`, an initiative's `owner`
-doers = "delegate"                 # agents are delegated, never assigned (Linear's agent guidelines)
+doers = "delegate"                 # one agent: the first agent doer; the rest stay in x.linear.doers.
+                                   # Agents are delegated, never assigned (Linear's agent guidelines)
 due = "dueDate"                    # a project's is `targetDate`
 start = "startDate"                # projects only; issues have none
 estimate = "estimate"              # a number; the team's scale goes to x.linear.estimate_scale

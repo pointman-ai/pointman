@@ -96,20 +96,33 @@ def test_linear_names_decide_inside_started():
     assert first_match(rules, type="canceled", name="Won't do")["outcome"] == "not_planned"
 
 
-@pytest.mark.parametrize("out", sorted(OUT))
-def test_linear_round_trip(out):
-    t = tracker("linear")
-    state = linear_export(t["issue"]["export"][out], LINEAR_TEAM)
-    back = board(first_match(t["issue"]["import"], **state))
-    assert back == (("active", True) if out == "held" else (out, False))
+def linear_export_item(category: str, held: bool, team: list[dict]) -> tuple[dict, bool]:
+    """(category, held) → (Linear state, whether the "On hold" label goes on), as the file says."""
+    export = tracker("linear")["issue"]["export"]
+    if held and category == "active":
+        state = linear_export(export["held"], team)
+        if state:
+            return state, False
+    return linear_export(export[category], team), held
+
+
+@pytest.mark.parametrize("held", [False, True])
+@pytest.mark.parametrize("category", sorted(CATEGORIES))
+def test_linear_round_trip(category, held):
+    state, label = linear_export_item(category, held, LINEAR_TEAM)
+    back = first_match(tracker("linear")["issue"]["import"], **state)
+    assert back["category"] == category
+    assert back.get("held", False) or label == held               # held comes back as a state or a label
 
 
 def test_linear_without_triage_or_hold_states():
     t = tracker("linear")
     team = [s for s in LINEAR_TEAM if s["type"] != "triage" and "Hold" not in s["name"]]
     assert linear_export(t["issue"]["export"]["triage"], team)["type"] == "backlog"
-    assert linear_export(t["issue"]["export"]["held"], team) is None   # → the "On hold" label
+    assert linear_export(t["issue"]["export"]["held"], team) is None
     assert {"label": "On hold"} in t["issue"]["export"]["held"]
+    state, label = linear_export_item("active", True, team)
+    assert (state["name"], label) == ("In Progress", True)
 
 
 def test_linear_projects_round_trip():
