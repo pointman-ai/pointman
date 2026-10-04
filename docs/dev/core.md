@@ -233,6 +233,32 @@ all in the first); storing and sharing still go through the nodes and MCP (`shar
   read it at `GET /v1/workspaces/{ws}/api-calls`). The apps are off it; `mb` and the nodes are moving.
   `/api` goes once a day passes with no calls.
 
+## Projects (MB-14)
+
+The model for the board's own tracking, as pm's spec has it (`docs/dev/projects.md`, on
+`pm/projects-spec`). It lives in `server/projects.py`, with the routes in `v1/items.py`.
+
+- **Items** come in four fixed levels: initiative › project › epic › task. Epics may hold epics, and
+  a subtask is a task under a task. A project has a key (`MB`), and what's under it gets the next ref
+  (`MB-14`), unless its leading tool gave it one (`ALA-1893`). Routes take an id (`item_412`) or a ref.
+- **Status** is in three parts: a `state` from the item's kind; its fixed `category` (triage · backlog ·
+  todo · active · review · done · dropped); and an `outcome` once closed. `held` is set on purpose.
+  `attention` (held, blocked, waiting, stale) and `ready` are worked out by the board.
+- **Only a move changes state** (`POST …/items/{item}/moves`). Each move is logged with who and why,
+  and is in the item's evidence (`GET …/items/{item}/evidence`). A move can be undone
+  (`POST …/moves/{move}/undo`) until something moves the item again.
+- **Edits** (`PATCH …/items/{item}`) take If-Match with the item's `revision`. A stale one gets
+  409 conflict, with the current revision in the ETag. POSTs take an Idempotency-Key.
+- **One manual order:** `rank` is a fractional base-36 string. `POST …/items/{item}/rank` puts an
+  item before or after another; lists sort by it and page with `after`.
+- **Sprints** (a team's dated groups) and **milestones** (a project's) are named groups.
+- **Who:** members and agents change items, guests only read them, and nodes neither. Deleting is for
+  owners and admins through an app, and is audited; an item with items under it can't be deleted.
+- **Events:** `item.created`, `item.updated` and `item.moved` (with the item and the move) go to the
+  whole workspace (`channel` null). A move is one event, not an `item.updated` as well.
+- Next: the TOML file routes (`GET/PUT …/projects/{key}/toml`, one transaction, 422 with line and
+  column) wrap pm's `messageboard/projects/` parser. pm builds the MCP tools and `mb projects`.
+
 ## Audit
 
 `audit.py` records who did what, with the token and its kind, per workspace: edits and deletes

@@ -1170,3 +1170,127 @@ def test_mb_talks_to_v1(env):
     s = c.post("/v1/node/syncs", json={"path": "renders", "channel_id": general["id"], "title": "Renders"},
                headers=mac).json()
     assert c.delete(f"/v1/node/syncs/{s['id']}", headers=mac).status_code == 200
+
+
+def test_projects_items_moves_and_rank(env):
+    """MB-14 (docs/dev/projects.md): items in a project get its refs; state changes only by a move,
+    which is logged and undoable; one manual order; If-Match keeps two edits from crossing."""
+    c, james, scene = env["client"], env["james"], env["scene"]
+    base = "/v1/workspaces/ws_1"
+    mb = c.post(f"{base}/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
+    assert mb.status_code == 201, mb.text
+    mb = mb.json()
+    assert mb["ref"] == "MB" and mb["project"] == "MB" and mb["state"] == "Planned" and mb["id"].startswith("item_")
+    assert c.post(f"{base}/items", json={"level": "project", "title": "No key"}, headers=james).status_code == 400
+    epic = c.post(f"{base}/items", json={"level": "epic", "title": "Projects", "parent": "MB", "owner": "scene"},
+                  headers=james).json()
+    task = c.post(f"{base}/items", json={"level": "task", "kind": "bug", "title": "Core model", "parent": epic["ref"],
+                                         "doers": ["scene"], "needs": [epic["ref"]], "priority": "high",
+                                         "labels": ["core"]}, headers=scene).json()
+    assert (epic["ref"], task["ref"]) == ("MB-1", "MB-2")
+    assert task["project"] == "MB" and task["parent"] == epic["id"] and task["doers"] == ["scene"]
+    assert task["done_when"] == ["pr.merged"] and task["needs"] == ["MB-1"]
+    assert task["attention"] == ["blocked"] and not task["ready"]
+    # a task can't go under nothing, an initiative isn't under a project, and a stranger isn't a doer
+    assert c.post(f"{base}/items", json={"level": "task", "title": "x"}, headers=james).status_code == 400
+    assert c.post(f"{base}/items", json={"level": "initiative", "title": "x", "parent": "MB"},
+                  headers=james).status_code == 400
+    assert c.post(f"{base}/items", json={"level": "task", "title": "x", "parent": "MB", "doers": ["nobody"]},
+                  headers=james).status_code == 400
+    # a ref from a leading tool is kept
+    ala = c.post(f"{base}/items", json={"level": "task", "title": "Spark", "parent": "MB", "ref": "ALA-1893"},
+                 headers=james).json()
+    assert ala["ref"] == "ALA-1893"
+    assert c.get(f"{base}/items/ala-1893", headers=james).json()["id"] == ala["id"]
+
+    # state changes only by a move; If-Match catches a stale edit
+    assert c.patch(f"{base}/items/MB-2", json={"state": "Done"}, headers=james).json()["revision"] == task["revision"]
+    r = c.patch(f"{base}/items/MB-2", json={"title": "Core model and routes"},
+                headers={**james, "If-Match": str(task["revision"])})
+    assert r.status_code == 200 and r.json()["revision"] == task["revision"] + 1
+    r = c.patch(f"{base}/items/MB-2", json={"title": "again"}, headers={**james, "If-Match": str(task["revision"])})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "conflict" and r.headers["ETag"] == str(task["revision"] + 1)
+    r = c.patch(f"{base}/items/MB-2", json={"priority": "whenever"}, headers=james)
+    assert r.status_code == 400 and "priority" in r.json()["error"]["message"]
+    r = c.patch(f"{base}/items/MB-2", json={"needs": [], "reviewers": ["james"], "held": None}, headers=james).json()
+    assert r["needs"] == [] and r["reviewers"] == ["james"] and r["ready"]
+
+    mv = c.post(f"{base}/items/MB-2/moves", json={"to": "active", "reason": "starting"}, headers=scene)
+    assert mv.status_code == 201, mv.text
+    mv = mv.json()
+    assert (mv["from_category"], mv["to_category"], mv["by"]) == ("backlog", "active", "scene")
+    done = c.post(f"{base}/items/MB-2/moves", json={"to": "done"}, headers=scene).json()
+    it = c.get(f"{base}/items/MB-2", headers=james).json()
+    assert it["category"] == "done" and it["outcome"] == "completed" and it["closed_at"]
+    assert c.post(f"{base}/items/MB-2/moves", json={"to": "Nowhere"}, headers=scene).status_code == 400
+    # only the latest move undoes; undoing reopens it
+    assert c.post(f"{base}/moves/{mv['id']}/undo", headers=james).status_code == 400
+    back = c.post(f"{base}/moves/{done['id']}/undo", headers=james)
+    assert back.status_code == 201 and back.json()["undo_of"] == done["id"]
+    it = c.get(f"{base}/items/MB-2", headers=james).json()
+    assert it["category"] == "active" and it["outcome"] is None and it["closed_at"] is None
+    log = c.get(f"{base}/items/MB-2/evidence", headers=james).json()
+    assert [m["to_category"] for m in log] == ["active", "done", "active"] and log[1]["undone_at"]
+
+    # one manual order
+    order = [i["ref"] for i in c.get(f"{base}/items", params={"project": "MB"}, headers=james).json()["items"]]
+    assert order == ["MB", "MB-1", "MB-2", "ALA-1893"]
+    c.post(f"{base}/items/ALA-1893/rank", json={"before": "MB-1"}, headers=james)
+    c.post(f"{base}/items/MB/rank", json={"after": "MB-2"}, headers=james)
+    order = [i["ref"] for i in c.get(f"{base}/items", params={"project": "MB"}, headers=james).json()["items"]]
+    assert order == ["ALA-1893", "MB-1", "MB-2", "MB"]
+    page = c.get(f"{base}/items", params={"limit": 2}, headers=james).json()
+    rest = c.get(f"{base}/items", params={"limit": 2, "after": page["next"]}, headers=james).json()
+    assert [i["ref"] for i in page["items"] + rest["items"]] == order and rest["next"] is None
+    assert [i["ref"] for i in c.get(f"{base}/items", params={"doer": "scene"}, headers=james).json()["items"]] == ["MB-2"]
+    assert [i["ref"] for i in c.get(f"{base}/items", params={"mine": True, "level": "epic"},
+                                    headers=scene).json()["items"]] == ["MB-1"]
+
+    # sprints and milestones
+    s = c.post(f"{base}/sprints", json={"team": "board", "name": "S1", "start": "2026-10-05", "finish": "2026-10-18"},
+               headers=james)
+    assert s.status_code == 201
+    m = c.post(f"{base}/milestones", json={"project": "MB", "slug": "v1", "title": "v1", "target": "2026-11-01"},
+               headers=james)
+    assert m.status_code == 201 and m.json()["project"] == "MB"
+    it = c.patch(f"{base}/items/MB-2", json={"sprint": "S1", "milestone": "v1"}, headers=james).json()
+    assert (it["sprint"], it["milestone"]) == ("S1", "v1")
+    assert [i["ref"] for i in c.get(f"{base}/items", params={"milestone": "v1"}, headers=james).json()["items"]] == ["MB-2"]
+
+    # deleting: owners through an app, never something with items under it
+    assert c.delete(f"{base}/items/MB-1", headers=scene).status_code == 403
+    assert c.delete(f"{base}/items/MB-1", headers=james).status_code == 400
+    assert c.delete(f"{base}/items/ALA-1893", headers=james).status_code == 204
+    assert c.get(f"{base}/items/ALA-1893", headers=james).status_code == 404
+
+
+def test_projects_are_read_by_guests_and_not_by_nodes(env):
+    c, james = env["client"], env["james"]
+    base = "/v1/workspaces/ws_1"
+    c.post(f"{base}/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()["id"]
+        conn.execute("UPDATE workspace_members SET role = 'guest' WHERE member_id = ?", (scene,))
+    finally:
+        conn.close()
+    guest = app_token(env["data"], "scene", "x")
+    assert c.get(f"{base}/items/MB", headers=guest).status_code == 200
+    assert c.post(f"{base}/items", json={"level": "task", "title": "x", "parent": "MB"}, headers=guest).status_code == 403
+    assert c.post(f"{base}/items/MB/moves", json={"to": "active"}, headers=guest).status_code == 403
+    assert c.get(f"{base}/items", headers=env["mac"]).status_code == 403
+
+
+def test_items_on_the_event_stream(env):
+    c, james = env["client"], env["james"]
+    base = "/v1/workspaces/ws_1"
+    start = c.get(f"{base}/events", headers=james).json()["next"]
+    c.post(f"{base}/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
+    c.patch(f"{base}/items/MB", json={"title": "MB"}, headers=james)
+    mv = c.post(f"{base}/items/MB/moves", json={"to": "active"}, headers=james).json()
+    events = c.get(f"{base}/events", params={"after": start}, headers=james).json()["items"]
+    mine = [e for e in events if e["type"].startswith("item.")]
+    # a move is one event (item.moved, with the item and its log entry), not an item.updated as well
+    assert [e["type"] for e in mine] == ["item.created", "item.updated", "item.moved"]
+    assert mine[0]["item"]["ref"] == "MB" and mine[0]["channel"] is None
+    assert mine[-1]["move"]["id"] == mv["id"] and mine[-1]["item"]["category"] == "active"

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import agent_registry, api_usage, db, docs, github, github_app, node_binding, oauth, pairing, waking
+from . import agent_registry, api_usage, db, docs, github, github_app, node_binding, oauth, pairing, projects, waking
 
 
 def create(db_path: Path) -> None:
@@ -26,3 +26,4 @@ def create(db_path: Path) -> None:
     oauth.migrate(db_path)                   # sign-ins under way (oauth.py)
     pairing.migrate(db_path)                 # pairing codes for new devices (pairing.py)
     api_usage.migrate(db_path)               # who still calls /api (api_usage.py)
+    projects.migrate(db_path)                # items, moves, sprints, milestones (projects.py)

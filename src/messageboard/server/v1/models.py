@@ -458,7 +458,7 @@ class EventOut(BaseModel):
                       description="thread.created | post.created | post.edited | post.deleted | reaction.changed | "
                                   "thread.read (yours, from another app) | run.updated (an agent's run started, "
                                   "changed or finished) | agent.updated (an agent's settings) | job.updated (a job "
-                                  "for a machine queued, moved on or finished) | thread.present (who's in a thread changed)")
+                                  "for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | item.created | item.updated | item.moved")
     at: str
     workspace: str
     channel: str | None = None
@@ -470,6 +470,8 @@ class EventOut(BaseModel):
     agent: "AgentOut | None" = Field(None, description="agent.updated: its settings as they are now")
     job: "JobOut | None" = Field(None, description="job.updated: the job as it is now")
     present: list[PresentOut] | None = Field(None, description="thread.present: who's in the thread now")
+    item: "ItemOut | None" = Field(None, description="item.created / item.updated / item.moved: the item as it is now")
+    move: "MoveOut | None" = Field(None, description="item.moved: the move")
 
 
 class EventPage(BaseModel):
@@ -858,6 +860,165 @@ class ApiCallOut(BaseModel):
     kind: str | None = Field(None, description="app | node | agent")
     count: int
     last_at: str
+
+
+class ItemOut(BaseModel):
+    """An initiative, project, epic or task (docs/dev/projects.md). Status is in three parts: the
+    kind's `state`, its fixed `category`, and an `outcome` once closed."""
+    id: str = Field(examples=["item_412"], description="stable; refs can change")
+    ref: str | None = Field(None, examples=["MB-14"], description="its global key (a project's is its key, MB)")
+    level: str = Field(description="initiative | project | epic | task")
+    kind: str = Field(examples=["bug"])
+    title: str
+    body: str | None = None
+    state: str = Field(examples=["In review"])
+    category: str = Field(description="triage | backlog | todo | active | review | done | dropped")
+    outcome: str | None = Field(None, description="once closed: completed | not_planned | duplicate")
+    held: str | None = Field(None, description="paused on purpose, and why")
+    owner: str | None = Field(None, description="who's accountable (handle): a person or an agent")
+    doers: list[str] = []
+    reviewers: list[str] = []
+    parent: str | None = Field(None, description="the item it's under (id)")
+    project: str | None = Field(None, description="the project it's in (its key)")
+    sprint: str | None = None
+    milestone: str | None = None
+    needs: list[str] = Field([], description="items that must finish first (refs, else ids)")
+    relates: list[str] = []
+    duplicates: list[str] = []
+    links: list[str] = Field([], description="PRs, threads, files, pages")
+    done_when: list[str] = Field([], description="the evidence that closes it (its own, else its kind's)")
+    priority: str | None = None
+    estimate: float | None = None
+    target: str | None = None
+    deadline: str | None = None
+    why: str | None = Field(None, description="why the deadline is hard")
+    appetite: str | None = None
+    hill: str | None = None
+    labels: list[str] = []
+    rank: str = Field(description="its place in the manual order: sort by it")
+    x: dict = Field({}, description="other tools' fields we don't map (x.<tool>.*), kept intact")
+    attention: list[str] = Field([], description="held | blocked | waiting | stale (worked out by the board)")
+    ready: bool = Field(description="open, not held, and nothing it needs is open")
+    revision: int = Field(description="send it back as If-Match when you change it")
+    created_at: str
+    updated_at: str
+    closed_at: str | None = None
+
+
+class NewItem(BaseModel):
+    level: str = Field(description="initiative | project | epic | task")
+    title: str = Field(min_length=1, max_length=300)
+    kind: str | None = Field(None, description="default: the level's own")
+    key: str | None = Field(None, description="a project's key (MB): 2-10 capitals and digits")
+    ref: str | None = Field(None, description="its leading tool's id (ALA-1893); default: the next in its project")
+    state: str | None = Field(None, description="default: the kind's backlog state")
+    parent: str | None = Field(None, description="the item it goes under (id or ref)")
+    slug: str | None = Field(None, max_length=64)
+    body: str | None = Field(None, max_length=100_000)
+    owner: str | None = Field(None, description="handle")
+    doers: list[str] = []
+    reviewers: list[str] = []
+    needs: list[str] = []
+    links: list[str] = []
+    sprint: str | None = None
+    milestone: str | None = Field(None, description="its slug, in this item's project")
+    priority: str | None = None
+    estimate: float | None = None
+    target: str | None = None
+    deadline: str | None = None
+    why: str | None = None
+    appetite: str | None = None
+    hill: str | None = None
+    held: str | None = None
+    labels: list[str] = []
+    done_when: list[str] | None = None
+    x: dict = {}
+
+
+class ItemChanges(BaseModel):
+    """Only what's sent changes; null clears. State changes by a move, never here."""
+    title: str | None = Field(None, min_length=1, max_length=300)
+    kind: str | None = None
+    body: str | None = Field(None, max_length=100_000)
+    parent: str | None = None
+    owner: str | None = None
+    doers: list[str] | None = None
+    reviewers: list[str] | None = None
+    needs: list[str] | None = None
+    relates: list[str] | None = None
+    duplicates: list[str] | None = None
+    links: list[str] | None = None
+    sprint: str | None = None
+    milestone: str | None = None
+    priority: str | None = None
+    estimate: float | None = None
+    target: str | None = None
+    deadline: str | None = None
+    why: str | None = None
+    appetite: str | None = None
+    hill: str | None = None
+    held: str | None = None
+    labels: list[str] | None = None
+    done_when: list[str] | None = None
+    x: dict | None = None
+
+
+class NewMove(BaseModel):
+    to: str = Field(description="a state of its kind (In review), or a category (review)")
+    reason: str | None = Field(None, max_length=1000)
+    outcome: str | None = Field(None, description="when closing: completed | not_planned | duplicate")
+
+
+class MoveOut(BaseModel):
+    id: str = Field(examples=["move_88"])
+    item: str
+    from_state: str | None = None
+    to_state: str
+    from_category: str | None = None
+    to_category: str
+    by: str | None = Field(None, description="who moved it (handle); none: an automation")
+    reason: str | None = None
+    evidence: dict | None = Field(None, description="what moved it (a merged PR, an approved version…)")
+    at: str
+    undone_at: str | None = None
+    undo_of: str | None = None
+
+
+class RankChange(BaseModel):
+    before: str | None = Field(None, description="put it just before this item (id or ref)")
+    after: str | None = Field(None, description="or just after this one")
+
+
+class SprintOut(BaseModel):
+    id: str
+    team: str
+    name: str
+    start: str
+    finish: str
+
+
+class NewSprint(BaseModel):
+    team: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=100)
+    start: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    finish: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+class MilestoneOut(BaseModel):
+    id: str
+    project: str
+    slug: str
+    title: str
+    target: str | None = None
+    deadline: str | None = None
+
+
+class NewMilestone(BaseModel):
+    project: str = Field(description="its key (MB) or id")
+    slug: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9][a-z0-9-]*$")
+    title: str = Field(min_length=1, max_length=200)
+    target: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    deadline: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
 EventOut.model_rebuild()

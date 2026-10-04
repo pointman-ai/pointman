@@ -88,6 +88,11 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row]) 
     agents = agents_by_id(c, list({r["subject"] for r in rows if r["kind"] == "agent.updated"}))
     jobs = jobs_by_id(c, list({r["subject"] for r in rows if r["kind"] == "job.updated"}))
     present = {t: present_out(c, ctx, t) for t in {r["subject"] for r in rows if r["kind"] == "thread.present"}}
+    from .items import items_by_id, moves_by_id
+
+    moves = moves_by_id(c, list({r["subject"] for r in rows if r["kind"] == "item.moved"}))
+    items = items_by_id(c, list({r["subject"] for r in rows if r["kind"] in ("item.created", "item.updated")}
+                                | {int(m.item[5:]) for m in moves.values()}))
     roots = {}
     for r in rows:      # deleted posts' threads, which their post no longer gives
         if r["kind"] == "post.deleted":
@@ -111,11 +116,15 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row]) 
                             workspace=encode("workspace", r["workspace_id"]), channel=encode("channel", r["channel_id"]),
                             thread=encode("thread", thread), post=post,
                             post_id=None if r["kind"] in ("thread.read", "thread.present", "run.updated", "agent.updated",
-                                                          "job.updated")
+                                                          "job.updated") or r["kind"].startswith("item.")
                             else encode("post", r["subject"]),
                             run=run, agent=agents.get(r["subject"]) if r["kind"] == "agent.updated" else None,
                             job=jobs.get(r["subject"]) if r["kind"] == "job.updated" else None,
                             present=present.get(r["subject"]) if r["kind"] == "thread.present" else None,
+                            item=(items.get(r["subject"]) if r["kind"] in ("item.created", "item.updated") else
+                                  items.get(int(moves[r["subject"]].item[5:])) if r["kind"] == "item.moved"
+                                  and r["subject"] in moves else None),
+                            move=moves.get(r["subject"]) if r["kind"] == "item.moved" else None,
                             read_through=encode("post", reads.get(r["subject"])) if r["kind"] == "thread.read"
                             else None))
     return out
