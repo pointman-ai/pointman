@@ -22,6 +22,10 @@ from mcp.server.mcpserver.exceptions import ToolError
 from ..env import env
 from . import avatars, board, charts, db, decisions, design, github_app, node_binding, pins, sessions, spawning, splits, vault
 from . import search as hybrid
+from .. import projects as syntax
+from .v1 import common as v1common
+from .v1 import items as v1items
+from .v1.models import ItemChanges, NewItem, NewMove
 from . import telemetry as telemetry_board
 from . import usage as telemetry
 
@@ -100,7 +104,7 @@ REPORT_WAIT = float(env("REPORT_WAIT", "4"))
 # rather than go out as @claude. Reading needs no one, so those calls carry on regardless.
 SURE_WAIT = float(env("SURE_WAIT", "30"))
 READ_ONLY = {"read_thread", "read_channel", "get_message", "search", "list_channels", "list_members",
-             "who_is_available", "get_asset", "get_profile", "list_syncs", "usage"}
+             "who_is_available", "get_asset", "get_profile", "list_syncs", "usage", "read_project"}
 
 MAIN_ROLES = ("video", "image", "audio", "usdz", "document", "preview", "poster", "thumb")
 
@@ -1526,6 +1530,144 @@ def build(ctx) -> MCPServer:
             elif result:
                 out.append(f"result: {json.dumps(result)[:800]}")
             return "\n".join(out)
+
+    # ------------------------------------------------------------ projects (docs/dev/projects.md)
+    # Thin over /v1's item routes (v1/items.py), so an agent and an app take the same path.
+
+    def workspace_of(conn, p) -> v1common.Workspace:
+        row = conn.execute("""SELECT w.id, w.slug, w.name, m.role FROM workspaces w JOIN workspace_members m
+                              ON m.workspace_id = w.id AND m.member_id = ? WHERE w.id = 1""", (p.member_id,)).fetchone()
+        if row is None:
+            raise ToolError("you're not a member of this workspace")
+        return v1common.Workspace(row["id"], row["slug"], row["name"], row["role"])
+
+    def v1call(fn, **args):
+        try:
+            return fn(**args)
+        except v1common.ApiError as e:
+            raise ToolError(e.message) from None
+        except ValueError as e:                  # a model that didn't validate
+            raise ToolError(str(e)) from None
+
+    def project_items(conn, w, p, key: str) -> list[dict]:
+        out, after = [], None
+        while True:
+            page = v1call(v1items.list_items, project=key, level=None, kind=None, category=None, owner=None,
+                          doer=None, sprint=None, milestone=None, parent=None, ready=None, mine=False, after=after,
+                          limit=500, w=w, p=p, c=conn)
+            out += [i.model_dump() for i in page.items]
+            if not page.next:
+                return out
+            after = out[-1]["id"]
+
+    def item_line(i: dict) -> str:
+        bits = [f"{i['ref'] or i['id']} · {i['state']} · {i['title']}"]
+        if i["kind"] not in (i["level"],):
+            bits[0] += f" [{i['kind']}]"
+        if i.get("owner"):
+            bits.append(f"owner @{i['owner']}")
+        if i.get("doers"):
+            bits.append("doers " + ", ".join("@" + d for d in i["doers"]))
+        if i.get("needs"):
+            bits.append("needs " + ", ".join(i["needs"]))
+        if i.get("deadline"):
+            bits.append(f"deadline {i['deadline']}" + (f" ({i['why']})" if i.get("why") else ""))
+        elif i.get("target"):
+            bits.append(f"target {i['target']}")
+        if i.get("sprint"):
+            bits.append(i["sprint"])
+        if i.get("attention"):
+            bits.append(", ".join(i["attention"]))
+        return " · ".join(bits)
+
+    @mcp.tool()
+    async def my_work(context: Context, project: str | None = None) -> str:
+        """Open project items you own or do (initiatives, projects, epics, tasks), ready ones first.
+        project: a key (MB) to see only that one. Change one with update_item."""
+        async with session(context) as (conn, p, url):
+            w = workspace_of(conn, p)
+            page = v1call(v1items.list_items, project=project, level=None, kind=None, category=None, owner=None,
+                          doer=None, sprint=None, milestone=None, parent=None, ready=None, mine=True, after=None,
+                          limit=200, w=w, p=p, c=conn)
+            items = [i.model_dump() for i in page.items if i.category not in ("done", "dropped")]
+            if not items:
+                return "Nothing open is yours" + (f" in {project}." if project else ".")
+            ready = [i for i in items if i["ready"]]
+            rest = [i for i in items if not i["ready"]]
+            out = []
+            if ready:
+                out += ["Ready:"] + [f"- {item_line(i)}" for i in ready]
+            if rest:
+                out += ["Waiting, blocked or held:"] + [f"- {item_line(i)}" for i in rest]
+            return "\n".join(out)
+
+    @mcp.tool()
+    async def add_item(project: str, title: str, context: Context, level: str = "task", kind: str | None = None,
+                       parent: str | None = None, owner: str | None = None, doers: list[str] | None = None,
+                       reviewers: list[str] | None = None, needs: list[str] | None = None,
+                       sprint: str | None = None, milestone: str | None = None, priority: str | None = None,
+                       target: str | None = None, deadline: str | None = None, why: str | None = None,
+                       body: str | None = None, labels: list[str] | None = None) -> str:
+        """Add an epic or task to a project. project: its key (MB). parent: the epic or task it goes
+        under (a ref like MB-12), else the project. kind: task, bug or feature for tasks. owner and
+        doers: handles; an agent can own work. Dates are YYYY-MM-DD (deadline is hard: say why)."""
+        async with session(context) as (conn, p, url):
+            w = workspace_of(conn, p)
+            new = v1call(NewItem, level=level, title=title, kind=kind, parent=parent or project, owner=owner,
+                         doers=doers or [], reviewers=reviewers or [], needs=needs or [], sprint=sprint,
+                         milestone=milestone, priority=priority, target=target, deadline=deadline, why=why,
+                         body=body, labels=labels or [])
+            made = v1call(v1items.new_item, body=new, idempotency_key=None, w=w, p=p, c=conn)
+            return f"Added {item_line(made)}"
+
+    @mcp.tool()
+    async def update_item(ref: str, context: Context, changes: dict | None = None, state: str | None = None,
+                          reason: str | None = None, outcome: str | None = None) -> str:
+        """Change a project item. ref: MB-14 (or its id). changes: fields to set, e.g. {"owner": "pm",
+        "doers": ["shipwright"], "priority": "high", "target": "2026-10-31", "needs": ["MB-12"]}; null
+        clears one. state: move it to a state of its kind ("In review") or a category ("done"), with a
+        reason; when closing, outcome is completed, not_planned or duplicate. Every move is logged."""
+        if not changes and not state:
+            raise ToolError("nothing to change: give changes, a state, or both")
+        async with session(context) as (conn, p, url):
+            w = workspace_of(conn, p)
+            if changes:
+                body = v1call(ItemChanges.model_validate, obj=changes)
+                v1call(v1items.edit_item, item=ref, body=body, if_match=None, w=w, p=p, c=conn)
+            moved = ""
+            if state:
+                move = v1call(NewMove, to=state, reason=reason, outcome=outcome)
+                m = v1call(v1items.move_item, item=ref, body=move, idempotency_key=None, w=w, p=p, c=conn)
+                moved = f" (moved {m['from_state']} → {m['to_state']}; undo: POST /v1/workspaces/ws_1/moves/{m['id']}/undo)"
+            now = v1call(v1items.get_item, item=ref, w=w, p=p, c=conn).model_dump()
+            return f"{item_line(now)}{moved}"
+
+    @mcp.tool()
+    async def read_project(key: str, context: Context) -> str:
+        """A whole project as TOML (docs/dev/projects.md): the project, its milestones, epics and
+        tasks, with each item's state, owner, doers, needs and ref. key: MB."""
+        async with session(context) as (conn, p, url):
+            w = workspace_of(conn, p)
+            items = project_items(conn, w, p, key)
+            head = next((i for i in items if i["level"] == "project"), None)
+            if head is None:
+                head = v1call(v1items.get_item, item=key, w=w, p=p, c=conn).model_dump()
+            if head["level"] != "project":
+                an = "an" if head["level"][0] in "aei" else "a"
+                raise ToolError(f"{key} is {an} {head['level']}, not a project")
+            project = {"key": head["ref"], "title": head["title"]}
+            for f in ("kind", "state", "target", "deadline", "why", "appetite", "body", "links", "x"):
+                if head.get(f) not in (None, [], {}):
+                    project[f] = head[f]
+            if head.get("owner"):
+                project["owner"] = "@" + head["owner"]
+            if project.get("kind") == "project":
+                del project["kind"]
+            stones = v1call(v1items.list_milestones, project=key, w=w, p=p, c=conn)
+            milestones = {m.slug: {k: v for k, v in (("title", m.title), ("target", m.target),
+                                                     ("deadline", m.deadline)) if v} for m in stones}
+            pf = syntax.ProjectFile(project=project, milestones=milestones, items=syntax.from_api(items))
+            return syntax.render_project(pf)
 
     # ------------------------------------------------------------ GitHub (github_app.py)
 
