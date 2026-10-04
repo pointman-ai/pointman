@@ -76,3 +76,12 @@ def test_agents_plan_and_track_work_through_the_tools(env):
     text, err = call(c, scene, "edit_project", key="MB", text=edited.replace("Core model and routes", "Core"),
                      revision=revision)
     assert err and "MB-3 title" in text and "Read the project again" in text
+
+
+
+def test_edit_project_makes_a_new_project_without_a_revision(env):
+    c, scene = env["client"], env["scene"]
+    text, err = call(c, scene, "edit_project", key="SR", text='[project]\nkey = "SR"\ntitle = "semantic-router"\n'
+                                                              '[task.docs]\ntitle = "Docs refresh"\nowner = "@scene"\n')
+    assert not err and text.startswith("Applied to SR: ") and "new: SR-1 (docs)" in text
+    assert c.get(f"{BASE}/items/SR-1", headers=env["james"]).json()["owner"] == "scene"

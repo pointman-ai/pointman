@@ -85,3 +85,33 @@ def test_projects_need_a_members_token(monkeypatch):
     with pytest.raises(SystemExit) as e:
         cli.main(["projects", "list"])
     assert "token" in str(e.value)
+
+
+WORKSPACE = '''# Teams and their sprints
+[team.mb]
+title = "Message Board"
+members = ["@james"]
+sprints = { length = "2w", first = 2026-10-05, name = "Sprint {n}" }
+
+[initiative.engine-first]
+title = "Engine before apps"
+owner = "@james"
+'''
+
+
+def test_the_workspace_file_exports_and_applies(env, tmp_path):
+    c = client(env)
+    applied, summary = cli.projects_apply(c, WORKSPACE, key=cli.WORKSPACE)
+    assert applied.startswith("# mb: workspace revision ") and "# Teams and their sprints" in applied
+    assert cli.projects_export(c, cli.WORKSPACE) == applied
+    # a project on the team can name its sprints, which the cadence makes
+    text = FILE.replace('owner = "@james"\n', 'owner = "@james"\nteam = "mb"\n', 1).replace(
+        'needs = ["spec"]', 'needs = ["spec"]\nsprint = "Sprint 2"')
+    cli.projects_apply(c, text)
+    assert env["client"].get("/v1/workspaces/ws_1/items/MB-3", headers=env["james"]).json()["sprint"] == "Sprint 2"
+    # `mb projects apply projects.toml` reads the file as the workspace file; mistakes keep their lines
+    f = tmp_path / "projects.toml"
+    f.write_text(applied.replace('title = "Message Board"', 'title = "Message Board"\nlead = 3'))
+    with pytest.raises(SystemExit) as e:
+        cli.projects_apply(c, f.read_text(), key=cli.WORKSPACE)
+    assert "line 5, column 1: unknown field 'lead'" in str(e.value)

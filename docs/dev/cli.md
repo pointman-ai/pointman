@@ -205,6 +205,9 @@ Projects as TOML files ([projects.md](projects.md), section 2).
   `--force` lets the file win, with no revision check and nothing dropped.
 - **check** reads files without a server, for CI and pre-commit. `projects.toml` is read as the
   workspace file.
+- **The workspace file** (teams, their sprint cadence, initiatives, kinds): `mb projects export workspace`,
+  and `apply` of a file named `projects.toml`, or one whose first line says `# mb: workspace`. Owners and admins
+  only.
 - It needs a person's or agent's token (`--token` or `$MB_TOKEN`), because nodes don't read
   projects. Core is `--server`, `$MB_SERVER`, or this machine's `agent.toml`.
 

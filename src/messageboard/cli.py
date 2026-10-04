@@ -723,19 +723,28 @@ class ProjectsClient:
         return self._workspace
 
 
-# the first line of an exported file: which project and revision it is, for `mb projects apply`
-_REVISION_LINE = re.compile(r"^# mb: ([A-Z][A-Z0-9]{1,9}) revision (\d+)\b.*\n?")
+# the first line of an exported file: which project (or the workspace) and revision it is, for
+# `mb projects apply`
+_REVISION_LINE = re.compile(r"^# mb: ([A-Z][A-Z0-9]{1,9}|workspace) revision (\d+)\b.*\n?")
+WORKSPACE = "workspace"
 
 
 def _with_revision(key: str, revision: int, text: str) -> str:
     return f"# mb: {key} revision {revision} (mb projects apply sends it back; keep this line)\n{text}"
 
 
+def _file_url(client: ProjectsClient, key: str) -> str:
+    if key == WORKSPACE:
+        return f"/v1/workspaces/{client.ws()}/projects.toml"
+    return f"/v1/workspaces/{client.ws()}/projects/{key}/toml"
+
+
 def projects_export(client: ProjectsClient, key: str) -> str:
-    status, out = client.call("GET", f"/v1/workspaces/{client.ws()}/projects/{key}/toml")
+    """A project's file, or the workspace file (key "workspace": teams, sprints, initiatives, kinds)."""
+    status, out = client.call("GET", _file_url(client, key))
     if status != 200:
         raise SystemExit(f"server: {out.get('message')}")
-    return _with_revision(out["project"], out["revision"], out["text"])
+    return _with_revision(WORKSPACE if key == WORKSPACE else out["project"], out["revision"], out["text"])
 
 
 def projects_apply(client: ProjectsClient, text: str, key: str | None = None, force: bool = False) -> tuple[str, str]:
@@ -746,16 +755,19 @@ def projects_apply(client: ProjectsClient, text: str, key: str | None = None, fo
     head = _REVISION_LINE.match(text)
     body = text[head.end():] if head else text
     shift = 1 if head else 0
+    workspace = key == WORKSPACE or bool(head and head.group(1) == WORKSPACE)
     try:
-        pf = syntax.parse_project(body)
+        if workspace:
+            syntax.parse_workspace(body)
+            key = WORKSPACE
+        else:
+            key = key or syntax.parse_project(body).project["key"]
     except syntax.ProjectFileError as e:
         raise SystemExit("\n".join(f"line {p.line + shift}, column {p.column}: {p.message}" for p in e.problems))
-    key = key or pf.project["key"]
     if head and head.group(1) != key:
         raise SystemExit(f"this file was exported from {head.group(1)}, not {key}")
     headers = {} if force or not head else {"If-Match": head.group(2)}
-    status, out = client.call("PUT", f"/v1/workspaces/{client.ws()}/projects/{key}/toml", json={"text": body},
-                              headers=headers)
+    status, out = client.call("PUT", _file_url(client, key), json={"text": body}, headers=headers)
     if status == 422:
         probs = out.get("problems") or []
         raise SystemExit("\n".join(f"line {p['line'] + shift}, column {p['column']}: {p['message']}" for p in probs)
@@ -773,7 +785,7 @@ def projects_apply(client: ProjectsClient, text: str, key: str | None = None, fo
     kinds = ", ".join(f"{n} {op}" for op, n in sorted(_count(o.get("op") for o in ops).items()))
     summary = (f"{key}: {kinds or 'nothing to change'}" + (f"; new: {made}" if made else "")
                + f" (revision {out['revision']})")
-    return _with_revision(out["project"], out["revision"], out["text"]), summary
+    return _with_revision(WORKSPACE if workspace else out["project"], out["revision"], out["text"]), summary
 
 
 def _count(xs) -> dict:
@@ -824,7 +836,8 @@ def cmd_projects(args) -> None:
     elif args.action == "export":
         if not args.files:
             raise SystemExit("mb projects export KEY [-o FILE]")
-        text = projects_export(client, args.files[0].upper())
+        key = args.files[0]
+        text = projects_export(client, WORKSPACE if key.lower() == WORKSPACE else key.upper())
         if args.output:
             Path(args.output).write_text(text)
             print(f"wrote {args.output}")
@@ -834,7 +847,8 @@ def cmd_projects(args) -> None:
         if not args.files:
             raise SystemExit("mb projects apply FILE [--force]")
         path = Path(args.files[0])
-        applied, summary = projects_apply(client, path.read_text(), force=args.force)
+        applied, summary = projects_apply(client, path.read_text(), force=args.force,
+                                          key=WORKSPACE if path.name == "projects.toml" else None)
         if not args.no_write:
             path.write_text(applied)
         print(summary)
@@ -1110,7 +1124,8 @@ def main(argv: list[str] | None = None) -> None:
 
     pj = sub.add_parser("projects", help="projects as TOML files: export, apply, check, list (docs/dev/projects.md)")
     pj.add_argument("action", choices=["export", "apply", "check", "list"])
-    pj.add_argument("files", nargs="*", help="export: a project key (MB); apply: a file; check: files")
+    pj.add_argument("files", nargs="*", help="export: a project key (MB) or 'workspace'; apply: a file "
+                                             "(projects.toml is the workspace file); check: files")
     pj.add_argument("-o", "--output", help="export: write to this file instead of stdout")
     pj.add_argument("--force", action="store_true", help="apply: let the file win (no revision check; nothing dropped)")
     pj.add_argument("--no-write", action="store_true", help="apply: don't write the applied file (refs, states) back")

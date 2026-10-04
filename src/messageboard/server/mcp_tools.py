@@ -21,7 +21,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import avatars, board, charts, db, decisions, design, github_app, node_binding, pins, sessions, spawning, splits, vault
+from . import audit, avatars, board, charts, db, decisions, design, github_app, node_binding, pins, sessions, spawning, splits, vault
 from . import search as hybrid
 from .v1 import common as v1common
 from .v1 import items as v1items
@@ -1536,8 +1536,10 @@ def build(ctx) -> MCPServer:
     # Thin over /v1's item routes (v1/items.py), so an agent and an app take the same path.
 
     def workspace_of(conn, p) -> v1common.Workspace:
+        """The caller's own workspace (audit.workspace_of: their first)."""
         row = conn.execute("""SELECT w.id, w.slug, w.name, m.role FROM workspaces w JOIN workspace_members m
-                              ON m.workspace_id = w.id AND m.member_id = ? WHERE w.id = 1""", (p.member_id,)).fetchone()
+                              ON m.workspace_id = w.id AND m.member_id = ? WHERE w.id = ?""",
+                           (p.member_id, audit.workspace_of(conn, p.member_id))).fetchone()
         if row is None:
             raise ToolError("you're not a member of this workspace")
         return v1common.Workspace(row["id"], row["slug"], row["name"], row["role"])
@@ -1637,7 +1639,8 @@ def build(ctx) -> MCPServer:
             if state:
                 move = v1call(NewMove, to=state, reason=reason, outcome=outcome)
                 m = v1call(v1items.move_item, item=ref, body=move, idempotency_key=None, w=w, p=p, c=conn)
-                moved = f" (moved {m['from_state']} → {m['to_state']}; undo: POST /v1/workspaces/ws_1/moves/{m['id']}/undo)"
+                moved = (f" (moved {m['from_state']} → {m['to_state']}; undo: "
+                         f"POST /v1/workspaces/{v1common.encode('workspace', w.id)}/moves/{m['id']}/undo)")
             now = v1call(v1items.get_item, item=ref, w=w, p=p, c=conn).model_dump()
             return f"{item_line(now)}{moved}"
 
@@ -1652,17 +1655,18 @@ def build(ctx) -> MCPServer:
             return f"# {f.project} · revision {f.revision}\n{f.text}"
 
     @mcp.tool()
-    async def edit_project(key: str, text: str, revision: int, context: Context) -> str:
+    async def edit_project(key: str, text: str, context: Context, revision: int | None = None) -> str:
         """Change a project by sending back its whole TOML file, edited (read it with read_project).
         revision: the one read_project gave, so what changed on the board since is kept rather than
-        overwritten. Add items as new [task.<slug>] tables, change fields, set a state to move one, or
-        take an item out to drop it. A new key makes a new project. Answers with the file as applied,
-        new refs filled in."""
+        overwritten (leave it out only for a new project: then the file wins and nothing is dropped).
+        Add items as new [task.<slug>] tables, change fields, set a state to move one, or take an item
+        out to drop it. A new key makes a new project. Answers with the file as applied, new refs
+        filled in."""
         async with session(context) as (conn, p, url):
             w = workspace_of(conn, p)
             body = v1call(ProjectFileIn, text=text)
             out = v1call(v1files.put_project_file, key=key, body=body, response=Response(),
-                         if_match=str(revision), w=w, p=p, c=conn)
+                         if_match=None if revision is None else str(revision), w=w, p=p, c=conn)
             out = out if isinstance(out, dict) else out.model_dump()
             ops = out.get("operations") or []
             done = ", ".join(sorted({o.get("op", "?") for o in ops})) or "nothing to change"
