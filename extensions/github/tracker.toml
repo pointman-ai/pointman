@@ -1,0 +1,192 @@
+# GitHub ⇄ the board's project items: how issues, Projects and their fields map onto the projects
+# syntax. A draft until pm's syntax spec lands (thread 2065); the format and the board's side are
+# described at the top of extensions/linear/tracker.toml. Only the GitHub sync reads this file: core's
+# registry reads extension.toml.
+#
+# A GitHub issue's state lives in two places:
+# - on the issue: open or closed, with a reason. This gives done, dropped and the outcome.
+# - on each Project (v2) it's in: that Project's Status field, whose options are free text. This
+#   gives the finer category while the issue is open.
+# A closed issue goes by the issue. An open one goes by the Status of the Project mirrored to the
+# item's board project; if several Projects are mirrored, the newest change wins.
+
+[tracker]
+tool = "github"
+version = 1
+
+# The board's words and GitHub's (James, 2065 [2093]; the board's words are pm's [2095]). The same
+# keys are in every tool's tracker.toml.
+# A board project mirrors one GitHub Project (v2): its epics and tasks are the Project's items, its
+# Status field gives their state, and its Iteration field holds the sprints. Draft issues on the
+# Project come in as tasks, and nothing on the board becomes a draft.
+[terms]
+team = "Organization"              # or a person's account, or one repo: which repos a team covers
+initiative = "Issue"               # GitHub has none: a parent issue of type Initiative if the org has one
+project = "Project"
+epic = "Issue"                     # a parent issue: see [epic]
+task = "Issue"
+subtask = "Sub-issue"
+milestone = "Milestone"            # one per repo: a project over several repos uses the same title in each
+sprint = "Iteration"
+label = "Label"
+estimate = "Effort"                # an issue field
+
+# An epic is a parent issue of type Epic where the org has that type, else one labelled "epic".
+[epic]
+issue_type = "Epic"
+label = "epic"
+
+# Task kinds are the organization's issue types (Task, Bug and Feature come with every org). Issue
+# types and issue fields are organization features: a person's repos (jamescalam/message-board) use
+# GitHub's default labels instead.
+[kinds]
+task = { issue_type = "Task" }
+bug = { issue_type = "Bug", label = "bug" }
+feature = { issue_type = "Feature", label = "enhancement" }
+
+[issue.import]
+open = { category = "backlog" }    # with no Project Status: the first state, as Linear's GitHub sync does
+completed = { category = "done", outcome = "completed" }
+not_planned = { category = "dropped", outcome = "not_planned" }
+duplicate = { category = "dropped", outcome = "duplicate" }
+closed = { category = "done", outcome = "completed" }    # closed before reasons existed (null)
+
+# A Project's Status options, by name. The defaults are the names GitHub's templates use (Todo,
+# In progress, Done; Backlog, Ready, In review in the Kanban one).
+[[status.import]]
+name = "(?i)^(triage|inbox|new)$"
+category = "triage"
+
+[[status.import]]
+name = "(?i)backlog|icebox|later"
+category = "backlog"
+
+[[status.import]]
+name = "(?i)^(todo|to do|ready|next|planned)$"
+category = "todo"
+
+[[status.import]]
+name = "(?i)review|qa|approv|verif|sign.?off"
+category = "review"
+
+[[status.import]]
+name = "(?i)hold|pause|parked"
+category = "active"
+held = true
+
+[[status.import]]
+name = "(?i)progress|doing|started|active"
+category = "active"
+
+[[status.import]]
+name = "(?i)^(done|shipped|released|complete[d]?)$"
+category = "done"
+outcome = "completed"
+
+# An option that matches nothing above keeps its name as x.github.status, and the category comes
+# from the issue (open → backlog).
+
+# Board → GitHub. done and dropped close the issue with their reason (duplicate also sends
+# duplicate_issue_id); every other category opens it, or reopens it with reason "reopened". On a
+# mirrored Project, Status takes the option with the item's state name if there is one, else the
+# first of these the Project has (names compared ignoring case). Held is a flag on the category:
+# (active, held) takes a hold option. Any other held item, or one on a Project with no hold option,
+# keeps its category's option and gets the "On hold" label.
+[issue.export]
+done = { state = "closed", state_reason = "completed" }
+dropped = { state = "closed", state_reason = "not_planned" }    # or "duplicate"
+
+[status.export]
+triage = ["Triage", "Backlog", "Todo"]
+backlog = ["Backlog", "Todo"]
+todo = ["Ready", "Todo"]
+active = ["In progress"]
+review = ["In review", "In progress"]
+held = ["On hold", "Paused"]
+done = ["Done"]
+dropped = []                       # closed as not planned; the Status isn't touched
+
+# Sprints are the iterations of the mirrored Project's Iteration field: a title, a start date and a
+# length in days. They're matched to board sprints by dates (pm [2095]). An iteration has no goal,
+# so the goal stays in x.github. Board-led, the sync adds the board's sprints to the field's
+# iteration configuration.
+[sprint]
+object = "ProjectV2IterationField"
+match = "dates"
+name = "title"
+start = "startDate"
+length_days = "duration"
+item_field = "field:Iteration"
+
+# Issue fields are organization-wide (GA July 2026). Four come preset: Priority, Effort, Start date
+# and Target date. Priority's options are matched by name.
+[priority]
+urgent = "(?i)urgent|critical|p0"
+high = "(?i)high|p1"
+normal = "(?i)medium|normal|p2"
+low = "(?i)low|p3"
+
+# Board field = GitHub field. Anything not here goes to x.github.<field> and back, untouched.
+[fields]
+title = "title"
+body = "body"                      # GitHub Markdown
+owner = "assignees:first_person"   # no accountable person on GitHub: the first assignee who's a
+                                   # person stands in (Copilot or an App can come first)
+doers = "assignees"                # people, and agents with a GitHub identity (Copilot, an App).
+                                   # A board agent has none: an agent owner or doer assigns its person
+due = "field:Target date"
+start = "field:Start date"
+estimate = "field:Effort"
+labels = "labels"
+rank = "position"                  # the item's place on the mirrored Project: items ordered by
+                                   # POSITION, moved with updateProjectV2ItemPosition (core's rank, [2098])
+parent = "parent"                  # sub-issues, nested
+in = ["project", "milestone"]
+comments = "comments"
+links = "development"              # linked branches and PRs
+
+# Typed relations. Duplicates are a close reason with the original's id, not a relation.
+[relations]
+blocks = "blocking"                # the issue_dependencies API is blocked_by / blocking
+relates = "relates_to"
+duplicates = "state_reason:duplicate"
+
+# PRs are evidence, not items: they feed "done when" rules (opened, ready for review, review
+# requested, merged, closed). Linear's PR automations do the same for its states.
+[pull_requests]
+role = "evidence"
+
+# Who's in charge (James, 2065 [2093]): the board, for our own work and open source; GitHub is the
+# copy people outside see and work in. The keys mean the same as in extensions/linear/tracker.toml.
+# - led_by = "board": the fields below are the board's. Closing or reopening on GitHub comes in as
+#   evidence (mirror.moved), so a maintainer closing an issue there still moves the item. An issue
+#   opened on GitHub by someone outside the team becomes a task in triage. Titles, bodies, labels
+#   and comments go both ways, since contributors edit their own issues.
+# - led_by = "github": every mapped field is GitHub's, for a project that's run on GitHub.
+[led_by]
+default = "board"
+
+[led_by.board]
+state = "board"
+sprint = "board"
+rank = "board"
+parent = "board"
+owner = "board"
+priority = "board"
+due = "board"
+title = "both"
+body = "both"
+labels = "both"
+comments = "both"
+relations = "both"
+opened_outside = "triage"
+
+# Webhooks come through the GitHub App (server/github_app.py). It already gets issues, issue_comment
+# and pull_request. A two-way sync also needs sub_issues, issue_dependencies, issue_relates_to and
+# projects_v2_item, plus organization Projects permission, which the org owner has to approve.
+# projects_v2_item fires for organization Projects only, so a person's own Projects are polled
+# (message-board's would be: it's under jamescalam; semantic-router is under the aurelio-labs org).
+[events]
+webhooks = ["issues", "issue_comment", "sub_issues", "issue_dependencies", "issue_relates_to",
+            "pull_request", "projects_v2_item"]
+reconcile_minutes = 15

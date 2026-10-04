@@ -13,7 +13,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from .. import audit, docs, github, github_app, github_evidence
+from .. import audit, docs, github, github_app, github_evidence, github_mirror
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, workspace
 from .conversations import visible
@@ -165,6 +165,11 @@ async def github_hook(request: Request):
                         github_evidence.record(c, event, delivery, payload, prepared)
                 except Exception:  # noqa: BLE001 - evidence mustn't cost the post
                     log.exception("github evidence failed for %s", event)
+                try:                                   # issues of board-led projects (github_mirror.py)
+                    with core_db.transaction(c):
+                        github_mirror.on_delivery(c, event, payload)
+                except Exception:  # noqa: BLE001 - nor must the mirror
+                    log.exception("github mirror failed for %s", event)
             return posted
         finally:
             c.close()
