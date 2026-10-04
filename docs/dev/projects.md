@@ -51,7 +51,7 @@ later through its own kinds ([section 8](#8--later-creative-kinds)).
 | Level | What it is | Holds |
 |---|---|---|
 | `initiative` | A long-running goal across projects ("Engine before apps") | projects |
-| `project` | A body of work with an outcome, an owner and a key (`MB`) | epics, tasks, milestones |
+| `project` | A body of work with a goal, an owner and a key (`MB`) | epics, tasks, milestones |
 | `epic` | A large piece of a project, finished as a whole. A **sub-epic** is an epic whose parent is an epic. | sub-epics, tasks |
 | `task` | One piece of work. A **subtask** is a task whose parent is a task. | subtasks |
 
@@ -83,6 +83,7 @@ too: "Sprint 41" is "Sprint 41" in GitHub's iteration field and in Linear's cycl
 | `body` | Markdown. |
 | `state` | A state name from the kind ("In review"). Leave it out and the board owns it. |
 | `outcome` | Only when closed: `completed`, `not_planned` or `duplicate`. |
+| `goal` | Projects only: what the project is for, in a line. (`outcome` is only ever how something closed.) |
 | `held` | A pause a person sets on purpose: `held = "waiting for the sponsor brief"`. |
 | `owner` | One member, a person or **an agent**, accountable for it. |
 | `doers` | Members doing the work, people or agents. |
@@ -167,7 +168,7 @@ title = "Message Board"
 owner = "@james"
 team = "mb"
 initiative = "engine-first"
-outcome = "People and their agents run their work from one board"
+goal = "People and their agents run their work from one board"
 links = ["https://github.com/jamescalam/message-board"]
 
 [project.github]
@@ -268,7 +269,7 @@ x.linear.estimate_scale = "fibonacci"
 - **The canonical form is JSON** (the API). TOML is a view of it: parsing gives operations, and
   rendering gives the file back. Tests check the round trip both ways.
 - **The code:** `src/messageboard/projects/` is pure, with no database or routes. It has
-  `parse_project`, `parse_workspace`, `render_project` (tomlkit, comments kept), `diff` (three-way,
+  `parse_project`, `parse_workspace`, `render_project` and `render_workspace` (tomlkit, comments kept), `diff` (three-way,
   into create, update, move and drop operations, plus conflicts) and the words in `model.py`. The
   tests are in `tests/test_projects_syntax.py`, and they parse this page's own TOML examples so the
   spec and the code can't drift apart.
