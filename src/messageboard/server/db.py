@@ -920,6 +920,12 @@ def migrate_workspaces(conn) -> None:
                         UPDATE workspaces SET slug = new.handle, name = new.name || '''s board'
                             WHERE id = 1 AND slug = 'board' AND new.kind = 'human';
                     END""")
+    if "unlock_all" not in _columns(conn, "members"):
+        # everything the apps unlock (themes, backgrounds), for testing; owners and admins set it
+        conn.execute("ALTER TABLE members ADD COLUMN unlock_all INTEGER NOT NULL DEFAULT 0")
+        # once, for the workspace's owner, who asked to try every look (thread 649 [2061])
+        conn.execute("UPDATE members SET unlock_all = 1 WHERE id IN "
+                     "(SELECT member_id FROM workspace_members WHERE role = 'owner')")
 
 
 EVENT_DAYS = 7      # how long the event log keeps what happened (an app away longer reloads)

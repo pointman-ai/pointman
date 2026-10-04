@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from .. import audit, avatars, board, db as core_db, pairing, sessions, vault
 from .common import FAILED_AUTH, ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, person, workspace
 from .models import (AppOut, AuditOut, MachineDecision, MachineKeyOut, MeChanges, MeOut, MemberOut, NodeOut,
-                     NewPairing, NodePublishingOut, Page, Pair, Paired, PairingOut, ProgressOut, SessionOut, StatusCountsOut, StatusOut, PublishingFailureOut, PublishingJobOut,
+                     MemberChanges, NewPairing, NodePublishingOut, Page, Pair, Paired, PairingOut, ProgressOut, SessionOut, StatusCountsOut, StatusOut, PublishingFailureOut, PublishingJobOut,
                      PushDevice, PushRegistered, WorkspaceOut)
 
 router = APIRouter()
@@ -137,7 +137,9 @@ def my_progress(tz: int = Query(0, ge=-840, le=840, description="minutes east of
     answered = c.execute(f"""SELECT COUNT(*) FROM messages WHERE author_id = ? AND deleted = 0
                              AND {core_db.json_text('meta', 'answer.to')} IS NOT NULL""", (p.member_id,)).fetchone()[0]
     posts = c.execute("SELECT COUNT(*) FROM messages WHERE author_id = ? AND deleted = 0", (p.member_id,)).fetchone()[0]
-    return ProgressOut(days_on_board=len(days), days_in_a_row=streak, decisions_answered=answered, posts=posts)
+    unlock = c.execute("SELECT unlock_all FROM members WHERE id = ?", (p.member_id,)).fetchone()[0]
+    return ProgressOut(days_on_board=len(days), days_in_a_row=streak, decisions_answered=answered, posts=posts,
+                       unlock_all=bool(unlock))
 
 
 @router.get("/workspaces/{ws}/status", response_model=StatusOut, tags=["workspaces"])
@@ -222,6 +224,21 @@ def member_row(c: sqlite3.Connection, x, w: Workspace, handle: str) -> MemberOut
     if row is None:
         raise not_found("member")
     return members_out(c, x, w, [row])[0]
+
+
+@router.patch("/workspaces/{ws}/members/{handle}", response_model=MemberOut, tags=["workspaces"])
+def edit_member(handle: str, body: MemberChanges, request: Request, w: Workspace = Depends(workspace),
+                p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+    """Change a member: open everything the apps unlock for them (testing). Owners and admins, through
+    an app; audited."""
+    if w.role not in ("owner", "admin"):
+        raise ApiError(403, "forbidden", "a workspace's owners and admins change its members")
+    m = member_row(c, request.app.state.ctx, w, handle)
+    if body.unlock_all is not None:
+        with core_db.transaction(c):
+            c.execute("UPDATE members SET unlock_all = ? WHERE id = ?", (int(body.unlock_all), decode("member", m.id)))
+            audit.by(c, p, "member.unlock_all", m.id, {"handle": m.handle, "on": body.unlock_all}, w.id)
+    return member_row(c, request.app.state.ctx, w, handle)
 
 
 @router.get("/workspaces/{ws}/members", response_model=list[MemberOut], tags=["workspaces"])

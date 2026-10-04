@@ -816,6 +816,8 @@ class ProgressOut(BaseModel):
     posts: int
     invite_url: str | None = Field(None, description="your invite link: none until sign-in is decided")
     joined: int = Field(0, description="people who joined through your link")
+    unlock_all: bool = Field(False, description="everything that unlocks is open to you (for testing; set by an "
+                                                "owner or admin)")
 
 
 class StatusCountsOut(BaseModel):
@@ -834,6 +836,10 @@ class StatusOut(BaseModel):
     database: str = Field(description="sqlite | postgres")
     time: str
     counts: StatusCountsOut
+
+
+class MemberChanges(BaseModel):
+    unlock_all: bool | None = Field(None, description="open everything the apps unlock, for testing")
 
 
 EventOut.model_rebuild()

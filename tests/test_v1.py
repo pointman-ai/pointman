@@ -1082,3 +1082,16 @@ def test_browsing_a_machines_folders(env):
     inner = {e["name"]: e for e in c.get("/v1/workspaces/ws_1/folders", params={"path": "renders"},
                                          headers=james).json()["entries"]}
     assert inner["b.mov"]["dir"] is False and inner["b.mov"]["size"] == 20 and inner["loft"]["dir"]
+
+
+def test_unlocking_everything_for_testing(env):
+    c, james, scene = env["client"], env["james"], env["scene"]
+    assert c.get("/v1/me/progress", headers=james).json()["unlock_all"] is False
+    # only an owner or admin, through an app, opens it for someone (themselves included); audited
+    assert c.patch("/v1/workspaces/ws_1/members/james", json={"unlock_all": True}, headers=scene).status_code == 403
+    olive = make_token(env["data"], "olive", "member", "human")
+    assert c.patch("/v1/workspaces/ws_1/members/olive", json={"unlock_all": True}, headers=olive).status_code == 403
+    assert c.patch("/v1/workspaces/ws_1/members/james", json={"unlock_all": True}, headers=james).status_code == 200
+    assert c.get("/v1/me/progress", headers=james).json()["unlock_all"] is True
+    assert c.get("/v1/me/progress", headers=olive).json()["unlock_all"] is False
+    assert c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"][0]["action"] == "member.unlock_all"

@@ -413,7 +413,8 @@ CREATE TABLE IF NOT EXISTS members (
     spawned_by bigint REFERENCES members(id),
     spawned_machine text,
     despawned_at double precision,
-    wake_machine text
+    wake_machine text,
+    unlock_all integer NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX IF NOT EXISTS members_session ON members(session_id) WHERE session_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS projects (
@@ -913,6 +914,7 @@ CREATE TABLE IF NOT EXISTS github_states (
 -- columns added after a table was first made, for databases made before them (a column goes in its
 -- table above, in SQLite's order, and here)
 ALTER TABLE uploads ADD COLUMN IF NOT EXISTS workspace_id bigint;
+ALTER TABLE members ADD COLUMN IF NOT EXISTS unlock_all integer NOT NULL DEFAULT 0;
 ALTER TABLE vault_items ADD COLUMN IF NOT EXISTS workspace_id bigint NOT NULL DEFAULT 1;
 ALTER TABLE requests ADD COLUMN IF NOT EXISTS workspace_id bigint NOT NULL DEFAULT 1;
 ALTER TABLE requests ADD COLUMN IF NOT EXISTS parent_id bigint;
