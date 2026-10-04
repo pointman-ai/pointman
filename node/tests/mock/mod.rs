@@ -1,5 +1,5 @@
 //! A small stand-in for core's `/v1/stream`, for tests: it checks the token, answers `hello`, answers
-//! calls the way core would (`/mcp` as JSON-RPC, `PATCH /api/requests/{id}`), and tells the test
+//! calls the way core would (`/mcp` as JSON-RPC, `PATCH /v1/node/requests/{id}`), and tells the test
 //! everything it sees. The test can send frames, close the connection, or make core go silent.
 
 #![allow(dead_code)]
@@ -45,7 +45,7 @@ pub struct Opts {
     pub token: String,
     pub ping: f64,
     pub refuse_hello: bool,
-    /// Never answer the first `PATCH /api/requests/...` (as if the stream dropped before the reply).
+    /// Never answer the first `PATCH /v1/node/requests/...` (as if the stream dropped before the reply).
     pub hang_first_patch: Arc<AtomicBool>,
     /// The vault's side of core: machines' keys (all approved) and the seals it keeps.
     pub vault: Arc<Mutex<MockVault>>,
@@ -240,7 +240,9 @@ async fn connection(
 
 /// What core would answer a call with: (delay, status, body), or None to never answer.
 fn answer(call: &Value, vault: &Mutex<MockVault>) -> Option<(Duration, u16, Value)> {
+    // core serves a node's routes at /v1/node/X and (until it goes) /api/X, with the same handlers
     let path = call["path"].as_str().unwrap_or("");
+    let path = &path.strip_prefix("/v1/node/").map_or_else(|| path.to_string(), |rest| format!("/api/{rest}"));
     let method = call["method"].as_str().unwrap_or("");
     let body = &call["body"];
     if path.starts_with("/api/agent/") {

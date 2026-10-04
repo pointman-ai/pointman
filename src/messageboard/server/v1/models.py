@@ -867,6 +867,7 @@ class ItemOut(BaseModel):
     kind's `state`, its fixed `category`, and an `outcome` once closed."""
     id: str = Field(examples=["item_412"], description="stable; refs can change")
     ref: str | None = Field(None, examples=["MB-14"], description="its global key (a project's is its key, MB)")
+    slug: str | None = Field(None, examples=["core-model"], description="its name in its file")
     level: str = Field(description="initiative | project | epic | task")
     kind: str = Field(examples=["bug"])
     title: str
@@ -876,6 +877,8 @@ class ItemOut(BaseModel):
     outcome: str | None = Field(None, description="once closed: completed | not_planned | duplicate")
     held: str | None = Field(None, description="paused on purpose, and why")
     owner: str | None = Field(None, description="who's accountable (handle): a person or an agent")
+    lead: str | None = Field(None, description="a project's lead (handle)")
+    team: str | None = Field(None, description="a project's team")
     doers: list[str] = []
     reviewers: list[str] = []
     parent: str | None = Field(None, description="the item it's under (id)")
@@ -916,6 +919,8 @@ class NewItem(BaseModel):
     slug: str | None = Field(None, max_length=64)
     body: str | None = Field(None, max_length=100_000)
     owner: str | None = Field(None, description="handle")
+    lead: str | None = Field(None, description="a project's lead (handle)")
+    team: str | None = None
     doers: list[str] = []
     reviewers: list[str] = []
     needs: list[str] = []
@@ -939,9 +944,12 @@ class ItemChanges(BaseModel):
     """Only what's sent changes; null clears. State changes by a move, never here."""
     title: str | None = Field(None, min_length=1, max_length=300)
     kind: str | None = None
+    slug: str | None = Field(None, max_length=64)
     body: str | None = Field(None, max_length=100_000)
     parent: str | None = None
     owner: str | None = None
+    lead: str | None = None
+    team: str | None = None
     doers: list[str] | None = None
     reviewers: list[str] | None = None
     needs: list[str] | None = None
@@ -1011,6 +1019,8 @@ class MilestoneOut(BaseModel):
     title: str
     target: str | None = None
     deadline: str | None = None
+    why: str | None = None
+    body: str | None = None
 
 
 class NewMilestone(BaseModel):
@@ -1019,6 +1029,8 @@ class NewMilestone(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     target: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     deadline: str | None = Field(None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    why: str | None = Field(None, max_length=2000)
+    body: str | None = Field(None, max_length=100_000)
 
 
 EventOut.model_rebuild()

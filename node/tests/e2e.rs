@@ -60,7 +60,7 @@ async fn hello_then_ping_jobs_are_done_and_reported() {
 
     ctl.send(Ctl::Send(json!({"t": "command", "id": 412, "kind": "node_ping", "params": {}, "machine": "studio"})))
         .unwrap();
-    let patch = core.call(5.0, |f| f["path"] == "/api/requests/412").await.expect("a report");
+    let patch = core.call(5.0, |f| f["path"] == "/v1/node/requests/412").await.expect("a report");
     assert_eq!(patch["method"], "PATCH");
     assert_eq!(patch["body"]["status"], "done");
     assert_eq!(patch["body"]["message"], "pong from testnode");
@@ -69,7 +69,7 @@ async fn hello_then_ping_jobs_are_done_and_reported() {
     assert_eq!(patch["headers"], json!({}), "a report uses the stream's own token");
 
     ctl.send(Ctl::Send(json!({"t": "command", "id": 413, "kind": "resolve_render", "params": {}}))).unwrap();
-    let patch = core.call(5.0, |f| f["path"] == "/api/requests/413").await.expect("a report");
+    let patch = core.call(5.0, |f| f["path"] == "/v1/node/requests/413").await.expect("a report");
     assert_eq!(patch["body"]["status"], "failed");
     assert!(patch["body"]["message"].as_str().unwrap().contains("resolve_render"));
 
@@ -77,7 +77,7 @@ async fn hello_then_ping_jobs_are_done_and_reported() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     let log = node.log_text();
     assert!(!log.contains(TOKEN), "the token leaked into the log:\n{log}");
-    assert!(log.contains("PATCH /api/requests/412 200"), "{log}");
+    assert!(log.contains("PATCH /v1/node/requests/412 200"), "{log}");
 }
 
 /// Only the kinds the node said it takes run: a node started with node_ping alone never runs a
@@ -93,18 +93,18 @@ async fn undeclared_kinds_are_refused_and_never_run() {
     ctl.send(Ctl::Send(json!({"t": "command", "id": 61, "kind": "secret_read", "params": share}))).unwrap();
     ctl.send(Ctl::Send(json!({"t": "command", "id": 62, "kind": "agent.wake", "params": {"run_id": 1}}))).unwrap();
     for (id, kind) in [(61, "secret_read"), (62, "agent.wake")] {
-        let patch = core.call(5.0, |f| f["path"] == format!("/api/requests/{id}")).await.expect("a report");
+        let patch = core.call(5.0, |f| f["path"] == format!("/v1/node/requests/{id}")).await.expect("a report");
         assert_eq!(patch["body"]["status"], "failed");
         assert!(patch["body"]["message"].as_str().unwrap().contains(&format!("doesn't take {kind} jobs")), "{patch}");
     }
     // nothing of the job ran: no machine keys asked for, no run touched
     let more = core
-        .call(1.0, |f| f["path"].as_str().is_some_and(|p| p.starts_with("/api/agent") || p.starts_with("/api/runs")))
+        .call(1.0, |f| f["path"].as_str().is_some_and(|p| p.starts_with("/v1/node/agent") || p.starts_with("/v1/node/runs")))
         .await;
     assert!(more.is_none(), "{more:?}");
     // what it does take still runs
     ctl.send(Ctl::Send(json!({"t": "command", "id": 63, "kind": "node_ping", "params": {}}))).unwrap();
-    let patch = core.call(5.0, |f| f["path"] == "/api/requests/63").await.unwrap();
+    let patch = core.call(5.0, |f| f["path"] == "/v1/node/requests/63").await.unwrap();
     assert_eq!(patch["body"]["status"], "done");
     assert!(node.log_text().contains("refused: this node doesn't take secret_read jobs"));
 }
@@ -126,7 +126,7 @@ async fn a_command_sent_again_after_a_reconnect_is_not_run_twice() {
     let (c1, _, _, ctl) = core.hello(5.0).await.unwrap();
     let cmd = json!({"t": "command", "id": 7, "kind": "node_ping", "params": {}, "machine": null});
     ctl.send(Ctl::Send(cmd.clone())).unwrap();
-    core.call(5.0, |f| f["path"] == "/api/requests/7").await.expect("the first report");
+    core.call(5.0, |f| f["path"] == "/v1/node/requests/7").await.expect("the first report");
     tokio::time::sleep(Duration::from_millis(200)).await; // its reply lands before core goes
 
     // core restarts: the node reconnects and says hello again, and core sends the command again
@@ -144,7 +144,7 @@ async fn a_command_sent_again_after_a_reconnect_is_not_run_twice() {
         None::<()>
     })
     .await;
-    assert_eq!(paths, ["/api/requests/8"], "command 7 must not run again");
+    assert_eq!(paths, ["/v1/node/requests/8"], "command 7 must not run again");
     let log = node.log_text();
     assert!(log.contains("command 7 (node_ping) again"), "{log}");
     assert_eq!(log.matches("command 7 (node_ping) done").count(), 1, "{log}");
@@ -159,18 +159,18 @@ async fn a_cancelled_job_is_stopped_and_reported() {
     ctl.send(Ctl::Send(json!({"t": "command", "id": 31, "kind": "node_ping", "params": {"delay_ms": 1500}}))).unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
     ctl.send(Ctl::Send(json!({"t": "cancel", "id": 31}))).unwrap();
-    let patch = core.call(2.0, |f| f["path"] == "/api/requests/31").await.expect("a report");
+    let patch = core.call(2.0, |f| f["path"] == "/v1/node/requests/31").await.expect("a report");
     assert_eq!(patch["body"]["status"], "cancelled");
     assert_eq!(patch["body"]["message"], "cancelled; stopped on testnode");
     // stopped: it never reports done
-    assert!(core.call(2.0, |f| f["path"] == "/api/requests/31").await.is_none());
+    assert!(core.call(2.0, |f| f["path"] == "/v1/node/requests/31").await.is_none());
 
     // a cancel for a job that already finished sends nothing
     ctl.send(Ctl::Send(json!({"t": "command", "id": 32, "kind": "node_ping", "params": {}}))).unwrap();
-    let done = core.call(2.0, |f| f["path"] == "/api/requests/32").await.unwrap();
+    let done = core.call(2.0, |f| f["path"] == "/v1/node/requests/32").await.unwrap();
     assert_eq!(done["body"]["status"], "done");
     ctl.send(Ctl::Send(json!({"t": "cancel", "id": 32}))).unwrap();
-    assert!(core.call(1.0, |f| f["path"] == "/api/requests/32").await.is_none());
+    assert!(core.call(1.0, |f| f["path"] == "/v1/node/requests/32").await.is_none());
     let log = node.log_text();
     assert!(log.contains("command 31 cancelled: stopped"), "{log}");
     assert!(log.contains("command 32 cancelled, but it isn't running here"), "{log}");
@@ -248,7 +248,7 @@ async fn vault_jobs_share_and_save_without_saying_a_value() {
     let (_, hello, _, ctl) = core.hello(5.0).await.unwrap();
     assert_eq!(hello["machine"], "studio");
     // the key goes to core first, as the Python node sends it
-    let put = core.call(5.0, |f| f["path"] == "/api/agent/machine-key").await.expect("the machine key");
+    let put = core.call(5.0, |f| f["path"] == "/v1/node/agent/machine-key").await.expect("the machine key");
     assert_eq!(put["method"], "PUT");
     assert_eq!(put["body"]["machine"], "studio");
     assert_eq!(put["body"]["opens"], json!(["v1", "age"]));
@@ -256,7 +256,7 @@ async fn vault_jobs_share_and_save_without_saying_a_value() {
 
     let share = json!({"secret_id": 5, "path": "~/a/.env", "keys": ["OPENAI_API_KEY"], "machines": ["studio"]});
     ctl.send(Ctl::Send(json!({"t": "command", "id": 51, "kind": "secret_read", "params": share}))).unwrap();
-    let done = core.call(5.0, |f| f["path"] == "/api/requests/51").await.expect("a report");
+    let done = core.call(5.0, |f| f["path"] == "/v1/node/requests/51").await.expect("a report");
     assert_eq!(
         done["body"],
         json!({"status": "done", "message": "Shared OPENAI_API_KEY", "progress": 100, "result": {"message_id": 99}})
@@ -265,7 +265,7 @@ async fn vault_jobs_share_and_save_without_saying_a_value() {
 
     let save = json!({"secret_id": 5, "path": "~/b"});
     ctl.send(Ctl::Send(json!({"t": "command", "id": 52, "kind": "secret_save", "params": save}))).unwrap();
-    let done = core.call(5.0, |f| f["path"] == "/api/requests/52").await.expect("a report");
+    let done = core.call(5.0, |f| f["path"] == "/v1/node/requests/52").await.expect("a report");
     assert_eq!(done["body"]["status"], "done", "{done}");
     assert!(done["body"]["message"].as_str().unwrap().contains("added OPENAI_API_KEY"));
     assert_eq!(std::fs::read_to_string(home.join("b/.env")).unwrap(), format!("EXISTING=1\nOPENAI_API_KEY={VALUE}\n"));
@@ -274,13 +274,13 @@ async fn vault_jobs_share_and_save_without_saying_a_value() {
     // nothing leaves home; and a secret not sealed for this machine fails, saying why
     let out = json!({"secret_id": 5, "path": "/etc/stolen"});
     ctl.send(Ctl::Send(json!({"t": "command", "id": 53, "kind": "secret_save", "params": out}))).unwrap();
-    let failed = core.call(5.0, |f| f["path"] == "/api/requests/53").await.unwrap();
+    let failed = core.call(5.0, |f| f["path"] == "/v1/node/requests/53").await.unwrap();
     assert_eq!(failed["body"]["status"], "failed");
     assert!(failed["body"]["message"].as_str().unwrap().contains("isn't under"), "{failed}");
     assert!(failed["body"].get("progress").is_none());
     let other = json!({"secret_id": 6, "path": "~/b"});
     ctl.send(Ctl::Send(json!({"t": "command", "id": 54, "kind": "secret_save", "params": other}))).unwrap();
-    let failed = core.call(5.0, |f| f["path"] == "/api/requests/54").await.unwrap();
+    let failed = core.call(5.0, |f| f["path"] == "/v1/node/requests/54").await.unwrap();
     assert!(failed["body"]["message"].as_str().unwrap().contains("404"), "{failed}");
 
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -300,18 +300,18 @@ async fn a_lost_report_is_sent_again_but_the_job_is_not_redone() {
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     let cmd = json!({"t": "command", "id": 21, "kind": "node_ping", "params": {}});
     ctl.send(Ctl::Send(cmd.clone())).unwrap();
-    core.call(5.0, |f| f["path"] == "/api/requests/21").await.expect("the report (never answered)");
+    core.call(5.0, |f| f["path"] == "/v1/node/requests/21").await.expect("the report (never answered)");
     // the stream drops before core answers it; core still has the job as running, so sends it again
     ctl.send(Ctl::Close).unwrap();
     let (_, _, _, ctl) = core.hello(5.0).await.expect("hello again");
     ctl.send(Ctl::Send(cmd)).unwrap();
-    let again = core.call(5.0, |f| f["path"] == "/api/requests/21").await.expect("the report, sent again");
+    let again = core.call(5.0, |f| f["path"] == "/v1/node/requests/21").await.expect("the report, sent again");
     assert_eq!(again["body"]["status"], "done");
     tokio::time::sleep(Duration::from_millis(200)).await;
     let log = node.log_text();
     assert_eq!(log.matches("command 21 (node_ping) done").count(), 1, "{log}");
     assert!(log.contains("command 21 (node_ping) again"), "{log}");
-    assert!(log.contains("PATCH /api/requests/21 200"), "{log}");
+    assert!(log.contains("PATCH /v1/node/requests/21 200"), "{log}");
 }
 
 #[tokio::test]

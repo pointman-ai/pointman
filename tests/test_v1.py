@@ -1188,6 +1188,20 @@ def test_projects_items_moves_and_rank(env):
                                          "doers": ["scene"], "needs": [epic["ref"]], "priority": "high",
                                          "labels": ["core"]}, headers=scene).json()
     assert (epic["ref"], task["ref"]) == ("MB-1", "MB-2")
+    # each has a slug for its file, from its title and free in its project; a given one must be free
+    assert (mb["slug"], epic["slug"], task["slug"]) == ("message-board", "projects", "core-model")
+    again = c.post(f"{base}/items", json={"level": "task", "title": "Core model!", "parent": "MB"}, headers=james).json()
+    assert again["slug"] == "core-model-2"
+    assert c.post(f"{base}/items", json={"level": "task", "title": "x", "parent": "MB", "slug": "projects"},
+                  headers=james).status_code == 400
+    assert c.patch(f"{base}/items/{again['ref']}", json={"slug": "core-model"}, headers=james).status_code == 400
+    assert c.delete(f"{base}/items/{again['ref']}", headers=james).status_code == 204
+    # a project's lead and team; keys are 2-10 characters (as pm's parser has them); initiatives can be Planned
+    it = c.patch(f"{base}/items/MB", json={"lead": "scene", "team": "board"}, headers=james).json()
+    assert (it["lead"], it["team"], it["owner"]) == ("scene", "board", None)
+    assert c.post(f"{base}/items", json={"level": "project", "title": "X", "key": "X"}, headers=james).status_code == 400
+    ini = c.post(f"{base}/items", json={"level": "initiative", "title": "Ship", "state": "Planned"}, headers=james)
+    assert ini.status_code == 201 and ini.json()["category"] == "todo"
     assert task["project"] == "MB" and task["parent"] == epic["id"] and task["doers"] == ["scene"]
     assert task["done_when"] == ["pr.merged"] and task["needs"] == ["MB-1"]
     assert task["attention"] == ["blocked"] and not task["ready"]
@@ -1239,8 +1253,8 @@ def test_projects_items_moves_and_rank(env):
     c.post(f"{base}/items/MB/rank", json={"after": "MB-2"}, headers=james)
     order = [i["ref"] for i in c.get(f"{base}/items", params={"project": "MB"}, headers=james).json()["items"]]
     assert order == ["ALA-1893", "MB-1", "MB-2", "MB"]
-    page = c.get(f"{base}/items", params={"limit": 2}, headers=james).json()
-    rest = c.get(f"{base}/items", params={"limit": 2, "after": page["next"]}, headers=james).json()
+    page = c.get(f"{base}/items", params={"limit": 2, "project": "MB"}, headers=james).json()
+    rest = c.get(f"{base}/items", params={"limit": 2, "project": "MB", "after": page["next"]}, headers=james).json()
     assert [i["ref"] for i in page["items"] + rest["items"]] == order and rest["next"] is None
     assert [i["ref"] for i in c.get(f"{base}/items", params={"doer": "scene"}, headers=james).json()["items"]] == ["MB-2"]
     assert [i["ref"] for i in c.get(f"{base}/items", params={"mine": True, "level": "epic"},
@@ -1253,6 +1267,11 @@ def test_projects_items_moves_and_rank(env):
     m = c.post(f"{base}/milestones", json={"project": "MB", "slug": "v1", "title": "v1", "target": "2026-11-01"},
                headers=james)
     assert m.status_code == 201 and m.json()["project"] == "MB"
+    # (filtered, on Postgres too: a parameter only compared with NULL has no type there)
+    assert [x["name"] for x in c.get(f"{base}/sprints", params={"team": "board"}, headers=james).json()] == ["S1"]
+    assert c.get(f"{base}/sprints", params={"team": "other"}, headers=james).json() == []
+    assert [x["slug"] for x in c.get(f"{base}/milestones", params={"project": "MB"}, headers=james).json()] == ["v1"]
+    assert [x["slug"] for x in c.get(f"{base}/milestones", headers=james).json()] == ["v1"]
     it = c.patch(f"{base}/items/MB-2", json={"sprint": "S1", "milestone": "v1"}, headers=james).json()
     assert (it["sprint"], it["milestone"]) == ("S1", "v1")
     assert [i["ref"] for i in c.get(f"{base}/items", params={"milestone": "v1"}, headers=james).json()["items"]] == ["MB-2"]

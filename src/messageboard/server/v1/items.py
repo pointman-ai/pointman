@@ -91,9 +91,9 @@ def items_out(c: sqlite3.Connection, rows: list[dict]) -> list[ItemOut]:
                            LEFT JOIN items t ON t.id = l.target_id WHERE l.item_id IN ({marks(ids)}) ORDER BY l.id""", ids):
         rels.setdefault(r["item_id"], {}).setdefault(r["kind"], []).append(
             r["url"] if r["kind"] == "link" else (r["ref"] or f"item_{r['tid']}"))
-    owners = {r[0]: r[1] for r in c.execute(
-        f"SELECT id, handle FROM members WHERE id IN ({marks(ids)})", [r["owner_id"] for r in rows])} \
-        if any(r["owner_id"] for r in rows) else {}
+    who = [r[k] for r in rows for k in ("owner_id", "lead_id") if r[k]]
+    owners = {r[0]: r[1] for r in c.execute(f"SELECT id, handle FROM members WHERE id IN ({marks(who)})", who)} \
+        if who else {}
     projects = {r[0]: r[1] for r in c.execute(
         f"SELECT id, ref FROM items WHERE id IN ({marks(ids)})", [r["project_id"] for r in rows])} \
         if any(r["project_id"] for r in rows) else {}
@@ -114,9 +114,9 @@ def items_out(c: sqlite3.Connection, rows: list[dict]) -> list[ItemOut]:
                 k = {"done_when": [], "stale_after": None}
         attention = pj.attention(c, r, pj.days(k.get("stale_after")))
         out.append(ItemOut(
-            id=encode("item", r["id"]), ref=r["ref"], level=r["level"], kind=r["kind"], title=r["title"], body=r["body"],
+            id=encode("item", r["id"]), ref=r["ref"], slug=r["slug"], level=r["level"], kind=r["kind"], title=r["title"], body=r["body"],
             state=r["state"], category=r["category"], outcome=r["outcome"], held=r["held"],
-            owner=owners.get(r["owner_id"]), doers=people.get(r["id"], {}).get("doer", []),
+            owner=owners.get(r["owner_id"]), lead=owners.get(r["lead_id"]), team=r["team"], doers=people.get(r["id"], {}).get("doer", []),
             reviewers=people.get(r["id"], {}).get("reviewer", []), parent=encode("item", r["parent_id"]),
             project=projects.get(r["project_id"]), sprint=sprints.get(r["sprint_id"]),
             milestone=milestones.get(r["milestone_id"]), needs=rels.get(r["id"], {}).get("needs", []),
@@ -227,6 +227,7 @@ def new_item(body: NewItem, idempotency_key: str | None = Header(None), w: Works
         iid = errors(lambda: pj.create(
             c, w.id, p.member_id, level=body.level, title=body.title, kind_name=body.kind, key=body.key, ref=body.ref,
             state=body.state, parent_id=parent, slug=body.slug, body=body.body, owner_id=member_id(c, w, body.owner),
+            lead_id=member_id(c, w, body.lead), team=body.team,
             doers=[member_id(c, w, h) for h in body.doers], reviewers=[member_id(c, w, h) for h in body.reviewers],
             needs=[item_row(c, w, n)["id"] for n in body.needs], links=body.links,
             sprint_id=sprint_id(c, w, body.sprint), milestone_id=milestone_id(c, project_id, body.milestone),
@@ -252,7 +253,7 @@ def edit_item(item: str, body: ItemChanges, if_match: str | None = Header(None),
     it = item_row(c, w, item)
     sent = body.model_fields_set
     changes = {}
-    for f in ("title", "kind", "body", "priority", "estimate", "target", "deadline", "why", "appetite", "hill", "held",
+    for f in ("title", "kind", "slug", "team", "body", "priority", "estimate", "target", "deadline", "why", "appetite", "hill", "held",
               "labels", "done_when"):
         if f in sent:
             changes[f] = getattr(body, f)
@@ -260,6 +261,8 @@ def edit_item(item: str, body: ItemChanges, if_match: str | None = Header(None),
         changes["extra"] = body.x
     if "owner" in sent:
         changes["owner_id"] = member_id(c, w, body.owner)
+    if "lead" in sent:
+        changes["lead_id"] = member_id(c, w, body.lead)
     if "parent" in sent:
         changes["parent_id"] = item_row(c, w, body.parent)["id"] if body.parent else None
     if "sprint" in sent:
@@ -344,8 +347,8 @@ def rank_item(item: str, body: RankChange, w: Workspace = Depends(workspace), p=
 @router.get("/workspaces/{ws}/sprints", response_model=list[SprintOut], tags=["projects"])
 def list_sprints(team: str | None = None, w: Workspace = Depends(workspace), p=Depends(actor),
                  c: sqlite3.Connection = Depends(conn)):
-    rows = c.execute("SELECT * FROM sprints WHERE workspace_id = ? AND (? IS NULL OR team = ?) ORDER BY start",
-                     (w.id, team, team)).fetchall()
+    rows = c.execute(f"SELECT * FROM sprints WHERE workspace_id = ? {'AND team = ?' if team else ''} ORDER BY start",
+                     (w.id, team) if team else (w.id,)).fetchall()
     return [SprintOut(id=encode("sprint", r["id"]), team=r["team"], name=r["name"], start=r["start"], finish=r["finish"])
             for r in rows]
 
@@ -366,11 +369,11 @@ def new_sprint(body: NewSprint, w: Workspace = Depends(workspace), p=Depends(act
 def list_milestones(project: str | None = None, w: Workspace = Depends(workspace), p=Depends(actor),
                     c: sqlite3.Connection = Depends(conn)):
     pid = item_row(c, w, project)["id"] if project else None
-    rows = c.execute("""SELECT m.*, i.ref FROM milestones m JOIN items i ON i.id = m.project_id
-                        WHERE m.workspace_id = ? AND (? IS NULL OR m.project_id = ?) ORDER BY m.target, m.id""",
-                     (w.id, pid, pid)).fetchall()
-    return [MilestoneOut(id=encode("milestone", r["id"]), project=r["ref"], slug=r["slug"], title=r["title"],
-                         target=r["target"], deadline=r["deadline"]) for r in rows]
+    rows = c.execute(f"""SELECT m.*, i.ref AS project_ref FROM milestones m JOIN items i ON i.id = m.project_id
+                         WHERE m.workspace_id = ? {'AND m.project_id = ?' if pid else ''} ORDER BY m.target, m.id""",
+                     (w.id, pid) if pid else (w.id,)).fetchall()
+    return [MilestoneOut(id=encode("milestone", r["id"]), project=r["project_ref"], slug=r["slug"], title=r["title"],
+                         target=r["target"], deadline=r["deadline"], why=r["why"], body=r["body"]) for r in rows]
 
 
 @router.post("/workspaces/{ws}/milestones", response_model=MilestoneOut, status_code=201, tags=["projects"])
@@ -382,8 +385,9 @@ def new_milestone(body: NewMilestone, w: Workspace = Depends(workspace), p=Depen
         raise ApiError(400, "invalid_request", "a milestone belongs to a project")
     if c.execute("SELECT 1 FROM milestones WHERE project_id = ? AND slug = ?", (proj["id"], body.slug)).fetchone():
         raise ApiError(409, "conflict", f"{proj['ref']} already has {body.slug!r}")
-    mid = c.execute("""INSERT INTO milestones (workspace_id, project_id, slug, title, target, deadline, created_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                    (w.id, proj["id"], body.slug, body.title, body.target, body.deadline, core_db.now())).fetchone()[0]
+    mid = c.execute("""INSERT INTO milestones (workspace_id, project_id, slug, title, target, deadline, why, body,
+                                              created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                    (w.id, proj["id"], body.slug, body.title, body.target, body.deadline, body.why, body.body,
+                     core_db.now())).fetchone()[0]
     return MilestoneOut(id=encode("milestone", mid), project=proj["ref"], slug=body.slug, title=body.title,
-                        target=body.target, deadline=body.deadline)
+                        target=body.target, deadline=body.deadline, why=body.why, body=body.body)

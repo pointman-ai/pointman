@@ -28,8 +28,9 @@ OPEN = ("triage", "backlog", "todo", "active", "review")
 OUTCOMES = ("completed", "not_planned", "duplicate")
 PRIORITIES = ("urgent", "high", "normal", "low")
 HILLS = ("uphill", "crest", "downhill")
-REF = re.compile(r"^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$")
+REF = re.compile(r"^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,8}$")   # pm's parser has the same (messageboard/projects)
 KEY = re.compile(r"^[A-Z][A-Z0-9]{1,9}$")
+SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 _TASK_STATES = [{"name": "Triage", "category": "triage"}, {"name": "Backlog", "category": "backlog"},
                 {"name": "Todo", "category": "todo"}, {"name": "In progress", "category": "active"},
@@ -48,8 +49,9 @@ KINDS = {
                            {"name": "Active", "category": "active"}, {"name": "Done", "category": "done"},
                            {"name": "Dropped", "category": "dropped"}]},
     "initiative": {"level": "initiative",
-                   "states": [{"name": "Proposed", "category": "triage"}, {"name": "Active", "category": "active"},
-                              {"name": "Done", "category": "done"}, {"name": "Dropped", "category": "dropped"}]},
+                   "states": [{"name": "Proposed", "category": "triage"}, {"name": "Planned", "category": "todo"},
+                              {"name": "Active", "category": "active"}, {"name": "Done", "category": "done"},
+                              {"name": "Dropped", "category": "dropped"}]},
 }
 
 SCHEMA = """
@@ -88,6 +90,8 @@ CREATE TABLE IF NOT EXISTS items (               -- initiatives, projects, epics
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL,
     closed_at REAL,
+    lead_id INTEGER,                             -- a project's lead (with its owner)
+    team TEXT,                                   -- a project's team (the workspace file's [team.<slug>])
     UNIQUE (workspace_id, ref)
 );
 CREATE INDEX IF NOT EXISTS items_project ON items(workspace_id, project_id, category);
@@ -147,7 +151,21 @@ CREATE TABLE IF NOT EXISTS milestones (
     target TEXT,
     deadline TEXT,
     created_at REAL NOT NULL,
+    why TEXT,
+    body TEXT,
+    ref TEXT,                                    -- its leading tool's id
+    extra TEXT,                                  -- JSON: x.<tool>.*
     UNIQUE (project_id, slug)
+);
+CREATE TABLE IF NOT EXISTS project_files (       -- each project file core served or took, as items: the base
+    id INTEGER PRIMARY KEY,                      -- an edit to it is diffed against (If-Match: its revision)
+    workspace_id INTEGER NOT NULL,
+    project_id INTEGER NOT NULL,                 -- 0: the workspace file
+    revision INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    items TEXT NOT NULL,                         -- JSON: {project, mirrors, milestones, items}, canonical
+    created_at REAL NOT NULL,
+    UNIQUE (workspace_id, project_id, revision)
 );
 CREATE TABLE IF NOT EXISTS kinds (               -- a workspace's own kinds, or its changes to the built-in ones
     workspace_id INTEGER NOT NULL,
@@ -187,12 +205,21 @@ class Conflict(ProjectError):
         self.revision = revision
 
 
+ADDED = {"items": ("lead_id INTEGER", "team TEXT"),
+         "milestones": ("why TEXT", "body TEXT", "ref TEXT", "extra TEXT")}
+
+
 def migrate(db_path) -> None:
     """SQLite's tables and triggers (Postgres has them in pg.SCHEMA)."""
     conn = db.connect(db_path)
     try:
         if not db.is_postgres(conn):
             conn.executescript(SCHEMA)
+            for table, cols in ADDED.items():
+                have = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+                for col in cols:
+                    if col.split()[0] not in have:
+                        conn.execute(f"ALTER TABLE {table} ADD COLUMN {col}")
     finally:
         conn.close()
 
@@ -289,7 +316,8 @@ def rank_near(conn, item: dict, *, before: dict | None = None, after: dict | Non
 
 
 FIELDS = ("title", "body", "held", "owner_id", "priority", "estimate", "target", "deadline", "why", "appetite",
-          "hill", "labels", "done_when", "extra", "sprint_id", "milestone_id", "parent_id", "kind")
+          "hill", "labels", "done_when", "extra", "sprint_id", "milestone_id", "parent_id", "kind", "slug",
+          "lead_id", "team")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -306,6 +334,28 @@ def item(conn, workspace_id: int, key: str | int) -> dict:
     return dict(row)
 
 
+def _taken(conn, workspace_id: int, level: str, project_id: int | None, slug: str, but: int | None = None) -> bool:
+    """A slug names one item in its file: an epic or task in its project, a project or initiative in
+    the workspace."""
+    if level in ("epic", "task"):
+        row = conn.execute("""SELECT 1 FROM items WHERE project_id = ? AND level IN ('epic', 'task') AND slug = ?
+                              AND id != ?""", (project_id, slug, but or 0)).fetchone()
+    else:
+        row = conn.execute("SELECT 1 FROM items WHERE workspace_id = ? AND level = ? AND slug = ? AND id != ?",
+                           (workspace_id, level, slug, but or 0)).fetchone()
+    return row is not None
+
+
+def _slug_for(conn, workspace_id: int, level: str, project_id: int | None, title: str) -> str:
+    """A slug from the title, free in its file: "Core model" → core-model (then core-model-2…)."""
+    base = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40].strip("-") or level
+    slug, n = base, 1
+    while _taken(conn, workspace_id, level, project_id, slug):
+        n += 1
+        slug = f"{base}-{n}"
+    return slug
+
+
 def _check(conn, workspace_id: int, level: str, fields: dict) -> dict:
     """Fields as stored, or ProjectError saying which one and why."""
     out = dict(fields)
@@ -313,6 +363,8 @@ def _check(conn, workspace_id: int, level: str, fields: dict) -> dict:
         raise ProjectError(f"priority: one of {', '.join(PRIORITIES)}")
     if "hill" in out and out["hill"] not in (None, *HILLS):
         raise ProjectError(f"hill: one of {', '.join(HILLS)}")
+    if "slug" in out and (out["slug"] is None or not SLUG.match(out["slug"])):
+        raise ProjectError("slug: lowercase letters, digits, dashes and underscores (core-model)")
     for d in ("target", "deadline"):
         if out.get(d) is not None and not DATE.match(str(out[d])):
             raise ProjectError(f"{d}: a date, YYYY-MM-DD")
@@ -361,6 +413,12 @@ def create(conn, workspace_id: int, by: int | None, *, level: str, title: str, k
             ref = f"{proj['ref']}-{proj['counter'] + 1}"
     if ref and conn.execute("SELECT 1 FROM items WHERE workspace_id = ? AND ref = ?", (workspace_id, ref)).fetchone():
         raise ProjectError(f"{ref} is taken")
+    if slug is not None:
+        _check(conn, workspace_id, level, {"slug": slug})
+        if _taken(conn, workspace_id, level, project_id, slug):
+            raise ProjectError(f"slug {slug!r} is taken here")
+    else:
+        slug = _slug_for(conn, workspace_id, level, project_id, title)
     s = state_for(k, state) if state else first_state(k)
     t = db.now()
     cols = {k_: v for k_, v in fields.items() if k_ in FIELDS and k_ != "kind"}
@@ -421,6 +479,9 @@ def update(conn, it: dict, by: int | None, changes: dict, *, revision: int | Non
             raise ProjectError(f"a {changes['kind']} is a {k['level']}, not a {it['level']}")
         state_for(k, it["state"]) if any(s["name"] == it["state"] for s in k["states"]) else None
     changes = _check(conn, it["workspace_id"], it["level"], changes)
+    if changes.get("slug") and changes["slug"] != it["slug"] and \
+            _taken(conn, it["workspace_id"], it["level"], it["project_id"], changes["slug"], but=it["id"]):
+        raise ProjectError(f"slug {changes['slug']!r} is taken here")
     cols = {k_: v for k_, v in changes.items() if k_ in FIELDS}
     if cols:
         conn.execute(f"UPDATE items SET {', '.join(k_ + ' = ?' for k_ in cols)} WHERE id = ?", (*cols.values(), it["id"]))

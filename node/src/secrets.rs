@@ -4,7 +4,7 @@
 //! into the stream and runs it where blocking is fine.
 //!
 //! This machine's key is the Python node's own file (`<state>/secret.key`), so both open the same
-//! seals. Its public half goes to core once (`PUT /api/agent/machine-key`), and a person approves it
+//! seals. Its public half goes to core once (`PUT /v1/node/agent/machine-key`), and a person approves it
 //! by its fingerprint. Nothing here logs or reports a value: mb-vault's messages and errors never
 //! hold one, and the key itself is never logged.
 
@@ -96,7 +96,7 @@ impl Vault {
                     tokio::time::sleep(Duration::from_secs(1u64 << (attempt - 1).min(5)).min(Duration::from_secs(30)))
                         .await;
                 }
-                match stream.call("PUT", "/api/agent/machine-key", &Map::new(), &BTreeMap::new(), Some(&body)).await {
+                match stream.call("PUT", "/v1/node/agent/machine-key", &Map::new(), &BTreeMap::new(), Some(&body)).await {
                     Ok(r) if (200..300).contains(&r.status) => {
                         let out: Value = r.body.and_then(|b| serde_json::from_str(b.get()).ok()).unwrap_or_default();
                         if out["status"] == "approved" {
