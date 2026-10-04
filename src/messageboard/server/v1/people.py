@@ -10,7 +10,8 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 
 from .. import audit, avatars, board, db as core_db, design, vault
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, person, workspace
-from .models import (AppOut, AuditOut, MachineDecision, MachineKeyOut, MeChanges, MeOut, MemberOut, NodeOut, Page,
+from .models import (AppOut, AuditOut, MachineDecision, MachineKeyOut, MeChanges, MeOut, MemberOut, NodeOut,
+                     NodePublishingOut, Page, PublishingFailureOut, PublishingJobOut, PushDevice, PushRegistered,
                      WorkspaceOut)
 
 router = APIRouter()
@@ -81,6 +82,18 @@ def remove_avatar(request: Request, p=Depends(person), c: sqlite3.Connection = D
     return me(request, p, c)
 
 
+@router.post("/me/push", response_model=PushRegistered, tags=["you"])
+def register_push(body: PushDevice, request: Request, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+    """This phone's APNs token, so core can notify you (mentions, DMs, decisions). Sending it again
+    is the same as once."""
+    c.execute("""INSERT INTO push_devices (token, device_name, environment, member_id, created_at)
+                 VALUES (?, ?, ?, ?, ?)
+                 ON CONFLICT(token) DO UPDATE SET device_name = excluded.device_name,
+                 environment = excluded.environment, member_id = excluded.member_id""",
+              (body.token, body.device_name or p.name, body.environment, p.member_id, core_db.now()))
+    return PushRegistered(enabled=bool(request.app.state.ctx.notifier.enabled))
+
+
 @router.get("/apps", response_model=list[AppOut], tags=["you"])
 def list_apps(p=Depends(person), c: sqlite3.Connection = Depends(conn)):
     """The apps signed in as you, most recently used first."""
@@ -112,22 +125,36 @@ def get_workspace(w: Workspace = Depends(workspace)):
     return WorkspaceOut(id=encode("workspace", w.id), slug=w.slug, name=w.name, role=w.role)
 
 
-@router.get("/workspaces/{ws}/members", response_model=list[MemberOut], tags=["workspaces"])
-def list_members(request: Request, w: Workspace = Depends(workspace), c: sqlite3.Connection = Depends(conn)):
-    """People and agents in the workspace, people first, each with their role and whether they're
-    here now. Agents taken away (/despawn) aren't listed."""
-    streams = getattr(request.app.state.ctx, "streams", None)
+MEMBER_SELECT = """SELECT m.id, m.handle, m.name, m.kind, m.last_seen, m.description, m.avatar_sha, w.role
+                   FROM members m JOIN workspace_members w ON w.member_id = m.id AND w.workspace_id = ?
+                   WHERE m.despawned_at IS NULL"""
+
+
+def members_out(c: sqlite3.Connection, x, w: Workspace, rows) -> list[MemberOut]:
+    streams = getattr(x, "streams", None)
     on_stream = {a.member_id for a in streams.apps.values()} if streams else set()
     recent = core_db.now() - board.LIVE_SECONDS      # (used the board in the last 10 minutes)
     ds = design.designers(c, w.id)
     return [MemberOut(id=encode("member", r["id"]), handle=r["handle"], name=r["name"], kind=r["kind"], role=r["role"],
                       online=r["id"] in on_stream or (r["last_seen"] or 0) > recent, last_seen_at=iso(r["last_seen"]),
-                      designs=r["id"] in ds, description=r["description"], avatar_url=picture(request, r["avatar_sha"]))
-            for r in c.execute("""SELECT m.id, m.handle, m.name, m.kind, m.last_seen, m.description, m.avatar_sha, w.role
-                                  FROM members m
-                                  JOIN workspace_members w ON w.member_id = m.id AND w.workspace_id = ?
-                                  WHERE m.despawned_at IS NULL
-                                  ORDER BY m.kind = 'agent', m.handle""", (w.id,))]
+                      designs=r["id"] in ds, description=r["description"],
+                      avatar_url=x.media_url(r["avatar_sha"], "avatar.webp") if r["avatar_sha"] else None)
+            for r in rows]
+
+
+def member_row(c: sqlite3.Connection, x, w: Workspace, handle: str) -> MemberOut:
+    row = c.execute(MEMBER_SELECT + " AND m.handle = ?", (w.id, handle.lstrip("@").lower())).fetchone()
+    if row is None:
+        raise not_found("member")
+    return members_out(c, x, w, [row])[0]
+
+
+@router.get("/workspaces/{ws}/members", response_model=list[MemberOut], tags=["workspaces"])
+def list_members(request: Request, w: Workspace = Depends(workspace), c: sqlite3.Connection = Depends(conn)):
+    """People and agents in the workspace, people first, each with their role, picture, description
+    and whether they're here now. Agents taken away (/despawn) aren't listed."""
+    return members_out(c, request.app.state.ctx, w,
+                       c.execute(MEMBER_SELECT + " ORDER BY m.kind = 'agent', m.handle", (w.id,)).fetchall())
 
 
 @router.get("/workspaces/{ws}/audit", response_model=Page[AuditOut], tags=["workspaces"])
@@ -174,8 +201,24 @@ def list_nodes(request: Request, w: Workspace = Depends(workspace), c: sqlite3.C
                            last_seen_at=iso(seen), disk_free_gb=info.get("disk_free_gb"),
                            opens=[x for x in (r["opens"] or "v1").split(",") if x] if r["machine"] else [],
                            via="stream" if s else "http", kinds=list(s["kinds"]) if s else [],
-                           extensions=list(s.get("extensions") or []) if s else []))
+                           extensions=list(s.get("extensions") or []) if s else [],
+                           publishing=publishing_out(info)))
     return sorted(out, key=lambda n: (not n.online, n.name))
+
+
+def publishing_out(info: dict) -> NodePublishingOut | None:
+    """The Python node's folder-watching, from its heartbeat (none for a node that doesn't publish)."""
+    q = info.get("queue")
+    if not isinstance(q, dict) and not info.get("root"):
+        return None
+    q = q if isinstance(q, dict) else {}
+    return NodePublishingOut(
+        root=info.get("root"), waiting=q.get("waiting"), queued=q.get("queued"), published=q.get("published"),
+        failed=q.get("failed"),
+        active=[PublishingJobOut(path=j.get("path"), stage=j.get("stage"), progress=j.get("progress"),
+                                 started_at=iso(j.get("started"))) for j in q.get("active") or [] if isinstance(j, dict)],
+        failures=[PublishingFailureOut(path=f["path"], error=f.get("error"), attempts=f.get("attempts"))
+                  for f in info.get("failures") or [] if isinstance(f, dict) and f.get("path")])
 
 
 # ---------------------------------------------------------------- machines' keys (the vault)

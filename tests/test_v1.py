@@ -907,3 +907,52 @@ def test_the_thread_screen_and_profiles(env):
     assert post["author"]["avatar_url"]                     # posts show their author's picture
     assert c.delete("/v1/me/avatar", headers=james).json()["avatar_url"] is None
     assert c.patch("/v1/me", json={"description": "x"}, headers=scene).status_code == 403   # agents: set_profile
+
+
+def test_the_rest_of_what_the_apps_call(env):
+    c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
+                   if ch["name"] == "general")
+    t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Ask", "text": "hi"}, headers=scene).json()
+    reply = c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": "@james look"}, headers=scene).json()
+    # a channel read, all of it; the inbox seen up to a post
+    assert c.get("/v1/workspaces/ws_1/channels", headers=james).json()[0]["unread"] >= 1
+    assert c.post(f"/v1/workspaces/ws_1/channels/{general}/read", json={}, headers=james).status_code == 204
+    assert next(ch for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json() if ch["id"] == general)["unread"] == 0
+    assert c.post("/v1/workspaces/ws_1/inbox/seen", json={"through": reply["id"]}, headers=james).json()["unread"] == 0
+    # someone's profile, with their posts here
+    prof = c.get("/v1/workspaces/ws_1/members/scene", headers=james).json()
+    assert prof["member"]["handle"] == "scene" and prof["stats"]["posts"] == 2
+    assert [x["post"]["text"] for x in prof["posts"]] == ["@james look", "hi"] and prof["posts"][0]["thread_title"] == "Ask"
+    assert c.get("/v1/workspaces/ws_1/members/nobody", headers=james).status_code == 404
+    # the "/" commands
+    names = {cmd["name"] for cmd in c.get("/v1/workspaces/ws_1/commands", headers=james).json()}
+    assert {"spawn", "despawn", "pin"} <= names
+    # a file's posts, and deleting it (its uploader, or an owner)
+    up = upload(c, scene, png())
+    f = c.post("/v1/workspaces/ws_1/files", json={"name": "s.png", "renditions": [{"sha256": up["sha256"],
+               "name": "s.png"}]}, headers=scene).json()
+    c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"files": [f["id"]]}, headers=scene)
+    on = c.get(f"/v1/workspaces/ws_1/files/{f['id']}/posts", headers=james).json()
+    assert len(on) == 1 and on[0]["thread"]["id"] == t["id"]
+    assert c.delete(f"/v1/workspaces/ws_1/files/{f['id']}", headers=scene).status_code == 403    # an agent's token
+    assert c.delete(f"/v1/workspaces/ws_1/files/{f['id']}", headers=james).status_code == 204    # the owner
+    assert c.get(f"/v1/workspaces/ws_1/files/{f['id']}", headers=james).status_code == 404
+    # syncs, and the machine's folders to pick from
+    s = c.post("/v1/workspaces/ws_1/syncs", json={"path": "renders/loft", "thread": t["id"]}, headers=james)
+    assert s.status_code == 201 and s.json()["path"] == "renders/loft" and s.json()["thread"] == t["id"]
+    assert [x["path"] for x in c.get("/v1/workspaces/ws_1/syncs", headers=james).json()] == ["renders/loft"]
+    assert c.delete(f"/v1/workspaces/ws_1/syncs/{s.json()['id']}", headers=james).status_code == 204
+    assert c.get("/v1/workspaces/ws_1/folders", headers=james).json()["entries"] == []
+    # this phone, for pushes
+    assert "enabled" in c.post("/v1/me/push", json={"token": "a" * 64, "device_name": "iPhone"}, headers=james).json()
+    # a node's publishing, from its heartbeat
+    c.post("/api/agent/heartbeat", headers=mac, json={"info": {"hostname": "studio", "root": "/Volumes/work",
+           "queue": {"waiting": 2, "published": 40, "active": [{"path": "a.mov", "stage": "upload", "progress": 0.5}]},
+           "failures": [{"path": "b.mov", "error": "too big", "attempts": 3}]}})
+    node = c.get("/v1/workspaces/ws_1/nodes", headers=james).json()[0]
+    assert node["publishing"]["root"] == "/Volumes/work" and node["publishing"]["active"][0]["path"] == "a.mov"
+    assert node["publishing"]["failures"][0]["error"] == "too big"
+    # usage and telemetry, as /api draws them
+    assert c.get("/v1/workspaces/ws_1/usage", headers=james).status_code == 200
+    assert "panels" in c.get("/v1/workspaces/ws_1/telemetry", headers=james).json()

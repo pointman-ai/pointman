@@ -73,6 +73,32 @@ class NodeOut(BaseModel):
     via: str = Field("http", description="how it's connected: stream (the node stream) | http (today's daemon)")
     kinds: list[str] = Field([], description="the jobs it has taken over on the stream")
     extensions: list[dict] = Field([], description="its extensions on the stream: id, version, state")
+    publishing: "NodePublishingOut | None" = Field(None, description="what its folder-watching is doing (the "
+                                                                    "Python node's heartbeat)")
+
+
+class PublishingJobOut(BaseModel):
+    path: str | None = None
+    stage: str | None = None
+    progress: float | None = None
+    started_at: str | None = None
+
+
+class PublishingFailureOut(BaseModel):
+    path: str
+    error: str | None = None
+    attempts: int | None = None
+
+
+class NodePublishingOut(BaseModel):
+    """A node publishing a folder's files as they change: its queue and what failed."""
+    root: str | None = Field(None, description="the folder it watches")
+    waiting: int | None = None
+    queued: int | None = None
+    published: int | None = None
+    failed: int | None = None
+    active: list[PublishingJobOut] = []
+    failures: list[PublishingFailureOut] = []
 
 
 class AuthorOut(BaseModel):
@@ -643,8 +669,110 @@ class ThreadFileOut(BaseModel):
     timecode: float | None = Field(None, description="a note's moment, when the post is a note on a video")
 
 
+class ProfileStatsOut(BaseModel):
+    posts: int = 0
+    threads: int = 0
+    first_post_at: str | None = None
+    last_post_at: str | None = None
+    channels: list[dict] = Field([], description="where they post most: name, posts")
+
+
+class ProfilePostOut(BaseModel):
+    post: PostOut
+    thread_title: str | None = None
+    channel: str | None = Field(None, description="the channel's name (none for a DM)")
+
+
+class ProfileOut(BaseModel):
+    """Someone's profile: who they are, what they've done that you can see, and their posts, newest first."""
+    member: MemberOut
+    stats: ProfileStatsOut
+    posts: list[ProfilePostOut]
+    next: str | None = None
+
+
+class InboxSeen(BaseModel):
+    through: str = Field(description="the newest post you've seen (post id)")
+
+
+class InboxCount(BaseModel):
+    unread: int
+
+
+class ChannelRead(BaseModel):
+    through: str | None = Field(None, description="read every thread started up to this one (thread id); "
+                                                  "default: all of them")
+
+
+class CommandArgOut(BaseModel):
+    name: str
+    hint: str | None = None
+    optional: bool = False
+    rest: bool = Field(False, description="takes the rest of the line")
+    choices: list[str] | None = None
+    prefixes: list[str] | None = None
+    choices_by: dict | None = Field(None, description="choices that depend on an earlier argument: {arg, values}")
+
+
+class CommandOut(BaseModel):
+    """What typing "/" in a composer offers."""
+    name: str
+    usage: str
+    summary: str
+    args: list[CommandArgOut] = []
+
+
+class SyncItemOut(BaseModel):
+    """A folder or file on a node that's published into a thread whenever it changes."""
+    id: str = Field(examples=["sync_4"])
+    path: str
+    channel: str
+    thread: str
+    thread_title: str | None = None
+    created_by: str | None = None
+    created_at: str
+    include_existing: bool = False
+    paused: bool = False
+    last_synced_at: str | None = None
+
+
+class NewSync(BaseModel):
+    path: str = Field(min_length=1, max_length=1000, description="relative to the machine's watched folder")
+    thread: str | None = Field(None, description="post into this thread (default: a new one in `channel`)")
+    channel: str | None = None
+    title: str | None = Field(None, max_length=200, description="a new thread's title")
+    include_existing: bool = Field(False, description="publish what's there now too, not only changes")
+
+
+class FolderEntryOut(BaseModel):
+    name: str
+    path: str
+    dir: bool
+    size: int = 0
+    mtime: float = 0
+    count: int | None = Field(None, description="files inside (a folder)")
+
+
+class FolderOut(BaseModel):
+    root: str | None = Field(None, description="the machine's watched folder")
+    path: str
+    updated_at: str | None = Field(None, description="when the machine last sent its file list")
+    entries: list[FolderEntryOut] = []
+
+
+class PushDevice(BaseModel):
+    token: str = Field(min_length=8, max_length=400, description="the APNs device token")
+    device_name: str | None = Field(None, max_length=100)
+    environment: str = Field("production", pattern="^(production|development)$")
+
+
+class PushRegistered(BaseModel):
+    enabled: bool = Field(description="core can send pushes now (it has an APNs key)")
+
+
 EventOut.model_rebuild()
 EventPage.model_rebuild()
 SearchOut.model_rebuild()
 AttachedFileOut.model_rebuild()
 ChannelOut.model_rebuild()
+NodeOut.model_rebuild()

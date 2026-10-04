@@ -16,7 +16,8 @@ from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from .. import audit, board, db as core_db, decisions, pins, search as core_search, spawning
 from ..renditions import RESIZABLE
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, workspace
-from .models import (Answer, AnswerOut, AnswerResult, AttachedFileOut, AuthorOut, ChannelOut, DecisionOut, EditPost,
+from .models import (Answer, AnswerOut, AnswerResult, AttachedFileOut, AuthorOut, ChannelOut, ChannelRead, CommandArgOut,
+                     CommandOut, DecisionOut, EditPost, InboxCount, InboxSeen, ProfileOut, ProfilePostOut, ProfileStatsOut,
                      InboxItem, InboxPage, LastPostOut, NeedsYouItem, NewChannel, NewDM, NewPost, NewThread, Page, PinOut,
                      PostInThread, PostOut, PresentOut, ReactionOut, ReadThrough, RenditionOut, SearchOut, SyncOut, ThreadChanges, ThreadFileOut, ThreadOut, ThreadRef)
 
@@ -606,3 +607,72 @@ def read_thread(thr: str, body: ReadThrough | None = None, w: Workspace = Depend
     upto = decode("post", body.through) if body and body.through else None
     board.mark_thread_read(c, root["id"], p.member_id, upto)
     return Response(status_code=204)
+
+
+@router.post("/workspaces/{ws}/channels/{ch}/read", status_code=204, tags=["attention"])
+def read_channel(ch: str, body: ChannelRead | None = None, w: Workspace = Depends(workspace), p=Depends(actor),
+                 c: sqlite3.Connection = Depends(conn)):
+    """Mark a channel read: every thread in it (or every thread started up to `through`), each to its
+    newest post."""
+    channel = visible(c, w, p, decode("channel", ch))
+    upto = decode("thread", body.through) if body and body.through else None
+    with core_db.transaction(c):
+        rows = c.execute(f"""SELECT id, last_post_id FROM messages WHERE channel_id = ? AND thread_id IS NULL
+                             AND deleted = 0 {"AND id <= ?" if upto else ""}""",
+                         (channel["id"], *([upto] if upto else []))).fetchall()
+        newest = max((r["id"] for r in rows), default=None)
+        if newest:
+            board.mark_read(c, channel["id"], p.member_id, newest)
+        for r in rows:
+            board.mark_thread_read(c, r["id"], p.member_id, r["last_post_id"])
+    return Response(status_code=204)
+
+
+@router.post("/workspaces/{ws}/inbox/seen", response_model=InboxCount, tags=["attention"])
+def inbox_seen(body: InboxSeen, w: Workspace = Depends(workspace), p=Depends(actor),
+               c: sqlite3.Connection = Depends(conn)):
+    """You've seen your inbox up to this post: what's older isn't unread any more."""
+    board.advance_inbox(c, p.member_id, decode("post", body.through))
+    return InboxCount(unread=board.unread_inbox(c, p.member_id))
+
+
+@router.get("/workspaces/{ws}/members/{handle}", response_model=ProfileOut, tags=["workspaces"])
+def get_profile(handle: str, after: str | None = None, limit: int = Query(30, ge=1, le=100),
+                w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
+                x=Depends(core)):
+    """Someone's profile: who they are, what they've done that you can see, and their posts in this
+    workspace, newest first (`next` pages back)."""
+    from .people import member_row
+
+    m = member_row(c, x, w, handle)
+    before = decode("post", after) if after else None
+    chans = {r["id"]: r for r in c.execute("SELECT id, name, kind FROM channels WHERE workspace_id = ?", (w.id,))}
+    rows = [r for r in board.member_posts(c, decode("member", m.id), p.member_id, before=before, limit=limit + 1)
+            if r["channel_id"] in chans]
+    more = len(rows) > limit
+    rows = rows[:limit]
+    roots = list({r["thread_id"] or r["id"] for r in rows})
+    titles = {r[0]: r[1] for r in c.execute(f"SELECT id, title FROM messages WHERE id IN ({marks(roots)})",
+                                            roots)} if roots else {}
+    stats = board.profile_stats(c, decode("member", m.id), p.member_id)
+    return ProfileOut(
+        member=m, stats=ProfileStatsOut(posts=stats["posts"] or 0, threads=stats["threads"],
+                                        first_post_at=iso(stats["first_post_at"]),
+                                        last_post_at=iso(stats["last_post_at"]), channels=stats["channels"]),
+        posts=[ProfilePostOut(post=o, thread_title=titles.get(r["thread_id"] or r["id"]),
+                              channel=chans[r["channel_id"]]["name"] if chans[r["channel_id"]]["kind"] == "channel"
+                              else None)
+               for r, o in zip(rows, posts_out(c, x, p.member_id, rows))],
+        next=encode("post", rows[-1]["id"]) if more else None)
+
+
+@router.get("/workspaces/{ws}/commands", response_model=list[CommandOut], tags=["conversations"])
+def list_commands(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """What typing "/" in a composer offers: each command, its arguments, and the choices each has
+    now (the machines, folders and agents there are)."""
+    from .. import commands
+
+    return [CommandOut(name=cmd["name"], usage=cmd["usage"], summary=cmd["summary"],
+                       args=[CommandArgOut(**{k: v for k, v in a.items() if k in CommandArgOut.model_fields})
+                             for a in cmd.get("args", [])])
+            for cmd in commands.listing(c, p.member_id)]

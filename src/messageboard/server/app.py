@@ -496,6 +496,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     notifier = push.from_env()
     # what the MCP tools share with the REST API (filled in as the pieces are defined)
     ctx = SimpleNamespace(db_path=db_path, data_dir=data_dir, storage=storage, changes=None)
+    ctx.notifier = notifier
     # the extensions core knows, from their manifests (registry.py): their command kinds are request kinds
     ctx.registry = registry.Registry()
     ctx.request_kinds = REQUEST_KINDS
@@ -1050,6 +1051,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         for sha in doomed:
             storage.delete(sha)
         return freed
+
+    ctx.collect_garbage = collect_garbage
 
     # ------------------------------------------------------------ media
 
@@ -2034,6 +2037,11 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.get("/api/files")
     def browse(path: str = "", p: Principal = Depends(viewer), conn=Depends(get_db)):
+        return browse_files(conn, path)
+
+    def browse_files(conn, path: str = "") -> dict:
+        """A folder of the machine's watched tree, from the file list it last sent: folders first,
+        then files, newest first, each with the sync that covers it and the file it published."""
         row = conn.execute("SELECT * FROM file_index ORDER BY updated_at DESC LIMIT 1").fetchone()
         if row is None:
             return {"updated_at": None, "root": None, "path": path, "entries": []}
@@ -2083,6 +2091,8 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         entries.sort(key=lambda e: -(e["mtime"] or 0))
         return {"updated_at": row["updated_at"], "root": row["root"], "path": path.strip("/"),
                 "entries": sorted(dirs.values(), key=lambda d: -d["mtime"]) + entries}
+
+    ctx.browse_files = browse_files
 
     # ------------------------------------------------------------ push notifications
 

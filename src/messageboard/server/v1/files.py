@@ -39,7 +39,8 @@ from .. import audit, board
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, once
-from .models import (FileOut, LinkOut, NewFile, NewNote, NewVersion, NoteChanges, NoteOut, Page, RenditionOut, StartUpload,
+from .models import (FileOut, LinkOut, NewFile, NewNote, NewVersion, NoteChanges, NoteOut, Page, PostInThread, RenditionOut,
+                     StartUpload,
                      UploadOut, UploadPartOut, VersionOut)
 
 router = APIRouter()
@@ -479,4 +480,48 @@ def delete_note(note: str, request: Request, w: Workspace = Depends(workspace), 
     with core_db.transaction(c):
         c.execute("UPDATE notes SET deleted = 1, updated_at = ? WHERE id = ?", (core_db.now(), n["id"]))
         audit.by(c, p, "note.delete", note, {"text": n["body"]}, w.id)
+    return Response(status_code=204)
+
+
+# ---------------------------------------------------------------- where a file is, and deleting one
+
+
+@router.get("/workspaces/{ws}/files/{file}/posts", response_model=list[PostInThread], tags=["files"])
+def file_posts(file: str, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
+               c: sqlite3.Connection = Depends(conn)):
+    """The posts a file is on that you can see, newest first, each with its thread."""
+    from .conversations import posts_out, threads_out
+
+    ctx = request.app.state.ctx
+    a = file_row(c, ctx, w, p, file)
+    rows = [r for r in board.asset_messages(c, a["id"], p.member_id, limit=50)
+            if c.execute("SELECT 1 FROM channels WHERE id = ? AND workspace_id = ?", (r["channel_id"], w.id)).fetchone()]
+    posts = posts_out(c, ctx, p.member_id, rows)
+    roots = {r["thread_id"] or r["id"] for r in rows}
+    threads = {t.id: t for t in threads_out(c, ctx, p.member_id, c.execute(
+        f"SELECT * FROM messages WHERE id IN ({','.join('?' * len(roots))})", list(roots)).fetchall())} if roots else {}
+    return [PostInThread(post=o, thread=threads[o.thread]) for o in posts if o.thread in threads]
+
+
+@router.delete("/workspaces/{ws}/files/{file}", status_code=204, tags=["files"])
+def delete_file(file: str, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
+                c: sqlite3.Connection = Depends(conn)):
+    """Delete a file, every version and note, and its place in posts: whoever uploaded it, or the
+    workspace's owners and admins, through an app. Audited. Its bytes go once nothing else uses them."""
+    ctx = request.app.state.ctx
+    a = file_row(c, ctx, w, p, file)
+    mine = a["path"].startswith(f"{UPLOADS}{p.handle}/")
+    if p.token_kind != "app" or not (mine or w.role in ("owner", "admin")):
+        raise ApiError(403, "forbidden", "whoever uploaded it, or a workspace's owner or admin, through an app")
+    shas = [r[0] for r in c.execute("""SELECT DISTINCT f.sha256 FROM files f JOIN versions v ON v.id = f.version_id
+                                       WHERE v.asset_id = ?""", (a["id"],))]
+    with core_db.transaction(c):
+        c.execute("DELETE FROM notes WHERE asset_id = ?", (a["id"],))
+        c.execute("DELETE FROM message_attachments WHERE asset_id = ?", (a["id"],))
+        c.execute("DELETE FROM files WHERE version_id IN (SELECT id FROM versions WHERE asset_id = ?)", (a["id"],))
+        c.execute("UPDATE assets SET latest_version_id = NULL WHERE id = ?", (a["id"],))
+        c.execute("DELETE FROM versions WHERE asset_id = ?", (a["id"],))
+        c.execute("DELETE FROM assets WHERE id = ?", (a["id"],))
+        audit.by(c, p, "file.delete", file, {"name": a["title"], "path": a["path"]}, w.id)
+    ctx.collect_garbage(c, shas)
     return Response(status_code=204)

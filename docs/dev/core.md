@@ -104,6 +104,14 @@ The spec is at `/v1/openapi.json`, browsable at `/v1/docs`.
 | `GET /v1/workspaces/{ws}/files` · `GET …/files/{file}` | files you can see; one with every version and signed links |
 | `POST /v1/workspaces/{ws}/files` · `POST …/files/{file}/versions` | a file from uploaded bytes; a new version |
 | `POST /v1/workspaces/{ws}/uploads` · `PUT …/uploads/{upl}` · `POST …/complete` | send bytes (resumable) |
+| `PATCH /v1/me` · `PUT`/`DELETE /v1/me/avatar` · `POST /v1/me/push` | your name, handle, description and picture; this phone for pushes |
+| `GET /v1/workspaces/{ws}/members/{handle}` | someone's profile: who they are, their activity, their posts here (newest first) |
+| `GET /v1/workspaces/{ws}/posts/{post}` | one post with its thread (permalinks) |
+| `POST /v1/workspaces/{ws}/channels/{ch}/read` · `POST …/inbox/seen` | mark a channel read; your inbox seen up to a post |
+| `GET /v1/workspaces/{ws}/commands` | what "/" offers in a composer, with each argument's choices now |
+| `GET …/files/{file}/posts` · `DELETE …/files/{file}` | the posts a file is on; delete it (its uploader, owners, admins; audited) |
+| `GET`/`POST /v1/workspaces/{ws}/syncs` · `DELETE …/syncs/{sync}` · `GET …/folders` | auto-sync a machine's folder into a thread; browse its watched tree |
+| `GET /v1/workspaces/{ws}/usage` · `…/telemetry` · `PUT …/telemetry/layout` | tokens, time and runs; the telemetry board (the same shapes as `/api`) |
 | `GET /v1/workspaces/{ws}/events` | what happened since a cursor, live (a long poll); apps on the stream get them pushed |
 | `GET /v1/workspaces/{ws}/available` | who you could @mention, best first, and whether they'd answer now |
 | `GET /v1/workspaces/{ws}/runs` · `GET …/runs/{run}` · `POST …/runs/{run}/stop` | agents' runs; stop one (people only, audited) |
