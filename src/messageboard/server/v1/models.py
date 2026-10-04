@@ -879,6 +879,7 @@ class ItemOut(BaseModel):
     owner: str | None = Field(None, description="who's accountable (handle): a person or an agent")
     lead: str | None = Field(None, description="a project's lead (handle)")
     team: str | None = Field(None, description="a project's team")
+    goal: str | None = Field(None, description="what it's for, in a sentence (projects, initiatives)")
     doers: list[str] = []
     reviewers: list[str] = []
     parent: str | None = Field(None, description="the item it's under (id)")
@@ -921,6 +922,7 @@ class NewItem(BaseModel):
     owner: str | None = Field(None, description="handle")
     lead: str | None = Field(None, description="a project's lead (handle)")
     team: str | None = None
+    goal: str | None = Field(None, max_length=2000)
     doers: list[str] = []
     reviewers: list[str] = []
     needs: list[str] = []
@@ -950,6 +952,7 @@ class ItemChanges(BaseModel):
     owner: str | None = None
     lead: str | None = None
     team: str | None = None
+    goal: str | None = Field(None, max_length=2000)
     doers: list[str] | None = None
     reviewers: list[str] | None = None
     needs: list[str] | None = None

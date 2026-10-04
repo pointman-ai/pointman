@@ -100,6 +100,8 @@ def export(conn, project: dict, *, dropped: bool = False) -> tuple[dict, dict[st
     _put(proj, "outcome", project["outcome"])
     _put(proj, "lead", handles.get(project["lead_id"]))
     _put(proj, "team", project["team"])
+    if "goal" in syntax.model.PROJECT_FIELDS:
+        _put(proj, "goal", project["goal"])
     if project["parent_id"]:
         ini = conn.execute("SELECT slug FROM items WHERE id = ?", (project["parent_id"],)).fetchone()
         _put(proj, "initiative", ini["slug"] if ini else None)
@@ -291,7 +293,7 @@ class _Apply:
                 cols["parent_id"] = row[0] if row else None
             elif f == "x":
                 cols["extra"] = v
-            elif f in ("title", "kind", "slug", "held", "team", "priority", "estimate", "target", "deadline",
+            elif f in ("title", "kind", "slug", "held", "team", "goal", "priority", "estimate", "target", "deadline",
                        "why", "appetite", "hill", "labels", "done_when", "body"):
                 cols[f] = v
         return cols, people, rels
@@ -494,7 +496,7 @@ def _milestone(conn, project: dict, what: str, slug: str, fields: dict | None) -
 # ---------------------------------------------------------------- the workspace file
 
 WORKSPACE = 0   # project_files.project_id for the workspace file
-INITIATIVE_FIELDS = ("title", "kind", "owner", "target", "deadline", "why", "body", "links", "ref", "x")
+INITIATIVE_FIELDS = tuple(f for f in syntax.syntax.INITIATIVE_FIELDS if f not in ("state", "outcome"))
 
 
 def export_workspace(conn, workspace_id: int, *, dropped: bool = False) -> tuple[dict, dict[str, int]]:
@@ -519,7 +521,7 @@ def export_workspace(conn, workspace_id: int, *, dropped: bool = False) -> tuple
         it = {"slug": r["slug"], "level": "initiative", "title": r["title"], "kind": r["kind"], "state": r["state"]}
         _put(it, "outcome", r["outcome"])
         _put(it, "owner", handles.get(r["owner_id"]))
-        for f in ("target", "deadline", "why", "body", "ref"):
+        for f in ("target", "deadline", "why", "body", "ref") + (("goal",) if "goal" in INITIATIVE_FIELDS else ()):
             _put(it, f, r[f])
         _put(it, "links", links.get(r["id"]))
         _put(it, "x", db.loads(r["extra"]))

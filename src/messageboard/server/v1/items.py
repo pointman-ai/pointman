@@ -116,7 +116,7 @@ def items_out(c: sqlite3.Connection, rows: list[dict]) -> list[ItemOut]:
         out.append(ItemOut(
             id=encode("item", r["id"]), ref=r["ref"], slug=r["slug"], level=r["level"], kind=r["kind"], title=r["title"], body=r["body"],
             state=r["state"], category=r["category"], outcome=r["outcome"], held=r["held"],
-            owner=owners.get(r["owner_id"]), lead=owners.get(r["lead_id"]), team=r["team"], doers=people.get(r["id"], {}).get("doer", []),
+            owner=owners.get(r["owner_id"]), lead=owners.get(r["lead_id"]), team=r["team"], goal=r["goal"], doers=people.get(r["id"], {}).get("doer", []),
             reviewers=people.get(r["id"], {}).get("reviewer", []), parent=encode("item", r["parent_id"]),
             project=projects.get(r["project_id"]), sprint=sprints.get(r["sprint_id"]),
             milestone=milestones.get(r["milestone_id"]), needs=rels.get(r["id"], {}).get("needs", []),
@@ -227,7 +227,7 @@ def new_item(body: NewItem, idempotency_key: str | None = Header(None), w: Works
         iid = errors(lambda: pj.create(
             c, w.id, p.member_id, level=body.level, title=body.title, kind_name=body.kind, key=body.key, ref=body.ref,
             state=body.state, parent_id=parent, slug=body.slug, body=body.body, owner_id=member_id(c, w, body.owner),
-            lead_id=member_id(c, w, body.lead), team=body.team,
+            lead_id=member_id(c, w, body.lead), team=body.team, goal=body.goal,
             doers=[member_id(c, w, h) for h in body.doers], reviewers=[member_id(c, w, h) for h in body.reviewers],
             needs=[item_row(c, w, n)["id"] for n in body.needs], links=body.links,
             sprint_id=sprint_id(c, w, body.sprint), milestone_id=milestone_id(c, project_id, body.milestone),
@@ -253,7 +253,7 @@ def edit_item(item: str, body: ItemChanges, if_match: str | None = Header(None),
     it = item_row(c, w, item)
     sent = body.model_fields_set
     changes = {}
-    for f in ("title", "kind", "slug", "team", "body", "priority", "estimate", "target", "deadline", "why", "appetite", "hill", "held",
+    for f in ("title", "kind", "slug", "team", "goal", "body", "priority", "estimate", "target", "deadline", "why", "appetite", "hill", "held",
               "labels", "done_when"):
         if f in sent:
             changes[f] = getattr(body, f)
