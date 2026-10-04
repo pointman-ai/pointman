@@ -6,6 +6,10 @@ import SwiftUI
 
 struct ProjectItemView: View {
     @Environment(AppModel.self) private var model
+    #if os(macOS)
+    /// the Mac opens a thread through its window's navigator (ProjectItemView+Mac)
+    @Environment(\.openThread) private var openThreadOnMac
+    #endif
     @Environment(\.colorScheme) private var scheme
     @Environment(\.look) private var look
     @Environment(\.openURL) private var openURL
@@ -26,6 +30,7 @@ struct ProjectItemView: View {
                             Text(LocalizedStringKey(body)).font(.body).textSelection(.enabled)
                                 .padding(Space.m).frame(maxWidth: .infinity, alignment: .leading).card(scheme, look)
                         }
+                        talk(item)
                         if let needs = item.needs, !needs.isEmpty { section("Needs") { list(needs) } }
                         if let links = item.links, !links.isEmpty { section("Links") { linkList(links) } }
                         section("Moves") { moveList }
@@ -77,6 +82,27 @@ struct ProjectItemView: View {
             }
             if let failed { Text(failed).font(.footnote).foregroundStyle(Tone.needsYou) }
         }
+    }
+
+    /// Its own thread: the talk about it, with its owner and whoever's at work on it.
+    private func talk(_ item: BoardV1.Item) -> some View {
+        Button { openThread() } label: {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.thread == nil ? "Talk about it" : "Its thread").font(.subheadline.weight(.semibold))
+                    Text(item.thread == nil ? "Starts a thread for \(item.ref ?? "it") in its project's channel" : "The talk, and the agents at work on it")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } icon: {
+                Image(systemName: "bubble.left.and.bubble.right").foregroundStyle(Tone.new)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(Space.m)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .hoverTarget()
+        .card(scheme, look)
     }
 
     private func fields(_ item: BoardV1.Item) -> some View {
@@ -252,6 +278,23 @@ struct ProjectItemView: View {
         }
     }
 
+    /// Opens the item's thread, made the first time.
+    private func openThread() {
+        Task {
+            guard let (api, ws) = await session() else { return }
+            do {
+                let thr = try await BoardV1(api).thread(of: id, in: ws)
+                guard let n = Int(thr.replacingOccurrences(of: "thr_", with: "")) else { return }
+                #if os(macOS)
+                openThreadOnMac(n)
+                #else
+                model.open(.thread(n))
+                #endif
+                await load()
+            } catch { failed = error.localizedDescription }
+        }
+    }
+
     private func undo(_ m: BoardV1.Move) {
         Task {
             guard let (api, ws) = await session() else { return }
@@ -261,6 +304,18 @@ struct ProjectItemView: View {
                 await load()
             } catch { failed = error.localizedDescription }
         }
+    }
+}
+
+/// How a card's view opens a thread on the Mac (its window's Navigator); set in MainWindow.
+struct OpenThreadKey: EnvironmentKey {
+    static let defaultValue: (Int) -> Void = { _ in }
+}
+
+extension EnvironmentValues {
+    var openThread: (Int) -> Void {
+        get { self[OpenThreadKey.self] }
+        set { self[OpenThreadKey.self] = newValue }
     }
 }
 

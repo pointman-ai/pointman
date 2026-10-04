@@ -97,6 +97,16 @@ extension BoardV1 {
         }
     }
 
+    /// An item's own thread (`thr_868`), made the first time it's asked for: in its project's
+    /// channel, titled with its ref. Read and reply to it with the thread routes.
+    func thread(of item: String, in ws: String) async throws -> String {
+        switch try await client.itemThread(path: .init(item: item, ws: ws)) {
+        case .ok(let ok): return try ok.body.json.thread
+        case .unprocessableContent: throw Failure.invalid("That isn't an item's id or ref.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
     func sprints(team: String? = nil, in ws: String) async throws -> [Sprint] {
         switch try await client.listSprints(path: .init(ws: ws), query: .init(team: team)) {
         case .ok(let ok): return try ok.body.json
