@@ -9,6 +9,9 @@
 #             Waiting and blocked come from relations.
 #   state     the name the item's kind gives it ("Cut review"). Projects and initiatives use the
 #             same set.
+#   words     team › initiative › project › epic › task (a subtask is a task with a parent); task
+#             kinds task, bug and feature; sprints and milestones (pm [2095]). [terms] says what
+#             Linear calls each.
 #
 # Import: the first rule that matches a Linear state wins, and gives {category, outcome, held}. The
 # item keeps its kind's state of the same name if it has one, else the category's first state; the
@@ -21,13 +24,35 @@
 tool = "linear"
 version = 1
 
-# Which Linear object each kind becomes. Any other kind is an issue; Linear has no issue types, so
-# the kind goes on as a label in the team's "Kind" label group when there is one, else in x.linear.
-[levels]
+# The board's words and Linear's (James asked for one name per thing, 2065 [2093]: "GitHub sprints,
+# which in Linear are cycles"). The same keys are in every tool's tracker.toml.
+[terms]
+team = "Team"                      # Spark is the ALA team in the acmestudio workspace
 initiative = "Initiative"
-project = "Project"
-milestone = "ProjectMilestone"     # no state of its own in Linear: its category stays on the board
-default = "Issue"
+project = "Project"                # "Spark" is a Linear project
+epic = "Issue"                     # a parent issue marked as an epic: see [epic]
+task = "Issue"
+subtask = "Sub-issue"
+milestone = "Project milestone"    # always inside one project in Linear
+sprint = "Cycle"
+label = "Label"
+estimate = "Estimate"
+
+# Linear has no epics. Spark makes one a parent issue titled "[EPIC] …" with its tasks as
+# sub-issues (https://linear.app/acmestudio/issue/ALA-1886, "[EPIC] Settings Page Cleanup"). Import: an
+# issue is an epic when its title has the prefix or it carries the label. Export: the prefix goes on
+# the title, and the board's title is shown without it. An epic takes no PR evidence: Linear's own
+# GitHub automation closed ALA-1886 when a PR attached to it merged (2 Oct), so PRs reference tasks
+# and the epic closes when its tasks do.
+[epic]
+title_prefix = "[EPIC] "
+label = "Epic"
+
+# Task kinds. Linear has no issue types, but a new workspace comes with Bug and Feature labels.
+[kinds]
+task = {}
+bug = { label = "Bug" }
+feature = { label = "Feature" }
 
 # Issues: WorkflowState {type, name}. Linear has no review or hold type: teams name them inside
 # "started", so the name decides.
@@ -131,6 +156,20 @@ review = "active"
 done = "completed"
 dropped = "canceled"
 
+# Sprints are cycles. Linear numbers a team's cycles itself and makes them on the team's schedule,
+# so a cycle is matched to a board sprint by its dates (pm [2095]), and its number and name are
+# kept. An issue is in at most one cycle. Linear can roll unfinished issues into the next cycle on
+# its own; on a Linear-led team the board leaves that to Linear.
+[sprint]
+object = "Cycle"
+match = "dates"                    # same start and end day, in the team's time zone
+name = "name"                      # often empty: Linear then shows "Cycle 41"
+number = "number"
+start = "startsAt"
+end = "endsAt"
+goal = "description"
+item_field = "cycle"
+
 # Projects and initiatives carry health in Linear's updates.
 [health]
 onTrack = "on_track"
@@ -149,7 +188,9 @@ offTrack = "off_track"
 [fields]
 title = "title"                    # a project's or initiative's is `name`
 body = "description"               # Markdown on both sides
-owner = "assignee"                 # people only: a project's is `lead`, an initiative's `owner`
+owner = "assignee"                 # a project's is `lead`, an initiative's `owner`. Linear only
+                                   # assigns people: an agent owner sends its person as assignee and
+                                   # itself as delegate (pm [2095])
 doers = "delegate"                 # one agent: the first agent doer; the rest stay in x.linear.doers.
                                    # Agents are delegated, never assigned (Linear's agent guidelines)
 due = "dueDate"                    # a project's is `targetDate`
@@ -167,14 +208,27 @@ blocks = "blocks"
 relates = "related"
 duplicates = "duplicate"
 
-# Who wins when both sides change a field between two syncs. The project's mirror settings can
-# change this. "origin" is the side the item was made on.
-[ownership]
-state = "origin"
+# Who's in charge (James, 2065 [2093]): Linear stays in charge for Spark; the board is in charge
+# for our own work and open source. A mirror names one, and Linear's default is Linear.
+# - led = "linear": every field mapped above is Linear's. An edit made on the board is sent to
+#   Linear and only counts once Linear's webhook confirms it, so the two can't disagree. Evidence
+#   rules ask Linear to move the issue, and stay off for PRs where the team's own GitHub automation
+#   already moves issues (Spark's does).
+# - led = "board": the board's fields win. A change made in Linear comes in as evidence
+#   (mirror.moved), which moves the item like any other evidence, and comments go both ways.
+# The board's own fields (evidence, runs, cost, appetite, hill, held reasons) are never sent.
+[led]
+default = "linear"
+
+[led.board]
+state = "board"
+sprint = "board"
+parent = "board"
+owner = "board"
+priority = "board"
+due = "board"
 title = "both"                     # last write wins, field by field
 body = "both"
-owner = "both"
-due = "both"
 labels = "both"
 comments = "both"
 relations = "both"

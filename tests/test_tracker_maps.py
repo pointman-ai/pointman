@@ -179,3 +179,41 @@ def test_github_round_trip(options):
             assert got == ("todo", False)
         else:
             assert got == (out, False)
+
+
+# Words, sprints and who's in charge (James 2065 [2093], pm [2095]) ----------------------------
+
+WORDS = {"team", "initiative", "project", "epic", "task", "subtask", "milestone", "sprint", "label",
+         "estimate"}
+
+
+@pytest.mark.parametrize("tool", ["linear", "github"])
+def test_every_tool_names_the_same_words(tool):
+    t = tracker(tool)
+    assert set(t["terms"]) == WORDS
+    assert set(t["kinds"]) == {"task", "bug", "feature"}
+    assert t["sprint"]["match"] == "dates"                       # Linear numbers its cycles itself
+    assert t["led"]["default"] in {"board", tool}
+    assert set(t["led"]["board"]) >= {"state", "sprint", "parent", "owner", "title", "comments"}
+
+
+def test_sprint_is_cycle_and_iteration():
+    assert tracker("linear")["terms"]["sprint"] == "Cycle"
+    assert tracker("github")["terms"]["sprint"] == "Iteration"
+
+
+def test_who_leads_by_default():
+    assert tracker("linear")["led"]["default"] == "linear"      # Linear stays in charge for Spark
+    assert tracker("github")["led"]["default"] == "board"       # ours and open source: the board
+    assert tracker("github")["led"]["board"]["opened_outside"] == "triage"
+
+
+def is_linear_epic(issue: dict) -> bool:
+    epic = tracker("linear")["epic"]
+    return issue["title"].startswith(epic["title_prefix"]) or epic["label"] in issue.get("labels", [])
+
+
+def test_spark_epics_are_found():
+    assert is_linear_epic({"title": "[EPIC] Settings Page Cleanup"})            # ALA-1886
+    assert is_linear_epic({"title": "Orbit", "labels": ["Epic"]})
+    assert not is_linear_epic({"title": "Store why a document failed and show it"})
