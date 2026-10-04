@@ -841,6 +841,67 @@ extension Components {
                 case status
             }
         }
+        /// - Remark: Generated from `#/components/schemas/DocOut`.
+        internal struct DocOut: Codable, Hashable, Sendable {
+            /// the commit it was last built from
+            ///
+            /// - Remark: Generated from `#/components/schemas/DocOut/commit`.
+            internal var commit: Swift.String?
+            /// its Markdown on GitHub: a link to this opens the page instead
+            ///
+            /// - Remark: Generated from `#/components/schemas/DocOut/github_url`.
+            internal var githubUrl: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/DocOut/name`.
+            internal var name: Swift.String
+            /// - Remark: Generated from `#/components/schemas/DocOut/page_url`.
+            internal var pageUrl: Swift.String
+            /// when its page last changed
+            ///
+            /// - Remark: Generated from `#/components/schemas/DocOut/published_at`.
+            internal var publishedAt: Swift.String?
+            /// none for the docs' index
+            ///
+            /// - Remark: Generated from `#/components/schemas/DocOut/source`.
+            internal var source: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/DocOut/title`.
+            internal var title: Swift.String?
+            /// Creates a new `DocOut`.
+            ///
+            /// - Parameters:
+            ///   - commit: the commit it was last built from
+            ///   - githubUrl: its Markdown on GitHub: a link to this opens the page instead
+            ///   - name:
+            ///   - pageUrl:
+            ///   - publishedAt: when its page last changed
+            ///   - source: none for the docs' index
+            ///   - title:
+            internal init(
+                commit: Swift.String? = nil,
+                githubUrl: Swift.String? = nil,
+                name: Swift.String,
+                pageUrl: Swift.String,
+                publishedAt: Swift.String? = nil,
+                source: Swift.String? = nil,
+                title: Swift.String? = nil
+            ) {
+                self.commit = commit
+                self.githubUrl = githubUrl
+                self.name = name
+                self.pageUrl = pageUrl
+                self.publishedAt = publishedAt
+                self.source = source
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case commit
+                case githubUrl = "github_url"
+                case name
+                case pageUrl = "page_url"
+                case publishedAt = "published_at"
+                case source
+                case title
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/EditPost`.
         internal struct EditPost: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/EditPost/text`.
@@ -1938,6 +1999,29 @@ extension Components {
                 case title
             }
         }
+        /// - Remark: Generated from `#/components/schemas/LinkOut`.
+        internal struct LinkOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/LinkOut/label`.
+            internal var label: Swift.String
+            /// - Remark: Generated from `#/components/schemas/LinkOut/url`.
+            internal var url: Swift.String
+            /// Creates a new `LinkOut`.
+            ///
+            /// - Parameters:
+            ///   - label:
+            ///   - url:
+            internal init(
+                label: Swift.String,
+                url: Swift.String
+            ) {
+                self.label = label
+                self.url = url
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case label
+                case url
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/LinkState`.
         internal struct LinkState: Codable, Hashable, Sendable {
             /// CI: passing, failing or pending; null when there's none
@@ -2088,6 +2172,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/MeOut/app`.
             internal var app: Components.Schemas.AppOut?
+            /// an agent that can make designs (Claude Design): a resident Claude Code agent, signed in to claude.ai
+            ///
+            /// - Remark: Generated from `#/components/schemas/MeOut/designs`.
+            internal var designs: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/MeOut/handle`.
             internal var handle: Swift.String
             /// - Remark: Generated from `#/components/schemas/MeOut/id`.
@@ -2114,6 +2202,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - app: the app this request came from, if it's an app
+            ///   - designs: an agent that can make designs (Claude Design): a resident Claude Code agent, signed in to claude.ai
             ///   - handle:
             ///   - id:
             ///   - kind: human | agent
@@ -2124,6 +2213,7 @@ extension Components {
             ///   - workspaces:
             internal init(
                 app: Components.Schemas.AppOut? = nil,
+                designs: Swift.Bool? = nil,
                 handle: Swift.String,
                 id: Swift.String,
                 kind: Swift.String,
@@ -2134,6 +2224,7 @@ extension Components {
                 workspaces: [Components.Schemas.WorkspaceOut]
             ) {
                 self.app = app
+                self.designs = designs
                 self.handle = handle
                 self.id = id
                 self.kind = kind
@@ -2145,6 +2236,7 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case app
+                case designs
                 case handle
                 case id
                 case kind
@@ -2157,6 +2249,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/MemberOut`.
         internal struct MemberOut: Codable, Hashable, Sendable {
+            /// an agent that can make designs (Claude Design): a resident Claude Code agent, signed in to claude.ai
+            ///
+            /// - Remark: Generated from `#/components/schemas/MemberOut/designs`.
+            internal var designs: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/MemberOut/handle`.
             internal var handle: Swift.String
             /// - Remark: Generated from `#/components/schemas/MemberOut/id`.
@@ -2180,6 +2276,7 @@ extension Components {
             /// Creates a new `MemberOut`.
             ///
             /// - Parameters:
+            ///   - designs: an agent that can make designs (Claude Design): a resident Claude Code agent, signed in to claude.ai
             ///   - handle:
             ///   - id:
             ///   - kind: human | agent
@@ -2188,6 +2285,7 @@ extension Components {
             ///   - online: a person with an app on the stream now, or anyone active in the last 10 minutes
             ///   - role: in the workspace: owner | admin | member | guest | agent
             internal init(
+                designs: Swift.Bool? = nil,
                 handle: Swift.String,
                 id: Swift.String,
                 kind: Swift.String,
@@ -2196,6 +2294,7 @@ extension Components {
                 online: Swift.Bool? = nil,
                 role: Swift.String? = nil
             ) {
+                self.designs = designs
                 self.handle = handle
                 self.id = id
                 self.kind = kind
@@ -2205,6 +2304,7 @@ extension Components {
                 self.role = role
             }
             internal enum CodingKeys: String, CodingKey {
+                case designs
                 case handle
                 case id
                 case kind
@@ -3110,6 +3210,21 @@ extension Components {
                 case reactions
                 case text
                 case thread
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PublishOut`.
+        internal struct PublishOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PublishOut/job`.
+            internal var job: Swift.String
+            /// Creates a new `PublishOut`.
+            ///
+            /// - Parameters:
+            ///   - job:
+            internal init(job: Swift.String) {
+                self.job = job
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case job
             }
         }
         /// - Remark: Generated from `#/components/schemas/ReactionOut`.
@@ -4058,6 +4173,10 @@ extension Components {
             internal var createdAt: Swift.String
             /// - Remark: Generated from `#/components/schemas/VersionOut/id`.
             internal var id: Swift.String
+            /// where it opens elsewhere, for a button on its card: a design's claude.ai page (Open in Claude)
+            ///
+            /// - Remark: Generated from `#/components/schemas/VersionOut/link`.
+            internal var link: Components.Schemas.LinkOut?
             /// - Remark: Generated from `#/components/schemas/VersionOut/notes`.
             internal var notes: Swift.Int?
             /// - Remark: Generated from `#/components/schemas/VersionOut/number`.
@@ -4075,6 +4194,7 @@ extension Components {
             ///   - caption:
             ///   - createdAt:
             ///   - id:
+            ///   - link: where it opens elsewhere, for a button on its card: a design's claude.ai page (Open in Claude)
             ///   - notes:
             ///   - number:
             ///   - pageUrl: a page (HTML): where it opens, sandboxed
@@ -4084,6 +4204,7 @@ extension Components {
                 caption: Swift.String? = nil,
                 createdAt: Swift.String,
                 id: Swift.String,
+                link: Components.Schemas.LinkOut? = nil,
                 notes: Swift.Int? = nil,
                 number: Swift.Int,
                 pageUrl: Swift.String? = nil,
@@ -4093,6 +4214,7 @@ extension Components {
                 self.caption = caption
                 self.createdAt = createdAt
                 self.id = id
+                self.link = link
                 self.notes = notes
                 self.number = number
                 self.pageUrl = pageUrl
@@ -4103,6 +4225,7 @@ extension Components {
                 case caption
                 case createdAt = "created_at"
                 case id
+                case link
                 case notes
                 case number
                 case pageUrl = "page_url"

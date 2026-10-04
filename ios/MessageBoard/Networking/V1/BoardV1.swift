@@ -20,6 +20,7 @@ struct BoardV1 {
     typealias AgentChanges = Components.Schemas.AgentChanges
     typealias Event = Components.Schemas.EventOut
     typealias Post = Components.Schemas.PostOut
+    typealias Doc = Components.Schemas.DocOut
 
     /// A page of events: what happened, oldest first, the cursor to follow on from, and whether
     /// this app fell too far behind to catch up from events (then it reloads what it shows).
@@ -95,6 +96,15 @@ struct BoardV1 {
     /// The nodes in a workspace: which machine each is on, online or not, its version and disk.
     func nodes(in ws: String) async throws -> [Node] {
         switch try await client.listNodes(path: .init(ws: ws)) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a workspace's id.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Our docs and their published pages: a link to a doc on GitHub opens its page (Support/Docs.swift).
+    func docs(in ws: String) async throws -> [Doc] {
+        switch try await client.listDocs(path: .init(ws: ws)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a workspace's id.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)

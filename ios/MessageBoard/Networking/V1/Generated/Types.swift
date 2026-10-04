@@ -153,6 +153,22 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/dms`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/dms/post(openDm)`.
     func openDm(_ input: Operations.OpenDm.Input) async throws -> Operations.OpenDm.Output
+    /// List Docs
+    ///
+    /// The docs and their pages: a link to a doc on GitHub (`github_url`, `#anchors` too) opens
+    /// `page_url` in the app.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/docs`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/docs/get(listDocs)`.
+    func listDocs(_ input: Operations.ListDocs.Input) async throws -> Operations.ListDocs.Output
+    /// Publish Docs
+    ///
+    /// Build the docs from main and publish the pages that changed, through the Spacesheep
+    /// integration (as on every push to main that changes them).
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/docs/publish`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/docs/publish/post(publishDocs)`.
+    func publishDocs(_ input: Operations.PublishDocs.Input) async throws -> Operations.PublishDocs.Output
     /// List Events
     ///
     /// What happened since `after`, oldest first. Without `after`: no events, just the cursor to
@@ -850,6 +866,38 @@ extension APIProtocol {
             path: path,
             headers: headers,
             body: body
+        ))
+    }
+    /// List Docs
+    ///
+    /// The docs and their pages: a link to a doc on GitHub (`github_url`, `#anchors` too) opens
+    /// `page_url` in the app.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/docs`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/docs/get(listDocs)`.
+    internal func listDocs(
+        path: Operations.ListDocs.Input.Path,
+        headers: Operations.ListDocs.Input.Headers = .init()
+    ) async throws -> Operations.ListDocs.Output {
+        try await listDocs(Operations.ListDocs.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Publish Docs
+    ///
+    /// Build the docs from main and publish the pages that changed, through the Spacesheep
+    /// integration (as on every push to main that changes them).
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/docs/publish`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/docs/publish/post(publishDocs)`.
+    internal func publishDocs(
+        path: Operations.PublishDocs.Input.Path,
+        headers: Operations.PublishDocs.Input.Headers = .init()
+    ) async throws -> Operations.PublishDocs.Output {
+        try await publishDocs(Operations.PublishDocs.Input(
+            path: path,
+            headers: headers
         ))
     }
     /// List Events

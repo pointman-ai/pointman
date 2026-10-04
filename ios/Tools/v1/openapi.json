@@ -596,6 +596,60 @@
     "title": "DecisionOut",
     "type": "object"
    },
+   "DocOut": {
+    "properties": {
+     "commit": {
+      "description": "the commit it was last built from",
+      "title": "Commit",
+      "type": "string"
+     },
+     "github_url": {
+      "description": "its Markdown on GitHub: a link to this opens the page instead",
+      "title": "Github Url",
+      "type": "string"
+     },
+     "name": {
+      "examples": [
+       "extensions"
+      ],
+      "title": "Name",
+      "type": "string"
+     },
+     "page_url": {
+      "examples": [
+       "https://spacesheep.dev/@james/message-board-extensions"
+      ],
+      "title": "Page Url",
+      "type": "string"
+     },
+     "published_at": {
+      "description": "when its page last changed",
+      "title": "Published At",
+      "type": "string"
+     },
+     "source": {
+      "description": "none for the docs' index",
+      "examples": [
+       "docs/dev/extensions.md"
+      ],
+      "title": "Source",
+      "type": "string"
+     },
+     "title": {
+      "examples": [
+       "Message Board \u00b7 Extensions and integrations"
+      ],
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "page_url"
+    ],
+    "title": "DocOut",
+    "type": "object"
+   },
    "EditPost": {
     "properties": {
      "text": {
@@ -1428,6 +1482,30 @@
     "title": "LastSeenOut",
     "type": "object"
    },
+   "LinkOut": {
+    "properties": {
+     "label": {
+      "examples": [
+       "Open in Claude"
+      ],
+      "title": "Label",
+      "type": "string"
+     },
+     "url": {
+      "examples": [
+       "https://claude.ai/design/p/0f3c"
+      ],
+      "title": "Url",
+      "type": "string"
+     }
+    },
+    "required": [
+     "url",
+     "label"
+    ],
+    "title": "LinkOut",
+    "type": "object"
+   },
    "LinkState": {
     "properties": {
      "checks": {
@@ -1545,6 +1623,12 @@
       "$ref": "#/components/schemas/AppOut",
       "description": "the app this request came from, if it's an app"
      },
+     "designs": {
+      "default": false,
+      "description": "an agent that can make designs (Claude Design): a resident Claude Code agent, signed in to claude.ai",
+      "title": "Designs",
+      "type": "boolean"
+     },
      "handle": {
       "title": "Handle",
       "type": "string"
@@ -1600,6 +1684,12 @@
    },
    "MemberOut": {
     "properties": {
+     "designs": {
+      "default": false,
+      "description": "an agent that can make designs (Claude Design): a resident Claude Code agent, signed in to claude.ai",
+      "title": "Designs",
+      "type": "boolean"
+     },
      "handle": {
       "title": "Handle",
       "type": "string"
@@ -2361,6 +2451,22 @@
     "title": "PostOut",
     "type": "object"
    },
+   "PublishOut": {
+    "properties": {
+     "job": {
+      "examples": [
+       "job_2040"
+      ],
+      "title": "Job",
+      "type": "string"
+     }
+    },
+    "required": [
+     "job"
+    ],
+    "title": "PublishOut",
+    "type": "object"
+   },
    "ReactionOut": {
     "properties": {
      "by": {
@@ -3086,6 +3192,10 @@
       ],
       "title": "Id",
       "type": "string"
+     },
+     "link": {
+      "$ref": "#/components/schemas/LinkOut",
+      "description": "where it opens elsewhere, for a button on its card: a design's claude.ai page (Open in Claude)"
      },
      "notes": {
       "default": 0,
@@ -4191,6 +4301,106 @@
     "summary": "Open Dm",
     "tags": [
      "conversations"
+    ]
+   }
+  },
+  "/workspaces/{ws}/docs": {
+   "get": {
+    "description": "The docs and their pages: a link to a doc on GitHub (`github_url`, `#anchors` too) opens\n`page_url` in the app.",
+    "operationId": "listDocs",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/DocOut"
+         },
+         "title": "Response Listdocs",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Docs",
+    "tags": [
+     "docs"
+    ]
+   }
+  },
+  "/workspaces/{ws}/docs/publish": {
+   "post": {
+    "description": "Build the docs from main and publish the pages that changed, through the Spacesheep\nintegration (as on every push to main that changes them).",
+    "operationId": "publishDocs",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PublishOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Publish Docs",
+    "tags": [
+     "docs"
     ]
    }
   },

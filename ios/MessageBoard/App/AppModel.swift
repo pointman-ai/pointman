@@ -98,6 +98,19 @@ final class AppModel {
     /// your role in it: owner | admin | member | guest
     @ObservationIgnored private(set) var workspaceRole: String?
 
+    @ObservationIgnored private var docsAskedAt: Date?
+
+    /// Which of our docs have pages, and where (GET /v1/workspaces/{ws}/docs), for Docs.page(for:):
+    /// asked every 10 minutes; a core without it leaves the pages published by hand.
+    func refreshDocs() async {
+        guard let api else { return }
+        if let asked = docsAskedAt, Date().timeIntervalSince(asked) < 600 { return }
+        docsAskedAt = Date()
+        let v1 = BoardV1(api)
+        guard let ws = try? await workspaceID(v1), let docs = try? await v1.docs(in: ws), !docs.isEmpty else { return }
+        Docs.learn(docs.map { (source: $0.source, page: $0.pageUrl) })
+    }
+
     /// This app's workspace on API v1: asked of core once (GET /v1/me), then kept, with your role in it.
     func workspaceID(_ v1: BoardV1) async throws -> String? {
         if let workspace { return workspace }
@@ -371,6 +384,7 @@ final class AppModel {
 
     func refreshStatus() async {
         guard let api else { return }
+        await refreshDocs()
         do {
             async let runs = try? api.recentRuns(limit: 30)
             async let keys = try? api.machineKeys()

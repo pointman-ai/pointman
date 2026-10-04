@@ -1838,6 +1838,25 @@ final class V1ThreadTests: XCTestCase {
 final class DocsTests: XCTestCase {
     private func page(_ s: String) -> String? { Docs.page(for: URL(string: s)!)?.absoluteString }
 
+    override func setUp() { Docs.pages = [:] }
+    override func tearDown() { Docs.pages = [:] }
+
+    /// Once core has listed the docs (GET /v1/workspaces/{ws}/docs), every doc it published opens
+    /// as its page, from a link at any branch or commit; the rest still open as before.
+    func testCoresListOfPages() {
+        Docs.learn([(source: "docs/dev/extensions.md", page: "https://spacesheep.dev/@james/message-board-extensions"),
+                    (source: nil, page: "https://spacesheep.dev/@james/message-board-docs")])
+        XCTAssertEqual(page("https://github.com/jamescalam/message-board/blob/main/docs/dev/extensions.md#claude-design"),
+                       "https://spacesheep.dev/@james/message-board-extensions#claude-design")
+        XCTAssertEqual(page("https://github.com/jamescalam/message-board/blob/4c6c3dd/docs/dev/extensions.md"),
+                       "https://spacesheep.dev/@james/message-board-extensions")
+        XCTAssertEqual(page("https://github.com/jamescalam/message-board/blob/main/docs/dev/README.md"),
+                       "https://spacesheep.dev/@james/message-board-docs")
+        XCTAssertEqual(page("https://github.com/jamescalam/message-board/blob/main/docs/dev/apps.md"),
+                       "https://spacesheep.dev/@james/message-board-apps")                      // not listed: by hand
+        XCTAssertNil(page("https://github.com/jamescalam/message-board/blob/main/src/messageboard/server/docs.py"))
+    }
+
     func testDocLinksBecomeTheirPages() {
         XCTAssertEqual(page("https://github.com/jamescalam/message-board/blob/main/docs/dev/apps.md"),
                        "https://spacesheep.dev/@james/message-board-apps")
