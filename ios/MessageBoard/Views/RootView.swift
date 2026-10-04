@@ -1,13 +1,6 @@
 import SafariServices
 import SwiftUI
 
-struct PairingRequest: Identifiable {
-    let url: URL
-    let token: String
-    let name: String?
-    var id: String { url.absoluteString + token }
-}
-
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @State private var pairing: PairingRequest?
@@ -22,7 +15,7 @@ struct RootView: View {
             }
         }
         .onOpenURL { url in
-            if let (u, t, n) = model.handle(url: url) { pairing = PairingRequest(url: u, token: t, name: n) }
+            if let link = model.handle(url: url) { pairing = link }
         }
         .sheet(item: $pairing) { request in
             ConfirmPairingView(request: request)

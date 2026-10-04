@@ -265,12 +265,15 @@ final class AppModel {
     }
 
     /// dailies://pair?url=...&token=...&name=...
-    static func parsePairing(_ link: String) -> (URL, String, String?)? {
+    /// dailies://pair?url=…&code=… (Settings › Pair a device) or …&token=… (`mb pair`), else nil.
+    static func parsePairing(_ link: String) -> PairingLink? {
         guard let comps = URLComponents(string: link.trimmingCharacters(in: .whitespacesAndNewlines)),
               comps.scheme == "dailies" || comps.scheme == "messageboard", comps.host == "pair" else { return nil }
         let q = Dictionary((comps.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
-        guard let s = q["url"], let url = URL(string: s), let token = q["token"], !token.isEmpty else { return nil }
-        return (url, token, q["name"])
+        guard let s = q["url"], let url = URL(string: s) else { return nil }
+        let token = q["token"].flatMap { $0.isEmpty ? nil : $0 }, code = q["code"].flatMap { $0.isEmpty ? nil : $0 }
+        guard token != nil || code != nil else { return nil }
+        return PairingLink(url: url, token: token, code: code, name: q["name"])
     }
 
     /// Channels, who's here and the inbox count; the tab bar badges come from this.
@@ -489,7 +492,7 @@ final class AppModel {
     }
     #endif
 
-    func handle(url: URL) -> (URL, String, String?)? {
+    func handle(url: URL) -> PairingLink? {
         if let pairing = AppModel.parsePairing(url.absoluteString) { return pairing }
         if let route = AppModel.route(for: url) {
             open(route, in: tab == .mac ? .board : tab)

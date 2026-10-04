@@ -1,7 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// First run: connect to a board with a pairing link (`mb pair` prints one) or a URL and token.
+/// First run: connect to a board with a pairing link (Settings › Pair a device on your iPhone shows
+/// one, `mb pair` prints one) or a URL and token.
 struct PairingView: View {
     @Environment(AppModel.self) private var model
     @State private var link = ""
@@ -30,7 +31,8 @@ struct PairingView: View {
                 }
                 .padding(10)
                 .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
-                Text("then paste the link it prints (it starts with dailies://pair):").font(.callout.weight(.medium))
+                Text("then paste the link it prints (it starts with dailies://pair), or the one Settings › Pair a device copies on your iPhone:")
+                    .font(.callout.weight(.medium)).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     TextField("dailies://pair?url=…&token=…", text: $link)
                         .textFieldStyle(.roundedBorder)
@@ -67,11 +69,19 @@ struct PairingView: View {
     }
 
     private func useLink() async {
-        guard let (url, token, name) = AppModel.parsePairing(link) else {
+        guard let pairing = AppModel.parsePairing(link) else {
             error = "That doesn't look like a pairing link."
             return
         }
-        await connect(url, token, name)
+        busy = true
+        defer { busy = false }
+        do {
+            try await model.pair(pairing)
+            error = nil
+            await model.refreshBoard()
+        } catch {
+            self.error = "Couldn't connect: \(error.localizedDescription)"
+        }
     }
 
     private func connect(_ url: URL?, _ token: String, _ name: String?) async {
@@ -112,7 +122,7 @@ struct ConfirmPairingView: View {
                         busy = true
                         defer { busy = false }
                         do {
-                            try await model.pair(url: request.url, token: request.token, name: request.name)
+                            try await model.pair(request)
                             await model.refreshBoard()
                             dismiss()
                         } catch { self.error = error.localizedDescription }

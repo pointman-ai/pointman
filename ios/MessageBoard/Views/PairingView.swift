@@ -17,7 +17,7 @@ struct PairingView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Image(systemName: "film.stack").font(.system(size: 44)).foregroundStyle(.tint)
                         Text("Review what the Mac makes").font(.title2.bold())
-                        Text("On the Mac, run `mb pair`. It shows a QR code: scan it here, or with the Camera app.")
+                        Text("On your iPhone or Mac, open Settings › Pair a device (or run `mb pair` on a Mac). It shows a QR code: scan it here, or with the Camera app.")
                             .foregroundStyle(.secondary)
                     }
                     .padding(.vertical, 8)
@@ -63,13 +63,22 @@ struct PairingView: View {
     }
 
     private func use(link: String) {
-        guard let (url, t, name) = AppModel.parsePairing(link) else {
+        guard let pairing = AppModel.parsePairing(link) else {
             error = "That isn't a Message Board pairing link."
             return
         }
-        server = url.absoluteString
-        token = t
-        Task { await connect(server, t, name) }
+        server = pairing.url.absoluteString
+        Task {
+            busy = true
+            defer { busy = false }
+            do {
+                try await model.pair(pairing)
+                error = nil
+                dismiss()
+            } catch {
+                self.error = "Couldn't connect: \(error.localizedDescription)"
+            }
+        }
     }
 
     private func connect(_ server: String, _ token: String, _ name: String?) async {
@@ -114,7 +123,7 @@ struct ConfirmPairingView: View {
                         Task {
                             busy = true
                             do {
-                                try await model.pair(url: request.url, token: request.token, name: request.name)
+                                try await model.pair(request)
                                 dismiss()
                             } catch { self.error = error.localizedDescription }
                             busy = false

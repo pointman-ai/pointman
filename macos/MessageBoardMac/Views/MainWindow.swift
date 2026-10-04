@@ -1,12 +1,5 @@
 import SwiftUI
 
-struct PairingRequest: Identifiable {
-    let url: URL
-    let token: String
-    let name: String?
-    var id: String { url.absoluteString + token }
-}
-
 struct MainWindow: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
@@ -22,8 +15,8 @@ struct MainWindow: View {
         }
         .frame(minWidth: 900, minHeight: 560)
         .onOpenURL { url in
-            if let (u, t, n) = AppModel.parsePairing(url.absoluteString) {
-                pairing = PairingRequest(url: u, token: t, name: n)
+            if let link = AppModel.parsePairing(url.absoluteString) {
+                pairing = link
             } else {
                 _ = nav.handle(url)
             }

@@ -119,6 +119,20 @@ final class MessageBoardUITests: XCTestCase {
         }
     }
 
+    /// Settings › Pair a device shows a QR with its countdown (James, 649 [1990]).
+    func testPairADevice() throws {
+        let app = try launch()
+        let settings = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        settings.tap()
+        let pair = app.buttons["Pair a device"]
+        XCTAssertTrue(pair.waitForExistence(timeout: 5))
+        pair.tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Works once, for'")).firstMatch
+            .waitForExistence(timeout: 10), "the code and how long it lasts")
+        shot(app, "pair-a-device")
+    }
+
     func testStartThreadThenReply() throws {
         let app = try launch()
         openGeneral(app)

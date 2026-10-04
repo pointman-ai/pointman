@@ -32,12 +32,12 @@ compile it.
   and glows for a moment; at the newest post, the thread follows new posts down. With Reduce
   Motion, fades only.
 
-## Two looks: Dawn by day, Pulse by night
+## Two themes: Dawn by day, Pulse by night
 
-The apps' skies come from `ios/MessageBoard/Support/Looks.swift` (James, thread 649 [1987];
+The apps' themes ("looks" in the code) come from `ios/MessageBoard/Support/Looks.swift` (James, thread 649 [1987];
 designed in Open Design, [1971]-[1983]). **Dawn** is light: sand and cream under a soft sunrise.
 **Pulse** is dark: a calm night sky, ink blue to near black. Automatic follows the system's light
-and dark; Settings › Appearance picks one. Colours keep their meanings above; only the sky and
+and dark; Settings › Theme picks one. Colours keep their meanings above; only the sky and
 the surfaces change.
 
 - **A screen on the sky:** `.lookSky()` on its List or ScrollView. In a plain list, rows get

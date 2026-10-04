@@ -51,6 +51,7 @@
 		80FFE89EDD692414A7B25B60 /* ReadPlace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38DBC6733F036726B55284F6 /* ReadPlace.swift */; };
 		8167BFDDABA7A17EFE700954 /* Pins.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6E1D88E2D4F3D66ECB6E310 /* Pins.swift */; };
 		86244939393D4A4AA12E1567 /* ThreadListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B2949541CC7B4C98882B84 /* ThreadListView.swift */; };
+		86E1F883AFA886D732DD6F48 /* Pairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC3087E6C6561317F3CDAE50 /* Pairing.swift */; };
 		8A74A5D46C938A2A31B8C749 /* MessageViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58C888252E89623C4685B517 /* MessageViews.swift */; };
 		8C8290044533D5CA92D04911 /* JumpToLatest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DDC374EB112072F42430DCE /* JumpToLatest.swift */; };
 		9D6C9EA728C3BF208C3AF3A1 /* Integrations.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4411F721C9FC02D8301CE205 /* Integrations.swift */; };
@@ -180,6 +181,7 @@
 		F01DFF3A2CC7B87318250C6A /* ChartView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChartView.swift; sourceTree = "<group>"; };
 		F26F817D08F273025BAAAA2B /* MessageBoardMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MessageBoardMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FAD0A02A0AE3BEDDB0ACEBA9 /* SpawnCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpawnCard.swift; sourceTree = "<group>"; };
+		FC3087E6C6561317F3CDAE50 /* Pairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Pairing.swift; path = ../ios/MessageBoard/Support/Pairing.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -273,6 +275,7 @@
 				440423F34A982FF77B3CCAAA /* NeedsYou.swift */,
 				5E73331F4116C7A2A1151B18 /* Nodes.swift */,
 				7F537DB25DEDBFEEA8913B7F /* Outbox.swift */,
+				FC3087E6C6561317F3CDAE50 /* Pairing.swift */,
 				8892ECDF3CCDE88EDCC0E00B /* Perf.swift */,
 				B6E1D88E2D4F3D66ECB6E310 /* Pins.swift */,
 				C5AB8EBAD191E69BB0DB9876 /* PlayerModel.swift */,
@@ -564,6 +567,7 @@
 				AE72DD8ED191DE263B4418CE /* Nodes.swift in Sources */,
 				BD8FC41FA9330DFC02D3328B /* Notifier.swift in Sources */,
 				E5911812A14C57D71B7B5BA8 /* Outbox.swift in Sources */,
+				86E1F883AFA886D732DD6F48 /* Pairing.swift in Sources */,
 				C7C4020A580DA3312F491362 /* PairingView.swift in Sources */,
 				33C38E2D02E82629706B93FA /* Perf.swift in Sources */,
 				8167BFDDABA7A17EFE700954 /* Pins.swift in Sources */,

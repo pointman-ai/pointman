@@ -38,6 +38,7 @@
 		60758990B2479CC39C03E3E1 /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2B59B977234855B3C006BF4 /* API.swift */; };
 		61E97C81543CB66E50BBE43B /* MachineHealth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FFFA14A611E3382FA78B2C3 /* MachineHealth.swift */; };
 		6489F805C9984026E06F4BB5 /* ChartView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0617605EE0B9B584C7BCAE0 /* ChartView.swift */; };
+		6A5019EA669C2E82F1AD7544 /* PairingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A1767922FC5DFFC86B48803 /* PairingTests.swift */; };
 		6F3A01DFE729EB6456CDDA11 /* Types+Operations.swift in Sources */ = {isa = PBXBuildFile; fileRef = A819B8306EB43155D23C43D5 /* Types+Operations.swift */; };
 		6F4C3E9C20E03D0A42879CC3 /* MessageBoardApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8D011F0B4B84EE65F7D065C /* MessageBoardApp.swift */; };
 		72AC995E9BDB352F38B1D549 /* MediaCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1729E7A0B547518B82E16E36 /* MediaCache.swift */; };
@@ -84,6 +85,7 @@
 		E442BB6EBC94745795A78DC9 /* Types+Components+Headers.swift in Sources */ = {isa = PBXBuildFile; fileRef = F98BF64E55F88F3119B7C7A2 /* Types+Components+Headers.swift */; };
 		E98B36DC5C1264AC92094DA9 /* Nodes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 846DE10920E64505B96D20CB /* Nodes.swift */; };
 		EFFD7E20B08638E3E2E045CF /* ProfilePicture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 877CEC98D5673CA9B6F89BB7 /* ProfilePicture.swift */; };
+		F0C5B9C4C1F5E68DD01F7769 /* Pairing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06493C27A53EECF3AF4E2558 /* Pairing.swift */; };
 		F396FE2218513D35C2CA6B28 /* OpenAPIRuntime in Frameworks */ = {isa = PBXBuildFile; productRef = 7F75D317C09359BD2357F33F /* OpenAPIRuntime */; };
 		F6AC5640298DB45F15F389A9 /* TimelineStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C1D84E546F0AEF26B47D9E /* TimelineStrip.swift */; };
 		F9873738439E23183BB16AC9 /* Types+Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBC7C1EF67CB1625FFA52317 /* Types+Components.swift */; };
@@ -110,6 +112,7 @@
 /* Begin PBXFileReference section */
 		02E6BA61E793CF40619D8939 /* PostEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostEntry.swift; sourceTree = "<group>"; };
 		05BFF63BBE9CDBF5ED848672 /* GitHubTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubTests.swift; sourceTree = "<group>"; };
+		06493C27A53EECF3AF4E2558 /* Pairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pairing.swift; sourceTree = "<group>"; };
 		0AA1763B3C000D123F5BF0D7 /* Tokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tokens.swift; sourceTree = "<group>"; };
 		101CBDF5DCE52E75818ACAA6 /* Machines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Machines.swift; sourceTree = "<group>"; };
 		10498315AE526192180592B5 /* Search.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Search.swift; sourceTree = "<group>"; };
@@ -120,6 +123,7 @@
 		14089C2011AC638785CD3336 /* UploadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UploadTests.swift; sourceTree = "<group>"; };
 		144FCCFF3402D444AD9930C3 /* MessageBoard.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = MessageBoard.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		1729E7A0B547518B82E16E36 /* MediaCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaCache.swift; sourceTree = "<group>"; };
+		1A1767922FC5DFFC86B48803 /* PairingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingTests.swift; sourceTree = "<group>"; };
 		1A3EDF3D0F7BA1B908FB3673 /* Uploader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Uploader.swift; sourceTree = "<group>"; };
 		1B8AB5E410206801BD449969 /* NotificationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationTests.swift; sourceTree = "<group>"; };
 		1E9635D047130CE729093FDC /* Looks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Looks.swift; sourceTree = "<group>"; };
@@ -338,6 +342,7 @@
 				2F49CD187CB7ED9C590BAFE4 /* NeedsYou.swift */,
 				846DE10920E64505B96D20CB /* Nodes.swift */,
 				BF446EFBA6259A5466D8D730 /* Outbox.swift */,
+				06493C27A53EECF3AF4E2558 /* Pairing.swift */,
 				AA9897CEE415E117C9ACB71F /* Perf.swift */,
 				544FCDF8A298E6E40F087C3B /* Pins.swift */,
 				5759D9666B3278AAEA310711 /* PostActions.swift */,
@@ -384,6 +389,7 @@
 				05BFF63BBE9CDBF5ED848672 /* GitHubTests.swift */,
 				801CCF85C093DA7A5F4FDC6C /* ImageSpeedTests.swift */,
 				1B8AB5E410206801BD449969 /* NotificationTests.swift */,
+				1A1767922FC5DFFC86B48803 /* PairingTests.swift */,
 				7BA16C6AB489E08AF5FC7C3C /* RenderTests.swift */,
 				7BF0C7151D6D00949C32AFB9 /* TodayTests.swift */,
 				14089C2011AC638785CD3336 /* UploadTests.swift */,
@@ -584,6 +590,7 @@
 				E98B36DC5C1264AC92094DA9 /* Nodes.swift in Sources */,
 				C460ED05206041C0A7061B0F /* NotificationActions.swift in Sources */,
 				8C5425C44B678A6451004298 /* Outbox.swift in Sources */,
+				F0C5B9C4C1F5E68DD01F7769 /* Pairing.swift in Sources */,
 				8A30232281D9C6A29CD7E25E /* PairingView.swift in Sources */,
 				CD9364EEEE88F53735FCE571 /* Perf.swift in Sources */,
 				441D478084391EDE3B165FB1 /* Pins.swift in Sources */,
@@ -629,6 +636,7 @@
 				7E9851C81A57A33827753329 /* GitHubTests.swift in Sources */,
 				815A7EE8E26A0F0A731EA8F1 /* ImageSpeedTests.swift in Sources */,
 				FE8D7A436BC0B01799DE64F8 /* NotificationTests.swift in Sources */,
+				6A5019EA669C2E82F1AD7544 /* PairingTests.swift in Sources */,
 				E1E325EC2461D7F8E3214972 /* RenderTests.swift in Sources */,
 				551DB1070AFBEAEDFBCEB319 /* TodayTests.swift in Sources */,
 				9696BD60913188BD6E2DAEEC /* UploadTests.swift in Sources */,

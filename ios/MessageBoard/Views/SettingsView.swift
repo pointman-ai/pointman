@@ -13,7 +13,7 @@ struct SettingsView: View {
         @Bindable var model = model
         NavigationStack {
             Form {
-                Section("Appearance") { LookPicker() }
+                Section("Theme") { LookPicker() }
                 Section("Server") {
                     if let me = model.me {
                         LabeledContent("You're", value: "@\(me.handle) (\(me.name))")
@@ -23,6 +23,7 @@ struct SettingsView: View {
                     if let s = model.status {
                         LabeledContent("Server version", value: s.server.version)
                     }
+                    NavigationLink("Pair a device") { PairDeviceView() }
                     Button("Connect to a different server") { pairing = true }
                 }
                 ProfilePictureSection()

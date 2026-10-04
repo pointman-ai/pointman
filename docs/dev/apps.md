@@ -160,7 +160,7 @@ Each screen below names the endpoints it calls; [REST API](api.md) is the full r
 | `messageboard://thread/40`, `messageboard://message/40` | `.thread(40)` |
 | `messageboard://channel/3` | `.channel(3)` |
 | `messageboard://member/shipwright` | `.profile("shipwright")` |
-| `dailies://pair?url=…&token=…&name=…` | not a route: a pairing request (section 8) |
+| `dailies://pair?url=…&code=…` or `…&token=…&name=…` | not a route: a pairing request (section 8) |
 
 1. Links tapped inside posts reach the app's `OpenURLAction`: `RootView` on iPhone, `MainWindow` and `FileWindowView` on the Mac. They open in place, on iPhone in the current tab.
 2. Links opened from outside arrive through `onOpenURL`. A link opened while on the Machines tab switches the iPhone to Board.
@@ -413,12 +413,14 @@ meta.chart (chart/v1, every field filled in by src/messageboard/server/charts.py
 
 ## 8. Pairing, moving boards and notifications
 
-1. **Get a link.** `mb pair` (`cmd_pair` in `src/messageboard/cli.py`) creates a `member` token and prints `dailies://pair?url=<board>&token=<token>&name=<name>`, with a QR code. For the Mac: `mb pair --url https://board.aurelio.ai --name mac`.
+1. **Get a link,** either way:
+   - **From another of your devices** (James, thread 649 [1990]): Settings › **Pair a device** (`PairDeviceView`, `Support/Pairing.swift`) asks core for a one-time code (`POST /v1/me/pairings`, 10 minutes, works once) and shows its link, `dailies://pair?url=<board>&code=<code>`, as a QR with a countdown and Copy link. The QR never holds a token, and no node is involved.
+   - **`mb pair`** (`cmd_pair` in `src/messageboard/cli.py`) creates a `member` token and prints `dailies://pair?url=<board>&token=<token>&name=<name>`, with a QR code. For the Mac: `mb pair --url https://board.aurelio.ai --name mac`.
 2. **Give it to the app.**
    - iPhone `PairingView`: scan the QR code (VisionKit `DataScannerViewController`, which accepts payloads starting `dailies://`), Paste pairing link, or enter a server and token.
    - Mac `PairingView`: paste the link (it fills in by itself if one is on the clipboard), or expand "Enter a server and token instead".
    - A link opened from elsewhere arrives through `onOpenURL` and asks first (`ConfirmPairingView`).
-3. **`AppModel.pair(url:token:name:)`** calls `GET /api/me` with the new token. On success it saves the URL in `UserDefaults` (`serverURL`), the token in the Keychain (`Support/Keychain.swift`: service `ai.aurelio.dailies`, account `token`, readable after first unlock) and the device name.
+3. **`AppModel.pair(_ link:)`** first trades a code for this device's own app token (`POST /v1/pair {code, name}`, no token needed; `Pairing.redeem`), then **`pair(url:token:name:)`** calls `GET /api/me` with the token. On success it saves the URL in `UserDefaults` (`serverURL`), the token in the Keychain (`Support/Keychain.swift`: service `ai.aurelio.dailies`, account `token`, readable after first unlock) and the device name.
 4. **Unpairing** (Disconnect, Sign Out) deletes both and clears the board.
 
 **When the board moves:**

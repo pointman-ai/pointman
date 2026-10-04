@@ -126,6 +126,9 @@ struct TodayView: View {
         }
         .lookSky()
         .navigationTitle("Today")
+        #if os(iOS)
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
+        #endif
         .refreshable { await load() }
         .task(id: model.needsYou) {
             while !Task.isCancelled {

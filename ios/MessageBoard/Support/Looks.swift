@@ -1,12 +1,13 @@
 import SwiftUI
 
-// The apps' two looks (James, thread 649 [1987]; designed in Open Design, [1971]-[1983]):
+// The apps' two themes, "looks" in the code (James, thread 649 [1987], [1988]; designed in Open
+// Design, [1971]-[1983]):
 //
 //   Dawn   by day: Oura in daylight. Sand and cream under a soft sunrise (lilac, peach, gold).
 //   Pulse  by night: a calm night sky, ink blue to near black, with glass on it.
 //
-// Automatic follows the system's light and dark (which can switch at sunset); Settings › Appearance
-// picks one for good. Only the sky and the surfaces change: colours keep their meanings (Tokens.swift),
+// Automatic follows the system's light and dark (which can switch at sunset); Settings › Theme picks
+// one for good. Only the sky and the surfaces change: colours keep their meanings (Tokens.swift),
 // and the accent is the same violet, deeper by day. Shared with the Mac (SwiftUI only).
 
 enum Look: String, CaseIterable, Identifiable {
@@ -118,12 +119,12 @@ private struct LookScheme: ViewModifier {
     }
 }
 
-/// Settings › Appearance: the three choices, each with what it is.
+/// Settings › Theme: the three choices, each with what it is.
 struct LookPicker: View {
     @AppStorage(Look.key) private var look = Look.automatic
 
     var body: some View {
-        Picker("Look", selection: $look) {
+        Picker("Theme", selection: $look) {
             ForEach(Look.allCases) { look in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(look.name)

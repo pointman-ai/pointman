@@ -560,6 +560,97 @@
     "title": "ChannelOut",
     "type": "object"
    },
+   "ChannelRead": {
+    "properties": {
+     "through": {
+      "description": "read every thread started up to this one (thread id); default: all of them",
+      "title": "Through",
+      "type": "string"
+     }
+    },
+    "title": "ChannelRead",
+    "type": "object"
+   },
+   "CommandArgOut": {
+    "properties": {
+     "choices": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Choices",
+      "type": "array"
+     },
+     "choices_by": {
+      "additionalProperties": true,
+      "description": "choices that depend on an earlier argument: {arg, values}",
+      "title": "Choices By",
+      "type": "object"
+     },
+     "hint": {
+      "title": "Hint",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "optional": {
+      "default": false,
+      "title": "Optional",
+      "type": "boolean"
+     },
+     "prefixes": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Prefixes",
+      "type": "array"
+     },
+     "rest": {
+      "default": false,
+      "description": "takes the rest of the line",
+      "title": "Rest",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "CommandArgOut",
+    "type": "object"
+   },
+   "CommandOut": {
+    "description": "What typing \"/\" in a composer offers.",
+    "properties": {
+     "args": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/CommandArgOut"
+      },
+      "title": "Args",
+      "type": "array"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "summary": {
+      "title": "Summary",
+      "type": "string"
+     },
+     "usage": {
+      "title": "Usage",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "usage",
+     "summary"
+    ],
+    "title": "CommandOut",
+    "type": "object"
+   },
    "DecisionOut": {
     "description": "A post that asks a person to choose (an agent's options and its pick).",
     "properties": {
@@ -970,6 +1061,75 @@
     "title": "FileOut",
     "type": "object"
    },
+   "FolderEntryOut": {
+    "properties": {
+     "count": {
+      "description": "files inside (a folder)",
+      "title": "Count",
+      "type": "integer"
+     },
+     "dir": {
+      "title": "Dir",
+      "type": "boolean"
+     },
+     "mtime": {
+      "default": 0,
+      "title": "Mtime",
+      "type": "number"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "size": {
+      "default": 0,
+      "title": "Size",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "name",
+     "path",
+     "dir"
+    ],
+    "title": "FolderEntryOut",
+    "type": "object"
+   },
+   "FolderOut": {
+    "properties": {
+     "entries": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/FolderEntryOut"
+      },
+      "title": "Entries",
+      "type": "array"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "root": {
+      "description": "the machine's watched folder",
+      "title": "Root",
+      "type": "string"
+     },
+     "updated_at": {
+      "description": "when the machine last sent its file list",
+      "title": "Updated At",
+      "type": "string"
+     }
+    },
+    "required": [
+     "path"
+    ],
+    "title": "FolderOut",
+    "type": "object"
+   },
    "FollowIn": {
     "properties": {
      "channel": {
@@ -1097,6 +1257,19 @@
     "title": "HTTPValidationError",
     "type": "object"
    },
+   "InboxCount": {
+    "properties": {
+     "unread": {
+      "title": "Unread",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "unread"
+    ],
+    "title": "InboxCount",
+    "type": "object"
+   },
    "InboxItem": {
     "properties": {
      "post": {
@@ -1149,6 +1322,20 @@
      "unread"
     ],
     "title": "InboxPage",
+    "type": "object"
+   },
+   "InboxSeen": {
+    "properties": {
+     "through": {
+      "description": "the newest post you've seen (post id)",
+      "title": "Through",
+      "type": "string"
+     }
+    },
+    "required": [
+     "through"
+    ],
+    "title": "InboxSeen",
     "type": "object"
    },
    "InstallLinks": {
@@ -1497,6 +1684,22 @@
      "at"
     ],
     "title": "LastSeenOut",
+    "type": "object"
+   },
+   "Layout": {
+    "properties": {
+     "panels": {
+      "default": [],
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "maxItems": 60,
+      "title": "Panels",
+      "type": "array"
+     }
+    },
+    "title": "Layout",
     "type": "object"
    },
    "LinkOut": {
@@ -1985,6 +2188,18 @@
     "title": "NewNote",
     "type": "object"
    },
+   "NewPairing": {
+    "properties": {
+     "name": {
+      "description": "what the new device will be called (it can say)",
+      "maxLength": 64,
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "title": "NewPairing",
+    "type": "object"
+   },
    "NewPost": {
     "properties": {
      "files": {
@@ -2054,6 +2269,43 @@
      "name"
     ],
     "title": "NewRendition",
+    "type": "object"
+   },
+   "NewSync": {
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "include_existing": {
+      "default": false,
+      "description": "publish what's there now too, not only changes",
+      "title": "Include Existing",
+      "type": "boolean"
+     },
+     "path": {
+      "description": "relative to the machine's watched folder",
+      "maxLength": 1000,
+      "minLength": 1,
+      "title": "Path",
+      "type": "string"
+     },
+     "thread": {
+      "description": "post into this thread (default: a new one in `channel`)",
+      "title": "Thread",
+      "type": "string"
+     },
+     "title": {
+      "description": "a new thread's title",
+      "maxLength": 200,
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "path"
+    ],
+    "title": "NewSync",
     "type": "object"
    },
    "NewThread": {
@@ -2175,6 +2427,10 @@
       "title": "Platform",
       "type": "string"
      },
+     "publishing": {
+      "$ref": "#/components/schemas/NodePublishingOut",
+      "description": "what its folder-watching is doing (the Python node's heartbeat)"
+     },
      "version": {
       "title": "Version",
       "type": "string"
@@ -2192,6 +2448,50 @@
      "online"
     ],
     "title": "NodeOut",
+    "type": "object"
+   },
+   "NodePublishingOut": {
+    "description": "A node publishing a folder's files as they change: its queue and what failed.",
+    "properties": {
+     "active": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/PublishingJobOut"
+      },
+      "title": "Active",
+      "type": "array"
+     },
+     "failed": {
+      "title": "Failed",
+      "type": "integer"
+     },
+     "failures": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/PublishingFailureOut"
+      },
+      "title": "Failures",
+      "type": "array"
+     },
+     "published": {
+      "title": "Published",
+      "type": "integer"
+     },
+     "queued": {
+      "title": "Queued",
+      "type": "integer"
+     },
+     "root": {
+      "description": "the folder it watches",
+      "title": "Root",
+      "type": "string"
+     },
+     "waiting": {
+      "title": "Waiting",
+      "type": "integer"
+     }
+    },
+    "title": "NodePublishingOut",
     "type": "object"
    },
    "NoteChanges": {
@@ -2418,6 +2718,72 @@
     "title": "Page[ThreadOut]",
     "type": "object"
    },
+   "Pair": {
+    "properties": {
+     "code": {
+      "maxLength": 100,
+      "minLength": 8,
+      "title": "Code",
+      "type": "string"
+     },
+     "name": {
+      "description": "this device's name, as Settings \u203a Apps shows it",
+      "maxLength": 64,
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "code"
+    ],
+    "title": "Pair",
+    "type": "object"
+   },
+   "Paired": {
+    "properties": {
+     "member": {
+      "description": "who it's signed in as (handle)",
+      "title": "Member",
+      "type": "string"
+     },
+     "token": {
+      "description": "this device's own app token: keep it in the keychain",
+      "title": "Token",
+      "type": "string"
+     }
+    },
+    "required": [
+     "token",
+     "member"
+    ],
+    "title": "Paired",
+    "type": "object"
+   },
+   "PairingOut": {
+    "description": "A one-time code a new device trades for its own sign-in: show `link` as a QR.",
+    "properties": {
+     "code": {
+      "title": "Code",
+      "type": "string"
+     },
+     "expires_at": {
+      "title": "Expires At",
+      "type": "string"
+     },
+     "link": {
+      "description": "dailies://pair?url=\u2026&code=\u2026: the QR's contents",
+      "title": "Link",
+      "type": "string"
+     }
+    },
+    "required": [
+     "code",
+     "link",
+     "expires_at"
+    ],
+    "title": "PairingOut",
+    "type": "object"
+   },
    "PinOut": {
     "properties": {
      "pinned_at": {
@@ -2591,6 +2957,132 @@
     "title": "PresentOut",
     "type": "object"
    },
+   "ProfileOut": {
+    "description": "Someone's profile: who they are, what they've done that you can see, and their posts, newest first.",
+    "properties": {
+     "member": {
+      "$ref": "#/components/schemas/MemberOut"
+     },
+     "next": {
+      "title": "Next",
+      "type": "string"
+     },
+     "posts": {
+      "items": {
+       "$ref": "#/components/schemas/ProfilePostOut"
+      },
+      "title": "Posts",
+      "type": "array"
+     },
+     "stats": {
+      "$ref": "#/components/schemas/ProfileStatsOut"
+     }
+    },
+    "required": [
+     "member",
+     "stats",
+     "posts"
+    ],
+    "title": "ProfileOut",
+    "type": "object"
+   },
+   "ProfilePostOut": {
+    "properties": {
+     "channel": {
+      "description": "the channel's name (none for a DM)",
+      "title": "Channel",
+      "type": "string"
+     },
+     "post": {
+      "$ref": "#/components/schemas/PostOut"
+     },
+     "thread_title": {
+      "title": "Thread Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "post"
+    ],
+    "title": "ProfilePostOut",
+    "type": "object"
+   },
+   "ProfileStatsOut": {
+    "properties": {
+     "channels": {
+      "default": [],
+      "description": "where they post most: name, posts",
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Channels",
+      "type": "array"
+     },
+     "first_post_at": {
+      "title": "First Post At",
+      "type": "string"
+     },
+     "last_post_at": {
+      "title": "Last Post At",
+      "type": "string"
+     },
+     "posts": {
+      "default": 0,
+      "title": "Posts",
+      "type": "integer"
+     },
+     "threads": {
+      "default": 0,
+      "title": "Threads",
+      "type": "integer"
+     }
+    },
+    "title": "ProfileStatsOut",
+    "type": "object"
+   },
+   "ProgressOut": {
+    "description": "What a person has done, counted for the looks they unlock (which look needs what is the apps').",
+    "properties": {
+     "days_in_a_row": {
+      "description": "your current streak: days in a row with a post, up to today (or yesterday, if you haven't posted yet today), in your time zone",
+      "title": "Days In A Row",
+      "type": "integer"
+     },
+     "days_on_board": {
+      "description": "days with at least one post of yours",
+      "title": "Days On Board",
+      "type": "integer"
+     },
+     "decisions_answered": {
+      "title": "Decisions Answered",
+      "type": "integer"
+     },
+     "invite_url": {
+      "description": "your invite link: none until sign-in is decided",
+      "title": "Invite Url",
+      "type": "string"
+     },
+     "joined": {
+      "default": 0,
+      "description": "people who joined through your link",
+      "title": "Joined",
+      "type": "integer"
+     },
+     "posts": {
+      "title": "Posts",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "days_on_board",
+     "days_in_a_row",
+     "decisions_answered",
+     "posts"
+    ],
+    "title": "ProgressOut",
+    "type": "object"
+   },
    "PublishOut": {
     "properties": {
      "job": {
@@ -2605,6 +3097,90 @@
      "job"
     ],
     "title": "PublishOut",
+    "type": "object"
+   },
+   "PublishingFailureOut": {
+    "properties": {
+     "attempts": {
+      "title": "Attempts",
+      "type": "integer"
+     },
+     "error": {
+      "title": "Error",
+      "type": "string"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     }
+    },
+    "required": [
+     "path"
+    ],
+    "title": "PublishingFailureOut",
+    "type": "object"
+   },
+   "PublishingJobOut": {
+    "properties": {
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "progress": {
+      "title": "Progress",
+      "type": "number"
+     },
+     "stage": {
+      "title": "Stage",
+      "type": "string"
+     },
+     "started_at": {
+      "title": "Started At",
+      "type": "string"
+     }
+    },
+    "title": "PublishingJobOut",
+    "type": "object"
+   },
+   "PushDevice": {
+    "properties": {
+     "device_name": {
+      "maxLength": 100,
+      "title": "Device Name",
+      "type": "string"
+     },
+     "environment": {
+      "default": "production",
+      "pattern": "^(production|development)$",
+      "title": "Environment",
+      "type": "string"
+     },
+     "token": {
+      "description": "the APNs device token",
+      "maxLength": 400,
+      "minLength": 8,
+      "title": "Token",
+      "type": "string"
+     }
+    },
+    "required": [
+     "token"
+    ],
+    "title": "PushDevice",
+    "type": "object"
+   },
+   "PushRegistered": {
+    "properties": {
+     "enabled": {
+      "description": "core can send pushes now (it has an APNs key)",
+      "title": "Enabled",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "enabled"
+    ],
+    "title": "PushRegistered",
     "type": "object"
    },
    "ReactionOut": {
@@ -3034,6 +3610,65 @@
      "size"
     ],
     "title": "StartUpload",
+    "type": "object"
+   },
+   "SyncItemOut": {
+    "description": "A folder or file on a node that's published into a thread whenever it changes.",
+    "properties": {
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "created_at": {
+      "title": "Created At",
+      "type": "string"
+     },
+     "created_by": {
+      "title": "Created By",
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       "sync_4"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "include_existing": {
+      "default": false,
+      "title": "Include Existing",
+      "type": "boolean"
+     },
+     "last_synced_at": {
+      "title": "Last Synced At",
+      "type": "string"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "paused": {
+      "default": false,
+      "title": "Paused",
+      "type": "boolean"
+     },
+     "thread": {
+      "title": "Thread",
+      "type": "string"
+     },
+     "thread_title": {
+      "title": "Thread Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "path",
+     "channel",
+     "thread",
+     "created_at"
+    ],
+    "title": "SyncItemOut",
     "type": "object"
    },
    "SyncOut": {
@@ -3853,6 +4488,195 @@
     ]
    }
   },
+  "/me/pairings": {
+   "post": {
+    "description": "A one-time code to sign a new device in as you (an iPad, a second phone): show `link` as a QR.\nIt works once, for 10 minutes; the device gets its own app, which you can sign out on its own.",
+    "operationId": "newPairing",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewPairing"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PairingOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "New Pairing",
+    "tags": [
+     "you"
+    ]
+   }
+  },
+  "/me/progress": {
+   "get": {
+    "description": "Your days on the board, your current streak (in your time zone), decisions you've answered and\nposts, for the looks you unlock. Invites come with sign-in.",
+    "operationId": "myProgress",
+    "parameters": [
+     {
+      "description": "minutes east of UTC",
+      "in": "query",
+      "name": "tz",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "description": "minutes east of UTC",
+       "maximum": 840,
+       "minimum": -840,
+       "title": "Tz",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProgressOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "My Progress",
+    "tags": [
+     "you"
+    ]
+   }
+  },
+  "/me/push": {
+   "post": {
+    "description": "This phone's APNs token, so core can notify you (mentions, DMs, decisions). Sending it again\nis the same as once.",
+    "operationId": "registerPush",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PushDevice"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PushRegistered"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Register Push",
+    "tags": [
+     "you"
+    ]
+   }
+  },
+  "/pair": {
+   "post": {
+    "description": "A new device trades a pairing code (from `POST /v1/me/pairings`) for its own app token. No\ntoken needed to ask; wrong codes count against the address, like unknown tokens.",
+    "operationId": "pair",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Pair"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Paired"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Pair",
+    "tags": [
+     "you"
+    ]
+   }
+  },
   "/workspaces": {
    "get": {
     "operationId": "listWorkspaces",
@@ -4350,6 +5174,66 @@
     ]
    }
   },
+  "/workspaces/{ws}/channels/{ch}/read": {
+   "post": {
+    "description": "Mark a channel read: every thread in it (or every thread started up to `through`), each to its\nnewest post.",
+    "operationId": "readChannel",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ch",
+      "required": true,
+      "schema": {
+       "title": "Ch",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ChannelRead",
+        "title": "Body"
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Read Channel",
+    "tags": [
+     "attention"
+    ]
+   }
+  },
   "/workspaces/{ws}/channels/{ch}/threads": {
    "get": {
     "description": "A channel's threads, the latest activity first, each with what's unread for you.",
@@ -4497,6 +5381,58 @@
      }
     ],
     "summary": "New Thread",
+    "tags": [
+     "conversations"
+    ]
+   }
+  },
+  "/workspaces/{ws}/commands": {
+   "get": {
+    "description": "What typing \"/\" in a composer offers: each command, its arguments, and the choices each has\nnow (the machines, folders and agents there are).",
+    "operationId": "listCommands",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/CommandOut"
+         },
+         "title": "Response Listcommands",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Commands",
     "tags": [
      "conversations"
     ]
@@ -4958,6 +5894,54 @@
    }
   },
   "/workspaces/{ws}/files/{file}": {
+   "delete": {
+    "description": "Delete a file, every version and note, and its place in posts: whoever uploaded it, or the\nworkspace's owners and admins, through an app. Audited. Its bytes go once nothing else uses them.",
+    "operationId": "deleteFile",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "file",
+      "required": true,
+      "schema": {
+       "title": "File",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Delete File",
+    "tags": [
+     "files"
+    ]
+   },
    "get": {
     "description": "A file and every version, newest first, with signed links to each rendition.",
     "operationId": "getFile",
@@ -5140,6 +6124,67 @@
     ]
    }
   },
+  "/workspaces/{ws}/files/{file}/posts": {
+   "get": {
+    "description": "The posts a file is on that you can see, newest first, each with its thread.",
+    "operationId": "filePosts",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "file",
+      "required": true,
+      "schema": {
+       "title": "File",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/PostInThread"
+         },
+         "title": "Response Fileposts",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "File Posts",
+    "tags": [
+     "files"
+    ]
+   }
+  },
   "/workspaces/{ws}/files/{file}/versions": {
    "post": {
     "description": "A new version of a file you can see (the same renditions as the latest is no new version).\nGuests can't.",
@@ -5213,6 +6258,65 @@
     "summary": "New Version",
     "tags": [
      "files"
+    ]
+   }
+  },
+  "/workspaces/{ws}/folders": {
+   "get": {
+    "description": "A folder of the machine's watched tree (from the file list its node last sent): folders first,\nthen files, newest first, to pick one to sync.",
+    "operationId": "browse",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "path",
+      "required": false,
+      "schema": {
+       "default": "",
+       "maxLength": 1000,
+       "title": "Path",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/FolderOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Browse",
+    "tags": [
+     "syncs"
     ]
    }
   },
@@ -5755,6 +6859,64 @@
      }
     ],
     "summary": "List Inbox",
+    "tags": [
+     "attention"
+    ]
+   }
+  },
+  "/workspaces/{ws}/inbox/seen": {
+   "post": {
+    "description": "You've seen your inbox up to this post: what's older isn't unread any more.",
+    "operationId": "inboxSeen",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/InboxSeen"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InboxCount"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Inbox Seen",
     "tags": [
      "attention"
     ]
@@ -6388,7 +7550,7 @@
   },
   "/workspaces/{ws}/members": {
    "get": {
-    "description": "People and agents in the workspace, people first, each with their role and whether they're\nhere now. Agents taken away (/despawn) aren't listed.",
+    "description": "People and agents in the workspace, people first, each with their role, picture, description\nand whether they're here now. Agents taken away (/despawn) aren't listed.",
     "operationId": "listMembers",
     "parameters": [
      {
@@ -6433,6 +7595,84 @@
      }
     ],
     "summary": "List Members",
+    "tags": [
+     "workspaces"
+    ]
+   }
+  },
+  "/workspaces/{ws}/members/{handle}": {
+   "get": {
+    "description": "Someone's profile: who they are, what they've done that you can see, and their posts in this\nworkspace, newest first (`next` pages back).",
+    "operationId": "getProfile",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "handle",
+      "required": true,
+      "schema": {
+       "title": "Handle",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "title": "After",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 30,
+       "maximum": 100,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ProfileOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Profile",
     "tags": [
      "workspaces"
     ]
@@ -7592,6 +8832,298 @@
     ]
    }
   },
+  "/workspaces/{ws}/syncs": {
+   "get": {
+    "description": "What's synced, into threads you can see.",
+    "operationId": "listSyncs",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/SyncItemOut"
+         },
+         "title": "Response Listsyncs",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Syncs",
+    "tags": [
+     "syncs"
+    ]
+   },
+   "post": {
+    "description": "Publish a folder or file into a thread whenever it changes: an existing thread, or a new one in\na channel. Not for guests.",
+    "operationId": "newSync",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewSync"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SyncItemOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "New Sync",
+    "tags": [
+     "syncs"
+    ]
+   }
+  },
+  "/workspaces/{ws}/syncs/{sync}": {
+   "delete": {
+    "description": "Stop syncing (what it published stays).",
+    "operationId": "deleteSync",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "sync",
+      "required": true,
+      "schema": {
+       "title": "Sync",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Delete Sync",
+    "tags": [
+     "syncs"
+    ]
+   }
+  },
+  "/workspaces/{ws}/telemetry": {
+   "get": {
+    "description": "The telemetry board: its panels in order, each with a size and a chart, and every panel there is.",
+    "operationId": "getTelemetry",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "days",
+      "required": false,
+      "schema": {
+       "default": 7,
+       "maximum": 90,
+       "minimum": 1,
+       "title": "Days",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "query",
+      "name": "tz",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "maximum": 840,
+       "minimum": -840,
+       "title": "Tz",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Gettelemetry",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Telemetry",
+    "tags": [
+     "usage"
+    ]
+   }
+  },
+  "/workspaces/{ws}/telemetry/layout": {
+   "put": {
+    "description": "Which panels the telemetry board shows, at what size, in what order ([] for the default).",
+    "operationId": "setLayout",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Layout"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Setlayout",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Set Layout",
+    "tags": [
+     "usage"
+    ]
+   }
+  },
   "/workspaces/{ws}/threads/{thr}": {
    "get": {
     "description": "A thread, with what's unread for you, where you've read to, and who's in it now.",
@@ -8256,6 +9788,82 @@
     "summary": "Complete Upload",
     "tags": [
      "files"
+    ]
+   }
+  },
+  "/workspaces/{ws}/usage": {
+   "get": {
+    "description": "Tokens by agent, model, machine and day, time spent working, woken runs, and who wrote to\nwhom, over the last `days` days in your time zone.",
+    "operationId": "getUsage",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "days",
+      "required": false,
+      "schema": {
+       "default": 7,
+       "maximum": 90,
+       "minimum": 1,
+       "title": "Days",
+       "type": "integer"
+      }
+     },
+     {
+      "description": "minutes east of UTC",
+      "in": "query",
+      "name": "tz",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "description": "minutes east of UTC",
+       "maximum": 840,
+       "minimum": -840,
+       "title": "Tz",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Getusage",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Usage",
+    "tags": [
+     "usage"
     ]
    }
   }

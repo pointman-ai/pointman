@@ -6,11 +6,12 @@ struct SettingsView: View {
     @State private var notify = Notifier.enabled
     @State private var sizes: (images: Int64, offline: Int64)?
     @State private var confirmSignOut = false
+    @State private var pairDevice = false
 
     var body: some View {
         @Bindable var model = model
         Form {
-            Section("Appearance") { LookPicker() }
+            Section("Theme") { LookPicker() }
             Section("Board") {
                 if let api = model.api {
                     LabeledContent("Server", value: api.baseURL.absoluteString)
@@ -27,6 +28,7 @@ struct SettingsView: View {
                         LabeledContent("Server version", value: status.server.version)
                         LabeledContent("The Mac agent", value: model.macOnline ? "Online" : "Offline")
                     }
+                    Button("Pair a Device…") { pairDevice = true }
                     Button("Sign Out…", role: .destructive) { confirmSignOut = true }
                 } else {
                     Text("Not connected.").foregroundStyle(.secondary)
@@ -68,7 +70,14 @@ struct SettingsView: View {
         .confirmationDialog("Sign out of this board?", isPresented: $confirmSignOut) {
             Button("Sign Out", role: .destructive) { model.unpair() }
         } message: {
-            Text("You'll need a new pairing link (mb pair) to connect again.")
+            Text("To connect again, pair from another of your devices (Settings › Pair a device) or with mb pair.")
+        }
+        .sheet(isPresented: $pairDevice) {
+            NavigationStack {
+                PairDeviceView()
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { pairDevice = false } } }
+            }
+            .frame(width: 440)
         }
     }
 }

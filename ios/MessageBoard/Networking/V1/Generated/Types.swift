@@ -93,6 +93,38 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /me/avatar`.
     /// - Remark: Generated from `#/paths//me/avatar/delete(removeAvatar)`.
     func removeAvatar(_ input: Operations.RemoveAvatar.Input) async throws -> Operations.RemoveAvatar.Output
+    /// New Pairing
+    ///
+    /// A one-time code to sign a new device in as you (an iPad, a second phone): show `link` as a QR.
+    /// It works once, for 10 minutes; the device gets its own app, which you can sign out on its own.
+    ///
+    /// - Remark: HTTP `POST /me/pairings`.
+    /// - Remark: Generated from `#/paths//me/pairings/post(newPairing)`.
+    func newPairing(_ input: Operations.NewPairing.Input) async throws -> Operations.NewPairing.Output
+    /// My Progress
+    ///
+    /// Your days on the board, your current streak (in your time zone), decisions you've answered and
+    /// posts, for the looks you unlock. Invites come with sign-in.
+    ///
+    /// - Remark: HTTP `GET /me/progress`.
+    /// - Remark: Generated from `#/paths//me/progress/get(myProgress)`.
+    func myProgress(_ input: Operations.MyProgress.Input) async throws -> Operations.MyProgress.Output
+    /// Register Push
+    ///
+    /// This phone's APNs token, so core can notify you (mentions, DMs, decisions). Sending it again
+    /// is the same as once.
+    ///
+    /// - Remark: HTTP `POST /me/push`.
+    /// - Remark: Generated from `#/paths//me/push/post(registerPush)`.
+    func registerPush(_ input: Operations.RegisterPush.Input) async throws -> Operations.RegisterPush.Output
+    /// Pair
+    ///
+    /// A new device trades a pairing code (from `POST /v1/me/pairings`) for its own app token. No
+    /// token needed to ask; wrong codes count against the address, like unknown tokens.
+    ///
+    /// - Remark: HTTP `POST /pair`.
+    /// - Remark: Generated from `#/paths//pair/post(pair)`.
+    func pair(_ input: Operations.Pair.Input) async throws -> Operations.Pair.Output
     /// List Workspaces
     ///
     /// - Remark: HTTP `GET /workspaces`.
@@ -154,6 +186,14 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/channels`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/post(newChannel)`.
     func newChannel(_ input: Operations.NewChannel.Input) async throws -> Operations.NewChannel.Output
+    /// Read Channel
+    ///
+    /// Mark a channel read: every thread in it (or every thread started up to `through`), each to its
+    /// newest post.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/channels/{ch}/read`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/read/post(readChannel)`.
+    func readChannel(_ input: Operations.ReadChannel.Input) async throws -> Operations.ReadChannel.Output
     /// List Threads
     ///
     /// A channel's threads, the latest activity first, each with what's unread for you.
@@ -168,6 +208,14 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/channels/{ch}/threads`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/threads/post(newThread)`.
     func newThread(_ input: Operations.NewThread.Input) async throws -> Operations.NewThread.Output
+    /// List Commands
+    ///
+    /// What typing "/" in a composer offers: each command, its arguments, and the choices each has
+    /// now (the machines, folders and agents there are).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/commands`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/commands/get(listCommands)`.
+    func listCommands(_ input: Operations.ListCommands.Input) async throws -> Operations.ListCommands.Output
     /// Open Dm
     ///
     /// The DM with these people or agents (and you), opened if it isn't yet. Everyone in it must be
@@ -232,6 +280,14 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/files/{file}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/get(getFile)`.
     func getFile(_ input: Operations.GetFile.Input) async throws -> Operations.GetFile.Output
+    /// Delete File
+    ///
+    /// Delete a file, every version and note, and its place in posts: whoever uploaded it, or the
+    /// workspace's owners and admins, through an app. Audited. Its bytes go once nothing else uses them.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/files/{file}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/delete(deleteFile)`.
+    func deleteFile(_ input: Operations.DeleteFile.Input) async throws -> Operations.DeleteFile.Output
     /// List Notes
     ///
     /// A file's notes, in time order (those without a timecode last).
@@ -247,6 +303,13 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/files/{file}/notes`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/notes/post(newNote)`.
     func newNote(_ input: Operations.NewNote.Input) async throws -> Operations.NewNote.Output
+    /// File Posts
+    ///
+    /// The posts a file is on that you can see, newest first, each with its thread.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/files/{file}/posts`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/posts/get(filePosts)`.
+    func filePosts(_ input: Operations.FilePosts.Input) async throws -> Operations.FilePosts.Output
     /// New Version
     ///
     /// A new version of a file you can see (the same renditions as the latest is no new version).
@@ -255,6 +318,14 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/files/{file}/versions`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/versions/post(newVersion)`.
     func newVersion(_ input: Operations.NewVersion.Input) async throws -> Operations.NewVersion.Output
+    /// Browse
+    ///
+    /// A folder of the machine's watched tree (from the file list its node last sent): folders first,
+    /// then files, newest first, to pick one to sync.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/folders`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/get(browse)`.
+    func browse(_ input: Operations.Browse.Input) async throws -> Operations.Browse.Output
     /// Offer App
     ///
     /// Ask for the board's GitHub App to be made: core DMs the owner a one-time link (whoever makes
@@ -329,6 +400,13 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/inbox`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/inbox/get(listInbox)`.
     func listInbox(_ input: Operations.ListInbox.Input) async throws -> Operations.ListInbox.Output
+    /// Inbox Seen
+    ///
+    /// You've seen your inbox up to this post: what's older isn't unread any more.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/inbox/seen`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/inbox/seen/post(inboxSeen)`.
+    func inboxSeen(_ input: Operations.InboxSeen.Input) async throws -> Operations.InboxSeen.Output
     /// List Integrations
     ///
     /// Every integration the workspace can use, and its state: extensions with the nodes that run
@@ -405,12 +483,20 @@ internal protocol APIProtocol: Sendable {
     func rejectMachine(_ input: Operations.RejectMachine.Input) async throws -> Operations.RejectMachine.Output
     /// List Members
     ///
-    /// People and agents in the workspace, people first, each with their role and whether they're
-    /// here now. Agents taken away (/despawn) aren't listed.
+    /// People and agents in the workspace, people first, each with their role, picture, description
+    /// and whether they're here now. Agents taken away (/despawn) aren't listed.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/members`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/members/get(listMembers)`.
     func listMembers(_ input: Operations.ListMembers.Input) async throws -> Operations.ListMembers.Output
+    /// Get Profile
+    ///
+    /// Someone's profile: who they are, what they've done that you can see, and their posts in this
+    /// workspace, newest first (`next` pages back).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/members/{handle}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/members/{handle}/get(getProfile)`.
+    func getProfile(_ input: Operations.GetProfile.Input) async throws -> Operations.GetProfile.Output
     /// List Needs You
     ///
     /// What's waiting on you, newest first: decisions for you, and agents' questions you haven't answered.
@@ -546,6 +632,42 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/secrets/{name}/revoke`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{name}/revoke/post(revokeSecret)`.
     func revokeSecret(_ input: Operations.RevokeSecret.Input) async throws -> Operations.RevokeSecret.Output
+    /// List Syncs
+    ///
+    /// What's synced, into threads you can see.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/syncs`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/syncs/get(listSyncs)`.
+    func listSyncs(_ input: Operations.ListSyncs.Input) async throws -> Operations.ListSyncs.Output
+    /// New Sync
+    ///
+    /// Publish a folder or file into a thread whenever it changes: an existing thread, or a new one in
+    /// a channel. Not for guests.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/syncs`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/syncs/post(newSync)`.
+    func newSync(_ input: Operations.NewSync.Input) async throws -> Operations.NewSync.Output
+    /// Delete Sync
+    ///
+    /// Stop syncing (what it published stays).
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/syncs/{sync}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/syncs/{sync}/delete(deleteSync)`.
+    func deleteSync(_ input: Operations.DeleteSync.Input) async throws -> Operations.DeleteSync.Output
+    /// Get Telemetry
+    ///
+    /// The telemetry board: its panels in order, each with a size and a chart, and every panel there is.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/telemetry`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/telemetry/get(getTelemetry)`.
+    func getTelemetry(_ input: Operations.GetTelemetry.Input) async throws -> Operations.GetTelemetry.Output
+    /// Set Layout
+    ///
+    /// Which panels the telemetry board shows, at what size, in what order ([] for the default).
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/telemetry/layout`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/telemetry/layout/put(setLayout)`.
+    func setLayout(_ input: Operations.SetLayout.Input) async throws -> Operations.SetLayout.Output
     /// Get Thread
     ///
     /// A thread, with what's unread for you, where you've read to, and who's in it now.
@@ -620,6 +742,14 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/uploads/{upl}/complete`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/uploads/{upl}/complete/post(completeUpload)`.
     func completeUpload(_ input: Operations.CompleteUpload.Input) async throws -> Operations.CompleteUpload.Output
+    /// Get Usage
+    ///
+    /// Tokens by agent, model, machine and day, time spent working, woken runs, and who wrote to
+    /// whom, over the last `days` days in your time zone.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/usage`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/usage/get(getUsage)`.
+    func getUsage(_ input: Operations.GetUsage.Input) async throws -> Operations.GetUsage.Output
 }
 
 /// Convenience overloads for operation inputs.
@@ -751,6 +881,70 @@ extension APIProtocol {
     /// - Remark: Generated from `#/paths//me/avatar/delete(removeAvatar)`.
     internal func removeAvatar(headers: Operations.RemoveAvatar.Input.Headers = .init()) async throws -> Operations.RemoveAvatar.Output {
         try await removeAvatar(Operations.RemoveAvatar.Input(headers: headers))
+    }
+    /// New Pairing
+    ///
+    /// A one-time code to sign a new device in as you (an iPad, a second phone): show `link` as a QR.
+    /// It works once, for 10 minutes; the device gets its own app, which you can sign out on its own.
+    ///
+    /// - Remark: HTTP `POST /me/pairings`.
+    /// - Remark: Generated from `#/paths//me/pairings/post(newPairing)`.
+    internal func newPairing(
+        headers: Operations.NewPairing.Input.Headers = .init(),
+        body: Operations.NewPairing.Input.Body
+    ) async throws -> Operations.NewPairing.Output {
+        try await newPairing(Operations.NewPairing.Input(
+            headers: headers,
+            body: body
+        ))
+    }
+    /// My Progress
+    ///
+    /// Your days on the board, your current streak (in your time zone), decisions you've answered and
+    /// posts, for the looks you unlock. Invites come with sign-in.
+    ///
+    /// - Remark: HTTP `GET /me/progress`.
+    /// - Remark: Generated from `#/paths//me/progress/get(myProgress)`.
+    internal func myProgress(
+        query: Operations.MyProgress.Input.Query = .init(),
+        headers: Operations.MyProgress.Input.Headers = .init()
+    ) async throws -> Operations.MyProgress.Output {
+        try await myProgress(Operations.MyProgress.Input(
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Register Push
+    ///
+    /// This phone's APNs token, so core can notify you (mentions, DMs, decisions). Sending it again
+    /// is the same as once.
+    ///
+    /// - Remark: HTTP `POST /me/push`.
+    /// - Remark: Generated from `#/paths//me/push/post(registerPush)`.
+    internal func registerPush(
+        headers: Operations.RegisterPush.Input.Headers = .init(),
+        body: Operations.RegisterPush.Input.Body
+    ) async throws -> Operations.RegisterPush.Output {
+        try await registerPush(Operations.RegisterPush.Input(
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Pair
+    ///
+    /// A new device trades a pairing code (from `POST /v1/me/pairings`) for its own app token. No
+    /// token needed to ask; wrong codes count against the address, like unknown tokens.
+    ///
+    /// - Remark: HTTP `POST /pair`.
+    /// - Remark: Generated from `#/paths//pair/post(pair)`.
+    internal func pair(
+        headers: Operations.Pair.Input.Headers = .init(),
+        body: Operations.Pair.Input.Body
+    ) async throws -> Operations.Pair.Output {
+        try await pair(Operations.Pair.Input(
+            headers: headers,
+            body: body
+        ))
     }
     /// List Workspaces
     ///
@@ -887,6 +1081,24 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// Read Channel
+    ///
+    /// Mark a channel read: every thread in it (or every thread started up to `through`), each to its
+    /// newest post.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/channels/{ch}/read`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/read/post(readChannel)`.
+    internal func readChannel(
+        path: Operations.ReadChannel.Input.Path,
+        headers: Operations.ReadChannel.Input.Headers = .init(),
+        body: Operations.ReadChannel.Input.Body? = nil
+    ) async throws -> Operations.ReadChannel.Output {
+        try await readChannel(Operations.ReadChannel.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// List Threads
     ///
     /// A channel's threads, the latest activity first, each with what's unread for you.
@@ -919,6 +1131,22 @@ extension APIProtocol {
             path: path,
             headers: headers,
             body: body
+        ))
+    }
+    /// List Commands
+    ///
+    /// What typing "/" in a composer offers: each command, its arguments, and the choices each has
+    /// now (the machines, folders and agents there are).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/commands`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/commands/get(listCommands)`.
+    internal func listCommands(
+        path: Operations.ListCommands.Input.Path,
+        headers: Operations.ListCommands.Input.Headers = .init()
+    ) async throws -> Operations.ListCommands.Output {
+        try await listCommands(Operations.ListCommands.Input(
+            path: path,
+            headers: headers
         ))
     }
     /// Open Dm
@@ -1057,6 +1285,22 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Delete File
+    ///
+    /// Delete a file, every version and note, and its place in posts: whoever uploaded it, or the
+    /// workspace's owners and admins, through an app. Audited. Its bytes go once nothing else uses them.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/files/{file}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/delete(deleteFile)`.
+    internal func deleteFile(
+        path: Operations.DeleteFile.Input.Path,
+        headers: Operations.DeleteFile.Input.Headers = .init()
+    ) async throws -> Operations.DeleteFile.Output {
+        try await deleteFile(Operations.DeleteFile.Input(
+            path: path,
+            headers: headers
+        ))
+    }
     /// List Notes
     ///
     /// A file's notes, in time order (those without a timecode last).
@@ -1090,6 +1334,21 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// File Posts
+    ///
+    /// The posts a file is on that you can see, newest first, each with its thread.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/files/{file}/posts`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/files/{file}/posts/get(filePosts)`.
+    internal func filePosts(
+        path: Operations.FilePosts.Input.Path,
+        headers: Operations.FilePosts.Input.Headers = .init()
+    ) async throws -> Operations.FilePosts.Output {
+        try await filePosts(Operations.FilePosts.Input(
+            path: path,
+            headers: headers
+        ))
+    }
     /// New Version
     ///
     /// A new version of a file you can see (the same renditions as the latest is no new version).
@@ -1106,6 +1365,24 @@ extension APIProtocol {
             path: path,
             headers: headers,
             body: body
+        ))
+    }
+    /// Browse
+    ///
+    /// A folder of the machine's watched tree (from the file list its node last sent): folders first,
+    /// then files, newest first, to pick one to sync.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/folders`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/get(browse)`.
+    internal func browse(
+        path: Operations.Browse.Input.Path,
+        query: Operations.Browse.Input.Query = .init(),
+        headers: Operations.Browse.Input.Headers = .init()
+    ) async throws -> Operations.Browse.Output {
+        try await browse(Operations.Browse.Input(
+            path: path,
+            query: query,
+            headers: headers
         ))
     }
     /// Offer App
@@ -1268,6 +1545,23 @@ extension APIProtocol {
             path: path,
             query: query,
             headers: headers
+        ))
+    }
+    /// Inbox Seen
+    ///
+    /// You've seen your inbox up to this post: what's older isn't unread any more.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/inbox/seen`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/inbox/seen/post(inboxSeen)`.
+    internal func inboxSeen(
+        path: Operations.InboxSeen.Input.Path,
+        headers: Operations.InboxSeen.Input.Headers = .init(),
+        body: Operations.InboxSeen.Input.Body
+    ) async throws -> Operations.InboxSeen.Output {
+        try await inboxSeen(Operations.InboxSeen.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// List Integrations
@@ -1436,8 +1730,8 @@ extension APIProtocol {
     }
     /// List Members
     ///
-    /// People and agents in the workspace, people first, each with their role and whether they're
-    /// here now. Agents taken away (/despawn) aren't listed.
+    /// People and agents in the workspace, people first, each with their role, picture, description
+    /// and whether they're here now. Agents taken away (/despawn) aren't listed.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/members`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/members/get(listMembers)`.
@@ -1447,6 +1741,24 @@ extension APIProtocol {
     ) async throws -> Operations.ListMembers.Output {
         try await listMembers(Operations.ListMembers.Input(
             path: path,
+            headers: headers
+        ))
+    }
+    /// Get Profile
+    ///
+    /// Someone's profile: who they are, what they've done that you can see, and their posts in this
+    /// workspace, newest first (`next` pages back).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/members/{handle}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/members/{handle}/get(getProfile)`.
+    internal func getProfile(
+        path: Operations.GetProfile.Input.Path,
+        query: Operations.GetProfile.Input.Query = .init(),
+        headers: Operations.GetProfile.Input.Headers = .init()
+    ) async throws -> Operations.GetProfile.Output {
+        try await getProfile(Operations.GetProfile.Input(
+            path: path,
+            query: query,
             headers: headers
         ))
     }
@@ -1749,6 +2061,88 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// List Syncs
+    ///
+    /// What's synced, into threads you can see.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/syncs`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/syncs/get(listSyncs)`.
+    internal func listSyncs(
+        path: Operations.ListSyncs.Input.Path,
+        headers: Operations.ListSyncs.Input.Headers = .init()
+    ) async throws -> Operations.ListSyncs.Output {
+        try await listSyncs(Operations.ListSyncs.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// New Sync
+    ///
+    /// Publish a folder or file into a thread whenever it changes: an existing thread, or a new one in
+    /// a channel. Not for guests.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/syncs`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/syncs/post(newSync)`.
+    internal func newSync(
+        path: Operations.NewSync.Input.Path,
+        headers: Operations.NewSync.Input.Headers = .init(),
+        body: Operations.NewSync.Input.Body
+    ) async throws -> Operations.NewSync.Output {
+        try await newSync(Operations.NewSync.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Delete Sync
+    ///
+    /// Stop syncing (what it published stays).
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/syncs/{sync}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/syncs/{sync}/delete(deleteSync)`.
+    internal func deleteSync(
+        path: Operations.DeleteSync.Input.Path,
+        headers: Operations.DeleteSync.Input.Headers = .init()
+    ) async throws -> Operations.DeleteSync.Output {
+        try await deleteSync(Operations.DeleteSync.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Get Telemetry
+    ///
+    /// The telemetry board: its panels in order, each with a size and a chart, and every panel there is.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/telemetry`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/telemetry/get(getTelemetry)`.
+    internal func getTelemetry(
+        path: Operations.GetTelemetry.Input.Path,
+        query: Operations.GetTelemetry.Input.Query = .init(),
+        headers: Operations.GetTelemetry.Input.Headers = .init()
+    ) async throws -> Operations.GetTelemetry.Output {
+        try await getTelemetry(Operations.GetTelemetry.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Set Layout
+    ///
+    /// Which panels the telemetry board shows, at what size, in what order ([] for the default).
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/telemetry/layout`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/telemetry/layout/put(setLayout)`.
+    internal func setLayout(
+        path: Operations.SetLayout.Input.Path,
+        headers: Operations.SetLayout.Input.Headers = .init(),
+        body: Operations.SetLayout.Input.Body
+    ) async throws -> Operations.SetLayout.Output {
+        try await setLayout(Operations.SetLayout.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Get Thread
     ///
     /// A thread, with what's unread for you, where you've read to, and who's in it now.
@@ -1914,6 +2308,24 @@ extension APIProtocol {
     ) async throws -> Operations.CompleteUpload.Output {
         try await completeUpload(Operations.CompleteUpload.Input(
             path: path,
+            headers: headers
+        ))
+    }
+    /// Get Usage
+    ///
+    /// Tokens by agent, model, machine and day, time spent working, woken runs, and who wrote to
+    /// whom, over the last `days` days in your time zone.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/usage`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/usage/get(getUsage)`.
+    internal func getUsage(
+        path: Operations.GetUsage.Input.Path,
+        query: Operations.GetUsage.Input.Query = .init(),
+        headers: Operations.GetUsage.Input.Headers = .init()
+    ) async throws -> Operations.GetUsage.Output {
+        try await getUsage(Operations.GetUsage.Input(
+            path: path,
+            query: query,
             headers: headers
         ))
     }

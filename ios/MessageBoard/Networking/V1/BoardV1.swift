@@ -38,7 +38,7 @@ struct BoardV1 {
         var errorDescription: String? { message }
     }
 
-    private let client: Client
+    let client: Client
 
     init(base: URL, token: String, transport: (any ClientTransport)? = nil) {
         client = Client(serverURL: base.appending(path: "v1"),
