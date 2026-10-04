@@ -193,8 +193,8 @@ def test_every_tool_names_the_same_words(tool):
     assert set(t["terms"]) == WORDS
     assert set(t["kinds"]) == {"task", "bug", "feature"}
     assert t["sprint"]["match"] == "dates"                       # Linear numbers its cycles itself
-    assert t["led"]["default"] in {"board", tool}
-    assert set(t["led"]["board"]) >= {"state", "sprint", "parent", "owner", "title", "comments"}
+    assert t["led_by"]["default"] in {"board", tool}
+    assert set(t["led_by"]["board"]) >= {"state", "sprint", "parent", "owner", "title", "comments"}
 
 
 def test_sprint_is_cycle_and_iteration():
@@ -203,9 +203,9 @@ def test_sprint_is_cycle_and_iteration():
 
 
 def test_who_leads_by_default():
-    assert tracker("linear")["led"]["default"] == "linear"      # Linear stays in charge for Spark
-    assert tracker("github")["led"]["default"] == "board"       # ours and open source: the board
-    assert tracker("github")["led"]["board"]["opened_outside"] == "triage"
+    assert tracker("linear")["led_by"]["default"] == "linear"      # Linear stays in charge for Spark
+    assert tracker("github")["led_by"]["default"] == "board"       # ours and open source: the board
+    assert tracker("github")["led_by"]["board"]["opened_outside"] == "triage"
 
 
 def is_linear_epic(issue: dict) -> bool:
