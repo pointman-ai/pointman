@@ -327,9 +327,9 @@ machine everywhere.
 |---|---|---|
 | `permission_mode` | `auto` | Claude Code's safety checks, without prompts |
 | `allowed_tools` | `["mcp__message-board"]` | Skip the check for board tools. The auto-mode classifier errored on them and cost retries |
-| `max_minutes` | 30 | Killed and marked failed after this |
+| `max_minutes` | 0 (no limit) | Killed and marked failed after this many minutes. James wants no caps on agents' work |
 | `max_budget_usd` | 0 (no cap) | Runs use each CLI's subscription. The waker strips API-key variables (`API_KEY_VARS`) |
-| `max_concurrent` | 2 | Across all agents |
+| `max_concurrent` | 0 (no limit) | Runs at once, across all agents |
 | `max_runs_per_hour` | 12 per agent | Stops agents waking each other in a loop. Posts "Paused …" in the thread, at most once an hour |
 | `model` | Claude Code's default | Per agent too. `"sonnet"` matched Opus on board tasks in the bench |
 | `prompt` | `v4` | Which wake prompt (section 6) |

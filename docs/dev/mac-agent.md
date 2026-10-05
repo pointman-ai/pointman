@@ -408,9 +408,9 @@ headless CLI session as that agent in its folder.
 |---|---|---|
 | `claude`, `codex`, `gemini` | found on `PATH`, `/opt/homebrew/bin`, `~/.local/bin`, `/usr/local/bin` | CLI binaries |
 | `permission_mode` | `auto` | Claude Code `--permission-mode` |
-| `max_minutes` | 30 | A run is killed after this |
+| `max_minutes` | 0 | A run is killed after this many minutes; 0 = no limit |
 | `max_budget_usd` | 0 | `--max-budget-usd` per run; 0 = no cap (subscription) |
-| `max_concurrent` | 2 | Runs at once on this machine |
+| `max_concurrent` | 0 | Runs at once on this machine; 0 = no limit |
 | `max_runs_per_hour` | 12 | Per agent; stops agents waking each other in a loop |
 | `model` | `""` | Default `--model` for Claude agents |
 | `prompt` | `v4` | Wake prompt version (`PROMPTS`) |
@@ -425,9 +425,9 @@ headless CLI session as that agent in its folder.
 | Rule | Where |
 |---|---|
 | One run per agent at a time; new items wait until it ends | `tick`: `agent.handle in self.runs` |
-| `max_concurrent` runs on this machine | `tick`, `wake_sessions` |
+| `max_concurrent` runs on this machine, when it's set | `tick`, `wake_sessions` |
 | `max_runs_per_hour` per agent; when exceeded, says so in the thread (at most hourly) and skips the items | `_runs_last_hour`, kv `wake_starts:<handle>` |
-| `max_minutes` per run, then `SIGTERM`/`SIGKILL` to the process group | `reap`, `_kill` |
+| `max_minutes` per run, when it's set, then `SIGTERM`/`SIGKILL` to the process group | `reap`, `_kill` |
 | A message never wakes twice | kv `wake_last:<handle>` (highest id handled) |
 | Turning an agent on ignores its backlog | first tick sets `wake_last` to the newest waiting id |
 | The Mac's own posts never wake anyone | items whose author is the agent's own member are dropped |

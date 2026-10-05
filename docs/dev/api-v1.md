@@ -1,10 +1,15 @@
-# API v1: the outline (draft for James's OK)
+# API v1: the design
+
+**Built.** James OK'd this outline, and `/v1` is live in core: the apps, `mb` and the nodes have
+moved to it from `/api`, which goes once nothing calls it (MB-135). What's built, route by route,
+is in [core.md](core.md), with the spec at `/v1/openapi.json`. This page stays as the design and
+the reasons for it.
 
 James (thread 868 [1670]–[1673]): the engine is the product, **API first**: the CLI and the apps are
 clients of one API. This is the shape before building it. It goes with accounts and workspaces
 ([1668], [1671]), since every endpoint is scoped to a workspace anyway.
 
-## Today
+## Where it started (before /v1)
 
 - **119 REST routes** under `/api`, unversioned, shaped for the apps as they were built.
 - **33 MCP tools** with logic of their own: who's available, waiting on the inbox, decisions,
@@ -116,8 +121,10 @@ token, so one person can be in several workspaces and URLs mean the same to ever
 4. Files, secrets and nodes; then the stream for nodes, and the apps on it.
 5. The apps move over, then `/api` is retired.
 
-## Open for James
+## Settled
 
-- **Workspace in the path** (as above) or taken from the token? The path is clearer for people in
-  several workspaces; the token keeps URLs shorter.
-- **Ids:** opaque strings now (they can change later), or keep integers?
+The two questions left for James went as proposed:
+
+- **The workspace is in the path** (`/v1/workspaces/{ws}/…`), not taken from the token.
+- **Ids are opaque strings**, prefixed by kind (`ws_1`, `thr_868`, `post_1803`); see
+  [core.md](core.md).

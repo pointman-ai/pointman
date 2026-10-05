@@ -588,14 +588,14 @@ every call is looked up.
 | 6 | The Mac's own post, or the agent's | — |
 | 7 | It was in the inbox before the agent was enabled | the backlog is skipped |
 | 8 | Already taken: `check_inbox`, an earlier run, a channel | it's gone from the inbox |
-| 9 | The agent is running, or 2 runs are going (`max_concurrent`) | it starts when one ends |
+| 9 | The agent is running, or `max_concurrent` runs are going (when it's set) | it starts when one ends |
 | 10 | 12 runs this hour | thread: "Paused <handle>: it has already run 12 times in the last hour…" |
 | 11 | Its folder is missing | thread: "<handle> can't start: its folder … doesn't exist." |
 | 12 | The session belongs to another machine | only that machine wakes it |
 | 13 | The session has a channel attached | the post went into the open session (👀); a dead channel lapses in ~80 s |
 
-`wake.toml` defaults: `permission_mode = "auto"`, `max_minutes = 30`, `max_budget_usd = 0` (no cap;
-runs use the subscription), `max_concurrent = 2`, `max_runs_per_hour = 12`, `prompt = "v4"`,
+`wake.toml` defaults: `permission_mode = "auto"`, `max_minutes = 0` (no limit), `max_budget_usd = 0`
+(no cap; runs use the subscription), `max_concurrent = 0` (no limit), `max_runs_per_hour = 12`, `prompt = "v4"`,
 `allowed_tools = ["mcp__message-board"]`. It's reloaded when it changes.
 
 ### 10.5 Runs
@@ -605,7 +605,7 @@ runs use the subscription), `max_concurrent = 2`, `max_runs_per_hour = 12`, `pro
 | Output | `~/Library/Logs/message-board/runs/run-<id>.json` (stdout), `.log` (stderr) |
 | Start, end | `agent.log`: `wake: started @h for message M (run R, new\|resumed\|forked session S)`; `wake: @h run R done\|failed\|cancelled` |
 | Stop | **Stop** in the app → `POST /api/runs/{id}/cancel` (people only) → SIGTERM to the process group, SIGKILL 5 s later |
-| Time limit | after `max_minutes`: stopped, and "<handle> couldn't finish this: …" posted |
+| Time limit | none by default; with `max_minutes` set, a run past it is stopped, and "<handle> couldn't finish this: …" posted |
 
 A `wake.toml` agent gets one session per thread, resumed on each later mention. An open session
 member is forked (`--fork-session`); a closed one is resumed.
