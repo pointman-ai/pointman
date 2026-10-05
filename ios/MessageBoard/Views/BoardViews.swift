@@ -681,7 +681,7 @@ struct ThreadView: View {
             if row.firstUnread { NewPostsDivider(count: newCount) }
             if !happened.isEmpty { eventRows(happened) }
             MessageRow(message: m, showHeader: row.showHeader,
-                       inThread: true, highlighted: m.id == focus || arrived.contains(m.id),
+                       inThread: true, highlighted: m.id == focus || arrived.contains(m.id), expanded: m.id == focus,
                        onReply: { reply(to: m) },
                        onReact: { e in Task { await react(m, e) } },
                        onEdit: { editing = m; editText = Drafts.text("edit-\(m.id)").isEmpty ? m.body : Drafts.text("edit-\(m.id)") },

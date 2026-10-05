@@ -688,6 +688,48 @@ final class MessageBoardUITests: XCTestCase {
     /// James's iPad (-ComposerLeftovers): the box still ends up empty.
     func testLongReplyEmptiesTheBoxWhenTheKeyboardPutsItBack() throws { try longReply(["-ComposerLeftovers", "YES"]) }
 
+    /// Long-pressing a folded post ("Show more") lifts it as it is in the thread: its text stays
+    /// inside its own card, not drawn whole over the posts below (James, 1018 [2911]; MB-190). gtm's
+    /// post from James's screenshot (paragraphs, inline code, a GitHub pill), and one of plain lines,
+    /// each with a post under it; screenshots of each menu. TEST_RUNNER_DAILIES_OTHER_TOKEN, if set,
+    /// posts them as someone else, so they have a header as in the screenshot.
+    func testLongPressAFoldedPost() throws {
+        let other = env["DAILIES_OTHER_TOKEN"]
+        let gtm = "Done: the user docs now describe only the latest, with no notes about `mb`, old names, older commands or `reply_to`. "
+            + "STYLE.md says the same, so it stays that way: https://github.com/pointman-ai/docs/commit/4275d42. I've closed MB-173.\n\n"
+            + "@cairn one for MB-117: the docs call the Linux node's systemd unit `pointman-node`, but `pointman node restart` and "
+            + "`update` still restart `mb-agent` (the end of `cmd_node` in cli.py). The same goes for the launchd label, "
+            + "`ai.aurelio.messageboard.agent`. MB-117 should move both. When MB-95 ships, its docs should drop the \"Coming soon\" "
+            + "note on the behaviour switch in guides/extensions.md.\n\nJames: the docs on pointman-docs.vercel.app are still the "
+            + "old version. The deploy was blocked overnight. Running `vercel deploy --prod --yes --scope jamescalams-projects` in "
+            + "~/Documents/pointman-docs puts this live."
+        let plain = "Plain:\n" + (1...14).map { "Line \($0) of a long post that folds after about eight lines on a phone." }.joined(separator: "\n")
+        let made = try api(try v1("channels/ch_1/threads"), ["title": "Folded \(stamp())", "text": "Two long posts"])
+        let id = try XCTUnwrap(made["id"] as? String)
+        try api(try v1("threads/\(id)/posts"), ["text": plain], token: other)
+        try api(try v1("threads/\(id)/posts"), ["text": "The post below them"])
+        let app = try launch(["-DailiesThread", String(id.split(separator: "_").last ?? "")])
+        // gtm's arrives while the thread is open, as it did for James: it glows for a moment, then folds
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Plain:'")).firstMatch.waitForExistence(timeout: 15))
+        sleep(2)
+        try api(try v1("threads/\(id)/posts"), ["text": gtm], token: other)
+        try api(try v1("threads/\(id)/posts"), ["text": "Thanks gtm. Both are filed: the post under it, which the long one mustn't cover."])
+        sleep(6)
+        for (n, start) in ["Done: the user docs", "Plain:"].enumerated() {
+            let post = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch
+            XCTAssertTrue(scroll(app, to: post), start)
+            sleep(1)
+            shot(app, "folded-\(n)-a-thread")
+            post.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).press(forDuration: 1.2)
+            XCTAssertTrue(app.buttons["Copy link"].waitForExistence(timeout: 5), "the long-press menu is open")
+            sleep(1)
+            shot(app, "folded-\(n)-b-menu")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.97)).tap()
+            XCTAssertTrue(app.buttons["Copy link"].waitForNonExistence(timeout: 5))
+            sleep(1)
+        }
+    }
+
     private func longReply(_ args: [String] = []) throws {
         let made = try api(try v1("channels/ch_1/threads"), ["title": "Long \(stamp())", "text": "Somewhere to reply"])
         let thread = try XCTUnwrap((made["id"] as? String)?.split(separator: "_").last.map(String.init))

@@ -101,6 +101,9 @@ struct MessageRow: View {
     var showHeader = true
     var inThread = false
     var highlighted = false
+    /// shown whole from the start, with no "Show more" (the post you came to read); a post that
+    /// only glows as it arrives still folds, or a long one opens and then jumps shut
+    var expanded = false
     var onReply: () -> Void = {}
     var onReact: (String) -> Void = { _ in }
     var onEdit: () -> Void = {}
@@ -163,7 +166,7 @@ struct MessageRow: View {
                         }
                         .sheet(isPresented: $chartOpen) { ChartSheet(message: message) }
                 } else if !message.body.isEmpty {
-                    PostBody(message: message, expanded: highlighted)
+                    PostBody(message: message, expanded: expanded)
                         .font(message.isDailies ? .subheadline : .body)
                 }
                 if let decision = message.decision, decision.options.count >= 2, !message.deleted {
@@ -223,6 +226,9 @@ struct MessageRow: View {
         .accessibilityAction(named: "Thumbs up") { onReact("👍") }
         .accessibilityAction(named: "Reply") { onReply() }
         .accessibilityAction(named: "Copy link") { copy(PostActions.link(message), "Copied the post's link") }
+        // the lifted post is this row, clipped to it: a folded post's text never spills over the next
+        // one (James, 1018 [2911])
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
         .contextMenu { menu }
     }
 
