@@ -2449,3 +2449,47 @@ final class SyntaxTests: XCTestCase {
         XCTAssertNotNil(Syntax.attributed("def f():\n    pass", fence: nil, palette: .githubDark))
     }
 }
+
+/// A right-click on a post's text opens the post's menu, not AppKit's text menu (PostTextMenus,
+/// MB-226; James, thread 1018 [3160]). The reply box keeps its own.
+final class PostTextMenuTests: XCTestCase {
+    @MainActor func testRightClickOnAPostsTextOpensThePostsMenu() throws {
+        let model = AppModel()
+        let agent = Member(id: 3, handle: "patchbay", name: "Patchbay", kind: "agent", description: nil, lastSeen: nil, wake: nil)
+        func message(_ id: Int, _ body: String) -> Message {
+            Message(id: id, channelId: 1, threadId: 1, author: agent, body: body, kind: "message", meta: [:],
+                    createdAt: 1_790_000_000 + Double(id), editedAt: nil, deleted: false, replyCount: 0,
+                    lastReplyAt: nil, attachments: [], attachmentCount: 0, reactions: [], mentions: [])
+        }
+        let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 640, height: 600),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = NSHostingView(rootView: ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                MessageRow(message: message(2, "Thanks, shipwright, that settles it. The fix is in the app."))
+                MessageRow(message: message(3, "Run this:\n```sh\npointman node update\n```"))
+                TextField("Reply", text: .constant("a draft"), axis: .vertical).padding()
+            }
+        }
+        .environment(model).frame(width: 640, height: 600))
+        window.setFrameOrigin(NSPoint(x: -6000, y: 0))
+        window.orderFront(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+
+        func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
+        func rightClick(_ v: NSView) -> NSEvent {
+            NSEvent.mouseEvent(with: .rightMouseDown, location: v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil),
+                               modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        let fields = views(try XCTUnwrap(window.contentView)).compactMap { $0 as? NSTextField }
+        let texts = fields.filter { $0.isSelectable && !$0.isEditable }
+        XCTAssertEqual(texts.count, 3, "the posts' text, and the second's code")
+        for text in texts {
+            let (menu, _) = try XCTUnwrap(PostTextMenus.menu(for: rightClick(text)), "\(text.stringValue)")
+            XCTAssertEqual(menu.items.map(\.title).filter { !$0.isEmpty }, ["React", "Copy Text", "Copy Link for Agents"])
+        }
+        let reply = try XCTUnwrap(fields.first { $0.isEditable })
+        XCTAssertNil(PostTextMenus.menu(for: rightClick(reply)), "the reply box keeps its text menu")
+    }
+}

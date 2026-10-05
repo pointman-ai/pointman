@@ -621,6 +621,81 @@ struct Composer: View {
     }
 }
 
+/// A right-click (or Control-click) on a post's text opens the post's menu, as on its edges (James,
+/// thread 1018 [3160]): the text is selectable, so AppKit gave it its own text menu there (Look Up,
+/// Font, Speech…). Read-only text inside a view with a `.contextMenu` now gets that menu, with Copy
+/// on top while part of the text is selected. Text you type into keeps its own menu.
+enum PostTextMenus {
+    static func install() {
+        NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { event in
+            guard event.type == .rightMouseDown || event.modifierFlags.contains(.control) else { return event }
+            return MainActor.assumeIsolated {
+                guard let (menu, view) = menu(for: event) else { return event }
+                NSMenu.popUpContextMenu(menu, with: event, for: view)
+                return nil
+            }
+        }
+    }
+
+    /// The menu around the read-only text under a click, and the view whose menu it is; nil when
+    /// the click isn't on such text, or nothing around it has a menu.
+    @MainActor static func menu(for event: NSEvent) -> (NSMenu, NSView)? {
+        guard let frame = event.window?.contentView?.superview, let hit = frame.hitTest(event.locationInWindow),
+              let text = readOnlyText(hit) else { return nil }
+        var view = text.superview
+        while let v = view {
+            if let menu = v.menu(for: event), !menu.items.isEmpty {
+                if let selected = selection(in: text, window: event.window) {
+                    menu.insertItem(.separator(), at: 0)
+                    menu.insertItem(CopySelection(selected), at: 0)
+                }
+                return (menu, v)
+            }
+            view = v.superview
+        }
+        return nil
+    }
+
+    /// The selectable, read-only text a view is part of (SwiftUI's `.textSelection` text is an
+    /// NSTextField, and while it's selected the window's field editor stands in for it).
+    @MainActor static func readOnlyText(_ hit: NSView) -> NSView? {
+        var view: NSView? = hit
+        while let v = view {
+            if let field = v as? NSTextField { return field.isSelectable && !field.isEditable ? field : nil }
+            if let text = v as? NSTextView {
+                if text.isFieldEditor, let field = text.delegate as? NSTextField {
+                    return field.isEditable ? nil : field
+                }
+                return text.isEditable ? nil : text
+            }
+            view = v.superview
+        }
+        return nil
+    }
+
+    /// What's selected in that text, if anything.
+    @MainActor private static func selection(in text: NSView, window: NSWindow?) -> String? {
+        let editor = (text as? NSTextView)
+            ?? (window?.firstResponder as? NSTextView).flatMap { $0.isFieldEditor && $0.delegate === text ? $0 : nil }
+        guard let editor, editor.selectedRange().length > 0 else { return nil }
+        return (editor.string as NSString).substring(with: editor.selectedRange())
+    }
+
+    private final class CopySelection: NSMenuItem {
+        private let text: String
+
+        init(_ text: String) {
+            self.text = text
+            super.init(title: "Copy", action: #selector(copySelection), keyEquivalent: "")
+            target = self
+        }
+
+        required init(coder: NSCoder) { fatalError("not used") }
+
+        @objc private func copySelection() { Pasteboard.copy(text) }
+    }
+}
+
 /// A text field that wraps (a vertical TextField: the reply box, a note) lays its text out at the
 /// width it had when you started typing in it. If it got narrower after that, the text ran on past
 /// its right edge while the box grew empty lines: a pasted link showed as "htt" (thread 1018).

@@ -47,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
         WrappingFields.install()
+        PostTextMenus.install()
         #if DEBUG
         DebugSnapshot.install()
         #endif
