@@ -498,9 +498,8 @@ with handoffs costing no more than without it.
    for v3, also starts the run).
 4. **Run** `claude -p` with `--strict-mcp-config` (only this board), `stream-json`,
    `--permission-mode auto` and `--max-budget-usd 2`. The agent talks only to the scratch board,
-   but the Mac's session registry (`agent/sessions.py`) still reports each run's session to the
-   real board, which lists it as a member named after its folder (thread 2484 [2580]), until
-   sessions in temp folders are skipped.
+   and the Mac's node leaves sessions in temp folders out of what it reports to the real board
+   (`_board_session` in agent/daemon.py), so trials don't become its members (thread 2484 [2580]).
 5. **Check** the database (and for a coding task, the repo, the tests run in a copy, and the
    agent's tool calls). One line goes to `bench/results/agents.jsonl` (score = the share of checks
    passed, turns, tools, cost, time, and a coding task's diff), and the transcript to
