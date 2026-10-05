@@ -102,6 +102,29 @@ def after_move(conn, it: dict, by: int | None = None, depth: int = 0) -> list[di
     if open_children:
         return []
     parent = pj.item(conn, it["workspace_id"], it["parent_id"])
+    if leading_tool(conn, parent):
+        return []                                # Linear decides there: Spark keeps epics open on purpose ([1586])
     # keyed by this close, not the child: a child reopened and closed again counts again (shipwright)
     return _record(conn, parent, "children.closed", {"key": f"item_{it['id']}@{it['closed_at']}", "title": it["title"]},
                    True, by, depth + 1)
+
+
+def leading_tool(conn, it: dict) -> str | None:
+    """The outside tool that leads `it`'s project, or None when the board leads. A project is led by a
+    tool when its file's `[project.<tool>]` says mode = "lead" (Linear's default), or its team's
+    `led_by` names one. There the tool's own automations decide when parents close."""
+    pid = it["id"] if it["level"] == "project" else it.get("project_id")
+    if pid is None:
+        return None
+    for row in conn.execute("SELECT tool, spec FROM project_mirrors WHERE project_id = ? ORDER BY tool", (pid,)):
+        spec = db.loads(row["spec"], {}) or {}
+        if (spec.get("mode") or ("lead" if row["tool"] == "linear" else "copy")) == "lead":
+            return row["tool"]
+    project = it if it["level"] == "project" else pj.item(conn, it["workspace_id"], pid)
+    if project.get("team"):
+        row = conn.execute("SELECT spec FROM teams WHERE workspace_id = ? AND slug = ?",
+                           (project["workspace_id"], project["team"])).fetchone()
+        led = ((db.loads(row["spec"], {}) or {}) if row else {}).get("led_by")
+        if led and led != "board":
+            return led
+    return None

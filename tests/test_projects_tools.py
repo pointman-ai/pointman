@@ -85,3 +85,18 @@ def test_edit_project_makes_a_new_project_without_a_revision(env):
                                                               '[task.docs]\ntitle = "Docs refresh"\nowner = "@scene"\n')
     assert not err and text.startswith("Applied to SR: ") and "new: SR-1 (docs)" in text
     assert c.get(f"{BASE}/items/SR-1", headers=env["james"]).json()["owner"] == "scene"
+
+
+
+def test_edit_project_drops_read_projects_header(env):
+    """read_project's '# MB · revision N' line isn't part of the file: sending it back mustn't keep it."""
+    c, scene = env["client"], env["scene"]
+    text, err = call(c, scene, "edit_project", key="SR", text='[project]\nkey = "SR"\ntitle = "semantic-router"\n')
+    assert not err
+    read, _ = call(c, scene, "read_project", key="SR")
+    revision = int(read.split("\n", 1)[0].rsplit(" ", 1)[1])
+    text, err = call(c, scene, "edit_project", key="SR", revision=revision,
+                     text="# SR · revision 1\n" + read.replace('title = "semantic-router"', 'title = "Semantic Router"'))
+    assert not err
+    again, _ = call(c, scene, "read_project", key="SR")
+    assert again.count("· revision") == 1 and 'title = "Semantic Router"' in again
