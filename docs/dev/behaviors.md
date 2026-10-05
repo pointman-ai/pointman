@@ -110,5 +110,5 @@ Round 2 adds harder tasks and a shorter version of the rules.
 | The template repo [`pointman-ai/mb-behavior`](https://github.com/pointman-ai/mb-behavior) (private for now) | patchbay | Done |
 | Core serving outside releases (MB-37), so the apps can install from a repo | patchbay | Next |
 | `agent.wake` in the Rust node (`node/src/wakes.rs`) | boardsmith | Asked |
-| `jamescalam/mb-karpathy` (the rules, and the coding tasks as its evals) | shipwright | In progress |
+| [`jamescalam/mb-karpathy`](https://github.com/jamescalam/mb-karpathy) (private): the rules, v0.1.0 as round b1 measured them, and its evals | shipwright | Done |
 | A per-agent switch in the apps | — | Later |
