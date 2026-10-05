@@ -395,6 +395,16 @@ def test_the_mac_finds_which_session_made_a_call(tmp_path):
     assert finder.resolve(["toolu_x7", "toolu_nope"], waits=(0,)) == {"toolu_x7": "S7", "toolu_nope": None}
 
 
+def test_scratch_sessions_arent_reported_to_the_board(tmp_path):
+    import tempfile
+
+    from messageboard.agent.daemon import STATE_DIR, _board_session
+    assert _board_session("/Users/j/Documents/youtube") and _board_session(None)    # no folder: kept, as before
+    for scratch in (tempfile.gettempdir() + "/mbx-coding_scope-77/agent", "/tmp/patchbay-sp-test", "/private/tmp/x"):
+        assert not _board_session(scratch), scratch
+    assert not _board_session(str(STATE_DIR / "extensions" / "opendesign" / "od" / "projects" / "p"))
+
+
 def test_the_mac_reports_each_sessions_board_token_hash(tmp_path):
     import hashlib
     import json as _json

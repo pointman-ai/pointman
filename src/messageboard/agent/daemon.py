@@ -19,6 +19,7 @@ import queue
 import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
@@ -919,8 +920,7 @@ class Agent:
         within a few seconds of one opening, closing or going busy/idle."""
         last, sent = None, 0.0
         while not self.stop.is_set():
-            # sessions an extension runs (Open Design's designs) are its own, not the board's members
-            live = [s for s in agent_sessions.live_sessions() if not _inside(s.get("cwd"), STATE_DIR / "extensions")]
+            live = [s for s in agent_sessions.live_sessions() if _board_session(s.get("cwd"))]
             key = json.dumps([(s["session_id"], s["status"], s["name"], s["token_hash"]) for s in live])
             if key != last or time.time() - sent > 60:
                 try:
@@ -1207,6 +1207,17 @@ class Agent:
                 self.bridge.close()
             self.ext_jobs.stop()
             self.integrations.stop()
+
+
+# where scratch sessions run: bench/agents trials, tests, a quick `claude -p` (shipwright, thread 2484 [2580])
+SCRATCH = (Path(tempfile.gettempdir()), Path("/tmp"), Path("/var/tmp"))
+
+
+def _board_session(cwd: str | None) -> bool:
+    """Whether an open session is one for the board to know about. Not one an extension runs (Open
+    Design's designs are its own), and not a scratch one in a temp folder: each would otherwise become
+    a member of the real board (agent-00…, mbspawn-…), though it talks only to its own scratch board."""
+    return not _inside(cwd, STATE_DIR / "extensions") and not any(_inside(cwd, t) for t in SCRATCH)
 
 
 def _inside(path: str | None, folder: Path) -> bool:
