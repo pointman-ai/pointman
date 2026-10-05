@@ -384,6 +384,7 @@ struct MachinesListView: View {
                     .font(.callout)
                 }
             }
+            NewAgentsSection { nav.show(thread: $0) }
         }
         .listStyle(.inset)
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -397,6 +398,7 @@ struct MachinesListView: View {
         .task {
             while !Task.isCancelled {
                 await model.refreshStatus()
+                await model.refreshNewAgents()
                 try? await Task.sleep(for: .seconds(5))
             }
         }

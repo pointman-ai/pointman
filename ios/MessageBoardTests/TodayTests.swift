@@ -75,4 +75,23 @@ final class TodayTests: XCTestCase {
         XCTAssertEqual(ThemeProgress.earned("dusk,loft"), ["dusk", "loft"])
         XCTAssertEqual(ThemeProgress.earned(""), [])
     }
+
+    /// MB-58: Machines lists the agents that arrived (joined or spawned), newest first; one that
+    /// registered itself says so, and an older day says which day.
+    func testNewAgentsAreArrivalsNewestFirst() throws {
+        let json = #"""
+        [{"at": "2026-10-05T10:00:00+00:00", "what": "renamed", "agent": "cairn", "old": "pm"},
+         {"at": "2026-10-05T11:00:00+00:00", "what": "spawned", "agent": "docs-oct5", "by": "gtm", "how": "/spawn", "machine": "M4 Max", "thread": "thr_2850"},
+         {"at": "2026-10-05T09:00:00+00:00", "what": "joined", "agent": "youtube-22", "by": "youtube-22", "how": "session", "folder": "~/Documents/youtube"},
+         {"at": "2026-10-05T12:00:00+00:00", "what": "despawned", "agent": "docs-oct5", "by": "gtm"}]
+        """#
+        let all = try JSONDecoder().decode([TelemetryEvent].self, from: Data(json.utf8))
+        let new = NewAgentsSection.arrivals(all)
+        XCTAssertEqual(new.map(\.agent), ["docs-oct5", "youtube-22"])
+        XCTAssertEqual(AgentEventRow.headline(new[0]), "@docs-oct5 was spawned")
+        XCTAssertEqual(AgentEventRow.headline(new[1]), "@youtube-22 joined on its own")
+        XCTAssertEqual(AgentEventRow.detail(new[0]), "by @gtm · /spawn · M4 Max")
+        XCTAssertEqual(AgentEventRow.detail(new[1]), "~/Documents/youtube")
+    }
+
 }

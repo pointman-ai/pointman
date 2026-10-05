@@ -88,6 +88,9 @@ final class AppModel {
 
     var status: ServerStatus?
     var statusError: LoadFailure?
+    /// agents that arrived in the last few days, for Machines (MB-58, NewAgentsSection)
+    var newAgents: [TelemetryEvent] = []
+    @ObservationIgnored private var newAgentsAt = Date.distantPast
     var lastStatusAt: Date?
     /// what's wrong with the machines (Support/MachineHealth.swift), and when you last looked at them
     var machineProblems: [MachineProblem] = []
@@ -394,6 +397,17 @@ final class AppModel {
     }
 
     // MARK: status
+
+    /// New agents for Machines, at most once a minute (the Machines screens call it as they refresh).
+    func refreshNewAgents() async {
+        guard let api, Date().timeIntervalSince(newAgentsAt) > 60 else { return }
+        newAgentsAt = Date()
+        let now = Date()
+        guard let got = try? await api.telemetryEvents("agents", from: now.addingTimeInterval(-Double(NewAgentsSection.days - 1) * 86_400),
+                                                       to: now) else { return }
+        let fresh = NewAgentsSection.arrivals(got)
+        if fresh != newAgents { newAgents = fresh }
+    }
 
     func refreshStatus() async {
         guard let api else { return }

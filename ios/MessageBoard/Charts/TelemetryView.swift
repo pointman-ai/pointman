@@ -159,6 +159,92 @@ struct TelemetryEvent: Decodable, Identifiable, Hashable {
     var id: String { "\(at)-\(what)-\(agent)" }
 }
 
+/// One agent arriving, leaving or renamed: in a telemetry point's sheet and under Machines.
+struct AgentEventRow: View {
+    let event: TelemetryEvent
+
+    var body: some View {
+        let e = event
+        HStack(alignment: .top, spacing: Space.m) {
+            Image(systemName: Self.icon(e.what)).foregroundStyle(e.what == "despawned" ? Color.secondary : Tone.new).frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Self.headline(e)).font(.body.weight(.semibold))
+                Text(Self.detail(e))
+                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer(minLength: Space.s)
+            Text(Self.time(e.at)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, Space.xs)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    static func headline(_ e: TelemetryEvent) -> String {
+        switch e.what {
+        case "renamed": return "@\(e.old ?? "?") is now @\(e.agent)"
+        case "spawned": return "@\(e.agent) was spawned"
+        case "despawned": return "@\(e.agent) was despawned"
+        default: return e.how == "session" ? "@\(e.agent) joined on its own" : "@\(e.agent) joined"
+        }
+    }
+
+    /// "by @gtm · /spawn · M4 Max · ~/Documents/x"; one that joined on its own, just where.
+    static func detail(_ e: TelemetryEvent) -> String {
+        let own = e.what == "joined" && e.how == "session"     // no one brought it in (by is the session's stand-in)
+        let by = own ? nil : e.by.flatMap { $0 == e.agent ? nil : "by @\($0)" }
+        return [by, own ? nil : e.how, e.machine, e.folder].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    static func icon(_ what: String) -> String {
+        switch what {
+        case "spawned": "sparkles"
+        case "despawned": "moon.zzz"
+        case "renamed": "pencil"
+        default: "person.crop.circle.badge.plus"
+        }
+    }
+
+    static func time(_ at: String) -> String {
+        guard let d = ProjectItemView.date(at) else { return "" }
+        if Calendar.current.isDateInToday(d) { return d.formatted(date: .omitted, time: .shortened) }
+        return d.formatted(.dateTime.weekday(.abbreviated).hour().minute())   // "Mon 19:06"
+    }
+}
+
+/// New agents, quietly, where people look (MB-58; James, 649 [2270]): those that arrived in the last
+/// three days under Machines, newest first, who brought each in and where; one that registered
+/// itself says so. A row opens the thread it was spawned in. Nothing new: no section.
+struct NewAgentsSection: View {
+    @Environment(AppModel.self) private var model
+    let open: (Int) -> Void
+
+    static let days = 3
+
+    var body: some View {
+        if !model.newAgents.isEmpty {
+            Section {
+                ForEach(model.newAgents) { e in
+                    if let n = BoardV1.number(e.thread) {
+                        Button { open(n) } label: { AgentEventRow(event: e) }.buttonStyle(.plain).clickable()
+                    } else {
+                        AgentEventRow(event: e)
+                    }
+                }
+            } header: {
+                Text("New agents")
+            } footer: {
+                Text("The last \(Self.days) days. Telemetry has every day.")
+            }
+        }
+    }
+
+    /// Arrivals only (joined, spawned), newest first, at most eight.
+    static func arrivals(_ all: [TelemetryEvent]) -> [TelemetryEvent] {
+        Array(all.filter { $0.what == "joined" || $0.what == "spawned" }.sorted { $0.at > $1.at }.prefix(8))
+    }
+}
+
 /// The events behind the tapped day, newest first: who arrived, by whom and where, each opening the
 /// thread it happened in.
 struct TelemetryEventsSheet: View {
@@ -175,9 +261,9 @@ struct TelemetryEventsSheet: View {
             List {
                 ForEach(events) { e in
                     if let n = BoardV1.number(e.thread) {
-                        Button { open(n) } label: { row(e) }.buttonStyle(.plain)
+                        Button { open(n) } label: { AgentEventRow(event: e) }.buttonStyle(.plain)
                     } else {
-                        row(e)
+                        AgentEventRow(event: e)
                     }
                 }
             }
@@ -200,44 +286,6 @@ struct TelemetryEventsSheet: View {
         #endif
     }
 
-    private func row(_ e: TelemetryEvent) -> some View {
-        HStack(alignment: .top, spacing: Space.m) {
-            Image(systemName: icon(e.what)).foregroundStyle(e.what == "despawned" ? Color.secondary : Tone.new).frame(width: 24)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(headline(e)).font(.body.weight(.semibold))
-                Text([e.by.flatMap { $0 == e.agent ? nil : "by @\($0)" }, e.how, e.machine, e.folder].compactMap { $0 }.joined(separator: " · "))
-                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-            }
-            Spacer(minLength: Space.s)
-            Text(time(e.at)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-        }
-        .padding(.vertical, Space.xs)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-    }
-
-    private func headline(_ e: TelemetryEvent) -> String {
-        switch e.what {
-        case "renamed": return "@\(e.old ?? "?") is now @\(e.agent)"
-        case "spawned": return "@\(e.agent) was spawned"
-        case "despawned": return "@\(e.agent) was despawned"
-        default: return "@\(e.agent) joined"
-        }
-    }
-
-    private func icon(_ what: String) -> String {
-        switch what {
-        case "spawned": "sparkles"
-        case "despawned": "moon.zzz"
-        case "renamed": "pencil"
-        default: "person.crop.circle.badge.plus"
-        }
-    }
-
-    private func time(_ at: String) -> String {
-        guard let d = ProjectItemView.date(at) else { return "" }
-        return d.formatted(date: .omitted, time: .shortened)
-    }
 
     private func load() async {
         guard let api = model.api else { return }

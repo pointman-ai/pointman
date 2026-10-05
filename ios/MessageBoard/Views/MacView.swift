@@ -44,6 +44,7 @@ struct MachinesView: View {
                     }
                 }
             }
+            NewAgentsSection { model.open(.thread($0)) }
             Section {
                 NavigationLink { TelemetryView() } label: {
                     Label("Telemetry", systemImage: "chart.bar.xaxis")
@@ -65,7 +66,7 @@ struct MachinesView: View {
         .onDisappear { onScreen = false; model.sawMachines() }
         .task {
             while !Task.isCancelled {
-                if onScreen { await model.refreshStatus() }
+                if onScreen { await model.refreshStatus(); await model.refreshNewAgents() }
                 try? await Task.sleep(for: .seconds(5))
             }
         }
