@@ -103,10 +103,16 @@ enum NotificationActions {
                 content.title = "Your answer didn't send"
                 content.body = "Option \(choice). Tap to answer in the app."
                 content.userInfo = ["message_id": message]
+                // too late: someone answered or settled it first
+                if let d = (try? await api.message(message))?.decision, !d.isOpen, let a = d.answer {
+                    content.title = "Already decided"
+                    content.body = "\(a.handle.map { "@\($0)" } ?? "Someone") \(d.isSettled ? "settled" : "answered") it"
+                        + (a.text.map { ": “\($0)”" } ?? ".")
+                }
             case .open:
                 return
             }
-            content.subtitle = error.localizedDescription
+            if content.title != "Already decided" { content.subtitle = error.localizedDescription }
             content.sound = .default
             try? await UNUserNotificationCenter.current().add(
                 UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))

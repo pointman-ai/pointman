@@ -1,8 +1,8 @@
 import SwiftUI
 
 // A post's text as a thread shows it: long posts fold after about 8 lines ("Show more"), tables
-// are drawn as tables (PostTables.swift), and an agent's "✅" result reads as finished, in a card
-// of its own. Shared with the Mac (SwiftUI only).
+// are drawn as tables (PostTables.swift), fenced code as code (PostCode), and an agent's "✅"
+// result reads as finished, in a card of its own. Shared with the Mac (SwiftUI only).
 
 enum PostShape {
     static let foldLines = 8
@@ -22,6 +22,9 @@ enum PostShape {
     /// The lines a table takes: its header and rows, and the space around it.
     static func lines(_ table: MarkdownTable) -> Int { table.rows.count + 2 }
 
+    /// The lines a code block takes: one each (they don't wrap), and its padding.
+    static func lines(_ code: CodeBlock) -> Int { code.lines.count + 1 }
+
     /// Long enough to fold: more than a couple of lines past the fold.
     static func isLong(_ body: String, charsPerLine: Int = charsPerLine) -> Bool {
         var n = 0
@@ -29,12 +32,14 @@ enum PostShape {
             switch part {
             case .text(let text): n += lines(text, charsPerLine: charsPerLine)
             case .table(let table): n += lines(table)
+            case .code(let code): n += lines(code)
             }
         }
         return n > foldLines + 2
     }
 
-    /// One part of a post as shown: all of it, or (folded) its first `lines` lines or `rows` rows.
+    /// One part of a post as shown: all of it, or (folded) its first `lines` lines (text, code) or
+    /// `rows` rows.
     struct Shown {
         let part: PostSegment
         var lines: Int? = nil
@@ -54,6 +59,10 @@ enum PostShape {
             case .table(let table):
                 let n = lines(table)
                 out.append(Shown(part: part, rows: n > left ? max(1, left - 2) : nil))
+                left -= n
+            case .code(let code):
+                let n = lines(code)
+                out.append(Shown(part: part, lines: n > left ? max(1, left - 1) : nil))
                 left -= n
             }
         }
@@ -86,6 +95,8 @@ struct PostBody: View {
                             MessageText(text: text, attachments: message.attachments).lineLimit(shown.lines)
                         case .table(let table):
                             PostTable(table: table, rows: shown.rows)
+                        case .code(let code):
+                            PostCode(code: code, lines: shown.lines)
                         }
                     }
                 }
@@ -119,3 +130,56 @@ private struct ResultCard: ViewModifier {
         }
     }
 }
+
+/// Fenced code in a post (GitHub's and Slack's code blocks): every line as written, in monospace,
+/// on a quiet fill from the theme. A long line scrolls sideways rather than wrapping, so the code
+/// keeps its shape on a phone. `lines` shows only the first few (a folded post).
+struct PostCode: View {
+    let code: CodeBlock
+    var lines: Int? = nil
+
+    #if os(macOS)
+    static let font = Font.system(.callout, design: .monospaced)
+    #else
+    static let font = Font.system(.footnote, design: .monospaced)
+    #endif
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+        let text = (lines.map { Array(code.lines.prefix($0)) } ?? code.lines)
+            .joined(separator: "\n").replacingOccurrences(of: "\t", with: "    ")
+        ScrollView(.horizontal) {
+            Text(verbatim: text)
+                .font(Self.font)
+                .lineSpacing(2)
+                .fixedSize()                                  // as wide as its longest line: no wrapping
+                .textSelection(.enabled)
+                .padding(.horizontal, Space.m).padding(.vertical, Space.s)
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(LookTrack(), in: shape)
+        .overlay(shape.strokeBorder(LookEdge()))
+        .clipShape(shape)
+        #if os(iOS)
+        .background { CodeFrame.reader }                     // where it is, so a sideways drag here scrolls it
+        #endif
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(code.language.map { "\($0) code: \(text)" } ?? "Code: \(text)")
+        .accessibilityIdentifier("post-code")
+    }
+}
+
+#if os(iOS)
+/// The code blocks' frames in a post (in its "post" coordinate space): a sideways drag that starts
+/// on one scrolls the code, and mustn't also swipe the post to reply (MessageRow).
+struct CodeFrame: PreferenceKey {
+    static let space = "post"
+    static let defaultValue: [CGRect] = []
+    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) { value += nextValue() }
+
+    static var reader: some View {
+        GeometryReader { g in Color.clear.preference(key: CodeFrame.self, value: [g.frame(in: .named(space))]) }
+    }
+}
+#endif

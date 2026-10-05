@@ -153,6 +153,16 @@ extension BoardV1 {
         }
     }
 
+    /// Marks a decision as already made in the conversation (no reply is posted): the option it
+    /// came to (from 1), or what was decided in words. The decision as it is now.
+    func settle(_ post: String, in ws: String, choice: Int?, text: String?) async throws -> Components.Schemas.DecisionOut {
+        switch try await client.settleDecision(path: .init(post: post, ws: ws), body: .json(.init(choice: choice, text: text))) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure.invalid("Core couldn't take that.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
     // MARK: what's for you
 
     /// Mentions, DMs and replies in your threads, newest first, and how many are unread.

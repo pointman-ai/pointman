@@ -622,8 +622,8 @@ final class PostTableTests: XCTestCase {
     func testNotTables() {
         let plain = "Cost | time: about the same.\nNo table here."
         XCTAssertEqual(PostSegments.split(plain), [.text(plain)])
-        let fenced = "```\n| a | b |\n|---|---|\n| 1 | 2 |\n```"
-        XCTAssertEqual(PostSegments.split(fenced), [.text(fenced)])
+        let fenced = "```\n| a | b |\n|---|---|\n| 1 | 2 |\n```"           // a table in code is code
+        XCTAssertEqual(PostSegments.split(fenced), [.code(CodeBlock(lines: ["| a | b |", "|---|---|", "| 1 | 2 |"]))])
         XCTAssertEqual(PostSegments.split("Looks good"), [.text("Looks good")])
     }
 
@@ -659,6 +659,103 @@ final class PostTableTests: XCTestCase {
             renderer.scale = 2
             let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
             logPNG("tables-\(scheme)-\(Int(width))", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
+        }
+    }
+}
+
+/// Fenced code in posts (MB-28; PostTables.swift and PostBody.swift, shared with iOS): every line
+/// kept, as written.
+final class PostCodeTests: XCTestCase {
+    static let patchbay = """
+    @james the config:
+
+    ```toml
+    [extension]
+    name = "opendesign"
+    ```
+
+    Then:
+    ~~~
+    mb integrations
+        indented stays indented
+    ~~~
+    """
+
+    func testFencesSplitThePost() {
+        XCTAssertEqual(PostSegments.split(Self.patchbay), [
+            .text("@james the config:"),
+            .code(CodeBlock(language: "toml", lines: ["[extension]", "name = \"opendesign\""])),
+            .text("Then:"),
+            .code(CodeBlock(lines: ["mb integrations", "    indented stays indented"])),
+        ])
+    }
+
+    func testFenceEdges() {
+        // inline code with three backticks on one line isn't a fence
+        let inline = "Run ```mb serve``` first."
+        XCTAssertEqual(PostSegments.split(inline), [.text(inline)])
+        // a fence closes only on its own mark, at least as long; never closed, it runs to the end
+        XCTAssertEqual(PostSegments.split("````\n```\nstill code\n````\nafter"),
+                       [.code(CodeBlock(lines: ["```", "still code"])), .text("after")])
+        XCTAssertEqual(PostSegments.split("Look:\n```swift\nlet a = 1\n\nlet b = 2\n"),
+                       [.text("Look:"), .code(CodeBlock(language: "swift", lines: ["let a = 1", "", "let b = 2"]))])
+        // a fence in a list item: its lines lose the item's indent
+        XCTAssertEqual(PostSegments.split("- step\n  ```\n  mb pair\n  ```"),
+                       [.text("- step"), .code(CodeBlock(lines: ["mb pair"]))])
+        // an empty block shows nothing
+        XCTAssertEqual(PostSegments.split("before\n```\n```\nafter"), [.text("before"), .text("after")])
+    }
+
+    func testTablesAndCodeTogether() {
+        let parts = PostSegments.split("| a | b |\n|---|---|\n| 1 | 2 |\n\n```\nx | y\n```")
+        XCTAssertEqual(parts.count, 2)
+        guard case .table = parts[0], case .code(let code) = parts[1] else { return XCTFail("a table, then code") }
+        XCTAssertEqual(code.lines, ["x | y"])
+    }
+
+    func testFoldingCountsCodeLines() {
+        let long = "Here:\n```\n" + (1...14).map { "line \($0)" }.joined(separator: "\n") + "\n```"
+        XCTAssertTrue(PostShape.isLong(long))
+        let shown = PostShape.shown(PostSegments.split(long), folded: true)
+        XCTAssertEqual(shown.count, 2)
+        XCTAssertEqual(shown[1].lines, 6)          // 8 lines: the text's 1, then 7 of code less its padding
+        XCTAssertFalse(PostShape.isLong("```\nshort\n```"))
+    }
+}
+
+/// The real thread view, against a test core (MB_POSTS_SERVER, MB_POSTS_TOKEN, MB_POSTS_THREADS:
+/// thread ids, comma-separated; /tmp/mb-posts/seed.py makes them), light and dark, in an off-screen
+/// window: code blocks scroll, which ImageRenderer doesn't draw (MB-28, MB-31). PNGs go to the log.
+@MainActor
+final class ThreadRenderTests: XCTestCase {
+    func testRenderThreads() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let s = env["MB_POSTS_SERVER"], let url = URL(string: s), let token = env["MB_POSTS_TOKEN"],
+              let threads = env["MB_POSTS_THREADS"]?.split(separator: ",").compactMap({ Int($0) })
+        else { throw XCTSkip("set TEST_RUNNER_MB_POSTS_SERVER, _TOKEN and _THREADS") }
+        let model = AppModel(api: API(baseURL: url, token: token))
+        await model.refreshBoard()
+        for thread in threads {
+            for dark in [false, true] {
+                let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 720, height: 1800),   // borderless: not cut to the screen
+                                      styleMask: [.borderless], backing: .buffered, defer: false)
+                window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                // the test host's own app may have taught the shared directory the real board's people
+                Directory.shared.learn(members: model.members)
+                window.contentView = NSHostingView(rootView: ThreadView(threadId: thread)
+                    .environment(model).environment(Navigator())
+                    .background(Color(nsColor: .windowBackgroundColor)))   // the window's, which the view's image leaves out
+                window.setFrameOrigin(NSPoint(x: -6000, y: 0))
+                window.orderFront(nil)
+                try await Task.sleep(for: .seconds(4))          // (not RunLoop.run: the thread loads on the main actor)
+                window.displayIfNeeded()
+                let view = try XCTUnwrap(window.contentView)
+                let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                view.cacheDisplay(in: view.bounds, to: rep)
+                logPNG("thread-\(thread)-\(dark ? "dark" : "light")", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
+                window.orderOut(nil)
+                window.contentView = nil
+            }
         }
     }
 }

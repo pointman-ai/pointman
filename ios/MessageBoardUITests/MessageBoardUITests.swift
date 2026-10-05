@@ -946,6 +946,97 @@ final class MessageBoardUITests: XCTestCase {
         }
     }
 
+    /// Fenced code in a thread (MB-28): every line kept, in monospace, on the theme's code fill; a
+    /// long line scrolls sideways, and a sideways drag on the code doesn't swipe its post into a
+    /// reply. Dawn and Pulse, and the largest text size. Needs a thread with code blocks
+    /// (DAILIES_CODE_THREAD; /tmp/mb-posts/seed.py makes one).
+    func testCodeBlocksInAThread() throws {
+        guard let thread = env["DAILIES_CODE_THREAD"] else { throw XCTSkip("set TEST_RUNNER_DAILIES_CODE_THREAD") }
+        for (look, size) in [("dawn", "UICTContentSizeCategoryL"), ("pulse", "UICTContentSizeCategoryL"),
+                             ("dawn", "UICTContentSizeCategoryAccessibilityXXXL")] {
+            let app = try launch(["-DailiesThread", thread, "-look", look, "-UIPreferredContentSizeCategoryName", size])
+            let more = app.buttons["fold-post"].firstMatch           // the bash block is past the fold
+            XCTAssertTrue(more.waitForExistence(timeout: 15))
+            for _ in 0..<8 where !more.isHittable { app.swipeDown() }
+            more.tap()
+            let block = app.descendants(matching: .any).matching(NSPredicate(
+                format: "identifier == 'post-code' AND label CONTAINS 'force-reinstall'")).firstMatch
+            XCTAssertTrue(block.waitForExistence(timeout: 15), "the bash block is a code block")
+            for _ in 0..<8 where !(block.exists && block.isHittable) { app.swipeDown() }
+            sleep(1)
+            shot(app, "code-\(look)-\(size)")
+            guard look == "dawn", size.hasSuffix("CategoryL") else { app.terminate(); continue }
+
+            block.swipeLeft()
+            sleep(1)
+            shot(app, "code-scrolled")
+            let start = block.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 170, dy: 0)))
+            sleep(1)
+            let composer = app.descendants(matching: .any)["composer"]
+            XCTAssertFalse(((composer.value as? String) ?? "").hasPrefix("@"),
+                           "a sideways drag on code scrolls it rather than starting a reply")
+            shot(app, "code-scrolled-back")
+            app.terminate()
+        }
+    }
+
+    /// Decisions settled in the conversation (MB-31): answered, settled by the agent, by a reply,
+    /// marked decided, asked again, and an open one; then "Already decided" on the open one.
+    /// Dawn and Pulse. Needs /tmp/mb-posts/seed.py's thread (DAILIES_DECISIONS_THREAD).
+    func testSettledDecisions() throws {
+        guard let thread = env["DAILIES_DECISIONS_THREAD"] else { throw XCTSkip("set TEST_RUNNER_DAILIES_DECISIONS_THREAD") }
+        for look in ["dawn", "pulse"] {
+            let app = try launch(["-DailiesThread", thread, "-look", look])
+            let cards = app.descendants(matching: .any).matching(identifier: "decision-card")
+            XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 15))
+            for _ in 0..<6 { app.swipeDown() }
+            sleep(1)
+            shot(app, "decisions-\(look)-1")
+            app.swipeUp()
+            sleep(1)
+            shot(app, "decisions-\(look)-2")
+            for _ in 0..<4 { app.swipeUp() }
+            sleep(1)
+            shot(app, "decisions-\(look)-3")
+            if look == "pulse" {
+                let settle = app.buttons["Already decided"]            // (the card's identifier covers its parts)
+                XCTAssertTrue(settle.waitForExistence(timeout: 5), "the open card has Already decided")
+                settle.tap()
+                let pick = app.buttons["3. #apps"]
+                XCTAssertTrue(pick.waitForExistence(timeout: 5), "Already decided lists the options")
+                shot(app, "decisions-already-decided-menu")
+                pick.tap()
+                let marked = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'You marked it decided'"))
+                for _ in 0..<20 where marked.count < 2 { Thread.sleep(forTimeInterval: 0.5) }
+                XCTAssertEqual(marked.count, 2, "marked decided, the card says so (beside the seeded one)")
+                sleep(1)
+                shot(app, "decisions-marked")
+            }
+            app.terminate()
+        }
+    }
+
+    /// A late tap (MB-31): someone else settles a decision while the card still shows it open; the
+    /// tap then says it was already settled, and by whom. Live events off, so the card is stale.
+    /// Needs DAILIES_LATE_THREAD and DAILIES_LATE_POST (an open decision for you and
+    /// DAILIES_OTHER_TOKEN's member).
+    func testLateTapOnASettledDecision() throws {
+        guard let thread = env["DAILIES_LATE_THREAD"], let post = env["DAILIES_LATE_POST"],
+              let other = env["DAILIES_OTHER_TOKEN"] else {
+            throw XCTSkip("set TEST_RUNNER_DAILIES_LATE_THREAD, _LATE_POST and _OTHER_TOKEN")
+        }
+        let app = try launch(["-DailiesThread", thread, "-look", "dawn", "-MBLiveEvents", "NO"])
+        let option = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Option 1:'")).firstMatch
+        XCTAssertTrue(option.waitForExistence(timeout: 15))
+        try api(try v1("posts/post_\(post)/settle"), ["choice": 2], token: other)
+        option.tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Already settled by'"))
+            .firstMatch.waitForExistence(timeout: 10), "a late tap says it was already settled, and by whom")
+        sleep(1)
+        shot(app, "decision-late-tap")
+    }
+
     /// /spawn: picking a machine shows its folders straight away; typing part of a path narrows
     /// them; a chip puts in the whole path. Needs a board whose machines have sessions in folders.
     func testSpawnSuggestsFolders() throws {
