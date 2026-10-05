@@ -311,11 +311,15 @@ def test_a_spawn_with_a_task_starts_on_it_and_reports_to_its_spawner(world):
     assert not err and "starts on its task and @mentions you" in text
     card = c.get(f"/api/threads/{tid}", headers=james).json()["posts"][-1]
     assert card["kind"] == "spawn" and card["meta"]["spawn"]["task"].startswith("Write docs/dev/server.md")
-    world["agent"]().poll_requests()
+    mac_agent = world["agent"]()
+    mac_agent.poll_requests()
     hello = c.get(f"/api/threads/{tid}", headers=james).json()["posts"][-1]
     assert hello["author"]["handle"] == "scene"
     assert hello["body"].startswith("@docs-server you've just been spawned by @scene to take one part of the work")
     assert "**Your task:**\nWrite docs/dev/server.md: the schema and long polls.\nReply with the commit." in hello["body"]
+    # the hello is new to the waker even on its first look at the agent (gtm, 1018 [2734]: it was taken
+    # for an old backlog when that look came after the hello)
+    assert int(mac_agent.waker.state.get("wake_last:docs-server")) < hello["id"]
     assert "reply here with the result and @scene" in hello["body"]
     # it wakes the new agent, not the one that spawned it
     pending = c.get("/api/wake/next", params={"wait": 0}, headers=world["mac"]).json()["pending"]

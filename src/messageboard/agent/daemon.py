@@ -674,6 +674,12 @@ class Agent:
             cfg.agents.append(wake.WakeAgent(handle, folder, type=kind))
             wake.save(cfg, self.waker.path)
         self.waker.reload()          # the board knows it wakes before anyone mentions it
+        # what's waiting for it already counts as seen, before the hello exists: otherwise the waker's
+        # first look at a new agent can take the hello (with its task) for an old backlog and skip it
+        # (gtm, thread 1018 [2734]: @docs-guides never started)
+        waiting = self.client._call("GET", "/v1/node/wake/pending").get(handle, [])
+        seen = max([int(self.waker.state.get(f"wake_last:{handle}") or 0), *(i["id"] for i in waiting)])
+        self.waker.state.set(f"wake_last:{handle}", seen)
         self.client._call("POST", f"/v1/node/agent/spawns/{req['id']}/ready")
         log.info("spawn: @%s, %s in %s", handle, wake.AGENT_TYPES.get(kind, kind), folder)
 
