@@ -255,6 +255,17 @@ def test_a_python_node_lists_the_integrations_it_runs(env):
     n = c.get("/v1/workspaces/ws_1/nodes", headers=james).json()[0]
     assert n["via"] == "http" and n["extensions"] == [{"id": "opendesign", "version": "0.1.0", "state": "running"},
                                                       {"id": "blender", "version": "0.1.0", "state": "failed"}]
+    # an extension's credential forms reach the apps (MB-154), only their known keys
+    form = {"id": "account", "title": "Claude account", "help": "Run `claude setup-token`…", "item": "rota.{label}",
+            "value": "sk-ant-oat\\d+-[A-Za-z0-9_-]{20,}", "placeholder": "sk-ant-oat01-…", "needed": 1, "have": 0}
+    info["extensions"] = [{"id": "rota", "version": "0.1.0", "state": "running",
+                           "credentials": [{**form, "secret": "never passed on"}, "junk"]}]
+    c.post("/api/agent/heartbeat", json={"info": info}, headers=mac)
+    rota = c.get("/v1/workspaces/ws_1/nodes", headers=james).json()[0]["extensions"][0]
+    assert rota["credentials"] == [form]
+    info["extensions"] = [{"id": "opendesign", "version": "0.1.0", "state": "running"},
+                          {"id": "blender", "version": "0.1.0", "state": "failed"}]
+    c.post("/api/agent/heartbeat", json={"info": info}, headers=mac)
 
     from messageboard.cli import integration_lines, node_lines
     text = "\n".join(node_lines([{"node": "studio", "via": "http", "version": "0.1.0", "online": True,

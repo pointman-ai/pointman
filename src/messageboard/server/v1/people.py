@@ -319,14 +319,36 @@ def list_nodes(request: Request, w: Workspace = Depends(workspace), c: sqlite3.C
     return sorted(out, key=lambda n: (not n.online, n.name))
 
 
+CREDENTIAL_KEYS = {"id": 64, "title": 120, "help": 500, "item": 128, "value": 300, "placeholder": 120}
+
+
+def _credentials(raw) -> list[dict]:
+    """An extension's credential forms as its node reported them (MB-154; patchbay, thread 2255 [2807]):
+    {id, title, help, item, value, placeholder, needed, have}, only those keys, sizes capped. The apps
+    draw the sheet from them; `have` counts the items this machine holds a seal of."""
+    out = []
+    for c in raw[:10] if isinstance(raw, list) else []:
+        if not isinstance(c, dict) or not isinstance(c.get("id"), str):
+            continue
+        form = {k: str(c[k])[:n] for k, n in CREDENTIAL_KEYS.items() if isinstance(c.get(k), str)}
+        for k in ("needed", "have"):
+            form[k] = c[k] if isinstance(c.get(k), int) and 0 <= c[k] <= 1000 else 0
+        out.append(form)
+    return out
+
+
 def node_extensions(s: dict | None, info: dict) -> list[dict]:
-    """What a node runs (`mb nodes`, the Machines page): its extensions as it said on the stream, then
-    the Python node's from its heartbeat, each {id, version, state}."""
+    """What a node runs (`pointman nodes`, the Machines page): its extensions as it said on the stream,
+    then the Python node's from its heartbeat, each {id, version, state}, with `credentials` when it has
+    forms for a person to fill in."""
     out = list(s.get("extensions") or []) if s else []
     have = {e.get("id") for e in out}
     for e in info.get("extensions") or []:
         if isinstance(e, dict) and e.get("id") and e["id"] not in have:
-            out.append({"id": e["id"], "version": e.get("version"), "state": e.get("state")})
+            ext = {"id": e["id"], "version": e.get("version"), "state": e.get("state")}
+            if forms := _credentials(e.get("credentials")):
+                ext["credentials"] = forms
+            out.append(ext)
             have.add(e["id"])
     return out
 

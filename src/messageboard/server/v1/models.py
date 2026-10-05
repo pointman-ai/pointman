@@ -79,7 +79,9 @@ class NodeOut(BaseModel):
     via: str = Field("http", description="how it's connected: stream (the node stream) | http (today's daemon)")
     kinds: list[str] = Field([], description="the jobs it has taken over on the stream")
     extensions: list[dict] = Field([], description="the integrations it runs, as it last reported them (on the "
-                                                  "stream, or the Python node's heartbeat): id, version, state")
+                                                  "stream, or the Python node's heartbeat): id, version, state, and "
+                                                  "`credentials` (forms a person fills in: id, title, help, item, "
+                                                  "value, placeholder, needed, have) when it has any")
     publishing: "NodePublishingOut | None" = Field(None, description="what its folder-watching is doing (the "
                                                                     "Python node's heartbeat)")
     sessions: list["ResidentSessionOut"] = Field([], description="its resident agents' sessions (herdr)")
