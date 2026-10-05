@@ -23,6 +23,30 @@ use std::time::{Duration, Instant};
 use mb_herdr::{Client, PaneRead, ReadSource, SocketTarget};
 use mock::{Mock, Node, Opts, Scratch, TOKEN};
 use serde_json::{json, Value};
+
+/// The CLI rules the node adds to every session's --allowedTools (wakes::cli_tools, as it builds them).
+fn mb_node_cli_tools() -> String {
+    let commands = [
+        "post",
+        "push",
+        "sync",
+        "projects",
+        "vault",
+        "mcp",
+        "channel",
+        "node",
+        "machine fingerprint",
+        "status",
+        "wake",
+        "agent",
+        "ext",
+    ];
+    ["pointman", "mb"]
+        .iter()
+        .flat_map(|cli| commands.iter().map(move |c| format!("Bash({cli} {c}:*)")))
+        .collect::<Vec<_>>()
+        .join(",")
+}
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
@@ -620,7 +644,7 @@ async fn core_wakes_resident_agents_through_the_node() {
             "auto".into(),
             "--name".into(),
             "board @scout thread 42".into(),
-            "--allowedTools=mcp__message-board,Bash(pointman:*),Bash(mb:*)".into(),
+            format!("--allowedTools=mcp__message-board,{}", mb_node_cli_tools()),
             "--strict-mcp-config".into(),
             "--mcp-config".into(),
             mcp_file.clone(),

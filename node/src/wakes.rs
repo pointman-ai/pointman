@@ -452,9 +452,31 @@ pub fn write_mcp_config(dir: &Path, handle: &str, thread: u64, config: &Value) -
 
 /// argv for a wake: the prompt first (`--mcp-config` takes several values and would swallow it),
 /// then only flags built here.
-/// Pointman's command line, which every Claude Code session the node starts may run with no prompt:
-/// `pointman` and its old name `mb`, every command (as the Python node's wake.CLI_TOOLS).
-pub const CLI_TOOLS: [&str; 2] = ["Bash(pointman:*)", "Bash(mb:*)"];
+/// Pointman's command line, which every Claude Code session the node starts may run with no prompt
+/// (James, thread 2318 [3138], [3151]; as the Python node's wake.CLI_TOOLS): `pointman` and its old
+/// name `mb`, every command but those that act with agent.toml's admin token and core's own server
+/// commands, which still ask. Checked with Claude Code: one `--allowedTools=` argument takes these
+/// rules, spaces and all.
+pub const CLI_COMMANDS: [&str; 13] = [
+    "post",
+    "push",
+    "sync",
+    "projects",
+    "vault",
+    "mcp",
+    "channel",
+    "node",
+    "machine fingerprint",
+    // their old names
+    "status",
+    "wake",
+    "agent",
+    "ext",
+];
+
+pub fn cli_tools() -> Vec<String> {
+    ["pointman", "mb"].iter().flat_map(|cli| CLI_COMMANDS.iter().map(move |c| format!("Bash({cli} {c}:*)"))).collect()
+}
 
 pub fn argv(claude: &Path, wake: &Wake, mcp_file: &Path, strict: bool) -> Vec<String> {
     // a prompt is never read as a flag
@@ -469,8 +491,8 @@ pub fn argv(claude: &Path, wake: &Wake, mcp_file: &Path, strict: bool) -> Vec<St
     ];
     // one argument, so Claude Code's variadic option can't take in (or misread) what follows. Pointman's
     // own CLI is always allowed: the node adds it here, never core (James, thread 2318 [3138])
-    let mut tools: Vec<&str> = wake.allowed_tools.iter().map(String::as_str).collect();
-    tools.extend(CLI_TOOLS.iter().filter(|t| !wake.allowed_tools.iter().any(|w| w == *t)));
+    let mut tools = wake.allowed_tools.clone();
+    tools.extend(cli_tools().into_iter().filter(|t| !wake.allowed_tools.contains(t)));
     a.push(format!("--allowedTools={}", tools.join(",")));
     if strict {
         a.push("--strict-mcp-config".into());
@@ -982,6 +1004,18 @@ mod tests {
     }
 
     #[test]
+    fn the_cli_but_its_admin_commands() {
+        let t = cli_tools();
+        for c in ["post", "vault", "node", "projects", "machine fingerprint", "wake"] {
+            assert!(t.contains(&format!("Bash(pointman {c}:*)")) && t.contains(&format!("Bash(mb {c}:*)")));
+        }
+        for c in ["member", "nodes", "integrations", "health", "machine", "token", "pair", "core", "serve", "launchd"] {
+            assert!(!t.contains(&format!("Bash(pointman {c}:*)")) && !t.contains(&format!("Bash(mb {c}:*)")));
+        }
+        assert!(!t.iter().any(|x| x == "Bash(pointman:*)" || x == "Bash(mb:*)"));
+    }
+
+    #[test]
     fn argv_has_the_prompt_first_and_only_built_flags() {
         let mut w = parse_wake(&with("model", json!("opus"))).unwrap();
         let a = argv(Path::new("/opt/homebrew/bin/claude"), &w, Path::new("/s/mcp/scene-1229.json"), true);
@@ -994,7 +1028,7 @@ mod tests {
                 "auto",
                 "--name",
                 "board @scene thread 1229",
-                "--allowedTools=mcp__message-board,Bash(pointman:*),Bash(mb:*)",
+                format!("--allowedTools=mcp__message-board,{}", cli_tools().join(",")).as_str(),
                 "--strict-mcp-config",
                 "--mcp-config",
                 "/s/mcp/scene-1229.json",
@@ -1010,11 +1044,13 @@ mod tests {
         let a = argv(Path::new("claude"), &w, Path::new("/m.json"), false);
         assert_eq!(a[1], " --dangerously-skip-permissions", "a prompt never reads as a flag");
         // with none configured, Pointman's CLI is still allowed; and only once when it's configured too
-        assert!(a.contains(&"--allowedTools=Bash(pointman:*),Bash(mb:*)".to_string()));
+        assert!(a.contains(&format!("--allowedTools={}", cli_tools().join(","))));
         assert!(!a.contains(&"--strict-mcp-config".to_string()));
-        w.allowed_tools = vec!["mcp__message-board".into(), "Read".into(), "Bash(mb:*)".into()];
+        w.allowed_tools = vec!["mcp__message-board".into(), "Read".into(), "Bash(mb post:*)".into()];
         let a = argv(Path::new("claude"), &w, Path::new("/m.json"), false);
-        assert!(a.contains(&"--allowedTools=mcp__message-board,Read,Bash(mb:*),Bash(pointman:*)".to_string()));
+        let tools = a.iter().find_map(|x| x.strip_prefix("--allowedTools=")).unwrap();
+        assert!(tools.starts_with("mcp__message-board,Read,Bash(mb post:*),Bash(pointman post:*),"));
+        assert_eq!(tools.matches("Bash(mb post:*)").count(), 1);
         assert!(a.windows(2).any(|p| p[0] == "--resume" && p[1] == w.session_id));
         // a behaviour's files: one argument each, so --add-dir can't take in the flags after it
         w.add_dirs = vec![PathBuf::from("/x/ext/youtube/0.1.0")];

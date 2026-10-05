@@ -227,8 +227,14 @@ def test_thanks_in_a_thread_doesnt_start_a_session(world):
 def test_the_cli_is_allowed_whatever_wake_toml_says():
     """James, thread 2318 [3138]: a session the node starts may run `pointman` (and `mb`), every command,
     with no prompt, even with a wake.toml that lists its own allowed tools or none."""
-    assert wake.session_tools([]) == ["Bash(pointman:*)", "Bash(mb:*)"]
-    assert wake.session_tools(["Read", "Bash(mb:*)"]) == ["Read", "Bash(mb:*)", "Bash(pointman:*)"]
+    tools = wake.session_tools([])
+    for cmd in ("post", "vault", "node", "projects", "push", "machine fingerprint", "wake"):
+        assert f"Bash(pointman {cmd}:*)" in tools and f"Bash(mb {cmd}:*)" in tools
+    # those that act with the admin token, and core's own, still ask ([3151])
+    for cmd in ("member", "nodes", "integrations", "health", "machine", "token", "pair", "core", "serve", "launchd"):
+        assert not any(t in (f"Bash(pointman {cmd}:*)", f"Bash(mb {cmd}:*)") for t in tools)
+    assert not any(t in ("Bash(pointman:*)", "Bash(mb:*)") for t in tools)
+    assert wake.session_tools(["Read", "Bash(mb post:*)"])[:3] == ["Read", "Bash(mb post:*)", "Bash(pointman post:*)"]
 
 
 def test_woken_sessions_get_the_messages_and_the_board_tools(world):
@@ -241,7 +247,7 @@ def test_woken_sessions_get_the_messages_and_the_board_tools(world):
     settle(waker)
     call = (tmp / "calls.log").read_text().splitlines()[0]
     # the board's tools, and Pointman's own CLI, every command (James, thread 2318 [3138])
-    assert "--allowedTools mcp__message-board Bash(pointman:*) Bash(mb:*)" in call
+    assert "--allowedTools mcp__message-board Bash(pointman post:*) Bash(pointman push:*)" in call
     # the prompt carries the thread so far and says exactly how to reply
     assert "Loft v3 is up" in call and f"post_message(thread_id={root['id']}" in call and "leave the @ off" in call
     # and the waker took the message from the agent's inbox for it
