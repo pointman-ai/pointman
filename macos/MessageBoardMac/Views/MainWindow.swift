@@ -180,6 +180,9 @@ struct BoardSplitView: View {
                     }
                 }
             }
+            // the whole column: at its own size (Telemetry while it loads), the sky behind it was a strip
+            // between grey (MB-215), as the empty thread pane was (2805a88)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .paneBackdrop()                           // MB-76: the theme's scene with Background on, else its sky
             .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 420)
         } detail: {

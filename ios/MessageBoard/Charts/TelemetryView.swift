@@ -59,6 +59,7 @@ struct TelemetryView: View {
                 }
             }
             .padding()
+            .frame(maxWidth: .infinity, alignment: .leading)   // the period picker stays put while the panels load
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         }
         #if os(iOS)
