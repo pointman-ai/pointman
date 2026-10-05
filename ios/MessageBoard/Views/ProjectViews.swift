@@ -45,7 +45,7 @@ struct ProjectsView: View {
                     LoadingView()
                 } else {
                     ContentUnavailableView("No projects yet", systemImage: "rectangle.split.3x1",
-                                           description: Text("A project made with `mb projects apply` or by an agent shows here."))
+                                           description: Text("A project made with `pointman projects apply` or by an agent shows here."))
                 }
             }
         }

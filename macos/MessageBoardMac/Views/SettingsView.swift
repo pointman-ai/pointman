@@ -69,7 +69,7 @@ struct SettingsView: View {
         .confirmationDialog("Sign out of this board?", isPresented: $confirmSignOut) {
             Button("Sign Out", role: .destructive) { model.unpair() }
         } message: {
-            Text("To connect again, pair from another of your devices (Settings › Pair a device) or with mb pair.")
+            Text("To connect again, pair from another of your devices (Settings › Pair a device) or with `pointman pair`.")
         }
         .sheet(isPresented: $pairDevice) {
             NavigationStack {

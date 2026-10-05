@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Settings → Machines (iPhone and Mac): computers that sent a key so their agents can hold
 /// secrets. Nothing is sealed to one until you approve it, having checked that the fingerprint
-/// here is the one it shows (its agent's log, or `mb machine fingerprint` on it).
+/// here is the one it shows (its agent's log, or `pointman machine fingerprint` on it).
 struct MachinesSection: View {
     @Environment(AppModel.self) private var model
     @State private var machines: [MachineKey] = []
@@ -48,7 +48,7 @@ struct MachinesSection: View {
         } header: {
             Text("Machines")
         } footer: {
-            Text("Machines whose agents can hold secrets. Approve one only if its fingerprint matches what it shows: its agent's log, or `mb machine fingerprint` on it.")
+            Text("Machines whose agents can hold secrets. Approve one only if its fingerprint matches what it shows: its agent's log, or `pointman machine fingerprint` on it.")
         }
         .task { await load() }
         .confirmationDialog("Approve \(asking?.machine ?? "")?", isPresented: Binding(get: { asking != nil },

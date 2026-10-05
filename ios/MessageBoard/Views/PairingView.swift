@@ -17,7 +17,7 @@ struct PairingView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Image(systemName: "film.stack").font(.system(size: 44)).foregroundStyle(.tint)
                         Text("Review what the Mac makes").font(.title2.bold())
-                        Text("On your iPhone or Mac, open Settings › Pair a device (or run `mb pair` on a Mac). It shows a QR code: scan it here, or with the Camera app.")
+                        Text("On your iPhone or Mac, open Settings › Pair a device (or run `pointman pair` on a Mac). It shows a QR code: scan it here, or with the Camera app.")
                             .foregroundStyle(.secondary)
                     }
                     .padding(.vertical, 8)

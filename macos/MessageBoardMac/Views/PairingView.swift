@@ -12,7 +12,7 @@ struct PairingView: View {
     @State private var error: String?
     @State private var byHand = false
 
-    private let command = "mb pair --url https://board.aurelio.ai --name mac"
+    private let command = "pointman pair --url https://board.aurelio.ai --name mac"
 
     var body: some View {
         VStack(spacing: 22) {
