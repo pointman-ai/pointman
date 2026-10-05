@@ -692,6 +692,10 @@ class NewSecret(BaseModel):
     expires_hours: float | None = Field(None, gt=0, le=24 * 365, description="only for something short-lived")
     note: str = Field("", max_length=300)
     request: str | None = Field(None, description="the post of an agent's request_secret, which this answers")
+    thread: str | None = Field(None, examples=["thr_649"],
+                               description="the thread it was added in: once it's sealed, core says there that "
+                                           "it's in the vault (its name, version and who may use it, never the "
+                                           "value). A `request` is answered on its own card instead")
 
 
 class SealTarget(BaseModel):

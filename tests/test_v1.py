@@ -1608,6 +1608,36 @@ def test_a_person_stores_a_secret_from_an_app_sealed_on_the_device(env):
     assert any(a["action"] == "secret.store" and a["target"] == "GRAFANA_API_KEY" for a in audit)
 
 
+def test_a_secret_added_in_a_thread_says_so_there(env):
+    """James, thread 649 [2978]: `/secrets add` in a thread leaves a post there once it's sealed (its name,
+    version and who may use it, never the value), from the person and no machine; without a thread, none."""
+    c, james = env["client"], env["james"]
+    app = app_token(env["data"], "james", "iphone")
+    conn = db.connect(env["data"] / "board.db")
+    conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
+                 "VALUES ('studio', 'age1studio', 'mac', 0, 'age1studio')")
+    root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
+                  json={"title": "Telemetry", "body": "the Grafana key goes here"}, headers=james).json()["id"]
+    assert c.post("/v1/workspaces/ws_1/secrets", json={"name": "K", "thread": "thr_999999"},
+                  headers=app).status_code == 404
+    made = c.post("/v1/workspaces/ws_1/secrets", json={"name": "GRAFANA_API_KEY", "access": ["scene"],
+                                                       "thread": f"thr_{root}"}, headers=app).json()
+    before = c.get(f"/v1/workspaces/ws_1/threads/thr_{root}/posts", headers=james).json()["items"]
+    assert len(before) == 1                                          # nothing until it's sealed
+    c.put(f"/v1/workspaces/ws_1/secrets/{made['id']}/seals",
+          json={"seals": [{"machine": "studio", "sealed": "SEALED-studio"}]}, headers=app)
+    posts = c.get(f"/v1/workspaces/ws_1/threads/thr_{root}/posts", headers=james).json()["items"]
+    said = posts[-1]
+    assert len(posts) == 2 and said["author"]["handle"] == "james" and not said.get("machine")
+    assert "**GRAFANA_API_KEY** v1 is in the vault, for @james, @scene" in said["text"]
+    assert "SEALED" not in said["text"]
+    # one stored without a thread says nothing anywhere
+    made = c.post("/v1/workspaces/ws_1/secrets", json={"name": "QUIET_KEY"}, headers=app).json()
+    c.put(f"/v1/workspaces/ws_1/secrets/{made['id']}/seals",
+          json={"seals": [{"machine": "studio", "sealed": "S"}]}, headers=app)
+    assert not conn.execute("SELECT 1 FROM messages WHERE body LIKE '%QUIET_KEY%'").fetchone()
+
+
 def test_an_agent_asks_for_a_secret_and_a_person_adds_it(env):
     """MB-67 (James [2332], loupe [2333]): request_secret posts a request card, in the owner's Needs you;
     storing it from the app with `request` gives the agent access, marks the card stored and @mentions it."""

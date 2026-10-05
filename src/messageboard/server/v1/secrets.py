@@ -23,7 +23,7 @@ from fastapi import APIRouter, Depends, Query
 from .. import audit, board, node_binding, secret_requests, sessions, vault
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
-from .conversations import actor
+from .conversations import actor, thread_row
 from .health import node
 from .models import NewSecret, SealTarget, Seals, SecretLogOut, SecretMade, SecretOut, SecretVersionOut
 
@@ -93,13 +93,16 @@ def make_secret(body: NewSecret, w: Workspace = Depends(workspace), p=Depends(ac
             secret_requests.check(c, request, body.name)
         except board.BoardError as e:
             raise ApiError(400, "invalid_request", str(e)) from None
+    # where it was added (James, thread 649 [2978]): announced there once it's sealed, as an agent's share is
+    root = thread_row(c, w, p, body.thread) if body.thread and not request else None
     if not c.execute("SELECT 1 FROM machine_keys WHERE approved_key IS NOT NULL").fetchone():
         raise ApiError(409, "conflict", "no machine's key is approved yet: approve one (Machines, or "
                                         "`pointman machine approve`) so there's somewhere to seal it")
     try:
         with core_db.transaction(c):
             sid = vault.store(c, name=body.name, member_id=p.member_id, machine=vault.APP, grant=grant,
-                              hours=body.expires_hours, note=body.note, channel_id=None, thread_id=None,
+                              hours=body.expires_hours, note=body.note,
+                              channel_id=root["channel_id"] if root else None, thread_id=root["id"] if root else None,
                               title=None, text="")
             c.execute("UPDATE vault_items SET workspace_id = ? WHERE name = ?", (w.id, body.name))
             if request:     # the agent's request it answers (MB-67): an app's version has no announcement post

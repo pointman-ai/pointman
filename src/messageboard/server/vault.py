@@ -177,7 +177,8 @@ def ready(conn, secret_id: int, seals: dict[str, str], info: dict) -> int:
     if s["channel_id"] is None:               # a vault item stored without announcing it
         return None
     mid = board.post(conn, s["channel_id"], s["shared_by"], announcement(conn, get(conn, secret_id), name),
-                     thread_id=s["thread_id"], title=s["title"], meta={"secret": secret_id}, machine=s["machine"])
+                     thread_id=s["thread_id"], title=s["title"], meta={"secret": secret_id},
+                     machine=None if s["machine"] == APP else s["machine"])    # an app's has no machine
     root = board.message(conn, mid)
     conn.execute("UPDATE secrets SET message_id = ?, thread_id = ? WHERE id = ?",
                  (mid, root["thread_id"] or mid, secret_id))
