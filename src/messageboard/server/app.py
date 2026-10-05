@@ -438,7 +438,7 @@ def create_moved_app(new_url: str) -> FastAPI:
     move to Hetzner): every request is told where the board went, so the app
     can follow with its token, and the skill installer redirects there."""
     new_url = new_url.rstrip("/")
-    app = FastAPI(title="Message Board (moved)", docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="Pointman (moved)", docs_url=None, redoc_url=None, openapi_url=None)
     headers = {"X-MB-Moved-To": new_url}
 
     @app.get("/api/health")
@@ -451,7 +451,7 @@ def create_moved_app(new_url: str) -> FastAPI:
 
     @app.api_route("/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     def moved(rest: str):
-        return JSONResponse({"detail": f"The Message Board moved to {new_url}", "moved_to": new_url},
+        return JSONResponse({"detail": f"The board moved to {new_url}", "moved_to": new_url},
                             status_code=410, headers=headers)
 
     return app
@@ -666,7 +666,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             jobs_watch.cancel()
             watcher.cancel()
 
-    app = FastAPI(title="Message Board", version=__version__, lifespan=lifespan)
+    app = FastAPI(title="Pointman", version=__version__, lifespan=lifespan)
     app.state.ctx = ctx          # (the stream serves apps /v1's events, which draw posts with it)
     app.add_middleware(TimeMCP)
     app.state.data_dir = data_dir
@@ -709,7 +709,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def principal(p: Principal = Depends(token_principal)) -> Principal:
         if p.kind == "agent" and p.role not in ("daemon", "admin") and not AGENT_REST:
             # agents use the board through MCP (where each session is identified), never the REST API
-            raise HTTPException(403, "agents use the Message Board through its MCP server (/mcp), not the REST API")
+            raise HTTPException(403, "agents use Pointman through its MCP server (/mcp), not the REST API")
         return p
 
     def require(role: str):
@@ -3123,7 +3123,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     def web():
         if web_index.exists():
             return HTMLResponse(web_index.read_text(encoding="utf-8"))
-        return HTMLResponse("<p>Message Board server</p>")
+        return HTMLResponse("<p>Pointman core</p>")
 
     # ------------------------------------------------------------ the stream (docs/dev/stream.md)
 

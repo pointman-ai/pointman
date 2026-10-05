@@ -22,7 +22,7 @@ def operation_id(route) -> str:
 
 
 def build(ctx) -> FastAPI:
-    app = FastAPI(title="Message Board API", version=API_VERSION, openapi_url="/openapi.json", docs_url="/docs",
+    app = FastAPI(title="Pointman API", version=API_VERSION, openapi_url="/openapi.json", docs_url="/docs",
                   redoc_url=None, servers=[{"url": "/v1"}], root_path_in_servers=False,
                   generate_unique_id_function=operation_id, description=f"Core {__version__}. Ids are opaque strings; errors are "
                   "`{\"error\": {\"code\", \"message\"}}`; lists page with `after` and `next`.")
