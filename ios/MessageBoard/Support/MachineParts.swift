@@ -90,7 +90,9 @@ final class UpkeepModel {
 
     /// Everything that needs something, across machines, sign-ins first (they wait on a person).
     var needs: [PartNeed] {
-        machines.flatMap { m in m.parts.compactMap { p in (p.needs ?? []).isEmpty ? nil : PartNeed(machine: m.machine, part: p, actions: p.needs ?? []) } }
+        machines.flatMap { m in m.parts.compactMap { p in
+            (p.needs ?? []).isEmpty && p.state != "failing" ? nil : PartNeed(machine: m.machine, part: p, actions: p.needs ?? [])
+        } }
             .sorted { ($0.action == "auth" ? 0 : 1, $0.machine, $0.part.id) < ($1.action == "auth" ? 0 : 1, $1.machine, $1.part.id) }
     }
 
@@ -99,7 +101,9 @@ final class UpkeepModel {
     }
 
     /// Core's rule: a sign-in that's someone's is theirs alone; the rest is owners' and admins'.
+    /// Something failing with nothing to do about it here has no fix.
     static func canFix(_ need: PartNeed, me: String?, role: String?) -> Bool {
+        if need.actions.isEmpty { return false }
         if need.action == "auth", let person = need.part._for { return person == me }
         return ["owner", "admin"].contains(role ?? "")
     }
@@ -186,6 +190,7 @@ final class UpkeepModel {
         switch action {
         case "auth": return p._for.map { "Needs @\($0) to sign in" } ?? "Needs a sign-in"
         case "restart": return "Needs a restart"
+        case "": return "Not answering"
         default: return "Out of date"
         }
     }
@@ -314,6 +319,8 @@ struct UpkeepRow: View {
                     .accessibilityIdentifier("upkeep-\(need.action)-\(need.part.id)")
             } else if let person = need.part._for, need.action == "auth" {
                 Text("@\(person)'s").font(.caption).foregroundStyle(.secondary)
+            } else if need.actions.isEmpty {
+                Text("Failing").font(.caption.weight(.semibold)).foregroundStyle(Tone.needsYou)
             }
         }
         .padding(.vertical, Space.xs)
