@@ -204,6 +204,7 @@ final class UpkeepModel {
         case "node": "cpu"
         case "client": "terminal"
         case "extension": "puzzlepiece.extension"
+        case "behavior": "sparkles"
         case "credential": "key"
         case "mcp": "server.rack"
         default: "shippingbox"
@@ -215,6 +216,7 @@ final class UpkeepModel {
         case "node": "Node"
         case "client": "Clients"
         case "extension": "Extensions"
+        case "behavior": "Behaviours"
         case "mcp": "MCP servers"
         default: kind.capitalized
         }
@@ -364,7 +366,7 @@ struct MachinePartsList: View {
             Text(model.upkeep.loadedOnce ? "\(machine) hasn't reported what it runs yet." : "Loading…")
                 .foregroundStyle(.secondary)
         }
-        ForEach(["node", "client", "extension", "mcp"], id: \.self) { kind in
+        ForEach(["node", "client", "extension", "behavior", "mcp"], id: \.self) { kind in
             let some = parts.filter { $0.kind == kind && $0.parent == nil }
             if !some.isEmpty {
                 Section(UpkeepModel.kindTitle(kind)) {

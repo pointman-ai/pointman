@@ -75,6 +75,7 @@ enum AgentSettings {
          ("Folder", a.folder ?? "Not set"),
          ("Runs in", [client(a.client), a.model.map { "model \($0)" }].compactMap { $0 }.joined(separator: " · ")),
          ("Tools", tools(a.mcp)),
+         ("Behaviours", behaviors(a.behaviors)),
          ("Session", a.resident == true ? "Stays open between posts" : "A new run each time it's woken"),
          ("Limits", limits(a.limits))]
     }
@@ -94,6 +95,24 @@ enum AgentSettings {
         case "board": "The board's only (starts faster)"
         case let other: other
         }
+    }
+
+    /// "karpathy, youtube", or "None".
+    static func behaviors(_ ids: [String]?) -> String {
+        let on = ids ?? []
+        return on.isEmpty ? "None" : on.joined(separator: ", ")
+    }
+
+    /// The behaviours to offer as switches (MB-95): those installed on its machine, as its node's
+    /// health reports them (kind `behavior`, id `extension/<id>`), and any it has on already, by id.
+    static func offered(installed parts: [BoardV1.Part], on: [String]?) -> [(id: String, name: String)] {
+        var out: [(id: String, name: String)] = []
+        for p in parts where p.kind == "behavior" {
+            let id = p.id.hasPrefix("extension/") ? String(p.id.dropFirst("extension/".count)) : p.id
+            if !out.contains(where: { $0.id == id }) { out.append((id, p.name ?? id)) }
+        }
+        for id in on ?? [] where !out.contains(where: { $0.id == id }) { out.append((id, id)) }
+        return out.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     /// "No limits", or "Stops after 90 min · 10 runs an hour · $5 a run"; 0 is no limit.
@@ -119,7 +138,8 @@ enum AgentSettings {
 
     /// What changed between the agent and the form, as the registry takes it (only those fields).
     static func changes(from a: BoardV1.Agent, machine: String, folder: String, client: String, model: String,
-                        mcp: String, resident: Bool, minutes: Double, runsPerHour: Double, budget: Double) -> BoardV1.AgentChanges? {
+                        mcp: String, resident: Bool, minutes: Double, runsPerHour: Double, budget: Double,
+                        behaviors: Set<String>? = nil) -> BoardV1.AgentChanges? {
         var c = BoardV1.AgentChanges()
         var any = false
         func text(_ new: String, _ old: String?) -> String? {
@@ -132,6 +152,7 @@ enum AgentSettings {
         if let v = text(model, a.model) { c.model = v; any = true }
         if mcp != (a.mcp ?? "board") { c.mcp = mcp; any = true }
         if resident != (a.resident ?? false) { c.resident = resident; any = true }
+        if let behaviors, behaviors != Set(a.behaviors ?? []) { c.behaviors = behaviors.sorted(); any = true }   // the whole list
         let old = a.limits
         if minutes != (old?.maxMinutes ?? 0) || runsPerHour != (old?.maxRunsPerHour ?? 0) || budget != (old?.maxBudgetUsd ?? 0) {
             c.limits = .init(maxBudgetUsd: budget, maxMinutes: minutes, maxRunsPerHour: runsPerHour)
@@ -144,6 +165,7 @@ enum AgentSettings {
 /// The form, pushed from the profile: each setting; Save sends only what changed and goes back.
 struct AgentSettingsEditor: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var appModel
     let agent: BoardV1.Agent
     let machines: [String]
     let save: (BoardV1.AgentChanges) async throws -> Void
@@ -156,12 +178,18 @@ struct AgentSettingsEditor: View {
     @State private var minutes = 0.0
     @State private var runsPerHour = 0.0
     @State private var budget = 0.0
+    @State private var behaviors: Set<String> = []
     @State private var saving = false
     @State private var failure: String?
 
     private var changes: BoardV1.AgentChanges? {
         AgentSettings.changes(from: agent, machine: machine, folder: folder, client: client, model: model, mcp: mcp,
-                              resident: resident, minutes: minutes, runsPerHour: runsPerHour, budget: budget)
+                              resident: resident, minutes: minutes, runsPerHour: runsPerHour, budget: budget,
+                              behaviors: behaviors)
+    }
+
+    private var offered: [(id: String, name: String)] {
+        AgentSettings.offered(installed: appModel.upkeep.parts(on: machine), on: agent.behaviors)
     }
 
     var body: some View {
@@ -190,6 +218,19 @@ struct AgentSettingsEditor: View {
                 Text("An open session answers later posts without starting again, and is put away after 30 minutes idle.")
             }
             Section {
+                if offered.isEmpty {
+                    Text("\(machine.isEmpty ? "Its machine" : machine) has no behaviours installed.").foregroundStyle(.secondary)
+                }
+                ForEach(offered, id: \.id) { b in
+                    Toggle(b.name, isOn: Binding(get: { behaviors.contains(b.id) },
+                                                 set: { on in if on { behaviors.insert(b.id) } else { behaviors.remove(b.id) } }))
+                }
+            } header: {
+                Text("Behaviours")
+            } footer: {
+                Text("Each one on is added to its instructions every time it wakes, if its machine has it installed.")
+            }
+            Section {
                 limit("Stop a run after (min)", $minutes)
                 limit("Runs an hour", $runsPerHour)
                 limit("Budget a run ($)", $budget)
@@ -210,6 +251,11 @@ struct AgentSettingsEditor: View {
             }
         }
         .onAppear(perform: fill)
+        .task {                                      // what its machine has installed, if Machines hasn't loaded it
+            guard !appModel.upkeep.loadedOnce, let api = appModel.api,
+                  let ws = try? await appModel.workspaceID(BoardV1(api)) else { return }
+            await appModel.upkeep.load(api, ws: ws)
+        }
     }
 
     /// A labelled text field: the label stays in view, as Settings does it.
@@ -247,6 +293,7 @@ struct AgentSettingsEditor: View {
         minutes = agent.limits?.maxMinutes ?? 0
         runsPerHour = agent.limits?.maxRunsPerHour ?? 0
         budget = agent.limits?.maxBudgetUsd ?? 0
+        behaviors = Set(agent.behaviors ?? [])
     }
 
     private func commit() async {
