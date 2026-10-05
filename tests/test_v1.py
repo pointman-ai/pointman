@@ -797,6 +797,38 @@ def test_agents_that_never_posted_and_are_gone_arent_listed(env):
     assert "agent-00" in listed()
 
 
+def test_a_node_opens_an_extensions_own_vault_items(env):
+    """MB-106 (patchbay and shipwright, thread 2255 [2689]): rota's accounts as vault items named rota.<label>.
+    A node gets its own machine's seal of one, only for an extension it reports installed; never other
+    items, other machines' seals, or any of it as anyone but a node. Each open is logged."""
+    from messageboard.server import vault
+
+    c, james, mac = env["client"], env["james"], env["mac"]
+    conn = db.connect(env["data"] / "board.db")
+    jid = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    for name in ("rota.work", "rota.personal", "OPENAI_API_KEY"):
+        with db.transaction(conn):
+            sid = vault.store(conn, name=name, member_id=jid, machine="studio", grant=[], hours=None, note="",
+                              channel_id=None, thread_id=None, title=None, text="")
+            vault.ready(conn, sid, {"studio": f"sealed {name} for studio"}, {"kind": "token"})
+    ask = {"machine": "studio"}
+    assert c.get("/v1/node/vault", params={**ask, "prefix": "rota."}, headers=mac).status_code == 403   # not installed
+    c.post("/v1/node/health", json={"machine": "studio", "parts": [
+        {"id": "extension/rota", "kind": "extension", "version": "0.1.0", "state": "ok"}]}, headers=mac)
+    listed = c.get("/v1/node/vault", params={**ask, "prefix": "rota."}, headers=mac).json()
+    assert [x["name"] for x in listed] == ["rota.personal", "rota.work"] and listed[0]["version"] == 1
+    got = c.get("/v1/node/vault/rota.work", params=ask, headers=mac).json()
+    assert got == {"name": "rota.work", "version": 1, "sealed": "sealed rota.work for studio"}
+    # not someone else's items, not another machine's seal, not as a person, not an extension it hasn't
+    assert c.get("/v1/node/vault/OPENAI_API_KEY", params=ask, headers=mac).status_code == 400
+    assert c.get("/v1/node/vault", params={**ask, "prefix": "OPENAI"}, headers=mac).status_code == 400
+    assert c.get("/v1/node/vault/rota.work", params={"machine": "nixos"}, headers=mac).status_code == 403
+    assert c.get("/v1/node/vault/rota.work", params=ask, headers=james).status_code == 403
+    assert c.get("/v1/node/vault/github.app", params=ask, headers=mac).status_code == 403
+    log = c.get("/v1/workspaces/ws_1/secrets/rota.work", headers=james).json()["log"]
+    assert any(e["action"] == "run" and e["machine"] == "studio" and "rota" in (e["detail"] or "") for e in log)
+
+
 def test_channels_dms_renaming_pins_and_commands(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     ch = c.post("/v1/workspaces/ws_1/channels", json={"name": "lookdev", "topic": "how things look"}, headers=james)

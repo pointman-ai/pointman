@@ -5,18 +5,26 @@ node opens one (vault.py, docs/dev/vault.md).
 People see every item in the workspace; an agent, only those it may use. Revoking an item, or
 taking someone off its list, is for whoever stored it or the workspace's owners and admins, through
 an app (a person), and both are audited.
+
+A node opens an extension's own items for it (`/v1/node/vault`; MB-106, thread 2255 [2689]): items
+named `<extension>.<label>` (like `rota.work`), only for an extension the node reports installed, and
+only its own machine's seal. The node passes one on only to an extension whose manifest's `secrets`
+patterns match its name.
 """
 
 from __future__ import annotations
 
+import json
+import re
 import sqlite3
 
 from fastapi import APIRouter, Depends, Query
 
-from .. import audit, board, vault
+from .. import audit, board, node_binding, sessions, vault
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, iso, not_found, workspace
 from .conversations import actor
+from .health import node
 from .models import SecretLogOut, SecretOut, SecretVersionOut
 
 router = APIRouter()
@@ -94,3 +102,62 @@ def remove_access(name: str, handle: str, w: Workspace = Depends(workspace), p=D
     except board.BoardError as e:
         raise ApiError(400, "invalid_request", str(e)) from None
     return secret_out(vault.item_out(c, name))
+
+
+# ---------------------------------------------------------------- an extension's own items, for its node
+
+EXTENSION_ITEM = re.compile(r"^([a-z][a-z0-9_]{1,31})\.[A-Za-z0-9_.-]{1,63}$")    # rota.work: <extension>.<label>
+
+
+def _for_extension(c: sqlite3.Connection, p, machine: str, ext: str) -> tuple[str, int]:
+    """The machine, checked against the node's token, and its workspace, once the node has reported
+    the extension installed (node health)."""
+    machine = sessions.clean_machine(machine)
+    if not machine:
+        raise ApiError(400, "invalid_request", "machine")
+    try:
+        node_binding.check(c, p, machine)
+    except node_binding.Mismatch as e:
+        raise ApiError(403, "forbidden", str(e)) from None
+    ws = audit.workspace_of(c, p.member_id)
+    row = c.execute("SELECT parts FROM node_health WHERE workspace_id = ? AND machine = ?", (ws, machine)).fetchone()
+    parts = {x.get("id") for x in json.loads(row["parts"])} if row else set()
+    if f"extension/{ext}" not in parts:
+        raise ApiError(403, "forbidden", f"{ext} isn't installed on {machine} (as its node last reported)")
+    return machine, ws
+
+
+@router.get("/node/vault", include_in_schema=False)
+def node_vault(machine: str, prefix: str, p=Depends(node), c: sqlite3.Connection = Depends(conn)) -> list[dict]:
+    """An extension's items this machine holds a seal of (`prefix`: "rota."): their names and newest
+    versions, never a value."""
+    ext = prefix[:-1] if prefix.endswith(".") else ""
+    if not re.fullmatch(r"[a-z][a-z0-9_]{1,31}", ext):
+        raise ApiError(400, "invalid_request", 'prefix: an extension\'s id and a dot, like "rota."')
+    machine, ws = _for_extension(c, p, machine, ext)
+    rows = c.execute("""SELECT i.name, MAX(s.version) AS version FROM vault_items i
+                        JOIN secrets s ON s.item = i.name AND s.status = 'ready'
+                             AND (s.expires_at IS NULL OR s.expires_at > ?)
+                        JOIN secret_seals x ON x.secret_id = s.id AND x.machine = ?
+                        WHERE i.workspace_id = ? AND i.revoked_at IS NULL
+                        GROUP BY i.name ORDER BY i.name""", (core_db.now(), machine, ws)).fetchall()
+    return [{"name": r["name"], "version": r["version"]} for r in rows if r["name"].startswith(prefix)]
+
+
+@router.get("/node/vault/{name}", include_in_schema=False)
+def node_vault_seal(name: str, machine: str, p=Depends(node), c: sqlite3.Connection = Depends(conn)) -> dict:
+    """This machine's seal of an extension's item, newest version: only the node's key opens it. Each
+    open is in the item's log."""
+    m = EXTENSION_ITEM.match(name)
+    if m is None:
+        raise ApiError(400, "invalid_request", "name: an extension's item, <extension>.<label> (like rota.work)")
+    machine, ws = _for_extension(c, p, machine, m.group(1))
+    it = c.execute("SELECT * FROM vault_items WHERE name = ? AND workspace_id = ? AND revoked_at IS NULL",
+                   (name, ws)).fetchone()
+    cur = vault.current(c, name) if it is not None else None
+    sealed = vault.seal_for(c, cur["id"], machine) if cur is not None and not vault.expired(cur) else None
+    if sealed is None:
+        raise not_found("secret")
+    with core_db.transaction(c):
+        vault.log(c, "run", secret=cur, member_id=p.member_id, machine=machine, detail=f"{m.group(1)}, by its node")
+    return {"name": name, "version": cur["version"], "sealed": sealed}
