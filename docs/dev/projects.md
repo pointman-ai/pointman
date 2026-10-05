@@ -398,10 +398,15 @@ One board word per concept. The maps in `extensions/<tool>/tracker.toml` use the
 | outcome | completed, canceled, duplicate | state_reason | resolution |
 
 - Sprints are matched by their dates in every tool.
-- Spark's epics are parent issues titled "[EPIC] …". The board drops the prefix on import and adds
-  it back on export.
-- Epics take no PR evidence: an epic closes when its tasks do. Linear closed ALA-1886 when a PR
-  attached to it merged, which left its new tasks under a closed epic. This model stops that.
+- Spark's epics are Linear issues with the `EPIC` label, or a title starting "[EPIC]", "EPIC:" or
+  "Epic N —" (spark-triage, [2100]). Their titles are kept exactly as Linear has them, since Spark
+  writes them three ways.
+- Epics take no PR evidence. On the board an epic closes when its tasks do. Linear closed ALA-1886
+  when a PR attached to it merged, which left its new tasks under a closed epic, and the board's own
+  projects avoid that.
+- **In a Linear-led project, Linear decides when parents close.** The board never closes a Spark epic
+  by itself, because Spark keeps epics open on purpose ([1586]). `project_evidence.leading_tool` says which
+  tool leads a project.
 - **A GitHub limit:** a personal repo (jamescalam/message-board) has no issue types or issue
   fields, and its Project sends no webhooks, so it gets polled every 15 minutes. An org repo
   (aurelio-labs/semantic-router) has all three.
