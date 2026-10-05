@@ -150,3 +150,25 @@ def test_the_summary_shortens_commits():
         {"id": "client/claude", "kind": "client", "name": "claude", "version": "2.1.284", "latest": "2.1.289",
          "needs": ["update"]}]}
     assert summary(node) == "studio: outdated: node 731eb13 → 3a784f9, claude 2.1.284 → 2.1.289"
+
+
+def test_core_serves_the_node_package_it_runs(env, tmp_path, monkeypatch):  # noqa: F811
+    """patchbay, thread 2255 [2670] (MB-107): nodes update from core, not git. A node gets the wheel
+    built from core's code, with its SHA-256 and core's commit; others can't, and a checkout has none."""
+    import hashlib
+
+    from messageboard.server import github_evidence
+    from messageboard.server.v1 import health
+
+    c, james, mac = env["client"], env["james"], env["mac"]
+    monkeypatch.setattr(health, "WHEELS", tmp_path / "dist")
+    assert c.get("/v1/node/package", headers=mac).status_code == 404            # a checkout: none built
+    (tmp_path / "dist").mkdir()
+    wheel = tmp_path / "dist" / "message_board-0.1.0-py3-none-any.whl"
+    wheel.write_bytes(b"PK wheel bytes")
+    monkeypatch.setattr(github_evidence, "deployed_commit", lambda *a: "91cb5c3e0f1a2b3c4d5e6f708192a3b4c5d6e7f8")
+    r = c.get("/v1/node/package", headers=mac)
+    assert r.status_code == 200 and r.content == b"PK wheel bytes"
+    assert r.headers["X-MB-SHA256"] == hashlib.sha256(b"PK wheel bytes").hexdigest()
+    assert r.headers["X-MB-Version"].startswith("91cb5c3")
+    assert c.get("/v1/node/package", headers=james).status_code == 403          # nodes only

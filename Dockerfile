@@ -9,6 +9,8 @@ COPY src ./src
 # the extensions core knows (registry.py): their manifests, from extensions/*/extension.toml
 COPY extensions ./extensions
 RUN uv sync --frozen --no-dev --extra s3 --extra postgres --no-editable
+# the node package core serves (GET /v1/node/package): nodes update from it rather than from git
+RUN uv build --wheel --out-dir /app/dist
 ENV PATH="/app/.venv/bin:$PATH"
 VOLUME /data
 EXPOSE 8787

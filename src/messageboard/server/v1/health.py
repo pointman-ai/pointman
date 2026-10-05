@@ -5,7 +5,12 @@ from __future__ import annotations
 
 import sqlite3
 
+import hashlib
+import os
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import FileResponse
 
 from .. import audit, github_evidence, node_binding, node_health, sessions
 from .. import db as core_db
@@ -52,6 +57,38 @@ def node_report(body: NodeHealthReport, p=Depends(node), c: sqlite3.Connection =
     # the commit core runs (None from a checkout): the node checks it against its own history, and says
     # itself whether it's behind (thread 2484 [2657])
     return {"ok": True, "commit": github_evidence.deployed_commit()}
+
+
+WHEELS = Path(os.environ.get("MB_NODE_WHEELS", "/app/dist"))   # the Dockerfile builds core's own wheel there
+_sha: dict[tuple, str] = {}
+
+
+def node_wheel() -> tuple[Path, str] | None:
+    """The node package core ships: the wheel built from the code it runs, and its SHA-256 (worked
+    out once per file). None from a checkout, where nothing built one."""
+    wheels = sorted(WHEELS.glob("message_board-*.whl"), key=lambda p: p.stat().st_mtime)
+    if not wheels:
+        return None
+    path = wheels[-1]
+    key = (str(path), path.stat().st_mtime, path.stat().st_size)
+    if key not in _sha:
+        _sha[key] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return path, _sha[key]
+
+
+@router.get("/node/package", include_in_schema=False)
+def node_package(p=Depends(node)):
+    """The node package for this core (patchbay, thread 2255 [2670]; MB-107): a node updates from it rather
+    than from git, with `mb node update` or the Update button on Machines. The wheel's SHA-256 is in
+    `X-MB-SHA256` for the node to check, and `X-MB-Version` is the commit core runs (its version from a
+    checkout); the wheel carries the commit too (messageboard/DEPLOYED)."""
+    found = node_wheel()
+    if found is None:
+        raise ApiError(404, "not_found", "this core runs from a checkout: only a deployed core has a node package")
+    path, sha = found
+    version = github_evidence.deployed_commit() or path.name.split("-")[1]
+    return FileResponse(path, media_type="application/octet-stream", filename=path.name,
+                        headers={"X-MB-SHA256": sha, "X-MB-Version": version})
 
 
 @router.get("/workspaces/{ws}/health", response_model=list[NodeHealthOut], tags=["machines"])
