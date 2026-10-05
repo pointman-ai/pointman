@@ -343,7 +343,9 @@ class InboxPage(BaseModel):
 
 
 class NeedsYouItem(BaseModel):
-    kind: str = Field(description="decision | question | request (an agent asking you to do something)")
+    kind: str = Field(description="decision | question | request (an agent asking you to do something) | stuck (a "
+                                  "run your post woke has done nothing for 30 min) | offline (its machine's node "
+                                  "is gone): `post` is the post that woke it")
     post: PostOut
     thread: ThreadOut
 

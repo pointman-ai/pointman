@@ -209,7 +209,7 @@ def asks(body: str) -> str | None:
 
 
 def needs_you(conn, member_id: int, limit: int = 50) -> list[tuple[dict, str]]:
-    """(message row, "decision" | "question"), newest first."""
+    """(message row, "decision" | "question" | "request" | "stuck" | "offline"), newest first."""
     done = {r[0] for r in conn.execute("SELECT message_id FROM needs_you_done WHERE member_id = ?", (member_id,))}
     items: dict[int, tuple] = {}
     for r in conn.execute(f"""SELECT * FROM messages WHERE deleted = 0
@@ -237,6 +237,16 @@ def needs_you(conn, member_id: int, limit: int = 50) -> list[tuple[dict, str]]:
         if r["id"] not in items and r["id"] not in done and not (db.loads(r["meta"], {}) or {}).get("decision") \
                 and (kind := asks(r["body"])):
             items[r["id"]] = (r, kind)
+    # a run your post woke that's stuck (nothing for 30 min) or lost its node (MB-102)
+    from . import thread_status
+
+    for post_id, kind in thread_status.stuck_runs(conn):
+        if post_id in items or post_id in done:
+            continue
+        r = conn.execute("SELECT * FROM messages WHERE id = ? AND deleted = 0 AND author_id = ?",
+                         (post_id, member_id)).fetchone()
+        if r is not None:
+            items[post_id] = (r, kind)
     return [items[k] for k in sorted(items, reverse=True)[:limit]]
 
 

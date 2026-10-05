@@ -219,7 +219,8 @@ An open project item's own thread also shows its owner and doers at work
 anywhere, with `thread` saying where (a helper spawned in another thread, waited on by the owner).
 Behind a line, `GET …/runs/{run}/activity` is the run's history: each change in its activity
 with when and its step count (kept from the node's reports for 30 days), so a person can see whether
-it's heading the right way. Not yet: quiet runs and offline nodes in Needs you.
+it's heading the right way. A run that's done nothing for 30 min (`stuck`), or whose node is gone
+(`offline`), is in Needs you for whoever's post woke it, until it moves again or ends.
 
 **The agent registry** (`agent_registry.py`, PRD step 2): each agent's settings in core, where
 the apps show and edit them: the machine whose node runs it, its folder there, its client

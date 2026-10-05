@@ -162,6 +162,28 @@ def _item_people(conn, thread_id: int, lines: dict, now: float) -> None:
                       "run": None, "thread": helpers[0]["thread_id"]}
 
 
+STUCK = 30 * 60            # a run with nothing for this long is in its waker's Needs you (MB-102)
+
+
+def stuck_runs(conn) -> list[tuple[int, str]]:
+    """(trigger post id, "stuck" | "offline") for each run going that's done nothing for 30 min, or whose
+    machine's node hasn't been seen for 2 min: for the person whose post woke it (decisions.needs_you).
+    A run that moves again, or ends, drops out by itself."""
+    now = db.now()
+    seen = dict(conn.execute("SELECT name, last_seen FROM agents").fetchall())
+    out = []
+    for r in conn.execute("""SELECT r.trigger_message_id, r.started_at, r.activity_at,
+                                    COALESCE(m.wake_machine, m.spawned_machine, m.machine) AS machine
+                             FROM agent_runs r JOIN members m ON m.id = r.member_id
+                             WHERE r.status = 'running' AND r.trigger_message_id IS NOT NULL"""):
+        mach = r["machine"]
+        if mach and mach in seen and now - seen[mach] > OFFLINE:
+            out.append((r["trigger_message_id"], "offline"))
+        elif now - (r["activity_at"] or r["started_at"]) >= STUCK:
+            out.append((r["trigger_message_id"], "stuck"))
+    return out
+
+
 def _live_threads(conn) -> list[int]:
     """Threads that might have lines: a run going, a recent promise or wait, or lines last time."""
     now = db.now()

@@ -176,3 +176,24 @@ def test_expect_takes_hours_and_minutes(text, secs):
 def test_expect_refuses_the_rest(text):
     with pytest.raises(board.BoardError):
         thread_status.seconds(text)
+
+
+def test_a_stuck_or_offline_run_is_in_its_wakers_needs_you(env):
+    """MB-102: a run your post woke that's done nothing for 30 min, or whose node is gone, is in your Needs
+    you, with that post; it drops out once the run moves again or ends."""
+    c, james, conn, ids, root = setup(env)
+
+    def needs():
+        return [(x["kind"], x["post"]["id"]) for x in c.get("/v1/workspaces/ws_1/needs-you", headers=james).json()]
+
+    rid = run(conn, ids["scene"], root)
+    assert needs() == []
+    conn.execute("UPDATE agent_runs SET activity_at = activity_at - 40 * 60 WHERE id = ?", (rid,))
+    assert needs() == [("stuck", f"post_{root}")]
+    conn.execute("UPDATE agent_runs SET activity_at = ? WHERE id = ?", (db.now(), rid))    # it moved again
+    assert needs() == []
+    conn.execute("UPDATE members SET wake_machine = 'studio' WHERE id = ?", (ids["scene"],))
+    conn.execute("INSERT INTO agents (name, last_seen) VALUES ('studio', ?)", (db.now() - 600,))
+    assert needs() == [("offline", f"post_{root}")]
+    conn.execute("UPDATE agent_runs SET status = 'done', finished_at = ? WHERE id = ?", (db.now(), rid))
+    assert needs() == []
