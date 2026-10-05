@@ -134,3 +134,15 @@ def test_the_node_is_behind_only_by_its_commit():
     for version, needs in ((None, []), ("0.1.0", []), ("91cb5c3", []), (sha, []), ("0bb8a6b", ["update"])):
         part = {"id": "node", "kind": "node", "needs": [], **({"version": version} if version else {})}
         assert _with_core([part], {"node": sha})[0]["needs"] == needs, version
+
+
+def test_the_summary_shortens_commits():
+    """patchbay, thread 2255 [2369]: 40-character commits ran off a phone."""
+    from messageboard.server.node_health import summary
+
+    node = {"machine": "studio", "stale": False, "parts": [
+        {"id": "node", "kind": "node", "version": "731eb13e273a0936cb0eeb13a24f93867bddbcf3",
+         "latest": "3a784f90102773b4251581d549512d6d5754002f", "needs": ["update"]},
+        {"id": "client/claude", "kind": "client", "name": "claude", "version": "2.1.284", "latest": "2.1.289",
+         "needs": ["update"]}]}
+    assert summary(node) == "studio: outdated: node 731eb13 → 3a784f9, claude 2.1.284 → 2.1.289"

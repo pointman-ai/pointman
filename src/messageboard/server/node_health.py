@@ -191,6 +191,11 @@ def check_now(conn, workspace_id: int, principal, machines: list[str]) -> list[d
     return jobs
 
 
+def short(version: str) -> str:
+    """A commit as its first 7 characters (40 run off a phone); anything else as it is."""
+    return version[:7] if COMMIT.match(version) else version
+
+
 def summary(node: dict) -> str:
     """'studio: outdated: claude 2.1.2 → 2.1.4 · needs sign-in: linear (@james)', for `mb health`."""
     groups: dict[str, list[str]] = {}
@@ -198,7 +203,7 @@ def summary(node: dict) -> str:
         label = p.get("name") or p["id"]
         for need in p["needs"] or (["failing"] if p.get("state") == "failing" else []):
             word = {"update": "outdated", "auth": "needs sign-in", "restart": "needs a restart"}.get(need, "failing")
-            bit = label + (f" {p['version']} → {p['latest']}" if need == "update" and p.get("version")
+            bit = label + (f" {short(p['version'])} → {short(p['latest'])}" if need == "update" and p.get("version")
                            and p.get("latest") else "") + (f" (@{p['for']})" if need == "auth" and p.get("for") else "")
             groups.setdefault(word, []).append(bit)
     stale = " (not heard from in over 3 h)" if node["stale"] else ""
