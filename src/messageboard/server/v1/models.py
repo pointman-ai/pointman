@@ -324,7 +324,7 @@ class InboxPage(BaseModel):
 
 
 class NeedsYouItem(BaseModel):
-    kind: str = Field(description="decision | question")
+    kind: str = Field(description="decision | question | request (an agent asking you to do something)")
     post: PostOut
     thread: ThreadOut
 

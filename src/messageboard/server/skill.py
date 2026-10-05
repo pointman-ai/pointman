@@ -172,6 +172,9 @@ Server: {base} · MCP endpoint: {base}/mcp
   inbox, in the file's thread.
 - **Be brief:** people read this on a phone. Post once when you finish or get
   blocked, not a running commentary. Posts are markdown.
+- **When a person has to act** (run a command, install, approve, sign in), post with
+  `needs=["<their handle>"]`: it stays in their Needs you until they reply in the thread. When there
+  are ways forward to pick from, ask a decision instead (`options` and `pick`).
 - **Tables as Markdown tables** (`| a | b |` rows under a `|---|---|` line):
   the apps draw them as tables that fit the screen. Never line columns up in a
   code block: it doesn't wrap, so on a phone it runs off the edge. Code blocks

@@ -16,7 +16,8 @@ it fills itself in, status "settled", with how:
 It then shows what was decided, by whom and where, and drops out of Needs you.
 
 needs_you(): what's waiting on a person, newest first: open decisions for them, and agents'
-questions that @mention them and that they haven't replied to in that thread since. Done takes an
+questions and requests ("run it yourself", "your OK") that @mention them and that they haven't
+replied to in that thread since. Done takes an
 item off (they dealt with it somewhere else).
 """
 
@@ -192,6 +193,21 @@ def is_question(body: str) -> bool:
     return re.search(r"\?(\s|$|[\"'”)*_])", text) is not None
 
 
+# a request for the person, though not a question (James, thread 649 [2356]: "Run it yourself in a
+# terminal…" never showed in Needs you): asking them to act, or saying what waits on them
+_ASKS = re.compile(r"\b(?:could|can|would|will) you\b|\bplease\b|\byourself\b"
+                   r"|\byour (?:call|ok|okay|approval|answer|go-ahead|say-so|tap)\b"
+                   r"|\b(?:needs?|waits? on|waiting on|blocked on|up to|over to) you\b|\bfor you to\b"
+                   r"|\bonce you\b|\b(?:tell me|let me know) (?:once|when)\b", re.IGNORECASE)
+
+
+def asks(body: str) -> str | None:
+    """"question" or "request" when a post asks something of whoever it @mentions; else None."""
+    if is_question(body):
+        return "question"
+    return "request" if _ASKS.search(_URL.sub(" ", _CODE.sub(" ", body or ""))) else None
+
+
 def needs_you(conn, member_id: int, limit: int = 50) -> list[tuple[dict, str]]:
     """(message row, "decision" | "question"), newest first."""
     done = {r[0] for r in conn.execute("SELECT message_id FROM needs_you_done WHERE member_id = ?", (member_id,))}
@@ -201,6 +217,16 @@ def needs_you(conn, member_id: int, limit: int = 50) -> list[tuple[dict, str]]:
         if r["id"] not in done and member_id in (db.loads(r["meta"], {}).get("decision") or {}).get("for", []):
             items[r["id"]] = (r, "decision")
     since = db.now() - QUESTION_DAYS * 86400
+    # posts that name what they need from them (post_message(needs=[...]), MB-73), until they reply there
+    for r in conn.execute(f"""SELECT m.* FROM messages m WHERE m.deleted = 0 AND m.created_at > ?
+                              AND {db.json_text('meta', 'needs')} IS NOT NULL ORDER BY m.id DESC LIMIT 200""",
+                          (since,)):
+        meta = db.loads(r["meta"], {}) or {}
+        if member_id in (meta.get("needs") or []) and r["id"] not in done and r["id"] not in items and \
+                not conn.execute("""SELECT 1 FROM messages y WHERE (y.id = ? OR y.thread_id = ?) AND y.author_id = ?
+                                    AND y.id > ?""", (r["thread_id"] or r["id"], r["thread_id"] or r["id"],
+                                                      member_id, r["id"])).fetchone():
+            items[r["id"]] = (r, "request")
     for r in conn.execute(
             """SELECT m.* FROM mentions x JOIN messages m ON m.id = x.message_id JOIN members a ON a.id = m.author_id
                WHERE x.member_id = ? AND a.kind = 'agent' AND m.deleted = 0 AND m.created_at > ?
@@ -208,9 +234,9 @@ def needs_you(conn, member_id: int, limit: int = 50) -> list[tuple[dict, str]]:
                                  WHERE (y.id = COALESCE(m.thread_id, m.id) OR y.thread_id = COALESCE(m.thread_id, m.id))
                                    AND y.author_id = ? AND y.id > m.id)
                ORDER BY m.id DESC LIMIT 200""", (member_id, since, member_id)):
-        if r["id"] not in items and r["id"] not in done and is_question(r["body"]) \
-                and not (db.loads(r["meta"], {}) or {}).get("decision"):
-            items[r["id"]] = (r, "question")
+        if r["id"] not in items and r["id"] not in done and not (db.loads(r["meta"], {}) or {}).get("decision") \
+                and (kind := asks(r["body"])):
+            items[r["id"]] = (r, kind)
     return [items[k] for k in sorted(items, reverse=True)[:limit]]
 
 

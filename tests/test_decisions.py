@@ -154,3 +154,24 @@ def test_a_decision_settled_in_the_conversation_fills_itself_in(env):
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "settled" and r.json()["answer"]["how"] == "marked" and r.json()["answer"]["post"] is None
     assert general
+
+
+def test_requests_show_in_needs_you_too(env):
+    """James, thread 649 [2356] (MB-73): an agent asking him to act, with no question mark, belongs in
+    Needs you, as does a post that names him in `needs`; replying in the thread takes it off."""
+    c, conn = env["c"], env["conn"]
+    james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    ask = lambda text, **kw: int(call(c, env["scene"], "post_message", thread_id=env["tid"], text=text,  # noqa: E731
+                                      **kw)[0].split("[")[1].split("]")[0])
+    run_it = ask("@james the permission check blocked it. **Run it yourself** in a terminal:\n```\nmb x\n```")
+    fyi = ask("@james ✅ fixed and live, it's on your iPhone.")
+    flagged = ask("Two setup steps are left on the Mac.", needs=["james"])
+    kinds = {r["id"]: kind for r, kind in decisions.needs_you(conn, james)}
+    assert kinds.get(run_it) == "request" and kinds.get(flagged) == "request" and fyi not in kinds
+    # needs is for people
+    text, err = call(c, env["scene"], "post_message", thread_id=env["tid"], text="x", needs=["editor"])
+    assert err and "people" in text
+    # his reply in the thread takes both off
+    call(c, env["james"], "post_message", thread_id=env["tid"], text="done")
+    kinds = {r["id"]: kind for r, kind in decisions.needs_you(conn, james)}
+    assert run_it not in kinds and flagged not in kinds
