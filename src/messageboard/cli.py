@@ -528,6 +528,22 @@ def cmd_ext(args) -> None:
         raise SystemExit(f"mb ext add: {e}") from None
 
 
+def cmd_node(args) -> None:
+    """This machine's node: `mb node restart` stops it, and its service starts it again (launchd on a Mac,
+    systemd elsewhere). Woken runs carry on through it; the node picks them up when it's back."""
+    if sys.platform == "darwin":
+        argv = ["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/ai.aurelio.messageboard.agent"]
+    else:
+        argv = ["systemctl", "--user", "restart", "mb-agent"]
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise SystemExit(f"mb node restart: {e}") from None
+    if r.returncode != 0:
+        raise SystemExit(f"mb node restart: {(r.stderr or r.stdout).strip() or 'it failed'}")
+    print("The node is restarting: it's back in about 10 s, and woken runs carry on.")
+
+
 def cmd_vault(args) -> None:
     """A vault secret for one command, without a file or anyone seeing it: `mb vault run TICKET --
     cmd …`, with a one-use ticket from the use_secret tool (so the board knows which session asked,
@@ -1214,6 +1230,11 @@ def main(argv: list[str] | None = None) -> None:
     ea = exsub.add_parser("add", help="install an extension from a folder you have (a clone) and allow it here")
     ea.add_argument("folder", help="the folder with its extension.toml")
     ex.set_defaults(func=cmd_ext)
+
+    no = sub.add_parser("node", help="this machine's node")
+    nosub = no.add_subparsers(dest="action", required=True)
+    nosub.add_parser("restart", help="restart it (launchd or systemd starts it again); woken runs carry on")
+    no.set_defaults(func=cmd_node)
 
     va = sub.add_parser("vault", help="use a vault secret without seeing it")
     vsub = va.add_subparsers(dest="action", required=True)

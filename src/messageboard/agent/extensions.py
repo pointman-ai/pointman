@@ -170,7 +170,7 @@ def add_local(folder: Path, cfg: AgentConfig, state_dir: Path) -> str:
     if got.behavior is not None:
         lines.append("wakes add it for the agents it's switched on for: behaviors in wake.toml, or the apps")
     else:
-        lines.append("it starts when the node next starts")
+        lines.append("the node starts it within 10 s (`mb nodes` says when it's running)")
     return "\n".join(lines)
 
 
@@ -222,16 +222,18 @@ class NodeExtensions:
         self.running: dict[int, str] = {}           # request id -> its kind, while it runs
         self._detect: tuple[float, dict] = (0.0, {})
         self._started = False
+        self._tried: dict[str, Path] = {}           # the version of each it last tried, so follow() tries once
         for ext_id in wanted(cfg, state_dir):
             if ext_id == "resolve":                 # Resolve's goes through the daemon's Resolve thread
                 continue
             self._add(ext_id)
 
-    def _add(self, ext_id: str) -> ExtensionHost | None:
+    def _make(self, ext_id: str) -> ExtensionHost | None:
         try:
-            host = ExtensionHost(find(Path(self.cfg.extensions_dir), ext_id), node=self.cfg.name,
-                                 machine=self.cfg.name, state_dir=self.state_dir, env=self.env,
-                                 roots=[self.cfg.root, *self._roots()],
+            root = find(Path(self.cfg.extensions_dir), ext_id)
+            self._tried[ext_id] = root
+            host = ExtensionHost(root, node=self.cfg.name, machine=self.cfg.name, state_dir=self.state_dir,
+                                 env=self.env, roots=[self.cfg.root, *self._roots()],
                                  settings=dict(self.cfg.extension_settings.get(ext_id) or {}))
         except (ExtensionError, ValueError) as e:      # not installed, or a bad manifest
             log.warning("extension %s can't start: %s", ext_id, e)
@@ -240,10 +242,45 @@ class NodeExtensions:
             return None
         if host.manifest.behavior is not None:      # guidance, no process: wakes add it (behaviors.py)
             return None
-        self.hosts[ext_id] = host
-        if self._started:
-            host.start()
         return host
+
+    def _add(self, ext_id: str) -> ExtensionHost | None:
+        host = self._make(ext_id)
+        if host is not None:
+            self.hosts[ext_id] = host
+            if self._started:
+                host.start()
+        return host
+
+    def follow(self) -> list[str]:
+        """Keep up with what's installed and turned on, without a restart (MB-105): one added since the
+        node started (`mb ext add` copies it in and turns it on) starts, one whose newest installed
+        version changed restarts on it, and one turned off stops. Each version is tried once, so a
+        behaviour or one that can't start isn't tried again every time. Returns what it did."""
+        want = [e for e in wanted(self.cfg, self.state_dir) if e != "resolve"]
+        hosts, done = dict(self.hosts), []        # swapped in whole: other threads read self.hosts
+        for ext_id in [e for e in hosts if e not in want]:
+            hosts.pop(ext_id).stop()
+            done.append(f"stopped {ext_id}")
+        for ext_id in want:
+            try:
+                root = find(Path(self.cfg.extensions_dir), ext_id)
+            except ExtensionError:
+                continue
+            old = hosts.get(ext_id)
+            if (old is not None and old.root == root) or (old is None and self._tried.get(ext_id) == root):
+                continue
+            new = self._make(ext_id)
+            if new is None:
+                continue
+            if old is not None:
+                old.stop()
+            hosts[ext_id] = new
+            if self._started:
+                new.start()
+            done.append(f"{'restarted' if old else 'started'} {ext_id} {new.manifest.extension.version}")
+        self.hosts = hosts
+        return done
 
     def start(self) -> None:
         self._started = True

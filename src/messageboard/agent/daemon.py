@@ -850,6 +850,10 @@ class Agent:
                 log.warning("heartbeat failed: %s", e)
             self.stop.wait(10)
 
+    def follow_extensions(self) -> None:
+        for what in self.ext_jobs.follow():
+            log.info("extensions: %s", what)
+
     def _busy(self) -> str:
         """What a restart would interrupt, said simply ("2 agent runs, 1 extension job"), or ""."""
         def n(count: int, what: str) -> str:
@@ -1168,6 +1172,7 @@ class Agent:
             self.cfg.stable_seconds = 0
             self.live_events = False
         last_requests = last_notes = 0.0
+        last_extensions = time.time()
         if self.cfg.dailies:
             self._step("syncs", self.refresh_syncs)     # what to publish by itself, before the first scan
             self._step("scan", self.full_scan)
@@ -1180,6 +1185,9 @@ class Agent:
                         self.last_scan = time.time()
                     self._step("settle", self.settle)
                 # with live events, the board says when to look; the timers are a safety net
+                if time.time() - last_extensions > 10:      # `mb ext add` while it runs (MB-105)
+                    last_extensions = time.time()
+                    self._step("extensions", self.follow_extensions)
                 if self.want_requests or time.time() - last_requests > (30 if self.live_events else 4):
                     self.want_requests = False
                     last_requests = time.time()

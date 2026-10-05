@@ -22,6 +22,7 @@ subcommand, wired up in `main()` with argparse.
 | [`mb channel`](#mb-channel) | started by Claude Code | Board messages live in an open session |
 | [`mb vault run`](#mb-vault-run) | each machine | Runs one command with a vault secret |
 | [`mb ext add`](#mb-ext-add) | each machine | Installs an extension on this machine's node from a folder you have, and allows it here |
+| [`mb node restart`](#mb-node-restart) | each machine | Restarts this machine's node; woken runs carry on |
 | [`mb status`](#mb-status) | anywhere with `agent.toml` | Server, agents, queue, Resolve |
 | [`mb launchd install\|uninstall`](#mb-launchd) | the Mac | Background jobs at login |
 | [`mb setup-local`](#mb-setup-local) | a Mac (first run) | Local server token, `agent.toml` and next steps |
@@ -340,9 +341,10 @@ It reads `MB_BOARD_URL` and `MB_BOARD_TOKEN` if they're set, else the session's 
 behaviour's repo ([Behaviours](behaviors.md)). It checks the folder's `extension.toml`,
 copies the folder (without `.git`) to `<extensions_dir>/<id>/<version>/`, adds the id to
 `extensions` in `~/.config/message-board/node-allow.toml` (keeping the rest of the file), and turns
-it on. Run it again after an edit to replace that version. A behaviour applies from the next wake;
-an extension with a process starts when the node next starts. Core and the apps can't do this:
-they go through core's package and the allowlist.
+it on. Run it again after an edit to replace that version. A behaviour applies from the next wake.
+An extension with a process starts on the running node within 10 seconds, and a new version
+added over a running one restarts it on that version (MB-105: the node checks every 10 s, and tries
+each version once). Core and the apps can't do this: they go through core's package and the allowlist.
 
 `mb ext` changes this machine's node and nothing else, and needs no token. Node installs are the
 common case, so they get the short command; adding an extension to core's catalogue will be
@@ -352,6 +354,14 @@ common case, so they get the short command; adding an extension to core's catalo
 git clone git@github.com:jamescalam/mb-karpathy.git ~/src/mb-karpathy
 mb ext add ~/src/mb-karpathy
 ```
+
+
+### `mb node restart`
+
+Stops this machine's node, and its service starts it again: `launchctl kickstart -k` on the Mac's
+`ai.aurelio.messageboard.agent`, `systemctl --user restart mb-agent` elsewhere. Woken runs keep going;
+the node picks them up when it's back, about 10 s later. Adding an extension doesn't need it any more
+(above). Updating the node from core will be `mb node update` (thread 2255 [2670]).
 
 ### `mb vault run`
 
