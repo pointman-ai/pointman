@@ -644,7 +644,7 @@ async fn mcp_relay_keeps_tools_for_when_core_is_away() {
 async fn mcp_relay_without_a_node_answers_with_an_error() {
     let dir = Scratch::new("nonode");
     let mut relay = tokio::process::Command::new(env!("CARGO_BIN_EXE_mb-node"))
-        .args(["mcp", "--wait", "0.3", "--socket"])
+        .args(["mcp", "--wait", "2", "--socket"])
         .env("MB_CACHE", dir.path("cache"))
         .env("MB_TOKEN", "session-token-relay")
         .arg(dir.path("none.sock"))
@@ -665,9 +665,10 @@ async fn mcp_relay_without_a_node_answers_with_an_error() {
             .unwrap();
     }
     drop(stdin);
-    let out = tokio::time::timeout(Duration::from_secs(5), relay.wait_with_output()).await.unwrap().unwrap();
-    // the first waited (0.3 s); the rest didn't wait again, one after another
-    assert!(t.elapsed() < Duration::from_millis(1000), "{:?}", t.elapsed());
+    let out = tokio::time::timeout(Duration::from_secs(30), relay.wait_with_output()).await.unwrap().unwrap();
+    // the first waited (2 s); the rest didn't wait again, one after another: waiting each time would
+    // take 10 s, so a ceiling well under that holds however busy the machine is (MB-187)
+    assert!(t.elapsed() < Duration::from_secs(6), "{:?}", t.elapsed());
     let text = String::from_utf8(out.stdout).unwrap();
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 5, "{text}");

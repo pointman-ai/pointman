@@ -343,15 +343,17 @@ def test_changes_long_poll_wakes_on_new_messages(tmp_path, monkeypatch):
 
         def wait():
             t0 = _time.monotonic()
-            got["r"] = client.get("/api/changes", params={"after": first["etag"], "wait": 20}, headers=me).json()
+            got["r"] = client.get("/api/changes", params={"after": first["etag"], "wait": 50}, headers=me).json()
             got["s"] = _time.monotonic() - t0
 
         th = threading.Thread(target=wait)
         th.start()
         _time.sleep(0.4)
         client.post(f"/api/channels/{general['id']}/messages", json={"body": "hello @james"}, headers=other)
-        th.join(10)
-        assert got["s"] < 3, got["s"]
+        th.join(55)
+        # woken by the post, not by the 50 s wait running out: a ceiling far from both holds however busy
+        # the machine is (MB-187)
+        assert got["s"] < 25, got["s"]
         after = next(c for c in got["r"]["channels"] if c["id"] == general["id"])
         assert after["unread"] == 1 and after["mentions"] == 1 and after["rev"] != general["rev"]
         assert got["r"]["inbox_unread"] == 1
