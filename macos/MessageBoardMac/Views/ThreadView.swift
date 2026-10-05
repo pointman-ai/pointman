@@ -250,7 +250,7 @@ struct ThreadView: View {
     @ViewBuilder private var atWork: some View {
         let others = StatusLine.unmatched(status, runs: runs)
         if !others.isEmpty {
-            ThreadStatusLines(lines: others, inset: 16)
+            ThreadStatusLines(lines: others, here: threadId, inset: 16)
                 .padding(.top, 8)
                 .frame(maxWidth: .infinity)
                 .background(.bar)

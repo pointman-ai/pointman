@@ -928,6 +928,8 @@ struct WorkingRow: View {
     /// its line in the thread's status: quiet (maybe stuck) or offline turns the row warm and says so
     var status: StatusLine? = nil
     var onStop: () -> Void
+    /// what it's been doing, opened by a click on the row
+    @State private var history = false
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
@@ -952,9 +954,13 @@ struct WorkingRow: View {
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
+            .contentShape(Rectangle())
+            .onTapGesture { history = true }
+            .help("What \(run.name) has been doing")
             .statusCard(warm ? Tone.warm : Tone.working)
             .padding(.horizontal, 16)
         }
+        .popover(isPresented: $history, arrowEdge: .top) { RunHistory(run: run.id, name: run.name) }
     }
 
     /// "14 of ~40 min · 29 steps" against its estimate, else "7:12 · 29 steps".

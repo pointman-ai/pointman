@@ -305,7 +305,12 @@ final class MacAppTests: XCTestCase {
         XCTAssertEqual(waiting.waitingOn, ["Gantt"])
         XCTAssertEqual(waiting.since, ISO8601DateFormatter().date(from: "2026-10-05T06:28:00Z")!.timeIntervalSince1970)
         XCTAssertNil(waiting.run)
+        XCTAssertNil(waiting.thread)
         XCTAssertFalse(waiting.warm)
+        let away = #"{"member":{"id":"mem_9","handle":"gantt","name":"Gantt","kind":"agent"},"state":"working","doing":"running the iPad UI tests","since":"2026-10-05T06:30:00Z","run":"run_7","thread":"thr_2141"}"#
+        let elsewhere = try XCTUnwrap(V1Models.statusLine(JSONDecoder().decode(Components.Schemas.StatusLineOut.self, from: Data(away.utf8))))
+        XCTAssertEqual(elsewhere.thread, 2141)
+        XCTAssertEqual(elsewhere.run, 7)
 
         let now = Date().timeIntervalSince1970
         let today = Calendar.current.startOfDay(for: Date()).timeIntervalSince1970 + 60
@@ -337,7 +342,8 @@ final class MacAppTests: XCTestCase {
         func agent(_ id: Int, _ handle: String, _ name: String) -> Member {
             Member(id: id, handle: handle, name: name, kind: "agent", description: nil, lastSeen: nil, wake: nil)
         }
-        model.members = [agent(4, "loupe", "Loupe"), agent(9, "gantt", "Gantt"), agent(5, "cairn", "Cairn"), agent(3, "shipwright", "Shipwright")]
+        model.members = [agent(4, "loupe", "Loupe"), agent(9, "gantt", "Gantt"), agent(5, "cairn", "Cairn"),
+                         agent(3, "shipwright", "Shipwright"), agent(6, "patchbay", "Patchbay")]
         let now = Date().timeIntervalSince1970
         func run(_ id: Int, _ handle: String, _ name: String, _ activity: String, started: Double) -> AgentRun {
             AgentRun(id: id, handle: handle, name: name, channelId: 1, threadId: 2141, triggerMessageId: nil, status: "running",
@@ -349,12 +355,14 @@ final class MacAppTests: XCTestCase {
                      StatusLine(handle: "gantt", name: "Gantt", state: "quiet", doing: "Running UI tests", since: now - 9 * 60,
                                 lastActiveAt: now - 24 * 60, run: 7),
                      StatusLine(handle: "shipwright", name: "Shipwright", state: "working", doing: "Running the tests",
-                                since: now - 300, lastActiveAt: now - 20, run: 8)]
+                                since: now - 300, lastActiveAt: now - 20, run: 8),
+                     StatusLine(handle: "patchbay", name: "Patchbay", state: "working", doing: "Writing the node half",
+                                since: now - 300, lastActiveAt: now - 60, run: 12, thread: 2255)]
         let runs = [run(7, "gantt", "Gantt", "Running UI tests", started: now - 95 * 60),
                     run(8, "shipwright", "Shipwright", "Running the tests", started: now - 6 * 60)]
         for scheme in [ColorScheme.light, .dark] {
             let view = VStack(spacing: 0) {
-                ThreadStatusLines(lines: StatusLine.unmatched(lines, runs: runs), inset: 16).padding(.top, 8)
+                ThreadStatusLines(lines: StatusLine.unmatched(lines, runs: runs), here: 2141, inset: 16).padding(.top, 8)
                 VStack(spacing: 6) {
                     ForEach(runs) { r in WorkingRow(run: r, status: lines.first { $0.run == r.id }) {} }
                 }
@@ -368,6 +376,16 @@ final class MacAppTests: XCTestCase {
             let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
             logPNG("status-\(scheme)", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
         }
+        let history = RunHistory(run: 7, name: "Gantt", steps: [
+            RunStep(at: now - 95 * 60, activity: "Reading the brief", steps: 3),
+            RunStep(at: now - 80 * 60, activity: "Writing GanttChart.swift", steps: 18),
+            RunStep(at: now - 40 * 60, activity: "Building for the simulator", steps: 33),
+            RunStep(at: now - 24 * 60, activity: "Running UI tests", steps: 41)])
+            .environment(model).background(Color(white: 0.12)).environment(\.colorScheme, .dark)
+        let renderer = ImageRenderer(content: history)
+        renderer.scale = 2
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
+        logPNG("history-dark", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
     }
 
     /// The token lives in the Keychain (the macOS file keychain, from a sandboxed app).

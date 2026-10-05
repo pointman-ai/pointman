@@ -228,6 +228,15 @@ extension BoardV1 {
         }
     }
 
+    /// What a run has been doing, oldest first: each change in its activity, with when.
+    func runActivity(_ run: String, in ws: String) async throws -> [Components.Schemas.RunActivityOut] {
+        switch try await client.runActivity(path: .init(run: run, ws: ws)) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure.invalid("That isn't a run's id.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
     func jobs(in ws: String, status: String? = nil, limit: Int = 100) async throws -> [Job] {
         switch try await client.listJobs(path: .init(ws: ws), query: .init(status: status, limit: limit)) {
         case .ok(let ok): return try ok.body.json.items

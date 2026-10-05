@@ -206,6 +206,15 @@ struct API {
         try await v1.runs(in: try await ws(), limit: limit).compactMap(V1Models.run)
     }
 
+    /// What a run has done, oldest first (each change in its activity), for the history behind its status line.
+    func runActivity(_ id: Int) async throws -> [RunStep] {
+        var out: [RunStep] = []
+        for a in try await v1.runActivity("run_\(id)", in: try await ws()) {
+            if let at = BoardV1.seconds(a.at) { out.append(RunStep(at: at, activity: a.activity, steps: a.steps)) }
+        }
+        return out
+    }
+
     func cancelRun(_ id: Int) async throws -> AgentRun {
         try V1Models.run(try await v1.stop("run_\(id)", in: try await ws())).orThrow()
     }

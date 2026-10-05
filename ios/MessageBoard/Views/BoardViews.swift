@@ -576,7 +576,7 @@ struct ThreadView: View {
                 VStack(spacing: 0) {
                     let others = StatusLine.unmatched(status, runs: runs)
                     if !others.isEmpty {              // waiting on someone, late, offline: a line each
-                        ThreadStatusLines(lines: others)
+                        ThreadStatusLines(lines: others, here: threadId)
                             .padding(.top, 8)
                             .frame(maxWidth: .infinity)
                             .background(.bar)

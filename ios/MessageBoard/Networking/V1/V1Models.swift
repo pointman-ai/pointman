@@ -171,7 +171,7 @@ enum V1Models {
         guard let since = BoardV1.seconds(l.since) else { return nil }
         return StatusLine(handle: l.member.handle, name: l.member.name, state: l.state, doing: l.doing, since: since,
                           lastActiveAt: BoardV1.seconds(l.lastActiveAt), waitingOn: (l.waitingOn ?? []).map(\.name),
-                          expectBy: BoardV1.seconds(l.expectBy), run: BoardV1.number(l.run))
+                          expectBy: BoardV1.seconds(l.expectBy), run: BoardV1.number(l.run), thread: BoardV1.number(l.thread))
     }
 
     static func pin(_ p: BoardV1.Pin) -> ThreadPin? {

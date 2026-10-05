@@ -19,6 +19,9 @@ struct StatusLine: Codable, Hashable, Identifiable {
     /// when it said it would report
     var expectBy: Double? = nil
     var run: Int? = nil
+    /// the thread it's working in, when that's another one (an open item's owner and doers show in
+    /// the item's thread wherever they are)
+    var thread: Int? = nil
     var id: String { handle }
 
     /// someone may need to look: stuck, late, or its machine gone
@@ -73,11 +76,16 @@ struct StatusLine: Codable, Hashable, Identifiable {
 
 /// The lines without a run row, just above the reply box: an agent waiting on its helpers, one
 /// that's late with what it promised, one whose machine is offline. Each a face and a few words.
+/// A tap opens the thread it's working in, when that's another one, else what its run has been doing.
 struct ThreadStatusLines: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
     let lines: [StatusLine]
+    /// the thread they're shown in
+    var here: Int? = nil
     /// the side margin, the same as the run rows' (12 on the phone, 16 on the Mac)
     var inset: CGFloat = 12
+    @State private var history: StatusLine?
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -89,25 +97,133 @@ struct ThreadStatusLines: View {
     }
 
     private func row(_ line: StatusLine, now: Double) -> some View {
-        HStack(spacing: 8) {
+        let elsewhere = line.thread.map { $0 != here } ?? false
+        let tappable = elsewhere || line.run != nil
+        return HStack(spacing: 8) {
             Avatar(member: model.members.first { $0.handle == line.handle }, size: 20)
-            (Text(line.name).fontWeight(.semibold) + Text(" " + line.words(now: now)).foregroundStyle(.secondary))
+            (Text(line.name).fontWeight(.semibold) + Text(" " + line.words(now: now) + (elsewhere ? ", in another thread" : ""))
+                .foregroundStyle(.secondary))
                 .font(.caption)
                 .lineLimit(2)
             Spacer(minLength: 0)
             if line.warm { Image(systemName: "exclamationmark.circle").font(.caption).foregroundStyle(Tone.warm) }
+            if tappable { Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary) }
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .frame(minHeight: 32)
+        .contentShape(Rectangle())
+        .onTapGesture { open(line, elsewhere: elsewhere) }
         .statusCard(line.warm ? Tone.warm : Tone.working, quiet: !line.warm)
         .padding(.horizontal, inset)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(line.label)
+        .accessibilityLabel(line.label + (elsewhere ? ", in another thread" : ""))
+        .accessibilityAddTraits(tappable ? .isButton : [])
+        .accessibilityHint(elsewhere ? "Opens that thread" : line.run != nil ? "Shows what it's been doing" : "")
         .accessibilityIdentifier("thread-status-\(line.handle)")
         #if os(macOS)
         .help(line.label)
+        .hoverTarget()
         #endif
+        .popover(item: Binding(get: { history?.id == line.id ? history : nil }, set: { history = $0 })) { l in
+            if let run = l.run { RunHistory(run: run, name: l.name) }
+        }
         .transition(.opacity)
+    }
+
+    private func open(_ line: StatusLine, elsewhere: Bool) {
+        if elsewhere, let thread = line.thread, let url = URL(string: "messageboard://thread/\(thread)") {
+            openURL(url)
+        } else if line.run != nil {
+            history = line
+        }
+    }
+}
+
+/// One change in what a run was doing (GET …/runs/{run}/activity).
+struct RunStep: Hashable {
+    let at: Double
+    let activity: String
+    let steps: Int?
+}
+
+/// What a run has been doing, newest first, behind a tap on its row or status line (shipwright's
+/// run history, 57e774e). Kept current while it's open.
+struct RunHistory: View {
+    @Environment(AppModel.self) private var model
+    let run: Int
+    let name: String
+    @State private var steps: [RunStep]?
+    @State private var failure: LoadFailure?
+
+    init(run: Int, name: String, steps: [RunStep]? = nil) {
+        self.run = run
+        self.name = name
+        _steps = State(initialValue: steps)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("What \(name) has been doing").font(.headline)
+                .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 8)
+            if let steps, !steps.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(steps.reversed().enumerated()), id: \.offset) { i, step in
+                            stepRow(step, latest: i == 0)
+                        }
+                    }
+                    .padding(.horizontal, 16).padding(.bottom, 16)
+                }
+            } else if steps != nil {
+                Text("Nothing recorded for this run yet.").font(.callout).foregroundStyle(.secondary)
+                    .padding(16)
+            } else if let failure {
+                Text(failure.message).font(.callout).foregroundStyle(.secondary).padding(16)
+            } else {
+                ProgressView().frame(maxWidth: .infinity).padding(24)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        #if os(macOS)
+        .frame(width: 380, height: 420)
+        #else
+        .frame(minWidth: 320, minHeight: 360)
+        .presentationDetents([.medium, .large])
+        .presentationCompactAdaptation(.sheet)
+        #endif
+        .task {
+            while !Task.isCancelled {
+                await load()
+                try? await Task.sleep(for: .seconds(10))
+            }
+        }
+    }
+
+    private func stepRow(_ step: RunStep, latest: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(Fmt.time(Date(timeIntervalSince1970: step.at))).font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary).frame(width: 48, alignment: .leading)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(step.activity).font(.callout.weight(latest ? .semibold : .regular))
+                if let n = step.steps, n > 0 {
+                    Text(n == 1 ? "1 step" : "\(n) steps").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func load() async {
+        guard let api = model.api else { return }
+        do {
+            let now = try await api.runActivity(run)
+            if now != steps { steps = now }
+            failure = nil
+        } catch {
+            if steps == nil { failure = LoadFailure(error) }
+        }
     }
 }
 
