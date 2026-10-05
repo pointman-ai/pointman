@@ -1,3 +1,4 @@
+import Observation
 import XCTest
 @testable import MessageBoard
 
@@ -6,6 +7,28 @@ import XCTest
 final class GitHubTests: XCTestCase {
     private func live(_ kind: String, _ state: String?, checks: String? = nil) -> BoardV1.GitHubLink {
         BoardV1.GitHubLink(checks: checks, kind: kind, number: 42, repo: "pointman-ai/message-board", state: state, title: "A PR")
+    }
+
+    /// A link's news re-draws only the posts showing it (thread 1018: one shared store re-laid out
+    /// every pill post on screen for each answer, and the Mac froze opening a thread of commit links).
+    @MainActor func testALinksNewsOnlyRedrawsItsOwnPosts() {
+        let states = GitHubLinkStates()
+        let commit = URL(string: "https://github.com/jamescalam/message-board/commit/abc1234")!
+        let pr = URL(string: "https://github.com/jamescalam/message-board/pull/7")!
+        var commitPost = 0, prPost = 0
+        func watch() {
+            withObservationTracking { _ = states.state(commit) } onChange: { commitPost += 1 }
+            withObservationTracking { _ = states.state(pr) } onChange: { prPost += 1 }
+        }
+        watch()
+        states.record(live("pull", "open"), key: GitHub.linkKey(pr.absoluteString)!.key)
+        XCTAssertEqual(prPost, 1)
+        XCTAssertEqual(commitPost, 0, "the commit's post isn't re-drawn for the PR's news")
+        XCTAssertEqual(states.state(pr)?.state, "open")
+
+        watch()
+        states.record(live("pull", "open"), key: GitHub.linkKey(pr.absoluteString)!.key)   // the same again
+        XCTAssertEqual(prPost, 1, "an answer that changes nothing re-draws nothing")
     }
 
     func testOnlyPRsIssuesAndCommitsAreAsked() {

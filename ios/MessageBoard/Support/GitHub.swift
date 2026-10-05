@@ -107,16 +107,38 @@ enum GitHub {
 /// What GitHub links are now, for their pills (core's GET …/github/link): asked as the workspace's own
 /// installation, so only for accounts it's installed on (anything else can't answer), at most once a
 /// minute a link while it's on screen (ten for one that's settled), and kept for the session.
+///
+/// Each link has a box of its own, so news of one link re-draws only the posts showing it. In one
+/// shared dictionary, every answer re-laid out every pill post on screen, once per link asked: a
+/// thread full of commit links did that dozens of times as it opened, and the Mac froze (thread 1018).
 @MainActor
 @Observable
 final class GitHubLinkStates {
-    private(set) var known: [String: BoardV1.GitHubLink] = [:]
+    @MainActor @Observable
+    final class Box {
+        var link: BoardV1.GitHubLink?
+    }
+
+    @ObservationIgnored private var boxes: [String: Box] = [:]
     @ObservationIgnored private var asked: [String: Date] = [:]
     @ObservationIgnored private var accounts: Task<Set<String>, Never>?
     @ObservationIgnored private var accountsAt = Date.distantPast
 
     func state(_ url: URL) -> BoardV1.GitHubLink? {
-        GitHub.linkKey(url.absoluteString).flatMap { known[$0.key] }
+        GitHub.linkKey(url.absoluteString).flatMap { box($0.key).link }
+    }
+
+    /// What core said a link is now; only a change re-draws its posts.
+    func record(_ live: BoardV1.GitHubLink, key: String) {
+        let b = box(key)
+        if b.link != live { b.link = live }
+    }
+
+    private func box(_ key: String) -> Box {
+        if let b = boxes[key] { return b }
+        let b = Box()
+        boxes[key] = b
+        return b
     }
 
     /// After connecting or disconnecting an account: which ones answer is asked again.
@@ -136,10 +158,10 @@ final class GitHubLinkStates {
         }
         guard let installed = await accounts?.value, !installed.isEmpty else { return }
         for (url, link) in wanted where installed.contains(link.owner) {
-            let wait: TimeInterval = known[link.key].map(GitHub.settled) == true ? 600 : 60
+            let wait: TimeInterval = box(link.key).link.map(GitHub.settled) == true ? 600 : 60
             if let at = asked[link.key], Date().timeIntervalSince(at) < wait { continue }
             asked[link.key] = Date()
-            if let live = try? await v1.gitHubLink(url, in: ws), known[link.key] != live { known[link.key] = live }
+            if let live = try? await v1.gitHubLink(url, in: ws) { record(live, key: link.key) }
         }
     }
 }
