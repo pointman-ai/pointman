@@ -194,6 +194,41 @@ class Behavior(_Strict):
         return v
 
 
+class Credential(_Strict):
+    """Something the extension needs from a person, as a form the apps draw (MB-154, James in thread 2255
+    [2737]): rota's Claude accounts. The value is kept in the vault as `item` (`{label}` asked for), so the
+    node opens it for the extension like any of its secrets, and health asks for it until there are
+    `needed` of them."""
+    id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$", description="what it is, within the extension: account")
+    title: str = Field(min_length=1, max_length=80, description="what the apps call it: Claude account")
+    help: str = Field(default="", max_length=400, description="where to get the value, in a line or two")
+    item: str = Field(pattern=r"^[a-z][a-z0-9_]{1,31}\.([A-Za-z0-9_.-]+|\{label\})$",
+                      description="the vault item it's stored as: rota.{label} (a label is asked for) or rota.key")
+    value: str = Field(default=".+", description="a regular expression a pasted value must match")
+    placeholder: str = Field(default="", max_length=80)
+    needed: int = Field(default=1, ge=0, le=20, description="how many health asks for until there are")
+
+    @field_validator("value")
+    @classmethod
+    def _pattern(cls, v: str) -> str:
+        try:
+            re.compile(v)
+        except re.error as e:
+            raise ValueError(f"credentials.value isn't a regular expression: {e}") from None
+        return v
+
+    @property
+    def labelled(self) -> bool:
+        return self.item.endswith("{label}")
+
+    def matches(self, name: str) -> bool:
+        """Whether a vault item's name is one of these."""
+        if not self.labelled:
+            return name == self.item
+        prefix = self.item[: -len("{label}")]
+        return name.startswith(prefix) and bool(re.fullmatch(r"[A-Za-z0-9_.-]+", name[len(prefix):]))
+
+
 class Sessions(_Strict):
     """Hooks into the agent runs its node starts (thread 2255, MB-39): asked before each run what to add
     to its environment (`session.prepare`), and told how the run ended and how its account's limits
@@ -243,6 +278,7 @@ class Manifest(_Strict):
     links: list[Link] = []
     behavior: Behavior | None = None
     sessions: Sessions | None = None
+    credentials: list[Credential] = []
 
     @property
     def service(self) -> bool:
@@ -264,8 +300,15 @@ class Manifest(_Strict):
     @model_validator(mode="after")
     def _names(self) -> Manifest:
         ext = self.extension.id
-        if self.run is None and (self.commands or self.tools or self.events or self.mcp or self.sessions):
-            raise ValueError("commands, tools, events, an MCP server and sessions need a process: add [run]")
+        if self.run is None and (self.commands or self.tools or self.events or self.mcp or self.sessions
+                                 or self.credentials):
+            raise ValueError("commands, tools, events, an MCP server, sessions and credentials need a process: add [run]")
+        _unique([c.id for c in self.credentials], "credentials id")
+        for c in self.credentials:
+            if not c.item.startswith(f"{ext}."):
+                raise ValueError(f"credentials {c.id}: its item must be {ext}.<name>")
+            if not self.permissions.allows_secret(c.item.replace("{label}", "x")):
+                raise ValueError(f"credentials {c.id}: permissions.secrets must cover {c.item}")
         if self.behavior is not None and (self.run or self.links or self.files):
             raise ValueError("a behaviour is guidance only: no [run], links or files")
         if self.run is not None and not self.extension.platforms:

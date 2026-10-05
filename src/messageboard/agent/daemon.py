@@ -135,6 +135,7 @@ class Agent:
         self.ext_jobs = NodeExtensions(cfg, STATE_DIR, self.client, self.publisher, finish=self._finish,
                                        cancelled=self._cancelled, key=lambda: self.secret_key,
                                        roots=lambda: [a.dir for a in wake.load(self.waker.path).agents])
+        self._credentials_at = 0.0
         self.waker.run_hooks = self.ext_jobs       # rota and the like pick each run's account ([sessions])
         # node health: what this node runs and what each part needs; fixes when asked (thread 2255)
         self.health = Health(cfg, self.client, ext_jobs=self.ext_jobs, integrations=self.integrations,
@@ -862,6 +863,10 @@ class Agent:
             log.info("extensions: %s", what)
         if done:
             self.health.now.set()       # core opens an extension's vault items once a report has it installed
+        if time.time() - self._credentials_at > 60:
+            self._credentials_at = time.time()
+            if self.ext_jobs.refresh_credentials():
+                self.health.now.set()   # one was added (or taken away): the alert follows at once
 
     def _busy(self) -> str:
         """What a restart would interrupt, said simply ("2 agent runs, 1 extension job"), or ""."""

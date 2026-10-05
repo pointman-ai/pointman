@@ -624,6 +624,13 @@ def cmd_node_add(args) -> None:
         print(add_local(folder, config.load(), STATE_DIR))
     except (ManifestError, ExtensionError, OSError) as e:
         raise SystemExit(f"mb node add: {e}") from None
+    # what it needs from you (MB-154): filled in in the apps, where it's sealed for your machines
+    from .extensions.manifest import load
+    got = load(folder)
+    for c in got.credentials:
+        if c.needed:
+            print(f"It needs a {c.title}: in the apps, /{got.extension.id} add in any thread "
+                  f"(or the alert on Machines).{' ' + c.help if c.help else ''}")
 
 
 def cmd_node(args) -> None:

@@ -32,6 +32,7 @@ from ..env import env
 from ..extensions.host import ExtensionError, ExtensionHost, Output, find
 from ..extensions.manifest import VERSION, load
 from . import media, pages, sequences, vault
+from .client import ServerError
 from .config import AgentConfig
 from .resolve import ResolveUnavailable
 
@@ -277,6 +278,7 @@ class NodeExtensions:
         self._detect: tuple[float, dict] = (0.0, {})
         self._started = False
         self._tried: dict[str, Path] = {}           # the version of each it last tried, so follow() tries once
+        self.have: dict[str, dict[str, int]] = {}   # each extension's credentials this machine holds (MB-154)
         for ext_id in wanted(cfg, state_dir):
             if ext_id == "resolve":                 # Resolve's goes through the daemon's Resolve thread
                 continue
@@ -372,7 +374,33 @@ class NodeExtensions:
         return next((h for h in self.hosts.values() if h.manifest.command(kind)), None)
 
     def status(self) -> list[dict]:
-        return [h.status() for h in self.hosts.values()]
+        return [{**h.status(), **({"credentials": self.credentials(h)} if h.manifest.credentials else {})}
+                for h in list(self.hosts.values())]
+
+    # ------------------------------------------------------------ what extensions need from people (MB-154)
+
+    def credentials(self, host: ExtensionHost) -> list[dict]:
+        """Its [[credentials]] forms, as the apps draw them, with how many this machine holds (None:
+        not known yet)."""
+        have = self.have.get(host.id) or {}
+        return [{**c.model_dump(), "have": have.get(c.id)} for c in host.manifest.credentials]
+
+    def refresh_credentials(self) -> bool:
+        """Count each extension's vault items this machine holds a seal of (rota.work, rota.spare), for the
+        apps' forms and health's alert. Returns whether a count changed."""
+        changed = False
+        for ext_id, host in list(self.hosts.items()):
+            if not host.manifest.credentials or host.state != "running" or self.client is None:
+                continue
+            try:
+                names = self.client.vault_names(f"{ext_id}.", self.cfg.name)
+            except ServerError as e:        # core answers once a health report has the extension installed
+                log.debug("%s's credentials can't be counted yet: %s", ext_id, e)
+                continue
+            counts = {c.id: sum(1 for n in names if c.matches(n)) for c in host.manifest.credentials}
+            if self.have.get(ext_id) != counts:
+                self.have[ext_id], changed = counts, True
+        return changed
 
     # ------------------------------------------------------------ agent runs ([sessions]: rota)
 

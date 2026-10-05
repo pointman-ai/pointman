@@ -356,7 +356,21 @@ class Health:
                             version=host.manifest.extension.version, state=state,
                             needs=["restart"] if state in ("failing", "stopped") else [],
                             why=host.error if state != "ok" else None))
-            out += self.own_parts(ext_id, host)
+            own = self.own_parts(ext_id, host)
+            out += own + self.credential_parts(ext_id, host, {p["id"] for p in own})
+        return out
+
+    def credential_parts(self, ext_id: str, host, taken: set[str]) -> list[dict]:
+        """What an extension needs from a person and doesn't have yet (its [[credentials]], MB-154): a
+        `credential` part the apps draw as a form to fill in, until there are as many as it needs."""
+        have = (getattr(self.ext_jobs, "have", {}) or {}).get(ext_id) or {}
+        out = []
+        for c in getattr(host.manifest, "credentials", None) or []:
+            pid = f"extension/{ext_id}/{c.id}"
+            if c.id not in have or have[c.id] >= c.needed or pid in taken:
+                continue
+            out.append(part(pid, "credential", name=c.title, parent=f"extension/{ext_id}", state="stopped",
+                            needs=["auth"], why=f"No {c.title} yet: /{ext_id} add in any thread"))
         return out
 
     def behavior_parts(self) -> list[dict]:
@@ -588,6 +602,9 @@ class Health:
                 raise FixError(f"no part {own!r} under {ext_id}")
             if host is None:
                 raise FixError(f"{ext_id} isn't running on {self.machine}")
+            form = next((c for c in getattr(host.manifest, "credentials", None) or [] if c.id == own), None)
+            if form is not None:            # filled in in the apps, where it's sealed for the person's machines
+                return f"Add a {form.title} in the apps: /{ext_id} add in any thread", {"form": f"{ext_id}/{own}"}
             asker = (req.get("params") or {}).get("person")
             if mcp and action == "auth":
                 # core only lets a sign-in be asked for by its person; the node checks again, since the
