@@ -17,12 +17,9 @@ router = APIRouter()
 
 
 def catalogue(request: Request) -> dict[str, str]:
-    """What core says is latest: each extension's version in its catalogue, and the commit it runs."""
+    """What core says is latest: each extension's version in its catalogue."""
     reg = getattr(request.app.state.ctx, "registry", None)
-    out = {i: m.extension.version for i, m in (reg.manifests.items() if reg else ()) if m.extension.version}
-    if sha := github_evidence.deployed_commit():
-        out["node"] = sha
-    return out
+    return {i: m.extension.version for i, m in (reg.manifests.items() if reg else ()) if m.extension.version}
 
 
 def node(p=Depends(caller)):
@@ -52,7 +49,9 @@ def node_report(body: NodeHealthReport, p=Depends(node), c: sqlite3.Connection =
         raise ApiError(403, "forbidden", str(e)) from None
     with core_db.transaction(c):
         errors(lambda: node_health.report(c, audit.workspace_of(c, p.member_id), machine, body.parts))
-    return {"ok": True}
+    # the commit core runs (None from a checkout): the node checks it against its own history, and says
+    # itself whether it's behind (thread 2484 [2657])
+    return {"ok": True, "commit": github_evidence.deployed_commit()}
 
 
 @router.get("/workspaces/{ws}/health", response_model=list[NodeHealthOut], tags=["machines"])

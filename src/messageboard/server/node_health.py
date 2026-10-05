@@ -86,20 +86,19 @@ def newer(latest: str, version: str) -> bool:
 
 
 def _with_core(parts: list[dict], catalogue: dict[str, str]) -> list[dict]:
-    """Core's own `latest` for the node and its extensions, and an update needed when the node's is
-    behind. `catalogue`: extension id → version, and "node" → the commit core runs, when it knows."""
+    """Core's own `latest` for the node's extensions, and an update needed when one is behind.
+    `catalogue`: extension id → version. The node part is the node's own call: core sends the commit it
+    runs in its reply to the report, and only the node's checkout can tell whether that's ahead of it or
+    behind (`git merge-base --is-ancestor`; patchbay and shipwright, thread 2484 [2620], [2657])."""
     out = []
     for p in parts:
         p = dict(p)
         ext = p["id"][len("extension/"):] if p["kind"] == "extension" and p["id"].startswith("extension/") else None
-        key = "node" if p["kind"] == "node" else ext if ext and "/" not in ext else None
+        key = ext if ext and "/" not in ext else None
         if key in catalogue and catalogue[key]:
             p["latest"] = catalogue[key]
             have = p.get("version") or ""
-            if key == "node":   # core's is a commit: the node's counts only once it reports one too ("0.1.0" doesn't)
-                behind = bool(COMMIT.match(have)) and not (p["latest"].startswith(have) or have.startswith(p["latest"]))
-            else:
-                behind = newer(p["latest"], have)
+            behind = newer(p["latest"], have)
             if have and behind and "update" not in p["needs"]:
                 p["needs"] = [*p["needs"], "update"]
                 p.setdefault("why", f"{p['version']} → {p['latest']}")

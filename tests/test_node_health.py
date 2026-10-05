@@ -120,20 +120,24 @@ def test_only_a_newer_version_is_an_update():
     parts = [{"id": "extension/blender", "kind": "extension", "version": "0.3.0", "needs": []},
              {"id": "extension/resolve", "kind": "extension", "version": "0.0.9", "needs": []},
              {"id": "node", "kind": "node", "version": "aaaaaaa", "needs": []}]
-    out = {p["id"]: p for p in _with_core(parts, {"blender": "0.1.0", "resolve": "0.1.0", "node": "bbbbbbbbbb"})}
+    out = {p["id"]: p for p in _with_core(parts, {"blender": "0.1.0", "resolve": "0.1.0"})}
     assert out["extension/blender"]["needs"] == [] and out["extension/blender"]["latest"] == "0.1.0"
-    assert out["extension/resolve"]["needs"] == ["update"] and out["node"]["needs"] == ["update"]
+    assert out["extension/resolve"]["needs"] == ["update"] and out["node"]["needs"] == []
 
 
-def test_the_node_is_behind_only_by_its_commit():
-    """patchbay, thread 2255 [2366]: in production core knows its commit, and a node part without a
-    version (or with "0.1.0") made GET …/health answer 500 / look outdated."""
+def test_the_node_says_itself_whether_its_commit_is_behind(env, monkeypatch):  # noqa: F811
+    """Core can't order two commits, so a node ahead of core read as outdated (thread 2484 [2616]). Core
+    sends its commit in the reply, and the node's part (its own latest and needs) is left as it says."""
+    from messageboard.server import github_evidence
     from messageboard.server.node_health import _with_core
 
+    behind = {"id": "node", "kind": "node", "version": "0bb8a6b", "latest": "91cb5c3", "needs": ["update"]}
+    ahead = {"id": "node", "kind": "node", "version": "5a9d4d9", "needs": []}
+    assert _with_core([behind, ahead], {})[0]["needs"] == ["update"] and _with_core([ahead], {})[0]["needs"] == []
     sha = "91cb5c3e0f1a2b3c4d5e6f708192a3b4c5d6e7f8"
-    for version, needs in ((None, []), ("0.1.0", []), ("91cb5c3", []), (sha, []), ("0bb8a6b", ["update"])):
-        part = {"id": "node", "kind": "node", "needs": [], **({"version": version} if version else {})}
-        assert _with_core([part], {"node": sha})[0]["needs"] == needs, version
+    monkeypatch.setattr(github_evidence, "deployed_commit", lambda *a: sha)
+    r = env["client"].post("/v1/node/health", json={"machine": "studio", "parts": PARTS}, headers=env["mac"])
+    assert r.status_code == 200 and r.json()["commit"] == sha
 
 
 def test_the_summary_shortens_commits():
