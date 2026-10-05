@@ -497,6 +497,8 @@ struct Composer: View {
     var onEditLast: (() -> Void)? = nil
     var onSend: () -> Void
     @State private var importing = false
+    /// /secrets add NAME: the sheet that stores it instead of a post (Support/Secrets.swift)
+    @State private var secret: SecretDraft?
     @State private var picker = MentionPicker()
     @FocusState private var focused: Bool
 
@@ -531,7 +533,7 @@ struct Composer: View {
                     .textFieldStyle(.plain)
                     .lineLimit(1...10)
                     .focused($focused)
-                    .onSubmit { if canSend { onSend() } }
+                    .onSubmit { if !takeSecret(), canSend { onSend() } }
                     .mentionKeys(picker, text: $text) {
                         picker.suggestions(for: text, members: model.members, me: model.me?.id)
                     }
@@ -559,7 +561,7 @@ struct Composer: View {
                     }
                     .modifier(PasteAttachments(active: focused, pending: $pending))
                     .padding(.vertical, 5)
-                Button(action: onSend) {
+                Button(action: { if !takeSecret() { onSend() } }) {
                     if sending || uploading { ProgressView().controlSize(.small).frame(width: 26, height: 26) } else {
                         Image(systemName: "arrow.up.circle.fill").font(.system(size: 22))
                             .foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.5))
@@ -589,6 +591,15 @@ struct Composer: View {
         .onReceive(NotificationCenter.default.publisher(for: .threadCommand)) { note in   // ⌘U
             if note.object as? ThreadCommand == .attach, nav?.thread == mentions.thread { importing = true }
         }
+        .secretCommands($text, draft: $secret)
+    }
+
+    /// /secrets add NAME [value]: opens the vault's sheet instead of posting it.
+    private func takeSecret() -> Bool {
+        guard let found = SecretCommand.parse(text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
+        text = ""
+        secret = SecretDraft(name: found.name, value: found.value ?? "")
+        return true
     }
 
     private func takeFocus() {

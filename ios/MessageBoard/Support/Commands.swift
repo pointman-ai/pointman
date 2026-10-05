@@ -40,6 +40,13 @@ struct CommandSuggestions: View {
         }
     }
 
+    /// /secrets add NAME: the vault's sheet (Support/Secrets.swift), so a value is never posted.
+    static let secrets = BoardCommand(
+        name: "secrets", usage: "/secrets add <name>",
+        summary: "Put a secret in the vault: you type its value in a hidden field, and it's never posted",
+        args: [.init(name: "add", hint: "add", choices: ["add"], optional: nil, rest: nil, prefixes: nil, choicesBy: nil),
+               .init(name: "name", hint: "its name, like GRAFANA_API_KEY", choices: nil, optional: nil, rest: nil, prefixes: nil, choicesBy: nil)])
+
     private func commandRow(_ cmd: BoardCommand) -> some View {
         Button { text = "/\(cmd.name) " } label: {
             VStack(alignment: .leading, spacing: 2) {
@@ -109,7 +116,7 @@ struct CommandSuggestions: View {
 
     private func load() async {
         guard let api = model.api, let got = try? await api.commands() else { return }
-        commands = got
+        commands = got + [Self.secrets]          // the app's own: handled here, never posted
         loadedAt = Date()
     }
 }
@@ -158,7 +165,7 @@ enum CommandInput {
                 partial = typed[r...].joined(separator: " ")
             }
         }
-        let before = min(index, cmd.args.firstIndex { $0.rest == true } ?? index, typed.count)
+        let before = min(index, cmd.args.firstIndex { $0.rest == true } ?? index, typed.count, cmd.args.count)
         for i in 0..<before { earlier[cmd.args[i].name] = typed[i] }
         guard index < cmd.args.count else { return nil }
         return .arg(cmd, index: index, partial: partial, earlier: earlier)

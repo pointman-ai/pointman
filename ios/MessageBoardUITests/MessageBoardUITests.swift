@@ -217,6 +217,33 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "upkeep-updating")
     }
 
+    /// /secrets add in a reply box (thread 2318): the box empties as soon as the name's typed, the
+    /// vault's sheet opens with it, and a core without the vault routes says so.
+    func testSecretsSheet() throws {
+        let app = try launch()
+        XCTAssertTrue(app.tabBars.buttons["Projects"].waitForExistence(timeout: 15))
+        app.tabBars.buttons["Projects"].tap()
+        app.staticTexts["Message Board"].firstMatch.tap()
+        let card = app.buttons.containing(NSPredicate(format: "label CONTAINS[c] 'kanban per project'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        card.tap()
+        let box = app.textFields["composer"].exists ? app.textFields["composer"] : app.textViews["composer"]
+        XCTAssertTrue(box.waitForExistence(timeout: 10))
+        box.tap()
+        box.typeText("/secrets add GRAFANA_API_KEY ")
+        let value = app.secureTextFields["secret-value"].firstMatch
+        XCTAssertTrue(value.waitForExistence(timeout: 5), "the sheet opened")
+        XCTAssertEqual(app.textFields["secret-name"].firstMatch.value as? String, "GRAFANA_API_KEY")
+        value.typeText("glc_not-a-real-key")
+        shot(app, "secret-sheet")
+        app.buttons["secret-store"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'secrets from the app'")).firstMatch.waitForExistence(timeout: 10))
+        shot(app, "secret-not-yet")
+        app.buttons["Cancel"].firstMatch.tap()
+        let after = (box.value as? String) ?? ""
+        XCTAssertFalse(after.contains("secrets"), "nothing of the command is left to post: \(after)")
+    }
+
     /// Today's Done today (MB-27): results however they start, and tasks closed today.
     func testDoneToday() throws {
         let app = try launch(["-look", env["DAILIES_LOOK"] ?? "dawn"])

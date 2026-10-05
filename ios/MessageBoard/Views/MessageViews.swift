@@ -493,6 +493,8 @@ struct Composer: View {
     @State private var picks: [PhotosPickerItem] = []
     @State private var clipboardImage = false
     @FocusState private var focused: Bool
+    /// /secrets add NAME: the sheet that stores it instead of a post (Support/Secrets.swift)
+    @State private var secret: SecretDraft?
 
     private var uploading: Bool { pending.contains { $0.result == nil && $0.error == nil } }
     private var failed: Int { pending.filter { $0.error != nil }.count }
@@ -537,6 +539,11 @@ struct Composer: View {
                     .padding(.bottom, 4)
                     .accessibilityIdentifier("composer")
                 Button {
+                    if let found = SecretCommand.parse(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                        text = ""                         // never posted
+                        secret = SecretDraft(name: found.name, value: found.value ?? "")
+                        return
+                    }
                     let sent = text
                     onSend()
                     if text.isEmpty && focused { KeyboardLeftovers.clear(sent: sent) { text.isEmpty } }
@@ -556,6 +563,7 @@ struct Composer: View {
         }
         .padding(.top, 8).padding(.bottom, 4)
         .background(.bar)
+        .secretCommands($text, draft: $secret)
         .onChange(of: picks) { _, items in
             guard !items.isEmpty, let api = model.api else { return }
             picks = []
