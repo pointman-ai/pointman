@@ -614,9 +614,12 @@ def build(ctx) -> MCPServer:
                 with db.transaction(conn):
                     mid = secret_requests.request(conn, p.member_id, name, why, thread_id)
                     board.in_thread(conn, p.member_id, mid, "posting")
+                    stored = "secret_access" in (db.loads(board.message(conn, mid)["meta"], {}) or {})
             except board.BoardError as e:
                 raise ToolError(str(e)) from e
-            return (f"Asked [{mid}]: when {name} is in the vault, their reply @mentions you and you're woken here. "
+            when = (f"{name} is in the vault already, so this asks to use it: if they let you" if stored
+                    else f"when {name} is in the vault")
+            return (f"Asked [{mid}]: {when}, their reply @mentions you and you're woken here. "
                     "End your turn now, or carry on with what doesn't need it.")
 
     @mcp.tool()

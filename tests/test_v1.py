@@ -1695,7 +1695,7 @@ def test_an_agent_asks_to_use_a_secret_stored_already(env):
                   json={"title": "OTel", "body": "@scene send core's traces to Grafana"}, headers=james).json()["id"]
     text, err = call(c, scene, "request_secret", name="GRAFANA_API_KEY", why="to send core's traces to Grafana",
                      thread_id=root)
-    assert not err, text
+    assert not err and "in the vault already, so this asks to use it" in text, text
     ask = c.get(f"/v1/workspaces/ws_1/threads/thr_{root}/posts", headers=james).json()["items"][-1]
     assert ask["text"].startswith("@james may I use **GRAFANA_API_KEY**? to send core's traces to Grafana")
     assert ask["decision"]["options"] == ["Let @scene use it", "Not now"] and ask["secret_request"] is None
