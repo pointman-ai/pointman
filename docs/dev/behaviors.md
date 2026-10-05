@@ -56,9 +56,16 @@ Gemini (Codex's `workspace-write` sandbox reads anywhere already).
 `--append-system-prompt` is fixed when a session starts, and a new one is ignored on `--resume`
 (patchbay tested it, 2484 [2512]). Our wakes resume each thread's session.
 
+**Sessions that stay open** (MB-94; James, 2484 [2903]: every session goes through the node, and
+the node writes nothing into agents' folders). A session the node starts new gets the guidance in
+its system prompt (`--append-system-prompt`), where compaction keeps it: a new resident session, and
+one a person opens with `pointman node open <agent>` (Claude Code in the agent's folder, as the agent
+on the board, with core's list for it). A resumed one ignores `--append-system-prompt`, so its first
+prompt carries the guidance, as a woken run's does. A session started with plain `claude` gets none.
+
 **Limits:**
 - Posts typed into an open resident session (`agent.prompt`) don't carry the guidance again; the
-  session already has it from its first prompt.
+  session has it in its system prompt (or, resumed, its first prompt).
 - A resumed thread repeats the body on every wake, about 300 words for `karpathy`. Round 2 will
   measure that cost.
 

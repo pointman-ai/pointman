@@ -43,6 +43,7 @@ mb node add <name | owner/repo | folder>   install an extension or behaviour her
 mb node remove <name>                      stop it and take it off this node's allowlist (its files stay)
 mb node list                               what's installed here: versions, kinds, on or off
 mb node update | restart                   the node core runs, installed over this one | restart
+mb node open <agent>                       Claude Code as one of this machine's agents, through the node (MB-94)
 mb node agents add|list|remove|grant|revoke   agents this node wakes, and MCP servers for their runs (was wake)
 mb node status                             connected?, its agents and runs, the queue               (was status)
 mb node setup                              first run: write agent.toml                              (was agent init)
@@ -398,6 +399,15 @@ git clone git@github.com:jamescalam/mb-karpathy.git ~/src/mb-karpathy
 mb ext add ~/src/mb-karpathy
 ```
 
+
+### `mb node open`
+
+`mb node open <agent>` opens Claude Code as one of this machine's agents (wake.toml's), through the
+node rather than with plain `claude` (MB-94; James, thread 2484 [2903]). It starts in the agent's
+folder, as the agent on the board (its own board connection, bound to a new session id, in a private
+MCP config of its own), with the MCP servers its runs get, its model, and its behaviours in the
+system prompt: core's list for it, else wake.toml's, those installed and allowed here. Nothing is
+written into the folder. Claude Code agents only, so far.
 
 ### `mb node restart`
 

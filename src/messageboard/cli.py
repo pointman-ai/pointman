@@ -640,6 +640,8 @@ def cmd_node(args) -> None:
     systemd elsewhere), and woken runs carry on through it. `add`, `remove` and `list` are its extensions."""
     if args.action == "add":
         return cmd_node_add(args)
+    if args.action == "open":
+        return cmd_node_open(args)
     if args.action in ("remove", "list"):
         from .agent import config
         from .agent.config import STATE_DIR
@@ -682,6 +684,41 @@ def cmd_node(args) -> None:
     if r.returncode != 0:
         raise SystemExit(f"mb node restart: {(r.stderr or r.stdout).strip() or 'it failed'}")
     print("The node is restarting: it's back in about 10 s, and woken runs carry on.")
+
+
+def _behaviors_from_core(cfg, handle: str) -> list[str] | None:
+    """The agent's behaviours as core has them (the apps switch them), or None when core can't say."""
+    import httpx
+
+    try:
+        with httpx.Client(base_url=cfg.server.rstrip("/"), timeout=10,
+                          headers={"Authorization": f"Bearer {cfg.token}"}) as http:
+            ws = http.get("/v1/me").json()["workspaces"][0]["id"]
+            r = http.get(f"/v1/workspaces/{ws}/agents/{handle}")
+            got = r.json().get("behaviors") if r.status_code == 200 else None
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
+        return None
+    return [b for b in got if isinstance(b, str)] if isinstance(got, list) else None
+
+
+def cmd_node_open(args) -> None:
+    """`pointman node open <agent>` (MB-94; James, thread 2484 [2903]): sessions opened by hand go through
+    the node too. Claude Code starts in the agent's folder, as the agent on the board, with its
+    behaviours in the system prompt (core's list for it, else wake.toml's), where they stay through
+    compaction. Nothing is written into the folder."""
+    from .agent import config, wake
+
+    cfg = config.load()
+    handle = args.agent.lstrip("@").lower()
+    try:
+        argv, folder, missing = wake.open_command(handle, machine=cfg.name, extensions_dir=cfg.extensions_dir,
+                                                  wanted=_behaviors_from_core(cfg, handle))
+    except ValueError as e:
+        raise SystemExit(f"pointman node open: {e}") from None
+    if missing:
+        print(f"(not on this machine, so left out: {', '.join(missing)})", file=sys.stderr)
+    os.chdir(folder)
+    os.execvp(argv[0], argv)
 
 
 def cmd_vault(args) -> None:
@@ -1423,6 +1460,9 @@ def main(argv: list[str] | None = None) -> None:
     nosub.add_parser("list", help="what's installed here: versions, kinds, on or off")
     nosub.add_parser("update", help="install the node core runs over this one, then restart it")
     nosub.add_parser("restart", help="restart it (launchd or systemd starts it again); woken runs carry on")
+    nop = nosub.add_parser("open", help="open Claude Code as one of this machine's agents, through the node: in "
+                                        "its folder, as it on the board, with its behaviours")
+    nop.add_argument("agent", help="its handle, as in this machine's wake.toml")
     for verb, (old, what) in NEW_HOMES["node"].items():
         nosub.add_parser(verb, help=f"{what} (mb {' '.join(old)})", add_help=False)
     no.set_defaults(func=cmd_node)

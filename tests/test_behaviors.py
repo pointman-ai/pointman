@@ -172,3 +172,71 @@ def test_gemini_may_read_a_behaviours_files(tmp_path):
     argv = wake.gemini_command("gemini", agent, "p", "s", None, None, [tmp_path / "a", tmp_path / "b"])
     assert argv[argv.index("--include-directories") + 1] == f"{tmp_path / 'a'},{tmp_path / 'b'}"
     assert "--include-directories" not in wake.gemini_command("gemini", agent, "p", "s", None, None)
+
+
+BOARD = {"mcpServers": {"message-board": {"type": "http", "url": "https://b/mcp",
+                                          "headers": {"Authorization": "Bearer scene-token"}}}}
+
+
+def test_an_agent_opened_by_hand_goes_through_the_node(node, tmp_path, monkeypatch):
+    """MB-94 (James, thread 2484 [2903]): `pointman node open <agent>` starts Claude Code in the agent's
+    folder, as it on the board, with its behaviours in the system prompt. Nothing goes in the folder."""
+    package(Path(node.cfg.extensions_dir) / "karpathy" / "0.1.0")
+    node.allow.write_text('extensions = ["karpathy"]\n')
+    monkeypatch.setattr(wake, "MCP_DIR", tmp_path / "mcp")
+    monkeypatch.setattr(wake, "_read_claude_json", lambda path=None: BOARD)
+    folder = tmp_path / "scene-project"
+    folder.mkdir()
+    cfg = tmp_path / "wake.toml"
+    wake.save(wake.WakeConfig(claude="/opt/homebrew/bin/claude", agents=[
+        wake.WakeAgent("scene", folder, behaviors=["karpathy", "careful"], model="opus")]), cfg)
+
+    argv, where, missing = wake.open_command("scene", machine="studio", extensions_dir=node.cfg.extensions_dir,
+                                             path=cfg)
+    assert where == folder and missing == ["careful"]
+    assert argv[:3] == ["/opt/homebrew/bin/claude", "--name", "@scene"]
+    session = argv[argv.index("--session-id") + 1]
+    guidance = argv[argv.index("--append-system-prompt") + 1]
+    assert guidance.startswith("# How to work") and "mb-karpathy" not in guidance        # no frontmatter
+    assert argv[-2:] == ["--model", "opus"]
+    # the board as @scene, bound to this session, in a config of its own (a woken run rewrites the shared one)
+    mcp = Path(argv[argv.index("--mcp-config") + 1])
+    assert "--strict-mcp-config" in argv and mcp.name == f"scene-open-{session[:8]}.json"
+    assert oct(mcp.stat().st_mode & 0o777) == "0o600" and "scene-token" in mcp.read_text()
+    assert not any(folder.iterdir())                                       # nothing written in the folder
+
+    # core's list wins: switched off in the apps, nothing is added
+    argv, _, _ = wake.open_command("scene", machine="studio", extensions_dir=node.cfg.extensions_dir, path=cfg,
+                                   wanted=[])
+    assert "--append-system-prompt" not in argv
+    with pytest.raises(ValueError, match="no agent @nobody"):
+        wake.open_command("nobody", machine="studio", extensions_dir=node.cfg.extensions_dir, path=cfg)
+
+
+def test_a_resident_session_keeps_its_behaviours_in_its_system_prompt(world, monkeypatch):
+    """MB-94: a new resident session gets its behaviours with --append-system-prompt, where compaction
+    keeps them; its first message is the wake prompt alone."""
+    from tests.test_wake import FakeNode
+
+    http, james, waker, tmp = world["http"], world["james"], world["waker"], world["tmp"]
+    node = FakeNode()
+    monkeypatch.setattr(wake, "NODE_SOCKET", node.path)
+    monkeypatch.setattr(wake, "node_command", lambda: "/usr/local/bin/mb-node")
+    monkeypatch.setattr(wake, "MCP_DIR", tmp / "mcp")
+    monkeypatch.setattr(wake, "_read_claude_json", lambda path=None: BOARD)
+    ext = tmp / "ext"
+    package(ext / "karpathy" / "0.1.0")
+    monkeypatch.setenv("MB_NODE_ALLOW", str(tmp / "node-allow.toml"))
+    (tmp / "node-allow.toml").write_text('extensions = ["karpathy"]\n')
+    waker.extensions_dir = str(ext)
+    cfg = wake.load(world["cfg"])
+    cfg.agents[0].resident = True
+    cfg.agents[0].behaviors = ["karpathy"]
+    wake.save(cfg, world["cfg"])
+    root = http.post(f"/api/channels/{general(http, james)}/messages", json={"body": "@scene relight the loft"},
+                     headers=james).json()["id"]
+    waker.tick()
+    argv = node.sessions[("scene", root)]["argv"]
+    assert "relight the loft" in argv[1] and "# How to work" not in argv[1]
+    assert argv[argv.index("--append-system-prompt") + 1].startswith("# How to work")
+    node.close()

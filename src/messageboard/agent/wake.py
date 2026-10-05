@@ -465,6 +465,44 @@ def board_mcp_config(agent: WakeAgent, claude_json: Path | None = None, session_
     return path
 
 
+def open_command(handle: str, *, machine: str | None, extensions_dir: str | Path, wanted: list[str] | None = None,
+                 path: Path | None = None) -> tuple[list[str], Path, list[str]]:
+    """`pointman node open <agent>` (MB-94; James, thread 2484 [2903]): a session opened by hand, but
+    through the node. Claude Code in the agent's folder, as the agent on the board (its own board
+    connection, bound to a new session id, as a woken run's), with the MCP servers its runs get and its
+    behaviours in the system prompt, where they stay through compaction. argv, the folder, and the
+    behaviours this node lacks."""
+    from . import behaviors
+
+    cfg = load(path or WAKE_PATH)
+    agent = next((a for a in cfg.agents if a.handle == handle), None)
+    if agent is None:
+        raise ValueError(f"no agent @{handle} on this machine (its wake.toml: {path or WAKE_PATH})")
+    if agent.type != "claude":
+        raise ValueError(f"@{handle} runs {agent.type}: only Claude Code agents open through the node so far")
+    guidance, missing, read = behaviors.add("", agent.behaviors if wanted is None else wanted, client="claude",
+                                            extensions_dir=extensions_dir)
+    session_id = str(uuid.uuid4())
+    argv = [cfg.claude, "--name", f"@{handle}", "--session-id", session_id]
+    via = cfg.board_mcp
+    local = via in ("local", "node")
+    mcp = board_mcp_config(agent, session_id=session_id, machine=machine, local=local, via=via,
+                           granted=agent.mcp_servers) if agent.mcp != "all" else \
+        board_override(agent, session_id=session_id, machine=machine, via=via) if local else None
+    if mcp is not None:
+        # its own copy: a woken run of the same agent rewrites the shared one with its own session
+        own = MCP_DIR / f"{handle}-open-{session_id[:8]}.json"
+        write_private(own, Path(mcp).read_text(encoding="utf-8"))
+        argv += (["--strict-mcp-config"] if agent.mcp != "all" else []) + ["--mcp-config", str(own)]
+    if guidance.strip():
+        argv += ["--append-system-prompt", guidance.strip()]
+    for d in read:
+        argv.append(f"--add-dir={d}")
+    if agent.model:
+        argv += ["--model", agent.model]
+    return argv, agent.dir, missing
+
+
 def prompt_v3(handle: str, items: list[dict], threads: dict[int, list[dict]] | None = None) -> str:
     """v2 plus: only @mention an agent when asking it for something (confirmations re-woke helpers)."""
     return prompt_v2(handle, items, threads, mention_rule=True)
@@ -915,7 +953,7 @@ class Waker:
         # runs are on each CLI's own login (the subscription), never an API key that happens to be set
         for var in API_KEY_VARS:
             environ.pop(var, None)
-        text = make_prompt(agent.handle, items)
+        text = plain = make_prompt(agent.handle, items)
         # core's list once it has one (an empty one too), else wake.toml's (an older core). Imported
         # here: the manifest's checks take ~2 s to import, and `mb` and core import this module too
         from . import behaviors
@@ -925,7 +963,7 @@ class Waker:
         add_dirs = [a for d in read for a in ("--add-dir", str(d))]      # their files (references/), for Claude
         if agent.resident and agent.type == "claude" and not session and \
                 self._start_resident(agent, items, run, root, session_id, how, bool(existing), text, model, trigger,
-                                     add_dirs):
+                                     add_dirs, plain=plain):
             if not session:
                 self.state.set(key, session_id)
             return
@@ -991,7 +1029,7 @@ class Waker:
 
     def _start_resident(self, agent: WakeAgent, items: list[dict], run: dict, root: int, session_id: str,
                         how: list[str], existing: bool, text: str, model: str | None, trigger: dict,
-                        add_dirs: list[str] = ()) -> bool:
+                        add_dirs: list[str] = (), plain: str | None = None) -> bool:
         """A resident agent: its session for this thread, in herdr through the node. One that's open
         gets the new posts typed in; otherwise it's started (or resumed) with the prompt as its first
         message. False when the node can't: then it's woken the old way."""
@@ -1004,6 +1042,12 @@ class Waker:
             else:
                 argv = [self.cfg.claude, text, "--permission-mode", self.cfg.permission_mode,
                         "--name", f"board @{agent.handle} thread {root}"]
+                guidance = text[len(plain):].strip() if plain is not None and text.startswith(plain) else ""
+                if guidance and not existing:
+                    # a new session keeps its behaviours in its system prompt, where they stay through
+                    # compaction (MB-94); a resumed one ignores --append-system-prompt, so its prompt has them
+                    argv[1] = plain
+                    argv += ["--append-system-prompt", guidance]
                 if self.cfg.allowed_tools:
                     argv += ["--allowedTools", *self.cfg.allowed_tools]
                 if agent.mcp != "all" and (mcp := board_mcp_config(agent, session_id=session_id, machine=self.machine,
