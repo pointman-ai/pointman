@@ -72,19 +72,19 @@ enum Look: String, CaseIterable, Identifiable {
         // teal, Loft's brass lamp; their violets as designed pick things out
         case .dusk:
             return Hues(accent: c(0xFF94C9), highlight: c(0xB7A1FF), alert: c(0xFF4F4F), warm: c(0xFFA06E),
-                        done: c(0x7FD8A4), ink: c(0x0B0A1C), alertInk: c(0x0B0A1C),
+                        done: c(0x7FD8A4), ink: c(0x0B0A1C),
                         series: [c(0xFF94C9), c(0xB7A1FF), c(0xFFA06E), c(0x7FB6FF), c(0xF4D58A), c(0x7FD8A4)])
         case .aurora:
             return Hues(accent: c(0x38C8E0), highlight: c(0xA69CFF), alert: c(0xFF6B6B), warm: c(0xFFB46B),
-                        done: c(0x6EE07A), ink: c(0x030608), alertInk: c(0x030608),
+                        done: c(0x6EE07A), ink: c(0x030608),
                         series: [c(0x38C8E0), c(0x6EE07A), c(0xA69CFF), c(0xFF9FC5), c(0xF4D58A), c(0x4FE0A8)])
         case .loft:
             return Hues(accent: c(0xE3B86A), highlight: c(0xC3AAFF), alert: c(0xFF4F4F), warm: c(0xFF7A45),
-                        done: c(0x9CD48A), ink: c(0x140E0A), alertInk: c(0x140E0A),
+                        done: c(0x9CD48A), ink: c(0x140E0A),
                         series: [c(0xE3B86A), c(0xC3AAFF), c(0xE07A5F), c(0x8FC1A9), c(0x7FA6D9), c(0xF3EADB)])
         case .hackerman:                          // a terminal's: phosphor green, amber, red, and cyan for done
             return Hues(accent: c(0x00FF41), highlight: c(0x00FF41), alert: c(0xFF3B3B), warm: c(0xFFB000),
-                        done: c(0x2EE6D6), ink: .black, alertInk: .black,
+                        done: c(0x2EE6D6), ink: .black,
                         series: [c(0x00FF41), c(0x00B32C), c(0x9DFFB5), c(0x2EE6D6), c(0xFFB000), c(0x007A1F)])
         case .catppuccin:
             return Catppuccin.mocha.hues
@@ -353,7 +353,8 @@ struct Hues {
     /// text and icons on the accent (a count badge, a button): the board's own is Ink's opposite; dark on
     /// pastels and neon
     var ink: Color = .white
-    /// and on the alert (an "@2" badge)
+    /// and on the alert (an "@2" badge): white in every theme, as a red badge's number is everywhere
+    /// (MB-194; James, 649 [2951]: the dark themes had it near black)
     var alertInk: Color = .white
     /// a chart's series, in order (valence aside: done for positive, alert for negative)
     var series: [Color]
@@ -562,10 +563,11 @@ enum Catppuccin: String, CaseIterable, Identifiable {
     /// Its mauve, the accent.
     var accent: Color { palette.mauve }
 
-    /// Catppuccin's own roles: mauve accent, lavender highlight, red, peach and green; text on them in base.
+    /// Catppuccin's own roles: mauve accent, lavender highlight, red, peach and green; text on them in base
+    /// (white on the red, as in every theme).
     var hues: Hues {
         let p = palette
-        return Hues(accent: p.mauve, highlight: p.lavender, alert: p.red, warm: p.peach, done: p.green, ink: p.base, alertInk: p.base,
+        return Hues(accent: p.mauve, highlight: p.lavender, alert: p.red, warm: p.peach, done: p.green, ink: p.base,
                     series: [p.mauve, p.blue, p.teal, p.peach, p.pink, p.yellow, p.green, p.sky])
     }
 }
