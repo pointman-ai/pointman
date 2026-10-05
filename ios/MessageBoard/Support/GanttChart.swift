@@ -733,7 +733,19 @@ struct GanttAxis: View, Animatable {
                                      at: CGPoint(x: x(day) + 3, y: 16), anchor: .leading)
                     }
                 }
-                // sprints: a band under the days, with their names
+                // milestones: a diamond on their day, with their title, placed first so a sprint's
+                // name gives way to them rather than being written over
+                var marks: [(at: CGPoint, title: GraphicsContext.ResolvedText)] = []
+                var taken: [CGRect] = []
+                for m in milestones {
+                    guard let day = GanttDay.day(m.target ?? m.deadline) else { continue }
+                    let at = CGPoint(x: x(GanttDay.adding(1, to: day)), y: 41)
+                    let title = context.resolve(Text("\(m.title) · \(day.formatted(.dateTime.day().month(.abbreviated)))")
+                        .font(.caption2.weight(.semibold)).foregroundStyle(Tone.warm))
+                    marks.append((at, title))
+                    taken.append(CGRect(x: at.x - 7, y: at.y - 8, width: title.measure(in: canvas).width + 17, height: 16))
+                }
+                // sprints: a band under the days, with their names where there's room
                 for s in sprints {
                     guard let a = GanttDay.day(s.start), let b = GanttDay.day(s.finish) else { continue }
                     let rect = CGRect(x: x(a) + 1, y: 33, width: x(GanttDay.adding(1, to: b)) - x(a) - 2, height: 16)
@@ -742,22 +754,24 @@ struct GanttAxis: View, Animatable {
                     context.fill(shape, with: .color(Tone.working.opacity(0.08)))
                     context.stroke(shape, with: .color(Tone.working.opacity(0.25)), lineWidth: 0.8)
                     let range = "\(a.formatted(.dateTime.day()))–\(b.formatted(.dateTime.day().month(.abbreviated)))"
-                    let name = context.resolve(Text(rect.width >= 130 ? "\(s.name) · \(range)" : s.name)
-                        .font(.caption2.weight(.medium)).italic().foregroundStyle(Tone.working))
-                    if name.measure(in: canvas).width + 12 <= rect.width {
-                        context.draw(name, at: CGPoint(x: max(rect.minX, 0) + 6, y: rect.midY), anchor: .leading)
+                    let start = CGPoint(x: max(rect.minX, 0) + 6, y: rect.midY)
+                    for words in rect.width >= 130 ? ["\(s.name) · \(range)", s.name] : [s.name] {
+                        let name = context.resolve(Text(words).font(.caption2.weight(.medium)).italic().foregroundStyle(Tone.working))
+                        let w = name.measure(in: canvas).width
+                        let spot = CGRect(x: start.x, y: rect.minY, width: w, height: rect.height)
+                        if w + 12 <= rect.width, !taken.contains(where: { $0.intersects(spot) }) {
+                            context.draw(name, at: start, anchor: .leading)
+                            break
+                        }
                     }
                 }
-                // milestones: a diamond on their day, with their title
-                for m in milestones {
-                    guard let day = GanttDay.day(m.target ?? m.deadline) else { continue }
-                    let at = CGPoint(x: x(GanttDay.adding(1, to: day)), y: 41)
+                for mark in marks {
+                    let at = mark.at
                     var diamond = Path()
                     diamond.move(to: CGPoint(x: at.x, y: at.y - 5)); diamond.addLine(to: CGPoint(x: at.x + 5, y: at.y))
                     diamond.addLine(to: CGPoint(x: at.x, y: at.y + 5)); diamond.addLine(to: CGPoint(x: at.x - 5, y: at.y)); diamond.closeSubpath()
                     context.fill(diamond, with: .color(Tone.warm))
-                    context.draw(Text("\(m.title) · \(day.formatted(.dateTime.day().month(.abbreviated)))").font(.caption2.weight(.semibold)).foregroundStyle(Tone.warm),
-                                 at: CGPoint(x: at.x + 8, y: at.y), anchor: .leading)
+                    context.draw(mark.title, at: CGPoint(x: at.x + 8, y: at.y), anchor: .leading)
                 }
             }
             .frame(width: width, height: GanttChart.header)
