@@ -256,8 +256,8 @@ struct CategoryView: View {
             }
             ForEach(threads) { t in
                 RouteLink(route: .thread(t.id)) { ThreadRow(thread: t) }
-                    .listRowBackground(model.isOpen(.thread(t.id)) ? Color.accentColor.opacity(Fill.chip)
-                                       : t.id == focus ? Color.accentColor.opacity(0.08) : Color.clear)
+                    .listRowBackground(model.isOpen(.thread(t.id)) ? Tone.highlight.opacity(Fill.chip)
+                                       : t.id == focus ? Tone.highlight.opacity(0.08) : Color.clear)
                     .onAppear { if t.id == threads.first?.id { Perf.end("channel", "\(threads.count) threads") } }
             }
             if hasMore {
@@ -289,6 +289,7 @@ struct CategoryView: View {
                     Text("Start one: give it a title, say what it's about, attach photos or videos.")
                 } actions: {
                     Button("Start a thread") { newThread = true }.buttonStyle(.borderedProminent)
+                        .foregroundStyle(Tone.ink)              // the label on the theme's accent (Ink's white on Pulse)
                 }
             } else if threads.isEmpty {
                 if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
@@ -1018,7 +1019,7 @@ struct InboxView: View {
                     ForEach(needs) { item in
                         Button { open(item) } label: { NeedsYouRow(item: item) }
                             .buttonStyle(.plain)
-                            .listRowBackground(model.isOpen(.thread(item.thread.id)) ? Color.accentColor.opacity(Fill.chip) : Color.clear)
+                            .listRowBackground(model.isOpen(.thread(item.thread.id)) ? Tone.highlight.opacity(Fill.chip) : Color.clear)
                             .swipeActions(edge: .trailing) {
                                 Button { Task { await done(item) } } label: { Label("Done", systemImage: "checkmark") }
                                     .tint(.green)
@@ -1032,7 +1033,7 @@ struct InboxView: View {
                 ForEach(items) { item in
                     Button { open(item) } label: { InboxRow(item: item, channel: channelTitle(item.message.channelId)) }
                         .buttonStyle(.plain)
-                        .listRowBackground(model.isOpen(.thread(threadId(item))) ? Color.accentColor.opacity(Fill.chip) : Color.clear)
+                        .listRowBackground(model.isOpen(.thread(threadId(item))) ? Tone.highlight.opacity(Fill.chip) : Color.clear)
                         .onAppear { if item.id == items.first?.id { Perf.end("inbox", "\(items.count) items") } }
                 }
             } header: {
