@@ -730,6 +730,30 @@ final class MessageBoardUITests: XCTestCase {
         }
     }
 
+    /// Code blocks in a post (MB-207, MB-208): coloured by each theme's syntax palette, with Copy,
+    /// which puts the whole block on the clipboard. Screenshots in Dawn, Pulse, Catppuccin Mocha and
+    /// Hackerman.
+    func testCodeBlocks() throws {
+        let post = "Three kinds:\n```python\ndef load(path):  # read it\n    return open(path, \"r\").read() + 42\n```\n"
+            + "```json\n{\"name\": \"GRAFANA_API_KEY\", \"version\": 2, \"live\": true}\n```\n"
+            + "```\ndiff --git a/x b/x\n@@ -1,2 +1,2 @@\n-let old = 1\n+let new = 2\n```"
+        let made = try api(try v1("channels/ch_1/threads"), ["title": "Code \(stamp())", "text": post])
+        let thread = String((made["id"] as? String ?? "").split(separator: "_").last ?? "")
+        for (name, extra) in [("dawn", [String]()), ("pulse", []), ("catppuccin", ["-catppuccin", "mocha"]), ("hackerman", [])] {
+            let app = try launch(["-DailiesThread", thread, "-look", name, "-backgroundMigrated", "YES", "-themesEarned", "dusk,aurora,loft"] + extra)
+            let copy = app.buttons["copy-code"].firstMatch
+            XCTAssertTrue(copy.waitForExistence(timeout: 15), "a code block has Copy")
+            sleep(1)
+            shot(app, "code-\(name)")
+            if name == "dawn" {
+                copy.tap()
+                XCTAssertTrue(app.buttons["Copied"].firstMatch.waitForExistence(timeout: 3), "it says it's copied")
+                shot(app, "code-copied")
+            }
+            app.terminate()
+        }
+    }
+
     private func longReply(_ args: [String] = []) throws {
         let made = try api(try v1("channels/ch_1/threads"), ["title": "Long \(stamp())", "text": "Somewhere to reply"])
         let thread = try XCTUnwrap((made["id"] as? String)?.split(separator: "_").last.map(String.init))

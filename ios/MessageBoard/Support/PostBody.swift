@@ -1,7 +1,8 @@
 import SwiftUI
 
 // A post's text as a thread shows it: long posts fold after about 8 lines ("Show more"), tables
-// are drawn as tables (PostTables.swift), fenced code as code (PostCode), and an agent's "✅"
+// are drawn as tables (PostTables.swift), fenced code as code (PostCode, coloured by Syntax.swift,
+// with Copy), and an agent's "✅"
 // result reads as finished, in a card of its own. Shared with the Mac (SwiftUI only).
 
 enum PostShape {
@@ -22,8 +23,8 @@ enum PostShape {
     /// The lines a table takes: its header and rows, and the space around it.
     static func lines(_ table: MarkdownTable) -> Int { table.rows.count + 2 }
 
-    /// The lines a code block takes: one each (they don't wrap), and its padding.
-    static func lines(_ code: CodeBlock) -> Int { code.lines.count + 1 }
+    /// The lines a code block takes: one each (they don't wrap), its header (language, Copy) and padding.
+    static func lines(_ code: CodeBlock) -> Int { code.lines.count + 2 }
 
     /// Long enough to fold: more than a couple of lines past the fold.
     static func isLong(_ body: String, charsPerLine: Int = charsPerLine) -> Bool {
@@ -62,7 +63,7 @@ enum PostShape {
                 left -= n
             case .code(let code):
                 let n = lines(code)
-                out.append(Shown(part: part, lines: n > left ? max(1, left - 1) : nil))
+                out.append(Shown(part: part, lines: n > left ? max(1, left - 2) : nil))
                 left -= n
             }
         }
@@ -148,15 +149,34 @@ struct PostCode: View {
         let shape = RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
         let text = (lines.map { Array(code.lines.prefix($0)) } ?? code.lines)
             .joined(separator: "\n").replacingOccurrences(of: "\t", with: "    ")
-        ScrollView(.horizontal) {
-            Text(verbatim: text)
-                .font(Self.font)
-                .lineSpacing(2)
-                .fixedSize()                                  // as wide as its longest line: no wrapping
-                .textSelection(.enabled)
-                .padding(.horizontal, Space.m).padding(.vertical, Space.s)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: Space.s) {                       // its language, and Copy (all of it, even folded)
+                if let language = code.language {
+                    Text(verbatim: language).font(.caption2.monospaced()).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                CopyCode(text: code.lines.joined(separator: "\n"))
+            }
+            .padding(.leading, Space.m).padding(.trailing, Space.xs).padding(.top, 2)
+            ScrollView(.horizontal) {
+                Group {                                       // in the theme's syntax colours when it knows the language
+                    if let styled = Syntax.attributed(text, fence: code.language, palette: ActiveLook.shared.syntax) {
+                        Text(styled)
+                    } else {
+                        Text(verbatim: text)
+                    }
+                }
+                    .font(Self.font)
+                    .lineSpacing(2)
+                    .fixedSize()                              // as wide as its longest line: no wrapping
+                    .textSelection(.enabled)
+                    .padding(.horizontal, Space.m).padding(.bottom, Space.s)
+            }
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(code.language.map { "\($0) code: \(text)" } ?? "Code: \(text)")
+            .accessibilityIdentifier("post-code")
         }
-        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(LookTrack(), in: shape)
         .overlay(shape.strokeBorder(LookEdge()))
@@ -164,9 +184,45 @@ struct PostCode: View {
         #if os(iOS)
         .background { CodeFrame.reader }                     // where it is, so a sideways drag here scrolls it
         #endif
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(code.language.map { "\($0) code: \(text)" } ?? "Code: \(text)")
-        .accessibilityIdentifier("post-code")
+    }
+}
+
+/// A code block's Copy (James, thread 649 [2994]; MB-207): the whole block, as written, to the
+/// clipboard; it says "Copied" for a moment.
+private struct CopyCode: View {
+    let text: String
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            #if os(iOS)
+            UIPasteboard.general.string = text
+            #else
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            #endif
+            copied = true
+            Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
+        } label: {
+            Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                .font(.caption2.weight(.semibold))
+                .padding(.horizontal, Space.s)
+                #if os(iOS)
+                .frame(minWidth: 44, minHeight: 30)
+                #else
+                .frame(minHeight: 24)
+                #endif
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(copied ? AnyShapeStyle(Tone.done) : AnyShapeStyle(.secondary))
+        #if os(macOS)
+        .hoverTarget()
+        .help("Copy the code")
+        #endif
+        .sensoryFeedback(.success, trigger: copied) { _, now in now }
+        .accessibilityLabel(copied ? "Copied" : "Copy code")
+        .accessibilityIdentifier("copy-code")
     }
 }
 

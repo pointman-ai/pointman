@@ -794,6 +794,14 @@ final class PostTableTests: XCTestCase {
         XCTAssertEqual(PostShape.shown(parts, folded: false).count, 3)
     }
 
+    /// A code block's header (its language and Copy, MB-207) takes a line of the fold.
+    func testFoldingCodeCountsItsHeader() {
+        let parts = PostSegments.split("Here:\n```swift\n" + (1...12).map { "let x\($0) = \($0)" }.joined(separator: "\n") + "\n```")
+        let shown = PostShape.shown(parts, folded: true, charsPerLine: 40)
+        XCTAssertEqual(shown.count, 2)
+        XCTAssertEqual(shown[1].lines, 5)              // 8 lines: the text, the header and padding, then 5 of code
+    }
+
     /// Both posts, light and dark, at 640 wide and at 380 (where the columns wrap).
     @MainActor func testRenderTables() throws {
         let model = AppModel()
@@ -2372,4 +2380,72 @@ enum PaneSamples {
         ("Architecture", "Boardsmith: nodes, cores and apps", "Fri"),
         ("Loft Renders", "Linux: WindowAngle is ready", "Fri"),
     ]
+}
+
+/// Code blocks in colour (Support/Syntax.swift; James, thread 649 [2994]; MB-208).
+final class SyntaxTests: XCTestCase {
+    private func kinds(_ code: String, _ language: Syntax.Language) -> [String: Syntax.Kind] {
+        let tokens = Syntax.tokens(code, language)
+        XCTAssertEqual(tokens.map(\.0).joined(), code, "the runs are the code exactly")
+        var out: [String: Syntax.Kind] = [:]
+        for (text, kind) in tokens where kind != .plain { out[text.trimmingCharacters(in: .whitespacesAndNewlines)] = kind }
+        return out
+    }
+
+    func testPython() {
+        let k = kinds("def load(path):  # read it\n    return open(path, \"r\").read() + 42\n", .python)
+        XCTAssertEqual(k["def"], .keyword)
+        XCTAssertEqual(k["load"], .function)
+        XCTAssertEqual(k["# read it"], .comment)
+        XCTAssertEqual(k["\"r\""], .string)
+        XCTAssertEqual(k["42"], .number)
+    }
+
+    func testSwiftAndRust() {
+        let swift = kinds("let model = AppModel() // one\nguard let x else { return }", .swift)
+        XCTAssertEqual(swift["AppModel"], .function)
+        XCTAssertEqual(swift["// one"], .comment)
+        XCTAssertEqual(swift["guard"], .keyword)
+        let rust = kinds("fn main() {\n    let mut v: Vec<u8> = Vec::new();\n}", .rust)
+        XCTAssertEqual(rust["fn"], .keyword)
+        XCTAssertEqual(rust["Vec"], .type)
+    }
+
+    func testDataFormats() {
+        let json = kinds(#"{"name": "GRAFANA_API_KEY", "n": 3, "on": true}"#, .json)
+        XCTAssertEqual(json[#""name""#], .key)
+        XCTAssertEqual(json[#""GRAFANA_API_KEY""#], .string)
+        XCTAssertEqual(json["true"], .keyword)
+        let toml = kinds("[behavior]\nclients = [\"claude\"] # only\n", .toml)
+        XCTAssertEqual(toml["[behavior]"], .type)
+        XCTAssertEqual(toml["clients"], .key)
+        XCTAssertEqual(toml["# only"], .comment)
+        let sql = kinds("SELECT id FROM secrets WHERE item = 'K' -- the latest", .sql)
+        XCTAssertEqual(sql["SELECT"], .keyword)
+        XCTAssertEqual(sql["'K'"], .string)
+        XCTAssertEqual(sql["-- the latest"], .comment)
+    }
+
+    func testDiffAndShell() {
+        let diff = Syntax.tokens("@@ -1,2 +1,2 @@\n-old\n+new\n same", .diff)
+        XCTAssertEqual(diff.map(\.1), [.key, .removed, .added, .plain])
+        let shell = kinds("export MB_DATA=/tmp/x  # here\necho \"$MB_DATA\"", .shell)
+        XCTAssertEqual(shell["export"], .keyword)
+        XCTAssertEqual(shell["# here"], .comment)
+    }
+
+    func testTheLanguage() {
+        XCTAssertEqual(Syntax.language("py"), .python)
+        XCTAssertEqual(Syntax.language("TSX"), .typescript)
+        XCTAssertNil(Syntax.language("brainfuck"))
+        XCTAssertEqual(Syntax.guess(#"{"a": 1, "b": [2]}"#), .json)
+        XCTAssertEqual(Syntax.guess("$ git status\nOn branch main"), .shell)
+        XCTAssertEqual(Syntax.guess("fn main() {\n    println!(\"hi\");\n}"), .rust)
+        XCTAssertEqual(Syntax.guess("diff --git a/x b/x\n@@ -1 +1 @@"), .diff)
+        XCTAssertEqual(Syntax.guess("def f():\n    pass"), .python)
+        XCTAssertNil(Syntax.guess("Just some words in a block."))
+        // a fence that names a language it doesn't know is left alone, not guessed at
+        XCTAssertNil(Syntax.attributed("def f(): pass", fence: "text", palette: .githubDark))
+        XCTAssertNotNil(Syntax.attributed("def f():\n    pass", fence: nil, palette: .githubDark))
+    }
 }

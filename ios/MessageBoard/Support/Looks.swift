@@ -407,6 +407,32 @@ struct LookPick: Hashable, Identifiable, RawRepresentable {
     var scheme: ColorScheme { look == .catppuccin ? flavour.scheme : look.scheme ?? .dark }
     var sky: Sky { Sky.of(scheme, look: look, flavour: flavour) }
     var hues: Hues { look == .catppuccin ? flavour.hues : look.hues }
+    /// How it colours code (MB-208): Dawn and Pulse take GitHub's, Catppuccin its own; the others are
+    /// drawn from their own hues.
+    var syntax: SyntaxPalette {
+        let c = Sky.hex
+        switch look {
+        case .automatic, .dawn: return .githubLight
+        case .pulse: return .githubDark
+        case .catppuccin: return .catppuccin(flavour)
+        case .dusk:
+            return SyntaxPalette(plain: c(0xEDE7F6), keyword: c(0xFF94C9), string: c(0x7FD8A4), number: c(0xFFA06E),
+                                 comment: c(0x9189B0), type: c(0xF4D58A), function: c(0xB7A1FF), key: c(0x7FB6FF),
+                                 added: c(0x7FD8A4), removed: c(0xFF6F8E))
+        case .aurora:
+            return SyntaxPalette(plain: c(0xE4EEF2), keyword: c(0x38C8E0), string: c(0x6EE07A), number: c(0xFFB46B),
+                                 comment: c(0x7F909E), type: c(0xF4D58A), function: c(0xA69CFF), key: c(0xFF9FC5),
+                                 added: c(0x6EE07A), removed: c(0xFF6B6B))
+        case .loft:
+            return SyntaxPalette(plain: c(0xF3EADB), keyword: c(0xE3B86A), string: c(0x9CD48A), number: c(0xFF9A6B),
+                                 comment: c(0x958676), type: c(0xC3AAFF), function: c(0x8FC1A9), key: c(0x7FA6D9),
+                                 added: c(0x9CD48A), removed: c(0xFF6F5E))
+        case .hackerman:                          // all terminal: greens, with amber strings and cyan numbers
+            return SyntaxPalette(plain: c(0x00FF41), keyword: c(0x9DFFB5), string: c(0xFFB000), number: c(0x2EE6D6),
+                                 comment: c(0x00A82B), type: c(0x7DFF9C), function: c(0xC8FFD4), key: c(0x2EE6D6),
+                                 added: c(0x00FF41), removed: c(0xFF3B3B))
+        }
+    }
 
     static let dayKey = "lookDay"
     static let nightKey = "lookNight"
@@ -433,6 +459,8 @@ struct LookPick: Hashable, Identifiable, RawRepresentable {
     private(set) var night = LookPick.night
     /// its colours: for Automatic, the day theme's in light and the night theme's in dark
     private(set) var hues = Hues.board
+    /// and how it colours code, the same way (MB-208)
+    private(set) var syntax = SyntaxPalette.adaptive(light: .githubLight, dark: .githubDark)
 
     @ObservationIgnored private var watching: NSObjectProtocol?
     @ObservationIgnored private var loaded = false
@@ -459,6 +487,7 @@ struct LookPick: Hashable, Identifiable, RawRepresentable {
         self.day = day
         self.night = night
         hues = look == .automatic ? .adaptive(light: day.hues, dark: night.hues) : LookPick(look, flavour).hues
+        syntax = look == .automatic ? .adaptive(light: day.syntax, dark: night.syntax) : LookPick(look, flavour).syntax
     }
 
     /// The theme showing in a colour scheme.
@@ -491,6 +520,8 @@ enum Catppuccin: String, CaseIterable, Identifiable {
     struct Palette {
         let crust, mantle, base, surface0, surface1, text, mauve, lavender, pink, peach, rosewater: Color
         let red, green, yellow, teal, blue, sky: Color
+        /// overlay 2: comments in code
+        var overlay: Color = .gray
     }
 
     var palette: Palette {
@@ -500,22 +531,22 @@ enum Catppuccin: String, CaseIterable, Identifiable {
             return Palette(crust: c(0xDCE0E8), mantle: c(0xE6E9EF), base: c(0xEFF1F5), surface0: c(0xCCD0DA), surface1: c(0xBCC0CC),
                            text: c(0x4C4F69), mauve: c(0x8839EF), lavender: c(0x7287FD), pink: c(0xEA76CB), peach: c(0xFE640B),
                            rosewater: c(0xDC8A78), red: c(0xD20F39), green: c(0x40A02B), yellow: c(0xDF8E1D), teal: c(0x179299),
-                           blue: c(0x1E66F5), sky: c(0x04A5E5))
+                           blue: c(0x1E66F5), sky: c(0x04A5E5), overlay: c(0x7C7F93))
         case .frappe:
             return Palette(crust: c(0x232634), mantle: c(0x292C3C), base: c(0x303446), surface0: c(0x414559), surface1: c(0x51576D),
                            text: c(0xC6D0F5), mauve: c(0xCA9EE6), lavender: c(0xBABBF1), pink: c(0xF4B8E4), peach: c(0xEF9F76),
                            rosewater: c(0xF2D5CF), red: c(0xE78284), green: c(0xA6D189), yellow: c(0xE5C890), teal: c(0x81C8BE),
-                           blue: c(0x8CAAEE), sky: c(0x99D1DB))
+                           blue: c(0x8CAAEE), sky: c(0x99D1DB), overlay: c(0x949CBB))
         case .macchiato:
             return Palette(crust: c(0x181926), mantle: c(0x1E2030), base: c(0x24273A), surface0: c(0x363A4F), surface1: c(0x494D64),
                            text: c(0xCAD3F5), mauve: c(0xC6A0F6), lavender: c(0xB7BDF8), pink: c(0xF5BDE6), peach: c(0xF5A97F),
                            rosewater: c(0xF4DBD6), red: c(0xED8796), green: c(0xA6DA95), yellow: c(0xEED49F), teal: c(0x8BD5CA),
-                           blue: c(0x8AADF4), sky: c(0x91D7E3))
+                           blue: c(0x8AADF4), sky: c(0x91D7E3), overlay: c(0x939AB7))
         case .mocha:
             return Palette(crust: c(0x11111B), mantle: c(0x181825), base: c(0x1E1E2E), surface0: c(0x313244), surface1: c(0x45475A),
                            text: c(0xCDD6F4), mauve: c(0xCBA6F7), lavender: c(0xB4BEFE), pink: c(0xF5C2E7), peach: c(0xFAB387),
                            rosewater: c(0xF5E0DC), red: c(0xF38BA8), green: c(0xA6E3A1), yellow: c(0xF9E2AF), teal: c(0x94E2D5),
-                           blue: c(0x89B4FA), sky: c(0x89DCEB))
+                           blue: c(0x89B4FA), sky: c(0x89DCEB), overlay: c(0x9399B2))
         }
     }
 
