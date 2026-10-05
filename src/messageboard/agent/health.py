@@ -460,10 +460,11 @@ class Health:
 
     def behavior_parts(self) -> list[dict]:
         """Behaviours (thread 2484): each one installed here, and each one a wake asked for that this
-        node hasn't got (not installed, or not allowed)."""
+        node hasn't got (not installed, or not allowed). Kind `behavior`, so the apps can offer them as
+        switches on an agent (loupe, MB-95); ids stay `extension/<id>`."""
         have, ok, out = installed(self.cfg.extensions_dir), allowed(), []
         for ext_id, m in have.items():
-            out.append(part(f"extension/{ext_id}", "extension", name=m.extension.name, version=m.extension.version,
+            out.append(part(f"extension/{ext_id}", "behavior", name=m.extension.name, version=m.extension.version,
                             state="ok" if ext_id in ok else "stopped",
                             why=None if ext_id in ok else f"not in extensions in {allow_file()}, so wakes leave it out"))
         asked: dict[str, list[str]] = {}
@@ -472,7 +473,7 @@ class Health:
                 asked.setdefault(ext_id, []).append(f"@{handle}")
         for ext_id, who in sorted(asked.items()):
             if ext_id not in have:
-                out.append(part(f"extension/{ext_id}", "extension", name=ext_id, state="failing", needs=["update"],
+                out.append(part(f"extension/{ext_id}", "behavior", name=ext_id, state="failing", needs=["update"],
                                 why=f"switched on for {', '.join(who)}, but not installed on {self.machine}"))
         return out
 

@@ -138,6 +138,7 @@ def test_node_health_lists_behaviours_and_the_ones_wakes_lack(node):
                               missing_behaviors=lambda: {"thumbs": ["youtube"], "editor": ["youtube", "careful"]})
     parts = {p["id"]: p for p in health.Health.behavior_parts(h)}
     assert parts["extension/karpathy"]["state"] == "ok" and parts["extension/karpathy"]["version"] == "0.1.0"
+    assert {p["kind"] for p in parts.values()} == {"behavior"}         # the apps offer these as switches
     assert parts["extension/careful"]["state"] == "stopped" and "node-allow.toml" in parts["extension/careful"]["why"]
     assert parts["extension/youtube"]["state"] == "failing" and parts["extension/youtube"]["needs"] == ["update"]
     assert parts["extension/youtube"]["why"] == "switched on for @editor, @thumbs, but not installed on studio"

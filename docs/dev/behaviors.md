@@ -76,7 +76,8 @@ who installs it (patchbay, [2512]):
 
 On the node (`agent/behaviors.py`): a behaviour is added only if it's installed under the node's
 extensions folder and named in `node-allow.toml`'s `extensions`. Node health lists each one as
-`extension/<id>` with its version: ok when allowed, stopped when it isn't, and failing for one a
+`extension/<id>`, kind `behavior` (so the apps can offer it as a switch on an agent, MB-95), with its
+version: ok when allowed, stopped when it isn't, and failing for one a
 wake asked for that isn't installed ("switched on for @thumbs, but not installed on studio"). A node
 whose core doesn't send `behaviors` yet uses `wake.toml`'s.
 
