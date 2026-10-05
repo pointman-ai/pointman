@@ -5,9 +5,10 @@ import SwiftUI
 //
 //   Dawn    by day: Oura in daylight. Sand and cream under a soft sunrise (lilac, peach, gold).
 //   Pulse   by night: a calm night sky, ink blue to near black, with glass on it.
-//   Dusk    earned with 7 days in a row on the board: the hour after sunset, plum and rose to indigo.
-//   Aurora  earned with 30 days on the board: northern lights over a dark sky.
-//   Loft    earned with 50 decisions answered: a lamp-lit studio, walnut and amber.
+//   Dusk    earned with 7 days in a row on the board: the hour after sunset, plum and rose to indigo;
+//           a rose accent.
+//   Aurora  earned with 30 days on the board: northern lights over a dark sky; a teal accent.
+//   Loft    earned with 50 decisions answered: a lamp-lit studio, walnut and amber; a brass accent.
 //   Hackerman  green code on a black screen, the Matrix's: monospaced type, the code falling behind
 //              Today (James, thread 649 [2168]).
 //   Catppuccin the soothing pastel palette (James, [2171]), in its four flavours: Latte is light,
@@ -17,7 +18,7 @@ import SwiftUI
 // light one) and a night theme (any dark one) picked in Settings › Theme (James, 649 [2234]); or
 // Settings › Theme picks one for good. Each theme sets the whole palette (Hues: accent, highlight,
 // alert, warm, done; [2231], [2233]), and colours keep their meanings (Tokens.swift): alert is a red,
-// warm an orange, done a green, in the theme's shade.
+// warm an orange, done a green, in the theme's shade. Dawn and Pulse's accent is Ink, no colour ([2305]).
 // What earns a theme is counted by core (GET /v1/me/progress); once earned, it stays. Shared with the Mac.
 
 enum Look: String, CaseIterable, Identifiable {
@@ -67,22 +68,23 @@ enum Look: String, CaseIterable, Identifiable {
         switch self {
         case .automatic, .dawn, .pulse:
             return .board
-        // Dusk, Aurora and Loft keep their violets as designed (warmer by dusk, cooler by the aurora)
+        // Dusk, Aurora and Loft each take a hue from their sky (James, 649 [2311]): Dusk's rose, Aurora's
+        // teal, Loft's brass lamp; their violets as designed pick things out
         case .dusk:
-            return Hues(accent: c(0xB7A1FF), highlight: c(0xE9A6D6), alert: c(0xFF5C6A), warm: c(0xFFA06E),
-                        done: c(0x7FD8A4), ink: c(0x0B0A1C),
-                        series: [c(0xB7A1FF), c(0xFF8FB8), c(0xFFA06E), c(0x7FB6FF), c(0xF4D58A), c(0x7FD8A4)])
+            return Hues(accent: c(0xFF94C9), highlight: c(0xB7A1FF), alert: c(0xFF4F4F), warm: c(0xFFA06E),
+                        done: c(0x7FD8A4), ink: c(0x0B0A1C), alertInk: c(0x0B0A1C),
+                        series: [c(0xFF94C9), c(0xB7A1FF), c(0xFFA06E), c(0x7FB6FF), c(0xF4D58A), c(0x7FD8A4)])
         case .aurora:
-            return Hues(accent: c(0xA69CFF), highlight: c(0x3CC8D0), alert: c(0xFF6B6B), warm: c(0xFFB46B),
-                        done: c(0x4FE0A8), ink: c(0x030608),
-                        series: [c(0xA69CFF), c(0x4FE0A8), c(0x3CC8D0), c(0xFF9FC5), c(0xF4D58A), c(0x7FB6FF)])
+            return Hues(accent: c(0x38C8E0), highlight: c(0xA69CFF), alert: c(0xFF6B6B), warm: c(0xFFB46B),
+                        done: c(0x6EE07A), ink: c(0x030608), alertInk: c(0x030608),
+                        series: [c(0x38C8E0), c(0x6EE07A), c(0xA69CFF), c(0xFF9FC5), c(0xF4D58A), c(0x4FE0A8)])
         case .loft:
-            return Hues(accent: c(0xC3AAFF), highlight: c(0xF2C27A), alert: c(0xFF5F57), warm: c(0xFF8A3D),
-                        done: c(0x9CD48A), ink: c(0x140E0A),
-                        series: [c(0xC3AAFF), c(0xF2B45A), c(0xE07A5F), c(0x8FC1A9), c(0x7FA6D9), c(0xE3CFA8)])
+            return Hues(accent: c(0xE3B86A), highlight: c(0xC3AAFF), alert: c(0xFF4F4F), warm: c(0xFF7A45),
+                        done: c(0x9CD48A), ink: c(0x140E0A), alertInk: c(0x140E0A),
+                        series: [c(0xE3B86A), c(0xC3AAFF), c(0xE07A5F), c(0x8FC1A9), c(0x7FA6D9), c(0xF3EADB)])
         case .hackerman:                          // a terminal's: phosphor green, amber, red, and cyan for done
             return Hues(accent: c(0x00FF41), highlight: c(0x00FF41), alert: c(0xFF3B3B), warm: c(0xFFB000),
-                        done: c(0x2EE6D6), ink: .black,
+                        done: c(0x2EE6D6), ink: .black, alertInk: .black,
                         series: [c(0x00FF41), c(0x00B32C), c(0x9DFFB5), c(0x2EE6D6), c(0xFFB000), c(0x007A1F)])
         case .catppuccin:
             return Catppuccin.mocha.hues
@@ -336,21 +338,27 @@ struct Hues {
     var warm: Color = .orange
     /// done, or here now
     var done: Color = .green
-    /// text and icons on a badge filled with one of these (white on the board's own; dark on pastels and neon)
+    /// text and icons on the accent (a count badge, a button): the board's own is Ink's opposite; dark on
+    /// pastels and neon
     var ink: Color = .white
+    /// and on the alert (an "@2" badge)
+    var alertInk: Color = .white
     /// a chart's series, in order (valence aside: done for positive, alert for negative)
     var series: [Color]
 
-    /// The board's own, for Dawn and Pulse: the app's accent (Assets' AccentColor) and the system's colours.
-    static let board = Hues(accent: Color("AccentColor"), highlight: Color("AccentColor"),
-                            series: [Color("AccentColor"), .teal, .orange, .pink, .blue, .yellow, .mint, .brown])
+    /// The board's own, for Dawn and Pulse: Ink, no colour (James, 649 [2305], from the options in [2303]),
+    /// so only red, orange and green stand out; and the system's colours.
+    static let board = Hues(accent: inkAccent, highlight: inkAccent, ink: .adaptive(light: .white, dark: Sky.hex(0x1C1C1E)),
+                            series: [inkAccent, .teal, .orange, .pink, .blue, .yellow, .mint, .brown])
+    /// Ink: near black by day, near white by night (Assets' AccentColor too, for what the system draws).
+    static let inkAccent = Color.adaptive(light: Sky.hex(0x1C1C1E), dark: Sky.hex(0xF2F2F7))
 
     /// One set in light and another in dark (Automatic's day and night themes).
     static func adaptive(light: Hues, dark: Hues) -> Hues {
         let a = Color.adaptive
         return Hues(accent: a(light.accent, dark.accent), highlight: a(light.highlight, dark.highlight),
                     alert: a(light.alert, dark.alert), warm: a(light.warm, dark.warm), done: a(light.done, dark.done),
-                    ink: a(light.ink, dark.ink),
+                    ink: a(light.ink, dark.ink), alertInk: a(light.alertInk, dark.alertInk),
                     series: (0..<max(light.series.count, dark.series.count)).map {
                         a(light.series[$0 % light.series.count], dark.series[$0 % dark.series.count])
                     })
@@ -514,7 +522,7 @@ enum Catppuccin: String, CaseIterable, Identifiable {
     /// Catppuccin's own roles: mauve accent, lavender highlight, red, peach and green; text on them in base.
     var hues: Hues {
         let p = palette
-        return Hues(accent: p.mauve, highlight: p.lavender, alert: p.red, warm: p.peach, done: p.green, ink: p.base,
+        return Hues(accent: p.mauve, highlight: p.lavender, alert: p.red, warm: p.peach, done: p.green, ink: p.base, alertInk: p.base,
                     series: [p.mauve, p.blue, p.teal, p.peach, p.pink, p.yellow, p.green, p.sky])
     }
 }

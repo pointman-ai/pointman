@@ -533,7 +533,7 @@ private struct PaletteSheet: View {
                 }
                 .font(.subheadline)
                 HStack(spacing: Space.m) {
-                    Button("Send") {}.buttonStyle(.borderedProminent)
+                    Button("Send") {}.buttonStyle(.borderedProminent).foregroundStyle(Tone.ink)
                     Button("Retry") {}.buttonStyle(.bordered)
                 }
                 ForEach(Array(charts.enumerated()), id: \.offset) { _, spec in ChartCard(spec: spec, height: 150) }

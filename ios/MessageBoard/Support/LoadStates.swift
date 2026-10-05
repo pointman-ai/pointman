@@ -82,7 +82,7 @@ struct LoadFailedView: View {
             } label: {
                 if trying { ProgressView() } else { Text("Try Again") }
             }
-            .buttonStyle(.borderedProminent).clickable()
+            .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink).clickable()
             .disabled(trying)
             .padding(.top, Space.xs)
         }

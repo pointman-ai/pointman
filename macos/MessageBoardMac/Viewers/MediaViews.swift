@@ -131,7 +131,7 @@ struct PinnedImage: View {
     }
 
     private func pin(_ label: String, resolved: Bool) -> some View {
-        Text(label).font(.caption2.weight(.bold)).foregroundStyle(.white)
+        Text(label).font(.caption2.weight(.bold)).foregroundStyle(Tone.ink)
             .frame(width: 22, height: 22)
             .background(resolved ? Tone.done : Tone.new, in: Circle())
             .overlay(Circle().stroke(.white, lineWidth: 2))

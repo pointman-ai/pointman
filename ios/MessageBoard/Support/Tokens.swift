@@ -21,8 +21,10 @@ enum Tone {
     static var warm: Color { ActiveLook.shared.hues.warm }
     static var done: Color { ActiveLook.shared.hues.done }
     static var highlight: Color { ActiveLook.shared.hues.highlight }
-    /// text and icons on a badge filled with one of the above
+    /// text and icons on a fill of the accent (Ink's is white on black by day, black on white by night)
     static var ink: Color { ActiveLook.shared.hues.ink }
+    /// and on a fill of red
+    static var alertInk: Color { ActiveLook.shared.hues.alertInk }
 }
 
 enum Radius {
@@ -53,7 +55,7 @@ enum Fill {
     static let chip = 0.15
 }
 
-/// The one count badge: the theme's ink (white, or dark on pastels) on a capsule. Red when it's yours
+/// The one count badge: the theme's ink on a capsule (white on red, mostly). Red when it's yours
 /// to see to ("@2" mentions of you, what needs you), else the accent for what's new ("3", "3 new").
 struct CountBadge: View {
     let text: String
@@ -62,7 +64,7 @@ struct CountBadge: View {
 
     var body: some View {
         Text(text)
-            .font(.caption2.weight(.bold).monospacedDigit()).foregroundStyle(Tone.ink)
+            .font(.caption2.weight(.bold).monospacedDigit()).foregroundStyle(tone == Tone.needsYou ? Tone.alertInk : Tone.ink)
             .padding(.horizontal, 6).padding(.vertical, 2)
             .background(tone, in: Capsule())
             .fixedSize()

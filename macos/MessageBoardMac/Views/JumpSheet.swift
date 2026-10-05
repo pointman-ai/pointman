@@ -289,9 +289,9 @@ struct JumpRow: View {
                 }
             }
             Spacer(minLength: 8)
-            if on { Text("↵").font(.callout.weight(.semibold)).foregroundStyle(.white.opacity(0.8)) }
+            if on { Text("↵").font(.callout.weight(.semibold)).foregroundStyle(Tone.ink.opacity(0.8)) }
         }
-        .foregroundStyle(on ? .white : .primary)
+        .foregroundStyle(on ? Tone.ink : .primary)
         .padding(.horizontal, 10).padding(.vertical, 7)
         .background(on ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 7))
     }

@@ -98,7 +98,7 @@ struct JumpToLatestButton: View {
             }
             .font(.subheadline.weight(.semibold))
             .padding(.horizontal, unseen > 0 ? 14 : 10).padding(.vertical, 9)
-            .foregroundStyle(unseen > 0 ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+            .foregroundStyle(unseen > 0 ? AnyShapeStyle(Tone.ink) : AnyShapeStyle(.primary))
             .background {
                 if unseen > 0 { Capsule().fill(Color.accentColor) } else { Capsule().fill(.regularMaterial) }
             }

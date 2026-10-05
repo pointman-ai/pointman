@@ -46,7 +46,11 @@ theme (any light one) and a night theme (any dark one), picked in Settings › T
 Theme picks one for good.
 
 Each theme sets its sky, its surfaces and its palette (`Hues`: accent, highlight, alert, warm,
-done, the ink on a filled badge, and a chart's series; [2231], [2233]). `Tone` reads the palette of
+done, the ink on a filled badge, and a chart's series; [2231], [2233]). Dawn and Pulse's accent is
+**Ink**, no colour: near black by day, near white by night ([2305]), so only red, orange and green
+stand out. Dusk's is rose, Aurora's teal, Loft's brass ([2311]), Hackerman's phosphor green and
+Catppuccin's its mauve. On a fill of the accent, text is `Tone.ink` (`.foregroundStyle(Tone.ink)` on
+a `.borderedProminent` button, or Ink's white label vanishes on Pulse's white). `Tone` reads the palette of
 the theme in use, and `.lookScheme()` makes its accent the tint and `Color.accentColor`. Colours keep
 their meanings above in every theme: alert is always a red, warm an orange, done a green (Hackerman's
 is a terminal's cyan, as its accent is green).

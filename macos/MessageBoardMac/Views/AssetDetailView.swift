@@ -265,7 +265,7 @@ struct AssetDetailView: View {
                 } label: {
                     if sending { ProgressView().controlSize(.small) } else { Text("Add Note") }
                 }
-                .buttonStyle(.borderedProminent).controlSize(.small)
+                .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink).controlSize(.small)
                 .disabled(!canSendNote)
             }
         }
@@ -537,7 +537,7 @@ struct NoteRow: View {
                         .help("Play from here")
                     }
                     if let pinIndex {
-                        Text("\(pinIndex)").font(.caption2.bold()).foregroundStyle(.white)
+                        Text("\(pinIndex)").font(.caption2.bold()).foregroundStyle(Tone.ink)
                             .frame(width: 18, height: 18).background(Color.accentColor, in: Circle())
                     }
                     if let otherVersion { Text("v\(otherVersion)").font(.caption2).foregroundStyle(.secondary) }

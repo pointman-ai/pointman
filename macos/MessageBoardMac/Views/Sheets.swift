@@ -74,7 +74,7 @@ struct NewThreadSheet: View {
                 if posting { ProgressView().controlSize(.small).accessibilityLabel("Posting") }
                 Button(posting ? "Posting…" : "Post") { Task { await post() } }
                     .keyboardShortcut(.return, modifiers: .command)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink)
                     .disabled(!canPost)
                     .help("Post (⌘Return)")
             }

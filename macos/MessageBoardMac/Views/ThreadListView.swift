@@ -94,7 +94,7 @@ struct ThreadListView: View {
                     Text("Start one: give it a title, say what it's about, drop in files.")
                 } actions: {
                     Button("Start a Thread") { NotificationCenter.default.post(name: .newThread, object: nil) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink)
                 }
             } else if threads.isEmpty {
                 if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }

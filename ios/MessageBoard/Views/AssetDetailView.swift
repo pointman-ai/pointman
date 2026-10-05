@@ -190,7 +190,7 @@ struct AssetDetailView: View {
                                 }
                                 .padding(.horizontal, 10).padding(.vertical, 5)
                                 .background(on ? Color.accentColor : Color.secondary.opacity(0.15), in: Capsule())
-                                .foregroundStyle(on ? Color.white : Color.primary)
+                                .foregroundStyle(on ? Tone.ink : Color.primary)
                             }
                             .buttonStyle(.plain)
                         }
@@ -284,7 +284,7 @@ struct AssetDetailView: View {
                 } label: {
                     if sending { ProgressView() } else { Label("Add", systemImage: "arrow.up.circle.fill") }
                 }
-                .buttonStyle(.borderedProminent).controlSize(.small)
+                .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink).controlSize(.small)
                 .accessibilityIdentifier("note-add")
                 .disabled(noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
             }
@@ -562,7 +562,7 @@ struct NoteRow: View {
                         .buttonStyle(.plain).foregroundStyle(.tint)
                     }
                     if let pinIndex {
-                        Text("\(pinIndex)").font(.caption2.bold()).foregroundStyle(.white)
+                        Text("\(pinIndex)").font(.caption2.bold()).foregroundStyle(Tone.ink)
                             .frame(width: 18, height: 18).background(Color.accentColor, in: Circle())
                     }
                     if let otherVersion { Text("v\(otherVersion)").font(.caption2).foregroundStyle(.secondary) }

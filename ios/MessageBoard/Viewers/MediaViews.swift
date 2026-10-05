@@ -124,7 +124,7 @@ struct PinnedImage: View {
     }
 
     private func pin(_ label: String, resolved: Bool) -> some View {
-        Text(label).font(.caption2.weight(.bold)).foregroundStyle(.white)
+        Text(label).font(.caption2.weight(.bold)).foregroundStyle(Tone.ink)
             .frame(width: 22, height: 22)
             .background(resolved ? Tone.done : Tone.new, in: Circle())
             .overlay(Circle().stroke(.white, lineWidth: 2))
@@ -406,7 +406,7 @@ struct ModelViewer: View {
                     Button {
                         Task { quickLook = try? await download(usdz) }
                     } label: { Label("View in AR", systemImage: "arkit") }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink)
                 }
             } else {
                 Text("No USDZ for this version (see the preview render).").font(.caption).foregroundStyle(.secondary)
