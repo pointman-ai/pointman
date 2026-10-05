@@ -98,17 +98,17 @@ struct TodayRing: View {
 
     var body: some View {
         VStack(spacing: Space.xs) {
-            ZStack {
-                Circle().strokeBorder(LookTrack(), lineWidth: Self.line)
-                Circle().inset(by: Self.line / 2).trim(from: 0, to: max(0.001, min(1, fill)))
-                    .stroke(tone, style: StrokeStyle(lineWidth: Self.line, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                (Text("\(value)") + Text(of.map { "/\($0)" } ?? "").font(.system(.title3, design: .rounded)).foregroundStyle(.secondary))
-                    .font(.system(size: 40, weight: .light, design: .rounded).monospacedDigit())
-                    .minimumScaleFactor(0.5).lineLimit(1).padding(Space.m + Self.line / 2)
+            RingSquare(most: ringSize) {
+                ZStack {
+                    Circle().strokeBorder(LookTrack(), lineWidth: Self.line)
+                    Circle().inset(by: Self.line / 2).trim(from: 0, to: max(0.001, min(1, fill)))
+                        .stroke(tone, style: StrokeStyle(lineWidth: Self.line, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    (Text("\(value)") + Text(of.map { "/\($0)" } ?? "").font(.system(.title3, design: .rounded)).foregroundStyle(.secondary))
+                        .font(.system(size: 40, weight: .light, design: .rounded).monospacedDigit())
+                        .minimumScaleFactor(0.5).lineLimit(1).padding(Space.m + Self.line / 2)
+                }
             }
-            .aspectRatio(1, contentMode: .fit)
-            .frame(maxWidth: ringSize)
             VStack(spacing: 2) {
                 Text(title).font(.subheadline.weight(.semibold)).multilineTextAlignment(.center)
                 Text(detail).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -122,6 +122,25 @@ struct TodayRing: View {
     static let line: CGFloat = 7
     /// across the ring's outer edge at most: a 92 pt circle and its line, as on the iPhone
     private var ringSize: CGFloat { (typeSize.isAccessibilitySize ? 120 : 92) + Self.line }
+}
+
+/// A ring's square: as wide as its cell allows, up to `most`, and as tall as it is wide whatever height
+/// it's offered. (With `.aspectRatio(1, contentMode: .fit)` the ring shrank when offered less height, so
+/// the stack treated the row as one to squeeze, and the card under it lost its second line.)
+private struct RingSquare: Layout {
+    let most: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let side = min(proposal.width ?? most, most)
+        return CGSize(width: side, height: side)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for view in subviews {
+            view.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center,
+                       proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+        }
+    }
 }
 
 struct TodayView: View {
