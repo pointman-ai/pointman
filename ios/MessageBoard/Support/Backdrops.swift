@@ -26,8 +26,8 @@ enum Backdrop {
 }
 
 extension Look {
-    /// The theme that's showing: Automatic is Dawn in light and Pulse in dark.
-    func resolved(_ scheme: ColorScheme) -> Look { self == .automatic ? (scheme == .dark ? .pulse : .dawn) : self }
+    /// The theme that's showing: Automatic is its day theme in light and its night theme in dark.
+    func resolved(_ scheme: ColorScheme) -> Look { self == .automatic ? ActiveLook.shared.shown(scheme).look : self }
 
     /// Its scene's name.
     var sceneName: String {
@@ -99,7 +99,7 @@ struct ThemeScene: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let p = ScenePalette.of(theme, flavour: flavour.resolved(scheme))
+        let p = ScenePalette.of(theme, flavour: flavour)
         Canvas { ctx, size in
             let w = size.width, h = size.height
             ctx.fill(Path(CGRect(origin: .zero, size: size)),
@@ -285,15 +285,17 @@ struct Seeded {
     }
 }
 
-/// Settings › Theme › Background, for the theme in use: its scene, on or off. With Automatic,
-/// Dawn's and Pulse's switch together, so it doesn't change with the time of day.
+/// Settings › Theme › Background, for the theme in use: its scene, on or off. With Automatic, the
+/// day theme's and the night theme's switch together, so it doesn't change with the time of day.
 struct BackdropPicker: View {
     @AppStorage(Look.key) private var look = Look.automatic
+    @AppStorage(LookPick.dayKey) private var day = LookPick.day
+    @AppStorage(LookPick.nightKey) private var night = LookPick.night
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let theme = look.resolved(scheme)
-        BackdropSwitch(theme: theme, together: look == .automatic ? [.dawn, .pulse] : [theme]).id(theme)
+        let theme = look == .automatic ? (scheme == .dark ? night : day).look : look
+        BackdropSwitch(theme: theme, together: look == .automatic ? [day.look, night.look] : [theme]).id(theme)
     }
 }
 

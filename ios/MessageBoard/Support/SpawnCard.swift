@@ -70,7 +70,7 @@ struct SpawnCard: View {
                     Text(task).font(.caption).lineLimit(3).padding(.top, 2)
                 }
                 if let note = info.note, !note.isEmpty {
-                    Text(note).font(.caption).foregroundStyle(.orange)
+                    Text(note).font(.caption).foregroundStyle(Tone.warm)
                 }
             }
             Spacer(minLength: 0)

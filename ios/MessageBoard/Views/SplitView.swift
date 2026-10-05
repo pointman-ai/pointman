@@ -131,7 +131,7 @@ struct RouteLink<Label: View>: View {
                 label.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .listRowBackground(model.isOpen(route) ? Color.accentColor.opacity(Fill.chip) : nil)
+            .listRowBackground(model.isOpen(route) ? Tone.highlight.opacity(Fill.chip) : nil)
         } else {
             NavigationLink(value: route) { label }
         }

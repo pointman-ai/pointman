@@ -49,7 +49,7 @@ struct PairingView: View {
                     .disabled(URL(string: server) == nil || token.isEmpty || busy)
                 }
                 if let error {
-                    Section { Text(error).foregroundStyle(.red) }
+                    Section { Text(error).foregroundStyle(Tone.needsYou) }
                 }
             }
             .navigationTitle("Message Board")
@@ -112,7 +112,7 @@ struct ConfirmPairingView: View {
                 if model.isPaired {
                     Section { Text("This replaces the current connection.").foregroundStyle(.secondary) }
                 }
-                if let error { Section { Text(error).foregroundStyle(.red) } }
+                if let error { Section { Text(error).foregroundStyle(Tone.needsYou) } }
             }
             .navigationTitle("Connect to server?")
             .navigationBarTitleDisplayMode(.inline)

@@ -15,6 +15,10 @@ compile it.
 | Accent (`Tone.new`, `Tone.working`) | new, or at work | `CountBadge` "3" or "3 new"; `UnreadDot`; links; agents working; the "N new" line |
 | Orange (`Tone.warm`) | a decision, or a run past its estimate | decision cards, "Recommended", "running long" |
 | Green (`Tone.done`) | done, or here now | answered decisions, ✅ result cards, agents online |
+| Highlight (`Tone.highlight`) | picked out | an open row, the post you jumped to, a word you searched for |
+
+Each comes in the theme's own shade (below), so use `Tone`, never `.red`, `.green`, `.orange` or
+`Color.accentColor` for these meanings.
 
 - **Badges:** `CountBadge` only: white text on a capsule. There's no grey count badge.
 - **Unread:** `UnreadDot` in a row, `CountBadge` for a count, bold titles. Nothing else.
@@ -32,13 +36,20 @@ compile it.
   and glows for a moment; at the newest post, the thread follows new posts down. With Reduce
   Motion, fades only.
 
-## Two themes: Dawn by day, Pulse by night
+## Themes: each sets the whole palette
 
 The apps' themes ("looks" in the code) come from `ios/MessageBoard/Support/Looks.swift` (James, thread 649 [1987];
 designed in Open Design, [1971]-[1983]). **Dawn** is light: sand and cream under a soft sunrise.
-**Pulse** is dark: a calm night sky, ink blue to near black. Automatic follows the system's light
-and dark; Settings › Theme picks one. Colours keep their meanings above; only the sky and
-the surfaces change.
+**Pulse** is dark: a calm night sky, ink blue to near black. Dusk, Aurora, Loft, Hackerman and
+Catppuccin's four flavours join them. Automatic follows the system's light and dark with a day
+theme (any light one) and a night theme (any dark one), picked in Settings › Theme; or Settings ›
+Theme picks one for good.
+
+Each theme sets its sky, its surfaces and its palette (`Hues`: accent, highlight, alert, warm,
+done, the ink on a filled badge, and a chart's series; [2231], [2233]). `Tone` reads the palette of
+the theme in use, and `.lookScheme()` makes its accent the tint and `Color.accentColor`. Colours keep
+their meanings above in every theme: alert is always a red, warm an orange, done a green (Hackerman's
+is a terminal's cyan, as its accent is green).
 
 - **A screen on the sky:** `.lookSky()` on its List or ScrollView. In a plain list, rows get
   `.listRowBackground(Color.clear)` (or their selected tint), never the system's.

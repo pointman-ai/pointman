@@ -548,7 +548,7 @@ struct NoteRow: View {
         HStack(alignment: .top, spacing: 10) {
             Button(action: onToggle) {
                 Image(systemName: note.resolved ? "checkmark.circle.fill" : "circle")
-                    .font(.title3).foregroundStyle(note.resolved ? Color.green : Color.secondary)
+                    .font(.title3).foregroundStyle(note.resolved ? Tone.done : Color.secondary)
             }
             .buttonStyle(.plain)
             VStack(alignment: .leading, spacing: 4) {
@@ -602,7 +602,7 @@ struct SyncBadge: View {
             if note.markerFrame != nil {
                 Label("Marker in Resolve", systemImage: "bookmark.fill").font(.caption2).foregroundStyle(.purple)
             } else if note.syncInfo?["marker"]?.string == "failed" {
-                Label("Marker failed", systemImage: "exclamationmark.triangle").font(.caption2).foregroundStyle(.orange)
+                Label("Marker failed", systemImage: "exclamationmark.triangle").font(.caption2).foregroundStyle(Tone.warm)
             } else {
                 Label("On the Mac", systemImage: "checkmark.circle").font(.caption2).foregroundStyle(.secondary)
             }

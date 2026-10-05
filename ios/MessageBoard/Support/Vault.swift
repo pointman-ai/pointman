@@ -23,7 +23,7 @@ struct VaultSection: View {
                         }
                         Spacer()
                         if item.expired {
-                            Text("Expired").font(.caption).foregroundStyle(.orange)
+                            Text("Expired").font(.caption).foregroundStyle(Tone.warm)
                         } else if let v = item.version {
                             Text("v\(v)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         }
@@ -34,7 +34,7 @@ struct VaultSection: View {
                 .accessibilityIdentifier("vault-\(item.name)")
             }
             if let problem {
-                Text(problem).font(.caption).foregroundStyle(.red)
+                Text(problem).font(.caption).foregroundStyle(Tone.needsYou)
             }
         } header: {
             Text("Vault")
@@ -125,7 +125,7 @@ struct VaultItemSheet: View {
                     ProgressView()
                 }
                 if let problem {
-                    Text(problem).font(.caption).foregroundStyle(.red)
+                    Text(problem).font(.caption).foregroundStyle(Tone.needsYou)
                 }
             }
             .formStyle(.grouped)

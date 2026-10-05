@@ -132,7 +132,7 @@ struct NewChannelSheet: View {
                     .autocorrectionDisabled()
                 TextField("Topic", text: $topic, prompt: Text("What it's for (optional)"))
             }
-            if let error { Text(error).foregroundStyle(.red).font(.callout) }
+            if let error { Text(error).foregroundStyle(Tone.needsYou).font(.callout) }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)

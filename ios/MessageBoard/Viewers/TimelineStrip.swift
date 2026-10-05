@@ -51,7 +51,7 @@ struct TimelineStrip: View {
         for n in notes {
             guard let t = n.timecode else { continue }
             let px = CGFloat(t / meta.duration) * size.width
-            ctx.fill(Path(ellipseIn: CGRect(x: px - 3, y: 12, width: 6, height: 6)), with: .color(n.resolved ? .green : .yellow))
+            ctx.fill(Path(ellipseIn: CGRect(x: px - 3, y: 12, width: 6, height: 6)), with: .color(n.resolved ? Tone.done : .yellow))
         }
         // tracks
         var y: CGFloat = 22

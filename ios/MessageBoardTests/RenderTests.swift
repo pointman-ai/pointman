@@ -241,7 +241,6 @@ final class RenderTests: XCTestCase {
         }
     }
 
-    /// Settings › Theme: every theme's swatch, the one picked, and the ones you unlock with how far you are.
     /// Catppuccin (649 [2171]) in its four flavours, with its scene on.
     func testRenderCatppuccin() throws {
         let defaults = UserDefaults.standard
@@ -249,16 +248,73 @@ final class RenderTests: XCTestCase {
         defaults.set(true, forKey: "backgroundMigrated")
         defaults.set(true, forKey: Backdrop.key(.catppuccin))
         let state = TodayState(machinesOnline: 2, machines: 2)
-        for flavour in [Catppuccin.latte, .frappe, .macchiato, .mocha] {
-            let page = VStack(alignment: .leading, spacing: 0) {
-                Text("Today").font(.largeTitle.bold()).padding(.horizontal, Space.l).padding(.top, 62)
-                TodayContent(state: state, loaded: true, open: { _ in })
+        for flavour in Catppuccin.allCases {
+            let pick = LookPick(.catppuccin, flavour)
+            try showing(pick) {
+                let page = VStack(alignment: .leading, spacing: 0) {
+                    Text("Today").font(.largeTitle.bold()).padding(.horizontal, Space.l).padding(.top, 62)
+                    TodayContent(state: state, loaded: true, open: { _ in })
+                }
+                    .frame(maxHeight: .infinity, alignment: .top).frame(height: 852)
+                    .background { TodayBackdrop() }.background { SkyBackground() }
+                    .lookPalette(pick)
+                try render("catppuccin-\(flavour.rawValue)", page, looks: [(pick.scheme, .large)])
             }
-                .frame(maxHeight: .infinity, alignment: .top).frame(height: 852)
-                .background { TodayBackdrop() }.background { SkyBackground() }
-                .tint(flavour.accent)
-                .environment(\.look, .catppuccin).environment(\.flavour, flavour)
-            try render("catppuccin-\(flavour.rawValue)", page, looks: [(flavour == .latte ? .light : .dark, .large)])
+        }
+    }
+
+    /// With a theme in use, as Settings › Theme sets it (Tone reads its colours from there).
+    private func showing(_ pick: LookPick, automatic: Bool = false, _ body: () throws -> Void) rethrows {
+        let defaults = UserDefaults.standard
+        defer {
+            for key in [Look.key, Catppuccin.key, LookPick.dayKey, LookPick.nightKey] { defaults.removeObject(forKey: key) }
+            ActiveLook.shared.reload()
+        }
+        defaults.set(automatic ? Look.automatic.rawValue : pick.look.rawValue, forKey: Look.key)
+        defaults.set(pick.flavour.rawValue, forKey: Catppuccin.key)
+        if automatic { defaults.set(pick.rawValue, forKey: pick.scheme == .dark ? LookPick.nightKey : LookPick.dayKey) }
+        ActiveLook.shared.reload()
+        try body()
+    }
+
+    /// Every theme's whole palette (649 [2231], [2233], [2246]): Today's rings, count badges and dots,
+    /// an open row, the status cards, a failure, controls and charts, on its sky, in the colour scheme it
+    /// shows in. Automatic: Dawn by day, Pulse by night, then Latte by day and Hackerman by night.
+    func testRenderPalettes() throws {
+        let url = try XCTUnwrap(Bundle(for: RenderTests.self).url(forResource: "chart-specs", withExtension: "json"))
+        let specs = try JSONDecoder().decode([ChartSpec].self, from: Data(contentsOf: url))
+        func run(_ id: Int, _ handle: String, _ status: String) throws -> AgentRun {
+            try decode(AgentRun.self, ["id": id, "handle": handle, "name": handle.capitalized, "status": status, "started_at": now - 600])
+        }
+        let needs = try [decode(NeedsYouItem.self, ["kind": "question",
+                                                   "message": message(1202, by: shipwright, "@james which accent?", ago: 600),
+                                                   "thread": ["id": 649, "title": "UI/UX"],
+                                                   "channel": ["id": 3, "name": "board-eng", "kind": "channel"]])]
+        let working = try [run(1, "shipwright", "running"), run(2, "palette", "running")]
+        let state = TodayState(needs: needs, working: working, today: working + [try run(3, "loupe", "done")],
+                               machinesOnline: 1, machines: 2)
+        var picks = LookPick.days.map { ($0, false) } + LookPick.nights.map { ($0, false) }
+        picks += [(LookPick.day, true), (LookPick.night, true), (LookPick(.catppuccin, .latte), true), (LookPick(.hackerman), true)]
+        for (pick, automatic) in picks {
+            try showing(pick, automatic: automatic) {
+                let page = PaletteSheet(title: automatic ? "Automatic: \(pick.name)" : pick.name, state: state,
+                                        charts: [specs[1], specs[0], specs[4]])
+                    .background { SkyBackground() }
+                    .lookPalette(pick)
+                try render("palette-\(automatic ? "automatic-" : "")\(pick.rawValue)", page, looks: [(pick.scheme, .large)])
+            }
+        }
+    }
+
+    /// Settings › Theme with Automatic's day and night themes picked (649 [2234]).
+    func testRenderThemesWithAutomatic() throws {
+        let progress = ThemeProgress(daysOnBoard: 18, daysInARow: 5, decisionsAnswered: 41)
+        try showing(LookPick(.catppuccin, .latte), automatic: true) {
+            try render("themes-automatic", VStack(alignment: .leading, spacing: Space.s) {   // pickers don't render here
+                ForEach(Look.allCases) { theme in
+                    ThemeRow(theme: theme, picked: theme == .automatic, open: theme.open(progress, earned: []), progress: progress)
+                }
+            }.padding(16).lookPalette(LookPick.day), looks: [(.light, .large)])
         }
     }
 
@@ -442,5 +498,59 @@ private struct Pills: View {
             .font(.body)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// One theme's palette on a page (testRenderPalettes).
+private struct PaletteSheet: View {
+    let title: String
+    let state: TodayState
+    let charts: [ChartSpec]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.m) {
+            Text(title).font(.title2.bold()).padding(.horizontal, Space.l).padding(.top, Space.l)
+            TodayContent(state: state, loaded: true, open: { _ in }).frame(height: 230, alignment: .top).clipped()
+            VStack(alignment: .leading, spacing: Space.m) {
+                VStack(spacing: 0) {
+                    row("UI/UX", open: true, badge: CountBadge(unread: 0, mentions: 2))
+                    Divider()
+                    row("Bug reports", open: false, badge: CountBadge(unread: 3, mentions: 0))
+                    Divider()
+                    row("Architecture", open: false, badge: nil)
+                }
+                .background(LookSurface(), in: RoundedRectangle(cornerRadius: Radius.card))
+                Text("✅ **Shipped** to the Mac and iPad").frame(maxWidth: .infinity, alignment: .leading).padding(Space.m)
+                    .statusCard(Tone.done)
+                Text("Which accent? · Recommended: 2").frame(maxWidth: .infinity, alignment: .leading).padding(Space.m)
+                    .statusCard(Tone.warm)
+                Text("Palette is working · 12 of ~30 min").frame(maxWidth: .infinity, alignment: .leading).padding(Space.m)
+                    .statusCard(Tone.working)
+                HStack(spacing: Space.m) {
+                    Label("Not sent", systemImage: "exclamationmark.circle.fill").foregroundStyle(Tone.needsYou)
+                    Label("online", systemImage: "circle.fill").foregroundStyle(Tone.done)
+                    Text("a link").foregroundStyle(Color.accentColor).underline()
+                }
+                .font(.subheadline)
+                HStack(spacing: Space.m) {
+                    Button("Send") {}.buttonStyle(.borderedProminent)
+                    Button("Retry") {}.buttonStyle(.bordered)
+                }
+                ForEach(Array(charts.enumerated()), id: \.offset) { _, spec in ChartCard(spec: spec, height: 150) }
+            }
+            .padding(.horizontal, Space.l)
+        }
+        .padding(.bottom, Space.l)
+    }
+
+    private func row(_ name: String, open: Bool, badge: CountBadge?) -> some View {
+        HStack(spacing: Space.s) {
+            if badge != nil && !open { UnreadDot() } else { Color.clear.frame(width: 8, height: 8) }
+            Text(name).font(.body.weight(badge != nil ? .semibold : .regular))
+            Spacer()
+            badge
+        }
+        .padding(.horizontal, Space.m).padding(.vertical, 10)
+        .background(open ? Tone.highlight.opacity(Fill.chip) : .clear)
     }
 }

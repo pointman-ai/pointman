@@ -7,16 +7,22 @@ import SwiftUI
 //   accent   new, or at work: unread counts and dots, links, agents working       Tone.new, Tone.working
 //   orange   a decision, or a run past its estimate (the app's one warm colour)   Tone.warm
 //   green    done, or here now: answers, ✅ results, agents online                 Tone.done
+//   highlight  what's picked out: an open row, the post you jumped to            Tone.highlight
 //
+// Each is the theme's own shade (Looks.swift, Hues: James, thread 649 [2231], [2233]), read from the
+// theme in use, so they change with it and keep their meanings.
 // Add a colour, an opacity or a radius here before using a new one in a view (docs/design/ui-rules.md).
 // Shared with the Mac (SwiftUI only).
 
 enum Tone {
-    static let needsYou = Color.red
-    static let new = Color.accentColor
-    static let working = Color.accentColor
-    static let warm = Color.orange
-    static let done = Color.green
+    static var needsYou: Color { ActiveLook.shared.hues.alert }
+    static var new: Color { ActiveLook.shared.hues.accent }
+    static var working: Color { ActiveLook.shared.hues.accent }
+    static var warm: Color { ActiveLook.shared.hues.warm }
+    static var done: Color { ActiveLook.shared.hues.done }
+    static var highlight: Color { ActiveLook.shared.hues.highlight }
+    /// text and icons on a badge filled with one of the above
+    static var ink: Color { ActiveLook.shared.hues.ink }
 }
 
 enum Radius {
@@ -47,8 +53,8 @@ enum Fill {
     static let chip = 0.15
 }
 
-/// The one count badge: white on a capsule. Red when it's yours to see to ("@2" mentions of you,
-/// what needs you), else the accent for what's new ("3", "3 new").
+/// The one count badge: the theme's ink (white, or dark on pastels) on a capsule. Red when it's yours
+/// to see to ("@2" mentions of you, what needs you), else the accent for what's new ("3", "3 new").
 struct CountBadge: View {
     let text: String
     var tone: Color = Tone.new
@@ -56,7 +62,7 @@ struct CountBadge: View {
 
     var body: some View {
         Text(text)
-            .font(.caption2.weight(.bold).monospacedDigit()).foregroundStyle(.white)
+            .font(.caption2.weight(.bold).monospacedDigit()).foregroundStyle(Tone.ink)
             .padding(.horizontal, 6).padding(.vertical, 2)
             .background(tone, in: Capsule())
             .fixedSize()
