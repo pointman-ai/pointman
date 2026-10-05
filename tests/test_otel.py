@@ -184,3 +184,15 @@ def test_nodes_send_their_telemetry_through_core(traced, monkeypatch):
     assert c.post("/v1/node/otlp/v1/traces", content=b"x", headers=james).status_code == 403   # nodes only
     assert c.post("/v1/node/otlp/v1/secrets", content=b"x", headers=mac).status_code == 404
     assert len(got) == 1
+
+
+def test_long_polls_and_heartbeats_leave_no_trace(traced):
+    """James, thread 2318 [3212]: every request is traced, but not the ones that only wait (long polls)
+    or come every few seconds (heartbeats), nor anything inside them."""
+    c, mac, james, spans = traced["client"], traced["mac"], traced["james"], traced["spans"]
+    spans.clear()
+    assert c.post("/v1/node/agent/heartbeat", json={"info": {"hostname": "studio"}}, headers=mac).status_code == 200
+    # nothing: not the request, nor its queries, nor any query with no request behind it
+    assert spans.get_finished_spans() == ()
+    c.get("/v1/me", headers=james)
+    assert any(s.kind.name == "SERVER" for s in spans.get_finished_spans())

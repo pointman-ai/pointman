@@ -8,7 +8,9 @@ is a setting, not code:
     OTEL_EXPORTER_OTLP_ENDPOINT=https://otlp-gateway-prod-eu-west-2.grafana.net/otlp
     OTEL_EXPORTER_OTLP_HEADERS=Authorization=Basic%20<base64 of instance id:token>
     OTEL_SERVICE_NAME=pointman-core          (the default)
-    OTEL_TRACES_SAMPLER=parentbased_traceidratio  OTEL_TRACES_SAMPLER_ARG=0.2   (all of them by default)
+
+Every request is traced but the long polls and heartbeats nodes and apps keep open, which only show
+waiting (`quiet`; James, thread 2318 [3212]). OTEL_TRACES_SAMPLER, when it's set, replaces that.
 
 With no endpoint it's off: nothing is set up, and the board's metrics below are no-ops.
 
@@ -24,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from urllib.parse import unquote
 
 from opentelemetry import metrics, trace
@@ -34,6 +37,10 @@ SERVICE = "pointman-core"
 # the health checks every few seconds, and nodes' telemetry passing through: no spans for them
 QUIET = "api/health,v1/health,v1/node/otlp"
 SIGNALS = ("traces", "metrics", "logs")
+# requests that wait on purpose (long polls up to 50 s) or come every few seconds (heartbeats): no traces
+LONG_POLLS = re.compile(r"^/(?:v1/node|api)/(?:channel|wake|agent)/next(?:[/?]|$)"
+                        r"|^/(?:v1/node|api)/agent/(?:lookups|heartbeat)(?:[/?]|$)"
+                        r"|^/v1/workspaces/[^/]+/events(?:[/?]|$)")
 
 _on = False
 _transport = None                       # tests: where forward() sends, instead of the network
@@ -76,7 +83,8 @@ def start(*, span_exporter=None, metric_reader=None) -> bool:
     if commit := github_evidence.deployed_commit():
         attrs["service.version"] = commit[:12]
     resource = Resource.create(attrs)
-    tracer = TracerProvider(resource=resource)
+    tracer = TracerProvider(resource=resource, **({} if os.environ.get("OTEL_TRACES_SAMPLER") else
+                                                   {"sampler": quiet_sampler()}))
     if span_exporter is None:
         from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
         tracer.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
@@ -92,6 +100,32 @@ def start(*, span_exporter=None, metric_reader=None) -> bool:
     _on = True
     log.info("otel: on, sending to %s", os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT") or "the tests")
     return True
+
+
+def quiet(path: str | None) -> bool:
+    """A request nobody needs a trace of: a long poll or a heartbeat."""
+    return bool(path) and LONG_POLLS.match(path) is not None
+
+
+def quiet_sampler():
+    """A trace for every request but the long polls and heartbeats, and only for requests: a query or a
+    call out with no request behind it (core's clock, a background thread) would be a trace of its own
+    every few seconds."""
+    from opentelemetry.sdk.trace.sampling import Decision, ParentBased, Sampler, SamplingResult
+    from opentelemetry.trace import SpanKind
+
+    class Quiet(Sampler):
+        def should_sample(self, parent_context, trace_id, name, kind=None, attributes=None, links=None,
+                          trace_state=None):
+            a = attributes or {}
+            path = a.get("http.target") or a.get("url.path")
+            keep = kind == SpanKind.SERVER and not quiet(path)
+            return SamplingResult(Decision.RECORD_AND_SAMPLE if keep else Decision.DROP, a)
+
+        def get_description(self):
+            return "PointmanQuiet"
+
+    return ParentBased(root=Quiet())
 
 
 def instrument(app) -> None:

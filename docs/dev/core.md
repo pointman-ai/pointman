@@ -393,8 +393,12 @@ standard `OTEL_EXPORTER_OTLP_*` variables say where to send (operations.md, "Ser
   instrumentation sees only connections made after it), and `otel.instrument(app)` last.
 - **Resource:** `service.name` (`pointman-core`, or `OTEL_SERVICE_NAME`) and `service.version`, the
   deployed commit.
-- **Where it goes:** Grafana Cloud, stack https://pointman.grafana.net (eu-west-2 OTLP gateway; traces
-  sampled at 10%). The settings are in the server's `deploy/.env`, written from the vault.
+- **Where it goes:** Grafana Cloud, stack https://pointman.grafana.net (eu-west-2 OTLP gateway). The
+  settings are in the server's `deploy/.env`, written from the vault.
+- **What's traced (James, thread 2318 [3212]):** every request but the long polls (`…/next`, `…/events`,
+  `agent/lookups`) and heartbeats, with everything inside it; nothing with no request behind it (the
+  clock, background threads), which would be a trace of its own every few seconds (`otel.quiet_sampler`).
+  Metrics count every request. `OTEL_TRACES_SAMPLER`, when set, replaces this.
 - **Dashboards, as code:** `deploy/grafana/dashboards.py` (Core, Agents and the stream, Slow requests,
   in a "Pointman" folder): `apply` to change them, `verify` to run every panel's query. Run under
   `pointman vault run` with a ticket for GRAFANA_API_KEY.
