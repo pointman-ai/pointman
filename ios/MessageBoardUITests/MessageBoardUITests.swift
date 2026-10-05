@@ -429,6 +429,137 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "new-thread-error")
     }
 
+    // MARK: the Gantt view (MB-81)
+
+    /// The day the test core's dates were made around, so the screenshots line up with them.
+    private func ganttLaunch(_ look: String) throws -> XCUIApplication {
+        try launch(["-look", look, "-GanttToday", env["DAILIES_GANTT_TODAY"] ?? "2026-10-05"])
+    }
+
+    private func anything(_ app: XCUIApplication, _ prefix: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).firstMatch
+    }
+
+    /// The iPhone's Gantt view (thread 2141, James [2513]): upright it's C, the Schedule, with the
+    /// sprint's burn-up and the tasks by when they're due; turned sideways it's A, the Timeline, with
+    /// no Roadmap. Dawn and Pulse. Needs MB on the test core with dates on its items.
+    func testGanttSchedule() throws {
+        for look in ["dawn", "pulse"] {
+            XCUIDevice.shared.orientation = .portrait
+            let app = try ganttLaunch(look)
+            XCTAssertTrue(app.tabBars.buttons["Projects"].waitForExistence(timeout: 15))
+            app.tabBars.buttons["Projects"].tap()
+            let project = app.staticTexts["Message Board"].firstMatch
+            XCTAssertTrue(project.waitForExistence(timeout: 10))
+            project.tap()
+            let schedule = app.buttons["Schedule"].firstMatch
+            XCTAssertTrue(schedule.waitForExistence(timeout: 10), "upright, the Gantt view is the Schedule")
+            XCTAssertFalse(app.buttons["Timeline"].exists)
+            schedule.tap()
+            XCTAssertTrue(anything(app, "schedule-burnup").waitForExistence(timeout: 10), "the sprint's burn-up")
+            XCTAssertTrue(anything(app, "schedule-row-").waitForExistence(timeout: 5), "rows by when they're due")
+            sleep(1)
+            shot(app, "\(look)-schedule")
+            app.swipeUp()
+            sleep(1)
+            shot(app, "\(look)-schedule-later")
+
+            XCUIDevice.shared.orientation = .landscapeLeft
+            XCTAssertTrue(anything(app, "gantt-bar-").waitForExistence(timeout: 10), "sideways, it's the Timeline")
+            XCTAssertTrue(app.buttons["Timeline"].exists)
+            XCTAssertFalse(app.buttons["Roadmap"].exists, "no Roadmap on the iPhone")
+            app.buttons["Week"].firstMatch.tap()
+            sleep(2)
+            shot(app, "\(look)-timeline-landscape")
+            hold("\(look) landscape")
+            app.buttons["Month"].firstMatch.tap()
+            XCUIDevice.shared.orientation = .portrait
+            XCTAssertTrue(anything(app, "schedule-burnup").waitForExistence(timeout: 10), "upright again, the Schedule")
+            app.terminate()
+        }
+    }
+
+    /// The iPad's Gantt view: A, the project's Timeline; zoomed out past Quarter, B, the Roadmap with
+    /// every project's lane; a pinch back in returns to the project. Then a bar's end dragged to a new
+    /// day, with Undo. In DAILIES_LOOK.
+    func testGanttZoomIPad() throws {
+        let look = env["DAILIES_LOOK"] ?? "dawn"
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try ganttLaunch(look)
+        let projects = app.cells.containing(.staticText, identifier: "Projects").firstMatch
+        XCTAssertTrue(projects.waitForExistence(timeout: 15))
+        projects.tap()
+        let project = app.staticTexts["Message Board"].firstMatch
+        XCTAssertTrue(project.waitForExistence(timeout: 10))
+        project.tap()
+        let timeline = app.buttons["Timeline"].firstMatch
+        XCTAssertTrue(timeline.waitForExistence(timeout: 10))
+        timeline.tap()
+        app.buttons["Month"].firstMatch.tap()
+        XCTAssertTrue(anything(app, "gantt-bar-MB-").waitForExistence(timeout: 10), "the project's bars")
+        XCTAssertTrue(anything(app, "gantt-row-MB-").exists, "the names column")
+        sleep(2)
+        shot(app, "ipad-\(look)-timeline")
+        hold("timeline")
+
+        // replan: drag the end of a bar on screen that's due to a later day, then Undo
+        let names = anything(app, "gantt-row-MB-").frame.maxX
+        let bars = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'gantt-bar-MB-' AND label CONTAINS 'due '"))
+        XCTAssertTrue(bars.firstMatch.waitForExistence(timeout: 5))
+        let window = app.windows.firstMatch.frame
+        func onScreen() -> XCUIElement? {
+            (0..<min(bars.count, 40)).map { bars.element(boundBy: $0) }.first { b in
+                let f = b.frame
+                return f.minX > names + 10 && f.maxX < window.maxX - 90 && f.width >= 24 && f.minY > 200 && f.maxY < window.maxY - 80
+            }
+        }
+        var bar = onScreen()
+        for _ in 0..<4 where bar == nil {     // bring the chart's later days in from the right
+            let first = bars.firstMatch.frame
+            let names = anything(app, "gantt-row-MB-")
+            if first.minX > window.maxX { names.swipeLeft() } else { names.swipeRight() }
+            sleep(1)
+            bar = onScreen()
+        }
+        let picked = try XCTUnwrap(bar, "a bar due later, on screen")
+        print("replanning \(picked.identifier) at \(picked.frame)")
+        let end = picked.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -4, dy: 0))
+        end.press(forDuration: 0.3, thenDragTo: end.withOffset(CGVector(dx: 70, dy: 0)))
+        let undo = app.buttons["Undo"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 5), "a replan shows Undo")
+        shot(app, "ipad-\(look)-replanned")
+        hold("replanned", at: 3)                  // the toast stays 6 s
+        undo.tap()
+        XCTAssertTrue(app.buttons["Undo"].waitForNonExistence(timeout: 5), "Undo puts it back")
+
+        app.buttons["Roadmap"].firstMatch.tap()
+        XCTAssertTrue(anything(app, "gantt-lane-SR").waitForExistence(timeout: 10), "zoomed out: every project's lane")
+        XCTAssertTrue(anything(app, "gantt-lane-MB").exists)
+        sleep(2)
+        shot(app, "ipad-\(look)-roadmap")
+        hold("roadmap")
+
+        anything(app, "gantt-lane-MB").pinch(withScale: 3, velocity: 3)     // back in: the project you came from
+        sleep(2)
+        XCTAssertFalse(anything(app, "gantt-lane-SR").exists, "zoomed in: the Roadmap's lanes are gone")
+        XCTAssertTrue(anything(app, "gantt-row-MB-").waitForExistence(timeout: 5), "and the project's rows are back")
+        shot(app, "ipad-\(look)-zoomed-in")
+        hold("zoomed-in")
+        anything(app, "gantt-row-MB-").pinch(withScale: 0.2, velocity: -3)  // and out again
+        XCTAssertTrue(anything(app, "gantt-lane-SR").waitForExistence(timeout: 5), "a pinch out opens the Roadmap")
+        app.buttons["Month"].firstMatch.tap()
+        XCTAssertTrue(anything(app, "gantt-row-MB-").waitForExistence(timeout: 5))
+    }
+
+    /// Keeps the screen up for `simctl io` screenshots (XCUITest's come out clipped after a rotation).
+    private func hold(_ what: String, at most: Double = .infinity) {
+        if let hold = env["DAILIES_HOLD"].flatMap(Double.init) {
+            print("gantt-hold: \(what)")
+            Thread.sleep(forTimeInterval: min(hold, most))
+        }
+    }
+
     /// Projects on the iPad: the board's columns side by side in the right-hand column.
     func testProjectsIPad() throws {
         let app = try launch(["-look", env["DAILIES_LOOK"] ?? "dawn"])

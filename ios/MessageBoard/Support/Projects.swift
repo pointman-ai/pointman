@@ -55,6 +55,13 @@ final class ProjectsModel {
     private(set) var loadedOnce = false
     /// the last move made here, for the Undo toast
     var lastMove: ShownMove?
+    /// the last bar end dragged to a new day (Gantt.swift), for its Undo toast
+    var lastReplan: ShownReplan?
+    /// what the Gantt charts mark: sprints as bands, milestones as diamonds, and the initiatives the
+    /// Roadmap groups projects under
+    private(set) var sprints: [BoardV1.Sprint] = []
+    private(set) var milestones: [BoardV1.Milestone] = []
+    private(set) var initiatives: [BoardV1.Item] = []
 
     /// The projects in this workspace (level project), refreshed underneath what's shown.
     func loadProjects(_ api: API, ws: String) async {
@@ -131,6 +138,46 @@ final class ProjectsModel {
         if let key = item.project, var ids = boards[key], !ids.contains(item.id), item.level != "project" {
             ids.append(item.id)
             boards[key] = ids
+        }
+    }
+
+    // MARK: the Gantt view (Gantt.swift)
+
+    /// Everything the Roadmap draws: every project's items, the sprints, milestones and initiatives.
+    func loadRoadmap(_ api: API, ws: String) async {
+        if projects.isEmpty { await loadProjects(api, ws: ws) }
+        async let plans: Void = loadPlans(api, ws: ws)
+        for p in projects { await loadBoard(p.ref ?? p.id, api: api, ws: ws) }
+        await plans
+    }
+
+    /// The sprints, milestones and initiatives the charts mark.
+    func loadPlans(_ api: API, ws: String) async {
+        let v1 = BoardV1(api)
+        async let s = try? v1.sprints(in: ws)
+        async let m = try? v1.milestones(in: ws)
+        async let i = try? v1.allItems(.init(level: "initiative"), in: ws)
+        if let got = await s { sprints = got }
+        if let got = await m { milestones = got }
+        if let got = await i { initiatives = got.filter { $0.category != "dropped" } }
+    }
+
+    /// Moves one end of a bar: its `start` or `target` to a day (nil clears it). The bar moves at
+    /// once; if core says no (someone changed it meanwhile, or it isn't yours to change), it goes
+    /// back and the reason shows. Undo is the same call with the day it had.
+    func replan(_ id: String, _ end: ShownReplan.End, to day: String?, api: API, ws: String, undoing: Bool = false) async throws {
+        guard var it = items[id] else { return }
+        let before = it
+        let from = end == .start ? it.start : it.target
+        if end == .start { it.start = day } else { it.target = day }
+        items[id] = it
+        do {
+            let saved = try await BoardV1.replan(id, [end.rawValue: day], revision: before.revision, api: api, in: ws)
+            items[id] = saved
+            lastReplan = undoing ? nil : ShownReplan(item: id, ref: saved.ref, end: end, from: from, to: day)
+        } catch {
+            items[id] = before
+            throw error
         }
     }
 }

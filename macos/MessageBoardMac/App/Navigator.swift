@@ -11,6 +11,7 @@ enum SidebarItem: Hashable {
     case machines
     case channel(Int)
     case project(String)        // a project's board, by key
+    case roadmap                // every project's plan, the Gantt view zoomed out (MB-81)
 }
 
 /// A file opened in a window of its own.
@@ -64,6 +65,8 @@ final class Navigator {
             detailPath.append(route)
         case .project(let key):
             sidebar = .project(key)
+        case .roadmap:
+            sidebar = .roadmap
         case .item(let id):
             item = id
         case .myWork:
@@ -97,7 +100,7 @@ final class Navigator {
     /// a project's board is in the middle, and the card beside it holds its own thread
     private var onBoard: Bool {
         if case .project? = sidebar { return true }
-        return false
+        return sidebar == .roadmap
     }
 
     /// messageboard://… links: files, threads and channels open here; anything else isn't ours.
