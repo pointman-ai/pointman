@@ -119,7 +119,18 @@ def test_only_a_newer_version_is_an_update():
     assert not newer("1.2", "1.2.0") and newer("abc123", "def456")
     parts = [{"id": "extension/blender", "kind": "extension", "version": "0.3.0", "needs": []},
              {"id": "extension/resolve", "kind": "extension", "version": "0.0.9", "needs": []},
-             {"id": "node", "kind": "node", "version": "aaa", "needs": []}]
-    out = {p["id"]: p for p in _with_core(parts, {"blender": "0.1.0", "resolve": "0.1.0", "node": "bbb"})}
+             {"id": "node", "kind": "node", "version": "aaaaaaa", "needs": []}]
+    out = {p["id"]: p for p in _with_core(parts, {"blender": "0.1.0", "resolve": "0.1.0", "node": "bbbbbbbbbb"})}
     assert out["extension/blender"]["needs"] == [] and out["extension/blender"]["latest"] == "0.1.0"
     assert out["extension/resolve"]["needs"] == ["update"] and out["node"]["needs"] == ["update"]
+
+
+def test_the_node_is_behind_only_by_its_commit():
+    """patchbay, thread 2255 [2366]: in production core knows its commit, and a node part without a
+    version (or with "0.1.0") made GET …/health answer 500 / look outdated."""
+    from messageboard.server.node_health import _with_core
+
+    sha = "91cb5c3e0f1a2b3c4d5e6f708192a3b4c5d6e7f8"
+    for version, needs in ((None, []), ("0.1.0", []), ("91cb5c3", []), (sha, []), ("0bb8a6b", ["update"])):
+        part = {"id": "node", "kind": "node", "needs": [], **({"version": version} if version else {})}
+        assert _with_core([part], {"node": sha})[0]["needs"] == needs, version

@@ -21,6 +21,7 @@ runs, what needs doing, and doing it, from the CLI (`mb health`) and the apps.
 from __future__ import annotations
 
 import json
+import re
 
 from . import audit, board, db
 
@@ -35,6 +36,7 @@ CREATE TABLE IF NOT EXISTS node_health (          -- each node's last report of 
 """
 
 ACTIONS = ("update", "auth", "restart")
+COMMIT = re.compile(r"^[0-9a-f]{7,40}$")
 STALE_SECONDS = 3 * 3600      # nodes check hourly: a report older than this is out of date
 MAX_PARTS = 500
 FIELDS = {"id": 200, "kind": 32, "parent": 200, "name": 200, "version": 100, "latest": 100, "state": 32,
@@ -113,8 +115,12 @@ def _with_core(parts: list[dict], catalogue: dict[str, str]) -> list[dict]:
         key = "node" if p["kind"] == "node" else ext if ext and "/" not in ext else None
         if key in catalogue and catalogue[key]:
             p["latest"] = catalogue[key]
-            behind = p["version"] != p["latest"] if key == "node" else newer(p["latest"], p.get("version") or "")
-            if p.get("version") and behind and "update" not in p["needs"]:
+            have = p.get("version") or ""
+            if key == "node":   # core's is a commit: the node's counts only once it reports one too ("0.1.0" doesn't)
+                behind = bool(COMMIT.match(have)) and not (p["latest"].startswith(have) or have.startswith(p["latest"]))
+            else:
+                behind = newer(p["latest"], have)
+            if have and behind and "update" not in p["needs"]:
                 p["needs"] = [*p["needs"], "update"]
                 p.setdefault("why", f"{p['version']} → {p['latest']}")
         out.append(p)
