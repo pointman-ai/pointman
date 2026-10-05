@@ -1159,6 +1159,44 @@ def test_who_still_calls_api(env):
     assert c.get("/v1/workspaces/ws_1/api-calls", headers=env["scene"]).status_code == 403
 
 
+def test_projects_planned_and_actual_dates(env):
+    """MB-79: `start` plans a Gantt bar's left end (target its right); `started_at` and `closed_at` are
+    what happened, from the moves: the first start that wasn't undone, or when it was made, if it was
+    made already at work."""
+    c, james = env["client"], env["james"]
+    base = "/v1/workspaces/ws_1"
+    r = c.post(f"{base}/items", json={"level": "project", "title": "Dates", "key": "DT", "start": "2026-10-05"},
+               headers=james)
+    assert r.status_code == 201 and r.json()["start"] == "2026-10-05"
+    t = c.post(f"{base}/items", json={"level": "task", "title": "Bars", "parent": "DT", "start": "2026-10-06",
+                                      "target": "2026-10-09"}, headers=james).json()
+    assert (t["start"], t["target"], t["started_at"], t["closed_at"]) == ("2026-10-06", "2026-10-09", None, None)
+    assert c.patch(f"{base}/items/{t['ref']}", json={"start": "6 Oct"}, headers=james).status_code == 400
+    assert c.post(f"{base}/items", json={"level": "task", "title": "x", "parent": "DT", "start": "2026-1-6"},
+                  headers=james).status_code == 400
+    # a start that was undone doesn't count; the next one does, and closing it ends the bar
+    first = c.post(f"{base}/items/{t['ref']}/moves", json={"to": "active"}, headers=james).json()
+    c.post(f"{base}/moves/{first['id']}/undo", headers=james)
+    assert c.get(f"{base}/items/{t['ref']}", headers=james).json()["started_at"] is None
+    again = c.post(f"{base}/items/{t['ref']}/moves", json={"to": "active"}, headers=james).json()
+    c.post(f"{base}/items/{t['ref']}/moves", json={"to": "review"}, headers=james)
+    c.post(f"{base}/items/{t['ref']}/moves", json={"to": "done"}, headers=james)
+    it = c.get(f"{base}/items/{t['ref']}", headers=james).json()
+    assert it["started_at"] == again["at"] and it["closed_at"] >= it["started_at"]
+    # made already at work: it started when it was made, and still did after it moves on
+    w = c.post(f"{base}/items", json={"level": "task", "title": "Wip", "parent": "DT", "state": "active"},
+               headers=james).json()
+    assert w["started_at"] == w["created_at"]
+    c.post(f"{base}/items/{w['ref']}/moves", json={"to": "todo"}, headers=james)
+    assert c.get(f"{base}/items/{w['ref']}", headers=james).json()["started_at"] == w["created_at"]
+    # made done (as a file loads finished work): when it was worked on isn't known
+    d = c.post(f"{base}/items", json={"level": "task", "title": "Old", "parent": "DT", "state": "done"},
+               headers=james).json()
+    assert d["started_at"] is None and d["closed_at"]
+    # cleared like any field
+    assert c.patch(f"{base}/items/{t['ref']}", json={"start": None}, headers=james).json()["start"] is None
+
+
 def test_mb_talks_to_v1(env):
     """mb with an admin token (members, tokens, machines, nodes) and with a node's token (post, sync)."""
     from fastapi.testclient import TestClient

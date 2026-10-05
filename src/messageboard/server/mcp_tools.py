@@ -1631,6 +1631,8 @@ def build(ctx) -> MCPServer:
             bits.append("doers " + ", ".join("@" + d for d in i["doers"]))
         if i.get("needs"):
             bits.append("needs " + ", ".join(i["needs"]))
+        if i.get("start"):
+            bits.append(f"start {i['start']}")
         if i.get("deadline"):
             bits.append(f"deadline {i['deadline']}" + (f" ({i['why']})" if i.get("why") else ""))
         elif i.get("target"):
@@ -1667,16 +1669,17 @@ def build(ctx) -> MCPServer:
                        parent: str | None = None, owner: str | None = None, doers: list[str] | None = None,
                        reviewers: list[str] | None = None, needs: list[str] | None = None,
                        sprint: str | None = None, milestone: str | None = None, priority: str | None = None,
-                       target: str | None = None, deadline: str | None = None, why: str | None = None,
-                       body: str | None = None, labels: list[str] | None = None) -> str:
+                       start: str | None = None, target: str | None = None, deadline: str | None = None,
+                       why: str | None = None, body: str | None = None, labels: list[str] | None = None) -> str:
         """Add an epic or task to a project. project: its key (MB). parent: the epic or task it goes
         under (a ref like MB-12), else the project. kind: task, bug or feature for tasks. owner and
-        doers: handles; an agent can own work. Dates are YYYY-MM-DD (deadline is hard: say why)."""
+        doers: handles; an agent can own work. Dates are YYYY-MM-DD: start is when work is planned to
+        begin, target when it should finish (deadline is hard: say why)."""
         async with session(context) as (conn, p, url):
             w = workspace_of(conn, p)
             new = v1call(NewItem, level=level, title=title, kind=kind, parent=parent or project, owner=owner,
                          doers=doers or [], reviewers=reviewers or [], needs=needs or [], sprint=sprint,
-                         milestone=milestone, priority=priority, target=target, deadline=deadline, why=why,
+                         milestone=milestone, priority=priority, start=start, target=target, deadline=deadline, why=why,
                          body=body, labels=labels or [])
             made = v1call(v1items.new_item, body=new, idempotency_key=None, w=w, p=p, c=conn)
             return f"Added {item_line(made)}"
@@ -1685,7 +1688,8 @@ def build(ctx) -> MCPServer:
     async def update_item(ref: str, context: Context, changes: dict | None = None, state: str | None = None,
                           reason: str | None = None, outcome: str | None = None) -> str:
         """Change a project item. ref: MB-14 (or its id). changes: fields to set, e.g. {"owner": "pm",
-        "doers": ["shipwright"], "priority": "high", "target": "2026-10-31", "needs": ["MB-12"]}; null
+        "doers": ["shipwright"], "priority": "high", "start": "2026-10-20", "target": "2026-10-31",
+        "needs": ["MB-12"]}; null
         clears one. state: move it to a state of its kind ("In review") or a category ("done"), with a
         reason; when closing, outcome is completed, not_planned or duplicate. Every move is logged."""
         if not changes and not state:

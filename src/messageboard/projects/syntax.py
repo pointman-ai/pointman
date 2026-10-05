@@ -391,7 +391,7 @@ def _needs_cycle(items: list[dict]) -> list[str] | None:
 TEAM_FIELDS = {"title": "str", "members": "members", "led_by": "str", "sprints": "table",
                "body": "str", "x": "table"}
 INITIATIVE_FIELDS = {"title": "str", "kind": "str", "state": "str", "outcome": "str", "owner": "member",
-                     "target": "date", "deadline": "date", "why": "str", "body": "str",
+                     "start": "date", "target": "date", "deadline": "date", "why": "str", "body": "str",
                      "links": "strs", "ref": "str", "x": "table"}
 
 

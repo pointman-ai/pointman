@@ -17,8 +17,8 @@ def test_agents_plan_and_track_work_through_the_tools(env):
     text, err = call(c, scene, "add_item", project="MB", title="Projects in core", level="epic", owner="@scene")
     assert not err and text.startswith("Added MB-1 · ") and "Projects in core" in text and "owner @scene" in text
     text, err = call(c, scene, "add_item", project="MB", title="Syntax spec", owner="@scene",
-                     milestone="v1", deadline="2026-10-20", why="sponsor slot")
-    assert not err and "MB-2" in text and "deadline 2026-10-20 (sponsor slot)" in text
+                     milestone="v1", start="2026-10-14", deadline="2026-10-20", why="sponsor slot")
+    assert not err and "MB-2" in text and "start 2026-10-14 · deadline 2026-10-20 (sponsor slot)" in text
     text, err = call(c, scene, "add_item", project="MB", title="Core model", kind="bug", parent="MB-1",
                      doers=["@scene"], needs=["MB-2"])
     assert not err and "MB-3" in text and "[bug]" in text and "needs MB-2" in text and "blocked" in text

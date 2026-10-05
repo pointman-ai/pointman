@@ -909,7 +909,8 @@ class ItemOut(BaseModel):
     done_when: list[str] = Field([], description="the evidence that closes it (its own, else its kind's)")
     priority: str | None = None
     estimate: float | None = None
-    target: str | None = None
+    start: str | None = Field(None, description="when work is planned to begin (YYYY-MM-DD): a Gantt bar's left end")
+    target: str | None = Field(None, description="when it's planned to finish (YYYY-MM-DD)")
     deadline: str | None = None
     why: str | None = Field(None, description="why the deadline is hard")
     appetite: str | None = None
@@ -928,7 +929,10 @@ class ItemOut(BaseModel):
     revision: int = Field(description="send it back as If-Match when you change it")
     created_at: str
     updated_at: str
-    closed_at: str | None = None
+    started_at: str | None = Field(None, description="when work on it actually began: its first move to active, "
+                                                     "review or done that wasn't undone (or when it was made, if "
+                                                     "it was made active or in review)")
+    closed_at: str | None = Field(None, description="when it actually finished (done or dropped)")
 
 
 class NewItem(BaseModel):
@@ -953,6 +957,7 @@ class NewItem(BaseModel):
     milestone: str | None = Field(None, description="its slug, in this item's project")
     priority: str | None = None
     estimate: float | None = None
+    start: str | None = Field(None, description="YYYY-MM-DD: when work is planned to begin")
     target: str | None = None
     deadline: str | None = None
     why: str | None = None
@@ -986,6 +991,7 @@ class ItemChanges(BaseModel):
     milestone: str | None = None
     priority: str | None = None
     estimate: float | None = None
+    start: str | None = Field(None, description="YYYY-MM-DD: when work is planned to begin")
     target: str | None = None
     deadline: str | None = None
     why: str | None = None

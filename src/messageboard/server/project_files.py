@@ -91,7 +91,7 @@ def export(conn, project: dict, *, dropped: bool = False) -> tuple[dict, dict[st
 
     def common(r: dict, out: dict) -> dict:
         _put(out, "owner", handles.get(r["owner_id"]))
-        for f in ("target", "deadline", "why", "appetite", "body"):
+        for f in ("start", "target", "deadline", "why", "appetite", "body"):
             _put(out, f, r[f])
         _put(out, "links", rels.get(r["id"], {}).get("links"))
         _put(out, "x", db.loads(r["extra"]))
@@ -293,7 +293,7 @@ class _Apply:
                 cols["parent_id"] = row[0] if row else None
             elif f == "x":
                 cols["extra"] = v
-            elif f in ("title", "kind", "slug", "held", "team", "goal", "priority", "estimate", "target", "deadline",
+            elif f in ("title", "kind", "slug", "held", "team", "goal", "priority", "estimate", "start", "target", "deadline",
                        "why", "appetite", "hill", "labels", "done_when", "body"):
                 cols[f] = v
         return cols, people, rels
@@ -530,7 +530,7 @@ def export_workspace(conn, workspace_id: int, *, dropped: bool = False) -> tuple
         it = {"slug": r["slug"], "level": "initiative", "title": r["title"], "kind": r["kind"], "state": r["state"]}
         _put(it, "outcome", r["outcome"])
         _put(it, "owner", handles.get(r["owner_id"]))
-        for f in ("target", "deadline", "why", "body", "ref") + (("goal",) if "goal" in INITIATIVE_FIELDS else ()):
+        for f in ("start", "target", "deadline", "why", "body", "ref") + (("goal",) if "goal" in INITIATIVE_FIELDS else ()):
             _put(it, f, r[f])
         _put(it, "links", links.get(r["id"]))
         _put(it, "x", db.loads(r["extra"]))

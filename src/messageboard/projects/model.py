@@ -47,6 +47,7 @@ ITEM_FIELDS: dict[str, str] = {
     "needs": "refs",
     "relates": "refs",
     "duplicates": "refs",
+    "start": "date",                   # when work is planned to begin: a Gantt bar's left end
     "target": "date",
     "deadline": "date",
     "why": "str",
@@ -72,6 +73,7 @@ PROJECT_FIELDS: dict[str, str] = {
     "initiative": "str",
     "goal": "str",                     # what the project is for; `outcome` is only how something closed
     "outcome": "str",
+    "start": "date",
     "target": "date",
     "deadline": "date",
     "why": "str",

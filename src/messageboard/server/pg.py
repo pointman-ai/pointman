@@ -1235,6 +1235,7 @@ CREATE TABLE IF NOT EXISTS items (
     owner_id bigint,
     priority text,
     estimate double precision,
+    start text,
     target text,
     deadline text,
     why text,
@@ -1369,6 +1370,7 @@ ALTER TABLE items ADD COLUMN IF NOT EXISTS team text;
 ALTER TABLE items ADD COLUMN IF NOT EXISTS goal text;
 ALTER TABLE items ADD COLUMN IF NOT EXISTS thread_id bigint;
 ALTER TABLE items ADD COLUMN IF NOT EXISTS channel_id bigint;
+ALTER TABLE items ADD COLUMN IF NOT EXISTS start text;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS why text;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS body text;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS ref text;

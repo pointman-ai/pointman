@@ -100,7 +100,8 @@ too: "Sprint 41" is "Sprint 41" in GitHub's iteration field and in Linear's cycl
 | `relates`, `duplicates` | Other typed relations. |
 | `links` | PRs, branches, threads, files, decisions and URLs. |
 | `done_when` | Evidence rules ([section 4](#4--automation-status-that-moves-itself)). Defaults come from the kind. |
-| `target` | A soft date. |
+| `start` | When work is planned to begin: a Gantt bar's left end. Initiatives, projects, epics and tasks. |
+| `target` | A soft date: when it's planned to finish. |
 | `deadline`, `why` | A hard date, and the reason it's hard. |
 | `appetite` | A time budget for projects and epics (`"3w"`). |
 | `hill` | For epics and scopes: `uphill`, `crest` or `downhill`. |
@@ -113,6 +114,12 @@ too: "Sprint 41" is "Sprint 41" in GitHub's iteration field and in Linear's cycl
 **Derived** (read-only in the API, never in the file): `category`, `attention` (held, blocked,
 waiting, working, stale), `age`, `evidence`, `cost` (agent tokens and machine time), `forecast`,
 and `progress` for parents.
+
+**Planned and actual dates** (MB-79, for the Gantt view, MB-78). The plan is `start` to `target`
+(or `deadline`), set by people and files. What happened comes from the moves: `started_at` is the
+item's first move to active, review or done that wasn't undone (or when it was made, if it was made
+active or in review), and `closed_at` is when it was done or dropped. Core doesn't check `start`
+against `target`, since a mirror can move a target to before the start.
 
 ### Status in three parts (agreed with patchbay)
 
@@ -198,6 +205,7 @@ ref = "MB-12"
 title = "Projects syntax spec"
 parent = "projects"
 owner = "@pm"
+start = 2026-10-04
 reviewers = ["@james"]
 sprint = "Sprint 1"
 state = "In review"
@@ -396,8 +404,10 @@ One board word per concept. The maps in `extensions/<tool>/tracker.toml` use the
 | owner / doers | assignee / delegate | first person assignee / assignees | assignee |
 | state · category | WorkflowState · state type | Status option · open/closed | Status · status category |
 | outcome | completed, canceled, duplicate | state_reason | resolution |
+| start · target | a project's startDate · targetDate (an issue has only dueDate) | Project date fields ("Start date", "Target date") | Start date · Due date |
 
 - Sprints are matched by their dates in every tool.
+- The mirrors don't carry `start` yet: it lives on the board.
 - Spark's epics are Linear issues with the `EPIC` label, or a title starting "[EPIC]", "EPIC:" or
   "Epic N —" (spark-triage, [2100]). Their titles are kept exactly as Linear has them, since Spark
   writes them three ways.
@@ -507,6 +517,7 @@ Unless James says otherwise:
 | Mirrors: tables, the GitHub copy (MB, semantic-router), the Linear copy (Spark) | `extensions/<tool>/tracker.toml`, mirror tables | patchbay | building |
 | Apps: projects, a kanban per project, task view, epics, My work | `ios/`, `macos/` | loupe | designing |
 | MB's own work loaded as project MB | the board | pm | after the deploy |
+| `start` on items, projects and initiatives; `started_at` from the moves (Gantt, MB-79) | `projects/model.py`, `server/projects.py`, `server/v1/items.py` | cairn | live |
 | Creative kinds and version verdicts | | | after v1 |
 
 **Merge order:** PR 1 (done), then `shipwright/projects-files`, then PR 2, then PR 3 and PR 4, then

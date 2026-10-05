@@ -106,6 +106,7 @@ def items_out(c: sqlite3.Connection, rows: list[dict]) -> list[ItemOut]:
         if any(r["milestone_id"] for r in rows) else {}
     progress = _progress(c, rows)
     working = _working(c, rows)
+    started = _started(c, rows)
     kinds: dict[tuple[int, str], dict] = {}
     out = []
     for r in rows:
@@ -128,13 +129,13 @@ def items_out(c: sqlite3.Connection, rows: list[dict]) -> list[ItemOut]:
             relates=rels.get(r["id"], {}).get("relates", []), duplicates=rels.get(r["id"], {}).get("duplicates", []),
             links=rels.get(r["id"], {}).get("link", []),
             done_when=core_db.loads(r["done_when"]) or k.get("done_when") or [], priority=r["priority"],
-            estimate=r["estimate"], target=r["target"], deadline=r["deadline"], why=r["why"], appetite=r["appetite"],
+            estimate=r["estimate"], start=r["start"], target=r["target"], deadline=r["deadline"], why=r["why"], appetite=r["appetite"],
             hill=r["hill"], labels=core_db.loads(r["labels"]) or [], rank=r["rank"], x=core_db.loads(r["extra"]) or {},
             attention=attention, ready=r["category"] in pj.OPEN and not r["held"] and "blocked" not in attention,
             working=sorted(working.get(r["id"], ())), progress=progress.get(r["id"]),
             thread=encode("thread", r["thread_id"]), channel=encode("channel", r["channel_id"]),
             revision=r["revision"], created_at=iso(r["created_at"]), updated_at=iso(r["updated_at"]),
-            closed_at=iso(r["closed_at"])))
+            started_at=iso(started.get(r["id"])), closed_at=iso(r["closed_at"])))
     return out
 
 
@@ -161,6 +162,26 @@ def _progress(c: sqlite3.Connection, rows: list[dict]) -> dict[int, dict[str, in
     for r in rows:
         if r["level"] != "task":
             out.setdefault(r["id"], {})
+    return out
+
+
+STARTED = ("active", "review", "done")
+
+
+def _started(c: sqlite3.Connection, rows: list[dict]) -> dict[int, float]:
+    """When work on each item actually began (a Gantt bar's real left end; closed_at is its right):
+    its first move to active, review or done that wasn't undone, else when it was made, if it was made
+    active or in review (its first move left one of those, or it has no moves and is in one)."""
+    made_in: dict[int, str | None] = {}
+    out: dict[int, float] = {}
+    for m in c.execute(f"""SELECT item_id, from_category, to_category, undone_at, undo_of, at FROM item_moves
+                           WHERE item_id IN ({marks(rows)}) ORDER BY item_id, id""", [r["id"] for r in rows]):
+        made_in.setdefault(m["item_id"], m["from_category"])
+        if m["to_category"] in STARTED and m["undone_at"] is None and m["undo_of"] is None:
+            out.setdefault(m["item_id"], m["at"])
+    for r in rows:
+        if made_in.get(r["id"], r["category"]) in ("active", "review"):
+            out[r["id"]] = r["created_at"]
     return out
 
 
@@ -281,7 +302,7 @@ def new_item(body: NewItem, idempotency_key: str | None = Header(None), w: Works
             doers=[member_id(c, w, h) for h in body.doers], reviewers=[member_id(c, w, h) for h in body.reviewers],
             needs=[item_row(c, w, n)["id"] for n in body.needs], links=body.links,
             sprint_id=sprint_id(c, w, body.sprint), milestone_id=milestone_id(c, project_id, body.milestone),
-            priority=body.priority, estimate=body.estimate, target=body.target, deadline=body.deadline, why=body.why,
+            priority=body.priority, estimate=body.estimate, start=body.start, target=body.target, deadline=body.deadline, why=body.why,
             appetite=body.appetite, hill=body.hill, held=body.held, labels=body.labels, done_when=body.done_when,
             extra=body.x))
         pj.touched(c, p.member_id, [iid])
@@ -304,7 +325,7 @@ def edit_item(item: str, body: ItemChanges, if_match: str | None = Header(None),
     it = item_row(c, w, item)
     sent = body.model_fields_set
     changes = {}
-    for f in ("title", "kind", "slug", "team", "goal", "body", "priority", "estimate", "target", "deadline", "why", "appetite", "hill", "held",
+    for f in ("title", "kind", "slug", "team", "goal", "body", "priority", "estimate", "start", "target", "deadline", "why", "appetite", "hill", "held",
               "labels", "done_when"):
         if f in sent:
             changes[f] = getattr(body, f)

@@ -135,7 +135,7 @@ def rank_near(conn, item: dict, *, before: dict | None = None, after: dict | Non
 # ---------------------------------------------------------------- items
 
 
-FIELDS = ("title", "body", "held", "owner_id", "priority", "estimate", "target", "deadline", "why", "appetite",
+FIELDS = ("title", "body", "held", "owner_id", "priority", "estimate", "start", "target", "deadline", "why", "appetite",
           "hill", "labels", "done_when", "extra", "sprint_id", "milestone_id", "parent_id", "kind", "slug",
           "lead_id", "team", "goal", "channel_id")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -185,7 +185,7 @@ def _check(conn, workspace_id: int, level: str, fields: dict) -> dict:
         raise ProjectError(f"hill: one of {', '.join(HILLS)}")
     if "slug" in out and (out["slug"] is None or not SLUG.match(out["slug"])):
         raise ProjectError("slug: lowercase letters, digits, dashes and underscores (core-model)")
-    for d in ("target", "deadline"):
+    for d in ("start", "target", "deadline"):
         if out.get(d) is not None and not DATE.match(str(out[d])):
             raise ProjectError(f"{d}: a date, YYYY-MM-DD")
     for j in ("labels", "done_when", "extra"):

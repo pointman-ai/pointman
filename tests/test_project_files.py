@@ -308,3 +308,32 @@ def test_an_epic_closes_with_its_last_task(env):  # noqa: F811
         assert conn.execute("SELECT COUNT(*) FROM item_evidence WHERE item_id IN (?, ?)", (mb3, epic)).fetchone()[0] == 0
     finally:
         conn.close()
+
+
+def test_start_dates_go_through_the_files(env):  # noqa: F811
+    """MB-79: `start`, a Gantt bar's planned left end, on projects, epics, tasks and initiatives, in the
+    files and on /v1 alike."""
+    c, james = env["client"], env["james"]
+    text = FILE.replace("target = 2026-11-01", "start = 2026-10-05\ntarget = 2026-11-01")
+    text = text.replace('priority = "high"', 'priority = "high"\nstart = 2026-10-06\ntarget = 2026-10-09')
+    r = put(c, james, text)
+    assert r.status_code == 200, r.text
+    assert c.get(f"{BASE}/items/MB", headers=james).json()["start"] == "2026-10-05"
+    task = c.get(f"{BASE}/items/MB-2", headers=james).json()
+    assert (task["start"], task["target"]) == ("2026-10-06", "2026-10-09")
+    # moved on the board, it's in the file; cleared in the file, it's gone from the board
+    c.patch(f"{BASE}/items/MB-1", json={"start": "2026-10-07"}, headers=james)
+    got = c.get(f"{BASE}/projects/MB/toml", headers=james).json()
+    epic = got["text"][got["text"].index("[epic.projects]"):got["text"].index("[task.core-model]")]
+    assert "start = 2026-10-07\n" in epic
+    r = put(c, james, got["text"].replace("start = 2026-10-06\n", ""), revision=got["revision"])
+    assert r.status_code == 200, r.text
+    assert c.get(f"{BASE}/items/MB-2", headers=james).json()["start"] is None
+    assert put(c, james, got["text"].replace("start = 2026-10-06", 'start = "soon"'),
+               revision=r.json()["revision"]).status_code == 422
+    # an initiative's, in the workspace file
+    r = put_ws(c, james, WORKSPACE.replace('title = "Engine before apps"\n',
+                                           'title = "Engine before apps"\nstart = 2026-10-01\n'))
+    assert r.status_code == 200, r.text
+    ini = c.get(f"{BASE}/items", params={"level": "initiative"}, headers=james).json()["items"]
+    assert ini[0]["start"] == "2026-10-01" and "start = 2026-10-01" in r.json()["text"]
