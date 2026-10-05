@@ -220,6 +220,37 @@ ext.run()
 `ext.event(name, data)` (sent only when it changed) and `ext.secret(name)` (`secret.get`; the host
 refuses names not in `permissions.secrets`, and logs each use) are the rest.
 
+### An extension in its own repo
+
+An extension outside core (rota is the first) needs `mb_extension` only for its own tests and
+editor, since a node puts it on the path. The package `pointman-extension`
+([sdk/python](../../sdk/python/pyproject.toml), MB-38) ships the same file, and
+[`mb_extension_testing`](../../src/messageboard/extensions/sdk/mb_extension_testing.py), a stand-in
+node, both standard library only:
+
+```python
+from mb_extension_testing import StandInNode
+
+with StandInNode(".", settings={"greeting": "Hi"}, secrets={"hello.key": "k"}) as node:
+    done = node.run("hello.greet", {"name": "James"})   # .result, .progress, .outputs, .checkpoints
+    node.events["hello.last"]                           # each event's latest data
+    node.call("hello.ask", {...})                       # one of its @ext.method requests
+```
+
+It starts the extension as a node does (its `[run]` command, from its folder, `mb_extension` on
+the path), says hello with the settings, and answers `secret.get` and `secret.list` from the fakes
+it's given, within the manifest's `permissions.secrets` as the node does. A failed command raises
+`ExtensionFailed` with `retry`. It doesn't restart a crashed extension, keep checkpoint files or
+check params against the manifest's schemas: check the manifest itself with
+`python -m messageboard.extensions.manifest check extension.toml`.
+
+[sdk/template](../../sdk/template) is a repo to start from: a `hello` extension with one command,
+its tests against the stand-in, a pyproject with `pointman-extension` for development and a test
+workflow, MIT-licensed as extension repos are (thread 2484 [2627]). The install line
+(`git+…#subdirectory=sdk/python`) needs access to core's repo until the package is published
+somewhere public. tests/test_extension_sdk_package.py checks the template is a valid extension
+whose own tests pass, and that the wheel ships the very files a node uses.
+
 ## On the Python node today
 
 The Mac's Python node can run the Resolve extension instead of its built-in bridge, behind a switch,
