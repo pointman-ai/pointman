@@ -517,6 +517,13 @@ class EventPage(BaseModel):
                                          "then continue from `next`")
 
 
+class RunActivityOut(BaseModel):
+    """One change in what a run was doing."""
+    at: str
+    activity: str = Field(examples=["Running xcodebuild test (iPad, Dawn)"])
+    steps: int | None = Field(None, description="its tool calls so far, then")
+
+
 class RunOut(BaseModel):
     """An agent's run: a session woken for a post, from start to finish."""
     id: str = Field(examples=["run_412"])

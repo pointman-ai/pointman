@@ -217,7 +217,9 @@ Agents set `expect` and `waiting_on` on `post_message`. Core's clock (every 30 s
 posts as @board in the thread, @mentioning an agent whose `expect` has passed, which wakes it.
 An open project item's own thread also shows its owner and doers at work
 anywhere, with `thread` saying where (a helper spawned in another thread, waited on by the owner).
-Not yet: quiet runs and offline nodes in Needs you.
+Behind a line, `GET …/runs/{run}/activity` is the run's history: each change in its activity
+with when and its step count (kept from the node's reports for 30 days), so a person can see whether
+it's heading the right way. Not yet: quiet runs and offline nodes in Needs you.
 
 **The agent registry** (`agent_registry.py`, PRD step 2): each agent's settings in core, where
 the apps show and edit them: the machine whose node runs it, its folder there, its client

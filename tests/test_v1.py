@@ -830,6 +830,23 @@ def test_a_node_opens_an_extensions_own_vault_items(env):
     assert any(e["action"] == "run" and e["machine"] == "studio" and "rota" in (e["detail"] or "") for e in log)
 
 
+def test_a_runs_activity_history(env):
+    """James, thread 2484 [2725]: behind an agent's status line, everything its run has done, with when.
+    Each change in its activity is kept (a repeat isn't), seen by whoever can see the run."""
+    c, james, mac = env["client"], env["james"], env["mac"]
+    ch = next(x["id"] for x in c.get("/api/channels", headers=james).json() if x.get("name") == "general")
+    post = c.post(f"/api/channels/{ch}/messages", json={"body": "@scene relight"}, headers=james).json()
+    run = c.post("/v1/node/runs", json={"handle": "scene", "message_id": post["id"]}, headers=mac).json()
+    for activity, steps in (("Reading loft.blend", 1), ("Reading loft.blend", 2), ("Rendering frame 1", 5),
+                            ("Posting on the board", 9)):
+        c.patch(f"/v1/node/runs/{run['id']}", json={"activity": activity, "steps": steps}, headers=mac)
+    got = c.get(f"/v1/workspaces/ws_1/runs/run_{run['id']}/activity", headers=james).json()
+    assert [(x["activity"], x["steps"]) for x in got] == [("Reading loft.blend", 1), ("Rendering frame 1", 5),
+                                                          ("Posting on the board", 9)]
+    assert got[0]["at"] <= got[-1]["at"]
+    assert c.get("/v1/workspaces/ws_1/runs/run_999999/activity", headers=james).status_code == 404
+
+
 def test_channels_dms_renaming_pins_and_commands(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     ch = c.post("/v1/workspaces/ws_1/channels", json={"name": "lookdev", "topic": "how things look"}, headers=james)

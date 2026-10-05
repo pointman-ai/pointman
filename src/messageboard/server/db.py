@@ -270,7 +270,12 @@ TOKEN_KIND_OF = """CASE WHEN role = 'daemon' THEN 'node'
 EVENT_DAYS = 7      # how long the event log keeps what happened (an app away longer reloads)
 
 
+RUN_ACTIVITY_DAYS = 30
+
+
 def prune_events(conn, days: float = EVENT_DAYS) -> int:
+    """The event log past `days`, and runs' activity history past RUN_ACTIVITY_DAYS."""
+    conn.execute("DELETE FROM run_activity WHERE at < ?", (now() - RUN_ACTIVITY_DAYS * 86400,))
     return conn.execute("DELETE FROM events WHERE at < ?", (now() - days * 86400,)).rowcount
 
 

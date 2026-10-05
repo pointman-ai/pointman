@@ -1110,6 +1110,25 @@ CREATE OR REPLACE TRIGGER events_thread_read_more AFTER UPDATE OF last_read ON t
     FOR EACH ROW WHEN (new.last_read > old.last_read) EXECUTE FUNCTION events_thread_read();
 CREATE OR REPLACE TRIGGER events_thread_present AFTER INSERT OR UPDATE ON thread_presence
     FOR EACH ROW EXECUTE FUNCTION events_thread_present();
+-- each run's activity as it changed, with when (James, thread 2484 [2725]): what an agent has been
+-- doing, behind its line in a thread's status (GET …/runs/{run}/activity). Kept 30 days (db.prune_events)
+CREATE TABLE IF NOT EXISTS run_activity (
+    run_id bigint NOT NULL,
+    at double precision NOT NULL,
+    activity text NOT NULL,
+    steps bigint
+);
+CREATE INDEX IF NOT EXISTS run_activity_run ON run_activity(run_id, at);
+CREATE OR REPLACE FUNCTION run_activity_kept() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO run_activity (run_id, at, activity, steps) VALUES (new.id, mb_now(), new.activity, new.steps);
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER run_activity_started AFTER INSERT ON agent_runs
+    FOR EACH ROW WHEN (new.activity IS NOT NULL) EXECUTE FUNCTION run_activity_kept();
+CREATE OR REPLACE TRIGGER run_activity_changed AFTER UPDATE OF activity ON agent_runs
+    FOR EACH ROW WHEN (new.activity IS NOT NULL AND new.activity IS DISTINCT FROM old.activity)
+    EXECUTE FUNCTION run_activity_kept();
 -- each live thread's status lines as core's clock last saw them (thread_status.py): a change is a
 -- thread.status event, so the apps fetch them again
 CREATE TABLE IF NOT EXISTS thread_status (

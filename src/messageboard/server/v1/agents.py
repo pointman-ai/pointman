@@ -16,7 +16,8 @@ from .. import agent_registry, audit, board
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, thread_row, visible
-from .models import AgentChanges, AgentLimits, AgentOut, AuthorOut, AvailableOut, LastSeenOut, Page, RunOut
+from .models import (AgentChanges, AgentLimits, AgentOut, AuthorOut, AvailableOut, LastSeenOut, Page, RunActivityOut,
+                     RunOut)
 
 router = APIRouter()
 RUN_SELECT = """SELECT r.*, m.handle, m.name, m.kind AS member_kind FROM agent_runs r
@@ -106,6 +107,16 @@ def list_runs(active: bool = Query(False, description="only those running (or st
 @router.get("/workspaces/{ws}/runs/{run}", response_model=RunOut, tags=["agents"])
 def get_run(run: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     return run_out(run_row(c, w, p, run))
+
+
+@router.get("/workspaces/{ws}/runs/{run}/activity", response_model=list[RunActivityOut], tags=["agents"])
+def run_activity(run: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """What a run has been doing, oldest first: each change in its activity, with when (James, thread 2484
+    [2725]: behind an agent's line in a thread's status, to see whether it's heading the right way)."""
+    row = run_row(c, w, p, run)
+    return [RunActivityOut(at=iso(r["at"]), activity=r["activity"], steps=r["steps"])
+            for r in c.execute("SELECT at, activity, steps FROM run_activity WHERE run_id = ? ORDER BY at",
+                               (row["id"],))]
 
 
 @router.post("/workspaces/{ws}/runs/{run}/stop", response_model=RunOut, tags=["agents"])
