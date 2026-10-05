@@ -34,6 +34,8 @@ def test_work_starting_moves_an_item_into_work():
         "to": "In progress", "reason": "branch.created: pm/mb-2-x"}
     assert move_for({**TASK, "state": "Backlog"}, "run.started")["to"] == "In progress"
     assert move_for({**TASK, "state": "In progress"}, "pr.opened") is None       # already working
+    # merged straight to main, its deploy still to come: work has started (MB-186)
+    assert move_for({**FEATURE, "state": "Todo"}, "pr.merged")["to"] == "In progress"
     assert move_for({**TASK, "held": "waiting on James"}, "pr.opened") is None    # held: left alone
     # a new version of something with a reviewer goes straight to review
     assert move_for({**TASK, "reviewers": ["@james"]}, "version.added")["to"] == "In review"
@@ -53,7 +55,7 @@ def test_done_when_closes_on_the_last_rule_it_needs():
     assert move_for(FEATURE, "pr.merged") is None                               # still needs a deploy
     assert move_for(FEATURE, "deploy.succeeded", seen=[("pr.merged", {})])["to"] == "Done"
     assert move_for(TASK, "pr.merged")["to"] == "Done"                          # "Fixes MB-2" closes a task too
-    assert move_for(TASK, "pr.merged", closes=False) is None                    # "Part of MB-2" never does
+    assert move_for(TASK, "pr.merged", closes=False)["to"] == "In progress"     # "Part of MB-2" only starts it
     assert move_for({**TASK, "done_when": ["pr.merged"], "state": "In progress"}, "pr.merged")["to"] == "Done"
     assert move_for({**BUG, "state": "Done"}, "pr.merged") is None              # closed stays closed
 

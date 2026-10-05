@@ -25,7 +25,8 @@ _NOT_CLOSING = re.compile(r"\b(?:part of|ref(?:s|erences?)?|related to|relates t
                           r"\s*:?\s*$", re.I)
 _LIST_GAP = re.compile(r"^\s*(?:,|&|and)?\s*(?:,|&|and)?\s*$", re.I)
 
-WORK_STARTED = ("branch.created", "commit.pushed", "pr.opened", "run.started", "version.added")
+# pr.merged too: a merge that doesn't finish its item yet (a feature waiting for its deploy) has still started it
+WORK_STARTED = ("branch.created", "commit.pushed", "pr.opened", "pr.merged", "run.started", "version.added")
 OPEN_BEFORE_WORK = ("triage", "backlog", "todo")
 CHANGES_REQUESTED = ("pr.changes_requested", "version.changes_requested")
 # what code does: it moves tasks only. Epics, projects and initiatives close when their children do.

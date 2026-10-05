@@ -377,7 +377,8 @@ an item's parent hears when its last open child closes, whether by evidence or b
 (`project_evidence.after_move`).
 
 **The defaults every kind gets:**
-- the first sign of work (a branch, a PR, an agent run) moves `todo` to the first active state;
+- the first sign of work (a branch, a PR, an agent run, or a merge that doesn't finish the item yet, like a
+  feature's before its deploy) moves `todo` to the first active state;
 - `pr.review_requested` moves it to the review state;
 - `pr.merged` plus the kind's `done_when` moves it to done;
 - `checks.failed` on its PR flags it as waiting on the owner.
