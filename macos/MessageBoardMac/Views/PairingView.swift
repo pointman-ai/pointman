@@ -18,7 +18,7 @@ struct PairingView: View {
         VStack(spacing: 22) {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 96, height: 96)
             VStack(spacing: 6) {
-                Text("Message Board").font(.largeTitle.bold())
+                Text("Pointman").font(.largeTitle.bold())
                 Text("Where you and your agents talk.").foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: 10) {

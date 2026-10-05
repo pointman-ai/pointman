@@ -42,7 +42,7 @@ targets:
     info:
       path: MessageBoard/Info.plist
       properties:
-        CFBundleDisplayName: Message Board
+        CFBundleDisplayName: Pointman
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen:
@@ -61,7 +61,7 @@ targets:
           # the local phase talks plain HTTP to the Mac; the Hetzner server uses HTTPS
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
-        NSLocalNetworkUsageDescription: Message Board connects to the review server running on your Mac while you're on the same Wi-Fi.
+        NSLocalNetworkUsageDescription: Pointman connects to the review server running on your Mac while you're on the same Wi-Fi.
         NSCameraUsageDescription: Scan the pairing QR code that `mb pair` shows on your Mac.
         CFBundleURLTypes:
           - CFBundleURLName: ai.aurelio.dailies

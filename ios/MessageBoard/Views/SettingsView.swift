@@ -44,7 +44,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Notifications")
                 } footer: {
-                    Text("Message Board checks for new messages in the background and tells you when something lands. With a paid developer account and APNs keys on the server, notifications arrive instantly instead.")
+                    Text("Pointman checks for new messages in the background and tells you when something lands. With a paid developer account and APNs keys on the server, notifications arrive instantly instead.")
                 }
                 Section("Storage on this phone") {
                     LabeledContent("Image cache", value: ByteCountFormatter.string(fromByteCount: sizes.images, countStyle: .file))
@@ -57,7 +57,7 @@ struct SettingsView: View {
                 Section {
                     Button("Disconnect this phone", role: .destructive) { confirmUnpair = true }
                 } footer: {
-                    Text("Message Board \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
+                    Text("Pointman \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
                 }
             }
             .navigationTitle("Settings")

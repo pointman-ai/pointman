@@ -52,7 +52,7 @@ struct PairingView: View {
                     Section { Text(error).foregroundStyle(Tone.needsYou) }
                 }
             }
-            .navigationTitle("Message Board")
+            .navigationTitle("Pointman")
             .sheet(isPresented: $scanning) {
                 QRScannerSheet { link in
                     scanning = false
@@ -64,7 +64,7 @@ struct PairingView: View {
 
     private func use(link: String) {
         guard let pairing = AppModel.parsePairing(link) else {
-            error = "That isn't a Message Board pairing link."
+            error = "That isn't a Pointman pairing link."
             return
         }
         server = pairing.url.absoluteString

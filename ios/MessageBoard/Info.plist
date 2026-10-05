@@ -9,7 +9,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Message Board</string>
+	<string>Pointman</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -50,7 +50,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Scan the pairing QR code that `mb pair` shows on your Mac.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Message Board connects to the review server running on your Mac while you're on the same Wi-Fi.</string>
+	<string>Pointman connects to the review server running on your Mac while you're on the same Wi-Fi.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UIBackgroundModes</key>

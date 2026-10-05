@@ -33,7 +33,7 @@ enum Notifier {
             let thread = item.threadId ?? m.threadId ?? m.id
             if NSApp.isActive && thread == openThread { continue }   // already looking at it
             let content = UNMutableNotificationContent()
-            content.title = m.author?.name ?? "Message Board"
+            content.title = m.author?.name ?? "Pointman"
             content.subtitle = item.threadTitle ?? ""
             content.body = m.body.isEmpty ? "Shared \(m.attachmentCount) file\(m.attachmentCount == 1 ? "" : "s")" : m.body
             content.userInfo = ["thread_id": thread, "message_id": m.id, "channel_id": m.channelId]

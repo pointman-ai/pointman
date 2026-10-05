@@ -9,7 +9,7 @@ struct MessageBoardMacApp: App {
     @State private var nav = Navigator()
 
     var body: some Scene {
-        Window("Message Board", id: "main") {
+        Window("Pointman", id: "main") {
             MainWindow()
                 .environment(model)
                 .environment(nav)

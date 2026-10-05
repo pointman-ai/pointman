@@ -103,7 +103,7 @@ struct PairDeviceView: View {
 
     var body: some View {
         VStack(spacing: Space.l) {
-            Text("On your new iPad, iPhone or Mac, open Message Board and scan this code, or use the Camera app. That device signs in as you, and shows in Settings › Apps.")
+            Text("On your new iPad, iPhone or Mac, open Pointman and scan this code, or use the Camera app. That device signs in as you, and shows in Settings › Apps.")
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             if let code {

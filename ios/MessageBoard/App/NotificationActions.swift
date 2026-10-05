@@ -122,7 +122,7 @@ enum NotificationActions {
     /// A notification for one inbox item: its post, with Reply, or its decision's buttons.
     static func content(for m: Message, threadTitle: String?, me: (id: Int, handle: String)?) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
-        content.title = m.author?.name ?? "Message Board"
+        content.title = m.author?.name ?? "Pointman"
         if let threadTitle { content.subtitle = threadTitle }
         content.body = m.body.isEmpty ? "Shared \(m.attachmentCount) file\(m.attachmentCount == 1 ? "" : "s")" : m.body
         let thread = m.threadId ?? m.id

@@ -149,7 +149,7 @@ enum BackgroundRefresh {
         }
         if fresh.count > shown.count {                   // and the rest in one line
             let content = UNMutableNotificationContent()
-            content.title = "\(fresh.count - shown.count) more on the Message Board"
+            content.title = "\(fresh.count - shown.count) more on Pointman"
             content.body = fresh.dropFirst(shown.count).prefix(3)
                 .map { "\($0.0.author?.name ?? ""): \($0.0.body.prefix(60))" }.joined(separator: "\n")
             content.threadIdentifier = "board"

@@ -151,8 +151,8 @@ targets:
     info:
       path: MessageBoardMac/Info.plist
       properties:
-        CFBundleName: Message Board
-        CFBundleDisplayName: Message Board
+        CFBundleName: Pointman
+        CFBundleDisplayName: Pointman
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.social-networking
@@ -162,7 +162,7 @@ targets:
           # a local board talks plain HTTP to the Mac; the Hetzner server uses HTTPS
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
-        NSLocalNetworkUsageDescription: Message Board connects to a board running on this Mac or your local network.
+        NSLocalNetworkUsageDescription: Pointman connects to a board running on this Mac or your local network.
         CFBundleURLTypes:
           - CFBundleURLName: ai.aurelio.messageboard.mac
             CFBundleURLSchemes: [messageboard, dailies]
