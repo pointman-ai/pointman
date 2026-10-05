@@ -69,8 +69,8 @@ def _owner(w: Workspace) -> None:
 
 
 @router.post("/workspaces/{ws}/extensions", status_code=201, response_model=ExtensionOut, tags=["extensions"])
-def add_extension(body: ReleaseIn, request: Request, w: Workspace = Depends(workspace), p=Depends(person),
-                  c: sqlite3.Connection = Depends(conn)):
+def add_to_catalogue(body: ReleaseIn, request: Request, w: Workspace = Depends(workspace), p=Depends(person),
+                      c: sqlite3.Connection = Depends(conn)):
     """Add an extension from its own repo to the workspace's catalogue (owners and admins): core fetches
     the release through the GitHub App, checks its extension.toml (the repo's id, the tag's version),
     packs it and keeps it. Later releases come in by themselves, from GitHub's release events. Nodes
@@ -87,7 +87,7 @@ def add_extension(body: ReleaseIn, request: Request, w: Workspace = Depends(work
 
 
 @router.delete("/workspaces/{ws}/extensions/{ext}", tags=["extensions"])
-def remove_extension(ext: str, request: Request, w: Workspace = Depends(workspace), p=Depends(person),
+def remove_from_catalogue(ext: str, request: Request, w: Workspace = Depends(workspace), p=Depends(person),
                      c: sqlite3.Connection = Depends(conn)) -> dict:
     """Take an extension from its own repo out of the workspace's catalogue, every version (owners and
     admins). Nodes that have it keep it until it's removed there; GitHub's next release adds it again."""
