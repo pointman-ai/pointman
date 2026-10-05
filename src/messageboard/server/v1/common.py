@@ -45,7 +45,9 @@ class ApiError(Exception):
 # ---------------------------------------------------------------- rate limits
 
 # requests a second, and the burst a token may spend at once, by what the token is
-LIMITS = {"app": (10.0, 60.0), "agent": (10.0, 60.0), "node": (50.0, 200.0)}
+# apps: 20 bursting to 300 until the apps' fixes for over-asking (MB-220) are on every device; James's
+# app hit 10/60 with core 90% idle (patchbay, thread 1018 [3082]). Back to 10/60 after MB-220
+LIMITS = {"app": (20.0, 300.0), "agent": (10.0, 60.0), "node": (50.0, 200.0)}
 FAILED_AUTH = (0.5, 20.0)        # per client address: a token can't be guessed by trying many
 _buckets: dict[tuple, list[float]] = {}
 
