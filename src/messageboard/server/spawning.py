@@ -77,11 +77,13 @@ def parse(text: str) -> tuple[str, ...] | None:
         if len(parts) != 2:
             raise SpawnError("usage: /despawn <name>")
         return "despawn", parts[1]
-    if len(parts) < 3:
+    if len(parts) < 2:
         raise SpawnError("usage: /spawn <name> <claude|codex|gemini> [machine] [~/folder]")
-    rest = parts[3:]
+    # the type can be left out when bringing an agent back: it keeps its own (James, 1018 [2457])
+    typed = len(parts) > 2 and parts[2].lower() in {*TYPES, *ALIASES}
+    kind, rest = (parts[2], parts[3:]) if typed else (None, parts[2:])
     at = next((i for i, w in enumerate(rest) if w.startswith(("~", "/"))), len(rest))
-    return "spawn", parts[1], parts[2], " ".join(rest[:at]) or None, " ".join(rest[at:]) or None
+    return "spawn", parts[1], kind, " ".join(rest[:at]) or None, " ".join(rest[at:]) or None
 
 
 def brief(text: str | None) -> str | None:
@@ -117,7 +119,7 @@ def run(conn, actor_id: int, text: str, *, thread_id: int | None, channel_id: in
     return out["message_id"]
 
 
-def spawn(conn, spawner_id: int, name: str, kind: str, *, machine: str | None = None, folder: str | None = None,
+def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | None = None, folder: str | None = None,
           thread_id: int | None = None, channel_id: int | None = None, task: str | None = None) -> dict:
     handle = name.strip().lstrip("@").lower()
     if not HANDLE.match(handle):
@@ -130,6 +132,16 @@ def spawn(conn, spawner_id: int, name: str, kind: str, *, machine: str | None = 
             raise SpawnError(f"@{handle} already exists")
         if board.member(conn, spawner_id)["kind"] != "human" and existing["spawned_by"] != spawner_id:
             raise SpawnError(f"@{handle} was spawned by someone else: a person can bring it back")
+    # brought back: what it was spawned as (type, folder) unless the /spawn says otherwise
+    prev = {}
+    if existing is not None:
+        row = conn.execute(f"""SELECT params FROM requests WHERE kind = 'spawn' AND {db.json_text('params', 'handle')} = ?
+                               ORDER BY id DESC LIMIT 1""", (handle,)).fetchone()
+        prev = db.loads(row["params"], {}) if row else {}
+    kind = kind or prev.get("type")
+    if not kind:
+        raise SpawnError(f"usage: /spawn <name> <type> [machine] [~/folder], a new agent's type one of "
+                         f"{', '.join(TYPES)}")
     kind = ALIASES.get(kind.strip().lower(), kind.strip().lower())
     if kind not in TYPES:
         raise SpawnError(f"type {kind!r}: one of {', '.join(TYPES)}")
@@ -145,7 +157,7 @@ def spawn(conn, spawner_id: int, name: str, kind: str, *, machine: str | None = 
         machine = existing["spawned_machine"]       # brought back: where its files are (editor, 1018 [2452])
     else:
         machine = known[0]
-    folder = (folder or "").strip() or f"~/agents/{handle}"
+    folder = (folder or "").strip() or prev.get("dir") or f"~/agents/{handle}"
     if thread_id is not None:
         root = board.message(conn, thread_id)
         thread_id, channel_id = root["thread_id"] or root["id"], root["channel_id"]

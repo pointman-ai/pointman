@@ -31,8 +31,10 @@ def test_parse():
     assert spawning.brief(task) == "Write docs/dev/server.md.\nReply with the commit."
     assert spawning.brief("/spawn docs claude") is None and spawning.brief("/spawn docs claude\n  \n") is None
     assert spawning.parse("hello /spawn x y") is None and spawning.parse("/spawner x y") is None
+    # just a name: bringing an agent back as it was (its type checked when it's spawned)
+    assert spawning.parse("/spawn thumbs") == ("spawn", "thumbs", None, None, None)
     with pytest.raises(spawning.SpawnError, match="usage"):
-        spawning.parse("/spawn thumbs")
+        spawning.parse("/spawn")
     with pytest.raises(spawning.SpawnError, match="usage"):
         spawning.parse("/despawn a b")
 
@@ -367,3 +369,25 @@ def test_a_revived_agent_goes_back_to_its_own_machine(world):
     assert r.status_code == 200 and r.json()["meta"]["spawn"]["machine"] == "studio"
     r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn other codex"}, headers=james)
     assert r.json()["meta"]["spawn"]["machine"] == "nixos"                  # a new one: the machine seen last
+
+
+def test_spawn_with_just_a_name_brings_an_agent_back_as_it_was(world):
+    """James, thread 1018 [2457]: `/spawn thumbs` alone brings it back with its type, folder and machine."""
+    c, james, tid = world["c"], world["james"], world["tid"]
+    mac = world["agent"]()
+    c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex studio ~/Documents/youtube"}, headers=james)
+    mac.poll_requests()
+    c.post(f"/api/threads/{tid}/posts", json={"body": "/despawn thumbs"}, headers=james)
+    mac.poll_requests()
+    r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs\nRedesign thumbnail 3"}, headers=james)
+    assert r.status_code == 200, r.text
+    card = r.json()["meta"]["spawn"]
+    assert (card["type"], card["machine"], card["dir"], card["task"]) == ("codex", "studio", "~/Documents/youtube",
+                                                                        "Redesign thumbnail 3")
+    # a new agent still says what it is
+    r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn newbie"}, headers=james)
+    assert r.status_code == 400 and "usage" in r.json()["detail"]
+    from messageboard.server.spawning import parse
+    assert parse("/spawn thumbs") == ("spawn", "thumbs", None, None, None)
+    assert parse("/spawn thumbs ~/x") == ("spawn", "thumbs", None, None, "~/x")
+    assert parse("/spawn thumbs claude studio ~/x") == ("spawn", "thumbs", "claude", "studio", "~/x")
