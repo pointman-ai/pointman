@@ -751,6 +751,7 @@ class Waker:
         RUN_LOGS.mkdir(parents=True, exist_ok=True)
         # resident sessions open in herdr with no run going: "handle:thread" -> when it went idle
         self.resident_open: dict[str, float] = json.loads(self.state.get("wake_resident", "{}"))
+        self.renew_before = 0.0              # open sessions idle since before this go at the next tick (MB-47)
         # behaviours (thread 2484): where they're installed (the daemon sets agent.toml's), and those a
         # wake asked for that this node hasn't got, by handle, for node health
         self.extensions_dir = "~/.local/share/message-board/extensions"
@@ -1059,7 +1060,7 @@ class Waker:
             handle, _, thread = key.rpartition(":")
             if handle in self.runs and self.runs[handle].thread_id == int(thread):
                 continue
-            if time.time() - since < limit:
+            if time.time() - since < limit and since >= self.renew_before:
                 continue
             try:
                 node_op("session.stop", handle=handle, thread=int(thread), timeout=30)
@@ -1071,6 +1072,14 @@ class Waker:
                     continue
             self.resident_open.pop(key, None)
             self._save_resident()
+
+    def renew_resident(self) -> int:
+        """After Claude Code is updated: the resident sessions open and idle now are put away at the next
+        tick, so the next post resumes each on the new version (one working now goes once it's been idle
+        as long as usual). How many go."""
+        self.renew_before = time.time()
+        return sum(1 for key in list(self.resident_open)
+                   if not ((r := self.runs.get(key.rpartition(":")[0])) and f"{r.handle}:{r.thread_id}" == key))
 
     def _save_resident(self) -> None:
         self.state.set("wake_resident", json.dumps(self.resident_open))

@@ -66,6 +66,25 @@ def test_node_list_and_remove(node, monkeypatch, capsys):
     assert "isn't on studio's node" in capsys.readouterr().out
 
 
+def test_node_remove_puts_a_moved_server_back(node, monkeypatch, capsys):
+    """MB-49: a client's server the node moved behind itself goes back into the client's config."""
+    import json
+
+    from messageboard.agent import mcp_move
+    monkeypatch.setattr(config, "load", lambda: node.cfg)
+    monkeypatch.setattr(config, "STATE_DIR", node.state)
+    monkeypatch.setattr(mcp_move, "mb_command", lambda: "mb")
+    settings = node.tmp / "settings.json"
+    settings.write_text(json.dumps({"mcpServers": {"linear": {"command": "mb", "args": ["mcp", "--server", "mcp_linear"]}}}))
+    node.state.mkdir(parents=True, exist_ok=True)
+    mcp_move.moved_file(node.state).write_text(json.dumps({"mcp_linear": {
+        "id": "mcp/gemini/linear", "name": "linear", "client": "gemini", "cwd": str(node.tmp),
+        "file": "~/.gemini/settings.json", "path": str(settings), "server": {"httpUrl": "https://mcp.linear.app/mcp"}}}))
+    cli.main(["node", "remove", "mcp_linear"])
+    assert "linear is back in ~/.gemini/settings.json as it was" in capsys.readouterr().out
+    assert json.loads(settings.read_text())["mcpServers"]["linear"] == {"httpUrl": "https://mcp.linear.app/mcp"}
+
+
 def test_core_ext_says_it_isnt_there_yet():
     with pytest.raises(SystemExit, match="MB-37"):
         cli.main(["core", "ext"])

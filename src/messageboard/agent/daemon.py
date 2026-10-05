@@ -141,7 +141,8 @@ class Agent:
         self.health = Health(cfg, self.client, ext_jobs=self.ext_jobs, integrations=self.integrations,
                              state_dir=STATE_DIR, folders=lambda: [a.dir for a in wake.load(self.waker.path).agents],
                              busy=self._busy, restart_node=self._restart_node, finish=self._finish,
-                             missing_behaviors=lambda: self.waker.missing_behaviors)
+                             missing_behaviors=lambda: self.waker.missing_behaviors,
+                             renew_sessions=self.waker.renew_resident)
 
     # ------------------------------------------------------------ scanning
 

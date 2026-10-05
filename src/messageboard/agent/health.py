@@ -4,8 +4,8 @@ whether each is up to date, signed in and running, and fixing one when someone a
 
 - **Parts:** the node itself, the agent CLIs (claude, codex, gemini), its extensions with whatever an
   extension reports under itself (`health.check`: a person's sign-in, an account), and the MCP servers
-  in Claude Code's config that this machine's agents use (user scope, and the projects of the folders
-  in wake.toml). Each is `{id, kind, parent, version, latest, state, needs, why, for, at}`.
+  this machine's agents use: Claude Code's (user scope, and the projects of the folders in wake.toml),
+  Codex's and Gemini CLI's. Each is `{id, kind, parent, version, latest, state, needs, why, for, at}`.
 - **Who works out what:** the node finds what only it can see; core adds `latest` for the node and
   its extensions, from its catalogue.
 - **Fixes** come as `health.fix` jobs naming a part and an action, never a command: the node looks up
@@ -140,22 +140,56 @@ def npm_version(path: str, pkg: str | None) -> str | None:
     return str(v) if v else None
 
 
-def pinned(server: dict) -> tuple[str, str, str] | None:
-    """A stdio MCP server started by npx or uvx at a fixed version: (registry, package, version).
-    One started without a version runs the newest each time, so there's nothing to update."""
+def _pin(server: dict) -> tuple[int, str, str, str, str] | None:
+    """Where a server's version is pinned: (index in args, registry, package, separator, version)."""
     cmd = os.path.basename(str(server.get("command") or ""))
     args = [str(a) for a in server.get("args") or []]
     if cmd in ("npx", "bunx", "pnpx"):
-        spec = next((a for a in args if not a.startswith("-")), "")
-        if m := re.fullmatch(r"(@?[^@\s]+)@(\d[\w.+-]*)", spec):
-            return "npm", m[1], m[2]
+        i = next((i for i, a in enumerate(args) if not a.startswith("-")), None)
+        if i is not None and (m := re.fullmatch(r"(@?[^@\s]+)(@)(\d[\w.+-]*)", args[i])):
+            return i, "npm", m[1], m[2], m[3]
     if cmd in ("uvx", "pipx"):
-        rest = args[1:] if cmd == "pipx" and args[:1] == ["run"] else args
-        spec = next((rest[i + 1] for i, a in enumerate(rest[:-1]) if a == "--from"), None) \
-            or next((a for a in rest if not a.startswith("-")), "")
-        if m := re.fullmatch(r"([A-Za-z0-9_.-]+)(?:==|@)(\d[\w.+-]*)", spec):
-            return "pypi", m[1], m[2]
+        skip = 1 if cmd == "pipx" and args[:1] == ["run"] else 0
+        rest = args[skip:]
+        i = next((i + 1 for i, a in enumerate(rest[:-1]) if a == "--from"), None)
+        if i is None:
+            i = next((i for i, a in enumerate(rest) if not a.startswith("-")), None)
+        if i is not None and (m := re.fullmatch(r"([A-Za-z0-9_.-]+)(==|@)(\d[\w.+-]*)", rest[i])):
+            return skip + i, "pypi", m[1], m[2], m[3]
     return None
+
+
+def pinned(server: dict) -> tuple[str, str, str] | None:
+    """A stdio MCP server started by npx or uvx at a fixed version: (registry, package, version).
+    One started without a version runs the newest each time, so there's nothing to update."""
+    pin = _pin(server)
+    return (pin[1], pin[2], pin[4]) if pin else None
+
+
+def repinned(server: dict, version: str) -> dict:
+    """The same server, pinned to another version (only its package's argument changes)."""
+    i, _, pkg, sep, _ = _pin(server)
+    args = list(server.get("args") or [])
+    args[i] = f"{pkg}{sep}{version}"
+    return {**server, "args": args}
+
+
+def read_codex(text: str) -> list[dict]:
+    """`codex mcp list --json`: each server as Claude Code's config would have it ({command, args} or
+    {url}), whether it's on, and whether its sign-in is there."""
+    try:
+        got = json.loads(text or "[]")
+    except ValueError:
+        return []
+    out = []
+    for s in got if isinstance(got, list) else []:
+        t = s.get("transport") if isinstance(s, dict) else None
+        if not isinstance(t, dict) or not isinstance(s.get("name"), str):
+            continue
+        server = {"url": t.get("url")} if t.get("url") else {"command": t.get("command"), "args": t.get("args") or []}
+        out.append({"name": s["name"], "server": server, "enabled": s.get("enabled") is not False,
+                    "off_why": s.get("disabled_reason"), "auth": s.get("auth_status")})
+    return out
 
 
 def ours(server: dict) -> bool:
@@ -225,7 +259,9 @@ class Health:
                  folders: Callable[[], list[Path]], busy: Callable[[], str], restart_node: Callable[[], None],
                  finish: Callable[..., None], run: Callable[..., subprocess.CompletedProcess] = _run,
                  registry: Registry | None = None, claude_json: Path | None = None,
-                 missing_behaviors: Callable[[], dict[str, list[str]]] = dict):
+                 codex_config: Path | None = None, gemini_settings: Path | None = None,
+                 missing_behaviors: Callable[[], dict[str, list[str]]] = dict,
+                 renew_sessions: Callable[[], int] = lambda: 0):
         self.cfg, self.client = cfg, client
         self.ext_jobs, self.integrations = ext_jobs, integrations
         self.state_dir = Path(state_dir)
@@ -233,7 +269,11 @@ class Health:
         self._finish, self.run = finish, run
         self.registry = registry or Registry()
         self.claude_json = Path(claude_json or Path.home() / ".claude.json")
+        self.codex_config = Path(codex_config or Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+                                 / "config.toml")
+        self.gemini_settings = Path(gemini_settings or Path.home() / ".gemini/settings.json")
         self.missing_behaviors = missing_behaviors   # by handle: behaviours a wake asked for that aren't here
+        self.renew_sessions = renew_sessions         # puts away open resident sessions, to resume on a new claude
         self.machine = cfg.name
         self.now = threading.Event()             # "check now" (a health.check job, or after a fix)
         self._lock = threading.Lock()            # one check at a time
@@ -429,17 +469,10 @@ class Health:
         except (OSError, ValueError):
             return []
         user = d.get("mcpServers") or {}
-        out = [{"id": f"mcp/{n}", "name": n, "server": s, "cwd": Path.home(), "file": "~/.claude.json"}
-               for n, s in user.items() if isinstance(s, dict) and not ours(s)]
-        seen: set[str] = set()
-        for folder in self.folders():
-            folder = Path(folder).expanduser()
-            if not folder.is_dir():
-                continue
+        out = [{"id": f"mcp/{n}", "name": n, "server": s, "cwd": Path.home(), "file": "~/.claude.json",
+                "scope": "user"} for n, s in user.items() if isinstance(s, dict) and not ours(s)]
+        for folder in self._folders():
             key = str(folder.resolve())
-            if key in seen:
-                continue
-            seen.add(key)
             here: dict[str, tuple[dict, str]] = {}
             try:
                 project = json.loads((folder / ".mcp.json").read_text(encoding="utf-8")).get("mcpServers") or {}
@@ -453,16 +486,86 @@ class Health:
             for n, (s, file) in here.items():
                 if not isinstance(s, dict) or ours(s) or user.get(n) == s:
                     continue
-                out.append({"id": f"mcp/{n}@{_tilde(folder)}", "name": n, "server": s, "cwd": folder, "file": file})
+                out.append({"id": f"mcp/{n}@{_tilde(folder)}", "name": n, "server": s, "cwd": folder, "file": file,
+                            "scope": "project" if file.endswith(".mcp.json") else "local"})
+        return out
+
+    def _folders(self) -> list[Path]:
+        """The agents' folders that are there, each once."""
+        out, seen = [], set()
+        for folder in self.folders():
+            folder = Path(folder).expanduser()
+            if folder.is_dir() and str(folder.resolve()) not in seen:
+                seen.add(str(folder.resolve()))
+                out.append(folder)
+        return out
+
+    def codex_servers(self) -> list[dict]:
+        """Codex's MCP servers, as it reads its own config (`codex mcp list --json`), with whether each
+        OAuth one is signed in: Codex keeps those sign-ins, so only it can say."""
+        codex = find_cli("codex")
+        if not codex or not Path(codex).exists():
+            return []
+        try:
+            r = self.run([codex, "mcp", "list", "--json"], timeout=30, cwd=Path.home())
+        except (OSError, subprocess.SubprocessError) as e:
+            log.warning("health: listing codex's MCP servers failed: %s", e)
+            return []
+        return [{**s, "id": f"mcp/codex/{s['name']}", "client": "codex", "cwd": Path.home(),
+                 "file": _tilde(self.codex_config), "path": self.codex_config}
+                for s in read_codex(r.stdout if r.returncode == 0 else "") if not ours(s["server"])]
+
+    def gemini_servers(self) -> list[dict]:
+        """Gemini CLI's MCP servers: its user settings' and each agent folder's .gemini/settings.json.
+        Only their config: Gemini can't say whether one is signed in without connecting to it."""
+        out, user = [], {}
+        for folder, path in [(None, self.gemini_settings)] + [(f, f / ".gemini/settings.json") for f in self._folders()]:
+            try:
+                got = json.loads(path.read_text(encoding="utf-8")).get("mcpServers") or {}
+            except (OSError, ValueError, AttributeError):
+                continue
+            for n, s in got.items() if isinstance(got, dict) else ():
+                if not isinstance(s, dict) or ours(s) or (folder is not None and user.get(n) == s):
+                    continue
+                if folder is None:
+                    user[n] = s
+                out.append({"id": f"mcp/gemini/{n}" + (f"@{_tilde(folder)}" if folder else ""), "name": n,
+                            "server": s, "client": "gemini", "cwd": folder or Path.home(), "file": _tilde(path),
+                            "path": path})
         return out
 
     def mcp_parts(self) -> list[dict]:
+        out = []
         claude = find_claude()
         servers = self.servers()
-        if not servers or not Path(claude).exists():
-            return []
-        with ThreadPoolExecutor(4) as pool:
-            return list(pool.map(lambda s: self._server_part(claude, s), servers))
+        if servers and Path(claude).exists():
+            with ThreadPoolExecutor(4) as pool:
+                out += list(pool.map(lambda s: self._server_part(claude, s), servers))
+        out += [self._codex_part(s) for s in self.codex_servers()]
+        out += [self._config_part(s, "unknown", [], None) for s in self.gemini_servers()]
+        return out
+
+    def _codex_part(self, s: dict) -> dict:
+        if not s["enabled"]:
+            return self._config_part(s, "stopped", [], s["off_why"] or "turned off in Codex's config")
+        if s["auth"] == "not_logged_in":
+            return self._config_part(s, "failing", ["auth"],
+                                     f"sign in on {self.machine}: run `codex mcp login {s['name']}`")
+        # signed in (OAuth or a bearer token), or a stdio server Codex doesn't check without starting it
+        return self._config_part(s, "ok" if s["auth"] in ("o_auth", "bearer_token") else "unknown", [], None)
+
+    def _config_part(self, s: dict, state: str, needs: list[str], why: str | None) -> dict:
+        """A Codex or Gemini server's part: what its client says, and whether its pinned version is behind."""
+        version = latest = None
+        if pin := pinned(s["server"]):
+            where, pkg, version = pin
+            latest = self.registry.latest(where, pkg)
+            if newer(latest, version):
+                needs = [*needs, "update"]
+                why = "; ".join(x for x in (why, f"pinned to {pkg}@{version} in {s['file']}; {latest} is out") if x)
+        title = {"codex": "Codex", "gemini": "Gemini"}[s["client"]]
+        return part(s["id"], "mcp", name=f"{s['name']} ({title})", version=version, latest=latest, state=state,
+                    needs=needs, why=why)
 
     def _server_part(self, claude: str, s: dict) -> dict:
         # Claude Code holds the sign-ins for its OAuth servers, so only it can say whether one is
@@ -533,7 +636,7 @@ class Health:
             ext_id, _, own = pid[10:].partition("/")
             return self._fix_extension(ext_id, own, action, force, req)
         if pid.startswith("mcp/"):
-            return self._fix_server(pid, action)
+            return self._fix_server(pid, action, req)
         raise FixError(f"{self.machine} has no part {pid!r}")
 
     def _wait_idle(self, req: dict, force: bool) -> None:
@@ -574,6 +677,8 @@ class Health:
         if action == "auth":
             return f"Sign in on {self.machine}: run `{SIGN_IN[name]}` there", {"on_machine": self.machine}
         if action == "restart":
+            if name == "claude" and (n := self.renew_sessions()):
+                return f"{_sessions(n)} put away on {self.machine}: the next post resumes each", None
             raise FixError(f"{name} has nothing running to restart: each run starts its own, so an update "
                            "counts from the next run")
         how, pkg = installed_how(path)
@@ -592,7 +697,11 @@ class Health:
         after = self.client_parts(name)[0]
         if after["version"] == before["version"]:
             return f"{name} stays at {after['version']}: nothing newer could be installed yet", None
-        return f"{name} {before['version']} → {after['version']} on {self.machine}", {"version": after["version"]}
+        said = f"{name} {before['version']} → {after['version']} on {self.machine}"
+        # resident sessions keep the Claude Code they started with: idle ones go, to resume on this one
+        if name == "claude" and (n := self.renew_sessions()):
+            said += f"; {_sessions(n)} put away, to resume on it"
+        return said, {"version": after["version"]}
 
     def _fix_extension(self, ext_id: str, own: str, action: str, force: bool, req: dict) -> tuple[str, dict | None]:
         mcp = ext_id in self.integrations.hosts
@@ -638,28 +747,111 @@ class Health:
         (self.integrations if mcp else self.ext_jobs).restart(ext_id)
         return f"{host.manifest.extension.name} restarted on {self.machine}", None
 
-    def _fix_server(self, pid: str, action: str) -> tuple[str, dict | None]:
-        s = next((x for x in self.servers() if x["id"] == pid), None)
+    def _fix_server(self, pid: str, action: str, req: dict | None = None) -> tuple[str, dict | None]:
+        client = pid.split("/")[1] if pid.startswith(("mcp/codex/", "mcp/gemini/")) else "claude"
+        found = {"claude": self.servers, "codex": self.codex_servers, "gemini": self.gemini_servers}[client]()
+        s = next((x for x in found if x["id"] == pid), None)
         if s is None:
-            raise FixError(f"no MCP server {pid[4:]!r} in Claude Code's config on {self.machine}")
+            raise FixError(f"no MCP server {pid[4:]!r} in {CLIENT_NAMES[client]}'s config on {self.machine}")
+        where = f" in {_tilde(s['cwd'])}" if s["cwd"] != Path.home() else ""
         if action == "auth":
-            where = f" in {_tilde(s['cwd'])}" if s["cwd"] != Path.home() else ""
-            return (f"Sign in on {self.machine}: run /mcp in Claude Code{where} and pick {s['name']}",
-                    {"on_machine": self.machine})
+            from . import mcp_move
+            person = ((req or {}).get("params") or {}).get("person") or (req or {}).get("created_by")
+            if mcp_move.movable(s["server"]) and person and s.get("scope") != "project" and mcp_move.through_node():
+                return self._move_behind(s, client, str(person), req or {})
+            how = {"claude": f"run /mcp in Claude Code{where} and pick {s['name']}",
+                   "codex": f"run `codex mcp login {s['name']}`",
+                   "gemini": f"run /mcp auth {s['name']} in Gemini CLI{where}"}[client]
+            return f"Sign in on {self.machine}: {how}", {"on_machine": self.machine}
         if action == "restart":
             raise FixError(f"nothing to restart: each session starts its own {s['name']}, so a fix counts from "
                            "the next session")
         pin = pinned(s["server"])
         if pin is None:
             raise FixError(f"{s['name']} isn't pinned to a version: each session starts the newest")
-        where, pkg, version = pin
-        latest = self.registry.latest(where, pkg) or "the newest"
-        raise FixError(f"change {pkg}@{version} to {latest} in {s['file']}: the node doesn't edit Claude "
-                       "Code's config yet")
+        reg, pkg, version = pin
+        latest = self.registry.latest(reg, pkg)
+        if not newer(latest, version):
+            return f"{s['name']} stays at {pkg}@{version}: nothing newer is out", None
+        server = repinned(s["server"], latest)
+        {"claude": self._repin_claude, "codex": self._repin_codex, "gemini": self._repin_gemini}[client](s, server)
+        return (f"{s['name']}: {pkg} {version} → {latest} in {s['file']}, from each session that starts now",
+                {"version": latest})
+
+    def _move_behind(self, s: dict, client: str, person: str, req: dict) -> tuple[str, dict | None]:
+        """MB-49: the server moves behind the node (its own `mcp` extension, and the client's entry
+        switched to `mb mcp --server`), then the person gets a sign-in link that works from the phone."""
+        from . import mcp_move
+        eid = mcp_move.move(s, extensions_dir=self.cfg.extensions_dir, state_dir=self.state_dir, run=self.run,
+                            claude=find_claude())
+        self.integrations.restart(eid)
+        out = self.integrations.start_sign_in(eid, person, started_by=req.get("created_by"))
+        said = (f"{s['name']} runs through {self.machine}'s node now ({CLIENT_NAMES[client]}'s sessions from their "
+                f"next start; `mb node remove {eid}` puts it back)")
+        if out.get("url"):
+            return f"{said}: open the link to sign in as @{person}", {"url": out["url"]}
+        return f"{said}; @{person} is signed in already", {"signed_in": True}
+
+    def _repin_claude(self, s: dict, server: dict) -> None:
+        # through Claude Code itself: every session rewrites ~/.claude.json, so only Claude Code's own
+        # writer is safe to change it with. Removed, then added back with the new version
+        claude, scope = find_claude(), s.get("scope", "user")
+        r = self.run([claude, "mcp", "remove", s["name"], "-s", scope], timeout=60, cwd=s["cwd"])
+        if r.returncode != 0:
+            raise FixError(f"`claude mcp remove` failed: {(r.stderr or r.stdout or '').strip()[-300:]}")
+        r = self.run([claude, "mcp", "add-json", s["name"], json.dumps(server), "-s", scope], timeout=60, cwd=s["cwd"])
+        if r.returncode != 0:
+            self.run([claude, "mcp", "add-json", s["name"], json.dumps(s["server"]), "-s", scope], timeout=60,
+                     cwd=s["cwd"])                        # as it was
+            raise FixError(f"`claude mcp add-json` failed: {(r.stderr or r.stdout or '').strip()[-300:]}")
+
+    def _repin_codex(self, s: dict, server: dict) -> None:
+        import tomlkit
+        from tomlkit.exceptions import TOMLKitError
+        path = self.codex_config
+        try:
+            doc = tomlkit.parse(path.read_text(encoding="utf-8"))
+            table = doc["mcp_servers"][s["name"]]
+            if [str(a) for a in table.get("args") or []] != [str(a) for a in s["server"].get("args") or []]:
+                raise KeyError(s["name"])
+        except (OSError, KeyError, TypeError, TOMLKitError):
+            raise FixError(f"{s['name']} isn't set in {_tilde(path)} as Codex lists it: change its version "
+                           "by hand") from None
+        table["args"] = server["args"]
+        _write(path, tomlkit.dumps(doc))
+
+    def _repin_gemini(self, s: dict, server: dict) -> None:
+        path = s["path"]
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            if doc["mcpServers"][s["name"]] != s["server"]:
+                raise KeyError(s["name"])
+        except (OSError, ValueError, KeyError, TypeError):
+            raise FixError(f"{s['name']} changed in {s['file']} since it was read: check again") from None
+        doc["mcpServers"][s["name"]] = server
+        _write(path, json.dumps(doc, indent=2) + "\n")
 
 
 class _Finished(FixError):
     """The job was answered already (the node is restarting)."""
+
+
+CLIENT_NAMES = {"claude": "Claude Code", "codex": "Codex", "gemini": "Gemini CLI"}
+
+
+def _write(path: Path, text: str) -> None:
+    """Replace a config file in one step, keeping its permissions."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    try:
+        os.chmod(tmp, path.stat().st_mode & 0o777)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+
+
+def _sessions(n: int) -> str:
+    return f"{n} open session{'s' if n != 1 else ''}"
 
 
 def _short(v, n: int) -> str | None:

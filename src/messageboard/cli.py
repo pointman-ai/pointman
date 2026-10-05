@@ -646,7 +646,13 @@ def cmd_node(args) -> None:
         from .agent.extensions import installed_list, remove_local
         cfg = config.load()
         if args.action == "remove":
-            print(remove_local(args.name, cfg, STATE_DIR))
+            from .agent import mcp_move
+            from .agent.wake import find_claude
+            try:
+                back = mcp_move.put_back(args.name, state_dir=STATE_DIR, run=mcp_move.run_cli, claude=find_claude())
+            except mcp_move.FixError as e:
+                sys.exit(f"couldn't put {args.name}'s server back in its client's config: {e}")
+            print(remove_local(args.name, cfg, STATE_DIR) + (f"\n{back}" if back else ""))
             return
         rows = installed_list(cfg, STATE_DIR)
         for r in rows:

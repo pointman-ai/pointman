@@ -4,6 +4,7 @@ import os
 import stat
 import json
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -806,6 +807,25 @@ def test_a_resident_agent_lives_in_a_session_the_node_keeps(world, monkeypatch):
     assert not waker.runs["scene"].resident
     settle(waker)
     assert (tmp / "calls.log").exists()                                            # claude -p, as before
+
+
+def test_open_sessions_go_after_claude_code_is_updated(world, monkeypatch):
+    """Node health (MB-47): a resident session keeps the Claude Code it started with, so after an update
+    the open, idle ones are put away at the next tick, and the next post resumes each on the new one.
+    One with a run going stays until it's been idle as long as usual."""
+    waker = world["waker"]
+    stopped = []
+    monkeypatch.setattr(wake, "node_op", lambda op, **kw: stopped.append((op, kw["handle"], kw["thread"])) or {})
+    now = time.time()
+    waker.resident_open = {"scene:5": now - 60, "scene:9": now - 30, "rig:7": now - 10}
+    waker.runs["rig"] = types.SimpleNamespace(handle="rig", thread_id=7)
+    waker.put_away_idle()
+    assert not stopped                                # idle under resident_idle_minutes: they stay
+    assert waker.renew_resident() == 2
+    waker.put_away_idle()
+    assert sorted(stopped) == [("session.stop", "scene", 5), ("session.stop", "scene", 9)]
+    assert waker.resident_open == {"rig:7": now - 10}
+    del waker.runs["rig"]
 
 
 def test_a_finished_run_whose_session_never_exits_is_ended(world, monkeypatch):

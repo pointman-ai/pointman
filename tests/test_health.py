@@ -19,7 +19,8 @@ from .test_mcp_extension import Vault, make_extension, sign_in
 LATEST = {"https://registry.npmjs.org/@google/gemini-cli/latest": {"version": "0.62.0"},
           "https://formulae.brew.sh/api/cask/claude-code@latest.json": {"version": "2.1.289"},
           "https://formulae.brew.sh/api/cask/codex.json": {"version": "0.154.0,abc"},
-          "https://registry.npmjs.org/@modelcontextprotocol/server-github/latest": {"version": "0.7.0"}}
+          "https://registry.npmjs.org/@modelcontextprotocol/server-github/latest": {"version": "0.7.0"},
+          "https://pypi.org/pypi/mcp-server-time/json": {"info": {"version": "2.0.1"}}}
 
 
 def done(argv, out="", code=0):
@@ -35,6 +36,9 @@ class Machine:
         self.status = {"github": "✔ Connected", "notion": "! Needs authentication",
                        "spark": "✗ Failed to connect"}
         self.logged_in = True
+        self.codex_mcp: list[dict] = []          # what `codex mcp list --json` says
+        self.claude_mcp: list[list[str]] = []    # `claude mcp remove` and `add-json`, in order
+        self.add_fails = False
         bin_ = tmp / "opt/homebrew"
         self.claude = self._link(bin_, "Caskroom/claude-code@latest/2.1.284/claude", "claude")
         self.codex = self._link(bin_, "Caskroom/codex/0.154.0/bin/codex", "codex")
@@ -63,6 +67,12 @@ class Machine:
             return done(argv, "Logged in", 0)
         if argv[1:3] == ["mcp", "get"]:
             return done(argv, f"{argv[3]}:\n  Scope: User config\n  Status: {self.status[argv[3]]}\n  Type: http\n")
+        if name == "codex" and argv[1:] == ["mcp", "list", "--json"]:
+            return done(argv, json.dumps(self.codex_mcp))
+        if name == "claude" and argv[1:3] in (["mcp", "remove"], ["mcp", "add-json"]):
+            self.claude_mcp.append([*argv[2:], str(cwd)])
+            failed = self.add_fails and argv[2] == "add-json" and "0.7.0" in argv[4]
+            return done(argv, "no" if failed else "", 1 if failed else 0)
         if argv[1:3] == ["upgrade", "--cask"]:
             self.versions["claude"] = "2.1.289 (Claude Code)"
             return done(argv)
@@ -140,7 +150,8 @@ def node(tmp_path, monkeypatch):
         integrations.signed.append((ext_id, person, started_by)) or {"url": "https://sheep.example/authorize?x"})
     h = Health(cfg, board, ext_jobs=ext_jobs, integrations=integrations, state_dir=tmp_path / "state",
                folders=lambda: [project, project, tmp_path / "missing"], busy=lambda: "", restart_node=lambda: None,
-               finish=board.finish, run=m, registry=Registry(LATEST.get), claude_json=claude_json)
+               finish=board.finish, run=m, registry=Registry(LATEST.get), claude_json=claude_json,
+               codex_config=tmp_path / ".codex/config.toml", gemini_settings=tmp_path / ".gemini/settings.json")
     h.machine_ = m
     h.board = board
     return h
@@ -155,6 +166,11 @@ def test_helpers():
     assert health.pinned({"command": "npx", "args": ["-y", "@a/b@1.2.0"]}) == ("npm", "@a/b", "1.2.0")
     assert health.pinned({"command": "/usr/bin/uvx", "args": ["--from", "mcp-x==0.3", "mcp-x"]}) == ("pypi", "mcp-x", "0.3")
     assert health.pinned({"command": "npx", "args": ["-y", "@a/b"]}) is None
+    assert health.repinned({"command": "npx", "args": ["-y", "@a/b@1.2.0", "--x"]}, "1.3.0")["args"] == [
+        "-y", "@a/b@1.3.0", "--x"]
+    assert health.repinned({"command": "pipx", "args": ["run", "--from", "mcp-x==0.3", "mcp-x"]}, "0.4")["args"] == [
+        "run", "--from", "mcp-x==0.4", "mcp-x"]
+    assert health.read_codex("not json") == []
     assert health.read_status("x:\n  Status: ✔ Connected\n") == ("ok", [], None)
     assert health.read_status("  Status: ! Needs authentication") == ("failing", ["auth"], "Needs authentication")
     assert health.read_status("  Status: ⏸ Pending approval")[0] == "unknown"
@@ -214,6 +230,17 @@ def test_updating_a_client_uses_how_it_was_installed(node):
         node.fix("client/claude", "restart", False, {"id": 1})
 
 
+def test_open_sessions_resume_on_an_updated_claude(node):
+    # resident sessions keep the Claude Code they started with: the open ones go, to resume on the new one
+    node.renew_sessions = lambda: 2
+    msg, _ = node.fix("client/claude", "update", False, {"id": 1})
+    assert msg == "claude 2.1.284 → 2.1.289 on studio; 2 open sessions put away, to resume on it"
+    assert node.fix("client/claude", "restart", False, {"id": 1})[0] == (
+        "2 open sessions put away on studio: the next post resumes each")
+    with pytest.raises(FixError, match="nothing running to restart"):
+        node.fix("client/codex", "restart", False, {"id": 1})
+
+
 def test_the_machine_has_the_last_word(node, monkeypatch, tmp_path):
     monkeypatch.setattr(health, "upkeep_allowed", lambda: [])
     for pid, action in (("client/claude", "update"), ("extension/blender", "restart"), ("node", "restart")):
@@ -258,10 +285,90 @@ def test_mcp_server_fixes_say_what_to_do(node):
     assert msg.startswith("Sign in on studio: run /mcp in Claude Code in ") and result == {"on_machine": "studio"}
     with pytest.raises(FixError, match="each session starts its own"):
         node.fix("mcp/github", "restart", False, {"id": 1})
-    with pytest.raises(FixError, match="change @modelcontextprotocol/server-github@0.6.2 to 0.7.0 in ~/.claude.json"):
-        node.fix("mcp/github", "update", False, {"id": 1})
     with pytest.raises(FixError, match="no MCP server"):
         node.fix("mcp/nope", "auth", False, {"id": 1})
+    with pytest.raises(FixError, match="isn't pinned"):
+        node.fix(next(p["id"] for p in node.check() if p["id"].startswith("mcp/spark@")), "update", False, {"id": 1})
+
+
+def test_a_pinned_claude_server_is_moved_on_through_claude_code(node, tmp_path):
+    # Claude Code rewrites ~/.claude.json from every session, so the node changes it only through `claude mcp`
+    msg, result = node.fix("mcp/github", "update", False, {"id": 1})
+    assert msg.startswith("github: @modelcontextprotocol/server-github 0.6.2 → 0.7.0 in ~/.claude.json")
+    assert result == {"version": "0.7.0"}
+    remove, add = node.machine_.claude_mcp
+    assert remove[:4] == ["remove", "github", "-s", "user"]
+    assert add[:2] == ["add-json", "github"] and add[3:5] == ["-s", "user"]
+    assert json.loads(add[2]) == {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github@0.7.0"]}
+
+    # Claude Code refuses the new one: the old one goes back, and the job says why
+    node.machine_.claude_mcp.clear()
+    node.machine_.add_fails = True
+    with pytest.raises(FixError, match="add-json` failed"):
+        node.fix("mcp/github", "update", False, {"id": 1})
+    assert [c[0] for c in node.machine_.claude_mcp] == ["remove", "add-json", "add-json"]
+    assert "0.6.2" in node.machine_.claude_mcp[-1][2]
+
+
+def test_codex_and_gemini_servers_are_parts_too(node, tmp_path):
+    node.machine_.codex_mcp = [
+        {"name": "time", "enabled": True, "auth_status": "unsupported",
+         "transport": {"type": "stdio", "command": "uvx", "args": ["mcp-server-time==1.9.0"]}},
+        {"name": "linear", "enabled": True, "auth_status": "not_logged_in",
+         "transport": {"type": "streamable_http", "url": "https://mcp.linear.app/mcp"}},
+        {"name": "web", "enabled": True, "auth_status": "o_auth",
+         "transport": {"type": "streamable_http", "url": "https://web.example/mcp"}},
+        {"name": "old", "enabled": False, "disabled_reason": None, "auth_status": "unsupported",
+         "transport": {"type": "stdio", "command": "old-mcp", "args": []}},
+        {"name": "message-board", "enabled": True, "auth_status": "unsupported",
+         "transport": {"type": "stdio", "command": "/x/mb", "args": ["mcp"]}}]
+    node.codex_config.parent.mkdir()
+    node.codex_config.write_text('model = "o3"\n\n# the time server\n[mcp_servers.time]\ncommand = "uvx"\n'
+                                 'args = ["mcp-server-time==1.9.0"]\n')
+    node.gemini_settings.parent.mkdir()
+    node.gemini_settings.write_text(json.dumps({"theme": "x", "mcpServers": {
+        "github": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github@0.7.0"]}}}))
+    project = node.folders()[0]
+    (project / ".gemini").mkdir()
+    (project / ".gemini/settings.json").write_text(json.dumps({"mcpServers": {
+        "github": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github@0.7.0"]},   # the user's
+        "spark": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-github@0.6.2"]}}}))
+
+    got = by_id(node.check())
+    here = "@" + health._tilde(project)
+    assert {i for i in got if i.startswith(("mcp/codex/", "mcp/gemini/"))} == {
+        "mcp/codex/time", "mcp/codex/linear", "mcp/codex/web", "mcp/codex/old", "mcp/gemini/github",
+        "mcp/gemini/spark" + here}
+    time_ = got["mcp/codex/time"]
+    assert (time_["name"], time_["state"], time_["version"], time_["latest"], time_["needs"]) == (
+        "time (Codex)", "unknown", "1.9.0", "2.0.1", ["update"])
+    assert "pinned to mcp-server-time@1.9.0 in" in time_["why"]
+    linear = got["mcp/codex/linear"]
+    assert (linear["state"], linear["needs"]) == ("failing", ["auth"]) and "`codex mcp login linear`" in linear["why"]
+    assert got["mcp/codex/web"]["state"] == "ok" and got["mcp/codex/old"]["state"] == "stopped"
+    assert got["mcp/gemini/github"]["needs"] == [] and got["mcp/gemini/spark" + here]["needs"] == ["update"]
+
+    assert node.fix("mcp/codex/linear", "auth", False, {"id": 1}) == (
+        "Sign in on studio: run `codex mcp login linear`", {"on_machine": "studio"})
+    assert node.fix("mcp/gemini/spark" + here, "auth", False, {"id": 1})[0].startswith(
+        "Sign in on studio: run /mcp auth spark in Gemini CLI in ")
+
+    # an update changes only the version, where the client keeps it
+    msg, _ = node.fix("mcp/codex/time", "update", False, {"id": 1})
+    assert msg.startswith("time: mcp-server-time 1.9.0 → 2.0.1 in ")
+    assert node.codex_config.read_text() == ('model = "o3"\n\n# the time server\n[mcp_servers.time]\n'
+                                             'command = "uvx"\nargs = ["mcp-server-time==2.0.1"]\n')
+    node.fix("mcp/gemini/spark" + here, "update", False, {"id": 1})
+    saved = json.loads((project / ".gemini/settings.json").read_text())["mcpServers"]
+    assert saved["spark"]["args"] == ["-y", "@modelcontextprotocol/server-github@0.7.0"] and saved["github"]
+    assert node.fix("mcp/gemini/spark" + here, "update", False, {"id": 1})[0].startswith("spark stays at")
+    assert not node.machine_.claude_mcp                     # Claude Code's config untouched
+
+    # a server Codex lists from somewhere else isn't edited blind
+    node.codex_config.write_text("")
+    node.machine_.codex_mcp[0]["transport"]["args"] = ["mcp-server-time==1.9.0"]
+    with pytest.raises(FixError, match="change its version by hand"):
+        node.fix("mcp/codex/time", "update", False, {"id": 1})
 
 
 def test_restarting_the_node_waits_until_its_idle(node, monkeypatch):
@@ -361,3 +468,99 @@ def test_core_says_its_commit_and_the_node_judges_itself_at_once(node, monkeypat
     monkeypatch.setattr(health, "behind", lambda core, mine, checkout: False)
     node.report()
     assert by_id(node.board.reports[3])["node"]["needs"] == [] and by_id(node.board.reports[3])["node"]["latest"] is None
+
+
+def test_an_oauth_server_moves_behind_the_node_to_sign_in_from_the_apps(node, tmp_path, monkeypatch):
+    """MB-49: Claude Code signs its own servers in on the machine (the browser comes back to localhost),
+    so a phone can't. Moved behind the node, the server is an `mcp` extension of its own and the
+    client's entry says `mb mcp --server`; the person signs in from the link, and it can be put back."""
+    from messageboard.agent import extensions, mcp_move
+    from messageboard.extensions.host import find
+    from messageboard.extensions.manifest import load
+
+    allow = tmp_path / "node-allow.toml"
+    monkeypatch.setenv("MB_NODE_ALLOW", str(allow))
+    monkeypatch.setattr(mcp_move, "mb_command", lambda: "/Users/x/.local/bin/mb")
+    restarted = []
+    node.integrations.restart = restarted.append
+    project = node.folders()[0]
+    notion = next(p["id"] for p in node.check() if p["id"].startswith("mcp/notion@"))
+    req = {"id": 1, "created_by": "james", "params": {"person": "james"}}
+
+    # the machine hasn't said so: sign in there, as before
+    assert node.fix(notion, "auth", False, req)[1] == {"on_machine": "studio"}
+    assert not node.machine_.claude_mcp
+    allow.write_text("extensions = []\nmcp_through_node = true\n")
+
+    msg, result = node.fix(notion, "auth", False, req)
+    assert result == {"url": "https://sheep.example/authorize?x"}
+    assert msg.startswith("notion runs through studio's node now") and "`mb node remove mcp_notion`" in msg
+    assert restarted == ["mcp_notion"] and node.integrations.signed == [("mcp_notion", "james", "james")]
+    m = load(find(tmp_path / "extensions", "mcp_notion"))        # a manifest with only the URL
+    assert (m.extension.id, m.mcp.url, m.run.command) == ("mcp_notion", "https://n.example",
+                                                          ["python", "-m", "mb_moved_mcp"])
+    assert "mcp_notion" in extensions.allowed() and "mcp_notion" in extensions.wanted(node.cfg, node.state_dir)
+    remove, add = node.machine_.claude_mcp                       # through Claude Code, in the folder's scope
+    assert remove == ["remove", "notion", "-s", "local", str(project)]
+    assert add[:2] == ["add-json", "notion"] and add[3:] == ["-s", "local", str(project)]
+    assert json.loads(add[2]) == {"command": "/Users/x/.local/bin/mb", "args": ["mcp", "--server", "mcp_notion"]}
+
+    # put back as it was, and off
+    node.machine_.claude_mcp.clear()
+    back = mcp_move.put_back("mcp_notion", state_dir=node.state_dir, run=node.machine_, claude=node.machine_.claude)
+    assert back == "notion is back in ~/.claude.json as it was"
+    assert json.loads(node.machine_.claude_mcp[1][2]) == {"type": "http", "url": "https://n.example"}
+    assert "mcp_notion" not in extensions.wanted(node.cfg, node.state_dir)
+    assert mcp_move.put_back("mcp_notion", state_dir=node.state_dir, run=node.machine_, claude="claude") is None
+
+    # only Streamable HTTP: the node's client doesn't speak the older SSE
+    assert mcp_move.movable({"type": "http", "url": "https://n.example"}) and mcp_move.movable({"httpUrl": "https://x"})
+    assert not mcp_move.movable({"type": "sse", "url": "https://n.example"}) and not mcp_move.movable({"command": "x"})
+
+    # a folder's own .mcp.json is shared (often in git): left alone
+    spark = next(p["id"] for p in node.check() if p["id"].startswith("mcp/spark@"))
+    node.machine_.status["spark"] = "! Needs authentication"
+    assert node.fix(spark, "auth", False, req)[1] == {"on_machine": "studio"}
+
+
+def test_codex_servers_move_behind_the_node_too(node, tmp_path, monkeypatch):
+    from messageboard.agent import mcp_move
+
+    allow = tmp_path / "node-allow.toml"
+    allow.write_text("mcp_through_node = true\n")
+    monkeypatch.setenv("MB_NODE_ALLOW", str(allow))
+    monkeypatch.setattr(mcp_move, "mb_command", lambda: "/Users/x/.local/bin/mb")
+    node.integrations.restart = lambda ext_id: None
+    node.machine_.codex_mcp = [{"name": "Linear App", "enabled": True, "auth_status": "not_logged_in",
+                                "transport": {"type": "streamable_http", "url": "https://mcp.linear.app/mcp"}}]
+    node.codex_config.parent.mkdir()
+    written = ('model = "o3"\n\n[mcp_servers."Linear App"]\nurl = "https://mcp.linear.app/mcp"\n'
+               'startup_timeout_sec = 20\n')
+    node.codex_config.write_text(written)
+    msg, result = node.fix("mcp/codex/Linear App", "auth", False, {"id": 1, "params": {"person": "ana"}})
+    assert result["url"].startswith("https://") and "Codex's sessions" in msg
+    import tomllib
+    assert tomllib.loads(node.codex_config.read_text())["mcp_servers"]["Linear App"] == {
+        "command": "/Users/x/.local/bin/mb", "args": ["mcp", "--server", "mcp_linear_app"]}
+    mcp_move.put_back("mcp_linear_app", state_dir=node.state_dir, run=node.machine_, claude="claude")
+    assert tomllib.loads(node.codex_config.read_text()) == tomllib.loads(written)    # every key as it was
+
+
+def test_the_extension_made_for_a_moved_server_signs_in_and_calls(tmp_path):
+    """The extension the node makes (a manifest with only the URL) runs as Spacesheep's does: a person
+    signs in once through it, against a stand-in OAuth MCP server, and its tools answer."""
+    from messageboard.agent import mcp_move
+
+    with Upstream() as upstream:
+        vault = Vault()
+        root = mcp_move.make_extension(tmp_path / "extensions", "mcp_linear", "linear", upstream.url)
+        host = ExtensionHost(root, node="studio", machine="studio", state_dir=tmp_path / "state",
+                             methods={"oauth.load": vault.load, "oauth.save": vault.save})
+        host.start()
+        try:
+            assert host.wait_ready(), host.error
+            assert sign_in(host, "james")["signed_in"]
+            tools = host.call("mcp.list_tools", {"person": "james"}, timeout=60)
+            assert tools["signed_in"] and tools["tools"]
+        finally:
+            host.stop()

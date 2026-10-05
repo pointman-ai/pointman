@@ -468,7 +468,8 @@ apps (James, thread 2255; core's side is in [core.md](core.md#node-health-thread
 node's side is [`agent/health.py`](../../src/messageboard/agent/health.py).
 
 - **What it reports,** hourly, after each fix and on a `health.check` job (`POST /v1/node/health`):
-  - `node`: its commit, from the checkout it was installed from, until builds are stamped (MB-53).
+  - `node`: its commit, the one core's package carries (`mb node update`, MB-107), or else the HEAD
+    of the checkout it was installed from. Behind when core runs a commit it doesn't have (MB-98).
   - `client/claude`, `client/codex`, `client/gemini`: the version (an npm package's from its
     package.json), the newest from wherever it was installed from (Homebrew, npm), and whether it's
     signed in (`claude auth status`, `codex login status`; Gemini can't say).
@@ -481,15 +482,21 @@ node's side is [`agent/health.py`](../../src/messageboard/agent/health.py).
     the board's own. Claude Code holds their sign-ins, so the node asks it (`claude mcp get`, from
     the server's folder). A server pinned to a version (`npx pkg@1.2`, `uvx pkg==1.2`) gets the
     newest from npm or PyPI.
+  - `mcp/codex/<name>`: Codex's, as `codex mcp list --json` reads its config, with whether an OAuth
+    one is signed in (Codex keeps those sign-ins). A stdio one is `unknown`: Codex doesn't check it
+    without starting it.
+  - `mcp/gemini/<name>` and `mcp/gemini/<name>@<folder>`: Gemini CLI's, from `~/.gemini/settings.json`
+    and the folders' `.gemini/settings.json`. Config only (`unknown`): Gemini can't say whether one is
+    signed in without connecting to it. Pins are checked as for Claude Code's.
 - **Fixes** (`health.fix` jobs) name a part and an action; the node knows how:
 
   | Part | update | restart | auth |
   |---|---|---|---|
-  | node | not yet | stops, and launchd or systemd starts it again; waits for agent runs, jobs and publishing unless forced | none |
-  | client | `brew upgrade [--cask]`, `npm install -g`, or `claude update`, by where it's installed | none: each run starts its own | "Sign in on studio: run `claude auth login` there" |
+  | node | installs core's package (`mb node update`), then restarts onto it | stops, and launchd or systemd starts it again; waits for agent runs, jobs and publishing unless forced | none |
+  | client | `brew upgrade [--cask]`, `npm install -g`, or `claude update`, by where it's installed; then Claude Code's open resident sessions are put away, to resume on it | Claude Code's open resident sessions are put away, and the next post resumes each; otherwise none: each run starts its own | "Sign in on studio: run `claude auth login` there" |
   | extension | the newest package from core (the allowlist's `extensions` still apply), then a restart | stops and starts it, waiting for its jobs unless forced | per person, under it |
   | an extension's own | its `health.fix` | its `health.fix` | an `mcp` extension's: the sign-in link, only for the person it is; others: its `health.fix` |
-  | mcp server | says which pin to change, in which file (the node doesn't edit Claude Code's config yet) | none: each session starts its own | "Sign in on studio: run /mcp in Claude Code" (moving them behind the node is MB-49) |
+  | mcp server | moves its pin to the newest, from the next session on: Claude Code's through `claude mcp remove` and `add-json` (every session rewrites `~/.claude.json`, so only Claude Code's own writer changes it), Codex's in its `config.toml`, Gemini's in its `settings.json` | none: each session starts its own | a remote one moves behind the node (below) and its person gets a sign-in link; otherwise "Sign in on studio: run /mcp in Claude Code", `codex mcp login <name>`, or `/mcp auth <name>` in Gemini CLI |
 
 - **The machine has the last word:** updating and restarting need this machine's
   `~/.config/message-board/node-allow.toml` to allow them. A sign-in needs no entry, because it
@@ -498,8 +505,21 @@ node's side is [`agent/health.py`](../../src/messageboard/agent/health.py).
   ```toml
   extensions = ["blender"]
   upkeep = ["update", "restart"]
+  mcp_through_node = true    # sign clients' own OAuth servers in from the apps (MB-49)
   ```
 
+- **Signing a client's own server in from the apps** (MB-49): Claude Code, Codex and Gemini sign
+  their remote servers in on the machine, where the browser comes back to localhost, so a phone
+  can't. With `mcp_through_node = true` in node-allow.toml, an `auth` fix moves the server behind
+  the node instead
+  ([`agent/mcp_move.py`](../../src/messageboard/agent/mcp_move.py)): the node makes an `mcp`
+  extension of its own, `mcp_<name>` (a manifest with only the URL, run by `mb_mcp_remote` as
+  Spacesheep is), allows it and turns it on, switches the client's entry to
+  `mb mcp --server mcp_<name>` (Claude Code's through `claude mcp`), and answers with the person's
+  sign-in link. From then on the tokens are that person's, sealed in the vault, and one sign-in
+  serves every client on the machine. The old entry is kept in the node's state (mcp-moved.json):
+  `mb node remove mcp_<name>` puts it back. A server in a folder's `.mcp.json` stays where it is:
+  that file is shared, often in git.
 - **An extension's own parts:** answer `health.check` with a list of parts. Their ids are short
   (letters, digits, `.@+-_`), and the node files them under `extension/<id>/`. `kind` is the
   extension's word (`account`, `sign-in`). `needs` keeps only update, auth and restart. `for` is the
