@@ -848,12 +848,15 @@ struct WorkingRow: View {
     let run: AgentRun
     /// when it said it would be done (Estimate.end), for "14 of ~40 min" and a bar
     var end: Double? = nil
+    /// its line in the thread's status: quiet (maybe stuck) or offline turns the row warm and says so
+    var status: StatusLine? = nil
     var onStop: () -> Void
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
             let layout = typeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+            let warm = status?.warm == true
             layout {
                 HStack(alignment: .top, spacing: 10) {
                     Avatar(member: model.members.first { $0.handle == run.handle }, size: 28)
@@ -861,9 +864,14 @@ struct WorkingRow: View {
                         Text(run.headline)
                             .font(.subheadline.weight(.medium))
                         let pace = RunPace(run: run, end: end)
-                        Text(detail(pace)).font(.caption.monospacedDigit())
-                            .foregroundStyle(pace?.late == true ? AnyShapeStyle(Tone.warm) : AnyShapeStyle(.secondary))
-                            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                        if let status, warm {
+                            Text(status.words()).font(.caption).foregroundStyle(Tone.warm)
+                                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                        } else {
+                            Text(detail(pace)).font(.caption.monospacedDigit())
+                                .foregroundStyle(pace?.late == true ? AnyShapeStyle(Tone.warm) : AnyShapeStyle(.secondary))
+                                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                        }
                         if let pace { PaceBar(pace: pace).frame(maxWidth: 180).padding(.top, 3) }
                     }
                 }
@@ -874,7 +882,7 @@ struct WorkingRow: View {
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
-            .statusCard(Tone.working)
+            .statusCard(warm ? Tone.warm : Tone.working)
             .padding(.horizontal, 12)
         }
         .accessibilityElement(children: .combine)
@@ -898,18 +906,20 @@ struct WorkingRuns: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let runs: [AgentRun]
     let posts: [Message]
+    /// the thread's status lines, for the runs that have one (Support/ThreadStatus.swift)
+    var status: [StatusLine] = []
     @Binding var open: Bool
     var onStop: (AgentRun) -> Void
 
     var body: some View {
         VStack(spacing: 6) {
             if runs.count == 1, let run = runs.first {
-                WorkingRow(run: run, end: Estimate.end(of: run, posts: posts)) { onStop(run) }
+                WorkingRow(run: run, end: Estimate.end(of: run, posts: posts), status: line(run)) { onStop(run) }
             } else {
                 summary
                 if open {
                     ForEach(runs) { run in
-                        WorkingRow(run: run, end: Estimate.end(of: run, posts: posts)) { onStop(run) }
+                        WorkingRow(run: run, end: Estimate.end(of: run, posts: posts), status: line(run)) { onStop(run) }
                             .transition(.opacity)
                     }
                 }
@@ -917,9 +927,18 @@ struct WorkingRuns: View {
         }
     }
 
+    private func line(_ run: AgentRun) -> StatusLine? { status.first { $0.run == run.id } }
+
+    /// "Gantt · Cairn (quiet)": a run that's gone quiet or whose machine is offline says so
     private var names: [String] {
-        runs.map { run in model.members.first { $0.handle == run.handle }?.name ?? run.name }
+        runs.map { run in
+            let name = model.members.first { $0.handle == run.handle }?.name ?? run.name
+            guard let l = line(run), l.warm else { return name }
+            return "\(name) (\(l.state))"
+        }
     }
+
+    private var warm: Bool { runs.contains { line($0)?.warm == true } }
 
     private var summary: some View {
         Button {
@@ -943,7 +962,7 @@ struct WorkingRuns: View {
             .padding(.horizontal, 12).padding(.vertical, 8)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
-            .statusCard(Tone.working)
+            .statusCard(warm ? Tone.warm : Tone.working)
             .padding(.horizontal, 12)
         }
         .buttonStyle(.plain)

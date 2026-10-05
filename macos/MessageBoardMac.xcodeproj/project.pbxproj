@@ -88,6 +88,7 @@
 		DECCAF5AF8F30F0114D3C323 /* SpawnCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAD0A02A0AE3BEDDB0ACEBA9 /* SpawnCard.swift */; };
 		DEDE9D2083E4364F9338A4ED /* DecisionCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6948F922580A8233BF53D60F /* DecisionCard.swift */; };
 		E1178B7E1607ED0A9B5281DB /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23440450EA7E43567B67A33F /* SettingsView.swift */; };
+		E230C30719CE427DE22B030C /* ThreadStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97B00D25099BC349FDC9BF77 /* ThreadStatus.swift */; };
 		E4E21EE692C71DED55215E52 /* Today.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A39A6DBA2C77E3B0912C549 /* Today.swift */; };
 		E4FD481E1FF0A96929863C33 /* Navigator.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9DEF5FC1A44144FDCE8244B /* Navigator.swift */; };
 		E53E6BF7264F5AE6B94C86BF /* Search.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A9CC6FFF039A6FA93520510 /* Search.swift */; };
@@ -175,6 +176,7 @@
 		86CE799A50496E206C1F0039 /* TelemetryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TelemetryView.swift; sourceTree = "<group>"; };
 		8892ECDF3CCDE88EDCC0E00B /* Perf.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Perf.swift; path = ../ios/MessageBoard/Support/Perf.swift; sourceTree = "<group>"; };
 		96C4C12F9620AD648D5DB9C5 /* PostBody.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PostBody.swift; path = ../ios/MessageBoard/Support/PostBody.swift; sourceTree = "<group>"; };
+		97B00D25099BC349FDC9BF77 /* ThreadStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ThreadStatus.swift; path = ../ios/MessageBoard/Support/ThreadStatus.swift; sourceTree = "<group>"; };
 		9A055C72C216CF7414F2FFAB /* MacAppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacAppTests.swift; sourceTree = "<group>"; };
 		9DA9D856BF67F6E17623F16B /* TimelineStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TimelineStrip.swift; path = ../ios/MessageBoard/Viewers/TimelineStrip.swift; sourceTree = "<group>"; };
 		9F134BCC7642ADDA541638C9 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppModel.swift; path = ../ios/MessageBoard/App/AppModel.swift; sourceTree = "<group>"; };
@@ -318,6 +320,7 @@
 				2A9CC6FFF039A6FA93520510 /* Search.swift */,
 				61F6BB20086F68CA150667F3 /* Secrets.swift */,
 				5D19E7DE5138008E2C59B24C /* SignedInApps.swift */,
+				97B00D25099BC349FDC9BF77 /* ThreadStatus.swift */,
 				9DA9D856BF67F6E17623F16B /* TimelineStrip.swift */,
 				2A39A6DBA2C77E3B0912C549 /* Today.swift */,
 				4EE42910E700290C11CFABF0 /* Tokens.swift */,
@@ -629,6 +632,7 @@
 				DECCAF5AF8F30F0114D3C323 /* SpawnCard.swift in Sources */,
 				2891575A74F05E4FDB24BC75 /* TelemetryView.swift in Sources */,
 				86244939393D4A4AA12E1567 /* ThreadListView.swift in Sources */,
+				E230C30719CE427DE22B030C /* ThreadStatus.swift in Sources */,
 				C81496EDFF7698124917053D /* ThreadView.swift in Sources */,
 				A96ABC435384ED053555263F /* TimelineStrip.swift in Sources */,
 				E4E21EE692C71DED55215E52 /* Today.swift in Sources */,

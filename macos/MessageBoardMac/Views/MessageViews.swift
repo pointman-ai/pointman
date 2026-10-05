@@ -925,18 +925,25 @@ struct WorkingRow: View {
     let run: AgentRun
     /// when it said it would be done (Estimate.end), for "14 of ~40 min" and a bar
     var end: Double? = nil
+    /// its line in the thread's status: quiet (maybe stuck) or offline turns the row warm and says so
+    var status: StatusLine? = nil
     var onStop: () -> Void
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
+            let warm = status?.warm == true
             HStack(spacing: 10) {
                 Avatar(member: model.members.first { $0.handle == run.handle }, size: 26)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(run.headline)
                         .font(.callout.weight(.medium)).lineLimit(2)
                     let pace = RunPace(run: run, end: end)
-                    Text(detail(pace)).font(.caption.monospacedDigit())
-                        .foregroundStyle(pace?.late == true ? AnyShapeStyle(Tone.warm) : AnyShapeStyle(.secondary))
+                    if let status, warm {
+                        Text(status.words()).font(.caption).foregroundStyle(Tone.warm)
+                    } else {
+                        Text(detail(pace)).font(.caption.monospacedDigit())
+                            .foregroundStyle(pace?.late == true ? AnyShapeStyle(Tone.warm) : AnyShapeStyle(.secondary))
+                    }
                     if let pace { PaceBar(pace: pace).frame(maxWidth: 220).padding(.top, 3) }
                 }
                 Spacer()
@@ -945,7 +952,7 @@ struct WorkingRow: View {
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
-            .statusCard(Tone.working)
+            .statusCard(warm ? Tone.warm : Tone.working)
             .padding(.horizontal, 16)
         }
     }

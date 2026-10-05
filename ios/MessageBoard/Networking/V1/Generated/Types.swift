@@ -600,7 +600,8 @@ internal protocol APIProtocol: Sendable {
     /// List Members
     ///
     /// People and agents in the workspace, people first, each with their role, picture, description
-    /// and whether they're here now. Agents taken away (/despawn) aren't listed.
+    /// and whether they're here now. Agents taken away (/despawn) aren't listed, nor ones that have never
+    /// posted and that nothing would answer for now (board.unlisted).
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/members`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/members/get(listMembers)`.
@@ -768,6 +769,14 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/runs/{run}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/runs/{run}/get(getRun)`.
     func getRun(_ input: Operations.GetRun.Input) async throws -> Operations.GetRun.Output
+    /// Run Activity
+    ///
+    /// What a run has been doing, oldest first: each change in its activity, with when (James, thread 2484
+    /// [2725]: behind an agent's line in a thread's status, to see whether it's heading the right way).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/runs/{run}/activity`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/runs/{run}/activity/get(runActivity)`.
+    func runActivity(_ input: Operations.RunActivity.Input) async throws -> Operations.RunActivity.Output
     /// Stop Run
     ///
     /// Stop a run: its node ends the session. People only (through an app), not guests; audited.
@@ -861,6 +870,14 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/telemetry`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/telemetry/get(getTelemetry)`.
     func getTelemetry(_ input: Operations.GetTelemetry.Input) async throws -> Operations.GetTelemetry.Output
+    /// Telemetry Events
+    ///
+    /// The events behind a telemetry panel's points (its `drill`): from day `from` to day `to`, in
+    /// your time zone, newest first.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/telemetry/events`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/telemetry/events/get(telemetryEvents)`.
+    func telemetryEvents(_ input: Operations.TelemetryEvents.Input) async throws -> Operations.TelemetryEvents.Output
     /// Set Layout
     ///
     /// Which panels the telemetry board shows, at what size, in what order ([] for the default).
@@ -2189,7 +2206,8 @@ extension APIProtocol {
     /// List Members
     ///
     /// People and agents in the workspace, people first, each with their role, picture, description
-    /// and whether they're here now. Agents taken away (/despawn) aren't listed.
+    /// and whether they're here now. Agents taken away (/despawn) aren't listed, nor ones that have never
+    /// posted and that nothing would answer for now (board.unlisted).
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/members`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/members/get(listMembers)`.
@@ -2571,6 +2589,22 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Run Activity
+    ///
+    /// What a run has been doing, oldest first: each change in its activity, with when (James, thread 2484
+    /// [2725]: behind an agent's line in a thread's status, to see whether it's heading the right way).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/runs/{run}/activity`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/runs/{run}/activity/get(runActivity)`.
+    internal func runActivity(
+        path: Operations.RunActivity.Input.Path,
+        headers: Operations.RunActivity.Input.Headers = .init()
+    ) async throws -> Operations.RunActivity.Output {
+        try await runActivity(Operations.RunActivity.Input(
+            path: path,
+            headers: headers
+        ))
+    }
     /// Stop Run
     ///
     /// Stop a run: its node ends the session. People only (through an app), not guests; audited.
@@ -2775,6 +2809,24 @@ extension APIProtocol {
         headers: Operations.GetTelemetry.Input.Headers = .init()
     ) async throws -> Operations.GetTelemetry.Output {
         try await getTelemetry(Operations.GetTelemetry.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Telemetry Events
+    ///
+    /// The events behind a telemetry panel's points (its `drill`): from day `from` to day `to`, in
+    /// your time zone, newest first.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/telemetry/events`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/telemetry/events/get(telemetryEvents)`.
+    internal func telemetryEvents(
+        path: Operations.TelemetryEvents.Input.Path,
+        query: Operations.TelemetryEvents.Input.Query,
+        headers: Operations.TelemetryEvents.Input.Headers = .init()
+    ) async throws -> Operations.TelemetryEvents.Output {
+        try await telemetryEvents(Operations.TelemetryEvents.Input(
             path: path,
             query: query,
             headers: headers

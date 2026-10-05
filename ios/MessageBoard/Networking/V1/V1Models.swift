@@ -155,7 +155,23 @@ enum V1Models {
     static func detail(_ t: Thread, posts: [BoardV1.Post], pins: [BoardV1.Pin]) -> ThreadDetail? {
         guard var thread = thread(t) else { return nil }
         thread.pins = pins.compactMap(pin)
-        return ThreadDetail(thread: thread, posts: posts.compactMap { message($0, thread: t) })
+        return ThreadDetail(thread: thread, posts: posts.compactMap { message($0, thread: t) },
+                            present: t.present.map { $0.compactMap(presence) }, status: t.status.map { $0.compactMap(statusLine) })
+    }
+
+    /// An agent in a thread now, for the faces at its top.
+    static func presence(_ p: Components.Schemas.PresentOut) -> Presence? {
+        guard let until = BoardV1.seconds(p.until) else { return nil }
+        return Presence(handle: p.member.handle, name: p.member.name, state: p.state, doing: p.doing,
+                        working: p.working ?? false, seenAt: Date().timeIntervalSince1970, until: until)
+    }
+
+    /// One agent's line in a thread's status (MB-101).
+    static func statusLine(_ l: Components.Schemas.StatusLineOut) -> StatusLine? {
+        guard let since = BoardV1.seconds(l.since) else { return nil }
+        return StatusLine(handle: l.member.handle, name: l.member.name, state: l.state, doing: l.doing, since: since,
+                          lastActiveAt: BoardV1.seconds(l.lastActiveAt), waitingOn: (l.waitingOn ?? []).map(\.name),
+                          expectBy: BoardV1.seconds(l.expectBy), run: BoardV1.number(l.run))
     }
 
     static func pin(_ p: BoardV1.Pin) -> ThreadPin? {

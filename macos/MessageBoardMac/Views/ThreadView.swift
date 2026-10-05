@@ -22,6 +22,8 @@ struct ThreadView: View {
     @State private var failure: LoadFailure?
     @State private var runs: [AgentRun] = []
     @State private var present: [Presence] = []
+    /// what's going on here, from core (Support/ThreadStatus.swift)
+    @State private var status: [StatusLine] = []
     @State private var renaming = false
     @State private var newTitle = ""
     @State private var editing: Message?
@@ -42,7 +44,8 @@ struct ThreadView: View {
     private var mine: Bool { thread?.author?.id == model.me?.id }
     private var start: Int { PostEntry.start(posts, earliest: earliest, keeping: [focus, firstUnread, selected]) }
 
-    var body: some View {
+    /// the thread itself; `body` adds what keeps it current (in two parts, so it type-checks in time)
+    private var page: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -131,16 +134,7 @@ struct ThreadView: View {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
-                    if !runs.isEmpty {                    // agents at work: just above the reply box, with Stop
-                        VStack(spacing: 6) {
-                            ForEach(runs) { run in
-                                WorkingRow(run: run, end: Estimate.end(of: run, posts: posts)) { Task { await stop(run) } }
-                            }
-                        }
-                        .padding(.top, 8)
-                        .frame(maxWidth: .infinity)
-                        .background(.bar)
-                    }
+                    atWork
                     Composer(text: $text, pending: $pending, placeholder: lead == nil ? "Reply to \(thread?.title ?? "the thread")" : "Comment on \(title ?? "it")",
                              sending: false, mentions: MentionContext(thread: threadId, channel: thread?.channelId),
                              onEditLast: {
@@ -208,6 +202,10 @@ struct ThreadView: View {
         .sheet(item: $editing) { m in
             EditPostSheet(original: m.body, place: "edit-\(m.id)") { body in Task { await save(m, body) } }
         }
+    }
+
+    var body: some View {
+        page
         .onReceive(NotificationCenter.default.publisher(for: .threadCommand)) { note in
             guard nav?.thread == threadId, let command = note.object as? ThreadCommand else { return }
             switch command {
@@ -230,6 +228,7 @@ struct ThreadView: View {
         .task { Perf.start("thread"); showCached(); await load() }
         // only while the window is in front: loading marks it read, which a hidden thread mustn't do
         .onChange(of: thread.map { model.channelRevs[$0.channelId] }) { _, _ in Task { await load() } }
+        .modifier(LiveThreadState(thread: threadId, status: $status, present: $present))
         .onChange(of: model.arrived[threadId]) { _, arrived in      // shown at once; the reload fills in the rest
             if let arrived, let merged = LivePosts.merged(posts, with: arrived) {
                 posts = merged
@@ -243,6 +242,29 @@ struct ThreadView: View {
                 try? await Task.sleep(for: .seconds(model.liveUpdates ? 60 : 4))
                 await load()
             }
+        }
+    }
+
+    /// Just above the reply box: the thread's status lines that have no run of their own (waiting on
+    /// someone, late, offline), then the agents at work, with Stop.
+    @ViewBuilder private var atWork: some View {
+        let others = StatusLine.unmatched(status, runs: runs)
+        if !others.isEmpty {
+            ThreadStatusLines(lines: others, inset: 16)
+                .padding(.top, 8)
+                .frame(maxWidth: .infinity)
+                .background(.bar)
+        }
+        if !runs.isEmpty {
+            VStack(spacing: 6) {
+                ForEach(runs) { run in
+                    WorkingRow(run: run, end: Estimate.end(of: run, posts: posts),
+                               status: status.first { $0.run == run.id }) { Task { await stop(run) } }
+                }
+            }
+            .padding(.top, 8)
+            .frame(maxWidth: .infinity)
+            .background(.bar)
         }
     }
 
@@ -325,6 +347,7 @@ struct ThreadView: View {
         thread = t.thread
         posts = t.posts
         present = t.present ?? []
+        status = t.status ?? []
         pinStart()
     }
 
@@ -345,6 +368,7 @@ struct ThreadView: View {
                 prefetch(t.posts)
             }
             if (t.present ?? []) != present { present = t.present ?? [] }
+            if (t.status ?? []) != status { status = t.status ?? [] }
             let active = (try? await api.activeRuns(channel: t.thread.channelId))?.filter { $0.threadId == t.thread.id } ?? []
             if active != runs { runs = active }
             failure = nil

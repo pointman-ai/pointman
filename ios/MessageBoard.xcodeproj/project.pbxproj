@@ -11,6 +11,7 @@
 		0CC94F7325DF24B21D6BA37C /* Format.swift in Sources */ = {isa = PBXBuildFile; fileRef = D41A2A41E766F3AB66127BFC /* Format.swift */; };
 		0E233E80BAA81E73AD040398 /* Docs.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF210EDF3E0F439BC7795B94 /* Docs.swift */; };
 		1577022E32D034D516BC0416 /* Estimate.swift in Sources */ = {isa = PBXBuildFile; fileRef = C449D392857B4AD77CE23D52 /* Estimate.swift */; };
+		17F1FB09C4EBE8AFB8999C75 /* ThreadStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7507A14BE6659E2398F8A6AC /* ThreadStatus.swift */; };
 		19B837D882699DCF47348529 /* Commands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F40EEBA03BAEA2998285292 /* Commands.swift */; };
 		225F757540114304BAF7F604 /* Types.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B1559D0C8511D067501AA3B /* Types.swift */; };
 		29AA5A002629ECB366D0F2A0 /* OpenAPIURLSession in Frameworks */ = {isa = PBXBuildFile; productRef = 9583507BC49028AF93357950 /* OpenAPIURLSession */; };
@@ -161,6 +162,7 @@
 		6D2F01E40B267216811A0199 /* AgentSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSettings.swift; sourceTree = "<group>"; };
 		6FFAE2F57D79DD8A2380641E /* DecisionCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecisionCard.swift; sourceTree = "<group>"; };
 		73DB7DEEF4C5853F1279B0E2 /* SecretsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretsTests.swift; sourceTree = "<group>"; };
+		7507A14BE6659E2398F8A6AC /* ThreadStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadStatus.swift; sourceTree = "<group>"; };
 		78376CE72D7CDD87742D148A /* MessageBoardUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MessageBoardUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		798F5C46BCDEBC0ABB5D50E8 /* PlayerModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerModel.swift; sourceTree = "<group>"; };
 		7A01A7EB265DD5E7E2E4AFCE /* SpawnCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpawnCard.swift; sourceTree = "<group>"; };
@@ -387,6 +389,7 @@
 				2CE8236477D5327DA9A46468 /* Secrets.swift */,
 				D3E5FF2FA7805DFB97A7487A /* SignedInApps.swift */,
 				7A01A7EB265DD5E7E2E4AFCE /* SpawnCard.swift */,
+				7507A14BE6659E2398F8A6AC /* ThreadStatus.swift */,
 				3247CBA87F80FF088E3BE54F /* Today.swift */,
 				0AA1763B3C000D123F5BF0D7 /* Tokens.swift */,
 				CF1C1EB272B667A0F3268BBD /* Vault.swift */,
@@ -654,6 +657,7 @@
 				3E5134FD710B1F6AED2E6324 /* SpawnCard.swift in Sources */,
 				34152A23997D6769ACDEF995 /* SplitView.swift in Sources */,
 				CE652F46CDE68D0137919E24 /* TelemetryView.swift in Sources */,
+				17F1FB09C4EBE8AFB8999C75 /* ThreadStatus.swift in Sources */,
 				F6AC5640298DB45F15F389A9 /* TimelineStrip.swift in Sources */,
 				3A1391AC975E19AFE898B7C0 /* Today.swift in Sources */,
 				2D3D669484A704802ED73EFB /* Tokens.swift in Sources */,

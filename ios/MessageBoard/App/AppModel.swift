@@ -100,6 +100,10 @@ final class AppModel {
     let upkeep = UpkeepModel()
     /// others' new posts as they arrive on API v1's events, by thread (Support/LivePosts.swift)
     var arrived: [Int: [Message]] = [:]
+    /// what's going on in a thread as `thread.status` events say, by thread (Support/ThreadStatus.swift)
+    var threadStatus: [Int: [StatusLine]] = [:]
+    /// who's in a thread as `thread.present` events say, by thread
+    var threadPresent: [Int: [Presence]] = [:]
     @ObservationIgnored private var eventCursor: String?
 
     /// your role in it: owner | admin | member | guest
@@ -343,6 +347,16 @@ final class AppModel {
         boardRev += 1
         for e in events {
             if let ch = BoardV1.number(e.channel) { channelRevs[ch] = e.cursor }
+            guard let thread = BoardV1.number(e.thread) else { continue }
+            if e._type == "thread.status" {
+                var lines: [StatusLine] = []
+                for l in e.status ?? [] { if let line = V1Models.statusLine(l) { lines.append(line) } }
+                if threadStatus[thread] != lines { threadStatus[thread] = lines }
+            } else if e._type == "thread.present" {
+                var here: [Presence] = []
+                for p in e.present ?? [] { if let one = V1Models.presence(p) { here.append(one) } }
+                if threadPresent[thread] != here { threadPresent[thread] = here }
+            }
         }
         reloadBoardSoon()
         if events.contains(where: { $0._type == "run.updated" || $0._type == "job.updated" }) {

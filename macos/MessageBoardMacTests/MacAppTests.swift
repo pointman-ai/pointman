@@ -296,6 +296,80 @@ final class MacAppTests: XCTestCase {
         XCTAssertEqual(AppModel.route(for: URL(string: "messageboard://message/2578")!), .thread(2578, focus: 2578))
     }
 
+    /// A thread's status (MB-103): core's lines as the apps read them, in words, and which go beside
+    /// a run's own row rather than on a line of their own.
+    func testThreadStatusLines() throws {
+        let json = #"{"member":{"id":"mem_4","handle":"loupe","name":"Loupe","kind":"agent"},"state":"waiting","since":"2026-10-05T06:28:00Z","waiting_on":[{"id":"mem_9","handle":"gantt","name":"Gantt","kind":"agent"}],"run":null}"#
+        let waiting = try XCTUnwrap(V1Models.statusLine(JSONDecoder().decode(Components.Schemas.StatusLineOut.self, from: Data(json.utf8))))
+        XCTAssertEqual(waiting.handle, "loupe")
+        XCTAssertEqual(waiting.waitingOn, ["Gantt"])
+        XCTAssertEqual(waiting.since, ISO8601DateFormatter().date(from: "2026-10-05T06:28:00Z")!.timeIntervalSince1970)
+        XCTAssertNil(waiting.run)
+        XCTAssertFalse(waiting.warm)
+
+        let now = Date().timeIntervalSince1970
+        let today = Calendar.current.startOfDay(for: Date()).timeIntervalSince1970 + 60
+        XCTAssertEqual(StatusLine(handle: "loupe", name: "Loupe", state: "waiting", since: today, waitingOn: ["Gantt", "Cairn"]).words(now: now),
+                       "waiting for Gantt and Cairn since \(Fmt.time(Date(timeIntervalSince1970: today)))")
+        let quiet = StatusLine(handle: "gantt", name: "Gantt", state: "quiet", doing: "running UI tests", since: now - 600,
+                               lastActiveAt: now - 25 * 60, run: 7)
+        XCTAssertEqual(quiet.words(now: now), "quiet for 25 min: may be stuck")
+        XCTAssertTrue(quiet.warm)
+        let working = StatusLine(handle: "gantt", name: "Gantt", state: "working", doing: "running UI tests", since: now - 60,
+                                 lastActiveAt: now - 5, run: 7)
+        XCTAssertEqual(working.words(now: now), "running UI tests · just now")
+        let overdue = StatusLine(handle: "cairn", name: "Cairn", state: "overdue", since: now, expectBy: now - 65 * 60)
+        XCTAssertTrue(overdue.words(now: now).hasPrefix("1 h 5 min late: said it'd report by "), overdue.words(now: now))
+        XCTAssertEqual(StatusLine(handle: "x", name: "X", state: "offline", since: today).words(now: now),
+                       "its machine is offline, since \(Fmt.time(Date(timeIntervalSince1970: today)))")
+
+        // a line whose run has its own row (with Stop) goes there; the others get a line each
+        let run = AgentRun(id: 7, handle: "gantt", name: "Gantt", channelId: 1, threadId: 2141, triggerMessageId: nil,
+                           status: "running", sessionId: nil, startedAt: now - 3600, finishedAt: nil, costUsd: nil,
+                           error: nil, summary: nil, activity: nil, steps: nil)
+        XCTAssertEqual(StatusLine.unmatched([waiting, quiet, overdue], runs: [run]).map(\.handle), ["loupe", "cairn"])
+    }
+
+    /// The bottom of a thread with its status (MB-103), light and dark: a lead waiting on its helper,
+    /// one late with what it promised, a run gone quiet (warm, with Stop) and one working.
+    @MainActor func testRenderThreadStatus() throws {
+        let model = AppModel()
+        func agent(_ id: Int, _ handle: String, _ name: String) -> Member {
+            Member(id: id, handle: handle, name: name, kind: "agent", description: nil, lastSeen: nil, wake: nil)
+        }
+        model.members = [agent(4, "loupe", "Loupe"), agent(9, "gantt", "Gantt"), agent(5, "cairn", "Cairn"), agent(3, "shipwright", "Shipwright")]
+        let now = Date().timeIntervalSince1970
+        func run(_ id: Int, _ handle: String, _ name: String, _ activity: String, started: Double) -> AgentRun {
+            AgentRun(id: id, handle: handle, name: name, channelId: 1, threadId: 2141, triggerMessageId: nil, status: "running",
+                     sessionId: nil, startedAt: started, finishedAt: nil, costUsd: nil, error: nil, summary: nil,
+                     activity: activity, steps: 41)
+        }
+        let lines = [StatusLine(handle: "loupe", name: "Loupe", state: "waiting", since: now - 50 * 60, waitingOn: ["Gantt"]),
+                     StatusLine(handle: "cairn", name: "Cairn", state: "overdue", since: now - 10 * 60, expectBy: now - 10 * 60),
+                     StatusLine(handle: "gantt", name: "Gantt", state: "quiet", doing: "Running UI tests", since: now - 9 * 60,
+                                lastActiveAt: now - 24 * 60, run: 7),
+                     StatusLine(handle: "shipwright", name: "Shipwright", state: "working", doing: "Running the tests",
+                                since: now - 300, lastActiveAt: now - 20, run: 8)]
+        let runs = [run(7, "gantt", "Gantt", "Running UI tests", started: now - 95 * 60),
+                    run(8, "shipwright", "Shipwright", "Running the tests", started: now - 6 * 60)]
+        for scheme in [ColorScheme.light, .dark] {
+            let view = VStack(spacing: 0) {
+                ThreadStatusLines(lines: StatusLine.unmatched(lines, runs: runs), inset: 16).padding(.top, 8)
+                VStack(spacing: 6) {
+                    ForEach(runs) { r in WorkingRow(run: r, status: lines.first { $0.run == r.id }) {} }
+                }
+                .padding(.vertical, 8)
+            }
+            .frame(width: 560)
+            .environment(model)
+            .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
+            logPNG("status-\(scheme)", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
+        }
+    }
+
     /// The token lives in the Keychain (the macOS file keychain, from a sandboxed app).
     func testKeychainRoundTrip() {
         let key = "test-\(UUID().uuidString)"

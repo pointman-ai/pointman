@@ -53,6 +53,8 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Presence.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/ThreadStatus.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/JumpToLatest.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/Outbox.swift

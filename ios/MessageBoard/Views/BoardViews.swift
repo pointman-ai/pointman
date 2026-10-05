@@ -484,6 +484,8 @@ struct ThreadView: View {
     @State private var failure: LoadFailure?
     @State private var runs: [AgentRun] = []
     @State private var present: [Presence] = []
+    /// what's going on here, from core (Support/ThreadStatus.swift)
+    @State private var status: [StatusLine] = []
     @State private var renaming = false
     @State private var newTitle = ""
     @State private var editing: Message?
@@ -572,8 +574,15 @@ struct ThreadView: View {
             .sensoryFeedback(.impact(weight: .light), trigger: sent)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
+                    let others = StatusLine.unmatched(status, runs: runs)
+                    if !others.isEmpty {              // waiting on someone, late, offline: a line each
+                        ThreadStatusLines(lines: others)
+                            .padding(.top, 8)
+                            .frame(maxWidth: .infinity)
+                            .background(.bar)
+                    }
                     if !runs.isEmpty {                // agents at work: just above the reply box, with Stop
-                        WorkingRuns(runs: runs, posts: posts, open: $workingOpen) { run in Task { await stop(run) } }
+                        WorkingRuns(runs: runs, posts: posts, status: status, open: $workingOpen) { run in Task { await stop(run) } }
                         .padding(.top, 8)
                         .frame(maxWidth: .infinity)
                         .background(.bar)
@@ -652,6 +661,7 @@ struct ThreadView: View {
                 Perf.mark("thread shows post \(merged.last?.id ?? 0) from events")
             }
         }
+        .modifier(LiveThreadState(thread: threadId, status: $status, present: $present))
         .onAppear { if thread != nil { Task { await load() } }; onScreen = true }
         .onDisappear { onScreen = false }
         .task {
@@ -734,6 +744,7 @@ struct ThreadView: View {
         thread = t.thread
         posts = t.posts
         present = t.present ?? []
+        status = t.status ?? []
     }
 
     private func load() async {
@@ -755,6 +766,7 @@ struct ThreadView: View {
                 prefetch(t.posts)
             }
             if (t.present ?? []) != present { present = t.present ?? [] }
+            if (t.status ?? []) != status { status = t.status ?? [] }
             let active = (try? await api.activeRuns(channel: t.thread.channelId))?.filter { $0.threadId == t.thread.id } ?? []
             if active != runs { runs = active }
             failure = nil
