@@ -200,6 +200,11 @@ def prompt(handle: str, items: list[dict]) -> str:
 
 PROMPT_ITEMS = 10      # messages a wake prompt carries; the rest stay in the inbox for check_inbox
 RESIDENT_GRACE = 30    # seconds: a resident session idle this long after starting without herdr seeing it work is done
+# seconds a run's `claude -p` gets to exit once its turn's result is out and its input is closed: past
+# that it's finished work that didn't exit (rtx-render, thread 1018 [2477]: runs held open 1–24 h kept
+# mb-update from restarting the node), so it's stopped and the run ends with its own result. A run
+# that's still working is never stopped (no time limit on runs).
+EXIT_GRACE = 120
 PROMPT_BODY = 1500     # characters of each message in the prompt (longer: get_message has the rest)
 
 
@@ -673,6 +678,7 @@ class Running:
     cost_base: float | None = 0.0
     resident: bool = False             # an interactive session in herdr, through the node (docs/dev/sessions.md)
     seen_working: bool = False         # its turn has started (herdr said working), so idle means done
+    closed_at: float | None = None     # when its turn was over and its input closed (EXIT_GRACE)
 
     def alive(self) -> bool:
         if self.resident:
@@ -1033,10 +1039,16 @@ class Waker:
                 if self.cfg.max_minutes and time.time() - r.started > self.cfg.max_minutes * 60:
                     self._kill(r)
                     self._finish(r, "failed", error=f"stopped after {self.cfg.max_minutes} minutes")
-                elif r.live and r.proc is not None and r.proc.stdin and not r.proc.stdin.closed \
+                    continue
+                if r.live and r.proc is not None and r.proc.stdin and not r.proc.stdin.closed \
                         and turn_over(Path(r.out)):
                     r.proc.stdin.close()   # the turn's done and nothing more came: let the session end
-                continue
+                    r.closed_at = time.time()
+                    continue
+                if r.closed_at is None or time.time() - r.closed_at < EXIT_GRACE or not turn_over(Path(r.out)):
+                    continue
+                log.info("wake: @%s's run %s finished but its session didn't exit: stopping it", r.handle, r.run_id)
+                self._kill(r)              # then it ends below, with the result it gave
             if r.type != "claude":
                 self._finish_plain(r)
                 continue

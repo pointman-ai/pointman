@@ -25,7 +25,7 @@ if [[ " $* " == *" --input-format stream-json "* ]]; then
     sleep ${FAKE_SLEEP:-0}
     if [ -n "$FAKE_FAIL" ]; then echo '{"type":"result","is_error":true,"result":"boom"}'; exit 1; fi
     echo '{"type":"result","is_error":false,"result":"Replied in the thread.","total_cost_usd":0.02}'
-    IFS= read -r line || exit 0
+    IFS= read -r line || { [ -n "$FAKE_HANG" ] && sleep 300; exit 0; }
     echo "$line" >> "$FAKE_LOG.more"
   done
 fi
@@ -795,3 +795,25 @@ def test_a_resident_agent_lives_in_a_session_the_node_keeps(world, monkeypatch):
     assert not waker.runs["scene"].resident
     settle(waker)
     assert (tmp / "calls.log").exists()                                            # claude -p, as before
+
+
+def test_a_finished_run_whose_session_never_exits_is_ended(world, monkeypatch):
+    """rtx-render, thread 1018 [2477]: a woken run's `claude -p` stayed open after its last reply, for
+    up to 24 h, and the node wouldn't restart under it. Once its result is out and its input closed,
+    it gets EXIT_GRACE to exit; then it's stopped, and the run ends done, with its result."""
+    http, james, waker = world["http"], world["james"], world["waker"]
+    monkeypatch.setenv("FAKE_HANG", "1")
+    monkeypatch.setattr(wake, "EXIT_GRACE", 0.5)
+    ch = general(http, james)
+    http.post(f"/api/channels/{ch}/messages", json={"body": "@scene relight the loft please"}, headers=james)
+    waker.tick()
+    r = waker.runs["scene"]
+    deadline = time.time() + 10
+    while r.closed_at is None and time.time() < deadline:      # its turn ends: input closed, still running
+        time.sleep(0.2)
+        waker.tick()
+    assert r.closed_at is not None and r.alive()
+    settle(waker)
+    assert "scene" not in waker.runs and not r.alive()
+    run = http.get("/api/runs", headers=james).json()[0]
+    assert run["status"] == "done" and run["summary"] == "Replied in the thread."
