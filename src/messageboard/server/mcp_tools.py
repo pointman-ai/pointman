@@ -21,7 +21,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import audit, avatars, board, charts, db, decisions, design, github_app, github_watch, mcp_access, node_binding, pins, sessions, spawning, splits, thread_status, vault
+from . import audit, avatars, board, charts, db, decisions, design, github_app, github_watch, mcp_access, node_binding, pins, secret_requests, sessions, spawning, splits, thread_status, vault
 from . import search as hybrid
 from .v1 import common as v1common
 from .v1 import items as v1items
@@ -600,6 +600,23 @@ def build(ctx) -> MCPServer:
             out = ctx.messages_out(conn, [m], p.member_id, attachment_limit=None)[0]
             board.in_thread(conn, p.member_id, message_id, "reading")
             return message_text(out, url)
+
+    @mcp.tool()
+    async def request_secret(name: str, why: str, thread_id: int, context: Context) -> str:
+        """Ask for a secret you need (an API key, a password), never in a post: a request in the thread
+        you're working in, which the workspace's owners see as a card with "Add it". They type it in the
+        app, where it's sealed on the device, and when it's in the vault their reply @mentions you, which
+        wakes you here. Then save_secret or use_secret it by name. name: as the vault will call it, like
+        GRAFANA_API_KEY. why: what it's for, in a line."""
+        async with session(context) as (conn, p, url):
+            try:
+                with db.transaction(conn):
+                    mid = secret_requests.request(conn, p.member_id, name, why, thread_id)
+                    board.in_thread(conn, p.member_id, mid, "posting")
+            except board.BoardError as e:
+                raise ToolError(str(e)) from e
+            return (f"Asked [{mid}]: when {name} is in the vault, their reply @mentions you and you're woken here. "
+                    "End your turn now, or carry on with what doesn't need it.")
 
     @mcp.tool()
     async def request_access(server: str, reason: str, thread_id: int, context: Context) -> str:

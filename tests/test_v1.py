@@ -1606,3 +1606,42 @@ def test_a_person_stores_a_secret_from_an_app_sealed_on_the_device(env):
     assert c.put(f"/v1/workspaces/ws_1/secrets/{made['id']}/seals", json=seals, headers=app).status_code == 409
     audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]
     assert any(a["action"] == "secret.store" and a["target"] == "GRAFANA_API_KEY" for a in audit)
+
+
+def test_an_agent_asks_for_a_secret_and_a_person_adds_it(env):
+    """MB-67 (James [2332], loupe [2333]): request_secret posts a request card, in the owner's Needs you;
+    storing it from the app with `request` gives the agent access, marks the card stored and @mentions it."""
+    from tests.test_board import call
+
+    c, james, scene = env["client"], env["james"], env["scene"]
+    app = app_token(env["data"], "james", "iphone")
+    conn = db.connect(env["data"] / "board.db")
+    conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
+                 "VALUES ('studio', 'age1studio', 'mac', 0, 'age1studio')")
+    root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
+                  json={"title": "Dashboards", "body": "@scene build the Grafana board"}, headers=james).json()["id"]
+    text, err = call(c, scene, "request_secret", name="GRAFANA_API_KEY", why="to read the dashboards",
+                     thread_id=root)
+    assert not err, text
+    ask = c.get(f"/v1/workspaces/ws_1/threads/thr_{root}/posts", headers=james).json()["items"][-1]
+    assert ask["secret_request"] == {"name": "GRAFANA_API_KEY", "why": "to read the dashboards", "by": "scene",
+                                     "status": "open", "stored_by": None}
+    assert "@james" in ask["text"] and "GRAFANA_API_KEY" in ask["text"]
+    assert ("request", ask["id"]) in [(x["kind"], x["post"]["id"]) for x in
+                                      c.get("/v1/workspaces/ws_1/needs-you", headers=james).json()]
+    # the name must match, and only an open request
+    r = c.post("/v1/workspaces/ws_1/secrets", json={"name": "OTHER", "request": ask["id"]}, headers=app)
+    assert r.status_code == 400 and "GRAFANA_API_KEY" in r.json()["error"]["message"]
+    made = c.post("/v1/workspaces/ws_1/secrets", json={"name": "GRAFANA_API_KEY", "request": ask["id"]},
+                  headers=app).json()
+    c.put(f"/v1/workspaces/ws_1/secrets/{made['id']}/seals",
+          json={"seals": [{"machine": "studio", "sealed": "SEALED"}]}, headers=app)
+    item = c.get("/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY", headers=james).json()
+    assert "scene" in item["access"]
+    posts = c.get(f"/v1/workspaces/ws_1/threads/thr_{root}/posts", headers=james).json()["items"]
+    card = next(p for p in posts if p["id"] == ask["id"])
+    assert card["secret_request"]["status"] == "stored" and card["secret_request"]["stored_by"] == "james"
+    assert posts[-1]["author"]["handle"] == "james" and posts[-1]["text"].startswith("@scene **GRAFANA_API_KEY**")
+    assert ask["id"] not in [x["post"]["id"] for x in c.get("/v1/workspaces/ws_1/needs-you", headers=james).json()]
+    text, err = call(c, scene, "request_secret", name="GRAFANA_API_KEY", why="again", thread_id=root)
+    assert err and "already" in text

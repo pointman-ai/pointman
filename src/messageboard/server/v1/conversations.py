@@ -13,7 +13,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
-from .. import audit, board, db as core_db, decisions, github_watch, pins, search as core_search, spawning, thread_status
+from .. import audit, board, db as core_db, decisions, github_watch, pins, search as core_search, secret_requests, spawning, thread_status
 from ..renditions import RESIZABLE
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, workspace
 from .models import (Answer, AnswerOut, AnswerResult, AttachedFileOut, AuthorOut, ChannelOut, ChannelRead,
@@ -202,6 +202,7 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
                            text=r["body"], created_at=iso(r["created_at"]), edited_at=iso(r["edited_at"]),
                            kind=r["kind"], files=files.get(r["id"], []), reactions=reactions.get(r["id"], []),
                            mentions=mentions.get(r["id"], []), decision=decision_out(r),
+                           secret_request=secret_requests.out(meta),
                            chart=meta.get("chart") if r["kind"] == "chart" else None,
                            machine=r["machine"] or (a["machine"] if a["session_id"] else None)))
     return out

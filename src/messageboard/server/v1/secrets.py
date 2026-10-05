@@ -20,7 +20,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query
 
-from .. import audit, board, node_binding, sessions, vault
+from .. import audit, board, node_binding, secret_requests, sessions, vault
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor
@@ -88,6 +88,11 @@ def make_secret(body: NewSecret, w: Workspace = Depends(workspace), p=Depends(ac
             raise ApiError(400, "invalid_request", f"access: there's no @{h.lstrip('@')}")
         grant.append(m["id"])
     request = decode("post", body.request) if body.request else None
+    if request:
+        try:
+            secret_requests.check(c, request, body.name)
+        except board.BoardError as e:
+            raise ApiError(400, "invalid_request", str(e)) from None
     if not c.execute("SELECT 1 FROM machine_keys WHERE approved_key IS NOT NULL").fetchone():
         raise ApiError(409, "conflict", "no machine's key is approved yet: approve one (Machines, or "
                                         "`pointman machine approve`) so there's somewhere to seal it")
@@ -125,6 +130,7 @@ def store_seals(secret: str, body: Seals, w: Workspace = Depends(workspace), p=D
             vault.ready(c, sid, {x.machine: x.sealed for x in body.seals}, {"kind": "value", "name": s["item"]})
             vault.log(c, "stored", secret=vault.get(c, sid), member_id=p.member_id, machine=vault.APP,
                       detail="sealed in an app")
+            secret_requests.answered(c, vault.get(c, sid), p.member_id)       # an agent's request, if it was one
     except board.BoardError as e:
         raise ApiError(400, "invalid_request", str(e)) from None
     return secret_out(vault.item_out(c, s["item"], log_limit=20))

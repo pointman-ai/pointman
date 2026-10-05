@@ -210,6 +210,9 @@ class PostOut(BaseModel):
     reactions: list[ReactionOut] = Field([], description="in the order they were first added")
     mentions: list[str] = Field([], description="who it @mentions (handles)")
     decision: DecisionOut | None = None
+    secret_request: dict | None = Field(None, description="an agent asking for a secret (request_secret): {name, "
+                                                          "why, by, status: open | stored, stored_by}; the apps "
+                                                          "draw it as a card with Add it")
     chart: dict | None = Field(None, description="a chart post's spec (charts.md)")
     machine: str | None = Field(None, description="the computer an agent posted from")
 
