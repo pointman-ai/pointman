@@ -265,6 +265,23 @@ class Remote:
         self.tools[person] = (time.monotonic(), tools)
         return {"signed_in": True, "tools": tools}
 
+    async def health(self, people: list[str]) -> list[dict]:
+        """Whether each person's sign-in still works (node health's `health.check`): connecting
+        refreshes an expired token, and one that can't be refreshed any more needs a new sign-in."""
+        out = []
+        for person in people:
+            p = {"id": person, "kind": "sign-in", "for": person, "state": "ok", "needs": [], "why": None}
+            try:
+                got = await asyncio.wait_for(self.list_tools(person, fresh=True), 45)
+                if not got["signed_in"]:
+                    p.update(state="stopped", needs=["auth"], why=f"@{person} isn't signed in any more")
+            except NotSignedIn:
+                p.update(state="failing", needs=["auth"], why=f"@{person}'s sign-in has lapsed")
+            except Exception as e:  # noqa: BLE001 - the server's down or slow: say so, not "sign in"
+                p.update(state="failing", why=str(_cause(e))[:200] or type(e).__name__)
+            out.append(p)
+        return out
+
     async def call_tool(self, person: str, name: str, arguments: dict | None) -> dict:
         async def call(client: Client) -> dict:
             return _dump(await client.call_tool(name, arguments or {}), RESULT_KEYS)
@@ -325,6 +342,11 @@ def main() -> None:
     @ext.method("mcp.list_tools")
     def list_tools(p: dict) -> dict:
         return remote.run(remote.list_tools(_person(p), bool(p.get("fresh"))), 120)
+
+    @ext.method("health.check")
+    def health_check(p: dict) -> list[dict]:
+        people = [str(x) for x in p.get("people") or [] if x]
+        return remote.run(remote.health(people), 50 * max(1, len(people)))
 
     @ext.method("mcp.call_tool")
     def call_tool(p: dict) -> dict:

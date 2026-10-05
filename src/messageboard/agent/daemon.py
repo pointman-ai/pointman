@@ -38,6 +38,7 @@ from . import usage as agent_usage
 from .client import Client, ServerError
 from .config import CACHE_DIR, MAC, STATE_DIR, AgentConfig, kind_of
 from .extensions import NodeExtensions, ResolveViaExtension, wanted
+from .health import Health
 from .integrations import McpIntegrations
 from .publisher import Publisher
 from .resolve import ResolveBridge, ResolveUnavailable, hid_idle_seconds, snapshot_digest
@@ -132,6 +133,10 @@ class Agent:
         self.ext_jobs = NodeExtensions(cfg, STATE_DIR, self.client, self.publisher, finish=self._finish,
                                        cancelled=self._cancelled,
                                        roots=lambda: [a.dir for a in wake.load(self.waker.path).agents])
+        # node health: what this node runs and what each part needs; fixes when asked (thread 2255)
+        self.health = Health(cfg, self.client, ext_jobs=self.ext_jobs, integrations=self.integrations,
+                             state_dir=STATE_DIR, folders=lambda: [a.dir for a in wake.load(self.waker.path).agents],
+                             busy=self._busy, restart_node=self._restart_node, finish=self._finish)
 
     # ------------------------------------------------------------ scanning
 
@@ -578,6 +583,7 @@ class Agent:
         kinds += ["spawn", "despawn", "rename_agent"]
         kinds += self.ext_jobs.kinds() + ["extension.install", "extension.remove"]
         kinds += self.integrations.kinds()
+        kinds += ["health.check", "health.fix"]
         for _ in range(20):
             req = self.client.claim(kinds, machine=self.cfg.name)
             if not req:
@@ -634,6 +640,8 @@ class Agent:
             self.handle_rename(req)
         elif kind in ("extension.install", "extension.remove"):
             self.ext_jobs.manage(req)
+        elif kind in ("health.check", "health.fix"):
+            self.health.handle(req)
         elif self.ext_jobs.host_for(kind) is not None or kind in self.ext_jobs.kinds():
             self.ext_jobs.submit(req)          # an extension's command, or joining a split render's parts
         elif kind in ("oauth_start", "oauth_code", "docs.publish"):   # a sign-in, or the docs: not on this thread
@@ -837,6 +845,20 @@ class Agent:
             except ServerError as e:
                 log.warning("heartbeat failed: %s", e)
             self.stop.wait(10)
+
+    def _busy(self) -> str:
+        """What a restart would interrupt, said simply ("2 agent runs, 1 extension job"), or ""."""
+        def n(count: int, what: str) -> str:
+            return f"{count} {what}{'' if count == 1 else 's'}" if count else ""
+        return ", ".join(x for x in (n(len(self.waker.runs), "agent run"), n(len(self.ext_jobs.running), "extension job"),
+                                     n(len(self.active), "file being published")) if x)
+
+    def _restart_node(self) -> None:
+        """Stop, so launchd (KeepAlive) or systemd (Restart=always) starts the node again."""
+        log.warning("restarting, as asked (node health)")
+        self.stop.set()
+        self.kick.set()
+        exit_after(STOP_GRACE)
 
     def update_awake(self) -> None:
         busy = bool(self.active) or not self.heavy.empty() or not self.light.empty() or not self.resolve_q.empty()
@@ -1133,6 +1155,7 @@ class Agent:
             threads.append(threading.Thread(target=self.sessions_loop, daemon=True))
             threads.append(threading.Thread(target=self.lookups_loop, daemon=True))
             threads.append(threading.Thread(target=self.usage_loop, daemon=True))
+            threads.append(threading.Thread(target=self.health.loop, args=(self.stop,), name="health", daemon=True))
             threads.append(threading.Thread(target=self.metrics_loop, daemon=True))
         for t in threads:
             t.start()

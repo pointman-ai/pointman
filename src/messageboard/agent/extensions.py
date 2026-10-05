@@ -111,6 +111,16 @@ def allowed() -> list[str]:
     return [e for e in ids if isinstance(e, str)] if isinstance(ids, list) else []
 
 
+def upkeep_allowed() -> list[str]:
+    """The fixes others may ask of this machine (node health, thread 2255): `upkeep = ["update",
+    "restart"]` in the same file. A sign-in needs no entry: it only makes a link for its own person."""
+    try:
+        acts = tomllib.loads(allow_file().read_text(encoding="utf-8")).get("upkeep")
+    except (OSError, ValueError):
+        return []
+    return [a for a in acts if isinstance(a, str)] if isinstance(acts, list) else []
+
+
 def wanted(cfg: AgentConfig, state_dir: Path) -> list[str]:
     """The extensions this node runs: agent.toml's `extensions`, plus those added from the apps
     that are still on the allowlist, less those turned off there (kept in the node's state,
@@ -198,6 +208,23 @@ class NodeExtensions:
 
     def status(self) -> list[dict]:
         return [h.status() for h in self.hosts.values()]
+
+    def running_in(self, ext_id: str) -> int:
+        """How many of the board's jobs that extension is doing now."""
+        host = self.hosts.get(ext_id)
+        return sum(1 for k in list(self.running.values()) if host is not None and host.manifest.command(k))
+
+    def restart(self, ext_id: str) -> None:
+        """Stop its process and start it again, from its newest installed version (node health's fix)."""
+        old = self.hosts.pop(ext_id, None)
+        if old is not None:
+            old.stop()
+        host = self._add(ext_id)
+        if host is None:
+            raise ExtensionError(f"{ext_id} can't start; see the node's log")
+        host.start()
+        if not host.wait_ready(30):
+            raise ExtensionError(f"{ext_id} didn't start again: {host.error or 'no answer'}")
 
     # ------------------------------------------------------------ adding and removing (from the apps)
 

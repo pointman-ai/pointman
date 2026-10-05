@@ -46,15 +46,13 @@ class McpIntegrations:
     def __init__(self, cfg: AgentConfig, state_dir: Path, client, *, key: Callable[[], object | None],
                  socket_path: Path | None = None, env: dict[str, str] | None = None):
         self.cfg, self.client, self.key = cfg, client, key
+        self.state_dir, self.env = Path(state_dir), env
         self.hosts: dict[str, ExtensionHost] = {}
         for ext_id in wanted(cfg, state_dir):       # agent.toml's, and those added from the apps
             try:
-                root = find(Path(cfg.extensions_dir), ext_id)
-                if load(root).mcp is None:
-                    continue
-                self.hosts[ext_id] = ExtensionHost(
-                    root, node=cfg.name, machine=cfg.name, state_dir=state_dir, env=env,
-                    methods={"oauth.load": partial(self._load, ext_id), "oauth.save": partial(self._save, ext_id)})
+                host = self._host(ext_id)
+                if host is not None:
+                    self.hosts[ext_id] = host
             except (ExtensionError, ValueError, OSError) as e:      # not installed, or a bad manifest
                 log.warning("extension %s can't start: %s", ext_id, e)
         # the developer docs, published through Spacesheep on each push to main (docs_publish.py)
@@ -99,8 +97,57 @@ class McpIntegrations:
         for h in self.hosts.values():
             h.stop()
 
+    def _host(self, ext_id: str) -> ExtensionHost | None:
+        root = find(Path(self.cfg.extensions_dir), ext_id)
+        if load(root).mcp is None:
+            return None
+        return ExtensionHost(
+            root, node=self.cfg.name, machine=self.cfg.name, state_dir=self.state_dir, env=self.env,
+            methods={"oauth.load": partial(self._load, ext_id), "oauth.save": partial(self._save, ext_id)})
+
     def status(self) -> list[dict]:
         return [h.status() for h in self.hosts.values()]
+
+    def restart(self, ext_id: str) -> None:
+        """Stop it and start it again, from its newest installed version (node health's fix).
+        Sessions connected through the socket get an error for calls in flight, then carry on."""
+        old = self.hosts.pop(ext_id, None)
+        if old is not None:
+            old.stop()
+        host = self._host(ext_id)
+        if host is None:
+            raise ExtensionError(f"{ext_id} isn't an MCP server's extension")
+        self.hosts[ext_id] = host
+        if self._server is None:                # the socket starts with the first one
+            self.start()
+        else:
+            host.start()
+        if not host.wait_ready(30):
+            raise ExtensionError(f"{ext_id} didn't start again: {host.error or 'no answer'}")
+
+    # ------------------------------------------------------------ who has signed in here
+
+    def people(self, ext_id: str) -> list[str]:
+        """The people whose sign-in this machine has used for an extension, so node health can ask
+        whether each still works (a token that can't be refreshed any more needs a new sign-in)."""
+        return sorted(self._people().get(ext_id, []))
+
+    def _people(self) -> dict:
+        try:
+            return json.loads((self.state_dir / "integrations" / "people.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def _seen(self, ext_id: str, person: str) -> None:
+        known = self._people()
+        if person in known.get(ext_id, []):
+            return
+        known[ext_id] = sorted({*known.get(ext_id, []), person})
+        path = self.state_dir / "integrations" / "people.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(known), encoding="utf-8")
+        tmp.replace(path)
 
     # ------------------------------------------------------------ requests from core
 
@@ -162,6 +209,7 @@ class McpIntegrations:
         got = self.client.oauth_tokens(ext_id, str(p["person"]), self.cfg.name)
         if got is None:
             return {"data": None}
+        self._seen(ext_id, str(p["person"]))
         return {"data": json.loads(vault.unseal(got["sealed"], key, got["secret_id"]))}
 
     def _save(self, ext_id: str, p: dict) -> dict:
@@ -174,6 +222,7 @@ class McpIntegrations:
         payload = json.dumps(p.get("data") or {}).encode()
         sealed = vault.seal(payload, k["key"], sid, age="age" in k["opens"])
         self.client.put_secret(sid, {self.cfg.name: sealed}, {"kind": "oauth", "name": f"oauth.{ext_id}.{person}"})
+        self._seen(ext_id, person)
         return {}
 
     # ------------------------------------------------------------ sessions, over the socket

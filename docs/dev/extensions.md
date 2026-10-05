@@ -164,6 +164,8 @@ and the extension's process.
 | `done` | ext → node, notification | `id`, `result` | |
 | `failed` | ext → node, notification | `id`, `error`, `retry` (worth trying again later) | |
 | `event` | ext → node, notification | `name`, `data` | |
+| `health.check` | node → ext, optional | `people` (an `mcp` extension's: whose sign-ins this machine has used) | `[{id, kind, name, version, latest, state, needs, why, for}]`: what it knows of its own ([node health](#node-health)) |
+| `health.fix` | node → ext, optional | `part`, `action`, `force`, `person` (who asked) | `{message, url}` (an `https` link for a sign-in) |
 
 - **Progress** is sent as often as the extension likes; the node passes on at most one a second per
   command, and core stores only the latest.
@@ -446,6 +448,51 @@ rather than Markdown on GitHub (James, thread 868 [1922]; the apps' side is loup
   Jamess-MacBook-Pro-7     https  0.1.0    online               on M4 Max MacBook Pro 128GB RAM
                            runs opendesign 0.1.0 (running)
   ```
+
+### Node health
+
+What each node runs that's out of date, signed out or stopped, and fixing it, from `mb health` and the
+apps (James, thread 2255; core's side is in [core.md](core.md#node-health-thread-2255)). The Python
+node's side is [`agent/health.py`](../../src/messageboard/agent/health.py).
+
+- **What it reports,** hourly, after each fix and on a `health.check` job (`POST /v1/node/health`):
+  - `node`: its commit, from the checkout it was installed from, until builds are stamped (MB-53).
+  - `client/claude`, `client/codex`, `client/gemini`: the version (an npm package's from its
+    package.json), the newest from wherever it was installed from (Homebrew, npm), and whether it's
+    signed in (`claude auth status`, `codex login status`; Gemini can't say).
+  - `extension/<id>`: running, failing or stopped, and one that's turned on but missing. Under it,
+    whatever the extension answers to `health.check`. An `mcp` extension (Spacesheep) answers with
+    each person whose sign-in this machine has used: connecting refreshes a token, and one that can't
+    be refreshed any more needs that person to sign in again.
+  - `mcp/<name>` and `mcp/<name>@<folder>`: the MCP servers in Claude Code's config that the node's
+    agents start (user scope, and the project and local servers of the folders in wake.toml), less
+    the board's own. Claude Code holds their sign-ins, so the node asks it (`claude mcp get`, from
+    the server's folder). A server pinned to a version (`npx pkg@1.2`, `uvx pkg==1.2`) gets the
+    newest from npm or PyPI.
+- **Fixes** (`health.fix` jobs) name a part and an action; the node knows how:
+
+  | Part | update | restart | auth |
+  |---|---|---|---|
+  | node | not yet | stops, and launchd or systemd starts it again; waits for agent runs, jobs and publishing unless forced | none |
+  | client | `brew upgrade [--cask]`, `npm install -g`, or `claude update`, by where it's installed | none: each run starts its own | "Sign in on studio: run `claude auth login` there" |
+  | extension | the newest package from core (the allowlist's `extensions` still apply), then a restart | stops and starts it, waiting for its jobs unless forced | per person, under it |
+  | an extension's own | its `health.fix` | its `health.fix` | an `mcp` extension's: the sign-in link, only for the person it is; others: its `health.fix` |
+  | mcp server | says which pin to change, in which file (the node doesn't edit Claude Code's config yet) | none: each session starts its own | "Sign in on studio: run /mcp in Claude Code" (moving them behind the node is MB-49) |
+
+- **The machine has the last word:** updating and restarting need this machine's
+  `~/.config/message-board/node-allow.toml` to allow them. A sign-in needs no entry, because it
+  only makes a link:
+
+  ```toml
+  extensions = ["blender"]
+  upkeep = ["update", "restart"]
+  ```
+
+- **An extension's own parts:** answer `health.check` with a list of parts. Their ids are short
+  (letters, digits, `.@+-_`), and the node files them under `extension/<id>/`. `kind` is the
+  extension's word (`account`, `sign-in`). `needs` keeps only update, auth and restart. `for` is the
+  person a sign-in belongs to. Answer `health.fix` with a message, and an `https` link when the
+  person has to open one. In Python: `@ext.method("health.check")` and `@ext.method("health.fix")`.
 
 ### Turning it all on (with James, after 3 October)
 

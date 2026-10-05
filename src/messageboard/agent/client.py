@@ -203,6 +203,10 @@ class Client:
     def publish(self, payload: dict) -> dict:
         return self._call("POST", "/v1/node/publish", json=payload)
 
+    def report_health(self, machine: str, parts: list[dict]) -> dict:
+        """What this node runs and what each part needs (node health); it replaces the last report."""
+        return self._call("POST", "/v1/node/health", json={"machine": machine, "parts": parts}, retries=1)
+
     def heartbeat(self, info: dict) -> dict:
         return self._call("POST", "/v1/node/agent/heartbeat", json={"info": info}, retries=1)
 
