@@ -160,6 +160,26 @@ class Mcp(_Strict):
                                      description="what sessions are told about it, if the server says nothing")
 
 
+class Behavior(_Strict):
+    """A behaviour (the `behavior` kind, thread 2484): guidance for agents, with no process. Its
+    SKILL.md (the standard skills format) is added to the wake prompt of each agent core switches it on
+    for, on a node that has it installed and allowed."""
+    skill: str = Field(default="SKILL.md", pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.-]*\.md$",
+                       description="the file in the package with the guidance, frontmatter first")
+    clients: list[Literal["claude", "codex", "gemini"]] = Field(default=["claude", "codex", "gemini"], min_length=1,
+                                                                 description="the agents' clients it's written for")
+    files: list[str] = Field(default=[], description="other files or folders in the package that agents read when a "
+                                                     "task needs them (references/), named in the skill by relative path")
+
+    @field_validator("files")
+    @classmethod
+    def _inside(cls, v: list[str]) -> list[str]:
+        for f in v:
+            if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]*", f) or ".." in f.split("/"):
+                raise ValueError(f"behavior.files: {f!r} must be a path inside the package")
+        return v
+
+
 class Link(_Strict):
     """A link to the service in a post, drawn as a pill: these parts, in this order. state: an icon
     as the service draws it (a PR's open, draft, merged, closed); number: #42; sha: a commit's short
@@ -189,11 +209,13 @@ class Manifest(_Strict):
     files: list[Files] = []
     mcp: Mcp | None = None
     links: list[Link] = []
+    behavior: Behavior | None = None
 
     @property
     def service(self) -> bool:
-        """Runs in core, not on a node (GitHub): nothing to install or start."""
-        return self.run is None
+        """Runs in core, not on a node (GitHub): nothing to install or start. A behaviour has no
+        process either, but it's installed on nodes."""
+        return self.run is None and self.behavior is None
 
     @field_validator("settings")
     @classmethod
@@ -211,6 +233,8 @@ class Manifest(_Strict):
         ext = self.extension.id
         if self.run is None and (self.commands or self.tools or self.events or self.mcp):
             raise ValueError("commands, tools, events and an MCP server need a process: add [run]")
+        if self.behavior is not None and (self.run or self.links or self.files):
+            raise ValueError("a behaviour is guidance only: no [run], links or files")
         if self.run is not None and not self.extension.platforms:
             raise ValueError("extension.platforms: say where it runs")
         _unique([link.kind for link in self.links], "link kind")

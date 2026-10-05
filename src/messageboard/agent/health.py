@@ -31,7 +31,8 @@ import httpx
 from .. import __version__
 from ..extensions.host import ExtensionError
 from .client import ServerError
-from .extensions import allow_file, upkeep_allowed, wanted
+from .behaviors import installed
+from .extensions import allow_file, allowed, upkeep_allowed, wanted
 from .wake import find_claude, find_cli
 
 log = logging.getLogger(__name__)
@@ -201,7 +202,8 @@ class Health:
     def __init__(self, cfg, client, *, ext_jobs, integrations, state_dir: Path,
                  folders: Callable[[], list[Path]], busy: Callable[[], str], restart_node: Callable[[], None],
                  finish: Callable[..., None], run: Callable[..., subprocess.CompletedProcess] = _run,
-                 registry: Registry | None = None, claude_json: Path | None = None):
+                 registry: Registry | None = None, claude_json: Path | None = None,
+                 missing_behaviors: Callable[[], dict[str, list[str]]] = dict):
         self.cfg, self.client = cfg, client
         self.ext_jobs, self.integrations = ext_jobs, integrations
         self.state_dir = Path(state_dir)
@@ -209,6 +211,7 @@ class Health:
         self._finish, self.run = finish, run
         self.registry = registry or Registry()
         self.claude_json = Path(claude_json or Path.home() / ".claude.json")
+        self.missing_behaviors = missing_behaviors   # by handle: behaviours a wake asked for that aren't here
         self.machine = cfg.name
         self.now = threading.Event()             # "check now" (a health.check job, or after a fix)
         self._lock = threading.Lock()            # one check at a time
@@ -227,6 +230,7 @@ class Health:
                 except (OSError, subprocess.SubprocessError) as e:
                     log.warning("health: checking %s failed: %s", name, e)
             parts += self.extension_parts()
+            parts += self.behavior_parts()
             parts += self.mcp_parts()
             return parts
 
@@ -301,7 +305,8 @@ class Health:
 
     def extension_parts(self) -> list[dict]:
         hosts, out = self._hosts(), []
-        for ext_id in sorted(set(hosts) | (set(wanted(self.cfg, self.state_dir)) - {"resolve"})):
+        guidance = set(installed(self.cfg.extensions_dir))    # no process: behavior_parts has them
+        for ext_id in sorted(set(hosts) | (set(wanted(self.cfg, self.state_dir)) - {"resolve"} - guidance)):
             pid = f"extension/{ext_id}"
             host = hosts.get(ext_id)
             if host is None:
@@ -314,6 +319,24 @@ class Health:
                             needs=["restart"] if state in ("failing", "stopped") else [],
                             why=host.error if state != "ok" else None))
             out += self.own_parts(ext_id, host)
+        return out
+
+    def behavior_parts(self) -> list[dict]:
+        """Behaviours (thread 2484): each one installed here, and each one a wake asked for that this
+        node hasn't got (not installed, or not allowed)."""
+        have, ok, out = installed(self.cfg.extensions_dir), allowed(), []
+        for ext_id, m in have.items():
+            out.append(part(f"extension/{ext_id}", "extension", name=m.extension.name, version=m.extension.version,
+                            state="ok" if ext_id in ok else "stopped",
+                            why=None if ext_id in ok else f"not in extensions in {allow_file()}, so wakes leave it out"))
+        asked: dict[str, list[str]] = {}
+        for handle, ids in sorted(self.missing_behaviors().items()):
+            for ext_id in ids:
+                asked.setdefault(ext_id, []).append(f"@{handle}")
+        for ext_id, who in sorted(asked.items()):
+            if ext_id not in have:
+                out.append(part(f"extension/{ext_id}", "extension", name=ext_id, state="failing", needs=["update"],
+                                why=f"switched on for {', '.join(who)}, but not installed on {self.machine}"))
         return out
 
     def own_parts(self, ext_id: str, host) -> list[dict]:

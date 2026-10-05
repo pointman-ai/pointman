@@ -121,6 +121,59 @@ def upkeep_allowed() -> list[str]:
     return [a for a in acts if isinstance(a, str)] if isinstance(acts, list) else []
 
 
+def allow(ext_id: str) -> bool:
+    """Add an id to the allowlist's `extensions`, keeping the rest of the file as it was. Only `mb ext
+    add` calls this, run by the machine's owner on the machine: core and the apps never can. False if
+    it was there already."""
+    import tomlkit
+
+    path = allow_file()
+    doc = tomlkit.parse(path.read_text(encoding="utf-8")) if path.exists() else tomlkit.document()
+    ids = doc.get("extensions")
+    if ids is not None and not isinstance(ids, list):
+        raise ExtensionError(f"extensions in {path} isn't a list")
+    if ids is not None and ext_id in ids:
+        return False
+    if ids is None:
+        doc["extensions"] = [ext_id]
+    else:
+        ids.append(ext_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(tomlkit.dumps(doc), encoding="utf-8")
+    return True
+
+
+def add_local(folder: Path, cfg: AgentConfig, state_dir: Path) -> str:
+    """`mb ext add <folder>`: the owner adds an extension they already have (a clone, say) on this
+    machine, the second way in beside core's package (thread 2484 [2512]). Its manifest is checked, the
+    folder is copied to <extensions_dir>/<id>/<version>, the id goes on the allowlist, and it's turned
+    on. Nothing is fetched."""
+    folder = Path(folder).expanduser().resolve()
+    got = load(folder)                                # ManifestError when it doesn't check
+    ext_id, version = got.extension.id, got.extension.version
+    base = Path(cfg.extensions_dir).expanduser() / ext_id
+    dest, tmp = base / version, base / f".{version}.partial"
+    if dest.resolve() == folder:
+        raise ExtensionError(f"{folder} is already where {ext_id} {version} is installed")
+    shutil.rmtree(tmp, ignore_errors=True)
+    base.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(folder, tmp, ignore=shutil.ignore_patterns(".git", "__pycache__", ".venv"))
+    shutil.rmtree(dest, ignore_errors=True)
+    tmp.rename(dest)
+    allowed_now = allow(ext_id)
+    _turn(state_dir, ext_id, True)
+    lines = [f"{got.extension.name} {version} added on {cfg.name}, in {dest}"]
+    if allowed_now:
+        lines.append(f"{ext_id} is now in extensions in {allow_file()}")
+    if (base / "extension.toml").exists():
+        lines.append(f"a development copy at {base} is used instead")
+    if got.behavior is not None:
+        lines.append("wakes add it for the agents it's switched on for: behaviors in wake.toml, or the apps")
+    else:
+        lines.append("it starts when the node next starts")
+    return "\n".join(lines)
+
+
 def wanted(cfg: AgentConfig, state_dir: Path) -> list[str]:
     """The extensions this node runs: agent.toml's `extensions`, plus those added from the apps
     that are still on the allowlist, less those turned off there (kept in the node's state,
@@ -184,6 +237,8 @@ class NodeExtensions:
             log.warning("extension %s can't start: %s", ext_id, e)
             return None
         if host.manifest.mcp is not None:           # an MCP server's (spacesheep) is integrations.py's
+            return None
+        if host.manifest.behavior is not None:      # guidance, no process: wakes add it (behaviors.py)
             return None
         self.hosts[ext_id] = host
         if self._started:
@@ -289,6 +344,8 @@ class NodeExtensions:
             return f"{name} {version} installed on {self.cfg.name}{note}; it takes over from the built-in bridge when the node next starts"
         if got.mcp is not None:          # an MCP server's runs beside the node's socket for sessions (integrations.py)
             return f"{name} {version} installed on {self.cfg.name}{note}; it starts when the node next starts"
+        if got.behavior is not None:
+            return f"{name} {version} installed on {self.cfg.name}{note}; wakes add it for the agents it's switched on for"
         old = self.hosts.pop(ext_id, None)
         if old is not None:
             old.stop()

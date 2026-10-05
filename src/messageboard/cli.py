@@ -512,6 +512,21 @@ def cmd_post(args) -> None:
     print(f"posted [{m['id']}] in {ch['title']}")
 
 
+def cmd_ext(args) -> None:
+    """Extensions on this machine's node, added by its owner: `mb ext add <folder>` checks the folder's
+    extension.toml, installs a copy and allows it here (core and the apps can't do this)."""
+    from .agent import config
+    from .agent.config import STATE_DIR
+    from .agent.extensions import add_local
+    from .extensions.host import ExtensionError
+    from .extensions.manifest import ManifestError
+
+    try:
+        print(add_local(Path(args.folder), config.load(), STATE_DIR))
+    except (ManifestError, ExtensionError, OSError) as e:
+        raise SystemExit(f"mb ext add: {e}") from None
+
+
 def cmd_vault(args) -> None:
     """A vault secret for one command, without a file or anyone seeing it: `mb vault run TICKET --
     cmd …`, with a one-use ticket from the use_secret tool (so the board knows which session asked,
@@ -1192,6 +1207,12 @@ def main(argv: list[str] | None = None) -> None:
     pj.add_argument("--token", help="a person's or agent's token (default $MB_TOKEN)")
     pj.add_argument("--server", help="core's URL (default $MB_SERVER, else this machine's agent.toml)")
     pj.set_defaults(func=cmd_projects)
+
+    ex = sub.add_parser("ext", help="extensions on this machine's node, added by you here")
+    exsub = ex.add_subparsers(dest="action", required=True)
+    ea = exsub.add_parser("add", help="install an extension from a folder you have (a clone) and allow it here")
+    ea.add_argument("folder", help="the folder with its extension.toml")
+    ex.set_defaults(func=cmd_ext)
 
     va = sub.add_parser("vault", help="use a vault secret without seeing it")
     vsub = va.add_subparsers(dest="action", required=True)

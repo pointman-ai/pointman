@@ -15,6 +15,7 @@ A repo named `mb-<id>`; the id follows the manifest's rule (`[a-z][a-z0-9_]{1,31
 mb-karpathy/
   extension.toml   # id, version, publisher, and [behavior]
   SKILL.md         # the standard skill format: frontmatter (name, description), then the guidance
+  references/      # optional: longer guidance, read only when a task needs it
   evals/           # what bench/agents runs with and without it
   README.md        # what it does, credits
   LICENSE
@@ -35,6 +36,13 @@ clients = ["claude", "codex", "gemini"]
 
 No `[run]` and no `platforms`. `SKILL.md` keeps the standard format, so the same file works as an
 ordinary skill outside the board. Keep the body short: it goes into every wake.
+
+**Files beside it** (thumbs, [2558]): `files = ["references"]` under `[behavior]` names files or
+folders in the package that agents read only when a task needs them. `SKILL.md` refers to them by
+relative path, as skills do (`references/thumbnails.md`), and says when to read each. The node then
+starts the body with "(This behaviour's files are in <its folder>; paths in it are relative to that
+folder.)", and lets the run read that folder: `--add-dir` for Claude, `--include-directories` for
+Gemini (Codex's `workspace-write` sandbox reads anywhere already).
 
 ## How it reaches an agent
 
@@ -61,8 +69,16 @@ Text is as powerful as code: our agents run without permission prompts (Claude `
 who installs it (patchbay, [2512]):
 - **Sent from elsewhere** (an app, core): only as core's package, checked against the node's own
   `node-allow.toml`. A node never fetches from outside (thread 2255).
-- **The owner at the machine:** `mb ext add <folder>`, from a folder they already have. Node health
-  shows it as local; core can switch it on per agent but not update it.
+- **The owner at the machine:** [`mb ext add <folder>`](cli.md#mb-ext-add), from a folder they
+  already have (a clone). It checks the manifest, copies the folder to `<extensions_dir>/<id>/<version>/`
+  and adds the id to `node-allow.toml`. Core can switch it on per agent, but has no release of it to
+  update it to.
+
+On the node (`agent/behaviors.py`): a behaviour is added only if it's installed under the node's
+extensions folder and named in `node-allow.toml`'s `extensions`. Node health lists each one as
+`extension/<id>` with its version: ok when allowed, stopped when it isn't, and failing for one a
+wake asked for that isn't installed ("switched on for @thumbs, but not installed on studio"). A node
+whose core doesn't send `behaviors` yet uses `wake.toml`'s.
 
 What a hosted core's catalogue allows is James's call, for later.
 
@@ -90,7 +106,7 @@ Round 2 adds harder tasks and a shorter version of the rules.
 | Part | Who | State |
 |---|---|---|
 | The registry field, `behaviors` in the run start and `agent.wake` | shipwright | Done |
-| The `behavior` kind in `extensions/manifest.py`, adding the body in `agent/wake.py`, node health, `mb ext add` | patchbay | In progress |
+| The `behavior` kind in `extensions/manifest.py`, adding the body in `agent/wake.py`, node health, `mb ext add`, files | patchbay | Done |
 | The template repo `pointman-ai/mb-behavior`, and core serving releases | patchbay | Next |
 | `agent.wake` in the Rust node (`node/src/wakes.rs`) | boardsmith | Asked |
 | `jamescalam/mb-karpathy` (the rules, and the coding tasks as its evals) | shipwright | In progress |

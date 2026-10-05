@@ -21,6 +21,7 @@ runs code we ship on a node.
 | `mcp` | An MCP server, run by a node as an extension and served to its sessions ([below](#mcp-servers-through-the-node)) | Its own process on a node, as the MCP client | OAuth, once per person; the token sealed in the vault | Spacesheep |
 | `login` | A feature that comes with a client's own login | Inside the client | The client | None (Claude Design was, until it was dropped) |
 | `service` | An outside service connected to the workspace once | Core | OAuth or an app install, kept in core | GitHub |
+| `behavior` | Guidance for agents, a `SKILL.md` added to their wake prompts ([behaviors.md](behaviors.md)) | Nowhere: a node adds the text | Nothing | Karpathy rules (`jamescalam/mb-karpathy`) |
 
 `service` is new: the PRD had three kinds. GitHub's events (a PR opened, CI failed) arrive at core
 whether or not any node is on, so they can't belong to a node.

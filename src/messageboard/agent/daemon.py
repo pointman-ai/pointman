@@ -127,6 +127,7 @@ class Agent:
         self.pending_markers = {int(k): v for k, v in json.loads(self.state.get("pending_markers", "{}")).items()}
         self.waker = Waker(self.client, self.state)
         self.waker.machine = self.cfg.name
+        self.waker.extensions_dir = self.cfg.extensions_dir     # where behaviours are installed (thread 2484)
         wake.BOARD_URL = self.client.server       # agents spawned from the board connect here
         # the other extensions (blender…): their kinds come in as requests. They may use files in the
         # dailies folder and this machine's agents' project folders, nowhere else
@@ -136,7 +137,8 @@ class Agent:
         # node health: what this node runs and what each part needs; fixes when asked (thread 2255)
         self.health = Health(cfg, self.client, ext_jobs=self.ext_jobs, integrations=self.integrations,
                              state_dir=STATE_DIR, folders=lambda: [a.dir for a in wake.load(self.waker.path).agents],
-                             busy=self._busy, restart_node=self._restart_node, finish=self._finish)
+                             busy=self._busy, restart_node=self._restart_node, finish=self._finish,
+                             missing_behaviors=lambda: self.waker.missing_behaviors)
 
     # ------------------------------------------------------------ scanning
 

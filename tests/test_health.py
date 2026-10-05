@@ -123,7 +123,8 @@ def node(tmp_path, monkeypatch):
                        "message-board-channel": {"command": "/Users/x/.local/bin/mb", "args": ["channel"]}},
         "projects": {str(project.resolve()): {"mcpServers": {"notion": {"type": "http", "url": "https://n.example"}}}}}))
     board = Board()
-    cfg = types.SimpleNamespace(name="studio", extensions=["blender", "swap", "gone"])
+    cfg = types.SimpleNamespace(name="studio", extensions=["blender", "swap", "gone"],
+                                extensions_dir=str(tmp_path / "extensions"))
     ext_jobs = types.SimpleNamespace(
         hosts={"blender": FakeHost("blender", state="failed", error="exited with code 1", kinds=("blender.render",)),
                "swap": FakeHost("swap", parts=[

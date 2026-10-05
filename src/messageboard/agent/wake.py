@@ -51,6 +51,9 @@ class WakeAgent:
     # lives in an interactive Claude Code session in herdr, through the Rust node, instead of a
     # `claude -p` run per wake (docs/dev/sessions.md); woken the old way when the node isn't running
     resident: bool = False
+    # behaviours (thread 2484) it starts with, seeding core's agent registry; once core has its own
+    # list (the apps edit it), core's comes with each run
+    behaviors: list[str] = field(default_factory=list)
 
 
 # what each agent type is called, and the CLI that runs it headless (each on its own subscription login)
@@ -134,7 +137,8 @@ def load(path: Path = WAKE_PATH) -> WakeConfig:
             setattr(cfg, key, d[key])
     cfg.model = d.get("model") or None
     cfg.agents = [WakeAgent(a["handle"].lstrip("@").lower(), Path(a["dir"]).expanduser(), a.get("model") or None,
-                            a.get("mcp", "board"), a.get("type", "claude"), bool(a.get("resident", False)))
+                            a.get("mcp", "board"), a.get("type", "claude"), bool(a.get("resident", False)),
+                            [b for b in a.get("behaviors", []) if isinstance(b, str)])
                   for a in d.get("agents", [])]
     return cfg
 
@@ -169,6 +173,8 @@ def save(cfg: WakeConfig, path: Path = WAKE_PATH) -> None:
             lines.append(f"type = {q(a.type)}   # {AGENT_TYPES.get(a.type, a.type)}")
         if a.resident:
             lines.append("resident = true   # lives in herdr through the Rust node (docs/dev/sessions.md)")
+        if a.behaviors:
+            lines.append(f"behaviors = {json.dumps(a.behaviors)}   # installed extensions whose guidance its wakes add")
         lines.append("")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines), encoding="utf-8")
@@ -287,7 +293,7 @@ def codex_command(codex: str, agent: WakeAgent, text: str, session_id: str, mach
 
 
 def gemini_command(gemini: str, agent: WakeAgent, text: str, session_id: str, machine: str | None,
-                   model: str | None) -> list[str]:
+                   model: str | None, read: list[Path] = ()) -> list[str]:
     """Gemini CLI, headless (-p) in the agent's folder, with the board as its only MCP server (in the
     folder's .gemini/settings.json, owner-only: it holds the token)."""
     settings = agent.dir / ".gemini" / "settings.json"
@@ -303,6 +309,7 @@ def gemini_command(gemini: str, agent: WakeAgent, text: str, session_id: str, ma
     with os.fdopen(fd, "w") as f:
         json.dump(d, f, indent=2)
     return [gemini, "-p", text, "--approval-mode", "yolo", "--allowed-mcp-server-names", "message-board",
+            *(["--include-directories", ",".join(map(str, read))] if read else []),
             *(["-m", model] if model else [])]
 
 
@@ -713,6 +720,10 @@ class Waker:
         RUN_LOGS.mkdir(parents=True, exist_ok=True)
         # resident sessions open in herdr with no run going: "handle:thread" -> when it went idle
         self.resident_open: dict[str, float] = json.loads(self.state.get("wake_resident", "{}"))
+        # behaviours (thread 2484): where they're installed (the daemon sets agent.toml's), and those a
+        # wake asked for that this node hasn't got, by handle, for node health
+        self.extensions_dir = "~/.local/share/message-board/extensions"
+        self.missing_behaviors: dict[str, list[str]] = {}
         self._adopt()
 
     def wait_for_work(self, timeout: float) -> bool:
@@ -745,7 +756,7 @@ class Waker:
             self.client._call("PUT", "/v1/node/wake/agents", json={
                 "handles": [a.handle for a in self.cfg.agents], "machine": self.machine,
                 "agents": [{"handle": a.handle, "dir": str(a.dir), "model": a.model, "mcp": a.mcp, "type": a.type,
-                            "resident": a.resident} for a in self.cfg.agents]})
+                            "resident": a.resident, "behaviors": a.behaviors} for a in self.cfg.agents]})
             log.info("wake: %s", ", ".join(f"@{a.handle} in {a.dir}" for a in self.cfg.agents) or "no agents")
         except ServerError as e:
             self._mtime = -1.0   # try again next tick
@@ -869,8 +880,16 @@ class Waker:
         for var in API_KEY_VARS:
             environ.pop(var, None)
         text = make_prompt(agent.handle, items)
+        # core's list once it has one (an empty one too), else wake.toml's (an older core). Imported
+        # here: the manifest's checks take ~2 s to import, and `mb` and core import this module too
+        from . import behaviors
+        wanted = run.get("behaviors") if isinstance(run.get("behaviors"), list) else agent.behaviors
+        text, missing, read = behaviors.add(text, wanted, client=agent.type, extensions_dir=self.extensions_dir)
+        self.missing_behaviors[agent.handle] = missing
+        add_dirs = [a for d in read for a in ("--add-dir", str(d))]      # their files (references/), for Claude
         if agent.resident and agent.type == "claude" and not session and \
-                self._start_resident(agent, items, run, root, session_id, how, bool(existing), text, model, trigger):
+                self._start_resident(agent, items, run, root, session_id, how, bool(existing), text, model, trigger,
+                                     add_dirs):
             if not session:
                 self.state.set(key, session_id)
             return
@@ -878,7 +897,7 @@ class Waker:
             cmd = codex_command(self.cfg.codex or "codex", agent, text, session_id, self.machine, model)
             environ["MB_BOARD_TOKEN"] = read_token(agent.handle) or ""
         elif agent.type == "gemini":
-            cmd = gemini_command(self.cfg.gemini or "gemini", agent, text, session_id, self.machine, model)
+            cmd = gemini_command(self.cfg.gemini or "gemini", agent, text, session_id, self.machine, model, read)
         else:
             live = self.cfg.live_runs
             cmd = [self.cfg.claude, "-p", *(["--input-format", "stream-json", "--output-format", "stream-json",
@@ -896,7 +915,7 @@ class Waker:
             elif agent.mcp == "all" and local and (mcp := board_override(agent, session_id=session_id,
                                                                          machine=self.machine, via=via)):
                 cmd += ["--mcp-config", str(mcp)]
-            cmd += how
+            cmd += add_dirs + how
             if model:
                 cmd += ["--model", model]
         out = RUN_LOGS / f"run-{run['id']}.json"
@@ -923,7 +942,8 @@ class Waker:
                  run["id"], kind, session_id)
 
     def _start_resident(self, agent: WakeAgent, items: list[dict], run: dict, root: int, session_id: str,
-                        how: list[str], existing: bool, text: str, model: str | None, trigger: dict) -> bool:
+                        how: list[str], existing: bool, text: str, model: str | None, trigger: dict,
+                        add_dirs: list[str] = ()) -> bool:
         """A resident agent: its session for this thread, in herdr through the node. One that's open
         gets the new posts typed in; otherwise it's started (or resumed) with the prompt as its first
         message. False when the node can't: then it's woken the old way."""
@@ -943,7 +963,7 @@ class Waker:
                 elif agent.mcp == "all" and (mcp := board_override(agent, session_id=session_id, machine=self.machine,
                                                                    via="node")):
                     argv += ["--mcp-config", str(mcp)]
-                argv += how
+                argv += [*add_dirs, *how]
                 if model:
                     argv += ["--model", model]
                 # herdr's panes start with a bare PATH: give the session the waker's, with ~/.local/bin (mb, mb-node)
