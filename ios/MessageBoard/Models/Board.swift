@@ -425,12 +425,15 @@ struct DecisionAnswer: Codable, Hashable {
 /// Something waiting on you (GET /v1/workspaces/{ws}/needs-you): a decision for you, or an agent's question that
 /// @mentions you and you haven't replied to since. Done takes it off the list.
 struct NeedsYouItem: Codable, Hashable, Identifiable {
-    let kind: String                 // decision | question
+    let kind: String                 // decision | question | request (asks you to act: MB-73)
     let message: Message
     let thread: ThreadRef
     let channel: ChannelBrief
     var id: Int { message.id }
     var isDecision: Bool { kind == "decision" }
+    var isRequest: Bool { kind == "request" }
+    /// "Decision", "Request" or "Question"
+    var label: String { isDecision ? "Decision" : isRequest ? "Request" : "Question" }
 }
 
 struct ChannelBrief: Codable, Hashable {

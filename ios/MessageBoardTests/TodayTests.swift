@@ -12,6 +12,23 @@ final class TodayTests: XCTestCase {
         XCTAssertEqual(day.machinesOnline, 1)
     }
 
+    /// Requests (MB-73) count on their own.
+    func testNeedsSaysWhatKind() throws {
+        func need(_ kind: String, _ id: Int) throws -> NeedsYouItem {
+            let m: [String: Any] = ["id": id, "channel_id": 1, "thread_id": 1, "body": "?", "kind": "message", "meta": [:],
+                                    "created_at": 0, "deleted": false, "reply_count": 0, "attachments": [],
+                                    "attachment_count": 0, "reactions": [], "mentions": []]
+            return NeedsYouItem(kind: kind, message: try API.decoder.decode(Message.self, from: JSONSerialization.data(withJSONObject: m)),
+                                thread: ThreadRef(id: 1, title: nil), channel: ChannelBrief(id: 1, name: "general", kind: "channel"))
+        }
+        var day = TodayState()
+        day.needs = [try need("decision", 1), try need("request", 2)]
+        XCTAssertEqual(day.needsDetail, "decision, request")
+        day.needs += [try need("request", 3), try need("question", 4)]
+        XCTAssertEqual(day.needsDetail, "1 decision, 2 requests, 1 question")
+        XCTAssertEqual(try need("request", 5).label, "Request")
+    }
+
     func testHeadlinesArePlain() {
         XCTAssertEqual(TodayState.headline("✅ **Inbox keeps Needs you on top** (abc123)\nmore"), "Inbox keeps Needs you on top (abc123)")
         XCTAssertEqual(TodayState.headline("@james which image generator for avatars?"), "which image generator for avatars?")
