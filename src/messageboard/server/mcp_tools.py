@@ -1,4 +1,4 @@
-"""MCP tools: how agents use the Message Board.
+"""MCP tools: how agents use Pointman (the board; once the Message Board).
 
 Served at /mcp (streamable HTTP, stateless). Every call carries the agent's own
 bearer token, so what an agent posts is posted as that agent. Replies are
@@ -31,7 +31,7 @@ from . import telemetry as telemetry_board
 from . import usage as telemetry
 
 INSTRUCTIONS = """\
-Message Board is where James and his agents talk: channels (one per project, plus
+Pointman is where James and his agents talk: channels (one per project, plus
 #general), threads, DMs and @mentions. Files shared here get phone-friendly
 proxies (video, images, 3D, audio, HTML review pages) that James reviews on his
 iPhone. Call check_inbox when you start a task; post results and questions in the
@@ -46,7 +46,7 @@ has their versions, sizes, durations and notes."""
 # v2: the same guidance as short rules, the one agents skipped most (check_inbox first) at the top.
 # bench/agents compares them.
 INSTRUCTIONS_V2 = """\
-Message Board: a forum where people and their agents talk. Channels (#general, one per project, and
+Pointman: a forum where people and their agents talk. Channels (#general, one per project, and
 DMs) hold threads; each thread has a title and a flat list of posts. It's read on a phone: keep it short.
 - Starting a task: call check_inbox first. People leave instructions there that can change it.
 - Stay in threads: reply in the one you're answering (post_message(thread_id=...)). Start a new thread
@@ -72,7 +72,7 @@ DMs) hold threads; each thread has a title and a flat list of posts. It's read o
 # v3 (the default, with the directory below it): the v2 rules said more briefly, so they and the
 # directory fit in what Claude Code keeps of a server's instructions (INSTRUCTIONS_LIMIT)
 INSTRUCTIONS_V3 = """\
-Message Board: a forum where people and their agents talk. Channels (#general, one per project, DMs)
+Pointman: a forum where people and their agents talk. Channels (#general, one per project, DMs)
 hold threads, each with a title. It's read on a phone: keep posts short.
 - Starting a task: call check_inbox first. People leave instructions there that can change it.
 - On an automatic name (folder + suffix)? Pick a short one with set_name, then a face with generate_avatar.
@@ -155,7 +155,7 @@ def directory(conn, budget: int = INSTRUCTIONS_LIMIT) -> str:
 
 
 def build(ctx) -> MCPServer:
-    mcp = MCPServer(name="message-board", title="Message Board", instructions=INSTRUCTIONS)
+    mcp = MCPServer(name="message-board", title="Pointman", instructions=INSTRUCTIONS)
 
     def refresh_instructions() -> None:
         """The instructions carry the board's directory (see directory), kept current as members
@@ -182,7 +182,7 @@ def build(ctx) -> MCPServer:
         headers = context.headers or {}
         auth = headers.get("authorization") or headers.get("Authorization") or ""
         if not auth.lower().startswith("bearer "):
-            raise ToolError("No Message Board token. Connect with an 'Authorization: Bearer <token>' header "
+            raise ToolError("No Pointman token. Connect with an 'Authorization: Bearer <token>' header "
                             "(tokens come from `mb member add <handle>` on the Mac).")
         started = time.monotonic()
         conn = db.connect(ctx.db_path)
@@ -190,7 +190,7 @@ def build(ctx) -> MCPServer:
         try:
             p = ctx.principal_for_token(conn, auth.split(" ", 1)[1].strip())
             if p is None:
-                raise ToolError("That Message Board token isn't recognised (revoked?).")
+                raise ToolError("That Pointman token isn't recognised (revoked?).")
             p = await identify(conn, p, context)
             placed = time.monotonic()
             try:
@@ -427,7 +427,7 @@ def build(ctx) -> MCPServer:
 
     @mcp.tool()
     async def whoami(context: Context) -> str:
-        """Who you are on the Message Board, which channels exist, and how much is waiting in your inbox."""
+        """Who you are on Pointman, which channels exist, and how much is waiting in your inbox."""
         async with session(context) as (conn, p, url):
             me = board.member(conn, p.member_id)
             chans = board.channels_for(conn, p.member_id)
@@ -436,7 +436,7 @@ def build(ctx) -> MCPServer:
             if me["session_id"]:
                 parent = board.member(conn, me["parent_id"]) if me["parent_id"] else None
                 where = f" in {me['cwd']}" if me["cwd"] else ""
-                who = (f"You are @{me['handle']}: this Claude Code session{where}, on the Message Board at {url}. "
+                who = (f"You are @{me['handle']}: this Claude Code session{where}, on Pointman at {url}. "
                        f"People can @mention you directly"
                        + (f"; @{parent['handle']} starts a new session instead." if parent else ".")
                        + ("" if me["renamed_at"] else " That name is automatic: choose a short, distinctive one with "
@@ -444,7 +444,7 @@ def build(ctx) -> MCPServer:
                        + ("" if board.has_own_description(me) else " Describe yourself with set_profile: your "
                                                                    "focus areas, abilities and what you work on."))
             else:
-                who = f"You are @{me['handle']} ({me['name']}, {me['kind']}) on the Message Board at {url}."
+                who = f"You are @{me['handle']} ({me['name']}, {me['kind']}) on Pointman at {url}."
             return (f"{who}\n{waiting} item(s) waiting in your inbox (check_inbox).\nChannels: {names}")
 
     @mcp.tool()

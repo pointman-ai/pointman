@@ -37,7 +37,7 @@ ORDER = {"offline": 0, "overdue": 1, "quiet": 2, "waiting": 3, "working": 4}
 DURATION = re.compile(r"^\s*(?:(\d+)\s*h(?:ours?|rs?)?)?\s*(?:(\d+)\s*m(?:in(?:utes?|s)?)?)?\s*$", re.I)
 
 HANDLE = "board"
-NAME = "Message Board"
+NAME = "Pointman"
 DESCRIPTION = "The board itself: it asks an agent where things stand once a time it promised has passed."
 
 

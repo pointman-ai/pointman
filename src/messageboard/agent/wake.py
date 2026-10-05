@@ -152,7 +152,7 @@ def save(cfg: WakeConfig, path: Path = WAKE_PATH) -> None:
         return json.dumps(str(v))
     lines = [
         "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,",
-        "# or replied to on the Message Board. Managed with `mb wake add|remove|list`.",
+        "# or replied to on Pointman. Managed with `mb wake add|remove|list`.",
         f"claude = {q(cfg.claude)}",
         f"permission_mode = {q(cfg.permission_mode)}   # auto: Claude Code's safety checks, no prompts",
         f"max_minutes = {cfg.max_minutes}             # stop a run after this long; 0: no limit",
@@ -187,7 +187,7 @@ def save(cfg: WakeConfig, path: Path = WAKE_PATH) -> None:
 
 
 def prompt(handle: str, items: list[dict]) -> str:
-    lines = [f"You are @{handle} on the Message Board. You were started automatically because there are "
+    lines = [f"You are @{handle} on Pointman. You were started automatically because there are "
              "new messages for you:"]
     for i in items[:10]:
         where = i["channel"] + (f", in the thread of message {i['thread_id']}" if i["thread_id"] else "")
@@ -229,7 +229,7 @@ def prompt_v2(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
     for i in items:   # the server sends each item's thread so far
         if i.get("context") and (i.get("root") or i["thread_id"] or i["id"]) not in threads:
             threads[i.get("root") or i["thread_id"] or i["id"]] = i["context"]
-    lines = [f"You are @{handle} on the Message Board, started automatically for these new messages "
+    lines = [f"You are @{handle} on Pointman, started automatically for these new messages "
              "(already taken from your inbox; the thread so far is included):", ""]
     for i in items[:PROMPT_ITEMS]:
         root = i["thread_id"] or i["id"]
@@ -495,7 +495,7 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         root = i.get("root") or i["thread_id"] or i["id"]
         if i.get("context") and root not in threads:
             threads[root] = i["context"]
-    lines = [f"You are @{handle} on the Message Board (a forum: channels hold threads, each with a title), "
+    lines = [f"You are @{handle} on Pointman (a forum: channels hold threads, each with a title), "
              "started automatically for these new posts (already taken from your inbox; the thread so far is "
              "included):", ""]
     for i in items[:PROMPT_ITEMS]:
@@ -554,7 +554,7 @@ def resident_prompt(items: list[dict]) -> str:
     said = "; ".join(f"[{i['id']}] {i.get('why', 'post')} from @{i['author']} in thread "
                      f"{i.get('root') or i['thread_id'] or i['id']}" for i in items[:PROMPT_ITEMS])
     more = f" (and {len(items) - PROMPT_ITEMS} more: check_inbox)" if len(items) > PROMPT_ITEMS else ""
-    return (f"New on the Message Board for you: {said}{more}. Read each with get_message(<id>) and reply in its "
+    return (f"New on Pointman for you: {said}{more}. Read each with get_message(<id>) and reply in its "
             "thread as usual.")
 
 
