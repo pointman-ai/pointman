@@ -1719,6 +1719,36 @@ def test_an_agent_asks_to_use_a_secret_stored_already(env):
     assert err and "already" in text
 
 
+def test_asks_to_use_two_secrets_both_stay_open(env):
+    """2318 [3175], [3176]: shipwright asked to use OTEL_EXPORTER_OTLP_ENDPOINT, then the token, and the
+    second settled the first ("Asked again below"), so James couldn't allow the endpoint. An ask to use
+    one secret is replaced only by asking for that secret again."""
+    from tests.test_board import call
+
+    c, james, scene = env["client"], env["james"], env["scene"]
+    app = app_token(env["data"], "james", "iphone")
+    conn = db.connect(env["data"] / "board.db")
+    conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
+                 "VALUES ('studio', 'age1studio', 'mac', 0, 'age1studio')")
+    for name in ("OTLP_ENDPOINT", "OTLP_TOKEN"):
+        made = c.post("/v1/workspaces/ws_1/secrets", json={"name": name}, headers=app).json()
+        c.put(f"/v1/workspaces/ws_1/secrets/{made['id']}/seals",
+              json={"seals": [{"machine": "studio", "sealed": "SEALED"}]}, headers=app)
+    root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
+                  json={"title": "OTel", "body": "@scene switch on telemetry"}, headers=james).json()["id"]
+    posts = lambda: c.get(f"/v1/workspaces/ws_1/threads/thr_{root}/posts", headers=james).json()["items"]  # noqa: E731
+    for name in ("OTLP_ENDPOINT", "OTLP_TOKEN"):
+        text, err = call(c, scene, "request_secret", name=name, why="to switch on telemetry", thread_id=root)
+        assert not err, text
+    endpoint, token = [p for p in posts() if p["decision"]]
+    assert endpoint["decision"]["status"] == "open" and token["decision"]["status"] == "open"
+    for ask in (endpoint, token):
+        r = c.post(f"/v1/workspaces/ws_1/posts/{ask['id']}/answer", json={"choice": 1}, headers=james)
+        assert r.status_code == 200, r.text
+    for name in ("OTLP_ENDPOINT", "OTLP_TOKEN"):
+        assert "scene" in c.get(f"/v1/workspaces/ws_1/secrets/{name}", headers=james).json()["access"]
+
+
 def test_a_shared_identity_is_never_given_a_secret(env):
     """[2998]: a request sent with the board's fallback @claude token, which every unnamed session uses,
     nearly gave them all GRAFANA_API_KEY. A member other sessions post through can't ask for a secret,

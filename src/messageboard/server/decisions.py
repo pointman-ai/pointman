@@ -17,8 +17,8 @@ It then shows what was decided, by whom and where, and drops out of Needs you.
 
 needs_you(): what's waiting on a person, newest first: open decisions for them, and agents'
 questions and requests ("run it yourself", "your OK") that @mention them and that they haven't
-replied to in that thread since. Done takes an
-item off (they dealt with it somewhere else).
+answered (answered(): a later post of theirs in the thread answers the newest ask since their post
+before it, not every ask above it). Done takes an item off (they dealt with it somewhere else).
 """
 
 from __future__ import annotations
@@ -73,9 +73,12 @@ def attach(conn, message_id: int, options: list[str], pick: int | None) -> None:
     meta["decision"] = {"options": options, "pick": pick, "for": deciders(conn, message_id),
                         "asker": board.member(conn, m["author_id"])["handle"], "status": "open"}
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), message_id))
-    if m["thread_id"]:   # asking again in the same thread replaces what it asked before
+    if m["thread_id"]:   # asking again in the same thread replaces what it asked before,
+        # but an ask to use one secret stands beside the agent's other asks (2318 [3175], [3176])
+        using = (meta.get("secret_access") or {}).get("name")
         for row in open_in_thread(conn, m["thread_id"], message_id):
-            if row["author_id"] == m["author_id"]:
+            theirs = ((db.loads(row["meta"], {}) or {}).get("secret_access") or {}).get("name")
+            if row["author_id"] == m["author_id"] and theirs == using:
                 settle(conn, row["id"], m["author_id"], text="Asked again below", where=message_id, how="asked_again")
 
 
@@ -220,6 +223,32 @@ def asks(body: str) -> str | None:
     return "request" if _ASKS.search(_URL.sub(" ", _CODE.sub(" ", body or ""))) else None
 
 
+def answered(conn, member_id: int, asks: list) -> set[int]:
+    """Which of these asks (posts asking the person something, in any threads) their own posts have
+    answered. Each post of theirs in a thread answers the newest ask made there since their post
+    before it, and the newest from each agent it @mentions. An older ask stays until it's answered
+    or marked done (James, thread 1018 [3160], MB-225): his [3138] in 2318, about MB-219, used to
+    clear shipwright's earlier ask for the Grafana OTLP token ([3075]) because it came later."""
+    by_thread: dict[int, list] = {}
+    for r in asks:
+        by_thread.setdefault(r["thread_id"] or r["id"], []).append(r)
+    done: set[int] = set()
+    for root, rows in by_thread.items():
+        prev = 0
+        for mine in conn.execute("""SELECT id, body FROM messages WHERE (id = ? OR thread_id = ?) AND author_id = ?
+                                    AND deleted = 0 ORDER BY id""", (root, root, member_id)).fetchall():
+            window = [r for r in rows if prev < r["id"] < mine["id"]]
+            if window:
+                done.add(max(r["id"] for r in window))
+                for handle in board.mentioned_handles(mine["body"]):
+                    m = board.member_by_handle(conn, handle)
+                    theirs = [r["id"] for r in window if m is not None and r["author_id"] == m["id"]]
+                    if theirs:
+                        done.add(max(theirs))
+            prev = mine["id"]
+    return done
+
+
 def needs_you(conn, member_id: int, limit: int = 50) -> list[tuple[dict, str]]:
     """(message row, "decision" | "question" | "request" | "stuck" | "offline"), newest first."""
     done = {r[0] for r in conn.execute("SELECT message_id FROM needs_you_done WHERE member_id = ?", (member_id,))}
@@ -229,26 +258,25 @@ def needs_you(conn, member_id: int, limit: int = 50) -> list[tuple[dict, str]]:
         if r["id"] not in done and member_id in (db.loads(r["meta"], {}).get("decision") or {}).get("for", []):
             items[r["id"]] = (r, "decision")
     since = db.now() - QUESTION_DAYS * 86400
-    # posts that name what they need from them (post_message(needs=[...]), MB-73), until they reply there
+    asked: dict[int, tuple] = {}
+    # posts that name what they need from them (post_message(needs=[...]), MB-73)
     for r in conn.execute(f"""SELECT m.* FROM messages m WHERE m.deleted = 0 AND m.created_at > ?
                               AND {db.json_text('meta', 'needs')} IS NOT NULL ORDER BY m.id DESC LIMIT 200""",
                           (since,)):
-        meta = db.loads(r["meta"], {}) or {}
-        if member_id in (meta.get("needs") or []) and r["id"] not in done and r["id"] not in items and \
-                not conn.execute("""SELECT 1 FROM messages y WHERE (y.id = ? OR y.thread_id = ?) AND y.author_id = ?
-                                    AND y.id > ?""", (r["thread_id"] or r["id"], r["thread_id"] or r["id"],
-                                                      member_id, r["id"])).fetchone():
-            items[r["id"]] = (r, "request")
+        if member_id in ((db.loads(r["meta"], {}) or {}).get("needs") or []):
+            asked[r["id"]] = (r, "request")
+    # agents' questions and requests that @mention them
     for r in conn.execute(
             """SELECT m.* FROM mentions x JOIN messages m ON m.id = x.message_id JOIN members a ON a.id = m.author_id
                WHERE x.member_id = ? AND a.kind = 'agent' AND m.deleted = 0 AND m.created_at > ?
-                 AND NOT EXISTS (SELECT 1 FROM messages y
-                                 WHERE (y.id = COALESCE(m.thread_id, m.id) OR y.thread_id = COALESCE(m.thread_id, m.id))
-                                   AND y.author_id = ? AND y.id > m.id)
-               ORDER BY m.id DESC LIMIT 200""", (member_id, since, member_id)):
-        if r["id"] not in items and r["id"] not in done and not (db.loads(r["meta"], {}) or {}).get("decision") \
+               ORDER BY m.id DESC LIMIT 200""", (member_id, since)):
+        if r["id"] not in asked and not (db.loads(r["meta"], {}) or {}).get("decision") \
                 and (kind := asks(r["body"])):
-            items[r["id"]] = (r, kind)
+            asked[r["id"]] = (r, kind)
+    gone = answered(conn, member_id, [r for r, _ in asked.values()])
+    for mid, item in asked.items():
+        if mid not in items and mid not in done and mid not in gone:
+            items[mid] = item
     # a run your post woke that's stuck (nothing for 30 min) or lost its node (MB-102)
     from . import thread_status
 

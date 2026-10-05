@@ -62,10 +62,10 @@ def _ask_to_use(conn, agent, name: str, why: str, root) -> int:
     text = (f"{who} may I use **{name}**? {why}\n\nIt stays sealed: I'd use it on my machine with use_secret "
             "and never see it.")
     mid = board.post(conn, root["channel_id"], agent["id"], text, thread_id=root["thread_id"] or root["id"])
-    decisions.attach(conn, mid, [GIVE.format(handle=agent["handle"]), NOT_NOW], None)
     meta = db.loads(board.message(conn, mid)["meta"], {}) or {}
-    meta["secret_access"] = {"agent": agent["id"], "name": name}
+    meta["secret_access"] = {"agent": agent["id"], "name": name}       # before attach, which reads it
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), mid))
+    decisions.attach(conn, mid, [GIVE.format(handle=agent["handle"]), NOT_NOW], None)
     return mid
 
 

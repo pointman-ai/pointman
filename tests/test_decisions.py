@@ -183,7 +183,35 @@ def test_requests_show_in_needs_you_too(env):
     # needs is for people
     text, err = call(c, env["scene"], "post_message", thread_id=env["tid"], text="x", needs=["editor"])
     assert err and "people" in text
-    # his reply in the thread takes both off
+    # his reply in the thread answers the newest; the earlier one stays until he answers it or marks it done
     call(c, env["james"], "post_message", thread_id=env["tid"], text="done")
     kinds = {r["id"]: kind for r, kind in decisions.needs_you(conn, james)}
-    assert run_it not in kinds and flagged not in kinds
+    assert run_it in kinds and flagged not in kinds
+    decisions.mark_done(conn, james, run_it)
+    assert run_it not in {r["id"] for r, _ in decisions.needs_you(conn, james)}
+
+
+def test_a_later_post_about_something_else_leaves_an_ask_in_needs_you(env):
+    """MB-225 (James, thread 1018 [3160]): in 2318 shipwright asked him for the Grafana OTLP token
+    ([3075]), then about MB-219 ([3077]); his reply about MB-219 hours later ([3138]) and his posts
+    after it ([3151], [3152]) took the token's ask out of Needs you. It stays until he answers it."""
+    c, conn = env["c"], env["conn"]
+    james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    post = lambda who, text: int(call(c, env[who], "post_message", thread_id=env["tid"],  # noqa: E731
+                                      text=text)[0].split("[")[1].split("]")[0])
+    token = post("scene", "@james one thing for you: make the OTLP token, then `/secrets add GRAFANA_OTLP`. Could you?")
+    rule = post("scene", "@james MB-219 is blocked. If you want it, add the rule yourself.")
+    post("editor", "Board updated: MB-219 is James's call.")
+    ids = lambda: {r["id"] for r, _ in decisions.needs_you(conn, james)}  # noqa: E731
+    assert {token, rule} <= ids()
+    post("james", "@scene allowing that permission should be made through code")          # about MB-219
+    assert token in ids() and rule not in ids()
+    post("scene", "Done in code. If you'd rather keep the admin ones behind a prompt, say so.")
+    post("james", "yeah lets allow everything but those")
+    post("james", "but those calls should be available through the apps")
+    assert token in ids()
+    # a new ask from another agent, then his reply naming the scene: both newest asks are answered
+    other = post("editor", "@james which cut goes first?")
+    newer = post("scene", "@james the OTLP token still waits on you, could you add it?")
+    post("james", "@scene added. editor: the wide one")
+    assert newer not in ids() and other in ids()                       # the newest overall is scene's
