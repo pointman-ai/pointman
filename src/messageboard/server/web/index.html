@@ -261,7 +261,7 @@ function signOut(message) {
       <h1>Dailies</h1>
       <p class="sub">Review what the Mac publishes. On the Mac, run <code>dailies pair</code> and paste the token or the whole pairing link here.</p>
       <label for="tok" class="sub">Token or pairing link</label>
-      <input type="password" id="tok" autocomplete="off" placeholder="dl_… or dailies://pair?…">
+      <input type="password" id="tok" autocomplete="off" placeholder="dl_… or pointman://pair?…">
       <div class="row"><button class="btn primary" type="submit">Open</button><span class="sub" id="login-msg">${esc(message || "")}</span></div>
     </form>`;
   $("#login").addEventListener("submit", async (e) => {

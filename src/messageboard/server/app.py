@@ -865,7 +865,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         only the node's (a wake's prompt, a sign-in's state)."""
         params = db.loads(r["params"], {}) or {}
         if p is not None and (p.role == "daemon" or p.token_kind == "node"):
-            pass
+            params = board.for_nodes(params)
         elif r["kind"].startswith("agent."):
             # core's commands to a node carry the wake's prompt (posts, DMs among them): only the node
             # that runs it gets those, never a listing

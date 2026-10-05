@@ -284,6 +284,10 @@ def test_asset_links_attach_the_file(env):
     m = c.post(f"/api/channels/{general}/messages", headers=james,
                json={"body": f"see http://mac.local:8787/#asset-{b['asset_id']} and messageboard://asset/99999"}).json()
     assert [x["asset"]["id"] for x in m["attachments"]] == [b["asset_id"]]
+    # the scheme core writes now (MB-227)
+    m = c.post(f"/api/channels/{general}/messages", headers=james,
+               json={"body": f"and pointman://asset/{a['asset_id']}?v={a['version_id']}"}).json()
+    assert [(x["asset"]["id"], x["version"]["id"]) for x in m["attachments"]] == [(a["asset_id"], a["version_id"])]
 
 
 def test_notes_with_mentions_go_to_the_board(env):

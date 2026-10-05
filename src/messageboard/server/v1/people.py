@@ -106,7 +106,7 @@ def new_pairing(body: NewPairing, request: Request, p=Depends(person), c: sqlite
     except pairing.PairingError as e:
         raise ApiError(429, "rate_limited", str(e)) from None
     base = request.app.state.ctx.base_url(request)
-    return PairingOut(code=code, link=f"dailies://pair?url={quote(base, safe='')}&code={code}", expires_at=iso(expires))
+    return PairingOut(code=code, link=f"pointman://pair?url={quote(base, safe='')}&code={code}", expires_at=iso(expires))
 
 
 @router.post("/pair", response_model=Paired, tags=["you"])

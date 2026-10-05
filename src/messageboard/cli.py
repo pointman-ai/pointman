@@ -782,7 +782,7 @@ def local_url(port: int) -> str:
 
 
 def pairing_link(url: str, token: str, name: str | None = None) -> str:
-    link = f"dailies://pair?url={quote(url, safe='')}&token={quote(token, safe='')}"
+    link = f"pointman://pair?url={quote(url, safe='')}&token={quote(token, safe='')}"
     return link + (f"&name={quote(name, safe='')}" if name else "")
 
 

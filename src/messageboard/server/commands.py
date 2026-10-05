@@ -34,7 +34,7 @@ def listing(conn, member_id: int) -> list[dict]:
          "args": [{"name": "name", "choices": [r["handle"] for r in rows]}]},
         {"name": "pin", "usage": "/pin <link> [title]",
          "summary": "Pin a link to this thread's title bar (agents see it in read_thread)",
-         "args": [{"name": "link", "hint": "https://… or messageboard://…"},
+         "args": [{"name": "link", "hint": "https://… or pointman://…"},
                   {"name": "title", "optional": True, "rest": True, "hint": "what to call it (default: from the link)"}]},
         {"name": "unpin", "usage": "/unpin <link or title>",
          "summary": "Take a pinned link off this thread",

@@ -23,7 +23,7 @@ import httpx
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from .. import __version__
-from . import db, otel
+from . import board, db, otel
 from .v1 import events as v1_events
 
 log = logging.getLogger("messageboard.stream")
@@ -142,7 +142,7 @@ def _claim_sql(kinds: list[str], machine: str | None) -> tuple[str, list]:
 
 
 def _command(row) -> dict:
-    return {"t": "command", "id": row["id"], "kind": row["kind"], "params": db.loads(row["params"]) or {},
+    return {"t": "command", "id": row["id"], "kind": row["kind"], "params": board.for_nodes(db.loads(row["params"]) or {}),
             "machine": row["machine"], "created_at": row["created_at"]}
 
 

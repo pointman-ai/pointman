@@ -124,7 +124,18 @@ def test_a_render_shared_by_two_machines_and_joined(farm):
     render = request(farm, rid)
     assert (render["status"], render["progress"], render["result"]) == ("done", 100, {"asset_id": 7})
     text, _ = call(c, farm["scene"], "request_status", request_id=rid)
-    assert "published: messageboard://asset/7" in text
+    assert "published: pointman://asset/7" in text
+
+
+def test_a_pointman_link_reaches_nodes_in_the_form_they_read(farm):
+    """MB-227: core writes pointman://, but nodes on older code only fetch messageboard://asset/ links,
+    so a job's file link reaches a node in that form, whichever one the agent gave."""
+    rid, _ = ask(farm, file="pointman://asset/5?v=3")
+    part = claim(farm, "studio")
+    assert part["params"]["file"] == "messageboard://asset/5?v=3"
+    james = app_token(farm["data"], "james", "iPhone")
+    job = farm["client"].get(f"/v1/workspaces/ws_1/jobs/job_{rid}", headers=james).json()
+    assert job["params"]["file"] == "pointman://asset/5?v=3"                     # people see what was asked
 
 
 def test_a_failed_part_stops_the_render(farm):

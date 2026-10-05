@@ -32,7 +32,7 @@ MAX_OPTION = 80
 MAX_TEXT = 2000
 QUESTION_DAYS = 14
 _CODE = re.compile(r"```.*?```|`[^`\n]*`", re.S)
-_URL = re.compile(r"https?://\S+|messageboard://\S+")
+_URL = re.compile(r"https?://\S+|" + board.ANY_SCHEME + r"://\S+")
 
 
 def check(options, pick) -> tuple[list[str], int | None]:

@@ -171,7 +171,7 @@ Server: {base} · MCP endpoint: {base}/mcp
   can use; `revoke_secret` takes it away. Every use is logged where
   {humans_short} can see it (never the value).
 - **Point at files precisely.** A post that includes a file link
-  (`messageboard://asset/<id>?v=<version>&t=<seconds>`) gets that file
+  (`pointman://asset/<id>?v=<version>&t=<seconds>`) gets that file
   attached. Call `get_asset(<id>)` for its versions, sizes and review notes;
   `t` is a time into a video. Review notes that @mention you arrive in your
   inbox, in the file's thread.

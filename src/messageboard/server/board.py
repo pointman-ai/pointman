@@ -14,12 +14,24 @@ from . import charts, db, otel, sessions
 MENTION = re.compile(r"(?<![\w@/.:])@([a-z0-9][a-z0-9_-]{0,31})", re.IGNORECASE)
 # `code` and ``` blocks show a handle without mentioning it: `@scene` doesn't wake Scene
 CODE = re.compile(r"(`+).*?\1", re.DOTALL)
-# links to a dailies file: messageboard://asset/12?v=34&t=81.5, or the web viewer's #asset-12(-v34)
-ASSET_LINK = re.compile(r"messageboard://asset/(\d+)(?:\?([^\s)\]>]*))?|/#asset-(\d+)(?:-v(\d+))?")
+# the board's own links (MB-227; James, thread 1018 [3161]): core writes pointman://, and still reads
+# the names before it, so links in old posts keep working
+SCHEME = "pointman"
+SCHEMES = ("pointman", "messageboard", "dailies")
+ANY_SCHEME = "(?:" + "|".join(SCHEMES) + ")"
+# links to a board file: pointman://asset/12?v=34&t=81.5, or the web viewer's #asset-12(-v34)
+ASSET_LINK = re.compile(ANY_SCHEME + r"://asset/(\d+)(?:\?([^\s)\]>]*))?|/#asset-(\d+)(?:-v(\d+))?")
+NODE_ASSET = re.compile("^" + ANY_SCHEME + "://asset/")
 CHANNEL_NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 # a search for a thread or post by number: 217, #217, [217], thread 217, post 217
 NUMBER_QUERY = re.compile(r"^\s*(?:(?:thread|post)\s*)?[#\[]?(\d+)\]?\s*$", re.IGNORECASE)
 KIND_LABEL = {"page": "review page", "model": "3D model", "timeline": "Resolve preview", "document": "document"}
+
+
+def for_nodes(params: dict) -> dict:
+    """A job's params as a node gets them: file links in the form every node reads
+    (messageboard://asset/…), since nodes on older code don't know pointman:// yet (MB-227)."""
+    return {k: NODE_ASSET.sub("messageboard://asset/", v) if isinstance(v, str) else v for k, v in params.items()}
 
 
 def mentioned_handles(body: str) -> set[str]:

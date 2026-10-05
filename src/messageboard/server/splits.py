@@ -2,7 +2,7 @@
 loft's frames shared by the Mac and the RTX box by hand).
 
 - **Asking:** `run_on_machine("blender.render", {file, frames}, split=True)`. The file must be one
-  every machine can fetch: a board file shared as it is (`messageboard://asset/<id>`). Core makes
+  every machine can fetch: a board file shared as it is (`pointman://asset/<id>`). Core makes
   the render (the parent job, never taken by a node) and its parts: runs of its frames, small enough
   that each machine takes several.
 - **Taking parts:** each part is an ordinary queued job of the same kind, which any node running the
@@ -22,7 +22,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 
-from . import db
+from . import board, db
 
 JOIN = "render.join"
 SPLITTABLE = {"blender.render"}
@@ -84,10 +84,10 @@ def create(conn, *, kind: str, params: dict, by: str, member_id: int, machines: 
     """The render and its parts, queued: (render's id, how many parts)."""
     if kind not in SPLITTABLE:
         raise SplitError(f"only {', '.join(sorted(SPLITTABLE))} can be split across machines")
-    if not str(params.get("file") or "").startswith("messageboard://asset/"):
+    if not str(params.get("file") or "").startswith(tuple(f"{s}://asset/" for s in board.SCHEMES)):
         raise SplitError("a split render needs a file every machine can fetch: share the .blend (or a .zip "
                          "of it and its textures) with share_file(as_is=True) and give its "
-                         "messageboard://asset/<id> link")
+                         "pointman://asset/<id> link")
     if params.get("output"):
         raise SplitError("a split render keeps each machine's frames in that machine's own folder; leave out output")
     frames = frames_of(str(params.get("frames") or ""))

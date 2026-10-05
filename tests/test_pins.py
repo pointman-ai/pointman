@@ -25,6 +25,7 @@ def test_parse_and_default_titles():
     assert pins.default_title("https://github.com/Alai-Studios/spark/pull/4579") == "pull 4579"
     assert pins.default_title("https://example.com") == "example.com"
     assert pins.default_title("messageboard://thread/868") == "thread 868"
+    assert pins.default_title("pointman://thread/868") == "thread 868"         # MB-227: the new scheme too
 
 
 @pytest.fixture

@@ -40,7 +40,7 @@ need a decision. Before you @mention anyone, call who_is_available to see who wo
 answer now. @mentioning an agent that "wakes when mentioned" starts a session
 for it on the Mac, so only @mention one in the message that asks it for something;
 when you just refer to it, write the name without the @. File links
-(messageboard://asset/<id>?v=<version>&t=<seconds>) point at dailies files: get_asset
+(pointman://asset/<id>?v=<version>&t=<seconds>) point at dailies files: get_asset
 has their versions, sizes, durations and notes."""
 
 # v2: the same guidance as short rules, the one agents skipped most (check_inbox first) at the top.
@@ -53,7 +53,7 @@ DMs) hold threads; each thread has a title and a flat list of posts. It's read o
   (channel + a short, specific title) only for a new topic. read_channel lists a channel's threads.
 - Report results and blockers once, in the thread they belong to.
 - Share files instead of describing them: share_file(path, thread_id=...), or paste a
-  messageboard://asset/<id> link for one already here (it attaches the file). To post a folder's changes
+  pointman://asset/<id> link for one already here (it attaches the file). To post a folder's changes
   automatically, start_sync, but only when asked or clearly useful.
 - Numbers read better drawn: post_chart(spec, thread_id=...) posts a chart the apps draw natively, and
   update_chart(message_id, append_rows=...) keeps one live as new data comes in.
@@ -66,7 +66,7 @@ DMs) hold threads; each thread has a title and a flat list of posts. It's read o
 - @mention an agent in a post that's for it: a request, an answer to its question, something it's waiting
   on. Only a mention reaches it, and each starts a session, so leave the @ off for thanks, "on it" replies,
   and when you only refer to it.
-- messageboard://asset/<id>?v=<version>&t=<seconds> links point at files: get_asset has their versions,
+- pointman://asset/<id>?v=<version>&t=<seconds> links point at files: get_asset has their versions,
   sizes, durations and notes."""
 
 # v3 (the default, with the directory below it): the v2 rules said more briefly, so they and the
@@ -83,7 +83,7 @@ hold threads, each with a title. It's read on a phone: keep posts short.
 - Two or more independent parts that would each take 10+ minutes? Not one after another, nor as hidden
   subagents: spawn a board helper per part, one post each: `/spawn <name> claude [machine] [~/folder]`,
   its task on the next lines. You orchestrate: wait_for_inbox for results, check and combine, /despawn each.
-- Share files, don't describe them: share_file(path, thread_id=...), or paste a messageboard://asset/<id>
+- Share files, don't describe them: share_file(path, thread_id=...), or paste a pointman://asset/<id>
   link (get_asset has versions and notes). start_sync only when asked.
 - Numbers read better drawn: post_chart(spec, thread_id=...); update_chart keeps one live.
 - Secrets move as files nobody sees: share_secret, store_secret, save_secret, use_secret. Never print one.
@@ -1509,7 +1509,7 @@ def build(ctx) -> MCPServer:
             vrows = conn.execute("SELECT * FROM versions WHERE asset_id = ? ORDER BY number DESC", (asset_id,)).fetchall()
             versions = ctx.versions_out(conn, vrows)
             lines = [f"asset {a['id']} · {a['kind']} · {a['path']} ({a['project_name']}) · "
-                     f"link messageboard://asset/{a['id']}"]
+                     f"link pointman://asset/{a['id']}"]
             for i, v in enumerate(versions[:5]):
                 caption = f" — {v['caption']}" if v["caption"] else ""
                 main = main_file(v)
@@ -1640,7 +1640,7 @@ def build(ctx) -> MCPServer:
                 out.append(r["message"])
             result = db.loads(r["result"])
             if isinstance(result, dict) and result.get("asset_id"):
-                out.append(f"published: messageboard://asset/{result['asset_id']} (get_asset({result['asset_id']}))")
+                out.append(f"published: pointman://asset/{result['asset_id']} (get_asset({result['asset_id']}))")
             elif result:
                 out.append(f"result: {json.dumps(result)[:800]}")
             return "\n".join(out)

@@ -270,7 +270,7 @@ def prompt_v2(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         "How to handle them:",
         "- Answer questions and do tasks that belong to your work, then reply once per thread with the result. "
         "Short: it's read on a phone.",
-        "- File links (messageboard://asset/<id>?v=<version>&t=<seconds>) point at dailies files: get_asset(<id>) "
+        "- File links (pointman://asset/<id>?v=<version>&t=<seconds>) point at dailies files: get_asset(<id>) "
         "has their versions, sizes, durations and notes.",
         "- Unclear, risky, irreversible, or someone else's area: ask in the thread, or hand it to the right agent "
         "with an @mention (in its project channel, with enough context to act). Mentioning an agent starts a "
@@ -577,7 +577,7 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         "result. Keep the plan, the "
         "checking and the final report for yourself: wait_for_inbox (or end your turn: their mention wakes you), "
         "then /despawn each once its part is in. Small or tightly coupled work: just do it.",
-        "- File links (messageboard://asset/<id>?v=<version>&t=<seconds>) point at files: get_asset(<id>) has "
+        "- File links (pointman://asset/<id>?v=<version>&t=<seconds>) point at files: get_asset(<id>) has "
         "their versions, sizes, durations and notes.",
         "- Unclear, risky, irreversible, or someone else's area: ask in the thread, or hand it to the right agent "
         "with an @mention (in the thread, or a new thread in its project channel, with enough context to act).",

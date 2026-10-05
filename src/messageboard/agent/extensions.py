@@ -93,7 +93,7 @@ class ResolveViaExtension:
 PLATFORM = {"darwin": "macos", "linux": "linux", "win32": "windows"}.get(sys.platform, sys.platform)
 JOIN = "render.join"                     # core's (server/splits.py): a split render's parts, joined
 SPLITTABLE = {"blender.render"}          # kinds core may split across machines; a node with one also joins
-ASSET = re.compile(r"^messageboard://asset/(\d+)(?:\?(\S*))?$")
+ASSET = re.compile(r"^(?:pointman|messageboard|dailies)://asset/(\d+)(?:\?(\S*))?$")
 
 
 def allow_file() -> Path:
@@ -613,7 +613,7 @@ class NodeExtensions:
     # ------------------------------------------------------------ board files, and split renders
 
     def fetch(self, link: str, host: ExtensionHost) -> Path:
-        """A board file shared as it is (messageboard://asset/<id>, ?v= a version), in the
+        """A board file shared as it is (pointman://asset/<id>, ?v= a version), in the
         extension's own folder, fetched once per version and checked against its hash. A .zip (a
         .blend with its textures) is unpacked and its .blend given."""
         m = ASSET.match(link)

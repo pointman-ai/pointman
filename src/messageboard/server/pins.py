@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlparse
 from . import board, db
 
 MAX_PINS = 12
-LINK = re.compile(r"^(https?://\S+|messageboard://\S+)$")
+LINK = re.compile(r"^(https?://\S+|" + board.ANY_SCHEME + r"://\S+)$")
 
 
 def parse(text: str) -> tuple[str, str, str | None] | None:
@@ -27,7 +27,7 @@ def parse(text: str) -> tuple[str, str, str | None] | None:
         return "unpin", " ".join(parts[1:]), None
     link = parts[1].strip("<>")
     if not LINK.match(link):
-        raise board.BoardError("pin a link: https://… or messageboard://… (then an optional title)")
+        raise board.BoardError("pin a link: https://… or pointman://… (then an optional title)")
     return "pin", link, (parts[2].strip() if len(parts) > 2 else None) or None
 
 
@@ -35,7 +35,7 @@ def default_title(link: str) -> str:
     """A short name from the link itself: its last path segment, or its host."""
     u = urlparse(link)
     segments = [s for s in unquote(u.path).split("/") if s]
-    if u.scheme == "messageboard":
+    if u.scheme in board.SCHEMES:
         return f"{u.netloc} {segments[0]}" if segments else u.netloc
     if not segments:
         return u.netloc

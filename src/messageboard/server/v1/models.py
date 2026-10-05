@@ -921,7 +921,7 @@ class NewPairing(BaseModel):
 class PairingOut(BaseModel):
     """A one-time code a new device trades for its own sign-in: show `link` as a QR."""
     code: str
-    link: str = Field(description="dailies://pair?url=…&code=…: the QR's contents")
+    link: str = Field(description="pointman://pair?url=…&code=…: the QR's contents")
     expires_at: str
 
 

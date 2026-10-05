@@ -1107,7 +1107,7 @@ def test_pairing_a_new_device_from_an_app(env):
     made = c.post("/v1/me/pairings", json={"name": "iPad"}, headers=james)
     assert made.status_code == 201
     code, link = made.json()["code"], made.json()["link"]
-    assert link.startswith("dailies://pair?url=") and link.endswith(f"&code={code}") and "token" not in link
+    assert link.startswith("pointman://pair?url=") and link.endswith(f"&code={code}") and "token" not in link
     # the new device trades it for its own app token, once
     paired = c.post("/v1/pair", json={"code": code, "name": "James's iPad"}).json()
     assert paired["member"] == "james" and paired["token"].startswith("mb_")
