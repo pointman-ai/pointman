@@ -45,7 +45,7 @@ def request(conn, agent_id: int, server: str, reason: str, thread_id: int) -> in
     if agent["kind"] != "agent":
         raise board.BoardError("request_access is for agents; a person changes an agent's settings in the apps")
     server = str(server or "").strip()
-    if not agent_registry.SERVER.match(server) or server == "message-board":
+    if not agent_registry.SERVER.match(server) or server in ("message-board", "pointman"):
         raise board.BoardError("server: an MCP server's name, as in the machine's Claude Code config (like spacesheep)")
     if server in agent_registry.mcp_servers_of(conn, agent_id):
         raise board.BoardError(f"you have {server} already: it's in your next run")

@@ -30,6 +30,17 @@ def alive(pid: int) -> bool:
     return True
 
 
+# the board's MCP server in a Claude Code config, by its old name and its new one (MB-115): either is
+# found, so a machine can rename its entry to `pointman` before every node writes that name itself
+BOARD_NAMES = ("message-board", "pointman")
+
+
+def board_entry(servers: dict | None) -> dict | None:
+    """The board's server among a config's mcpServers, under either name."""
+    servers = servers or {}
+    return next((servers[n] for n in BOARD_NAMES if n in servers), None)
+
+
 def board_of(server: dict | None) -> tuple[str, str] | None:
     """(board address, token) from a message-board MCP server entry in either form: the remote
     /mcp (its url and Authorization header) or `mb mcp` on this machine (MB_BOARD_URL and
@@ -56,10 +67,10 @@ def board_tokens(claude_json: Path | None = None) -> tuple[str | None, dict[str,
     def hashed(server) -> str | None:
         board = board_of(server)
         return hashlib.sha256(board[1].encode()).hexdigest() if board else None
-    user = hashed((d.get("mcpServers") or {}).get("message-board"))
+    user = hashed(board_entry(d.get("mcpServers")))
     local = {}
     for path, proj in (d.get("projects") or {}).items():
-        if h := hashed(((proj or {}).get("mcpServers") or {}).get("message-board")):
+        if h := hashed(board_entry((proj or {}).get("mcpServers"))):
             local[path] = h
     return user, local
 

@@ -32,7 +32,7 @@ from pathlib import Path
 
 from .. import __version__
 from ..env import env
-from .sessions import REGISTRY, board_of
+from .sessions import REGISTRY, board_entry, board_of
 from .wake import item_lines
 
 log = logging.getLogger("messageboard.channel")
@@ -112,7 +112,7 @@ def board_server(cwd: str | None, claude_json: Path | None = None) -> tuple[str,
     except (OSError, ValueError):
         return None
     local = ((d.get("projects") or {}).get(cwd or "") or {}).get("mcpServers") or {}
-    found = board_of(local.get("message-board") or (d.get("mcpServers") or {}).get("message-board"))
+    found = board_of(board_entry(local) or board_entry(d.get("mcpServers")))
     return found if found and found[0] else None
 
 

@@ -82,3 +82,21 @@ def test_wake_toml_keeps_an_agents_granted_servers(tmp_path):
     wake.save(cfg, path)
     back = wake.load(path).agents[0]
     assert back.mcp_servers == ["spacesheep"] and back.behaviors == ["karpathy"]
+
+
+def test_the_board_is_found_under_its_new_name_too(tmp_path, monkeypatch):
+    """MB-115: a machine may rename its board entry to `pointman` before every node writes that name:
+    the node finds it under either, and a run gets the board once."""
+    from messageboard.agent import sessions
+
+    monkeypatch.setattr(wake, "MCP_DIR", tmp_path / "mcp")
+    board = {"type": "http", "url": "https://b/mcp", "headers": {"Authorization": "Bearer scene"}}
+    claude_json = tmp_path / ".claude.json"
+    claude_json.write_text(json.dumps({"mcpServers": {"pointman": board},
+                                       "projects": {str(tmp_path): {"mcpServers": {"pointman": board,
+                                                                                    "own": {"command": "x"}}}}}))
+    assert sessions.board_entry({"pointman": board}) == board and sessions.board_entry({}) is None
+    user, local = sessions.board_tokens(claude_json)
+    assert user and local[str(tmp_path)] == user
+    servers = json.loads(wake.board_mcp_config(wake.WakeAgent("scene", tmp_path), claude_json).read_text())["mcpServers"]
+    assert set(servers) == {"message-board", "own"}            # the board once, under the name runs use today

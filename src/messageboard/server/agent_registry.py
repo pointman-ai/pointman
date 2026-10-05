@@ -78,7 +78,8 @@ def check(changes: dict) -> dict:
         elif key == "mcp_servers":
             if value is not None:
                 if not isinstance(value, list) or len(value) > MAX_SERVERS \
-                        or not all(isinstance(s, str) and SERVER.match(s) and s != "message-board" for s in value):
+                        or not all(isinstance(s, str) and SERVER.match(s) and s not in ("message-board", "pointman")
+                                   for s in value):
                     raise Invalid(f"mcp_servers: up to {MAX_SERVERS} MCP servers' names, as in the machine's "
                                   "Claude Code config")
                 value = db.dumps(list(dict.fromkeys(value))) if value else None

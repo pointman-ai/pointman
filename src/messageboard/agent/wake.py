@@ -29,7 +29,7 @@ from pathlib import Path
 from ..env import env
 from .client import Client, ServerError
 from .config import LOG_DIR
-from .sessions import board_of, Finder
+from .sessions import BOARD_NAMES, Finder, board_entry, board_of
 from .state import State
 
 log = logging.getLogger("messageboard.wake")
@@ -403,7 +403,7 @@ def local_board(board: dict, session_id: str | None, machine: str | None, via: s
 def _board(agent: WakeAgent, d: dict) -> tuple[dict | None, dict]:
     """(the agent's board server, its project's local-scope servers) from ~/.claude.json."""
     local = (d.get("projects", {}).get(str(agent.dir)) or {}).get("mcpServers") or {}
-    return spawned_board(agent) or local.get("message-board") or (d.get("mcpServers") or {}).get("message-board"), local
+    return spawned_board(agent) or board_entry(local) or board_entry(d.get("mcpServers")), local
 
 
 def _read_claude_json(claude_json: Path | None) -> dict | None:
@@ -446,10 +446,10 @@ def board_mcp_config(agent: WakeAgent, claude_json: Path | None = None, session_
         servers.update(json.loads((agent.dir / ".mcp.json").read_text(encoding="utf-8")).get("mcpServers", {}))
     except (OSError, ValueError):
         pass
-    servers.update(local_servers)
+    servers.update({k: v for k, v in local_servers.items() if k not in BOARD_NAMES})   # the board goes in once
     user = d.get("mcpServers") or {}
     for name in granted:                 # a granted server missing from the config is left out (logged)
-        if name in user and name != "message-board":
+        if name in user and name not in BOARD_NAMES:
             servers[name] = user[name]
         else:
             log.warning("wake: @%s was granted MCP server %s, which isn't in this machine's Claude Code config",
