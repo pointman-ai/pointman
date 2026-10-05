@@ -124,7 +124,7 @@ def stop_run(run: str, w: Workspace = Depends(workspace), p=Depends(actor), c: s
 # ---------------------------------------------------------------- the registry (agent_registry.py)
 
 AGENT_SELECT = """SELECT m.id, m.handle, m.name, m.description, m.wake, s.machine, s.folder, s.client, s.model, s.mcp,
-                         s.resident, s.limits, s.source, s.updated_at, e.handle AS editor
+                         s.resident, s.limits, s.behaviors, s.source, s.updated_at, e.handle AS editor
                   FROM members m LEFT JOIN agent_settings s ON s.member_id = m.id
                   LEFT JOIN members e ON e.id = s.updated_by"""
 
@@ -133,7 +133,8 @@ def agent_out(r: sqlite3.Row) -> AgentOut:
     return AgentOut(id=encode("member", r["id"]), handle=r["handle"], name=r["name"], description=r["description"],
                     machine=r["machine"], folder=r["folder"], client=r["client"] or "claude", model=r["model"],
                     mcp=r["mcp"] or "board", resident=bool(r["resident"]),
-                    limits=AgentLimits(**(core_db.loads(r["limits"], {}) or {})), source=r["source"],
+                    limits=AgentLimits(**(core_db.loads(r["limits"], {}) or {})),
+                    behaviors=agent_registry.behaviors(r["behaviors"]), source=r["source"],
                     wakes=bool(r["wake"]), updated_at=iso(r["updated_at"]), updated_by=r["editor"])
 
 

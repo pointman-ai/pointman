@@ -201,11 +201,12 @@ ends the session.
 
 **The agent registry** (`agent_registry.py`, PRD step 2): each agent's settings in core, where
 the apps show and edit them: the machine whose node runs it, its folder there, its client
-(`claude`, `codex`, `gemini`), model, MCP mode, whether it's resident, and limits.
+(`claude`, `codex`, `gemini`), model, MCP mode, whether it's resident, limits, and the behaviours
+switched on for it ([behaviors.md](behaviors.md)), which go to its node with each run it starts.
 - **Seeded from the machines:** a node reports its `wake.toml` with its wake list, and each
   agent's row is filled from it (source `node`), never over settings edited in core (source `core`).
 - **Edited** by a workspace's owners and admins, through an app; each change is audited with what
-  it was, checked (absolute folders without `..`, known clients and modes), and sent as an
+  it was, checked (absolute folders without `..`, known clients and modes, extension ids), and sent as an
   `agent.updated` event.
 - **Until waking moves into core** (boardsmith's half of step 2), a node still wakes from its own
   `wake.toml`, so an edit here is what's wanted, not yet what runs.

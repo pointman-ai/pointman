@@ -13,7 +13,7 @@ from messageboard.server.app import create_app
 from tests.test_server import make_token
 
 AGENT = {"handle": "scene", "machine": "studio", "folder": "~/scene", "client": "claude", "model": None,
-         "mcp": "board", "idle_minutes": 30, "max_runs_per_hour": 12}
+         "mcp": "board", "idle_minutes": 30, "max_runs_per_hour": 12, "behaviors": ["karpathy"]}
 HELLO = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0",
          "kinds": ["agent.wake", "agent.prompt", "agent.stop"]}
 
@@ -69,6 +69,7 @@ def test_core_wakes_a_resident_agent_through_its_node(core):
         assert p["handle"] == "scene" and p["thread"] == post["id"] and p["session"]["how"] == "new"
         assert "relight the loft" in p["prompt"] and p["folder"] == "~/scene" and "argv" not in p
         assert "permission_mode" not in p and "allowed_tools" not in p           # the node's alone
+        assert p["behaviors"] == ["karpathy"]               # the node adds those it has to the prompt
         c.patch(f"/api/requests/{cmd['id']}", headers=mac, json={"status": "done", "message": "started"})
         from messageboard.server import db
         kept = db.connect(core["data"] / "board.db").execute(
@@ -136,11 +137,13 @@ def test_resident_agents_come_from_the_registry(tmp_path, monkeypatch):
     ids = dict(conn.execute("SELECT handle, id FROM members WHERE handle IN ('scene', 'editor')").fetchall())
     for handle, resident in (("scene", 1), ("editor", 0)):
         conn.execute("""INSERT INTO agent_settings (member_id, workspace_id, machine, folder, client, mcp, resident,
-                        limits, source, updated_at) VALUES (?, 1, 'studio', '~/x', 'claude', 'board', ?, ?, 'core', 1)""",
+                        limits, behaviors, source, updated_at)
+                        VALUES (?, 1, 'studio', '~/x', 'claude', 'board', ?, ?, '["karpathy"]', 'core', 1)""",
                      (ids[handle], resident, '{"max_runs_per_hour": 4}'))
     got = waking.resident_agents(conn)
     assert [a["handle"] for a in got] == ["scene"]
     assert got[0]["machine"] == "studio" and got[0]["max_runs_per_hour"] == 4 and got[0]["idle_minutes"] == 30
+    assert got[0]["behaviors"] == ["karpathy"]
 
 
 

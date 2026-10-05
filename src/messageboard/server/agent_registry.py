@@ -10,6 +10,8 @@ it's resident, and its limits.
 - **The node has the last word.** The registry says what's wanted; the node checks a wake against
   its own allowlist (folder roots, clients) before running anything, so neither a compromised core
   nor a stolen admin app can make a machine run an agent in an arbitrary folder.
+- **Behaviours** (docs/dev/behaviors.md) are extension ids switched on for the agent. Core sends them
+  with each run it starts; the node adds only those it has installed and allowed to the wake prompt.
 """
 
 from __future__ import annotations
@@ -21,9 +23,11 @@ from . import db
 CLIENTS = ("claude", "codex", "gemini")
 MCP_MODES = ("board", "all")
 LIMITS = ("max_minutes", "max_budget_usd", "max_runs_per_hour")
-FIELDS = ("machine", "folder", "client", "model", "mcp", "resident", "limits")
+FIELDS = ("machine", "folder", "client", "model", "mcp", "resident", "limits", "behaviors")
 MODEL = re.compile(r"^[A-Za-z0-9._:\[\]/-]{1,100}$")
 MACHINE = re.compile(r"^[^\x00-\x1f/]{1,64}$")
+BEHAVIOR = re.compile(r"^[a-z][a-z0-9_]{1,31}$")    # an extension's id (extensions/manifest.py)
+MAX_BEHAVIORS = 16
 
 class Invalid(ValueError):
     pass
@@ -61,10 +65,26 @@ def check(changes: dict) -> dict:
                     if v is not None and (not isinstance(v, (int, float)) or v < 0):
                         raise Invalid(f"limits.{k}: a number, 0 or more")
                 value = db.dumps({k: v for k, v in value.items() if v is not None}) or None
+        elif key == "behaviors":
+            if value is not None:
+                if not isinstance(value, list) or len(value) > MAX_BEHAVIORS \
+                        or not all(isinstance(b, str) and BEHAVIOR.match(b) for b in value):
+                    raise Invalid(f"behaviors: up to {MAX_BEHAVIORS} extension ids (a-z, 0-9 and _)")
+                value = db.dumps(list(dict.fromkeys(value))) if value else None
         else:
             raise Invalid(f"{key}: not a setting")
         out[key] = value
     return out
+
+
+def behaviors(value: str | None) -> list[str]:
+    """A row's behaviours, as a list."""
+    return db.loads(value, []) or []
+
+
+def behaviors_of(conn, member_id: int) -> list[str]:
+    row = conn.execute("SELECT behaviors FROM agent_settings WHERE member_id = ?", (member_id,)).fetchone()
+    return behaviors(row["behaviors"]) if row else []
 
 
 def import_from_node(conn, machine: str | None, agents: list[dict]) -> int:
@@ -79,26 +99,28 @@ def import_from_node(conn, machine: str | None, agents: list[dict]) -> int:
         try:
             row = check({"machine": machine, "folder": a.get("dir") or a.get("folder"),
                          "client": a.get("type") or a.get("client") or "claude", "model": a.get("model"),
-                         "mcp": a.get("mcp") or "board", "resident": bool(a.get("resident"))})
+                         "mcp": a.get("mcp") or "board", "resident": bool(a.get("resident")),
+                         "behaviors": a.get("behaviors") or None})
         except Invalid:
             continue
         ws = conn.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ? ORDER BY workspace_id "
                           "LIMIT 1", (m["id"],)).fetchone()
         changed += conn.execute(
             """INSERT INTO agent_settings (member_id, workspace_id, machine, folder, client, model, mcp, resident,
-                                           source, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'node', ?)
+                                           behaviors, source, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'node', ?)
                ON CONFLICT(member_id) DO UPDATE SET machine = excluded.machine, folder = excluded.folder,
                    client = excluded.client, model = excluded.model, mcp = excluded.mcp, resident = excluded.resident,
-                   updated_at = excluded.updated_at
+                   behaviors = excluded.behaviors, updated_at = excluded.updated_at
                WHERE agent_settings.source = 'node' AND (agent_settings.machine IS DISTINCT FROM excluded.machine
                    OR agent_settings.folder IS DISTINCT FROM excluded.folder
                    OR agent_settings.client IS DISTINCT FROM excluded.client
                    OR agent_settings.model IS DISTINCT FROM excluded.model
                    OR agent_settings.mcp IS DISTINCT FROM excluded.mcp
-                   OR agent_settings.resident IS DISTINCT FROM excluded.resident)""",
+                   OR agent_settings.resident IS DISTINCT FROM excluded.resident
+                   OR agent_settings.behaviors IS DISTINCT FROM excluded.behaviors)""",
             (m["id"], ws[0] if ws else 1, row["machine"], row["folder"], row["client"], row["model"], row["mcp"],
-             row["resident"], db.now())).rowcount
+             row["resident"], row["behaviors"], db.now())).rowcount
     return changed
 
 

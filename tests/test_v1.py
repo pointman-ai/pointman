@@ -1,5 +1,6 @@
 """API v1 (src/messageboard/server/v1, docs/dev/api-v1.md): the contract the apps, mb, MCP and the nodes use."""
 
+import json
 import secrets
 import time
 
@@ -735,6 +736,33 @@ def test_the_agent_registry(env):
     events = c.get("/v1/workspaces/ws_1/events", params={"after": start}, headers=olive).json()["items"]
     agent_events = [e for e in events if e["type"] == "agent.updated"]
     assert len(agent_events) == 2 and agent_events[-1]["agent"]["resident"] and agent_events[-1]["channel"] is None
+
+
+def test_behaviours_in_the_registry_reach_the_node_with_each_run(env):
+    """An agent's behaviours (docs/dev/behaviors.md): seeded from wake.toml, edited by owners, checked,
+    and sent with each run a node starts, so it adds those it has installed to the wake prompt."""
+    c, james, mac = env["client"], env["james"], env["mac"]
+    c.put("/api/wake/agents", json={"handles": ["scene"], "machine": "studio", "agents": [
+        {"handle": "scene", "dir": "/Users/j/scene", "type": "claude", "behaviors": ["karpathy"]}]}, headers=mac)
+    assert c.get("/v1/workspaces/ws_1/agents/scene", headers=james).json()["behaviors"] == ["karpathy"]
+    ch = next(x["id"] for x in c.get("/api/channels", headers=james).json() if x.get("name") == "general")
+    post = c.post(f"/api/channels/{ch}/messages", json={"body": "@scene relight"}, headers=james).json()
+    run = c.post("/v1/node/runs", json={"handle": "scene", "message_id": post["id"]}, headers=mac).json()
+    assert run["behaviors"] == ["karpathy"] and run["handle"] == "scene"
+    # an owner edits the list: the whole list, once each, audited; [] turns them all off
+    r = c.patch("/v1/workspaces/ws_1/agents/scene", json={"behaviors": ["karpathy", "terse", "karpathy"]},
+                headers=james)
+    assert r.status_code == 200 and r.json()["behaviors"] == ["karpathy", "terse"] and r.json()["source"] == "core"
+    audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"][0]
+    assert audit["action"] == "agent.settings" and json.loads(audit["detail"]["after"]["behaviors"]) == ["karpathy", "terse"]
+    assert c.patch("/v1/workspaces/ws_1/agents/scene", json={"behaviors": []}, headers=james).json()["behaviors"] == []
+    post = c.post(f"/api/channels/{ch}/messages", json={"body": "@scene again"}, headers=james).json()
+    assert c.post("/v1/node/runs", json={"handle": "scene", "message_id": post["id"]},
+                  headers=mac).json()["behaviors"] == []
+    # extension ids only (no hyphens, no paths), at most 16
+    for bad in (["mb-karpathy"], ["../x"], [f"b{i:02d}" for i in range(17)]):
+        r = c.patch("/v1/workspaces/ws_1/agents/scene", json={"behaviors": bad}, headers=james)
+        assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_request", bad
 
 
 def test_channels_dms_renaming_pins_and_commands(env):

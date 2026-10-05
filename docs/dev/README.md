@@ -22,6 +22,7 @@ Start with the overview, then architecture, then the page for your area.
 | [Switching on](switch-on.md) | Turning on what was built on 3 October, step by step, each step undoable |
 | [Security review, 4 October](security-review-2026-10-04.md) | The review of the stream, waking, the Rust node and the vault: findings, fixes, what's left |
 | [Core](core.md) | API v1 in core: workspaces, tokens, routes, events, the agent registry |
+| [Behaviours](behaviors.md) | Optional guidance for agents, like the `karpathy` rules: the package, how it reaches a wake, who installs it, and the bench results |
 
 The Rust node and its crates have READMEs of their own: [`node/`](../../node/README.md) (`mb-node`),
 [`crates/mb-vault`](../../crates/mb-vault/README.md) and [`crates/mb-herdr`](../../crates/mb-herdr/README.md).
