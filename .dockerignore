@@ -4,3 +4,4 @@ ios
 tests
 **/__pycache__
 deploy/.env
+**/target

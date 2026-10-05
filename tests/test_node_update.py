@@ -61,14 +61,41 @@ requirements = [
         ran.append(argv)
         assert argv[-1].startswith("message-board[local] @ file://") and argv[-1].endswith(".whl")
         return subprocess.CompletedProcess(argv, 0, "", "")
-    assert node_update.install(core(Response()), run=run, uv="/opt/homebrew/bin/uv", receipt_path=receipt) == COMMIT
+    bin_dir = tmp_path / "bin"
+    assert node_update.install(core(Response()), run=run, uv="/opt/homebrew/bin/uv", receipt_path=receipt,
+                               bin_dir=bin_dir) == COMMIT
+    assert not bin_dir.exists()             # what core gave for the binary was a wheel: not installed
     assert ran[0][:5] == ["/opt/homebrew/bin/uv", "tool", "install", "--force", "--python"]
     assert ran[0][6:8] == ["--with", "boto3"]
 
     def fails(argv, **kw):
         return subprocess.CompletedProcess(argv, 1, "", "no solution")
     with pytest.raises(UpdateError, match="no solution"):
-        node_update.install(core(Response()), run=fails, uv="uv", receipt_path=receipt)
+        node_update.install(core(Response()), run=fails, uv="uv", receipt_path=receipt, bin_dir=tmp_path / "bin")
+
+
+def test_it_installs_pointman_for_its_platform(tmp_path, monkeypatch):
+    """MB-191: core's Rust `pointman` for this platform, checked, goes over the Python one uv linked."""
+    binary = b"\x7fELF pointman"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "pointman").symlink_to(tmp_path / "python-pointman")        # uv's link
+    monkeypatch.setattr(node_update, "platform_name", lambda: "aarch64-macos")
+    c = core(Response(content=binary, name="pointman"))
+    assert node_update.install_binary(c, bin_dir) == "aarch64-macos"
+    assert c.asked == ["/v1/node/binary/aarch64-macos"]
+    got = bin_dir / "pointman"
+    assert not got.is_symlink() and got.read_bytes() == binary and got.stat().st_mode & 0o777 == 0o755
+    assert [p.name for p in bin_dir.iterdir()] == ["pointman"]
+
+    assert node_update.install_binary(core(Response(status=404)), bin_dir) is None       # none for it
+    with pytest.raises(UpdateError, match="doesn't match its hash"):
+        node_update.install_binary(core(Response(content=b"other", name="pointman", sha="0" * 64)), bin_dir)
+    with pytest.raises(UpdateError, match="isn't pointman"):
+        node_update.install_binary(core(Response(content=b"other", name="../mb")), bin_dir)
+    assert got.read_bytes() == binary                                        # left as it was
+    monkeypatch.setattr(node_update, "platform_name", lambda: None)
+    assert node_update.install_binary(core(Response()), bin_dir) is None
 
 
 def test_from_a_checkout_it_has_no_stamped_commit():

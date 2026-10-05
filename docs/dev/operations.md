@@ -200,6 +200,10 @@ SKIP_TESTS=1 deploy/push.sh    # MB_SSH, MB_SSH_KEY, MB_URL override the host, k
 3. `uv run pytest -q -p no:logging -p no:warnings`, unless `SKIP_TESTS`.
 4. `git archive HEAD | ssh …`: on the box, `rm -rf /opt/message-board/src`, untar, `docker compose
    up -d --build board`, `up -d caddy`, `caddy reload`.
+   On a Mac with cargo, it also builds `pointman` for the Mac's platform from that commit and sends
+   it to `/opt/message-board/node-bin` (kept across deploys, mounted read-only in the board). The
+   image builds the Linux one itself (a static musl build, in the Dockerfile's first stage, rerun only
+   when node/ or crates/ change, about 3 minutes). Core serves both to nodes (MB-191, below).
 5. Poll `/api/health` 10 × 2 s: `healthy: {"ok":true,"version":…}`, or "the board didn't come back
    healthy".
 

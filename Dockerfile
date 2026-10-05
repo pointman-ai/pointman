@@ -1,4 +1,15 @@
 # The review server, for Hetzner (or anywhere with Docker). See deploy/README.md.
+
+# `pointman` for Linux, which core serves to nodes (GET /v1/node/binary/{platform}; MB-191): static
+# (musl), so it runs on any Linux, NixOS too. Rebuilt only when node/ or crates/ change.
+FROM rust:1.89-alpine AS pointman
+RUN apk add --no-cache musl-dev
+WORKDIR /build
+COPY crates ./crates
+COPY node ./node
+RUN cd node && cargo build --release --locked \
+    && mkdir -p /out && cp target/release/pointman "/out/pointman-$(uname -m)-linux"
+
 FROM python:3.12-slim
 COPY --from=ghcr.io/astral-sh/uv:0.7 /uv /usr/local/bin/uv
 ENV PYTHONUNBUFFERED=1 UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy MB_DATA=/data
@@ -11,6 +22,7 @@ COPY extensions ./extensions
 RUN uv sync --frozen --no-dev --extra s3 --extra postgres --no-editable
 # the node package core serves (GET /v1/node/package): nodes update from it rather than from git
 RUN uv build --wheel --out-dir /app/dist
+COPY --from=pointman /out/ /app/node-dist/
 ENV PATH="/app/.venv/bin:$PATH"
 VOLUME /data
 EXPOSE 8787

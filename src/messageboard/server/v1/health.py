@@ -4,6 +4,7 @@ doing it. Members read it; owners and admins update and restart; a sign-in is it
 from __future__ import annotations
 
 import hashlib
+import re
 import sqlite3
 from pathlib import Path
 
@@ -62,6 +63,13 @@ WHEELS = Path(env("NODE_WHEELS", "/app/dist"))   # the Dockerfile builds core's 
 _sha: dict[tuple, str] = {}
 
 
+def _sha256(path: Path) -> str:
+    key = (str(path), path.stat().st_mtime, path.stat().st_size)
+    if key not in _sha:
+        _sha[key] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return _sha[key]
+
+
 def node_wheel() -> tuple[Path, str] | None:
     """The node package core ships: the wheel built from the code it runs, and its SHA-256 (worked
     out once per file). None from a checkout, where nothing built one."""
@@ -69,10 +77,42 @@ def node_wheel() -> tuple[Path, str] | None:
     if not wheels:
         return None
     path = wheels[-1]
-    key = (str(path), path.stat().st_mtime, path.stat().st_size)
-    if key not in _sha:
-        _sha[key] = hashlib.sha256(path.read_bytes()).hexdigest()
-    return path, _sha[key]
+    return path, _sha256(path)
+
+
+# `pointman` in Rust (MB-191; James, thread 2255 [2919]), by platform: the image builds Linux's
+# (/app/node-dist), and deploy/push.sh sends the Mac's when it runs on one (/app/node-bin, kept across
+# deploys; a later folder wins). Each `pointman-<arch>-<os>`, with the commit it was built from beside it
+# in `.commit` when that isn't core's own.
+BINARIES = [Path(d) for d in (env("NODE_BINARIES", "/app/node-dist:/app/node-bin") or "").split(":") if d]
+PLATFORM = re.compile(r"(aarch64|x86_64)-(linux|macos)")
+
+
+def node_binaries() -> dict[str, Path]:
+    """The pointman binaries core has, by platform (`aarch64-macos`, `x86_64-linux`, …)."""
+    found: dict[str, Path] = {}
+    for folder in BINARIES:
+        for path in folder.glob("pointman-*"):
+            platform = path.name.removeprefix("pointman-")
+            if PLATFORM.fullmatch(platform) and path.is_file():
+                found[platform] = path
+    return found
+
+
+@router.get("/node/binary/{platform}", include_in_schema=False)
+def node_binary(platform: str, p=Depends(node)):
+    """`pointman` for a node's platform (MB-191), as `pointman-<arch>-<os>`: `node update` installs it
+    beside the Python node. `X-MB-SHA256` is its hash for the node to check, and `X-MB-Version` the
+    commit it was built from."""
+    found = node_binaries()
+    path = found.get(platform)
+    if path is None:
+        have = ", ".join(sorted(found)) or "none"
+        raise ApiError(404, "not_found", f"core has no pointman for {platform} (it has: {have})")
+    commit_file = path.with_name(path.name + ".commit")
+    commit = commit_file.read_text().strip() if commit_file.is_file() else github_evidence.deployed_commit()
+    return FileResponse(path, media_type="application/octet-stream", filename="pointman",
+                        headers={"X-MB-SHA256": _sha256(path), "X-MB-Version": commit or ""})
 
 
 @router.get("/node/package", include_in_schema=False)

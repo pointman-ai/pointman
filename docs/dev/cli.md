@@ -75,8 +75,8 @@ old ones (`mb node agents --help` is `mb wake`'s); `OLD_NAMES` is the hint.
 James chose to move the command line off Python, "fast, native, and lightweight… usable anywhere",
 and to grow it from the Rust node (thread 2255 [2811], [2919]). So `pointman` is one binary
 (`node/`, [`node/README.md`](../../node/README.md)) that is both the node and the command line.
-`pyproject.toml` still installs a Python `pointman` beside `mb`, until machines get the binary
-(core serving it per platform is the next step).
+`pyproject.toml` still installs a Python `pointman` beside `mb`; `pointman node update` then puts the
+binary over it, for each platform core has a build for (below, "mb node update").
 
 - **In Rust now:** `pointman node run | allow`, `post`, `health [show|check|fix]`, `vault run`,
   `mcp`. Each reads agent.toml as `mb` does, and its output matches `mb`'s.
@@ -438,6 +438,13 @@ any more (above).
 receipt. Then it restarts. No checkout or git on the machine. The wheel carries `messageboard/DEPLOYED`,
 so the node knows its commit and node health can tell it's behind. Machines' Update button on the node
 does the same (`health.fix`), if the machine's `node-allow.toml` has `upkeep = ["update"]`.
+
+Then it installs `pointman` in Rust (MB-191): `GET /v1/node/binary/<arch>-<os>` (`aarch64-macos`,
+`x86_64-linux`, …) with the node's token, checked against `X-MB-SHA256` and named `pointman`, goes
+where uv puts its commands (`~/.local/bin`), over the Python `pointman` uv linked there. Core may have
+no build for a machine's platform (it serves the image's Linux build and the Mac build push.sh sends);
+then `pointman` stays the Python one. A binary that doesn't install leaves the update done and is
+logged.
 
 ### `mb vault run`
 

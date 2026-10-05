@@ -172,3 +172,36 @@ def test_core_serves_the_node_package_it_runs(env, tmp_path, monkeypatch):  # no
     assert r.headers["X-MB-SHA256"] == hashlib.sha256(b"PK wheel bytes").hexdigest()
     assert r.headers["X-MB-Version"].startswith("91cb5c3")
     assert c.get("/v1/node/package", headers=james).status_code == 403          # nodes only
+
+
+def test_core_serves_pointman_for_each_platform(env, tmp_path, monkeypatch):  # noqa: F811
+    """MB-191 (James, thread 2255 [2919]): core serves the Rust `pointman` per platform, the image's
+    Linux build and the Mac's that push.sh sent (that one wins, with its own commit), to nodes only."""
+    import hashlib
+
+    from messageboard.server import github_evidence
+    from messageboard.server.v1 import health
+
+    c, james, mac = env["client"], env["james"], env["mac"]
+    image, sent = tmp_path / "node-dist", tmp_path / "node-bin"
+    monkeypatch.setattr(health, "BINARIES", [image, sent])
+    monkeypatch.setattr(github_evidence, "deployed_commit", lambda *a: "a" * 40)
+    r = c.get("/v1/node/binary/x86_64-linux", headers=mac)
+    assert r.status_code == 404 and "it has: none" in r.text
+    image.mkdir()
+    sent.mkdir()
+    (image / "pointman-x86_64-linux").write_bytes(b"ELF linux")
+    (image / "pointman-aarch64-macos").write_bytes(b"old mac")
+    (sent / "pointman-aarch64-macos").write_bytes(b"Mach-O mac")
+    (sent / "pointman-aarch64-macos.commit").write_text("b" * 40 + "\n")
+    (sent / "pointman-riscv64-linux").write_bytes(b"not a platform core serves")
+    r = c.get("/v1/node/binary/x86_64-linux", headers=mac)
+    assert r.status_code == 200 and r.content == b"ELF linux"
+    assert r.headers["X-MB-SHA256"] == hashlib.sha256(b"ELF linux").hexdigest()
+    assert r.headers["X-MB-Version"] == "a" * 40 and 'filename="pointman"' in r.headers["content-disposition"]
+    r = c.get("/v1/node/binary/aarch64-macos", headers=mac)
+    assert r.content == b"Mach-O mac" and r.headers["X-MB-Version"] == "b" * 40
+    r = c.get("/v1/node/binary/riscv64-linux", headers=mac)
+    assert r.status_code == 404 and "it has: aarch64-macos, x86_64-linux" in r.text
+    assert c.get("/v1/node/binary/..%2F..%2Fetc%2Fpasswd", headers=mac).status_code == 404
+    assert c.get("/v1/node/binary/x86_64-linux", headers=james).status_code == 403   # nodes only

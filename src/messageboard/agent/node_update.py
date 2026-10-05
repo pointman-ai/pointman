@@ -5,11 +5,19 @@ restarts. No checkout or git on the node. `mb node update` and node health's upd
 Core's side (shipwright): `GET /v1/node/package` answers with the wheel, `X-MB-SHA256` and `X-MB-Version`
 (the commit), as extension packages do. The wheel carries messageboard/DEPLOYED, so the node knows the
 commit it runs.
+
+Then `pointman` in Rust (MB-191; James, thread 2255 [2919]): core's build for this machine's platform
+(`GET /v1/node/binary/<arch>-<os>`), checked the same way, goes where uv put the Python `pointman`, so
+`pointman` is the binary (it hands what it doesn't do yet to `mb`). Core may have none for a platform;
+then `pointman` stays the Python one.
 """
 
 from __future__ import annotations
 
 import hashlib
+import logging
+import os
+import platform
 import re
 import shutil
 import subprocess
@@ -21,6 +29,9 @@ from pathlib import Path
 RECEIPT = Path("~/.local/share/uv/tools/message-board/uv-receipt.toml").expanduser()
 WHEEL = re.compile(r"message_board-[A-Za-z0-9_.+]+-py3-none-any\.whl")
 SHA = re.compile(r"[0-9a-f]{40}")
+
+
+log = logging.getLogger(__name__)
 
 
 class UpdateError(RuntimeError):
@@ -70,8 +81,10 @@ def fetch(client, folder: Path) -> tuple[Path, str]:
     return wheel, commit if SHA.fullmatch(commit) else ""
 
 
-def install(client, *, run=subprocess.run, uv: str | None = None, receipt_path: Path = RECEIPT) -> str:
-    """Fetch core's package and install it over this node (restarting is the caller's). Returns the commit."""
+def install(client, *, run=subprocess.run, uv: str | None = None, receipt_path: Path = RECEIPT,
+            bin_dir: Path | None = None) -> str:
+    """Fetch core's package and install it over this node, then core's `pointman` binary for this
+    platform beside it (restarting is the caller's). Returns the commit."""
     uv = uv or find_uv()
     if not uv:
         raise UpdateError("uv isn't installed here, and the node is installed with it")
@@ -84,7 +97,49 @@ def install(client, *, run=subprocess.run, uv: str | None = None, receipt_path: 
         r = run(argv, capture_output=True, text=True, timeout=900)
     if r.returncode != 0:
         raise UpdateError(f"uv couldn't install it: {(r.stderr or r.stdout).strip()[-300:]}")
+    try:
+        install_binary(client, bin_dir or tool_bin_dir())
+    except (UpdateError, OSError) as e:          # the node itself is updated: the binary can wait
+        log.warning("node update: pointman's binary wasn't installed: %s", e)
     return commit
+
+
+def platform_name() -> str | None:
+    """This machine as core names its builds: aarch64-macos, x86_64-linux, …"""
+    arch = {"arm64": "aarch64", "aarch64": "aarch64", "x86_64": "x86_64", "amd64": "x86_64"}.get(
+        platform.machine().lower())
+    system = {"darwin": "macos", "linux": "linux"}.get(sys.platform)
+    return f"{arch}-{system}" if arch and system else None
+
+
+def tool_bin_dir() -> Path:
+    """Where uv puts its tools' commands (`mb`, `pointman`): as uv works it out."""
+    return Path(os.environ.get("UV_TOOL_BIN_DIR") or os.environ.get("XDG_BIN_HOME") or "~/.local/bin").expanduser()
+
+
+def install_binary(client, bin_dir: Path) -> str | None:
+    """Core's `pointman` for this platform, checked against its hash, as bin_dir/pointman (over the
+    Python one uv linked there; a rename, so a running one keeps its file). Returns the platform, or
+    None when core has no build for it."""
+    name = platform_name()
+    if name is None:
+        return None
+    r = client.http.get(f"/v1/node/binary/{name}", timeout=300)
+    if r.status_code == 404:
+        return None
+    if r.status_code != 200:
+        raise UpdateError(f"core didn't give pointman: {r.status_code} {r.text[:200]}")
+    given = (re.search(r'filename="?([^";]+)', r.headers.get("content-disposition", "")) or [None, ""])[1]
+    if given != "pointman":
+        raise UpdateError(f"core gave something that isn't pointman: {given!r}")
+    if hashlib.sha256(r.content).hexdigest() != r.headers.get("x-mb-sha256"):
+        raise UpdateError("pointman doesn't match its hash; not installed")
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    new = bin_dir / ".pointman.new"
+    new.write_bytes(r.content)
+    new.chmod(0o755)
+    os.replace(new, bin_dir / "pointman")
+    return name
 
 
 def deployed_commit() -> str | None:
