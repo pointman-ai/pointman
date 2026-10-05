@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_registry, api_usage, audit, avatars, board, commands, db, decisions, design, docs, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, node_binding, oauth, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, usage, v1, vault, waking
+from . import admin, agent_registry, api_usage, audit, avatars, board, commands, db, decisions, design, docs, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, node_binding, oauth, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, thread_status, usage, v1, vault, waking
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -624,8 +624,22 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                         log.exception("%s mirror failed", name)
                 await changes.wait(seen, 60)
 
+        async def clock():
+            """Threads' status (thread_status.py, MB-101/102): a thread.status event when one changes, and
+            a reminder from @board once an agent's promised time has passed. Every 30 s, as quiet runs and
+            missed promises happen with nothing changing."""
+            while not changes.closing:
+                try:
+                    changed, reminded = await asyncio.to_thread(thread_status.tick, db_path)
+                    if reminded:
+                        log.info("clock: %d reminder(s) posted", reminded)
+                except Exception:  # noqa: BLE001 - one bad pass mustn't stop the clock
+                    log.exception("thread status failed")
+                await asyncio.sleep(30)
+
         task = asyncio.create_task(janitor())
         mirror = asyncio.create_task(mirroring())
+        clock_task = asyncio.create_task(clock())
         waker = asyncio.create_task(core_wakes())
         jobs_watch = asyncio.create_task(streams.watch_jobs())     # the stream's job list (stream.py)
         router = asyncio.create_task(shadow_routing())
@@ -647,6 +661,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             router.cancel()
             indexer.cancel()
             mirror.cancel()
+            clock_task.cancel()
             waker.cancel()
             jobs_watch.cancel()
             watcher.cancel()

@@ -1,0 +1,152 @@
+"""A thread's status (thread_status.py, MB-101 and MB-102; James, thread 2484 [2575]): working, quiet,
+waiting, overdue and offline lines from runs, posts' `expect` and `waiting_on`, helpers and nodes; core's
+clock makes thread.status events and reminds an agent once its promised time has passed."""
+
+import pytest
+
+from messageboard.server import board, db, thread_status
+from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
+from tests.test_server import make_token
+
+
+def setup(env):
+    c, james = env["client"], env["james"]
+    conn = db.connect(env["data"] / "board.db")
+    ids = dict(conn.execute("SELECT handle, id FROM members").fetchall())
+    root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
+                  json={"title": "Loft", "body": "@scene relight the loft"}, headers=james).json()["id"]
+    return c, james, conn, ids, root
+
+
+def thread(c, james, root):
+    return c.get(f"/v1/workspaces/ws_1/threads/thr_{root}", headers=james).json()["status"]
+
+
+def run(conn, member, root, *, activity="running UI tests", ago=0):
+    t = db.now() - ago
+    return conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, trigger_message_id, status,
+                           started_at, activity, activity_at) VALUES (?, (SELECT channel_id FROM messages WHERE id = ?),
+                           ?, ?, 'running', ?, ?, ?) RETURNING id""",
+                        (member, root, root, root, t, activity, t)).fetchone()[0]
+
+
+def post(conn, member, root, text, **promise):
+    mid = board.post(conn, board.message(conn, root)["channel_id"], member, text, thread_id=root)
+    thread_status.promise(conn, mid, **{"expect": None, "waiting_on": None, **promise})
+    return mid
+
+
+def age(conn, mid, seconds):
+    """A post made `seconds` earlier, its promise too."""
+    meta = db.loads(board.message(conn, mid)["meta"], {}) or {}
+    if "expect_by" in meta:
+        meta["expect_by"] -= seconds
+    conn.execute("UPDATE messages SET created_at = created_at - ?, meta = ? WHERE id = ?",
+                 (seconds, db.dumps(meta), mid))
+
+
+def test_nothing_going_on_is_empty(env):
+    c, james, conn, ids, root = setup(env)
+    assert thread(c, james, root) == []
+
+
+def test_a_run_is_working_then_quiet(env):
+    c, james, conn, ids, root = setup(env)
+    rid = run(conn, ids["scene"], root)
+    line = thread(c, james, root)[0]
+    assert line["member"]["handle"] == "scene" and line["state"] == "working"
+    assert line["doing"] == "running UI tests" and line["run"] == f"run_{rid}"
+    conn.execute("UPDATE agent_runs SET activity_at = activity_at - 20 * 60 WHERE id = ?", (rid,))
+    assert thread(c, james, root)[0]["state"] == "quiet"          # nothing for 15 min: maybe stuck
+
+
+def test_waiting_on_someone_until_they_post(env):
+    c, james, conn, ids, root = setup(env)
+    post(conn, ids["scene"], root, "Asked editor for the cut; back once it's in.", waiting_on=["@editor"])
+    line = thread(c, james, root)[0]
+    assert line["state"] == "waiting" and [w["handle"] for w in line["waiting_on"]] == ["editor"]
+    post(conn, ids["editor"], root, "Cut v8 is up.")
+    assert thread(c, james, root) == []
+
+
+def test_a_spawner_waits_on_its_helpers_runs(env):
+    c, james, conn, ids, root = setup(env)
+    make_token(env["data"], "gantt", "member", "agent")
+    gantt = conn.execute("SELECT id FROM members WHERE handle = 'gantt'").fetchone()[0]
+    conn.execute("UPDATE members SET spawned_by = ? WHERE id = ?", (ids["scene"], gantt))
+    post(conn, ids["scene"], root, "@gantt build the timeline; mention me when it's done.")
+    run(conn, gantt, root, activity="writing GanttChart.swift")
+    lines = {x["member"]["handle"]: x for x in thread(c, james, root)}
+    assert lines["gantt"]["state"] == "working"
+    assert lines["scene"]["state"] == "waiting" and [w["handle"] for w in lines["scene"]["waiting_on"]] == ["gantt"]
+
+
+def test_an_overdue_promise_gets_one_reminder(env):
+    c, james, conn, ids, root = setup(env)
+    mid = post(conn, ids["scene"], root, "On it: relighting, about 1h.", expect="1h")
+    assert thread(c, james, root) == []                  # promised, not due: nothing to show
+    age(conn, mid, 75 * 60)
+    line = thread(c, james, root)[0]
+    assert line["state"] == "overdue" and line["expect_by"]
+    made = thread_status.remind(conn)
+    reminder = board.message(conn, made[0])
+    assert len(made) == 1 and "@scene" in reminder["body"] and "within 1h" in reminder["body"]
+    assert conn.execute("SELECT handle FROM members WHERE id = ?", (reminder["author_id"],)).fetchone()[0] == "board"
+    assert thread_status.remind(conn) == []              # once per promise
+    post(conn, ids["scene"], root, "Render's at 80%, 20 more min.", expect="20m")
+    assert thread(c, james, root) == []
+
+
+def test_a_run_going_or_a_helper_at_work_isnt_overdue(env):
+    c, james, conn, ids, root = setup(env)
+    mid = post(conn, ids["scene"], root, "On it, about 30 min.", expect="30m")
+    age(conn, mid, 60 * 60)
+    run(conn, ids["scene"], root)
+    assert thread(c, james, root)[0]["state"] == "working"
+    assert thread_status.remind(conn) == []
+
+
+def test_offline_when_the_agents_node_is_gone(env):
+    c, james, conn, ids, root = setup(env)
+    run(conn, ids["scene"], root)
+    conn.execute("UPDATE members SET wake_machine = 'studio' WHERE id = ?", (ids["scene"],))
+    conn.execute("INSERT INTO agents (name, last_seen) VALUES ('studio', ?)", (db.now() - 600,))
+    line = thread(c, james, root)[0]
+    assert line["state"] == "offline"
+
+
+def test_the_clock_says_when_a_threads_status_changes(env):
+    c, james, conn, ids, root = setup(env)
+    after = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]
+    rid = run(conn, ids["scene"], root)
+    assert thread_status.refresh(conn) == 1 and thread_status.refresh(conn) == 0      # unchanged: no event
+    conn.execute("UPDATE agent_runs SET status = 'done', finished_at = ? WHERE id = ?", (db.now(), rid))
+    assert thread_status.refresh(conn) == 1                                           # back to nothing
+    events = [e for e in c.get("/v1/workspaces/ws_1/events", params={"after": after}, headers=james).json()["items"]
+              if e["type"] == "thread.status"]
+    # each event carries the status as it is when read, like thread.present: the run has finished now
+    assert len(events) == 2 and events[0]["thread"] == f"thr_{root}" and events[1]["status"] == []
+
+
+def test_agents_promise_through_post_message(env):
+    c, james, conn, ids, root = setup(env)
+    text, err = call(c, env["scene"], "post_message", thread_id=root, text="Handing the grade to editor.",
+                     expect="45m", waiting_on=["@editor"])
+    assert not err, text
+    line = thread(c, james, root)[0]
+    assert line["state"] == "waiting" and line["expect_by"]
+    text, err = call(c, env["scene"], "post_message", thread_id=root, text="x", expect="soon")
+    assert err and "45m" in text
+    assert board.message(conn, root)["id"] == root
+
+
+@pytest.mark.parametrize("text,secs", [("45m", 2700), ("1h", 3600), ("1h30m", 5400), ("2 hours", 7200),
+                                       ("90 min", 5400)])
+def test_expect_takes_hours_and_minutes(text, secs):
+    assert thread_status.seconds(text) == secs
+
+
+@pytest.mark.parametrize("text", ["soon", "0m", "25h", "", "-5m"])
+def test_expect_refuses_the_rest(text):
+    with pytest.raises(board.BoardError):
+        thread_status.seconds(text)

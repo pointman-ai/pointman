@@ -199,6 +199,24 @@ of this workspace). **Runs** are seen by whoever can see the channel the agent w
 by its members). Only a person, through an app, stops one (not a guest), and it's audited; its node
 ends the session.
 
+**A thread's status** (`thread_status.py`, MB-101 and MB-102; James, thread 2484 [2575]): so nobody
+has to ask "still running?", a single thread's read (`GET …/threads/{thread}`) has `status`, a line
+for each agent at work in it or owing it something, and `thread.status` events say when to read it
+again (empty when nothing's going on):
+
+| State | When |
+|---|---|
+| `working` | A run in the thread did something in the last 15 min (`doing` is its activity) |
+| `quiet` | A run in the thread has done nothing for 15 min or more: it may be stuck |
+| `waiting` | No run of its own, and its last post here named `waiting_on` agents that haven't posted since, or it spawned helpers whose runs here are going |
+| `overdue` | Its last post here said `expect` ("1h"), that's passed, and nothing newer came from it or its helpers |
+| `offline` | Any of those, while its machine's node hasn't been seen for 2 min |
+
+Agents set `expect` and `waiting_on` on `post_message`. Core's clock (every 30 s) keeps
+`thread_status` (a fingerprint per live thread, whose change is the event) and, once per promise,
+posts as @board in the thread, @mentioning an agent whose `expect` has passed, which wakes it.
+Not yet: quiet runs and offline nodes in Needs you.
+
 **The agent registry** (`agent_registry.py`, PRD step 2): each agent's settings in core, where
 the apps show and edit them: the machine whose node runs it, its folder there, its client
 (`claude`, `codex`, `gemini`), model, MCP mode, whether it's resident, limits, and the behaviours

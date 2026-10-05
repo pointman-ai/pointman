@@ -13,13 +13,13 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
-from .. import audit, board, db as core_db, decisions, github_watch, pins, search as core_search, spawning
+from .. import audit, board, db as core_db, decisions, github_watch, pins, search as core_search, spawning, thread_status
 from ..renditions import RESIZABLE
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, workspace
 from .models import (Answer, AnswerOut, AnswerResult, AttachedFileOut, AuthorOut, ChannelOut, ChannelRead,
                      CommandArgOut, CommandOut, DecisionOut, EditPost, InboxCount, InboxItem, InboxPage, InboxSeen,
                      LastPostOut, NeedsYouItem, NewChannel, NewDM, NewPost, NewThread, Page, PinOut, PostInThread,
-                     PostOut, PresentOut, ProfileOut, ProfilePostOut, ProfileStatsOut, ReactionOut, ReadThrough,
+                     PostOut, PresentOut, StatusLineOut, ProfileOut, ProfilePostOut, ProfileStatsOut, ReactionOut, ReadThrough,
                      RenditionOut, SearchOut, Settle, SyncOut, ThreadChanges, ThreadFileOut, ThreadOut, ThreadRef)
 
 router = APIRouter()
@@ -379,7 +379,21 @@ def get_thread(thr: str, w: Workspace = Depends(workspace), p=Depends(actor), c:
     root = thread_row(c, w, p, thr)
     out = thread_out(c, x, p.member_id, root)
     out.present = present_out(c, x, root["id"])
+    out.status = status_out(c, x, root["id"])
     return out
+
+
+def status_out(c: sqlite3.Connection, x, thread_id: int) -> list[StatusLineOut]:
+    lines = thread_status.status(c, thread_id)
+    ids = {x_ for line in lines for x_ in [line["member_id"], *line["waiting_on"]]}
+    people = {r["id"]: r for r in c.execute(
+        f"SELECT id, handle, name, kind, avatar_sha FROM members WHERE id IN ({','.join('?' * len(ids))})",
+        list(ids))} if ids else {}
+    return [StatusLineOut(member=author_out(people[line["member_id"]], x), state=line["state"], doing=line["doing"],
+                          since=iso(line["since"]), last_active_at=iso(line["last_active_at"]),
+                          waiting_on=[author_out(people[w], x) for w in line["waiting_on"] if w in people],
+                          expect_by=iso(line["expect_by"]), run=encode("run", line["run"]))
+            for line in lines if line["member_id"] in people]
 
 
 def present_out(c: sqlite3.Connection, x, thread_id: int) -> list[PresentOut]:

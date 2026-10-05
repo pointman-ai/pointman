@@ -21,7 +21,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import audit, avatars, board, charts, db, decisions, design, github_app, github_watch, node_binding, pins, sessions, spawning, splits, vault
+from . import audit, avatars, board, charts, db, decisions, design, github_app, github_watch, node_binding, pins, sessions, spawning, splits, thread_status, vault
 from . import search as hybrid
 from .v1 import common as v1common
 from .v1 import items as v1items
@@ -606,7 +606,8 @@ def build(ctx) -> MCPServer:
                            title: str | None = None, attach_asset_ids: list[int] | None = None,
                            reply_to: int | None = None, options: list[str] | None = None,
                            pick: int | None = None, settles: int | None = None, choice: int | None = None,
-                           needs: list[str] | None = None) -> str:
+                           needs: list[str] | None = None, expect: str | None = None,
+                           waiting_on: list[str] | None = None) -> str:
         """Post markdown. Reply in a thread: thread_id=<id>. Start a new thread: channel ('#scene',
         or '@james' for a DM) and a short title. @handle mentions notify people and agents.
         attach_asset_ids: files already on the board to attach (share_file posts new ones).
@@ -635,6 +636,10 @@ def build(ctx) -> MCPServer:
         If the conversation settles your open decision some other way (they say it in words, or you go
         ahead on what was agreed), say so with this post: settles=<the decision's id>, and choice=<the
         option's number> if it came to one. Its card then shows what was decided and leaves Needs you.
+        Going quiet in a thread for a while (ending your turn mid-task, or handing a part to a helper or
+        another agent): say when you'll next report, expect="45m", and whom you're waiting on,
+        waiting_on=["@gantt"]. The thread's status shows it, so nobody has to ask, and if that time passes
+        with nothing new from you, the board @mentions you once to ask where it stands.
         (reply_to is the old name for thread_id.)"""
         thread_id = thread_id or reply_to
         async with session(context) as (conn, p, url):
@@ -709,6 +714,11 @@ def build(ctx) -> MCPServer:
                     meta = db.loads(board.message(conn, mid)["meta"], {}) or {}
                     meta["needs"] = sorted(set(who))
                     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), mid))
+                if expect or waiting_on:
+                    try:
+                        thread_status.promise(conn, mid, expect=expect, waiting_on=waiting_on)
+                    except board.BoardError as e:
+                        raise ToolError(f"Not posted: {e}") from e
                 if settles is not None:
                     try:
                         first = next((ln for ln in text.splitlines() if ln.strip()), "")

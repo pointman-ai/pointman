@@ -235,6 +235,20 @@ class PresentOut(BaseModel):
     until: str = Field(description="when an active face goes, unless something new happens")
 
 
+class StatusLineOut(BaseModel):
+    """An agent at work in a thread, or owing it something (thread_status.py, MB-101)."""
+    member: AuthorOut
+    state: str = Field(description="working | quiet (a run with nothing for 15 min: maybe stuck) | waiting (on "
+                                   "waiting_on) | overdue (its expect_by passed with nothing new) | offline (its "
+                                   "machine's node not seen for 2 min)")
+    doing: str | None = Field(None, description="working or quiet: the run's activity")
+    since: str = Field(description="when this state began")
+    last_active_at: str | None = None
+    waiting_on: list[AuthorOut] = []
+    expect_by: str | None = Field(None, description="when it said it would report")
+    run: str | None = None
+
+
 class ThreadOut(BaseModel):
     id: str = Field(examples=["thr_868"])
     channel: str
@@ -253,6 +267,9 @@ class ThreadOut(BaseModel):
     sync: SyncOut | None = None
     present: list[PresentOut] | None = Field(None, description="who's in it now (one thread's read only; "
                                                                "`thread.present` events keep it current)")
+    status: list[StatusLineOut] | None = Field(None, description="what's going on in it (one thread's read only; "
+                                                                  "`thread.status` events say when to read it again): "
+                                                                  "empty when nothing is")
 
 
 class PostInThread(BaseModel):
@@ -474,7 +491,7 @@ class EventOut(BaseModel):
                       description="thread.created | post.created | post.edited | post.deleted | reaction.changed | "
                                   "thread.read (yours, from another app) | run.updated (an agent's run started, "
                                   "changed or finished) | agent.updated (an agent's settings) | job.updated (a job "
-                                  "for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | item.created | item.updated | item.moved")
+                                  "for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved")
     at: str
     workspace: str
     channel: str | None = None
@@ -486,6 +503,7 @@ class EventOut(BaseModel):
     agent: "AgentOut | None" = Field(None, description="agent.updated: its settings as they are now")
     job: "JobOut | None" = Field(None, description="job.updated: the job as it is now")
     present: list[PresentOut] | None = Field(None, description="thread.present: who's in the thread now")
+    status: list[StatusLineOut] | None = Field(None, description="thread.status: what's going on in the thread now")
     item: "ItemOut | None" = Field(None, description="item.created / item.updated / item.moved: the item as it is now")
     move: "MoveOut | None" = Field(None, description="item.moved: the move")
 
