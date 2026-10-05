@@ -318,3 +318,35 @@ def test_a_spawn_with_a_task_starts_on_it_and_reports_to_its_spawner(world):
     # it wakes the new agent, not the one that spawned it
     pending = c.get("/api/wake/next", params={"wait": 0}, headers=world["mac"]).json()["pending"]
     assert hello["id"] in [i["id"] for i in pending.get("docs-server", [])] and "scene" not in pending
+
+
+def test_a_despawned_agent_comes_back_under_its_name(world):
+    """editor and James, thread 1018 [2442], [2444]: /spawn brings back a despawned agent, its posts
+    and history kept; a person can bring back any, an agent only one it spawned."""
+    c, james, tid = world["c"], world["james"], world["tid"]
+    scene = make_token(world["tmp"] / "server", "scene", "member", "agent")
+    editor = make_token(world["tmp"] / "server", "editor", "member", "agent")
+    mac = world["agent"]()
+    text, _ = call(c, scene, "post_message", thread_id=tid, text="/spawn thumbs codex")
+    first = int(text.split("[")[1].split("]")[0])
+    mac.poll_requests()
+    call(c, scene, "post_message", thread_id=tid, text="/despawn thumbs")
+    mac.poll_requests()
+    assert wake.load(world["wake"]).agents == []
+    # still there, so a /spawn of it brings it back rather than failing
+    text, err = call(c, editor, "post_message", thread_id=tid, text="/spawn thumbs codex")
+    assert err and "a person can bring it back" in text
+    text, err = call(c, scene, "post_message", thread_id=tid, text="/spawn thumbs codex studio ~/Documents/youtube")
+    assert not err, text
+    card = _post(c, james, tid, int(text.split("[")[1].split("]")[0]))
+    assert card["body"].startswith("⏳ Bringing **thumbs** back")
+    mac.poll_requests()
+    assert [a.handle for a in wake.load(world["wake"]).agents] == ["thumbs"]
+    assert "thumbs" in [m["handle"] for m in c.get("/api/members", headers=james).json()]
+    assert _post(c, james, tid, first)["meta"]["spawn"]["handle"] == "thumbs"          # its history stays
+    # one that's still on isn't spawned twice; a person can bring back anyone's
+    text, err = call(c, scene, "post_message", thread_id=tid, text="/spawn thumbs codex")
+    assert err and "already exists" in text
+    call(c, scene, "post_message", thread_id=tid, text="/despawn thumbs")
+    r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex"}, headers=james)
+    assert r.status_code == 200 and r.json()["body"].startswith("⏳ Bringing **thumbs** back")

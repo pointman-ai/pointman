@@ -122,8 +122,14 @@ def spawn(conn, spawner_id: int, name: str, kind: str, *, machine: str | None = 
     handle = name.strip().lstrip("@").lower()
     if not HANDLE.match(handle):
         raise SpawnError(f"{name!r} can't be a handle: lowercase letters, digits, - and _ (up to 32)")
-    if board.member_by_handle(conn, handle) is not None:
-        raise SpawnError(f"@{handle} already exists")
+    existing = board.member_by_handle(conn, handle)
+    if existing is not None:
+        # a despawned agent comes back under its name, posts and all (editor, thread 1018 [2442]): a
+        # person can bring back any, an agent only one it spawned, as with despawning
+        if existing["kind"] != "agent" or existing["despawned_at"] is None:
+            raise SpawnError(f"@{handle} already exists")
+        if board.member(conn, spawner_id)["kind"] != "human" and existing["spawned_by"] != spawner_id:
+            raise SpawnError(f"@{handle} was spawned by someone else: a person can bring it back")
     kind = ALIASES.get(kind.strip().lower(), kind.strip().lower())
     if kind not in TYPES:
         raise SpawnError(f"type {kind!r}: one of {', '.join(TYPES)}")
@@ -149,9 +155,14 @@ def spawn(conn, spawner_id: int, name: str, kind: str, *, machine: str | None = 
     spawner = board.member(conn, spawner_id)
     db.ensure_member(conn, handle, handle.replace("-", " ").replace("_", " ").title(), "agent",
                      f"{label} on {machine}, in {folder} (spawned by @{spawner['handle']})")
-    conn.execute("UPDATE members SET spawned_by = ?, spawned_machine = ? WHERE handle = ?",
+    conn.execute("UPDATE members SET spawned_by = ?, spawned_machine = ?, despawned_at = NULL WHERE handle = ?",
                  (spawner_id, machine, handle))
-    status = f"⏳ Spawning **{handle}**: {label} on {machine}, working in `{folder}`."
+    back = existing is not None
+    if back:
+        conn.execute("UPDATE members SET description = ? WHERE handle = ?",
+                     (f"{label} on {machine}, in {folder} (brought back by @{spawner['handle']})", handle))
+    status = (f"⏳ Bringing **{handle}** back: {label} on {machine}, working in `{folder}`." if back else
+              f"⏳ Spawning **{handle}**: {label} on {machine}, working in `{folder}`.")
     card = {"handle": handle, "type": kind, "label": label, "machine": machine, "dir": folder,
             "status": "spawning", "by": spawner["handle"], **({"task": task[:300]} if task else {})}
     mid = board.post(conn, channel_id, spawner_id, status, thread_id=thread_id, kind="spawn", meta={"spawn": card},
