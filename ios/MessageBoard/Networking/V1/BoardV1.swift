@@ -46,7 +46,7 @@ struct BoardV1 {
         self.token = token
         client = Client(serverURL: base.appending(path: "v1"),
                         transport: transport ?? URLSessionTransport(configuration: .init(session: API.session)),
-                        middlewares: [Bearer(token: token), Moved(base: base)])
+                        middlewares: [Bearer(token: token), Moved(base: base), CoreReasons()])
     }
 
     init(_ api: API) { self.init(base: api.baseURL, token: api.token) }
@@ -389,6 +389,35 @@ private struct Bearer: ClientMiddleware {
         var request = request
         request.headerFields[.authorization] = "Bearer \(token)"
         return try await next(request, body, baseURL)
+    }
+}
+
+/// A 422 carries core's own reason ({"error": {"code", "message"}}), but the spec describes it as a
+/// validation error, so the generated client would drop it and the app would say only "Core couldn't
+/// take that". This passes core's words on as the Failure instead (thread 1018 [2216]).
+private struct CoreReasons: ClientMiddleware {
+    func intercept(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String,
+                   next: @Sendable (HTTPRequest, HTTPBody?, URL) async throws -> (HTTPResponse, HTTPBody?))
+        async throws -> (HTTPResponse, HTTPBody?) {
+        let (response, responseBody) = try await next(request, body, baseURL)
+        guard response.status.code == 422, let responseBody else { return (response, responseBody) }
+        let data = try await Data(collecting: responseBody, upTo: 64 * 1024)
+        struct Envelope: Decodable { struct E: Decodable { let code: String; let message: String }; let error: E }
+        if let e = try? JSONDecoder().decode(Envelope.self, from: data), e.error.message != "invalid request" {
+            throw BoardV1.Failure(status: 422, code: e.error.code, message: Self.words(e.error.message))
+        }
+        return (response, HTTPBody(data))
+    }
+
+    /// "title: String should have at most 200 characters" → "Title: string should have at most 200
+    /// characters"; "text: Value error, a post needs text or files" → "Text: a post needs text or files"
+    static func words(_ message: String) -> String {
+        var m = message.replacingOccurrences(of: "Value error, ", with: "")
+        if let colon = m.range(of: ": "), !m[..<colon.lowerBound].contains(" ") {
+            let rest = m[colon.upperBound...]
+            m = m[..<colon.upperBound] + rest.prefix(1).lowercased() + rest.dropFirst()
+        }
+        return m.prefix(1).uppercased() + m.dropFirst()
     }
 }
 
