@@ -63,6 +63,12 @@ struct BoardSplitView: View {
     var body: some View {
         @Bindable var nav = nav
         split
+        // the toolbar over the panes' sky (MB-214): with no buttons of its own in the middle column
+        // (Today, Telemetry), macOS 26 joins the middle and right toolbars into one with an opaque grey
+        // backing, windowed and in full screen; a transparent title bar draws none, as with a channel open
+        .background(WindowProbe { window in
+            if let window, !window.titlebarAppearsTransparent { window.titlebarAppearsTransparent = true }
+        })
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             if let show = fold.resized(to: width, showing: columns == .all) {
                 withAnimation(.snappy(duration: 0.25)) { columns = show ? .all : .doubleColumn }
