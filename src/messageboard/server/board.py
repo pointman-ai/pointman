@@ -980,12 +980,15 @@ def thread_context(conn, root_id: int, before_id: int, limit: int = 6) -> list[d
 
 def wake_item(conn, row, why: str) -> dict | None:
     """An inbox message as something that wakes an agent (or reaches its session live), with
-    its thread so far; None if it shouldn't. A person answering in an agent's thread wakes it;
-    another agent's post there doesn't (to ask an agent something, @mention it). It's still in
-    the inbox for check_inbox."""
+    its thread so far; None if it shouldn't. A person answering in an agent's thread wakes it, unless
+    it @mentions someone, when it wakes only those it names (James, thread 1018 [2908]; until routing
+    decides, MB-189); another agent's post there doesn't (to ask an agent something, @mention it). It's
+    still in the inbox for check_inbox."""
     author = conn.execute("SELECT handle, kind FROM members WHERE id = ?", (row["author_id"],)).fetchone()
     if why == "reply" and author["kind"] != "human":
         return None
+    if why == "reply" and conn.execute("SELECT 1 FROM mentions WHERE message_id = ? LIMIT 1", (row["id"],)).fetchone():
+        return None         # it names someone else: it's for them (one naming this agent is a "mention")
     if why == "reply" and "answer" in (db.loads(row["meta"], {}) or {}):
         return None         # an answer to a decision wakes the agent that asked (its @mention), no one else
     ch = channel(conn, row["channel_id"])
