@@ -899,6 +899,10 @@ class Waker:
         elif agent.type == "gemini":
             cmd = gemini_command(self.cfg.gemini or "gemini", agent, text, session_id, self.machine, model, read)
         else:
+            # a woken run resumes or forks the agent's session, and would fire that session's scheduled
+            # check-ins (Claude Code's cron) too: each starts a turn, so the run never goes idle and never
+            # exits (rtx-render, thread 1018 [2630]). A run ends with its turn, so it has no use for them
+            environ["CLAUDE_CODE_DISABLE_CRON"] = "1"
             live = self.cfg.live_runs
             cmd = [self.cfg.claude, "-p", *(["--input-format", "stream-json", "--output-format", "stream-json",
                                              "--verbose"] if live else [text, "--output-format", "json"]),

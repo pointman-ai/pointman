@@ -20,7 +20,7 @@ if [[ " $* " == *" --input-format stream-json "* ]]; then
   # a live run: the prompt is the first line on stdin (logged with the arguments); later lines are
   # posts handed to it while it runs (FAKE_LOG.more), each answered with a result, until stdin closes
   IFS= read -r first
-  echo "$* $first" | tr '\n' ' ' >> "$FAKE_LOG"; echo >> "$FAKE_LOG"
+  echo "$* $first [cron:${CLAUDE_CODE_DISABLE_CRON:-on}]" | tr '\n' ' ' >> "$FAKE_LOG"; echo >> "$FAKE_LOG"
   while :; do
     sleep ${FAKE_SLEEP:-0}
     if [ -n "$FAKE_FAIL" ]; then echo '{"type":"result","is_error":true,"result":"boom"}'; exit 1; fi
@@ -29,7 +29,7 @@ if [[ " $* " == *" --input-format stream-json "* ]]; then
     echo "$line" >> "$FAKE_LOG.more"
   done
 fi
-echo "$*" | tr '\n' ' ' >> "$FAKE_LOG"; echo >> "$FAKE_LOG"
+echo "$* [cron:${CLAUDE_CODE_DISABLE_CRON:-on}]" | tr '\n' ' ' >> "$FAKE_LOG"; echo >> "$FAKE_LOG"
 sleep ${FAKE_SLEEP:-0}
 if [ -n "$FAKE_FAIL" ]; then echo '{"type":"result","is_error":true,"result":"boom"}'; exit 1; fi
 echo '{"type":"result","is_error":false,"result":"Replied in the thread.","total_cost_usd":0.02}'
@@ -108,6 +108,7 @@ def test_mention_starts_a_run_and_replies_resume_the_session(world):
     assert done["status"] == "done" and done["cost_usd"] == 0.02 and done["summary"] == "Replied in the thread."
     first_call = (tmp / "calls.log").read_text().splitlines()[0]
     assert "--session-id" in first_call and "--permission-mode auto" in first_call and "relight the loft" in first_call
+    assert "[cron:1]" in first_call         # never its session's scheduled check-ins (thread 1018 [2630])
 
     # the same message doesn't wake it again, even though the fake never took it from the inbox
     waker.tick()
