@@ -198,6 +198,38 @@ final class MessageBoardUITests: XCTestCase {
         }
     }
 
+    /// A card's view (thread 2141, the mix): what it is on top, then its thread as the comments with
+    /// the moves among them; and a card nobody has commented on yet. Seed MB-11 with
+    /// /tmp/mb-v1test/seed_card.py.
+    func testProjectCardTour() throws {
+        for look in ["dawn", "pulse"] {
+            let app = try launch(["-look", look])
+            XCTAssertTrue(app.tabBars.buttons["Projects"].waitForExistence(timeout: 15))
+            app.tabBars.buttons["Projects"].tap()
+            let project = app.staticTexts["Message Board"].firstMatch
+            XCTAssertTrue(project.waitForExistence(timeout: 10))
+            project.tap()
+            let card = app.buttons.containing(NSPredicate(format: "label CONTAINS[c] 'kanban per project'")).firstMatch
+            XCTAssertTrue(card.waitForExistence(timeout: 10))
+            card.tap()
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ==[c] 'Activity'")).firstMatch.waitForExistence(timeout: 10))
+            sleep(2)
+            shot(app, "\(look)-card")
+            app.swipeUp()
+            sleep(1)
+            shot(app, "\(look)-card-comments")
+            app.navigationBars.buttons.firstMatch.tap()
+            let quiet = app.buttons.containing(NSPredicate(format: "label CONTAINS[c] 'Mirrors'")).firstMatch
+            if quiet.waitForExistence(timeout: 5) {
+                quiet.tap()
+                XCTAssertTrue(app.staticTexts["No comments yet"].firstMatch.waitForExistence(timeout: 10))
+                sleep(1)
+                shot(app, "\(look)-card-no-thread")
+            }
+            app.terminate()
+        }
+    }
+
     /// Projects on the iPad: the board's columns side by side in the right-hand column.
     func testProjectsIPad() throws {
         let app = try launch(["-look", env["DAILIES_LOOK"] ?? "dawn"])

@@ -87,8 +87,7 @@ struct BoardSplitView: View {
                 Group {
                     if onBoard {
                         if let item = nav.item {
-                            ProjectItemView(id: item).id(item)
-                                .environment(\.openThread) { n in nav.detailPath.append(.thread(n)) }   // over the card, Back returns
+                            ProjectItemView(id: item).id(item)            // its card, then its thread as the comments
                         } else {
                             ContentUnavailableView("No card selected", systemImage: "square.split.3x1",
                                                    description: Text("Pick a card to see where it stands and how it got there."))

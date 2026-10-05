@@ -471,6 +471,12 @@ struct ThreadView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let threadId: Int
     var focus: Int?
+    /// what the thread is about, above its posts in place of its title: an item's task card (thread
+    /// 2141). The thread then opens at the top, and its first post (the item's words) isn't repeated.
+    var lead: AnyView? = nil
+    /// what happened to it, among the posts at their times (the item's moves)
+    var events: [ThreadEvent] = []
+    var title: String? = nil
     @State private var thread: ForumThread?
     @State private var posts: [Message] = []
     @State private var onScreen = false
@@ -506,26 +512,18 @@ struct ThreadView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if let thread {
+                    if let lead {
+                        lead
+                    } else if let thread {
                         header(thread)
                     }
+                    let shown = shownPosts
+                    let placed = ThreadEvent.place(events, among: shown)
                     // one view per post, dividers inside it (PostEntry): a lazy stack otherwise walks the whole thread
-                    ForEach(PostEntry.rows(posts, firstUnread: firstUnread)) { row in
-                        let m = row.message
-                        VStack(alignment: .leading, spacing: 0) {
-                            if row.newDay { DayDivider(date: m.date) }
-                            if row.firstUnread { NewPostsDivider(count: newCount) }
-                            MessageRow(message: m, showHeader: row.showHeader,
-                                       inThread: true, highlighted: m.id == focus || arrived.contains(m.id),
-                                       onReply: { reply(to: m) },
-                                       onReact: { e in Task { await react(m, e) } },
-                                       onEdit: { editing = m; editText = m.body },
-                                       onDelete: { deleting = m })
-                        }
-                        .id(m.id)
-                        .onAppear { if m.id == posts.last?.id { Perf.end("thread", "\(posts.count) posts") } }
-                        .transition(.opacity)
+                    ForEach(PostEntry.rows(shown, firstUnread: firstUnread)) { row in
+                        postRow(row, after: placed.before[row.id] ?? [])
                     }
+                    if !placed.after.isEmpty { eventRows(placed.after) }
                     ForEach(model.outbox[threadId] ?? []) { post in
                         OutgoingRow(post: post, me: model.me,
                                     onRetry: { Task { await deliver(post.id) } },
@@ -536,7 +534,7 @@ struct ThreadView: View {
                     Color.clear.frame(height: 9).id("bottom")     // the margin below the posts: scrolling to it is the very end
                 }
             }
-            .defaultScrollAnchor(focus == nil ? .bottom : .top)
+            .defaultScrollAnchor(focus == nil && lead == nil ? .bottom : .top)
             .scrollDismissesKeyboard(.interactively)        // drag the thread down to put the keyboard away (Messages),
             .simultaneousGesture(TapGesture().onEnded {     // or tap it (WhatsApp)
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -548,7 +546,7 @@ struct ThreadView: View {
                 }
             }
             .task(id: firstUnread) {             // open where you left off, not at the bottom
-                if focus == nil, firstUnread != nil {
+                if focus == nil, firstUnread != nil, lead == nil {
                     try? await Task.sleep(for: .milliseconds(400))
                     if let firstUnread { proxy.scrollTo(firstUnread, anchor: .top) }   // its row starts with the new-posts line
                 }
@@ -567,7 +565,7 @@ struct ThreadView: View {
                 keyboardAtBottom = atBottom                  // before the room it takes reaches the layout
                 Task { try? await Task.sleep(for: .seconds(1)); keyboardAtBottom = false }   // it's up by then
             }
-            .keepsNewestInViewOnOpen(posts: posts, focus: focus, firstUnread: firstUnread, proxy: proxy)
+            .keepsNewestInViewOnOpen(posts: lead == nil ? posts : [], focus: focus, firstUnread: firstUnread, proxy: proxy)   // a task card opens at its top
             .onChange(of: posts.last?.id) { old, _ in         // at the bottom, follow new posts down
                 guard old != nil, atBottom else { return }
                 withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
@@ -581,7 +579,7 @@ struct ThreadView: View {
                         .frame(maxWidth: .infinity)
                         .background(.bar)
                     }
-                    Composer(text: $text, pending: $pending, placeholder: "Reply",
+                    Composer(text: $text, pending: $pending, placeholder: lead == nil ? "Reply" : "Comment",
                              mentions: MentionContext(thread: threadId, channel: thread?.channelId), sending: false,
                              focusTrigger: replyFocus,
                              onFocus: { withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { workingOpen = false } }) {
@@ -599,7 +597,7 @@ struct ThreadView: View {
             }
         }
         .background { SkyBackground() }
-        .navigationTitle(thread?.title ?? "Thread")
+        .navigationTitle(title ?? thread?.title ?? "Thread")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -607,7 +605,7 @@ struct ThreadView: View {
                     Button {
                         UIPasteboard.general.string = "messageboard://thread/\(threadId)"
                     } label: { Label("Copy link for agents", systemImage: "link") }
-                    if mine {
+                    if mine && lead == nil {          // an item's thread keeps its ref and title
                         Button { newTitle = thread?.title ?? ""; renaming = true } label: {
                             Label("Rename", systemImage: "pencil")
                         }
@@ -662,6 +660,37 @@ struct ThreadView: View {
                 if onScreen { await load() }
             }
         }
+    }
+
+    /// One post, with what goes above it: a day divider, the new-posts line, what happened just before it.
+    private func postRow(_ row: PostEntry, after happened: [ThreadEvent]) -> some View {
+        let m = row.message
+        return VStack(alignment: .leading, spacing: 0) {
+            if row.newDay { DayDivider(date: m.date) }
+            if row.firstUnread { NewPostsDivider(count: newCount) }
+            if !happened.isEmpty { eventRows(happened) }
+            MessageRow(message: m, showHeader: row.showHeader,
+                       inThread: true, highlighted: m.id == focus || arrived.contains(m.id),
+                       onReply: { reply(to: m) },
+                       onReact: { e in Task { await react(m, e) } },
+                       onEdit: { editing = m; editText = m.body },
+                       onDelete: { deleting = m })
+        }
+        .id(m.id)
+        .onAppear { if m.id == posts.last?.id { Perf.end("thread", "\(posts.count) posts") } }
+        .transition(.opacity)
+    }
+
+    private func eventRows(_ happened: [ThreadEvent]) -> some View {
+        VStack(alignment: .leading, spacing: 0) { ForEach(happened) { $0.view } }
+    }
+
+    /// The posts drawn: under a task card, all but the first (the item's words, which the card shows).
+    private var shownPosts: [Message] {
+        guard lead != nil else { return posts }
+        var shown: [Message] = []
+        for m in posts where m.id != threadId { shown.append(m) }
+        return shown
     }
 
     private func header(_ t: ForumThread) -> some View {

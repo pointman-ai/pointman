@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 /// A thread's posts as the list draws them: one entry per post, with what goes above it (a day
 /// divider, the new-posts line) and whether its header shows.
@@ -41,5 +42,24 @@ struct PostEntry: Identifiable {
                 showHeader: prev.map { m.id == firstUnread || $0.author?.id != m.author?.id || m.createdAt - $0.createdAt > 300 }
                     ?? true)
         }
+    }
+}
+
+/// Something that happened to what a thread is about, drawn among its posts at its time: an item's
+/// moves in its task view (thread 2141). It goes inside the row of the post after it, so each post
+/// stays one view in the lazy stack (above).
+struct ThreadEvent: Identifiable {
+    let id: String
+    let at: Date
+    let view: AnyView
+
+    /// Each event above the first post after it, by post id; the rest come after the last post.
+    static func place(_ events: [ThreadEvent], among posts: [Message]) -> (before: [Int: [ThreadEvent]], after: [ThreadEvent]) {
+        var before: [Int: [ThreadEvent]] = [:]
+        var after: [ThreadEvent] = []
+        for e in events.sorted(by: { $0.at < $1.at }) {
+            if let m = posts.first(where: { $0.date > e.at }) { before[m.id, default: []].append(e) } else { after.append(e) }
+        }
+        return (before, after)
     }
 }

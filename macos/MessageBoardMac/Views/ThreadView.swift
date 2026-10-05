@@ -9,6 +9,12 @@ struct ThreadView: View {
     @Environment(\.controlActiveState) private var active
     let threadId: Int
     var focus: Int?
+    /// what the thread is about, above its posts in place of its title bar: an item's task card
+    /// (thread 2141). The thread then opens at the top, and its first post (the item's words) isn't repeated.
+    var lead: AnyView? = nil
+    /// what happened to it, among the posts at their times (the item's moves)
+    var events: [ThreadEvent] = []
+    var title: String? = nil
     @State private var thread: ForumThread?
     @State private var posts: [Message] = []
     @State private var text = ""
@@ -40,15 +46,19 @@ struct ThreadView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    if let lead { lead }
                     if let sync = thread?.sync { syncNotice(sync) }
                     let start = start
                     if start > 0 { showEarlier(start, proxy) }
+                    let shown = shownPosts(from: start)
+                    let placed = ThreadEvent.place(events, among: shown)
                     // one view per post, dividers inside it (PostEntry): long threads froze the Mac otherwise
-                    ForEach(PostEntry.rows(Array(posts[start...]), firstUnread: firstUnread)) { row in
+                    ForEach(PostEntry.rows(shown, firstUnread: firstUnread)) { row in
                         let m = row.message
                         VStack(alignment: .leading, spacing: 0) {
                             if row.newDay { DayDivider(date: m.date) }
                             if row.firstUnread { NewPostsDivider(count: newCount) }
+                            ForEach(placed.before[m.id] ?? []) { $0.view }
                             MessageRow(message: m, showHeader: row.showHeader,
                                        highlighted: m.id == focus,
                                        selected: postsFocused && m.id == selected,
@@ -62,6 +72,9 @@ struct ThreadView: View {
                         .id(m.id)
                         .onAppear { if m.id == posts.last?.id { Perf.end("thread", "\(posts.count) posts") } }
                     }
+                    if !placed.after.isEmpty {
+                        VStack(alignment: .leading, spacing: 0) { ForEach(placed.after) { $0.view } }
+                    }
                     ForEach(model.outbox[threadId] ?? []) { post in
                         OutgoingRow(post: post, me: model.me,
                                     onRetry: { Task { await deliver(post.id) } },
@@ -71,7 +84,7 @@ struct ThreadView: View {
                     Color.clear.frame(height: 9).id("bottom")     // the margin below the posts: scrolling to it is the very end
                 }
             }
-            .defaultScrollAnchor(focus == nil ? .bottom : .top)
+            .defaultScrollAnchor(focus == nil && lead == nil ? .bottom : .top)
             .task(id: focus) {
                 if let focus {
                     try? await Task.sleep(for: .milliseconds(300))
@@ -79,13 +92,13 @@ struct ThreadView: View {
                 }
             }
             .task(id: firstUnread) {             // open where you left off, not at the bottom
-                if focus == nil, firstUnread != nil {
+                if focus == nil, firstUnread != nil, lead == nil {
                     try? await Task.sleep(for: .milliseconds(300))
                     if let firstUnread { proxy.scrollTo(firstUnread, anchor: .top) }   // its row starts with the new-posts line
                 }
             }
             .jumpToLatest(posts: posts, proxy: proxy)
-            .keepsNewestInViewOnOpen(posts: posts, focus: focus, firstUnread: firstUnread, proxy: proxy)
+            .keepsNewestInViewOnOpen(posts: lead == nil ? posts : [], focus: focus, firstUnread: firstUnread, proxy: proxy)   // a task card opens at its top
             .background {                              // takes the keys only when you move to the posts
                 Color.clear.frame(width: 1, height: 1)
                     .focusable()
@@ -111,7 +124,7 @@ struct ThreadView: View {
             .safeAreaInset(edge: .top, spacing: 0) {         // the title stays put while the posts scroll
                 if let thread {
                     VStack(spacing: 0) {
-                        titleBar(thread)
+                        if lead == nil { titleBar(thread) }       // a task card has its own title
                         if let failure { StaleBanner(failure: failure) { await load() } }   // the last refresh failed
                     }
                 }
@@ -128,7 +141,7 @@ struct ThreadView: View {
                         .frame(maxWidth: .infinity)
                         .background(.bar)
                     }
-                    Composer(text: $text, pending: $pending, placeholder: "Reply to \(thread?.title ?? "the thread")",
+                    Composer(text: $text, pending: $pending, placeholder: lead == nil ? "Reply to \(thread?.title ?? "the thread")" : "Comment on \(title ?? "it")",
                              sending: false, mentions: MentionContext(thread: threadId, channel: thread?.channelId),
                              onEditLast: {
                                  editing = posts.last { $0.author?.id == model.me?.id && !$0.deleted && !$0.isDailies }
@@ -156,7 +169,7 @@ struct ThreadView: View {
                     .padding(8).allowsHitTesting(false)
             }
         }
-        .navigationTitle(thread?.title ?? "Thread")
+        .navigationTitle(title ?? thread?.title ?? "Thread")
         .navigationSubtitle(model.channels.first { $0.id == thread?.channelId }?.title ?? "")
         .toolbar {
             ToolbarItem {
@@ -165,7 +178,7 @@ struct ThreadView: View {
                         Pasteboard.copy("messageboard://thread/\(threadId)")
                         model.notice = "Copied the thread's link"
                     }
-                    if mine {
+                    if mine && lead == nil {          // an item's thread keeps its ref and title
                         Button("Rename…") { newTitle = thread?.title ?? ""; renaming = true }
                     }
                     if let sync = thread?.sync {
@@ -254,6 +267,13 @@ struct ThreadView: View {
         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
         .background(.bar)
         .overlay(alignment: .bottom) { Divider() }
+    }
+
+    /// The posts drawn from `start`: under a task card, all but the first (the item's words, which the card shows).
+    private func shownPosts(from start: Int) -> [Message] {
+        var shown: [Message] = []
+        for m in posts[start...] where lead == nil || m.id != threadId { shown.append(m) }
+        return shown
     }
 
     /// Above a long thread's latest posts: the earlier ones, a window at a time, keeping your place.
