@@ -13,7 +13,7 @@ struct MachinesView: View {
                     if model.status != nil {
                         AllGoodRow(machines: model.machines.count)
                     } else if let error = model.statusError {
-                        LoadFailedView(failure: LoadFailure(message: error, offline: false)) { await model.refreshStatus() }
+                        LoadFailedView(failure: error) { await model.refreshStatus() }
                     } else {
                         LoadingView()
                     }
@@ -53,7 +53,7 @@ struct MachinesView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {    // what's shown is from the last status that loaded
             if model.status != nil, let error = model.statusError {
-                StaleBanner(failure: LoadFailure(message: error, offline: false)) { await model.refreshStatus() }
+                StaleBanner(failure: error) { await model.refreshStatus() }
             }
         }
         .lookSky()
@@ -183,7 +183,7 @@ struct MacView: View {
                     }
                 }
             } else if let error = model.statusError {
-                Label(error, systemImage: "wifi.exclamationmark").foregroundStyle(.secondary)
+                Label(error.offline ? error.title : error.message, systemImage: error.icon).foregroundStyle(.secondary)
             } else {
                 Text("The Mac agent hasn't checked in yet. On the Mac, run `mb launchd install --agent`.")
                     .foregroundStyle(.secondary)
@@ -244,7 +244,7 @@ struct MacView: View {
                     LabeledContent("Version", value: s.server.version)
                 }
             } else if let e = model.statusError {
-                Text(e).foregroundStyle(Tone.needsYou)
+                Text(e.offline ? e.title : e.message).foregroundStyle(Tone.needsYou)
             }
         } header: {
             Text("Server")

@@ -77,6 +77,11 @@ struct BoardSidebar: View {
                 .tag(SidebarPick.machines)
                 .accessibilityIdentifier("sidebar-machines")
             Section("Channels") {
+                if channels.isEmpty, let error = model.boardError {     // a row here: over the list, it hid Today and Inbox
+                    LoadFailedRow(failure: error) { await model.refreshBoard() }
+                } else if channels.isEmpty && model.me == nil {
+                    LoadingRow()
+                }
                 ForEach(channels) { c in
                     ChannelRow(channel: c).tag(SidebarPick.channel(c.id))
                 }
@@ -89,13 +94,6 @@ struct BoardSidebar: View {
             }
         }
         .listStyle(.sidebar)
-        .overlay {                                  // nothing loaded: why, and Try Again
-            if model.channels.isEmpty, let error = model.boardError {
-                LoadFailedView(failure: LoadFailure(message: error, offline: false)) { await model.refreshBoard() }
-            } else if model.channels.isEmpty && model.me == nil {
-                LoadingView()
-            }
-        }
         .navigationTitle("Board")
         .refreshable { await model.refreshBoard() }
         .toolbar {

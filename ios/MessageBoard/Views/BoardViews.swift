@@ -18,6 +18,11 @@ struct BoardView: View {
     var body: some View {
         List {
             Section("Channels") {
+                if channels.isEmpty, let error = model.boardError {     // a row here, not over the list
+                    LoadFailedRow(failure: error) { await model.refreshBoard() }
+                } else if channels.isEmpty && model.me == nil {
+                    LoadingRow()
+                }
                 ForEach(channels) { c in
                     NavigationLink(value: Route.channel(c.id)) { ChannelRow(channel: c) }
                 }
@@ -31,16 +36,9 @@ struct BoardView: View {
                 Text("Direct messages")
             }
         }
-        .overlay {                                  // nothing loaded: why, and Try Again
-            if model.channels.isEmpty, let error = model.boardError {
-                LoadFailedView(failure: LoadFailure(message: error, offline: false)) { await model.refreshBoard() }
-            } else if model.channels.isEmpty && model.me == nil {
-                LoadingView()
-            }
-        }
         .safeAreaInset(edge: .top, spacing: 0) {    // what's here may be out of date
             if !model.channels.isEmpty, let error = model.boardError {
-                StaleBanner(failure: LoadFailure(message: error, offline: false)) { await model.refreshBoard() }
+                StaleBanner(failure: error) { await model.refreshBoard() }
             }
         }
         .listStyle(.insetGrouped)

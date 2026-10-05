@@ -235,6 +235,9 @@ struct Sidebar: View {
                 }
             }
             Section("Channels") {
+                if channels.isEmpty, let error = model.boardError {     // a row here: over the list, it hid Inbox and the rest
+                    LoadFailedRow(failure: error) { await model.refreshBoard() }
+                }
                 ForEach(channels) { c in
                     SidebarChannelRow(channel: c).tag(SidebarItem.channel(c.id))
                 }
@@ -260,11 +263,6 @@ struct Sidebar: View {
                     Button("New Direct Message…") { NotificationCenter.default.post(name: .newDM, object: nil) }
                 } label: { Label("New", systemImage: "square.and.pencil") }
                 .help("New thread, channel or direct message")
-            }
-        }
-        .overlay {
-            if let error = model.boardError, model.channels.isEmpty {
-                ContentUnavailableView("Can't reach the board", systemImage: "wifi.exclamationmark", description: Text(error))
             }
         }
     }

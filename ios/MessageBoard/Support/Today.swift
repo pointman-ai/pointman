@@ -117,6 +117,13 @@ struct TodayView: View {
 
     var body: some View {
         ScrollView {
+            // offline, its zeros would read as a quiet day (thread 1018); in the page, not over it,
+            // which would hide the big title
+            if let error = model.boardError {
+                StaleBanner(failure: error) { await model.refreshBoard(); await load() }
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .padding(.horizontal, Space.l).padding(.top, Space.s)
+            }
             TodayContent(state: state, loaded: loaded, open: open, ring: { ring in
                 switch ring {
                 case .needsYou: go(.needsYou)

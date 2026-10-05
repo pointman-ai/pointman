@@ -1,6 +1,9 @@
 import SwiftUI
 import XCTest
 @testable import MessageBoard
+#if canImport(OpenAPIRuntime)
+import OpenAPIRuntime
+#endif
 
 /// Renders of the screens James uses most (thread, Inbox, Needs you) at the default and the largest
 /// accessibility text size, light and dark, for checking against docs/design/ui-rules.md. Each PNG's
@@ -307,6 +310,18 @@ final class RenderTests: XCTestCase {
         XCTAssertTrue(LoadFailure(URLError(.timedOut)).offline)
         XCTAssertFalse(LoadFailure(URLError(.badServerResponse)).offline)
         XCTAssertEqual(LoadFailure(URLError(.notConnectedToInternet)).title, "You're offline")
+        // wrapped, as an underlying error (thread 1018: the iPad showed the whole chain instead)
+        let wrapped = NSError(domain: "Transport", code: 1, userInfo: [NSUnderlyingErrorKey: URLError(.notConnectedToInternet)])
+        XCTAssertTrue(LoadFailure(wrapped).offline)
+        #if canImport(OpenAPIRuntime)
+        let client = ClientError(operationID: "me", operationInput: (), causeDescription: "Transport threw an error.",
+                                 underlyingError: URLError(.notConnectedToInternet))
+        XCTAssertEqual(LoadFailure(client), LoadFailure(message: "This device is offline.", offline: true))
+        let refused = ClientError(operationID: "me", operationInput: (), causeDescription: "Unexpected response",
+                                  underlyingError: URLError(.badServerResponse))
+        XCTAssertFalse(LoadFailure(refused).offline)
+        XCTAssertFalse(LoadFailure(refused).message.contains("Client encountered"), "the cause, not the client's whole chain")
+        #endif
     }
 
     func testRenderThread() throws { try render("thread", try thread()) }

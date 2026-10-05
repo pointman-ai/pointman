@@ -58,7 +58,8 @@ final class AppModel {
     var inboxUnread = 0
     /// open decisions and questions for you
     var needsYou = 0
-    var boardError: String?
+    /// why the last board refresh failed (offline or not), until one works
+    var boardError: LoadFailure?
 
     // live updates (API v1's events): a revision per channel that open views watch
     var channelRevs: [Int: String] = [:]
@@ -85,7 +86,7 @@ final class AppModel {
     private var following: URL?
 
     var status: ServerStatus?
-    var statusError: String?
+    var statusError: LoadFailure?
     var lastStatusAt: Date?
     /// what's wrong with the machines (Support/MachineHealth.swift), and when you last looked at them
     var machineProblems: [MachineProblem] = []
@@ -273,7 +274,7 @@ final class AppModel {
             learn(await people)
             boardError = nil
         } catch {
-            boardError = error.localizedDescription
+            boardError = LoadFailure(error)
             await tryFallback(after: error)
         }
     }
@@ -387,7 +388,7 @@ final class AppModel {
             let problems = MachineHealth.problems(status: s, runs: await runs ?? [], keys: await keys ?? [])
             if problems != machineProblems { machineProblems = problems }
         } catch {
-            statusError = error.localizedDescription
+            statusError = LoadFailure(error)
         }
     }
 

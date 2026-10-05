@@ -359,7 +359,7 @@ struct MachinesListView: View {
                     if model.status != nil {
                         AllGoodRow(machines: model.machines.count)
                     } else if let error = model.statusError {
-                        LoadFailedView(failure: LoadFailure(message: error, offline: false)) { await model.refreshStatus() }
+                        LoadFailedView(failure: error) { await model.refreshStatus() }
                     }
                 }
                 ForEach(model.machineProblems) { p in
@@ -381,7 +381,7 @@ struct MachinesListView: View {
         .listStyle(.inset)
         .safeAreaInset(edge: .top, spacing: 0) {
             if model.status != nil, let error = model.statusError {
-                StaleBanner(failure: LoadFailure(message: error, offline: false)) { await model.refreshStatus() }
+                StaleBanner(failure: error) { await model.refreshStatus() }
             }
         }
         .navigationTitle("Machines")
