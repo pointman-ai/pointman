@@ -69,7 +69,7 @@ struct BoardSidebar: View {
                 .badge(model.inboxUnread)
                 .tag(SidebarPick.inbox)
                 .accessibilityIdentifier("sidebar-inbox")
-            Label("Projects", systemImage: "square.split.3x1.fill")
+            Label("Projects", systemImage: "rectangle.split.3x1.fill")
                 .tag(SidebarPick.projects)
                 .accessibilityIdentifier("sidebar-projects")
             Label("Machines", systemImage: "desktopcomputer")

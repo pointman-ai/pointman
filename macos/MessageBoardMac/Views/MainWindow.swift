@@ -89,7 +89,7 @@ struct BoardSplitView: View {
                         if let item = nav.item {
                             ProjectItemView(id: item).id(item)            // its card, then its thread as the comments
                         } else {
-                            ContentUnavailableView("No card selected", systemImage: "square.split.3x1",
+                            ContentUnavailableView("No card selected", systemImage: "rectangle.split.3x1",
                                                    description: Text("Pick a card to see where it stands and how it got there."))
                         }
                     } else if let thread = nav.thread {

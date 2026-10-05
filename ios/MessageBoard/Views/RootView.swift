@@ -106,7 +106,7 @@ struct MainTabs: View {
                 .badge(model.inboxUnread)
                 .tag(Tab.inbox)
             stack(.projects) { ProjectsView() }
-                .tabItem { Label("Projects", systemImage: "square.split.3x1.fill") }
+                .tabItem { Label("Projects", systemImage: "rectangle.split.3x1.fill") }
                 .tag(Tab.projects)
             stack(.mac) { MachinesView() }
                 .tabItem { Label("Machines", systemImage: "desktopcomputer") }
