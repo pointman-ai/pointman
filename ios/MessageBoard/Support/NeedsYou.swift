@@ -17,14 +17,14 @@ struct NeedsYouRow: View {
             VStack(alignment: .leading, spacing: Space.xs) {
                 if typeSize.isAccessibilitySize {     // the largest sizes: what and where, then when
                     (Text(Image(systemName: icon)).foregroundStyle(tint)
-                     + Text(" " + (item.isDecision ? "Decision" : "Question")).fontWeight(.semibold)
+                     + Text(" " + item.label).fontWeight(.semibold)
                      + Text(" " + where_))
                         .font(.caption).foregroundStyle(.secondary)
                     Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary)
                 } else {
                     HStack(spacing: 5) {
                         Image(systemName: icon).font(.caption2).foregroundStyle(tint)
-                        Text(item.isDecision ? "Decision" : "Question").font(.caption.weight(.semibold))
+                        Text(item.label).font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
                         Text(where_).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         Spacer(minLength: 4)
@@ -52,7 +52,7 @@ struct NeedsYouRow: View {
     private let avatarSize: CGFloat = 34               // the Inbox's rows, so the columns line up
     #endif
 
-    private var icon: String { item.isDecision ? "hand.point.up.left.fill" : "questionmark.bubble.fill" }
+    private var icon: String { item.isDecision ? "hand.point.up.left.fill" : item.isRequest ? "hand.raised.fill" : "questionmark.bubble.fill" }
     private var tint: Color { item.isDecision ? Tone.warm : Tone.needsYou }
 
     private var where_: String {

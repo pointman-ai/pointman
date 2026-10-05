@@ -26,16 +26,13 @@ struct TodayState: Equatable {
         (done.map(DoneEntry.result) + closed.map(DoneEntry.task)).sorted { $0.at > $1.at }
     }
 
-    /// "decision, question", "2 decisions", or "nothing"
+    /// "decision, question", "2 decisions, 1 request", or "nothing"
     var needsDetail: String {
-        let decisions = needs.filter(\.isDecision).count, questions = needs.count - decisions
-        switch (decisions, questions) {
-        case (0, 0): return "nothing"
-        case (1, 1): return "decision, question"
-        default:
-            return [decisions > 0 ? Self.count(decisions, "decision") : nil,
-                    questions > 0 ? Self.count(questions, "question") : nil].compactMap { $0 }.joined(separator: ", ")
-        }
+        let decisions = needs.filter(\.isDecision).count, requests = needs.filter(\.isRequest).count
+        let counts = [(decisions, "decision"), (requests, "request"), (needs.count - decisions - requests, "question")].filter { $0.0 > 0 }
+        if counts.isEmpty { return "nothing" }
+        if counts.count > 1 && counts.allSatisfy({ $0.0 == 1 }) { return counts.map(\.1).joined(separator: ", ") }
+        return counts.map { Self.count($0.0, $0.1) }.joined(separator: ", ")
     }
 
     /// Agents at work now, of those that worked today.
