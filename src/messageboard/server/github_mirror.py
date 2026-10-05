@@ -27,10 +27,12 @@ stream of its own yet, and a personal account's Projects send no webhooks."""
 from __future__ import annotations
 
 import logging
+import threading
 
-from . import db, github_app, mirrors, project_evidence, projects
+from . import db, github_app, github_evidence, mirrors, project_evidence, projects
 
 log = logging.getLogger(__name__)
+_pass = threading.Lock()                           # one pass at a time: two would both write
 
 TOOL = "github"
 LEVELS = ("epic", "task")
@@ -93,10 +95,9 @@ def read(issue: dict) -> dict:
 # ---------------------------------------------------------------- out: board → GitHub
 
 
-def installation_for(conn, repo: str) -> int | None:
-    owner = repo.split("/", 1)[0]
-    row = conn.execute("""SELECT id FROM github_installations WHERE LOWER(account) = LOWER(?) AND suspended_at IS NULL
-                          ORDER BY id LIMIT 1""", (owner,)).fetchone()
+def installation_for(conn, repo: str, workspace_id: int) -> int | None:
+    """The workspace's own installation on the repo's owner: never another workspace's (shipwright, [2201])."""
+    row = github_app.installation_for(conn, workspace_id, repo.split("/", 1)[0])
     return row["id"] if row else None
 
 
@@ -124,7 +125,7 @@ def push(conn, it: dict, spec: dict, cache: dict | None = None) -> dict:
     GitHub: run it outside any transaction."""
     cache = cache if cache is not None else {}
     repo = spec.get("repo") or ""
-    installation = installation_for(conn, repo)
+    installation = installation_for(conn, repo, it["workspace_id"])
     if installation is None or github_app.app() is None:
         raise SyncError(f"the GitHub App isn't installed on {repo.split('/', 1)[0] or 'the repo'}")
     want = wanted(conn, it)
@@ -193,51 +194,52 @@ def _unsent(conn, limit: int = 50) -> list[int]:
 
 def sync_once(db_path) -> int:
     """Send what changed on the board since the last pass. Returns how many issues it wrote."""
-    conn = db.connect(db_path)
-    try:
-        ids, last = mirrors.changed_items(conn, TOOL)
-        before = mirrors.cursor(conn, TOOL)
-        unsent = _unsent(conn) if github_app.app() is not None else []
-        if not ids and not unsent:                 # nothing to do: write nothing, so this wakes nobody
+    with _pass:
+        conn = db.connect(db_path)
+        try:
+            ids, last = mirrors.changed_items(conn, TOOL)
+            before = mirrors.cursor(conn, TOOL)
+            unsent = _unsent(conn) if github_app.app() is not None else []
+            if not ids and not unsent:                 # nothing to do: write nothing, so this wakes nobody
+                if last != before:
+                    with db.transaction(conn):
+                        mirrors.advance(conn, TOOL, last)
+                return 0
+            if github_app.app() is None:
+                with db.transaction(conn):
+                    mirrors.advance(conn, TOOL, last)
+                return 0
+            with db.transaction(conn):
+                seed_identities(conn)
+            sent, cache = 0, {}
+            # parents before children, so a sub-issue's parent has its issue
+            rows = {}
+            for iid in dict.fromkeys(ids + unsent):
+                row = conn.execute("SELECT * FROM items WHERE id = ?", (iid,)).fetchone()
+                if row is not None:
+                    rows[iid] = dict(row)
+            order = {"epic": 0, "task": 1}
+            for it in sorted(rows.values(), key=lambda r: (order.get(r["level"], 2), r["id"])):
+                spec = _mirrored(conn, it)
+                if spec is None:
+                    with db.transaction(conn):
+                        mirrors.done(conn, it["id"], TOOL)
+                    continue
+                try:
+                    push(conn, it, spec, cache)
+                    sent += 1
+                    with db.transaction(conn):
+                        mirrors.done(conn, it["id"], TOOL)
+                except (SyncError, github_app.GitHubError) as e:
+                    log.warning("github mirror: %s: %s", it.get("ref"), e)
+                    with db.transaction(conn):
+                        mirrors.failed(conn, it["id"], TOOL, str(e))
             if last != before:
                 with db.transaction(conn):
                     mirrors.advance(conn, TOOL, last)
-            return 0
-        if github_app.app() is None:
-            with db.transaction(conn):
-                mirrors.advance(conn, TOOL, last)
-            return 0
-        with db.transaction(conn):
-            seed_identities(conn)
-        sent, cache = 0, {}
-        # parents before children, so a sub-issue's parent has its issue
-        rows = {}
-        for iid in dict.fromkeys(ids + unsent):
-            row = conn.execute("SELECT * FROM items WHERE id = ?", (iid,)).fetchone()
-            if row is not None:
-                rows[iid] = dict(row)
-        order = {"epic": 0, "task": 1}
-        for it in sorted(rows.values(), key=lambda r: (order.get(r["level"], 2), r["id"])):
-            spec = _mirrored(conn, it)
-            if spec is None:
-                with db.transaction(conn):
-                    mirrors.done(conn, it["id"], TOOL)
-                continue
-            try:
-                push(conn, it, spec, cache)
-                sent += 1
-                with db.transaction(conn):
-                    mirrors.done(conn, it["id"], TOOL)
-            except (SyncError, github_app.GitHubError) as e:
-                log.warning("github mirror: %s: %s", it.get("ref"), e)
-                with db.transaction(conn):
-                    mirrors.failed(conn, it["id"], TOOL, str(e))
-        if last != before:
-            with db.transaction(conn):
-                mirrors.advance(conn, TOOL, last)
-        return sent
-    finally:
-        conn.close()
+            return sent
+        finally:
+            conn.close()
 
 
 # ---------------------------------------------------------------- in: GitHub → board
@@ -249,9 +251,10 @@ def _by_app(payload: dict) -> bool:
     return bool(a) and sender.get("type") == "Bot" and (sender.get("login") or "").lower() == f"{a.slug}[bot]".lower()
 
 
-def _first_project(conn, repo: str) -> dict | None:
+def _first_project(conn, repo: str, workspaces: list[int]) -> dict | None:
+    """A project copying `repo`, in one of the workspaces that see the delivery."""
     found = [m for m in mirrors.projects_mirrored(conn, TOOL, key="repo", value=repo)
-             if (m["spec"].get("mode") or "copy") == "copy"]
+             if (m["spec"].get("mode") or "copy") == "copy" and m["workspace_id"] in workspaces]
     return found[0] if found else None
 
 
@@ -263,12 +266,15 @@ def on_issue(conn, payload: dict) -> str | None:
     if not issue or "pull_request" in issue or _by_app(payload):
         return None
     seed_identities(conn)
+    seen_by = github_evidence.workspaces(conn, payload)     # the installation's workspace, or the followers'
     have = mirrors.item_for(conn, TOOL, str(issue.get("id")))
+    if have is not None and have["workspace_id"] not in seen_by:
+        return None
     remote = read(issue)
     if have is None:
         if action != "opened":
             return None
-        target = _first_project(conn, repo)
+        target = _first_project(conn, repo, seen_by)
         if target is None:
             return None
         ws = target["workspace_id"]

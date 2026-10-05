@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_registry, api_usage, audit, avatars, board, commands, db, decisions, design, docs, github, github_app, github_evidence, github_mirror, linear_mirror, mcp_tools, node_binding, oauth, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, usage, v1, vault, waking
+from . import admin, agent_registry, api_usage, audit, avatars, board, commands, db, decisions, design, docs, github, github_app, github_evidence, github_links, github_mirror, linear_mirror, mcp_tools, node_binding, oauth, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, usage, v1, vault, waking
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -608,7 +608,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             (linear_mirror.py). The board's changes go out on every change; Linear is read once a minute."""
             while not changes.closing:
                 seen = changes.version
-                for name, sync in (("github", github_mirror.sync_once), ("linear", linear_mirror.sync_once)):
+                for name, sync in (("github", github_mirror.sync_once), ("github links", github_links.sync_once),
+                                   ("linear", linear_mirror.sync_once)):
                     try:
                         if n := await asyncio.to_thread(sync, db_path):
                             log.info("%s mirror: %d item(s)", name, n)

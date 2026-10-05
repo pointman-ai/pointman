@@ -13,10 +13,11 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from .. import audit, docs, github, github_app, github_evidence, github_mirror
+from .. import audit, docs, github, github_app, github_evidence, github_links, github_mirror
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, workspace
-from .conversations import visible
+from .conversations import actor, visible
+from .items import item_row, writer
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -168,6 +169,8 @@ async def github_hook(request: Request):
                 try:                                   # issues of board-led projects (github_mirror.py)
                     with core_db.transaction(c):
                         github_mirror.on_delivery(c, event, payload)
+                        if event == "issues":          # and tasks linked to issues (github_links.py)
+                            github_links.on_issue(c, payload)
                 except Exception:  # noqa: BLE001 - nor must the mirror
                     log.exception("github mirror failed for %s", event)
             return posted
@@ -376,3 +379,40 @@ def link_state(request: Request, url: str = Query(..., examples=["https://github
     registry = getattr(request.app.state.ctx, "registry", None)
     show = (registry.links("github", got["kind"]) if registry else None) or SHOW.get(got["kind"], ["state", "number"])
     return LinkState(**got, show=show)
+
+
+class OpenIssue(BaseModel):
+    repo: str | None = Field(None, description="owner/name; left out, the project's repo (its [project.github] "
+                                               "table, or a GitHub repo in the project's links)")
+
+
+class OpenIssueOut(BaseModel):
+    url: str
+    number: int
+    repo: str
+
+
+@router.post("/workspaces/{ws}/items/{item}/github-issue", response_model=OpenIssueOut, status_code=201,
+             tags=["github"])
+def open_github_issue(item: str, body: OpenIssue, w: Workspace = Depends(workspace), p=Depends(actor),
+                      c: sqlite3.Connection = Depends(conn)):
+    """Open on GitHub: the issue for one task, in its project's repo, linked to it. From then on,
+    closing either one closes the other (github_links.py); nothing else of the project is copied.
+    Needs the GitHub App installed on the repo's owner."""
+    writer(w, p)
+    it = item_row(c, w, item)
+    if it["level"] != "task":
+        raise ApiError(400, "invalid_request", "only a task gets its own issue")
+    repo = (body.repo or github_links.repo_for(c, it) or "").lower()
+    linked = [r for r in c.execute("SELECT url FROM item_links WHERE item_id = ? AND kind = 'link'", (it["id"],))
+              if (k := github_links.issue_of(r["url"])) and k[0] == repo]
+    if linked:
+        raise ApiError(409, "conflict", f"it's linked to {linked[0]['url']} already")
+    try:
+        made = github_links.open_issue(c, it, body.repo)
+    except github_mirror.SyncError as e:
+        raise (ApiError(409, "not_connected", str(e)) if "installed" in str(e) else
+               ApiError(400, "invalid_request", str(e))) from None
+    except github_app.GitHubError as e:
+        raise ApiError(502, "upstream", str(e)) from None
+    return OpenIssueOut(**made)

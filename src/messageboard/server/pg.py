@@ -909,6 +909,18 @@ CREATE TABLE IF NOT EXISTS mirror_polls (
     error text,
     PRIMARY KEY (project_id, tool)
 );
+CREATE TABLE IF NOT EXISTS github_issue_links (
+    item_id bigint NOT NULL,
+    workspace_id bigint NOT NULL,
+    repo text NOT NULL,
+    number bigint NOT NULL,
+    url text NOT NULL,
+    state text,
+    state_reason text,
+    seen text,
+    PRIMARY KEY (item_id, repo, number)
+);
+CREATE INDEX IF NOT EXISTS github_issue_links_issue ON github_issue_links(repo, number);
 CREATE TABLE IF NOT EXISTS github_deploys (
     repo text NOT NULL,
     track text NOT NULL,
