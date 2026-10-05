@@ -427,9 +427,9 @@ Results append to `bench/results/*.jsonl` (transcripts are git-ignored);
 | `upload.py` | upload throughput, through the server vs direct parts | `uv run python bench/upload.py --mb 100 --runs chunked direct:16:16` |
 | `media.py` | a cold screenful of thumbnails or posters | `uv run python bench/media.py --n 20 --role thumb` |
 | `downloads.py` | originals vs `?w=` renditions (hard-wired to production) | `MB_TOKEN=… uv run python bench/downloads.py --label X --query w=1280` |
-| `agents/harness.py` | woken agents: real `claude -p` runs on a seeded scratch board, 8 checked tasks | `uv run python bench/agents/harness.py --variants v3 --tasks all --reps 2 --round rN` |
+| `agents/harness.py` | woken agents: real `claude -p` runs on a seeded scratch board, 8 checked tasks and 5 coding tasks (`coding.py`) | `uv run python bench/agents/harness.py --variants v3 --tasks all --reps 2 --round rN` |
 | `agents/sessions.py` | ordinary sessions using the skill (swaps the installed skill while it runs) | `uv run python bench/agents/sessions.py --skills current --mcp-variant dyn` |
-| `agents/report.py` | summarises `agents.jsonl` | `uv run python bench/agents/report.py --round r5 --tasks` |
+| `agents/report.py` | summarises `agents.jsonl` (`--checks`: each check, variant against variant) | `uv run python bench/agents/report.py --round r5 --tasks` |
 
 `upload.py` uses `agent.toml`'s server and token, and `admin_token` to delete its blobs. The agent
 benches spend real Claude usage.

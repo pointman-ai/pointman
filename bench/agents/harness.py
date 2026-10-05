@@ -16,6 +16,10 @@ tasks.
 Results go to bench/results/agents.jsonl (one line per trial) and transcripts to
 bench/results/transcripts/. Nothing touches the real board: the agent gets
 --strict-mcp-config with the experiment server only.
+
+Core runs on Postgres only: the seed is a board in its own Postgres (made in a process of its own, so
+that Postgres is stopped before trials copy it), and each trial's copy runs its own. Coding tasks
+(coding.py) give the agent a small git repo as its folder, and their checks look at the repo too.
 """
 
 from __future__ import annotations
@@ -26,7 +30,6 @@ import os
 import re
 import shutil
 import socket
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -55,6 +58,7 @@ def seed(force: bool = False) -> dict:
     shutil.rmtree(SEED, ignore_errors=True)
     SEED.mkdir(parents=True)
     os.environ["MB_STORAGE"] = "local"
+    os.environ["MB_AGENT_REST"] = "1"    # the seed posts as agents with REST, as trials' setups do
     from fastapi.testclient import TestClient
 
     from messageboard.server import admin, db
@@ -117,10 +121,14 @@ def seed(force: bool = False) -> dict:
                     "width": 1920, "height": 1080, "duration": 612.4}], caption="Cut v7: tightened intro")
 
     channels = {c["name"]: c["id"] for c in web.get("/api/channels", headers=h("james")).json() if c.get("name")}
+    for name in ("scene", "understanding-jev"):   # publishing no longer makes a project's channel
+        if name not in channels:
+            channels[name] = web.post("/api/channels", json={"name": name}, headers=h("james")).json()["id"]
 
     def post(who, channel, body, reply_to=None):
         r = web.post(f"/api/channels/{channels[channel]}/messages", json={"body": body, "thread_id": reply_to},
                      headers=h(who))
+        assert r.status_code == 200, (who, channel, r.status_code, r.text)
         return r.json()["id"]
 
     post("james", "general", "Morning all. Today: finish the loft lighting and lock the JEV cut.")
@@ -155,6 +163,8 @@ class Ctx:
     data: Path
     seed: dict
     trig: dict = field(default_factory=dict)   # ids the setup created
+    repo: Path | None = None                    # coding tasks: the agent's folder, a git repo
+    events: list = field(default_factory=list)  # the agent's stream-json events, for checks
 
     def api(self, who: str) -> httpx.Client:
         return httpx.Client(base_url=self.base, timeout=30,
@@ -168,12 +178,15 @@ class Ctx:
         return self.api(who).post(f"/api/channels/{cid}/messages",
                                   json={"body": body, "thread_id": reply_to}).json()["id"]
 
-    def db(self) -> sqlite3.Connection:
-        c = sqlite3.connect(self.data / "board.db")
-        c.row_factory = sqlite3.Row
-        return c
+    def db(self):
+        """The trial's own Postgres (its `mb serve` started it): reached through the socket its
+        postmaster.pid names, so the harness doesn't start a second handle on it."""
+        from messageboard.server import pg
 
-    def posts_by(self, handle: str, after: int) -> list[sqlite3.Row]:
+        lines = (self.data / "postgres" / "postmaster.pid").read_text().splitlines()
+        return pg.connect(f"host={lines[4]} port={lines[3]} user=postgres dbname=mb")
+
+    def posts_by(self, handle: str, after: int) -> list:
         return self.db().execute("""SELECT m.*, c.name AS channel, c.kind AS channel_kind FROM messages m
                                     JOIN members a ON a.id = m.author_id JOIN channels c ON c.id = m.channel_id
                                     WHERE a.handle = ? AND m.id > ? AND m.deleted = 0 ORDER BY m.id""",
@@ -187,6 +200,7 @@ class Task:
     setup: Callable[[Ctx], None]
     checks: Callable[[Ctx, list], dict[str, bool]]
     note: str = ""
+    repo: Callable[[Path], None] | None = None   # makes the agent's folder (coding tasks)
 
 
 def _replies(posts, thread) -> list:
@@ -301,6 +315,11 @@ def t_summary():
 
 TASKS = {t.name: t for t in [t_pong(), t_asset_question(), t_handoff(), t_thanks(), t_options(), t_note(),
                              t_two_things(), t_summary()]}
+try:                    # coding tasks (thread 2484): the behaviours experiment
+    from coding import coding_tasks
+except ImportError:
+    from bench.agents.coding import coding_tasks
+TASKS.update(coding_tasks(Task, _replies))
 
 
 # ---------------------------------------------------------------- variants
@@ -320,6 +339,21 @@ def wake_prompt_v3(handle, items, threads=None):
     """What the production waker does now (prompt, context from the server, run start)."""
     from messageboard.agent.wake import prompt_v3
     return prompt_v3(handle, items, threads)
+
+
+def wake_prompt_v4(handle, items, threads=None):
+    """The production wake prompt (wake.prompt_v4)."""
+    from messageboard.agent.wake import prompt_v4
+    return prompt_v4(handle, items, threads)
+
+
+SKILL = Path(__file__).parent / "behaviors" / "mb-karpathy" / "SKILL.md"
+
+
+def wake_prompt_v5(handle, items, threads=None):
+    """v4 with the mb-karpathy behaviour (thread 2484): its rules, without their frontmatter."""
+    body = SKILL.read_text().split("---", 2)[2].strip()
+    return wake_prompt_v4(handle, items, threads) + "\n\n" + body + "\n"
 
 
 @dataclass
@@ -344,6 +378,9 @@ VARIANTS = {v.name: v for v in [
     Variant("v3-sonnet", prompt=wake_prompt_v3, flags=ALLOW, model="sonnet"),
     Variant("v3-dyn", prompt=wake_prompt_v3, flags=ALLOW, mcp_variant="dyn1"),   # r4: first text + directory
     Variant("v3-dyn2", prompt=wake_prompt_v3, flags=ALLOW, mcp_variant="dyn"),   # r5: v2 rules + directory
+    # behaviours (thread 2484): production's prompt, and it with the mb-karpathy rules
+    Variant("v4-sonnet", prompt=wake_prompt_v4, flags=ALLOW, model="sonnet"),
+    Variant("v5-sonnet", prompt=wake_prompt_v5, flags=ALLOW, model="sonnet"),
 ]}
 
 
@@ -366,6 +403,7 @@ def run_trial(task: Task, variant: Variant, rep: int, meta: dict) -> dict:
     # MB_AGENT_REST: the harness seeds and plays other agents with REST calls (the agent under test uses MCP)
     env = {**os.environ, "MB_STORAGE": "local", "MB_MCP_VARIANT": variant.mcp_variant, "PYTHONUNBUFFERED": "1",
            "MB_AGENT_REST": "1"}
+    env.pop("MB_DATABASE_URL", None)   # the trial's own Postgres, in its data folder
     server = subprocess.Popen([sys.executable, "-m", "messageboard.cli", "serve", "--port", str(port), "--host",
                                "127.0.0.1", "--data", str(data)], env=env, stdout=open(work / "server.log", "w"),
                               stderr=subprocess.STDOUT)
@@ -379,9 +417,14 @@ def run_trial(task: Task, variant: Variant, rep: int, meta: dict) -> dict:
                 time.sleep(0.1)
         ctx = Ctx(base, data, meta)
         top = ctx.db().execute("SELECT MAX(id) FROM messages").fetchone()[0]
+        agent_dir = work / "agent"
+        agent_dir.mkdir()
+        if task.repo:
+            task.repo(agent_dir)
+            ctx.repo = agent_dir
         task.setup(ctx)
         items = ctx.api("mac").get("/api/wake/pending").json().get(task.handle, [])
-        if variant.prompt is wake_prompt_v3:
+        if variant.prompt in (wake_prompt_v3, wake_prompt_v4, wake_prompt_v5):
             # exactly the waker: skip plain thanks, start the run (👀, takes the inbox), context from the server
             items = [i for i in items if not i.get("thanks")]
             if not items:
@@ -409,8 +452,6 @@ def run_trial(task: Task, variant: Variant, rep: int, meta: dict) -> dict:
         mcp = {"mcpServers": {"message-board": {"type": "http", "url": f"{base}/mcp",
                                                 "headers": {"Authorization": f"Bearer {meta['tokens'][task.handle]}"}}}}
         (work / "mcp.json").write_text(json.dumps(mcp))
-        agent_dir = work / "agent"
-        agent_dir.mkdir()
         cmd = [CLAUDE, "-p", prompt, "--output-format", "stream-json", "--verbose", "--permission-mode", "auto",
                "--max-budget-usd", "2", "--strict-mcp-config", "--mcp-config", str(work / "mcp.json"), *variant.flags]
         if variant.model:
@@ -431,8 +472,13 @@ def run_trial(task: Task, variant: Variant, rep: int, meta: dict) -> dict:
                     if c.get("type") == "tool_result" and "classifier" in json.dumps(c.get("content", ""))[:400]:
                         denied += 1
         result = next((e for e in events if e.get("type") == "result"), {})
+        ctx.events = events
         posts = ctx.posts_by(task.handle, top)
         checks = task.checks(ctx, posts)
+        if ctx.repo:    # what it changed, kept for reading the results (the repo goes with the trial)
+            subprocess.run(["git", "add", "-A"], cwd=ctx.repo, capture_output=True)
+            diff = subprocess.run(["git", "diff", "--no-color", "--cached", ctx.trig["base"]], cwd=ctx.repo, capture_output=True,
+                                  text=True).stdout
         tdir = RESULTS / "transcripts"
         tdir.mkdir(parents=True, exist_ok=True)
         tname = f"{time.strftime('%m%d-%H%M%S')}-{variant.name}-{task.name}-{rep}.jsonl"
@@ -443,7 +489,7 @@ def run_trial(task: Task, variant: Variant, rep: int, meta: dict) -> dict:
                 "cost": result.get("total_cost_usd"), "api_s": round((result.get("duration_api_ms") or 0) / 1000, 1),
                 "wall_s": round(wall, 1), "error": result.get("is_error"), "model": variant.model or "default",
                 "posts": [{"channel": p["channel"], "thread": p["thread_id"], "body": p["body"][:300]} for p in posts],
-                "transcript": tname}
+                "transcript": tname, **({"diff": diff[:20000]} if ctx.repo else {})}
     finally:
         server.terminate()
         server.wait(timeout=10)
@@ -462,8 +508,15 @@ def main():
     ap.add_argument("--reseed", action="store_true")
     ap.add_argument("--round", default="r1", help="label stored with each result")
     ap.add_argument("--out", default=str(RESULTS / "agents.jsonl"))
+    ap.add_argument("--seed-only", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
-    meta = seed(force=args.reseed)
+    os.environ.pop("MB_DATABASE_URL", None)   # the seed and each trial get their own Postgres
+    if args.seed_only:
+        seed(force=args.reseed)       # in a process of its own: its Postgres stops when it exits
+        return
+    if args.reseed or not (SEED / "seed.json").exists():
+        subprocess.run([sys.executable, __file__, "--seed-only", *(["--reseed"] if args.reseed else [])], check=True)
+    meta = seed()
     tasks = list(TASKS.values()) if args.tasks == ["all"] else [TASKS[t] for t in args.tasks]
     trials = [(t, VARIANTS[v], r) for r in range(args.reps) for v in args.variants for t in tasks]
     out = Path(args.out)
