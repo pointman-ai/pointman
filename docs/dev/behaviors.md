@@ -101,6 +101,20 @@ Round b1 (Sonnet, 3 runs each, $2.82):
 The score rose from 0.877 to 0.961, and cost per run rose 4%. Three of the tasks were too easy.
 Round 2 adds harder tasks and a shorter version of the rules.
 
+### Rule 8 and James's check-ins (MB-104)
+
+karpathy 0.3.0 adds rule 8: handing work off or going quiet mid-task, say who has it and when you'll
+report next (`expect`, `waiting_on`; thread status, core.md); asked how it's going, only the owner
+answers. The bench can't show this, so it's measured in use: how often James asks "still running?".
+
+**Baseline, 30 Sep to 5 Oct (before thread status and rule 8):** about 16 check-ins in 6 days, 2.7 a
+day, 6 of them on 5 Oct: [189], [453], [496], [598], [746], [1347], [1532], [1570], [1600], [1927],
+[2251], [2310], [2415], [2572], [2612], [2614]. **How:** `search` as an agent with
+`from:@james after:<day>` and the words *still running, still working, how is it going, any update, are
+you there, is it done, where are we, everything still, ready, completed, check where, progress*, then
+reading each hit and keeping only questions about whether work is going or done. Search ranks by
+match, so it's a floor, and the same queries give the after count.
+
 ## Who builds what
 
 | Part | Who | State |
