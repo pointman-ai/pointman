@@ -1,6 +1,5 @@
-"""The suite runs on SQLite by default. `pytest --postgres` (or MB_TEST_POSTGRES=1) runs the same
-tests against Postgres (docs/dev/postgres.md): each board a database of its own, made from a
-template with the schema, and dropped after its test.
+"""The suite runs on Postgres, as core does (docs/dev/postgres.md; SQLite went in thread 1808): each
+board a database of its own, made from a template with the schema, and dropped after its test.
 
 Postgres comes from pgserver (a pip package that bundles Postgres 16: nothing to install), in a
 cluster under the temp directory (MB_TEST_PGDATA moves it), or from a server you name with
@@ -17,15 +16,16 @@ ON_POSTGRES = False
 
 
 def pytest_addoption(parser):
-    parser.addoption("--postgres", action="store_true", help="run against Postgres instead of SQLite")
+    # core runs on Postgres only (thread 1808): the suite always does; --postgres is kept so older
+    # commands still work
+    parser.addoption("--postgres", action="store_true", help="(always on: core runs on Postgres only)")
 
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "sqlite_only: tests SQLite itself (its file, its upgrades); skipped on Postgres")
-    if config.getoption("--postgres") or os.environ.get("MB_TEST_POSTGRES") == "1":
-        global ON_POSTGRES
-        ON_POSTGRES = True
-        _Postgres.start()
+    global ON_POSTGRES
+    ON_POSTGRES = True
+    _Postgres.start()
 
 
 def pytest_collection_modifyitems(config, items):

@@ -2,6 +2,7 @@
 copies into it whole (`mb db migrate-to-postgres`). Runs with `pytest --postgres`."""
 
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -15,7 +16,12 @@ def sqlite_board(path, monkeypatch, fill=None):
     with monkeypatch.context() as m:
         m.setattr(db, "postgres_url_for", None)
         m.delenv("MB_DATABASE_URL", raising=False)
-        schema.create(path)          # what core makes on start (schema.py): the same tables on both
+        # core runs on Postgres only (thread 1808): an old board's SQLite file is made with core's
+        # SQLite code, still there to read such boards
+        m.setattr(db, "postgres", lambda: False)
+        m.setattr(db, "connect", lambda p: db.connect_sqlite(Path(p)))
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        schema.create(path)          # what core made on start (schema.py): the same tables on both
         if fill:
             conn = db.connect(path)
             fill(conn)

@@ -11,6 +11,7 @@ dependencies = [
     "httpx[http2]>=0.28.1",
     "mcp>=1.10",
     "pillow>=12.3.0",
+    "psycopg[binary]>=3.2",                # core's database: Postgres only (thread 1808)
     "pyjwt[crypto]>=2.15.0",
     "pyrage>=1.4.0",
     "qrcode>=8.2",
@@ -23,9 +24,14 @@ dependencies = [
 s3 = [
     "boto3>=1.43.103",
 ]
-# core on Postgres (MB_DATABASE_URL, docs/dev/postgres.md)
+# core on Postgres (MB_DATABASE_URL, docs/dev/postgres.md): psycopg is a core dependency now; kept so
+# installs that name the extra still work
 postgres = [
     "psycopg[binary]>=3.2",
+]
+# `mb serve` on a laptop with no MB_DATABASE_URL: core starts its own Postgres in the data folder
+local = [
+    "pgserver>=0.1.4",
 ]
 
 [project.scripts]

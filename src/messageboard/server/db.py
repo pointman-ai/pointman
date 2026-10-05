@@ -1,6 +1,6 @@
-"""The database: SQLite (the default), or Postgres when MB_DATABASE_URL is set (pg.py,
-docs/dev/postgres.md). One connection per request; on SQLite, WAL lets the agent's uploads and the
-phone's reads run side by side.
+"""The database: Postgres (pg.py, docs/dev/postgres.md), at MB_DATABASE_URL, or one core starts in
+its data folder when that isn't set (a laptop: pgserver, the `local` extra). SQLite is read only to
+move an old board across (pgcopy.py). One connection per request.
 
 Two halves: the board (members, channels, messages, mentions, reactions) and
 the dailies (projects, assets, versions, files, notes) that messages attach.
@@ -417,26 +417,48 @@ CREATE TABLE IF NOT EXISTS push_devices (
 postgres_url_for: Callable[[Path], str] | None = None
 
 
-def postgres_url(path: Path | None = None) -> str | None:
-    """The Postgres database core uses (MB_DATABASE_URL), or None: SQLite, the file at `path`."""
+_embedded: dict[str, str] = {}
+
+
+def _embedded_url(path: Path) -> str:
+    """No MB_DATABASE_URL: core's own Postgres in the board's data folder (`postgres/` beside where
+    board.db was), started on first use and stopped when core exits."""
+    data = Path(path).expanduser().resolve().parent / "postgres"
+    if str(data) not in _embedded:
+        try:
+            import pgserver
+        except ImportError:
+            raise RuntimeError("core runs on Postgres: set MB_DATABASE_URL, or install the `local` extra "
+                               "(pgserver) so core starts its own in the data folder") from None
+        import psycopg
+
+        data.mkdir(parents=True, exist_ok=True)
+        admin = pgserver.get_server(str(data), cleanup_mode="stop").get_uri()
+        with psycopg.connect(admin, autocommit=True) as a:
+            if not a.execute("SELECT 1 FROM pg_database WHERE datname = 'mb'").fetchone():
+                a.execute('CREATE DATABASE "mb"')
+        _embedded[str(data)] = psycopg.conninfo.make_conninfo(admin, dbname="mb")
+    return _embedded[str(data)]
+
+
+def postgres_url(path: Path | None = None) -> str:
+    """The Postgres database core uses: MB_DATABASE_URL, else its own in the data folder."""
     if postgres_url_for is not None:
         return postgres_url_for(Path(path) if path is not None else Path("board.db"))
-    return env("DATABASE_URL") or None
+    return env("DATABASE_URL") or _embedded_url(Path(path) if path is not None else Path("board.db"))
 
 
 def postgres() -> bool:
-    """Whether core's database is Postgres (the SQL functions below give its SQL)."""
-    return postgres_url_for is not None or bool(env("DATABASE_URL"))
+    """Core's database is Postgres (thread 1808): kept for the SQL helpers below until they're one."""
+    return True
 
 
 def connect(path: Path):
-    """The board's database: a sqlite3.Connection, or on Postgres a pg.Connection that behaves like
-    one (execute, rows by name and position, autocommit, transaction())."""
-    if url := postgres_url(path):
-        from . import pg
+    """The board's database: a pg.Connection that behaves like sqlite3's (execute, rows by name and
+    position, autocommit, transaction()). `path` names the board (its data folder)."""
+    from . import pg
 
-        return pg.connect(url)
-    return connect_sqlite(path)
+    return pg.connect(postgres_url(path))
 
 
 def connect_sqlite(path: Path) -> sqlite3.Connection:

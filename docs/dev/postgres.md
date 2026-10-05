@@ -1,12 +1,14 @@
 # Core on Postgres
 
-**Status:** ported on branch `postgres-port`, not merged, not deployed; production stays on SQLite ·
-**Decision:** "Postgres everywhere" for the new architecture (thread 868) · **Built by:** a helper
-agent for shipwright, after the measurements in `bench/postgres/README.md`
+**Status:** core runs on Postgres only (thread 1808). Production moved on 5 Oct 2026 (91cb5c3); SQLite
+is read only to bring an old board across (`pgcopy.py`). **Decision:** "Postgres everywhere" (thread
+868), then "can we avoid sqlite" (James, 1808 [1944]).
 
-Core runs on SQLite (the default, unchanged) or on Postgres, from one code path. Set
-`MB_DATABASE_URL=postgresql://...` and every `db.connect()` is a Postgres connection; leave it unset
-and nothing changes. The whole test suite passes on both (`pytest` and `pytest --postgres`).
+Every `db.connect()` is a Postgres connection: `MB_DATABASE_URL` when it's set (production), else a
+Postgres core starts in its data folder (`postgres/`, with the `local` extra's pgserver: nothing to
+install system-wide) and stops when it exits. A board still in `board.db` there comes across on that
+first start, checked row for row (`pgcopy.adopt`). The test suite runs on Postgres (`pytest`;
+`--postgres` is still accepted).
 
 No SQL is translated at run time. Statements are written once in the SQL both databases take; the
 few real differences sit behind small functions in `db.py`, with the Postgres side in `pg.py`.
@@ -14,7 +16,7 @@ few real differences sit behind small functions in `db.py`, with the Postgres si
 ## Running core on Postgres
 
 ```bash
-uv sync --extra postgres                      # psycopg 3 (a binary wheel; nothing system-wide)
+uv sync                                       # psycopg 3 is a core dependency (a binary wheel)
 createdb --template=template0 --encoding=UTF8 --lc-collate=C --lc-ctype=C.UTF-8 board
 MB_DATABASE_URL=postgresql://board@db.internal/board mb serve
 ```
