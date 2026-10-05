@@ -56,8 +56,6 @@ struct BoardSplitView: View {
     @State private var keyMap = false
     @FocusState private var searchFocused: Bool
     @State private var columns = NavigationSplitViewVisibility.all
-    @AppStorage(PaneStyle.key) private var paneStyleRaw = PaneStyle.flat.rawValue
-    private var paneStyle: PaneStyle { PaneStyle(rawValue: paneStyleRaw) ?? .flat }
     @State private var fold = SidebarFold()
     /// the columns showing before a page filled the window, to go back to
     @State private var columnsBeforePage: NavigationSplitViewVisibility?
@@ -173,7 +171,7 @@ struct BoardSplitView: View {
                     }
                 }
             }
-            .paneBackdrop(paneStyle)                  // MB-76: flat until James picks sky or scene
+            .paneBackdrop()                           // MB-76: the theme's scene with Background on, else its sky
             .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 420)
         } detail: {
             NavigationStack(path: $nav.detailPath) {
