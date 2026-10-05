@@ -47,6 +47,9 @@ struct TelemetryView: View {
             .padding()
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         }
+        #if os(iOS)
+        .lookSky()                                  // the theme's sky, as the iPhone's other screens
+        #endif
         .navigationTitle("Telemetry")
         .overlay { if loading && panels.isEmpty { ProgressView() } }
         .refreshable { await load() }

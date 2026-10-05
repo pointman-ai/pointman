@@ -45,28 +45,32 @@ struct ChartCard: View {
             ChartView(spec: spec, height: height)
         }
         .padding(12)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+        .background(LookSurface(), in: RoundedRectangle(cornerRadius: 12))        // on the theme's surface
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(LookEdge(), lineWidth: 0.5))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(spec.description ?? spec.title)
     }
 }
 
-// MARK: - colours: the spec names roles, the theme picks hues
+// MARK: - colours: the spec names roles, the theme picks hues (James, thread 649 [2246])
 
 enum ChartTheme {
-    static let categorical: [Color] = [.blue, .orange, .teal, .pink, .purple, .yellow, .mint, .brown]
+    /// The theme's series hues, its accent first (Looks.swift, Hues.series).
+    static var categorical: [Color] { ActiveLook.shared.hues.series }
 
+    /// Positive in the theme's done, negative in its alert.
     static func valence(_ v: String?) -> Color? {
         switch v {
-        case "positive": return .green
-        case "negative": return .red
+        case "positive": return Tone.done
+        case "negative": return Tone.needsYou
         default: return nil
         }
     }
 
     /// The series (or slice) names in order, and a colour for each: its valence, else the palette's next hue.
     static func scale(_ spec: ChartSpec, names: [String]) -> (domain: [String], range: [Color]) {
-        guard !names.isEmpty else { return ([""], [.accentColor]) }
+        guard !names.isEmpty else { return ([""], [Tone.new]) }
+        let categorical = self.categorical
         return (names, names.enumerated().map { i, n in valence(spec.valence?[n]) ?? categorical[i % categorical.count] })
     }
 
@@ -203,7 +207,7 @@ struct XYChart<X: ChartAxisValue, Y: ChartAxisValue>: View {
     }
 
     private func color(_ p: ChartPoint<X, Y>) -> Color {
-        ChartTheme.valence(p.name.flatMap { spec.valence?[$0] }) ?? .accentColor
+        ChartTheme.valence(p.name.flatMap { spec.valence?[$0] }) ?? Tone.new
     }
 
     @ChartContentBuilder private func mark(_ p: ChartPoint<X, Y>) -> some ChartContent {
@@ -355,8 +359,8 @@ struct HeatmapChart: View {
             guard let xi, let yi, let zi, let v = row[zi].double, row[xi] != .null, row[yi] != .null else { return nil }
             return Cell(id: i, x: ChartFormat.cell(row[xi], e.x), y: ChartFormat.cell(row[yi], e.y), value: v)
         }
-        let colors: [Color] = spec.palette == "diverging" ? [.blue, Color.secondary.opacity(0.15), .red]
-            : [Color.accentColor.opacity(0.12), .accentColor]
+        let colors: [Color] = spec.palette == "diverging" ? [Tone.new, Color.secondary.opacity(0.15), Tone.needsYou]
+            : [Tone.new.opacity(0.12), Tone.new]
         Chart(cells) { c in
             RectangleMark(x: .value(e.x?.title ?? "x", c.x), y: .value(e.y?.title ?? "y", c.y),
                           width: .ratio(0.94), height: .ratio(0.9))
