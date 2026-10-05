@@ -84,7 +84,9 @@ struct TodayState: Equatable {
     }
 }
 
-/// One of Today's rings: a big number, a ring filled by how much, a name and a line.
+/// One of Today's rings: a big number, a ring filled by how much, a name and a line. Sized from the
+/// width it gets, up to its own (MB-192: three at a fixed 92 pt touched in the Mac's middle pane), its
+/// line drawn inside that width so the gap between rings never closes.
 struct TodayRing: View {
     let value: Int
     var of: Int? = nil
@@ -95,17 +97,18 @@ struct TodayRing: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        VStack(spacing: Space.s) {
+        VStack(spacing: Space.xs) {
             ZStack {
-                Circle().stroke(LookTrack(), lineWidth: 7)
-                Circle().trim(from: 0, to: max(0.001, min(1, fill)))
-                    .stroke(tone, style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                Circle().strokeBorder(LookTrack(), lineWidth: Self.line)
+                Circle().inset(by: Self.line / 2).trim(from: 0, to: max(0.001, min(1, fill)))
+                    .stroke(tone, style: StrokeStyle(lineWidth: Self.line, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                 (Text("\(value)") + Text(of.map { "/\($0)" } ?? "").font(.system(.title3, design: .rounded)).foregroundStyle(.secondary))
                     .font(.system(size: 40, weight: .light, design: .rounded).monospacedDigit())
-                    .minimumScaleFactor(0.5).lineLimit(1).padding(Space.m)
+                    .minimumScaleFactor(0.5).lineLimit(1).padding(Space.m + Self.line / 2)
             }
-            .frame(width: ringSize, height: ringSize)
+            .aspectRatio(1, contentMode: .fit)
+            .frame(maxWidth: ringSize)
             VStack(spacing: 2) {
                 Text(title).font(.subheadline.weight(.semibold)).multilineTextAlignment(.center)
                 Text(detail).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -116,7 +119,9 @@ struct TodayRing: View {
         .accessibilityLabel("\(title): \(value)\(of.map { " of \($0)" } ?? ""), \(detail)")
     }
 
-    private var ringSize: CGFloat { typeSize.isAccessibilitySize ? 120 : 92 }
+    static let line: CGFloat = 7
+    /// across the ring's outer edge at most: a 92 pt circle and its line, as on the iPhone
+    private var ringSize: CGFloat { (typeSize.isAccessibilitySize ? 120 : 92) + Self.line }
 }
 
 struct TodayView: View {
@@ -255,7 +260,7 @@ struct TodayContent: View {
     }
 
     @ViewBuilder private var rings: some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: Space.l)) : AnyLayout(HStackLayout(alignment: .top))
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: Space.l)) : AnyLayout(HStackLayout(alignment: .top, spacing: Space.l))
         layout {
             Button { ring(.needsYou) } label: {
                 TodayRing(value: state.needs.count, fill: state.needs.isEmpty ? 0 : min(1, Double(state.needs.count) / 3),
