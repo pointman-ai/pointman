@@ -40,7 +40,7 @@ enum Pairing {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONSerialization.data(withJSONObject: ["code": code, "name": name])
-        let (data, response) = try await API.session.data(for: req)
+        let (data, response) = try await Wire.shared.data(for: req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         guard (200..<300).contains(status), let token = body?["token"] as? String else {

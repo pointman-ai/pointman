@@ -45,27 +45,22 @@ struct BoardV1 {
     init(base: URL, token: String, transport: (any ClientTransport)? = nil) {
         self.token = token
         client = Client(serverURL: base.appending(path: "v1"),
-                        transport: transport ?? H3Transport(session: API.session),
+                        transport: transport ?? H3Transport(wire: .shared),
                         middlewares: [Bearer(token: token), Moved(base: base), CoreReasons(), Pace()])
     }
 
     init(_ api: API) { self.init(base: api.baseURL, token: api.token) }
 
-    /// For long polls (`events`): a session whose requests may wait longer than the app's usual
-    /// 20 s, since core holds the request open until something happens.
+    /// For long polls (`events`): requests that may wait as long as core holds them open, until
+    /// something happens. Silence 5 s past that is a dead connection: asked again on a new one
+    /// (MB-223), not left to wait 70 s as before.
     static func following(_ api: API) -> BoardV1 {
-        BoardV1(base: api.baseURL, token: api.token, transport: H3Transport(session: longPoll))
+        BoardV1(base: api.baseURL, token: api.token, transport: H3Transport(wire: longPoll))
     }
 
     static let maxWait = 50.0
 
-    private static let longPoll: URLSession = {
-        let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = maxWait + 20
-        config.waitsForConnectivity = false
-        config.urlCache = nil
-        return URLSession(configuration: config)
-    }()
+    static let longPoll = Wire(timeout: maxWait + 5, reads: nil)
 
     // MARK: you
 
@@ -456,7 +451,8 @@ struct Pace: ClientMiddleware {
 /// [3078]). URLSession falls back to HTTP/2 where UDP is blocked. URLSessionTransport builds its own
 /// URLRequest, with no way to set that, so this is the same thing with it set.
 struct H3Transport: ClientTransport {
-    let session: URLSession
+    /// its sessions, replaced when a connection dies, and how long a request waits (Wire, MB-223)
+    let wire: Wire
 
     func send(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String) async throws -> (HTTPResponse, HTTPBody?) {
         var base = baseURL.absoluteString
@@ -467,7 +463,7 @@ struct H3Transport: ClientTransport {
         for field in request.headerFields { req.addValue(field.value, forHTTPHeaderField: field.name.canonicalName) }
         req.assumesHTTP3Capable = true
         if let body { req.httpBody = try await Data(collecting: body, upTo: 64 * 1024 * 1024) }
-        let (data, answer) = try await session.data(for: req)
+        let (data, answer) = try await wire.data(for: req)
         guard let http = answer as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         var fields = HTTPFields()
         for (key, value) in http.allHeaderFields {

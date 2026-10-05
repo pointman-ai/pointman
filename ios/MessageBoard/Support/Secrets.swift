@@ -126,7 +126,7 @@ enum VaultWrite {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(UUID().uuidString, forHTTPHeaderField: "Idempotency-Key")
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await API.session.data(for: req)
+        let (data, response) = try await Wire.shared.data(for: req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             if status == 404 || status == 405 { throw Problem("This board can't take secrets from the app yet.") }

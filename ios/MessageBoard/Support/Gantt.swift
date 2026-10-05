@@ -345,7 +345,7 @@ extension BoardV1 {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("\(revision)", forHTTPHeaderField: "If-Match")
         request.httpBody = try JSONSerialization.data(withJSONObject: days.mapValues { day -> Any in day.map { $0 as Any } ?? NSNull() })
-        let (data, response) = try await API.session.data(for: request)
+        let (data, response) = try await Wire.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else {
             struct Envelope: Decodable { struct E: Decodable { let code: String; let message: String }; let error: E }

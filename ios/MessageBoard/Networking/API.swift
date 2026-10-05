@@ -29,13 +29,8 @@ struct API {
     let baseURL: URL
     let token: String
 
-    static let session: URLSession = {
-        let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 20
-        config.waitsForConnectivity = false
-        config.urlCache = nil
-        return URLSession(configuration: config)
-    }()
+    /// The session most requests go on now: Wire replaces it when its connection dies (MB-223).
+    static var session: URLSession { Wire.shared.session }
 
     static let decoder: JSONDecoder = {
         let d = JSONDecoder()
@@ -592,7 +587,7 @@ struct API {
 
     /// The response's body, once it's known to be a success.
     private func fetch(_ req: URLRequest) async throws -> Data {
-        let (data, response) = try await API.session.data(for: req)
+        let (data, response) = try await Wire.shared.data(for: req)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         // the old server answers everything with the board's new address (see `mb serve --moved-to`)
         if let moved = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-MB-Moved-To"),
@@ -606,6 +601,90 @@ struct API {
             throw APIError.http(code, error?["message"] as? String ?? String(data: data, encoding: .utf8) ?? "")
         }
         return data
+    }
+}
+
+/// A dead connection, noticed in seconds (MB-223; thread 1018 [3147]-[3148]). Something on James's
+/// route, most likely his ISP's shared NAT, drops one connection at a time without a word, and the
+/// app's requests waited on it for the full 20 s, many together, since HTTP/2 and HTTP/3 carry them
+/// all on one connection. So:
+/// - a read gives up after 5 s of silence (writes keep 20 s: core can take longer to answer them);
+/// - a read, or a write with an Idempotency-Key (core answers a repeat with its first answer), is
+///   asked again once, on a new session, since the old one could hand back the same dead
+///   connection, and over HTTP/2, since twice it was the HTTP/3 flow that died;
+/// - the session that held the dead connection is retired, so the requests after it don't queue
+///   on it too.
+/// Long polls have a Wire of their own, whose wait is core's plus 5 s (BoardV1.longPoll).
+final class Wire: @unchecked Sendable {
+    static let shared = Wire()
+    /// silence on a read before its connection counts as dead
+    static let readTimeout: TimeInterval = 5
+
+    /// a request's own wait, when it has none: writes, downloads, and this Wire's reads if `reads` is nil
+    let timeout: TimeInterval
+    /// how long a read waits for a word (nil: `timeout`, as a long poll does)
+    let reads: TimeInterval?
+    /// changes to each session's configuration (tests: a stub network)
+    private let configure: @Sendable (URLSessionConfiguration) -> Void
+    private let lock = NSLock()
+    private var current: URLSession!
+
+    init(timeout: TimeInterval = 20, reads: TimeInterval? = Wire.readTimeout,
+         configure: @escaping @Sendable (URLSessionConfiguration) -> Void = { _ in }) {
+        self.timeout = timeout
+        self.reads = reads
+        self.configure = configure
+        current = makeSession()
+    }
+
+    private func makeSession() -> URLSession {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = timeout
+        config.waitsForConnectivity = false
+        config.urlCache = nil
+        configure(config)
+        return URLSession(configuration: config)
+    }
+
+    var session: URLSession { lock.withLock { current } }
+
+    /// `failed` held a dead connection: from now on requests go on a new session (once per session,
+    /// however many of its requests notice). The old one finishes what it has and is let go.
+    func retire(_ failed: URLSession) -> URLSession {
+        lock.withLock {
+            if current === failed {
+                current = makeSession()
+                failed.finishTasksAndInvalidate()
+            }
+            return current
+        }
+    }
+
+    static func deadConnection(_ error: Error) -> Bool {
+        guard let e = error as? URLError else { return false }
+        return [.timedOut, .networkConnectionLost, .secureConnectionFailed].contains(e.code)
+    }
+
+    /// May this request be asked again: a read, or a write core answers once per key.
+    static func repeatable(_ req: URLRequest) -> Bool {
+        ["GET", "HEAD"].contains(req.httpMethod ?? "GET") || req.value(forHTTPHeaderField: "Idempotency-Key") != nil
+    }
+
+    /// The request's answer; if its connection died, asked again once on a new connection over HTTP/2.
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        var req = request
+        if ["GET", "HEAD"].contains(req.httpMethod ?? "GET"), let reads { req.timeoutInterval = reads }
+        else if req.timeoutInterval == 60 { req.timeoutInterval = timeout }    // URLRequest's own default: this Wire's
+        let first = session
+        do {
+            return try await first.data(for: req)
+        } catch where Wire.deadConnection(error) {
+            let fresh = retire(first)
+            guard Wire.repeatable(req) else { throw error }
+            var again = req
+            again.assumesHTTP3Capable = false
+            return try await fresh.data(for: again)
+        }
     }
 }
 

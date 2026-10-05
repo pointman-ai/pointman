@@ -43,3 +43,82 @@ final class UploadTests: XCTestCase {
         XCTAssertEqual(sha, sha256Hex(data))
     }
 }
+
+/// MB-223 (thread 1018 [3148]): a connection that goes silent is given up on in seconds, and the
+/// request is asked again once, on a new session (a new connection) over HTTP/2.
+final class WireTests: XCTestCase {
+    /// A network where the first request to each path never answers (a connection the ISP dropped)
+    /// and later ones do. It notes each request, and whether it said HTTP/3 was fine.
+    final class Silent: URLProtocol, @unchecked Sendable {
+        nonisolated(unsafe) static var seen: [(path: String, h3: Bool)] = []
+        static let lock = NSLock()
+
+        override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "wire.test" }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+        override func startLoading() {
+            let path = request.url?.path ?? ""
+            let first: Bool = Self.lock.withLock {
+                let first = !Self.seen.contains { $0.path == path }
+                Self.seen.append((path, request.assumesHTTP3Capable))
+                return first
+            }
+            if first || path.hasPrefix("/write-no-key") { return }   // silence: a dropped connection
+            let answer = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/2", headerFields: nil)!
+            client?.urlProtocol(self, didReceive: answer, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data("ok".utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        }
+
+        override func stopLoading() {}
+    }
+
+    override func setUp() { Silent.lock.withLock { Silent.seen = [] } }
+
+    private func wire() -> Wire {
+        Wire(timeout: 1, reads: 0.5) { $0.protocolClasses = [Silent.self] }
+    }
+
+    func testASilentReadIsAskedAgainOnANewConnectionOverHTTP2() async throws {
+        let wire = wire()
+        let first = wire.session
+        var req = URLRequest(url: URL(string: "https://wire.test/read")!)
+        req.assumesHTTP3Capable = true
+        let started = Date()
+        let (data, _) = try await wire.data(for: req)
+        XCTAssertEqual(String(data: data, encoding: .utf8), "ok")
+        XCTAssertLessThan(Date().timeIntervalSince(started), 3, "half a second of silence, then the retry")
+        let seen = Silent.lock.withLock { Silent.seen }
+        XCTAssertEqual(seen.map(\.path), ["/read", "/read"])
+        XCTAssertEqual(seen.map(\.h3), [true, false], "the retry goes over HTTP/2")
+        XCTAssertFalse(wire.session === first, "the session with the dead connection is retired")
+    }
+
+    func testAWriteWithAKeyIsAskedAgainAndOneWithoutIsNot() async throws {
+        let wire = wire()
+        var keyed = URLRequest(url: URL(string: "https://wire.test/write-key")!)
+        keyed.httpMethod = "POST"
+        keyed.setValue("k-1", forHTTPHeaderField: "Idempotency-Key")
+        _ = try await wire.data(for: keyed)                        // core answers a repeat once per key
+
+        var plain = URLRequest(url: URL(string: "https://wire.test/write-no-key")!)
+        plain.httpMethod = "POST"
+        do {
+            _ = try await wire.data(for: plain)
+            XCTFail("a write without a key isn't asked again")
+        } catch {
+            XCTAssertTrue(Wire.deadConnection(error))
+        }
+        let paths = Silent.lock.withLock { Silent.seen.map(\.path) }
+        XCTAssertEqual(paths.filter { $0 == "/write-key" }.count, 2)
+        XCTAssertEqual(paths.filter { $0 == "/write-no-key" }.count, 1)
+    }
+
+    func testWhatCountsAsADeadConnection() {
+        XCTAssertTrue(Wire.deadConnection(URLError(.timedOut)))
+        XCTAssertTrue(Wire.deadConnection(URLError(.networkConnectionLost)))
+        XCTAssertFalse(Wire.deadConnection(URLError(.notConnectedToInternet)), "offline: a new connection won't help")
+        XCTAssertFalse(Wire.deadConnection(URLError(.cancelled)))
+        XCTAssertEqual(BoardV1.longPoll.timeout, BoardV1.maxWait + 5)
+    }
+}
