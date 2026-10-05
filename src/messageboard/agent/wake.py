@@ -995,6 +995,7 @@ class Waker:
         """A resident agent: its session for this thread, in herdr through the node. One that's open
         gets the new posts typed in; otherwise it's started (or resumed) with the prompt as its first
         message. False when the node can't: then it's woken the old way."""
+        account = None
         try:
             state = node_op("session.status", handle=agent.handle, thread=root, timeout=10).get("state")
             if state in ("working", "idle", "blocked"):
@@ -1016,8 +1017,16 @@ class Waker:
                     argv += ["--model", model]
                 # herdr's panes start with a bare PATH: give the session the waker's, with ~/.local/bin (mb, mb-node)
                 path = f"{Path.home() / '.local/bin'}:{os.environ.get('PATH', '/usr/bin:/bin')}"
+                env = {"MB_RUN_ID": str(run["id"]), "PATH": path}
+                # the account it starts on (rota, MB-165): kept for the session's life, since an open
+                # session can't change its login. The node passes env in an owner-only launch file
+                if self.run_hooks is not None:
+                    got = self.run_hooks.prepare_session({"run": run["id"], "handle": agent.handle, "client": "claude",
+                                                         "folder": str(agent.dir), "model": model})
+                    env.update(got["env"])
+                    account = got["account"]
                 node_op("session.start", handle=agent.handle, thread=root, folder=str(agent.dir), argv=argv,
-                        env={"MB_RUN_ID": str(run["id"]), "PATH": path}, label=f"@{agent.handle} · #{root}", timeout=90)
+                        env=env, label=f"@{agent.handle} · #{root}", timeout=90)
                 kind = "resumed" if existing else "new"
         except NodeError as e:
             log.warning("wake: @%s is resident, but %s: waking it the old way", agent.handle, e)
@@ -1026,7 +1035,8 @@ class Waker:
         self._save_resident()
         self.runs[agent.handle] = Running(run["id"], agent.handle, 0, time.time(), "", "", trigger["channel_id"], root,
                                           None, session_id, "claude", False,
-                                          self._cost_total(session_id) if existing else 0.0, resident=True)
+                                          self._cost_total(session_id) if existing else 0.0, resident=True,
+                                          account=account)
         self._persist()
         log.info("wake: @%s's resident session for thread %s (%s) has message %s (run %s)", agent.handle, root, kind,
                  trigger["id"], run["id"])

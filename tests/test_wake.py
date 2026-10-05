@@ -809,6 +809,39 @@ def test_a_resident_agent_lives_in_a_session_the_node_keeps(world, monkeypatch):
     assert (tmp / "calls.log").exists()                                            # claude -p, as before
 
 
+def test_a_resident_session_starts_on_the_account_rota_picks(world, monkeypatch):
+    """MB-165: a resident session asks the node's session extensions (rota) for its account, as a woken
+    run does, and keeps it for its life; posts typed into it later don't ask again."""
+    http, james, waker, tmp, cfg_path = world["http"], world["james"], world["waker"], world["tmp"], world["cfg"]
+    node = FakeNode()
+    monkeypatch.setattr(wake, "NODE_SOCKET", node.path)
+    monkeypatch.setattr(wake, "node_command", lambda: "/usr/local/bin/mb-node")
+    monkeypatch.setattr(wake, "MCP_DIR", tmp / "mcp")
+    monkeypatch.setattr(wake, "_read_claude_json", lambda path=None: {"mcpServers": {}})
+    asked = []
+    waker.run_hooks = types.SimpleNamespace(
+        prepare_session=lambda info: asked.append(info) or {"env": {"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-w"},
+                                                            "account": "work"},
+        session_ended=lambda info: asked.append(("ended", info)))
+    cfg = wake.load(cfg_path)
+    cfg.agents[0].resident = True
+    wake.save(cfg, cfg_path)
+    ch = general(http, james)
+    root = http.post(f"/api/channels/{ch}/messages", json={"body": "@scene relight the loft"}, headers=james).json()["id"]
+    waker.tick()
+    s = node.sessions[("scene", root)]
+    assert s["env"]["CLAUDE_CODE_OAUTH_TOKEN"] == "sk-ant-oat01-w" and s["env"]["MB_RUN_ID"]
+    assert waker.runs["scene"].account == "work" and asked[0]["client"] == "claude"
+    assert "sk-ant-oat01-w" not in json.dumps(s["argv"])                 # never on a command line
+    s["state"] = "idle"
+    waker.tick()
+    waker.tick()
+    http.post(f"/api/channels/{ch}/messages", json={"body": "@scene warmer", "thread_id": root}, headers=james)
+    waker.tick()                       # typed into the open session: no new account asked for
+    assert len(asked) == 1
+    node.close()
+
+
 def test_open_sessions_go_after_claude_code_is_updated(world, monkeypatch):
     """Node health (MB-47): a resident session keeps the Claude Code it started with, so after an update
     the open, idle ones are put away at the next tick, and the next post resumes each on the new one.
