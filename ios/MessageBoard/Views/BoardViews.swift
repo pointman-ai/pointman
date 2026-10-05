@@ -653,6 +653,7 @@ struct ThreadView: View {
         }
         .task { Perf.start("thread"); showCached(); await load() }
         .keepsDraft($text, place: "thread-\(threadId)")      // what you were writing, back when you return (649 [2420])
+        .keepsDraftFiles($pending, place: "thread-\(threadId)")
         // only while on screen: loading marks it read, which a covered thread mustn't do
         .onChange(of: thread.map { model.channelRevs[$0.channelId] }) { _, _ in if onScreen { Task { await load() } } }
         .onChange(of: model.arrived[threadId]) { _, arrived in      // shown at once; the reload fills in the rest
@@ -993,6 +994,7 @@ struct NewThreadSheet: View {
             .onAppear { titleFocused = true }
             .keepsDraft($title, place: "new-thread-title")
             .keepsDraft($text, place: "new-thread-text")
+            .keepsDraftFiles($pending, place: "new-thread-text")
             .onChange(of: title) { _, _ in error = nil }
             .onChange(of: text) { _, _ in error = nil }
         }
@@ -1009,6 +1011,7 @@ struct NewThreadSheet: View {
                                               body: text.trimmingCharacters(in: .whitespacesAndNewlines), attachments: atts)
             title = ""                                        // posted: its drafts go
             text = ""
+            pending = []
             await model.refreshBoard()
             dismiss()
             model.open(.thread(t.id), in: .board)

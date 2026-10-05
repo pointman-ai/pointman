@@ -103,6 +103,8 @@ final class AppModel {
     let upkeep = UpkeepModel()
     /// others' new posts as they arrive on API v1's events, by thread (Support/LivePosts.swift)
     var arrived: [Int: [Message]] = [:]
+    /// files added to a draft, by its place, while you're elsewhere (Support/Drafts.swift, MB-179)
+    @ObservationIgnored var draftFiles: [String: [PendingUpload]] = [:]
     /// what's going on in a thread as `thread.status` events say, by thread (Support/ThreadStatus.swift)
     var threadStatus: [Int: [StatusLine]] = [:]
     /// who's in a thread as `thread.present` events say, by thread

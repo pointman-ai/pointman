@@ -97,6 +97,7 @@ struct NewThreadSheet: View {
         }
         .keepsDraft($title, place: "new-thread-title")
         .keepsDraft($text, place: "new-thread-text")
+        .keepsDraftFiles($pending, place: "new-thread-text")
     }
 
     private func post() async {
@@ -110,6 +111,7 @@ struct NewThreadSheet: View {
                                               body: text.trimmingCharacters(in: .whitespacesAndNewlines), attachments: atts)
             title = ""                                        // posted: its drafts go
             text = ""
+            pending = []
             await model.refreshBoard()
             dismiss()
             nav.sidebar = .channel(channelId)

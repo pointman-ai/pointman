@@ -148,6 +148,7 @@ struct ThreadView: View {
                         }
                     }
                     .keepsDraft($text, place: "thread-\(threadId)")  // what you were writing, back when you return (649 [2420])
+                    .keepsDraftFiles($pending, place: "thread-\(threadId)")
                 }
             }
         }

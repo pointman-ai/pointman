@@ -39,6 +39,27 @@ extension View {
     func keepsDraft(_ text: Binding<String>, place: String) -> some View {
         modifier(KeepsDraft(text: text, place: place))
     }
+
+    /// The files added to this place's draft (pasted, dropped or picked) stay with it while you're
+    /// elsewhere in the app, still uploading (James, thread 649 [2809]; MB-179). They're kept in
+    /// memory (AppModel.draftFiles), so quitting the app lets them go; the words stay.
+    func keepsDraftFiles(_ pending: Binding<[PendingUpload]>, place: String) -> some View {
+        modifier(KeepsDraftFiles(pending: pending, place: place))
+    }
+}
+
+private struct KeepsDraftFiles: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Binding var pending: [PendingUpload]
+    let place: String
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: place) {
+                if pending.isEmpty, let kept = model.draftFiles[place], !kept.isEmpty { pending = kept }
+            }
+            .onChange(of: pending.map(\.id)) { _, ids in model.draftFiles[place] = ids.isEmpty ? nil : pending }
+    }
 }
 
 private struct KeepsDraft: ViewModifier {
