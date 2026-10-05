@@ -201,6 +201,14 @@ final class MessageBoardUITests: XCTestCase {
     /// A card's view (thread 2141, the mix): what it is on top, then its thread as the comments with
     /// the moves among them; and a card nobody has commented on yet. Seed MB-11 with
     /// /tmp/mb-v1test/seed_card.py.
+    /// Today's Done today (MB-27): results however they start, and tasks closed today.
+    func testDoneToday() throws {
+        let app = try launch(["-look", env["DAILIES_LOOK"] ?? "dawn"])
+        XCTAssertTrue(app.staticTexts["Done today"].firstMatch.waitForExistence(timeout: 15))
+        sleep(2)
+        shot(app, "done-today")
+    }
+
     /// Open on GitHub on a task card (patchbay, 2065 [2208]): on a core without the GitHub App it
     /// says why under the button, in core's words.
     func testOpenOnGitHub() throws {

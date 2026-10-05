@@ -18,7 +18,13 @@ struct TodayState: Equatable {
     var today: [AgentRun] = []          // started since midnight, running or done
     var machinesOnline = 0
     var machines = 0
-    var done: [InboxItem] = []          // today's ✅ results, newest first
+    var done: [InboxItem] = []          // today's results to you (✅), newest first
+    var closed: [BoardV1.Item] = []     // tasks closed today, newest first
+
+    /// Today's results and closed tasks together, newest first.
+    var doneToday: [DoneEntry] {
+        (done.map(DoneEntry.result) + closed.map(DoneEntry.task)).sorted { $0.at > $1.at }
+    }
 
     /// "decision, question", "2 decisions", or "nothing"
     var needsDetail: String {
@@ -42,10 +48,29 @@ struct TodayState: Equatable {
         return working.sorted { $0.startedAt > $1.startedAt }.filter { seen.insert($0.handle).inserted }
     }
 
-    /// Today's posts to you that are results (✅), newest first.
+    /// Today's posts to you that are results (✅), newest first, each once.
     static func results(_ items: [InboxItem], since midnight: Double) -> [InboxItem] {
-        items.filter { $0.message.createdAt >= midnight && $0.message.body.hasPrefix("✅") }
+        var seen = Set<Int>()
+        return items.filter { $0.message.createdAt >= midnight && isResult($0.message.body) && seen.insert($0.message.id).inserted }
             .sorted { $0.message.createdAt > $1.message.createdAt }
+    }
+
+    /// A result leads its first line with ✅, after any @mentions or bold: "✅ Fixed…", "@james ✅ the
+    /// Mac's node…" and "**✅ Fixed:**" all count (only the first did before, MB-27).
+    static func isResult(_ body: String) -> Bool {
+        let first = body.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? ""
+        let lead = first.replacingOccurrences(of: #"^(\s|\*|_|@[A-Za-z0-9_-]+[,:]?)*"#, with: "", options: .regularExpression)
+        return lead.hasPrefix("✅")
+    }
+
+    /// Tasks closed today (done, not dropped), newest first.
+    static func closedToday(_ items: [BoardV1.Item], since midnight: Double) -> [BoardV1.Item] {
+        items.filter { $0.level == "task" && $0.category == "done" && closedAt($0) >= midnight }
+            .sorted { closedAt($0) > closedAt($1) }
+    }
+
+    static func closedAt(_ item: BoardV1.Item) -> Double {
+        item.closedAt.flatMap(ProjectItemView.date)?.timeIntervalSince1970 ?? 0
     }
 
     static func count(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }
@@ -157,19 +182,48 @@ struct TodayView: View {
         guard let api = model.api else { return }
         if !loaded, let cached = model.needsYouCache { state.needs = cached }
         async let needs = try? api.needsYou()
-        async let inbox = try? api.inbox(limit: 100)
+        let midnight = Calendar.current.startOfDay(for: .now).timeIntervalSince1970
+        async let inbox = try? api.inbox(since: midnight)
+        async let closed = closedTasks(api)
         async let working = try? api.activeRuns()
         async let recent = try? api.recentRuns(limit: 50)
         var next = state
-        let midnight = Calendar.current.startOfDay(for: .now).timeIntervalSince1970
         if let n = await needs { next.needs = n }
         if let w = await working { next.working = w }
         if let r = await recent { next.today = r.filter { $0.startedAt >= midnight } }
-        if let page = await inbox { next.done = TodayState.results(page.items, since: midnight) }
+        if let items = await inbox { next.done = TodayState.results(items, since: midnight) }
+        if let tasks = await closed { next.closed = TodayState.closedToday(tasks, since: midnight) }
         next.machines = model.machines.count
         next.machinesOnline = model.machines.filter(\.online).count
         if next != state { withAnimation(loaded ? .default : nil) { state = next } }
         loaded = true
+    }
+
+    /// Every done task, to pick today's from (core has no "closed since" filter yet).
+    private func closedTasks(_ api: API) async -> [BoardV1.Item]? {
+        let v1 = BoardV1(api)
+        guard let ws = try? await model.workspaceID(v1) else { return nil }
+        return try? await v1.allItems(.init(level: "task", category: "done"), in: ws)
+    }
+}
+
+/// One thing done today: a result posted to you, or a task closed.
+enum DoneEntry: Identifiable, Equatable {
+    case result(InboxItem)
+    case task(BoardV1.Item)
+
+    var id: String {
+        switch self {
+        case .result(let i): "post_\(i.message.id)"
+        case .task(let t): t.id
+        }
+    }
+
+    var at: Double {
+        switch self {
+        case .result(let i): i.message.createdAt
+        case .task(let t): TodayState.closedAt(t)
+        }
     }
 }
 
@@ -185,6 +239,7 @@ struct TodayContent: View {
     let open: (Route) -> Void
     var ring: (TodayRingKind) -> Void = { _ in }
     @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var showAllDone = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xl) {
@@ -192,8 +247,8 @@ struct TodayContent: View {
                 .font(.caption.weight(.semibold)).kerning(1).foregroundStyle(.secondary)
             rings
             if !state.needs.isEmpty { waiting }
-            if !state.done.isEmpty { doneToday }
-            if loaded && state.needs.isEmpty && state.done.isEmpty {
+            if !state.doneToday.isEmpty { doneToday }
+            if loaded && state.needs.isEmpty && state.doneToday.isEmpty {
                 Text("Nothing's waiting on you.").font(.subheadline).foregroundStyle(.secondary)
             }
         }
@@ -243,13 +298,30 @@ struct TodayContent: View {
     }
 
     private var doneToday: some View {
-        VStack(alignment: .leading, spacing: Space.s) {
-            Text("Done today").font(.headline)
-            ForEach(state.done.prefix(5)) { item in
-                Button {
-                    if let thread = item.threadId ?? item.message.threadId { open(.thread(thread, focus: item.message.id)) }
-                } label: { TodayDoneRow(item: item) }
-                .buttonStyle(.plain)
+        let all = state.doneToday
+        return VStack(alignment: .leading, spacing: Space.s) {
+            HStack {
+                Text("Done today").font(.headline)
+                Spacer()
+                Text("\(all.count)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            ForEach(showAllDone ? all : Array(all.prefix(5))) { entry in
+                switch entry {
+                case .result(let item):
+                    Button {
+                        if let thread = item.threadId ?? item.message.threadId { open(.thread(thread, focus: item.message.id)) }
+                    } label: { TodayDoneRow(item: item) }
+                    .buttonStyle(.plain)
+                case .task(let task):
+                    Button { open(.item(task.id)) } label: { TodayClosedRow(task: task) }
+                        .buttonStyle(.plain)
+                }
+            }
+            if all.count > 5 {
+                Button(showAllDone ? "Show fewer" : "Show all \(all.count)") { withAnimation(.snappy) { showAllDone.toggle() } }
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Tone.new)
+                    .frame(minHeight: 44)
+                    .hoverTarget()
             }
         }
     }
@@ -271,6 +343,28 @@ struct TodayDoneRow: View {
         .padding(.vertical, Space.xs)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A task closed today, on one line: a green tick, its ref and title, who owned it, and when.
+struct TodayClosedRow: View {
+    @Environment(AppModel.self) private var model
+    let task: BoardV1.Item
+
+    var body: some View {
+        HStack(spacing: Space.m) {
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 22)).foregroundStyle(Tone.done)
+                .frame(width: 28, height: 28)
+            Text([task.ref, task.title].compactMap { $0 }.joined(separator: " · ")).font(.subheadline).lineLimit(1)
+            Spacer(minLength: Space.s)
+            if let owner = task.owner { Avatar(member: model.members.first { $0.handle == owner }, size: 20) }
+            Text(Date(timeIntervalSince1970: TodayState.closedAt(task)).formatted(date: .omitted, time: .shortened))
+                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, Space.xs)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Closed \(task.ref ?? ""): \(task.title)")
     }
 }
 

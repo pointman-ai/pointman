@@ -155,6 +155,22 @@ struct API {
         V1Models.inbox(try await v1.inbox(in: try await ws(), limit: min(limit, 200)))
     }
 
+    /// Everything in your inbox since a time (Today's Done today), following the pages back, so a
+    /// busy day's older results aren't cut off at the newest 100 (MB-27).
+    func inbox(since: Double, maxPages: Int = 10) async throws -> [InboxItem] {
+        let ws = try await ws()
+        var all: [InboxItem] = []
+        var after: String?
+        for _ in 0..<maxPages {
+            let page = try await v1.inbox(in: ws, after: after, limit: 200)
+            let items = V1Models.inbox(page).items
+            all += items
+            guard let next = page.next, let oldest = items.map(\.message.createdAt).min(), oldest >= since else { break }
+            after = next
+        }
+        return all.filter { $0.message.createdAt >= since }
+    }
+
     func unreadInbox() async throws -> Int { try await v1.inbox(in: try await ws(), limit: 1).unread }
 
     /// What's waiting on you: open decisions and agents' questions, newest first.
