@@ -111,6 +111,18 @@ def test_is_question():
     assert not decisions.is_question("Use `a ? b : c` there.")
 
 
+def test_a_request_without_a_question_mark():
+    """James, thread 1018 [3160]: [3075] asked him to make a token ("One thing for you: …") and never
+    reached his Needs you."""
+    for body in ("@james the vault worked. **One thing for you:**\n1. In Grafana Cloud, open Connections",
+                 "Two picks for you in the morning: the licence and the template repo",
+                 "Done.\n\n**For you in the morning:** create the repo",
+                 "You'll need to approve nixos's key first", "MB-167 still needs your reinstall"):
+        assert decisions.asks(body) == "request", body
+    for body in ("Built it for you: https://x.dev/1", "Deployed, 614 tests pass.", "Thanks, that's for your notes"):
+        assert decisions.asks(body) is None, body
+
+
 def test_a_decision_settled_in_the_conversation_fills_itself_in(env):
     """James, thread 649 [2220]: the thread decides before anyone taps, and the card says so."""
     c, conn = env["c"], env["conn"]

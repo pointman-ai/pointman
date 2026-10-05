@@ -204,7 +204,13 @@ def is_question(body: str) -> bool:
 _ASKS = re.compile(r"\b(?:could|can|would|will) you\b|\bplease\b|\byourself\b"
                    r"|\byour (?:call|ok|okay|approval|answer|go-ahead|say-so|tap)\b"
                    r"|\b(?:needs?|waits? on|waiting on|blocked on|up to|over to) you\b|\bfor you to\b"
-                   r"|\bonce you\b|\b(?:tell me|let me know) (?:once|when)\b", re.IGNORECASE)
+                   r"|\bonce you\b|\b(?:tell me|let me know) (?:once|when)\b"
+                   # "One thing for you:", "Two picks for you", a line that starts "For you" (James, 1018 [3160]:
+                   # [3075] asked him to make a token and never reached Needs you), "you'll need to",
+                   # "it needs your …"
+                   r"|\b(?:things?|steps?|picks?|calls?|questions?|decisions?|asks?|jobs?) for you\b"
+                   r"|^\W*for you\b|\byou(?:'ll| will)? need to\b|\bneeds? your\b",
+                   re.IGNORECASE | re.MULTILINE)
 
 
 def asks(body: str) -> str | None:
