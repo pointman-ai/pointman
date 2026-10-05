@@ -981,6 +981,62 @@ final class MessageBoardUITests: XCTestCase {
         }
     }
 
+    /// Decisions settled in the conversation (MB-31): answered, settled by the agent, by a reply,
+    /// marked decided, asked again, and an open one; then "Already decided" on the open one.
+    /// Dawn and Pulse. Needs /tmp/mb-posts/seed.py's thread (DAILIES_DECISIONS_THREAD).
+    func testSettledDecisions() throws {
+        guard let thread = env["DAILIES_DECISIONS_THREAD"] else { throw XCTSkip("set TEST_RUNNER_DAILIES_DECISIONS_THREAD") }
+        for look in ["dawn", "pulse"] {
+            let app = try launch(["-DailiesThread", thread, "-look", look])
+            let cards = app.descendants(matching: .any).matching(identifier: "decision-card")
+            XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 15))
+            for _ in 0..<6 { app.swipeDown() }
+            sleep(1)
+            shot(app, "decisions-\(look)-1")
+            app.swipeUp()
+            sleep(1)
+            shot(app, "decisions-\(look)-2")
+            for _ in 0..<4 { app.swipeUp() }
+            sleep(1)
+            shot(app, "decisions-\(look)-3")
+            if look == "pulse" {
+                let settle = app.buttons["Already decided"]            // (the card's identifier covers its parts)
+                XCTAssertTrue(settle.waitForExistence(timeout: 5), "the open card has Already decided")
+                settle.tap()
+                let pick = app.buttons["3. #apps"]
+                XCTAssertTrue(pick.waitForExistence(timeout: 5), "Already decided lists the options")
+                shot(app, "decisions-already-decided-menu")
+                pick.tap()
+                let marked = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'You marked it decided'"))
+                for _ in 0..<20 where marked.count < 2 { Thread.sleep(forTimeInterval: 0.5) }
+                XCTAssertEqual(marked.count, 2, "marked decided, the card says so (beside the seeded one)")
+                sleep(1)
+                shot(app, "decisions-marked")
+            }
+            app.terminate()
+        }
+    }
+
+    /// A late tap (MB-31): someone else settles a decision while the card still shows it open; the
+    /// tap then says it was already settled, and by whom. Live events off, so the card is stale.
+    /// Needs DAILIES_LATE_THREAD and DAILIES_LATE_POST (an open decision for you and
+    /// DAILIES_OTHER_TOKEN's member).
+    func testLateTapOnASettledDecision() throws {
+        guard let thread = env["DAILIES_LATE_THREAD"], let post = env["DAILIES_LATE_POST"],
+              let other = env["DAILIES_OTHER_TOKEN"] else {
+            throw XCTSkip("set TEST_RUNNER_DAILIES_LATE_THREAD, _LATE_POST and _OTHER_TOKEN")
+        }
+        let app = try launch(["-DailiesThread", thread, "-look", "dawn", "-MBLiveEvents", "NO"])
+        let option = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Option 1:'")).firstMatch
+        XCTAssertTrue(option.waitForExistence(timeout: 15))
+        try api(try v1("posts/post_\(post)/settle"), ["choice": 2], token: other)
+        option.tap()
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Already settled by'"))
+            .firstMatch.waitForExistence(timeout: 10), "a late tap says it was already settled, and by whom")
+        sleep(1)
+        shot(app, "decision-late-tap")
+    }
+
     /// /spawn: picking a machine shows its folders straight away; typing part of a path narrows
     /// them; a chip puts in the whole path. Needs a board whose machines have sessions in folders.
     func testSpawnSuggestsFolders() throws {

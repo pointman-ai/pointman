@@ -373,15 +373,17 @@ struct Message: Codable, Hashable, Identifiable {
 
 /// A decision an agent asked for: 2–4 short options numbered from 1, its pick, and who decides
 /// (member ids). Once answered, `answer` says who chose what (`choice` nil for their own words).
+/// Settled: decided in the conversation instead (`answer.how` says how).
 struct Decision: Codable, Hashable {
     let options: [String]
     let pick: Int?
     let `for`: [Int]?
     let asker: String?
-    let status: String               // open | answered
+    let status: String               // open | answered | settled
     var answer: DecisionAnswer? = nil
 
     var isOpen: Bool { status == "open" }
+    var isSettled: Bool { status == "settled" }
 
     private enum CodingKeys: String, CodingKey { case options, pick, `for`, asker, status, answer }
 
@@ -413,7 +415,11 @@ struct DecisionAnswer: Codable, Hashable {
     let choice: Int?
     let text: String?
     let at: Double?
+    /// their reply in the thread, or the post that settled it (none when it was marked decided)
     let messageId: Int?
+    /// answer (a tap or own words) | asker (the agent that asked said so) | reply (a reply named an
+    /// option) | asked_again (a newer question replaced it) | marked (someone it's for marked it)
+    var how: String? = nil
 }
 
 /// Something waiting on you (GET /v1/workspaces/{ws}/needs-you): a decision for you, or an agent's question that

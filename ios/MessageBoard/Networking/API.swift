@@ -143,6 +143,11 @@ struct API {
         try V1Models.answer(try await v1.answer("post_\(message)", in: try await ws(), choice: choice, text: text)).orThrow()
     }
 
+    /// Mark a decision as already made: the option it came to (from 1), or what was decided in words.
+    func settle(_ message: Int, choice: Int? = nil, text: String? = nil) async throws -> Decision {
+        try V1Models.decision(try await v1.settle("post_\(message)", in: try await ws(), choice: choice, text: text)).orThrow()
+    }
+
     func edit(message: Int, body: String) async throws -> Message {
         try V1Models.message(try await v1.edit("post_\(message)", in: try await ws(), text: body)).orThrow()
     }

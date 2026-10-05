@@ -106,7 +106,7 @@ enum V1Models {
         guard let d else { return nil }
         let answer = d.answer.map { a in
             DecisionAnswer(memberId: Directory.shared.member(a.by)?.id, handle: a.by, choice: a.choice,
-                           text: a.text, at: BoardV1.seconds(a.at), messageId: BoardV1.number(a.post))
+                           text: a.text, at: BoardV1.seconds(a.at), messageId: BoardV1.number(a.post), how: a.how)
         }
         return Decision(options: d.options, pick: d.pick, for: d._for.compactMap(BoardV1.number), asker: d.asker,
                         status: d.status, answer: answer)
