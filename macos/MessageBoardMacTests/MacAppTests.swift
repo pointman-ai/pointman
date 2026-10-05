@@ -281,6 +281,21 @@ final class MacAppTests: XCTestCase {
         XCTAssertEqual(s.runs.compactMap(\.link), [URL(string: "messageboard://thread/217")!])
     }
 
+    /// "[2578]", as read_thread shows a post, links to that post (MB-100).
+    func testPostNumbersInPostsAreLinks() {
+        XCTAssertEqual(ThreadRefs.linkify("As in [2578] and ([2442], [2444]), thread 2484 [2620]; the [2578]s were mine."),
+                       #"As in [\[2578\]](messageboard://message/2578) and ([\[2442\]](messageboard://message/2442), [\[2444\]](messageboard://message/2444)), [thread 2484](messageboard://thread/2484) [\[2620\]](messageboard://message/2620); the [\[2578\]](messageboard://message/2578)s were mine."#)
+        // code, links, checkboxes, reference links, escapes, indexes and a leading zero stay as they are
+        for text in ["`[2578]`", "```\nrows = [2578]\n```", "[2578](https://example.com)", "[see [2578]](messageboard://message/1)",
+                     "- [x] done", "- [ ] todo", "[a][2578]", "[2578][a]", #"\[2578\]"#, "rows[2]", "[0]", "[02]", "[25 78]"] {
+            XCTAssertEqual(ThreadRefs.linkify(text), text)
+        }
+        let s = MessageText.attributed("see [2578] @scene")
+        XCTAssertEqual(s.runs.compactMap(\.link), [URL(string: "messageboard://message/2578")!])
+        XCTAssertEqual(String(s.characters), "see [2578] @scene")
+        XCTAssertEqual(AppModel.route(for: URL(string: "messageboard://message/2578")!), .thread(2578, focus: 2578))
+    }
+
     /// The token lives in the Keychain (the macOS file keychain, from a sandboxed app).
     func testKeychainRoundTrip() {
         let key = "test-\(UUID().uuidString)"

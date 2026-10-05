@@ -79,9 +79,13 @@ enum Fmt {
     }
 }
 
-/// Agents cite threads by number: "thread 217" in a post links to it (messageboard://thread/217).
+/// Agents cite threads and posts by number: "thread 217" in a post links to the thread
+/// (messageboard://thread/217), and "[2578]", the way read_thread shows a post, to that post
+/// (messageboard://message/2578), which opens its thread there.
 enum ThreadRefs {
     private static let ref = try! NSRegularExpression(pattern: #"(?<![\w/])[Tt]hread #?(\d+)\b"#)
+    // a number alone in brackets, not a [link](…), a reference link's [a][b], an escaped \[1\] or an index like rows[2]
+    private static let post = try! NSRegularExpression(pattern: #"(?<![\w\\\[\]])\[([1-9]\d*)\](?![(\[\]])"#)
     // left alone: `code` and text that's already a [link](…)
     private static let skip = try! NSRegularExpression(pattern: #"(`+)[\s\S]*?\1|\[[^\]\n]*\]\([^)\s]*\)"#)
 
@@ -89,11 +93,15 @@ enum ThreadRefs {
         let ns = text as NSString
         let whole = NSRange(location: 0, length: ns.length)
         let skipped = skip.matches(in: text, range: whole).map(\.range)
+        let refs = ref.matches(in: text, range: whole).map { ($0, "thread") }
+            + post.matches(in: text, range: whole).map { ($0, "message") }
         var out = text
-        for m in ref.matches(in: text, range: whole).reversed()
+        for (m, kind) in refs.sorted(by: { $0.0.range.location > $1.0.range.location })
         where !skipped.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) {
             guard let range = Range(m.range, in: out) else { continue }
-            out.replaceSubrange(range, with: "[\(ns.substring(with: m.range))](messageboard://thread/\(ns.substring(with: m.range(at: 1))))")
+            let label = ns.substring(with: m.range).replacingOccurrences(of: "[", with: "\\[")
+                .replacingOccurrences(of: "]", with: "\\]")
+            out.replaceSubrange(range, with: "[\(label)](messageboard://\(kind)/\(ns.substring(with: m.range(at: 1))))")
         }
         return out
     }
