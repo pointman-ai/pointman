@@ -525,6 +525,18 @@ struct API {
         return try JSONDecoder().decode(Page.self, from: data).panels
     }
 
+    /// The events behind a telemetry panel's points (its drill, MB-57): from one day to another, in
+    /// this device's time zone, newest first.
+    func telemetryEvents(_ kind: String, from: Date, to: Date) async throws -> [TelemetryEvent] {
+        let day = DateFormatter()
+        day.calendar = Calendar(identifier: .gregorian)
+        day.dateFormat = "yyyy-MM-dd"
+        let data = try await fetch(request("GET", "/v1/workspaces/\(try await ws())/telemetry/events", query: [
+            "events": kind, "from": day.string(from: from), "to": day.string(from: to),
+            "tz": String(TimeZone.current.secondsFromGMT() / 60)]))
+        return try JSONDecoder().decode([TelemetryEvent].self, from: data)
+    }
+
     /// Starts signing in to an integration on a machine (Spacesheep, whose `detail.sign_in` says it
     /// signs in per person). Its node makes the link, which comes back as `url` to open; core waits
     /// up to 20 s for it, so this asks on the long-poll session.

@@ -12,6 +12,14 @@ struct TelemetryView: View {
     @State private var error: String?
     @State private var loading = false
     @State private var width: CGFloat = 0
+    /// a point tapped on a panel that can show its events (MB-57)
+    @State private var picked: DrillPick?
+    #if os(macOS)
+    @Environment(Navigator.self) private var nav: Navigator?
+    private let tapHint = "Click a bar for its events"
+    #else
+    private let tapHint = "Tap a bar for its events"
+    #endif
 
     /// A grid of 4 columns, or 2 when narrow (a phone, the Mac's middle column): a small panel
     /// takes one, medium half the row, full all of it.
@@ -35,6 +43,12 @@ struct TelemetryView: View {
                         GridRow(alignment: .top) {
                             ForEach(row, id: \.panel) { p in
                                 ChartCard(spec: p.spec, height: height(p))
+                                    .environment(\.chartPick, p.drill.map { drill in { day in picked = DrillPick(events: drill.events, day: day) } })
+                                    .overlay(alignment: .bottomTrailing) {
+                                        if p.drill != nil {
+                                            Text(tapHint).font(.caption2).foregroundStyle(.secondary).padding(8)
+                                        }
+                                    }
                                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                                     .gridCellColumns(span(p))
                             }
@@ -54,6 +68,16 @@ struct TelemetryView: View {
         .overlay { if loading && panels.isEmpty { ProgressView() } }
         .refreshable { await load() }
         .task(id: days) { await load() }
+        .sheet(item: $picked) { pick in
+            TelemetryEventsSheet(pick: pick) { thread in
+                picked = nil
+                #if os(macOS)
+                nav?.open(.thread(thread, focus: nil))
+                #else
+                model.open(.thread(thread))
+                #endif
+            }
+        }
     }
 
     private func span(_ p: TelemetryPanel) -> Int {
@@ -108,4 +132,121 @@ struct TelemetryPanel: Decodable {
     let panel: String
     let size: String           // small, medium, full
     let spec: ChartSpec
+    /// the events behind its points, when a tap can show them (core's `drill`)
+    let drill: Drill?
+
+    struct Drill: Decodable { let events: String; let by: String }
+}
+
+/// A panel's point that was tapped: whose events, and which day.
+struct DrillPick: Identifiable {
+    let events: String
+    let day: Date
+    var id: String { "\(events)-\(day.timeIntervalSince1970)" }
+}
+
+/// One event behind a panel's point: an agent that joined, was spawned, despawned or renamed.
+struct TelemetryEvent: Decodable, Identifiable, Hashable {
+    let at: String
+    let what: String
+    let agent: String
+    let by: String?
+    let how: String?
+    let machine: String?
+    let folder: String?
+    let thread: String?
+    let old: String?
+    var id: String { "\(at)-\(what)-\(agent)" }
+}
+
+/// The events behind the tapped day, newest first: who arrived, by whom and where, each opening the
+/// thread it happened in.
+struct TelemetryEventsSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let pick: DrillPick
+    let open: (Int) -> Void
+    @State private var events: [TelemetryEvent] = []
+    @State private var failure: LoadFailure?
+    @State private var loaded = false
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(events) { e in
+                    if let n = BoardV1.number(e.thread) {
+                        Button { open(n) } label: { row(e) }.buttonStyle(.plain)
+                    } else {
+                        row(e)
+                    }
+                }
+            }
+            .overlay {
+                if events.isEmpty {
+                    if let failure { LoadFailedView(failure: failure) { await load() } }
+                    else if loaded { ContentUnavailableView("Nothing that day", systemImage: "person.crop.circle.badge.questionmark") }
+                    else { LoadingView() }
+                }
+            }
+            .navigationTitle(pick.day.formatted(.dateTime.weekday(.wide).day().month()))
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .task { await load() }
+        }
+        #if os(macOS)
+        .frame(minWidth: 460, minHeight: 420)
+        #endif
+    }
+
+    private func row(_ e: TelemetryEvent) -> some View {
+        HStack(alignment: .top, spacing: Space.m) {
+            Image(systemName: icon(e.what)).foregroundStyle(e.what == "despawned" ? Color.secondary : Tone.new).frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(headline(e)).font(.body.weight(.semibold))
+                Text([e.by.flatMap { $0 == e.agent ? nil : "by @\($0)" }, e.how, e.machine, e.folder].compactMap { $0 }.joined(separator: " · "))
+                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer(minLength: Space.s)
+            Text(time(e.at)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, Space.xs)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private func headline(_ e: TelemetryEvent) -> String {
+        switch e.what {
+        case "renamed": return "@\(e.old ?? "?") is now @\(e.agent)"
+        case "spawned": return "@\(e.agent) was spawned"
+        case "despawned": return "@\(e.agent) was despawned"
+        default: return "@\(e.agent) joined"
+        }
+    }
+
+    private func icon(_ what: String) -> String {
+        switch what {
+        case "spawned": "sparkles"
+        case "despawned": "moon.zzz"
+        case "renamed": "pencil"
+        default: "person.crop.circle.badge.plus"
+        }
+    }
+
+    private func time(_ at: String) -> String {
+        guard let d = ProjectItemView.date(at) else { return "" }
+        return d.formatted(date: .omitted, time: .shortened)
+    }
+
+    private func load() async {
+        guard let api = model.api else { return }
+        do {
+            events = try await api.telemetryEvents(pick.events, from: pick.day, to: pick.day)
+            failure = nil
+        } catch {
+            failure = LoadFailure(error)
+        }
+        loaded = true
+    }
 }

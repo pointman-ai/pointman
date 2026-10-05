@@ -124,7 +124,18 @@ struct ChartPoint<X: ChartAxisValue, Y: ChartAxisValue>: Identifiable {
     let row: [JSONValue]
 }
 
+/// What a tap on a dated point does, where the chart's owner says (telemetry's drill-down, MB-57).
+private struct ChartPickKey: EnvironmentKey { static let defaultValue: ((Date) -> Void)? = nil }
+
+extension EnvironmentValues {
+    var chartPick: ((Date) -> Void)? {
+        get { self[ChartPickKey.self] }
+        set { self[ChartPickKey.self] = newValue }
+    }
+}
+
 struct XYChart<X: ChartAxisValue, Y: ChartAxisValue>: View {
+    @Environment(\.chartPick) private var pick
     let spec: ChartSpec
     @State private var selected: X?
 
@@ -178,11 +189,27 @@ struct XYChart<X: ChartAxisValue, Y: ChartAxisValue>: View {
             }
         }
         .chartXSelection(value: selectable ? $selected : .constant(nil))
+        #if os(iOS)
+        // a panel that can show its events: a tap on a dated point picks it (the chart's own
+        // selection doesn't take a quick tap inside a scroll view)
+        .chartOverlay { proxy in
+            if let pick, X.self == Date.self {
+                GeometryReader { geo in
+                    Rectangle().fill(.clear).contentShape(Rectangle())
+                        .onTapGesture { at in
+                            guard let plot = proxy.plotFrame else { return }
+                            if let day = proxy.value(atX: at.x - geo[plot].minX, as: Date.self) { pick(day) }
+                        }
+                }
+            }
+        }
+        #endif
         #if os(macOS)
         // the Mac shows the tooltip on hover (chartXSelection alone wants a click and drag there)
         .chartOverlay { proxy in
             GeometryReader { geo in
                 Color.clear.contentShape(Rectangle())
+                    .onTapGesture { if let day = selected as? Date { pick?(day) } }   // a click on the point under the pointer
                     .onContinuousHover { phase in
                         guard selectable else { return }
                         if case .active(let at) = phase, let plot = proxy.plotFrame {

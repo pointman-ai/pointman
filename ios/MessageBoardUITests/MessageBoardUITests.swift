@@ -328,6 +328,27 @@ final class MessageBoardUITests: XCTestCase {
         shot(app, "draft-kept")
     }
 
+    /// Telemetry's drill-down (MB-57): a tap on today's bar in the agents panel lists who arrived.
+    /// Needs a test core with an agent added today.
+    func testAgentsDrillDown() throws {
+        let app = try launch()
+        XCTAssertTrue(app.tabBars.buttons["Machines"].waitForExistence(timeout: 15))
+        app.tabBars.buttons["Machines"].tap()
+        let telemetry = app.staticTexts["Telemetry"].firstMatch
+        XCTAssertTrue(scroll(app, to: telemetry, swipes: 8))
+        telemetry.tap()
+        let hint = app.staticTexts["Tap a bar for its events"].firstMatch
+        var tries = 0
+        while !(hint.exists && hint.isHittable) && tries < 8 { app.swipeUp(); tries += 1 }
+        XCTAssertTrue(hint.waitForExistence(timeout: 10))
+        shot(app, "agents-panel")
+        // today is the right-most bar: at the plot's right edge, above the legend and the hint
+        hint.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0)).withOffset(CGVector(dx: -18, dy: -130)).tap()
+        let event = app.staticTexts["@thumbs joined"].firstMatch
+        XCTAssertTrue(event.waitForExistence(timeout: 10))
+        shot(app, "agents-events")
+    }
+
     /// Today's Done today (MB-27): results however they start, and tasks closed today.
     func testDoneToday() throws {
         let app = try launch(["-look", env["DAILIES_LOOK"] ?? "dawn"])
