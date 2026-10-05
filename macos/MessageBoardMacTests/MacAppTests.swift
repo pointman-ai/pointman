@@ -843,6 +843,46 @@ final class SidebarFoldTests: XCTestCase {
         XCTAssertEqual(panes().flatMap { $0 }.filter { $0 > 0 }.count, closed.flatMap { $0 }.filter { $0 > 0 }.count)
     }
 
+    /// MB-76: a pane (a channel's threads) in each theme, flat, on its sky, and on its blurred scene,
+    /// for James to pick from (base64 in the log). The theme comes in through the environment only,
+    /// so the test app's settings (which may be James's) are left alone.
+    @MainActor func testRenderPanes() throws {
+        let themes: [(String, Look, Catppuccin, ColorScheme)] = [
+            ("dawn", .dawn, .mocha, .light), ("pulse", .pulse, .mocha, .dark), ("dusk", .dusk, .mocha, .dark),
+            ("aurora", .aurora, .mocha, .dark), ("loft", .loft, .mocha, .dark), ("hackerman", .hackerman, .mocha, .dark),
+            ("latte", .catppuccin, .latte, .light), ("mocha", .catppuccin, .mocha, .dark)]
+        for (name, look, flavour, scheme) in themes {
+            let accent = LookPick(look, flavour).hues.accent
+            for style in PaneStyle.allCases {
+                let rows = VStack(alignment: .leading, spacing: 0) {
+                    Text(name == "hackerman" ? "board-eng" : "UI/UX").font(.title3.weight(.bold)).padding(.horizontal, 14).padding(.vertical, 10)
+                    ForEach(Array(PaneSamples.threads.enumerated()), id: \.offset) { i, t in
+                        HStack(alignment: .top, spacing: 8) {
+                            Circle().fill(i < 2 ? accent : .clear).frame(width: 8, height: 8).padding(.top, 5)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack { Text(t.0).font(.body.weight(i < 2 ? .semibold : .regular)); Spacer(); Text(t.2).font(.caption).foregroundStyle(.secondary) }
+                                Text(t.1).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        if i < PaneSamples.threads.count - 1 { Divider().padding(.leading, 28) }
+                    }
+                    Spacer(minLength: 0)
+                }
+                let view = rows
+                    .frame(width: 360, height: 520, alignment: .top)
+                    .background(style == .flat ? Color(nsColor: .controlBackgroundColor) : .clear)
+                    .background { PaneBackdrop(style: style) }
+                    .environment(\.look, look).environment(\.flavour, flavour).environment(\.colorScheme, scheme)
+                    .fontDesign(look == .hackerman ? .monospaced : nil)
+                let renderer = ImageRenderer(content: view)
+                renderer.scale = 2
+                let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
+                logPNG("pane-\(name)-\(style.rawValue)", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
+            }
+        }
+    }
+
     func testWhatYouChoseStays() {
         var fold = SidebarFold()
         XCTAssertNil(fold.resized(to: 1300, showing: false))            // you hid it: never comes back on its own
@@ -2042,4 +2082,16 @@ final class PageAboveThreadTests: XCTestCase {
         XCTAssertEqual(PageRefs.adding(PagePick(selector: "li", text: ""), on: plans, to: "Thoughts:  "),
                        "Thoughts:\nOn https://spacesheep.dev/@james/plans:\n- `li` ")
     }
+}
+
+/// Stand-in threads for the pane renders (MB-76).
+enum PaneSamples {
+    static let threads: [(String, String, String)] = [
+        ("Bug reports", "Loupe: drafts are kept now, everywhere you type", "13:20"),
+        ("Projects UI design", "Loupe: the task card is on main", "12:58"),
+        ("Node Session Management", "Patchbay: health reads again with shipwright's fix", "11:42"),
+        ("Core Telemetry", "Pm: added to MB as two epics", "11:11"),
+        ("Architecture", "Boardsmith: nodes, cores and apps", "Fri"),
+        ("Loft Renders", "Linux: WindowAngle is ready", "Fri"),
+    ]
 }

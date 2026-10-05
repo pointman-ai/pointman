@@ -77,6 +77,7 @@
 		C2B26177567BC46D2CAA5F8F /* PlayerModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5AB8EBAD191E69BB0DB9876 /* PlayerModel.swift */; };
 		C56246056A728FF7C9C8B97C /* DebugSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49C8C2A11B3940148A25F91B /* DebugSnapshot.swift */; };
 		C5E16AA5AD778298725DA50F /* LoadStates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 248A8DA965F97E0214073054 /* LoadStates.swift */; };
+		C6744119DD77C234FB5FB4C8 /* PaneBackdrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29B16D8C7B2C780675A0D70A /* PaneBackdrop.swift */; };
 		C7C4020A580DA3312F491362 /* PairingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E1E1C3A27559AA9038163CA /* PairingView.swift */; };
 		C81496EDFF7698124917053D /* ThreadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9496E2E78AE9C69B83CF01A /* ThreadView.swift */; };
 		CF558C73AFB5712F6DB3243C /* AssetDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 803E2D339061264FD96E817B /* AssetDetailView.swift */; };
@@ -122,6 +123,7 @@
 		23440450EA7E43567B67A33F /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		23BCC7812A8DBF43DB8FFBCB /* Commands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Commands.swift; path = ../ios/MessageBoard/Support/Commands.swift; sourceTree = "<group>"; };
 		248A8DA965F97E0214073054 /* LoadStates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LoadStates.swift; path = ../ios/MessageBoard/Support/LoadStates.swift; sourceTree = "<group>"; };
+		29B16D8C7B2C780675A0D70A /* PaneBackdrop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneBackdrop.swift; sourceTree = "<group>"; };
 		2A39A6DBA2C77E3B0912C549 /* Today.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Today.swift; path = ../ios/MessageBoard/Support/Today.swift; sourceTree = "<group>"; };
 		2A9CC6FFF039A6FA93520510 /* Search.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Search.swift; path = ../ios/MessageBoard/Support/Search.swift; sourceTree = "<group>"; };
 		2ABFEC635762DB01074F27B7 /* Board.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Board.swift; sourceTree = "<group>"; };
@@ -242,6 +244,7 @@
 				712EEBDF6BE95AA5FF427530 /* MainWindow.swift */,
 				58C888252E89623C4685B517 /* MessageViews.swift */,
 				6E1E1C3A27559AA9038163CA /* PairingView.swift */,
+				29B16D8C7B2C780675A0D70A /* PaneBackdrop.swift */,
 				73D9AEE9B629BF3AA83DD8C0 /* PostKeys.swift */,
 				23440450EA7E43567B67A33F /* SettingsView.swift */,
 				A850E9C2236D26398BD83CBC /* Sheets.swift */,
@@ -601,6 +604,7 @@
 				E5911812A14C57D71B7B5BA8 /* Outbox.swift in Sources */,
 				86E1F883AFA886D732DD6F48 /* Pairing.swift in Sources */,
 				C7C4020A580DA3312F491362 /* PairingView.swift in Sources */,
+				C6744119DD77C234FB5FB4C8 /* PaneBackdrop.swift in Sources */,
 				33C38E2D02E82629706B93FA /* Perf.swift in Sources */,
 				8167BFDDABA7A17EFE700954 /* Pins.swift in Sources */,
 				C2B26177567BC46D2CAA5F8F /* PlayerModel.swift in Sources */,
