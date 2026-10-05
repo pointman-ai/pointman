@@ -71,7 +71,9 @@ def test_requests_and_their_queries_are_traced(traced):
     assert server and server[-1].attributes.get("http.response.status_code", server[-1].attributes.get("http.status_code")) == 200
     queries = [s for s in got if s.attributes.get("db.system") == "postgresql"]
     assert queries, [s.name for s in got]
-    assert {q.context.trace_id for q in queries} <= {s.context.trace_id for s in server}   # inside the request
+    # the request's own queries are inside it (core's background tasks query in traces of their own)
+    request = server[-1].context.trace_id
+    assert any(q.context.trace_id == request and q.parent is not None for q in queries)
     assert server[-1].resource.attributes["service.name"] == "pointman-core"
     spans.clear()
     c.get("/api/health")
