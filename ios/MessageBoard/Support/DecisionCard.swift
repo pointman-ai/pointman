@@ -23,7 +23,7 @@ struct DecisionCard: View {
     /// the option's number in its circle, as big as the text needs
     @ScaledMetric(relativeTo: .callout) private var badge: CGFloat = 24
 
-    static let warm = Tone.warm
+    static var warm: Color { Tone.warm }       // the theme in use's, so not kept from the first
 
     /// Your own words: an answer ("Other…"), or what was already decided ("Already decided").
     private enum Writing { case answer, settle }
@@ -186,7 +186,7 @@ struct DecisionCard: View {
                     ProgressView().controlSize(.small)
                 } else {
                     Button(writing == .settle ? "Save" : "Send") { send() }
-                        .buttonStyle(.borderedProminent).clickable()
+                        .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink).clickable()
                         .disabled(words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }

@@ -124,6 +124,61 @@ final class MessageBoardUITests: XCTestCase {
         }
     }
 
+    /// Every theme's whole palette in the app (649 [2231]-[2246], [2305], [2311]): Today, a channel, a
+    /// thread, the Inbox and Settings › Theme; Automatic with Catppuccin Latte by day and Hackerman by
+    /// night. Run in light and in dark (simctl ui <device> appearance) for Automatic's two.
+    func testPalettesTour() throws {
+        let only = env["DAILIES_LOOKS"].map { Set($0.split(separator: ",").map(String.init)) }
+        let looks: [(String, [String])] = [
+            ("dawn", []), ("pulse", []), ("dusk", []), ("aurora", []), ("loft", []), ("hackerman", []),
+            ("catppuccin-latte", ["-catppuccin", "latte"]), ("catppuccin-mocha", ["-catppuccin", "mocha"]),
+            ("automatic", ["-lookDay", "catppuccin.latte", "-lookNight", "hackerman"]),
+        ]
+        for (name, extra) in looks where only?.contains(name) ?? true {
+            let look = String(name.split(separator: "-")[0])
+            let app = try launch(["-look", look, "-backgroundMigrated", "YES", "-themesEarned", "dusk,aurora,loft",
+                                  "-backgroundOn.\(look == "automatic" ? "hackerman" : look)", "YES"] + extra)
+            XCTAssertTrue(app.staticTexts["Today"].firstMatch.waitForExistence(timeout: 15))
+            sleep(2)
+            shot(app, "palette-\(name)-today")
+            app.tabBars.buttons["Board"].tap()
+            let channel = app.staticTexts["board-eng"].firstMatch
+            if channel.waitForExistence(timeout: 5) {
+                channel.tap()
+                sleep(2)
+                shot(app, "palette-\(name)-channel")
+                let thread = app.staticTexts["UI/UX"].firstMatch
+                if thread.waitForExistence(timeout: 5) {
+                    thread.tap()
+                    sleep(3)
+                    shot(app, "palette-\(name)-thread")
+                }
+            }
+            app.tabBars.buttons["Inbox"].tap()
+            sleep(2)
+            shot(app, "palette-\(name)-inbox")
+            app.tabBars.buttons["Today"].tap()
+            app.buttons["Settings"].firstMatch.tap()
+            let theme = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Theme'")).firstMatch
+            if theme.waitForExistence(timeout: 5) {
+                shot(app, "palette-\(name)-settings")
+                theme.tap()
+                sleep(1)
+                if look == "automatic" {
+                    XCTAssertTrue(app.descendants(matching: .any)["night-picker"].waitForExistence(timeout: 5), "the day and night themes")
+                }
+                shot(app, "palette-\(name)-theme")
+                app.swipeUp()                         // the Background switch, on: a switch in the theme's tint
+                app.swipeUp()
+                if app.switches.firstMatch.waitForExistence(timeout: 3) {
+                    sleep(1)
+                    shot(app, "palette-\(name)-switch")
+                }
+            }
+            app.terminate()
+        }
+    }
+
     func testLooksTour() throws {
         for look in ["dawn", "pulse"] {
             let app = try launch(["-look", look])

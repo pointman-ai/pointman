@@ -58,7 +58,7 @@ struct PairingView: View {
             .frame(width: 520)
 
             if busy { ProgressView().controlSize(.small) }
-            if let error { Text(error).foregroundStyle(.red).frame(width: 520) }
+            if let error { Text(error).foregroundStyle(Tone.needsYou).frame(width: 520) }
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -113,7 +113,7 @@ struct ConfirmPairingView: View {
             if model.isPaired {
                 Text("This replaces the board you're connected to now.").foregroundStyle(.secondary)
             }
-            if let error { Text(error).foregroundStyle(.red) }
+            if let error { Text(error).foregroundStyle(Tone.needsYou) }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)

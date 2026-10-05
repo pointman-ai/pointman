@@ -20,9 +20,9 @@ struct MachinesSection: View {
                         Text(m.machine).fontWeight(.medium)
                         Spacer()
                         switch m.status {
-                        case "approved": Label("Approved", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
-                        case "changed": Label("New key", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                        default: Label("Waiting", systemImage: "hourglass").foregroundStyle(.orange)
+                        case "approved": Label("Approved", systemImage: "checkmark.seal.fill").foregroundStyle(Tone.done)
+                        case "changed": Label("New key", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Tone.warm)
+                        default: Label("Waiting", systemImage: "hourglass").foregroundStyle(Tone.warm)
                         }
                     }
                     .font(.callout)
@@ -33,7 +33,7 @@ struct MachinesSection: View {
                     }
                     if m.status != "approved" {
                         HStack {
-                            Button("Approve…") { asking = m }.buttonStyle(.borderedProminent)
+                            Button("Approve…") { asking = m }.buttonStyle(.borderedProminent).foregroundStyle(Tone.ink)
                             Button("Turn Down", role: .destructive) { Task { await reject(m) } }.buttonStyle(.bordered)
                         }
                         .font(.callout)
@@ -43,7 +43,7 @@ struct MachinesSection: View {
                 .accessibilityIdentifier("machine-\(m.machine)")
             }
             if let problem {
-                Text(problem).font(.caption).foregroundStyle(.red)
+                Text(problem).font(.caption).foregroundStyle(Tone.needsYou)
             }
         } header: {
             Text("Machines")

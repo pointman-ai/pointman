@@ -190,7 +190,7 @@ struct AssetDetailView: View {
                                 }
                                 .padding(.horizontal, 10).padding(.vertical, 5)
                                 .background(on ? Color.accentColor : Color.secondary.opacity(0.15), in: Capsule())
-                                .foregroundStyle(on ? Color.white : Color.primary)
+                                .foregroundStyle(on ? Tone.ink : Color.primary)
                             }
                             .buttonStyle(.plain)
                         }
@@ -284,7 +284,7 @@ struct AssetDetailView: View {
                 } label: {
                     if sending { ProgressView() } else { Label("Add", systemImage: "arrow.up.circle.fill") }
                 }
-                .buttonStyle(.borderedProminent).controlSize(.small)
+                .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink).controlSize(.small)
                 .accessibilityIdentifier("note-add")
                 .disabled(noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
             }
@@ -548,7 +548,7 @@ struct NoteRow: View {
         HStack(alignment: .top, spacing: 10) {
             Button(action: onToggle) {
                 Image(systemName: note.resolved ? "checkmark.circle.fill" : "circle")
-                    .font(.title3).foregroundStyle(note.resolved ? Color.green : Color.secondary)
+                    .font(.title3).foregroundStyle(note.resolved ? Tone.done : Color.secondary)
             }
             .buttonStyle(.plain)
             VStack(alignment: .leading, spacing: 4) {
@@ -562,7 +562,7 @@ struct NoteRow: View {
                         .buttonStyle(.plain).foregroundStyle(.tint)
                     }
                     if let pinIndex {
-                        Text("\(pinIndex)").font(.caption2.bold()).foregroundStyle(.white)
+                        Text("\(pinIndex)").font(.caption2.bold()).foregroundStyle(Tone.ink)
                             .frame(width: 18, height: 18).background(Color.accentColor, in: Circle())
                     }
                     if let otherVersion { Text("v\(otherVersion)").font(.caption2).foregroundStyle(.secondary) }
@@ -602,7 +602,7 @@ struct SyncBadge: View {
             if note.markerFrame != nil {
                 Label("Marker in Resolve", systemImage: "bookmark.fill").font(.caption2).foregroundStyle(.purple)
             } else if note.syncInfo?["marker"]?.string == "failed" {
-                Label("Marker failed", systemImage: "exclamationmark.triangle").font(.caption2).foregroundStyle(.orange)
+                Label("Marker failed", systemImage: "exclamationmark.triangle").font(.caption2).foregroundStyle(Tone.warm)
             } else {
                 Label("On the Mac", systemImage: "checkmark.circle").font(.caption2).foregroundStyle(.secondary)
             }

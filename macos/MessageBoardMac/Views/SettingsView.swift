@@ -14,7 +14,7 @@ struct SettingsView: View {
             Section {
                 BackdropPicker()
             } footer: {
-                Text("Each theme has a scene of its own, behind Today's rings, like Oura's.")
+                Text("Each theme has a scene of its own, behind Today's rings.")
             }
             Section("Board") {
                 if let api = model.api {
@@ -61,8 +61,10 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        // a height of its own, so the form scrolls (James, 649 [2235]): sized to its content, it ran off
+        // the screen with nothing to scroll; the window still grows taller if you drag it
         .frame(width: 480)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(minHeight: 360, idealHeight: 720, maxHeight: .infinity)
         .task { sizes = await MediaCache.shared.sizes() }
         .confirmationDialog("Sign out of this board?", isPresented: $confirmSignOut) {
             Button("Sign Out", role: .destructive) { model.unpair() }

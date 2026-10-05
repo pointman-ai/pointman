@@ -161,7 +161,7 @@ struct MacView: View {
                     }
                     Spacer()
                     if let gb = agent.info.diskFreeGb {
-                        Text("\(Int(gb)) GB free").font(.caption).foregroundStyle(gb < 20 ? .orange : .secondary)
+                        Text("\(Int(gb)) GB free").font(.caption).foregroundStyle(gb < 20 ? Tone.warm : .secondary)
                     }
                 }
                 if let q = agent.info.queue {
@@ -213,7 +213,7 @@ struct MacView: View {
                     LabeledContent("Tracks", value: "\(tl.videoTracks ?? 0) video · \(tl.audioTracks ?? 0) audio · \(tl.markers ?? 0) markers")
                 }
                 LabeledContent("Page", value: (r.page ?? "–").capitalized)
-                if r.rendering == true { Label("Rendering…", systemImage: "gearshape.2").foregroundStyle(.orange) }
+                if r.rendering == true { Label("Rendering…", systemImage: "gearshape.2").foregroundStyle(Tone.working) }
             } else {
                 Label(resolve?.reason ?? (model.macOnline ? "Not connected" : "Mac offline"), systemImage: "exclamationmark.circle")
                     .foregroundStyle(.secondary)
@@ -263,7 +263,7 @@ struct MacView: View {
 
     private func stat(_ value: String, _ label: String, warn: Bool = false) -> some View {
         VStack(spacing: 1) {
-            Text(value).font(.headline.monospacedDigit()).foregroundStyle(warn ? .orange : .primary)
+            Text(value).font(.headline.monospacedDigit()).foregroundStyle(warn ? Tone.warm : .primary)
             Text(label).font(.caption2).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
@@ -315,7 +315,7 @@ struct RequestRow: View {
                 ProgressView(value: p / 100)
             }
             if let m = request.message, !m.isEmpty {
-                Text(m).font(.caption).foregroundStyle(request.status == "failed" ? .red : .secondary).lineLimit(2)
+                Text(m).font(.caption).foregroundStyle(request.status == "failed" ? Tone.needsYou : .secondary).lineLimit(2)
             }
         }
         Group {
@@ -339,8 +339,8 @@ struct RequestRow: View {
         switch request.status {
         case "queued": Image(systemName: "clock").foregroundStyle(.secondary)
         case "running": ProgressView().controlSize(.mini)
-        case "done": Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-        case "failed": Image(systemName: "xmark.octagon.fill").foregroundStyle(.red)
+        case "done": Image(systemName: "checkmark.circle.fill").foregroundStyle(Tone.done)
+        case "failed": Image(systemName: "xmark.octagon.fill").foregroundStyle(Tone.needsYou)
         default: Image(systemName: "minus.circle").foregroundStyle(.secondary)
         }
     }
@@ -400,7 +400,7 @@ struct FileBrowserView: View {
                     }
                 }
             } else if let error {
-                Text(error).foregroundStyle(.red)
+                Text(error).foregroundStyle(Tone.needsYou)
             } else {
                 ProgressView()
             }
@@ -471,7 +471,7 @@ struct FileBrowserView: View {
                 }
             }
             Spacer()
-            if published { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+            if published { Image(systemName: "checkmark.circle.fill").foregroundStyle(Tone.done) }
         }
     }
 
@@ -502,7 +502,7 @@ struct RunRow: View {
             icon
             VStack(alignment: .leading, spacing: 2) {
                 Text("@\(run.handle)").font(.subheadline.weight(.semibold))
-                Text(detail).font(.caption).foregroundStyle(run.status == "failed" ? .red : .secondary).lineLimit(2)
+                Text(detail).font(.caption).foregroundStyle(run.status == "failed" ? Tone.needsYou : .secondary).lineLimit(2)
             }
             Spacer()
             Text(Fmt.ago(run.startedAt)).font(.caption2).foregroundStyle(.secondary)
@@ -535,9 +535,9 @@ struct RunRow: View {
     private var icon: some View {
         switch run.status {
         case "running", "cancelling": ProgressView().controlSize(.small)
-        case "done": Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        case "done": Image(systemName: "checkmark.circle.fill").foregroundStyle(Tone.done)
         case "cancelled": Image(systemName: "stop.circle").foregroundStyle(.secondary)
-        default: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+        default: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Tone.warm)
         }
     }
 }

@@ -19,7 +19,7 @@ struct PresenceRow: View {
                             Avatar(member: model.members.first { $0.handle == p.handle }, size: 24)
                                 .opacity(p.isActive ? 1 : 0.4)
                                 .padding(2)
-                                .overlay(Circle().stroke(p.isActive ? Color.green : Color.clear, lineWidth: 2))
+                                .overlay(Circle().stroke(p.isActive ? Tone.done : Color.clear, lineWidth: 2))
                                 .background(Circle().fill(.background))
                                 .help(p.label)
                         }

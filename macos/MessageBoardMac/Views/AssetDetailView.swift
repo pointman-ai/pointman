@@ -265,7 +265,7 @@ struct AssetDetailView: View {
                 } label: {
                     if sending { ProgressView().controlSize(.small) } else { Text("Add Note") }
                 }
-                .buttonStyle(.borderedProminent).controlSize(.small)
+                .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink).controlSize(.small)
                 .disabled(!canSendNote)
             }
         }
@@ -521,7 +521,7 @@ struct NoteRow: View {
         HStack(alignment: .top, spacing: 10) {
             Button(action: onToggle) {
                 Image(systemName: note.resolved ? "checkmark.circle.fill" : "circle")
-                    .font(.title3).foregroundStyle(note.resolved ? Color.green : Color.secondary)
+                    .font(.title3).foregroundStyle(note.resolved ? Tone.done : Color.secondary)
             }
             .buttonStyle(.plain).clickable()
             .help(note.resolved ? "Reopen" : "Resolve")
@@ -537,7 +537,7 @@ struct NoteRow: View {
                         .help("Play from here")
                     }
                     if let pinIndex {
-                        Text("\(pinIndex)").font(.caption2.bold()).foregroundStyle(.white)
+                        Text("\(pinIndex)").font(.caption2.bold()).foregroundStyle(Tone.ink)
                             .frame(width: 18, height: 18).background(Color.accentColor, in: Circle())
                     }
                     if let otherVersion { Text("v\(otherVersion)").font(.caption2).foregroundStyle(.secondary) }
@@ -579,7 +579,7 @@ struct SyncBadge: View {
             if note.markerFrame != nil {
                 Label("Marker in Resolve", systemImage: "bookmark.fill").font(.caption).foregroundStyle(.purple)
             } else if note.syncInfo?["marker"]?.string == "failed" {
-                Label("Marker failed", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                Label("Marker failed", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(Tone.warm)
             } else {
                 Label("On the Mac", systemImage: "checkmark.circle").font(.caption).foregroundStyle(.secondary)
             }

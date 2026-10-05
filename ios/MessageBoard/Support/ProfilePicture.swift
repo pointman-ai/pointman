@@ -37,7 +37,7 @@ struct ProfilePictureSection: View {
             }
             .accessibilityIdentifier("profile-picture")
             if let problem {
-                Text(problem).font(.caption).foregroundStyle(.red)
+                Text(problem).font(.caption).foregroundStyle(Tone.needsYou)
             }
         } header: {
             Text("Profile picture")

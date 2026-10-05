@@ -74,7 +74,7 @@ struct NewThreadSheet: View {
                 if posting { ProgressView().controlSize(.small).accessibilityLabel("Posting") }
                 Button(posting ? "Posting…" : "Post") { Task { await post() } }
                     .keyboardShortcut(.return, modifiers: .command)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink)
                     .disabled(!canPost)
                     .help("Post (⌘Return)")
             }
@@ -132,7 +132,7 @@ struct NewChannelSheet: View {
                     .autocorrectionDisabled()
                 TextField("Topic", text: $topic, prompt: Text("What it's for (optional)"))
             }
-            if let error { Text(error).foregroundStyle(.red).font(.callout) }
+            if let error { Text(error).foregroundStyle(Tone.needsYou).font(.callout) }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)

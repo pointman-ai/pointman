@@ -38,7 +38,7 @@ struct Avatar: View {
             if member?.isAgent == true && member?.handle != "mac" && size >= 24 {
                 Image(systemName: "sparkles")
                     .font(.system(size: size * 0.28, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Tone.ink)
                     .padding(size * 0.07)
                     .background(Color.accentColor, in: Circle())
                     .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))
@@ -192,7 +192,7 @@ struct MessageRow: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, showHeader ? 8 : 2)
-        .background(selected ? Tone.new.opacity(0.12) : highlighted ? Color.accentColor.opacity(0.10)
+        .background(selected ? Tone.new.opacity(0.12) : highlighted ? Tone.highlight.opacity(0.10)
                     : hovering ? Color.primary.opacity(0.04) : .clear)
         .overlay(alignment: .leading) {
             if selected { Rectangle().fill(Tone.new).frame(width: 3).accessibilityHidden(true) }
@@ -815,7 +815,7 @@ struct MentionSuggestions: View {
             }
             .padding(.horizontal, 8).padding(.vertical, 5)
             .frame(minHeight: 32)
-            .background(highlighted ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .background(highlighted ? Tone.highlight.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle())
             .opacity(c.active || highlighted ? 1 : 0.55)
         }
