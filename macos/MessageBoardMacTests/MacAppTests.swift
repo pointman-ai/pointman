@@ -882,7 +882,7 @@ final class PostCodeTests: XCTestCase {
         XCTAssertTrue(PostShape.isLong(long))
         let shown = PostShape.shown(PostSegments.split(long), folded: true)
         XCTAssertEqual(shown.count, 2)
-        XCTAssertEqual(shown[1].lines, 6)          // 8 lines: the text's 1, then 7 of code less its padding
+        XCTAssertEqual(shown[1].lines, 5)          // 8 lines: the text's 1, then 7 of code less its header and padding
         XCTAssertFalse(PostShape.isLong("```\nshort\n```"))
     }
 }
