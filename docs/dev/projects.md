@@ -413,6 +413,11 @@ One board word per concept. The maps in `extensions/<tool>/tracker.toml` use the
   iterations and milestones, so contributors see the plan where they already are.
 - **Linear-led** (Spark): Linear is the truth, and the board is a copy that writes through. Agents on
   the board can still plan in TOML, and every change lands in Linear.
+- **Linked issues** (any project, board-only ones too, [2188]): a task with a GitHub issue's URL in its
+  `links` follows that issue. Closing the issue closes the task (done, or dropped when not planned),
+  reopening it reopens the task, and moving the task closes or reopens the issue. An issue whose
+  title names a task, or whose body says "Fixes MB-14", links itself. Linking moves nothing; only
+  later changes go across (`server/github_links.py`).
 - Every field has one owning side. Deletes are marked, never carried out. Echoes are dropped, and a
   15-minute reconcile catches missed webhooks.
 
@@ -434,6 +439,7 @@ out as events.
 | `GET/PUT …/projects/{key}/toml` | A project as TOML (`…/projects/MB/toml`). |
 | `GET/PUT …/projects.toml` | The workspace file (teams, sprint cadences, initiatives, kinds). |
 | `GET/POST …/sprints`, `…/milestones` | Dated groups. |
+| `POST …/items/{item}/github-issue` | "Open on GitHub": `{repo?}` makes the issue for one task (in the project's repo by default) and links it. |
 | `POST …/files/{file}/versions/{ver}/approve`, `…/request-changes {note}` | Version verdicts, which count as evidence (for the creative kinds). |
 
 **Edit rules:**
