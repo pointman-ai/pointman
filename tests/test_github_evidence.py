@@ -143,15 +143,15 @@ def test_git_archive_writes_the_commit_into_deployed(tmp_path):
 
 
 def test_from_a_branch_to_a_deploy_the_items_move_themselves(gh, monkeypatch):  # noqa: F811
-    """End to end, with core's apply: work starts with a branch, a bug closes when its fix merges (or
-    is committed to main), and a feature closes once it's merged and deployed."""
+    """End to end, with core's apply: work starts with a branch, a bug or a task closes when its fix merges
+    (or is committed to main), and a feature closes once it's merged and deployed."""
     send, dbfile = gh["send"], gh["env"]["app"].state.ctx.db_path
     conn = db.connect(dbfile)
     try:
         with db.transaction(conn):
             mb = projects.create(conn, 1, None, level="project", title="Message Board", key="MB")
             for title, kind in (("Core model", "feature"), ("Crash on start", "bug"), ("Typo", "bug"),
-                                ("Docs", "task")):
+                                ("Docs", "task"), ("Readme", "task")):
                 projects.create(conn, 1, None, level="task", title=title, kind_name=kind, parent_id=mb)
     finally:
         conn.close()
@@ -164,7 +164,7 @@ def test_from_a_branch_to_a_deploy_the_items_move_themselves(gh, monkeypatch):  
         finally:
             conn.close()
 
-    assert [state(f"MB-{n}") for n in (1, 2, 3, 4)] == ["backlog"] * 4
+    assert [state(f"MB-{n}") for n in (1, 2, 3, 4, 5)] == ["backlog"] * 5
     send("push", {"ref": "refs/heads/pm/MB-1-core-model", "created": True, "commits": []})
     assert state("MB-1") == "active"
     merged = {**PR, "number": 5, "title": "Core model", "head": {"ref": "pm/MB-1-core-model"}, "body": "Fixes MB-2",
@@ -173,8 +173,10 @@ def test_from_a_branch_to_a_deploy_the_items_move_themselves(gh, monkeypatch):  
     assert (state("MB-1"), state("MB-2")) == ("active", "done")         # the feature waits for its deploy
     send("push", {"ref": "refs/heads/main", "commits": [
         {"id": "f" * 40, "message": "Fixes MB-3", "url": "https://github.com/o/r/commit/fff"},
-        {"id": "9" * 40, "message": "Part of MB-4", "url": "https://github.com/o/r/commit/999"}]})
-    assert (state("MB-3"), state("MB-4")) == ("done", "active")         # committed straight to main
+        {"id": "9" * 40, "message": "Part of MB-4", "url": "https://github.com/o/r/commit/999"},
+        {"id": "a" * 40, "message": "Fixes MB-5", "url": "https://github.com/o/r/commit/aaa"}]})
+    # committed straight to main: a plain task closes on "Fixes" like a bug (MB-185)
+    assert (state("MB-3"), state("MB-4"), state("MB-5")) == ("done", "active", "done")
     monkeypatch.setattr(github_evidence, "commit_messages", lambda *a, **k: [
         "Merge pull request #5 from o/pm/MB-1-core-model"])
     send("workflow_run", {"action": "completed", "workflow_run": {

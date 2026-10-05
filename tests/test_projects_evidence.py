@@ -52,7 +52,8 @@ def test_done_when_closes_on_the_last_rule_it_needs():
     assert move_for(BUG, "pr.merged", closes=False) is None                     # "Part of MB-3"
     assert move_for(FEATURE, "pr.merged") is None                               # still needs a deploy
     assert move_for(FEATURE, "deploy.succeeded", seen=[("pr.merged", {})])["to"] == "Done"
-    assert move_for(TASK, "pr.merged") is None                                  # a task has no done_when
+    assert move_for(TASK, "pr.merged")["to"] == "Done"                          # "Fixes MB-2" closes a task too
+    assert move_for(TASK, "pr.merged", closes=False) is None                    # "Part of MB-2" never does
     assert move_for({**TASK, "done_when": ["pr.merged"], "state": "In progress"}, "pr.merged")["to"] == "Done"
     assert move_for({**BUG, "state": "Done"}, "pr.merged") is None              # closed stays closed
 

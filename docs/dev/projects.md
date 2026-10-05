@@ -308,6 +308,7 @@ states = [
   { name = "Canceled",    category = "dropped" },
 ]
 stale_after = "5d"
+done_when = ["pr.merged"]
 
 [kind.bug]
 like = "task"

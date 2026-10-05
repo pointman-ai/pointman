@@ -104,7 +104,7 @@ STATES_TASK = _states(("Triage", "triage"), ("Backlog", "backlog"), ("Todo", "to
                       ("In progress", "active"), ("In review", "review"), ("Done", "done"),
                       ("Canceled", "dropped"))
 KINDS: dict[str, dict] = {
-    "task": {"level": "task", "states": STATES_TASK, "stale_after": "5d"},
+    "task": {"level": "task", "states": STATES_TASK, "stale_after": "5d", "done_when": ["pr.merged"]},
     "bug": {"like": "task", "done_when": ["pr.merged"]},
     "feature": {"like": "task", "done_when": ["pr.merged", "deploy.succeeded"]},
     "epic": {"level": "epic", "done_when": ["children.closed"],
