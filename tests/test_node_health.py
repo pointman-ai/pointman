@@ -109,3 +109,17 @@ def test_mb_health(env, capsys, monkeypatch):  # noqa: F811
     cli.cmd_health(Args())
     out = capsys.readouterr().out
     assert "studio: update client/claude (job_" in out and "studio: update extension/blender" in out
+
+
+def test_only_a_newer_version_is_an_update():
+    """loupe, thread 2255 [2330]: Blender 0.3.0 installed against the catalogue's 0.1.0 isn't behind."""
+    from messageboard.server.node_health import _with_core, newer
+
+    assert newer("0.10.0", "0.9.2") and newer("1.0.0", "1.0.0-rc1") and not newer("0.1.0", "0.3.0")
+    assert not newer("1.2", "1.2.0") and newer("abc123", "def456")
+    parts = [{"id": "extension/blender", "kind": "extension", "version": "0.3.0", "needs": []},
+             {"id": "extension/resolve", "kind": "extension", "version": "0.0.9", "needs": []},
+             {"id": "node", "kind": "node", "version": "aaa", "needs": []}]
+    out = {p["id"]: p for p in _with_core(parts, {"blender": "0.1.0", "resolve": "0.1.0", "node": "bbb"})}
+    assert out["extension/blender"]["needs"] == [] and out["extension/blender"]["latest"] == "0.1.0"
+    assert out["extension/resolve"]["needs"] == ["update"] and out["node"]["needs"] == ["update"]

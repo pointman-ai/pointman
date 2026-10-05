@@ -90,6 +90,19 @@ def report(conn, workspace_id: int, machine: str, parts: list[dict]) -> None:
                  (workspace_id, machine, json.dumps(clean(parts)), db.now()))
 
 
+def newer(latest: str, version: str) -> bool:
+    """Whether `latest` is a newer version than `version` ("0.10.0" > "0.9.2"; a pre-release before
+    its release). Versions that don't compare as numbers count as newer only when they differ."""
+    def key(v: str):
+        main, _, pre = v.strip().lstrip("v").partition("-")
+        nums = main.split(".")
+        if not all(n.isdigit() for n in nums):
+            return None
+        return [int(n) for n in nums] + [0] * (4 - len(nums)), (1 if not pre else 0, pre)
+    a, b = key(latest), key(version)
+    return latest != version if a is None or b is None else a > b
+
+
 def _with_core(parts: list[dict], catalogue: dict[str, str]) -> list[dict]:
     """Core's own `latest` for the node and its extensions, and an update needed when the node's is
     behind. `catalogue`: extension id → version, and "node" → the commit core runs, when it knows."""
@@ -100,7 +113,8 @@ def _with_core(parts: list[dict], catalogue: dict[str, str]) -> list[dict]:
         key = "node" if p["kind"] == "node" else ext if ext and "/" not in ext else None
         if key in catalogue and catalogue[key]:
             p["latest"] = catalogue[key]
-            if p.get("version") and p["version"] != p["latest"] and "update" not in p["needs"]:
+            behind = p["version"] != p["latest"] if key == "node" else newer(p["latest"], p.get("version") or "")
+            if p.get("version") and behind and "update" not in p["needs"]:
                 p["needs"] = [*p["needs"], "update"]
                 p.setdefault("why", f"{p['version']} → {p['latest']}")
         out.append(p)
