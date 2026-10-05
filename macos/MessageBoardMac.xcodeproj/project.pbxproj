@@ -692,7 +692,8 @@
 					"@executable_path/../Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = ai.aurelio.messageboard.mac;
-				PRODUCT_NAME = "Message Board";
+				PRODUCT_MODULE_NAME = Message_Board;
+				PRODUCT_NAME = Pointman;
 				SDKROOT = macosx;
 			};
 			name = Debug;
@@ -779,7 +780,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = ai.aurelio.messageboard.mac.tests;
 				SDKROOT = macosx;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Message Board.app/Contents/MacOS/Message Board";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Pointman.app/Contents/MacOS/Pointman";
 			};
 			name = Debug;
 		};
@@ -797,7 +798,8 @@
 					"@executable_path/../Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = ai.aurelio.messageboard.mac;
-				PRODUCT_NAME = "Message Board";
+				PRODUCT_MODULE_NAME = Message_Board;
+				PRODUCT_NAME = Pointman;
 				SDKROOT = macosx;
 			};
 			name = Release;
@@ -877,7 +879,7 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = ai.aurelio.messageboard.mac.tests;
 				SDKROOT = macosx;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Message Board.app/Contents/MacOS/Message Board";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Pointman.app/Contents/MacOS/Pointman";
 			};
 			name = Release;
 		};

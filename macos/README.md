@@ -11,7 +11,7 @@ way, with a pairing link.
 cd macos && xcodegen          # MessageBoardMac.xcodeproj from project.yml
 xcodebuild -project MessageBoardMac.xcodeproj -scheme MessageBoardMac -derivedDataPath build \
     -allowProvisioningUpdates build
-open "build/Build/Products/Debug/Message Board.app"
+open "build/Build/Products/Debug/Pointman.app"
 ```
 
 On first run it asks for a pairing link. Get one with

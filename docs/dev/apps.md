@@ -446,10 +446,10 @@ meta.chart (chart/v1, every field filled in by src/messageboard/server/charts.py
    cd macos && xcodegen
    xcodebuild -project MessageBoardMac.xcodeproj -scheme MessageBoardMac -derivedDataPath build \
        -allowProvisioningUpdates build
-   open "build/Build/Products/Debug/Message Board.app"
+   open "build/Build/Products/Debug/Pointman.app"
    ```
    `macos/.gitignore` keeps `build/` out of git.
-4. **Against a test board without pairing** (debug builds): `open "…/Message Board.app" --args -DailiesServer http://127.0.0.1:8797 -DailiesToken mb_…`, or set the same arguments in the scheme's Run options for the iPhone simulator.
+4. **Against a test board without pairing** (debug builds): `open "…/Pointman.app" --args -DailiesServer http://127.0.0.1:8797 -DailiesToken mb_…`, or set the same arguments in the scheme's Run options for the iPhone simulator.
 5. **A throwaway board** for either: `mb serve --data /tmp/mb-test --port 8797`, then `mb token create test --data /tmp/mb-test` (a `member` token by default; add `--url http://127.0.0.1:8797` for a pairing link too).
 
 ---
