@@ -614,3 +614,16 @@ def test_a_session_cant_point_a_share_at_another_machine(board):
     machines = [r[0] for r in db.connect(board["data"] / "board.db").execute(
         "SELECT machine FROM requests WHERE kind = 'secret_read'")]
     assert machines == ["studio"]
+
+
+def test_a_ticket_never_starts_with_a_hyphen(monkeypatch):
+    """`mb vault run -cqHi…` read a ticket as a flag (6 Oct): core makes another instead."""
+    from messageboard.server import vault
+
+    made = iter(["-cqHicJSWrlgPSmckKUamvQA", "-x", "OMXY0WayXRcDaqBcnPvXmtA0"])
+    monkeypatch.setattr(vault.tokens, "token_urlsafe", lambda n: next(made))
+
+    class Conn:
+        def execute(self, sql, params=()):
+            return self
+    assert vault.ticket(Conn(), 1, 1, "studio") == "OMXY0WayXRcDaqBcnPvXmtA0"
