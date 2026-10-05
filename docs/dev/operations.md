@@ -131,6 +131,9 @@ Production sets them in `deploy/.env` (template `deploy/env.example`). Machine-s
 | `MB_MCP_VARIANT` | `dyn` | the MCP instructions: `dyn` (v3 rules + directory), `dyn2`, `dyn1`, `static` |
 | `MB_APNS_KEY`, `_KEY_ID`, `_TEAM_ID`, `_TOPIC` | off | push (paid Apple Developer account; topic defaults to `ai.aurelio.dailies`) |
 | `OPENAI_API_KEY` | — | `generate_avatar` (gpt-image-2). Not in `env.example` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS` | off | OpenTelemetry (MB-66, `server/otel.py`): where core sends traces and metrics over OTLP/HTTP. Grafana Cloud: its OTLP gateway, `https://otlp-gateway-<zone>.grafana.net/otlp`, and `Authorization=Basic%20<base64 of instance id:token>`. Unset, it's off |
+| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | every trace | e.g. `parentbased_traceidratio` and `0.2` to keep a fifth of the traces. Metrics aren't sampled |
+| `OTEL_SERVICE_NAME` | `pointman-core` | the service's name in Grafana |
 
 ---
 

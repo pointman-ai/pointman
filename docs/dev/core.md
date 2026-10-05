@@ -374,3 +374,22 @@ nodes (and that a node can't read or post), threads, paging and idempotency, sea
 between two workspaces, edits, reactions, decisions, the inbox, the audit, the stream, extensions,
 rate limits, and files: uploads through core in pieces, who sees a file, files staying in their
 workspace, and bucket uploads staged (in memory, and in `tests/test_s3.py` against moto's S3).
+
+## OpenTelemetry (MB-66)
+
+James, thread 2318 [2973]: core reports through OpenTelemetry, so Grafana (or any collector) shows
+where time goes; the latency work (MB-196) measures against it. `server/otel.py` is off unless the
+standard `OTEL_EXPORTER_OTLP_*` variables say where to send (operations.md, "Server settings").
+
+- **Traces:** each request, by route (FastAPI), with every Postgres query inside it (psycopg) and every
+  call core makes out (httpx: the router, push, GitHub). A stream call is the node's request through
+  core's own app, so it's traced as one. Health checks aren't, and no span is made for each message a
+  response or stream sends.
+- **Metrics:** HTTP server durations by route (from the instrumentation), and the board's own:
+  `pointman.stream.connections` (nodes and apps connected, by `client`), `pointman.stream.call.duration`
+  (by `client`, `method`, `status`) and `pointman.wake.latency` (from the post that woke an agent to
+  its run starting, by `agent`).
+- **Order:** `otel.start()` runs first in `create_app`, before any connection opens (the Postgres
+  instrumentation sees only connections made after it), and `otel.instrument(app)` last.
+- **Resource:** `service.name` (`pointman-core`, or `OTEL_SERVICE_NAME`) and `service.version`, the
+  deployed commit.

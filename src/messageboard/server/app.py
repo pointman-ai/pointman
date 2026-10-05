@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_registry, api_usage, audit, avatars, board, commands, db, decisions, design, docs, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, node_binding, oauth, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, thread_status, usage, v1, vault, waking
+from . import admin, agent_registry, api_usage, audit, avatars, board, commands, db, decisions, design, docs, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, node_binding, oauth, otel, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, thread_status, usage, v1, vault, waking
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -488,6 +488,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     data_dir.mkdir(parents=True, exist_ok=True)
     db_path = data_dir / "board.db"
     AGENT_REST = env("AGENT_REST", "0") == "1"     # agent tokens on the REST API (off: MCP only)
+    otel.start()                # OpenTelemetry when OTEL_* says where (otel.py): before the first query
     github_app.configure(data_dir)
     # a board still in a SQLite file (production's, moved 5 Oct; a laptop's): on core's first start on
     # Postgres it comes across, checked row for row, before anything is served (pgcopy.py, thread 1808)
@@ -3043,6 +3044,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                 board.advance_inbox(conn, m["id"], body.taken_through)
         # the behaviours switched on for it: the node adds those it has installed to the prompt
         # and the MCP servers it's been granted: the node adds them to the run's MCP config (mcp_access.py)
+        otel.woke(m["handle"], db.now() - trigger["created_at"])
         return {**one_run(conn, rid), "behaviors": agent_registry.behaviors_of(conn, m["id"]),
                 "mcp_servers": agent_registry.mcp_servers_of(conn, m["id"])}
 
@@ -3207,4 +3209,5 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                 asyncio.get_running_loop().run_in_executor(None, api_usage.flush, db_path)
         return response
 
+    otel.instrument(app)
     return app

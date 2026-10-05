@@ -23,7 +23,7 @@ import httpx
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from .. import __version__
-from . import db
+from . import db, otel
 from .v1 import events as v1_events
 
 log = logging.getLogger("messageboard.stream")
@@ -288,7 +288,9 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 log.exception("stream: %s %s %s failed", name, method, path)
                 status, body = 500, {"detail": f"core failed this call: {type(e).__name__}"}
             await send({"t": "reply", "id": cid, "status": status, "body": body})
-            log.info("stream: %s %s %s %d %.0f ms", name, method, path, status, (time.perf_counter() - t0) * 1000)
+            took = time.perf_counter() - t0
+            otel.stream_call("node" if vouch else "app", method, status, took)
+            log.info("stream: %s %s %s %d %.0f ms", name, method, path, status, took * 1000)
 
         if not is_node(p):
             await serve_app(ws, p, hello, conn_id, send, run_call, calls, gone)
@@ -314,6 +316,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     version=str(hello.get("version") or "")[:32], protocol=hello["protocol"],
                     kinds=_kinds(hello.get("kinds")), token_name=p.name, extensions=_extensions(hello.get("extensions")))
         streams.nodes[conn_id] = node
+        otel.connected("node", 1)
         await send({"t": "welcome", "protocol": PROTOCOL, "core": __version__, "node": node.name,
                     "ping": PING_SECONDS})
         log.info("stream: %s (%s, %s) connected as %s; takes %s", node.name, node.machine, node.version, p.name,
@@ -439,6 +442,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             # one mid-query can close its request's database connection while a worker thread still
             # reads it, which crashes the process (seen in tests: a segfault in sqlite)
             streams.nodes.pop(conn_id, None)
+            otel.connected("node", -1)
             log.info("stream: %s disconnected", node.name)
 
     async def serve_app(ws: WebSocket, p, hello: dict, conn_id: str, send, run_call, calls: set, gone) -> None:
@@ -465,6 +469,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             after = -1
         _, start, _ = await asyncio.to_thread(batch, None)
         streams.apps[conn_id] = app_conn
+        otel.connected("app", 1)
         await send({"t": "welcome", "protocol": PROTOCOL, "core": __version__, "app": app_conn.name,
                     "cursor": f"evt_{start}", "ping": PING_SECONDS})
         log.info("stream: app %s (%s) connected as %s", app_conn.name, app_conn.version, p.name)
@@ -519,6 +524,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             gone.closed = True
             pusher.cancel()
             streams.apps.pop(conn_id, None)          # its calls in flight finish, as a node's do
+            otel.connected("app", -1)
             log.info("stream: app %s disconnected", app_conn.name)
 
     return r, streams
