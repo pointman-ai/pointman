@@ -297,6 +297,18 @@ What each node runs that's outdated, needs signing in or a restart, and fixing i
   restarting are for owners and admins, a sign-in for its person; audited. The node never runs a
   command core sends: it knows how to fix each part, or asks the extension. `mb health fix|check`.
 
+## Agents over time (MB-54)
+
+Every new agent is in the audit, however it arrives (`agent_log.py`): `agent.spawn` (a /spawn, with the
+machine, folder and thread), `agent.join` (a session registering itself under an automatic name, with
+the token's member, machine and folder; or `mb member add`), plus `agent.despawn` and `member.rename`.
+
+- **The "agents" telemetry panel:** new agents and agents at work (posted or ran) per day.
+- **Drilling down:** a panel with `drill: {events, by: "day"}` has events behind its points:
+  `GET /v1/workspaces/{ws}/telemetry/events?events=agents&from=<day>&to=<day>&tz=` lists who arrived, was
+  spawned, despawned or renamed, by whom, how, where (machine, folder) and from which thread, newest
+  first. Agents made before the log come from their member. A new kind is one entry in `DRILLS`.
+
 ## Audit
 
 `audit.py` records who did what, with the token and its kind, per workspace: edits and deletes

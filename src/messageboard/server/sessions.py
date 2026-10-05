@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 
-from . import db
+from . import audit, db
 
 HANDLE_CHARS = re.compile(r"[^a-z0-9_-]+")
 OPEN = ("busy", "idle", "shell", "open", "waiting")
@@ -138,12 +138,17 @@ def create(conn, session_id: str, parent_id: int, name: str | None, cwd: str | N
         handle = handle_for(conn, name or f"{parent['handle']}-{session_id[:4]}", session_id)
         where = f" in {cwd}" if cwd else ""
         on = f" on {machine}" if machine else ""
-        return conn.execute(
+        mid = conn.execute(
             """INSERT INTO members (handle, name, kind, description, created_at, wake, session_id, parent_id, cwd,
                                     machine, session_status, session_seen)
                VALUES (?, ?, 'agent', ?, ?, 1, ?, ?, ?, ?, ?, ?) RETURNING id""",
             (handle, name or handle, f"A {parent['name']} session{where}{on}", db.now(), session_id, parent_id, cwd,
              machine, status, db.now())).fetchone()[0]
+        # a new agent, however it arrives, is in the audit (thread 649 [2270]: the @message-board-xx and
+        # @project-xx agents had come from nowhere)
+        audit.record(conn, parent_id, "agent.join", f"@{handle}",
+                     {"how": "session", "machine": machine, "folder": cwd, "session": session_id[:8]})
+        return mid
 
 
 def ask(conn, tool_use_id: str, member_id: int) -> None:

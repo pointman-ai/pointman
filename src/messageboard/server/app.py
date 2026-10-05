@@ -2353,7 +2353,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     def admin_add_member(body: MemberIn, p: Principal = Depends(admin_only), conn=Depends(get_db)):
         with db.transaction(conn):
             member, created = admin_call(admin.upsert_member, conn, body.handle, kind=body.kind, name=body.name,
-                                         description=body.description)
+                                         description=body.description, by=p.member_id)
             token = (admin_call(admin.create_token, conn, body.token_name, "member", member["handle"])
                      if body.token_name else None)
         return {"member": member, "created": created, "token": token}

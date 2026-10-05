@@ -31,8 +31,8 @@ def list_members(conn: sqlite3.Connection) -> list[dict]:
 
 
 def upsert_member(conn, handle: str, *, kind: str = "agent", name: str | None = None,
-                  description: str | None = None) -> tuple[dict, bool]:
-    """(member, created)."""
+                  description: str | None = None, by: int | None = None) -> tuple[dict, bool]:
+    """(member, created). A new one is in the audit (`by`: the admin who added it)."""
     handle = handle.lstrip("@").lower()
     if not HANDLE.fullmatch(handle):
         raise AdminError("handles are lowercase letters, numbers, - and _ (e.g. scene, editor, thumbnails)")
@@ -43,8 +43,13 @@ def upsert_member(conn, handle: str, *, kind: str = "agent", name: str | None = 
     elif name or description:
         conn.execute("UPDATE members SET name = COALESCE(?, name), description = COALESCE(?, description) "
                      "WHERE handle = ?", (name, description, handle))
-    member = dict(conn.execute("SELECT handle, name, kind, description FROM members WHERE handle = ?",
+    member = dict(conn.execute("SELECT id, handle, name, kind, description FROM members WHERE handle = ?",
                                (handle,)).fetchone())
+    if row is None:
+        from . import audit
+        audit.record(conn, by or member["id"], "agent.join" if kind == "agent" else "member.join", f"@{handle}",
+                     {"how": "member add"})
+    member.pop("id")
     return member, row is None
 
 

@@ -14,7 +14,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from . import charts as chart_specs
-from . import db, usage
+from . import agent_log, db, usage
 
 SIZES = ("small", "medium", "full")       # a quarter (a stat card), half, or the whole width
 KEEP_DAYS = 30                            # machine samples older than this are dropped
@@ -37,6 +37,7 @@ PANELS: dict[str, tuple[str, str]] = {
     "woken_runs": ("Woken runs", "Sessions started from the board, per agent"),
     "who_to_whom": ("Who wrote to whom", "Posts by who wrote them and who they were for"),
     "posts_by_day": ("Posts by day", "Posts per day by who wrote them"),
+    "agents": ("Agents over time", "New agents and agents at work each day; tap a day for who arrived, how and where"),
     "api_cost": ("API-price cost", "What the tokens would cost at API list prices: not what you pay (the subscription)"),
     "api_cost_by_day": ("API-price cost by day", "The tokens at API list prices per day: not what you pay"),
     "api_cost_by_agent": ("API-price cost by agent", "Each agent's tokens at API list prices: not what you pay"),
@@ -61,6 +62,7 @@ DEFAULT_LAYOUT = [
     {"panel": "woken_runs", "size": "medium"},
     {"panel": "who_to_whom", "size": "medium"},
     {"panel": "posts_by_day", "size": "full"},
+    {"panel": "agents", "size": "medium"},
 ]
 
 
@@ -160,18 +162,27 @@ def set_layout(conn, panels: list[dict] | None, by: str | None) -> list[dict]:
     return clean
 
 
-def board(conn, *, days: int = 7, tz_minutes: int = 0) -> dict:
+# panels whose points have events behind them (agent_log.DRILLS): an app shows them on a tap, from
+# GET /v1/workspaces/{ws}/telemetry/events?events=<kind>&from=<day>&to=<day>
+DRILLS = {"agents": "agents"}
+
+
+def board(conn, *, days: int = 7, tz_minutes: int = 0, workspace_id: int = 1) -> dict:
     """The board as the apps draw it: each panel of the layout with its size and its chart spec
-    (validated like a posted chart). A panel with nothing to show yet is left out; `available`
-    lists every panel there is, for whoever changes the layout."""
+    (validated like a posted chart), and `drill` when a tap on a point can show the events behind it.
+    A panel with nothing to show yet is left out; `available` lists every panel there is, for
+    whoever changes the layout."""
     s = usage.summary(conn, days=days, tz_minutes=tz_minutes)
     tz = timezone(timedelta(minutes=tz_minutes))
     specs = {**usage.panels(s), **_machine_panels(conn, s["since"], days, tz)}
+    if (agents := agent_log.panel(conn, workspace_id, s["since"], days, tz)) is not None:
+        specs["agents"] = agents
     shown = []
     for p in layout(conn):
         spec = specs.get(p["panel"])
         if spec is not None:
-            shown.append({"panel": p["panel"], "size": p["size"], "spec": usage.validated(spec)})
+            shown.append({"panel": p["panel"], "size": p["size"], "spec": usage.validated(spec),
+                          **({"drill": {"events": DRILLS[p["panel"]], "by": "day"}} if p["panel"] in DRILLS else {})})
     return {"days": days, "panels": shown,
             "available": [{"panel": k, "title": t, "description": d} for k, (t, d) in PANELS.items()]}
 

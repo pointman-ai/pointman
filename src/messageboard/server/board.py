@@ -502,6 +502,9 @@ def rename(conn, member_id: int, handle: str, name: str | None = None) -> tuple[
                          (db.dumps({"old": old, "new": new}), new, member_id, woken_on, t, t))
     elif display != m["name"]:
         conn.execute("UPDATE members SET name = ? WHERE id = ?", (display, member_id))
+    if new != old:   # renames are in the audit, as joins are (telemetry's agents over time)
+        from . import audit
+        audit.record(conn, member_id, "member.rename", f"@{new}", {"old": old})
     return old, new
 
 
