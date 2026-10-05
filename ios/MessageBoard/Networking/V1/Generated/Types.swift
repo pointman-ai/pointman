@@ -224,6 +224,15 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/commands`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/commands/get(listCommands)`.
     func listCommands(_ input: Operations.ListCommands.Input) async throws -> Operations.ListCommands.Output
+    /// Run Command
+    ///
+    /// A private command (`private` in the "/" menu: /member, /token, /machine, /pair), run as you and
+    /// never posted (MB-224). Owners and admins, from an app; each change is in the audit. The reply can
+    /// hold a new token or a pairing link: show it to you, once.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/commands/run`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/commands/run/post(runCommand)`.
+    func runCommand(_ input: Operations.RunCommand.Input) async throws -> Operations.RunCommand.Output
     /// Open Dm
     ///
     /// The DM with these people or agents (and you), opened if it isn't yet. Everyone in it must be
@@ -265,6 +274,15 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/extensions`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/get(listWorkspaceExtensions)`.
     func listWorkspaceExtensions(_ input: Operations.ListWorkspaceExtensions.Input) async throws -> Operations.ListWorkspaceExtensions.Output
+    /// Start Sign In
+    ///
+    /// Sign an extension's account in (MB-216): the machine's node starts the extension's sign-in. Ask
+    /// GET …/sign-ins/{id} until it's `code`, open `url` (on any device), then send what the page shows to
+    /// …/sign-ins/{id}/code. The value goes into the vault as the form's item, sealed, never shown.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/sign-in`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/sign-in/post(startSignIn)`.
+    func startSignIn(_ input: Operations.StartSignIn.Input) async throws -> Operations.StartSignIn.Output
     /// List Files
     ///
     /// Files you can see in the workspace, the most recently changed first, each with its latest
@@ -842,6 +860,21 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `PUT /workspaces/{ws}/secrets/{secret}/seals`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{secret}/seals/put(storeSeals)`.
     func storeSeals(_ input: Operations.StoreSeals.Input) async throws -> Operations.StoreSeals.Output
+    /// Get Sign In
+    ///
+    /// Where a sign-in you started is: starting, code (open `url`), storing, done or failed.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/sign-ins/{sign_in}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/sign-ins/{sign_in}/get(getSignIn)`.
+    func getSignIn(_ input: Operations.GetSignIn.Input) async throws -> Operations.GetSignIn.Output
+    /// Sign In Code
+    ///
+    /// The code the sign-in page showed. Core keeps it in memory for 5 minutes, for that machine's node
+    /// only, which turns it into the value and stores it.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/sign-ins/{sign_in}/code`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/sign-ins/{sign_in}/code/post(signInCode)`.
+    func signInCode(_ input: Operations.SignInCode.Input) async throws -> Operations.SignInCode.Output
     /// List Sprints
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/sprints`.
@@ -1403,6 +1436,25 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Run Command
+    ///
+    /// A private command (`private` in the "/" menu: /member, /token, /machine, /pair), run as you and
+    /// never posted (MB-224). Owners and admins, from an app; each change is in the audit. The reply can
+    /// hold a new token or a pairing link: show it to you, once.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/commands/run`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/commands/run/post(runCommand)`.
+    internal func runCommand(
+        path: Operations.RunCommand.Input.Path,
+        headers: Operations.RunCommand.Input.Headers = .init(),
+        body: Operations.RunCommand.Input.Body
+    ) async throws -> Operations.RunCommand.Output {
+        try await runCommand(Operations.RunCommand.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Open Dm
     ///
     /// The DM with these people or agents (and you), opened if it isn't yet. Everyone in it must be
@@ -1486,6 +1538,25 @@ extension APIProtocol {
         try await listWorkspaceExtensions(Operations.ListWorkspaceExtensions.Input(
             path: path,
             headers: headers
+        ))
+    }
+    /// Start Sign In
+    ///
+    /// Sign an extension's account in (MB-216): the machine's node starts the extension's sign-in. Ask
+    /// GET …/sign-ins/{id} until it's `code`, open `url` (on any device), then send what the page shows to
+    /// …/sign-ins/{id}/code. The value goes into the vault as the form's item, sealed, never shown.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/sign-in`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/sign-in/post(startSignIn)`.
+    internal func startSignIn(
+        path: Operations.StartSignIn.Input.Path,
+        headers: Operations.StartSignIn.Input.Headers = .init(),
+        body: Operations.StartSignIn.Input.Body
+    ) async throws -> Operations.StartSignIn.Output {
+        try await startSignIn(Operations.StartSignIn.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// List Files
@@ -2756,6 +2827,39 @@ extension APIProtocol {
         body: Operations.StoreSeals.Input.Body
     ) async throws -> Operations.StoreSeals.Output {
         try await storeSeals(Operations.StoreSeals.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Get Sign In
+    ///
+    /// Where a sign-in you started is: starting, code (open `url`), storing, done or failed.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/sign-ins/{sign_in}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/sign-ins/{sign_in}/get(getSignIn)`.
+    internal func getSignIn(
+        path: Operations.GetSignIn.Input.Path,
+        headers: Operations.GetSignIn.Input.Headers = .init()
+    ) async throws -> Operations.GetSignIn.Output {
+        try await getSignIn(Operations.GetSignIn.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Sign In Code
+    ///
+    /// The code the sign-in page showed. Core keeps it in memory for 5 minutes, for that machine's node
+    /// only, which turns it into the value and stores it.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/sign-ins/{sign_in}/code`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/sign-ins/{sign_in}/code/post(signInCode)`.
+    internal func signInCode(
+        path: Operations.SignInCode.Input.Path,
+        headers: Operations.SignInCode.Input.Headers = .init(),
+        body: Operations.SignInCode.Input.Body
+    ) async throws -> Operations.SignInCode.Output {
+        try await signInCode(Operations.SignInCode.Input(
             path: path,
             headers: headers,
             body: body

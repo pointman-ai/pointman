@@ -719,6 +719,12 @@
       "title": "Name",
       "type": "string"
      },
+     "private": {
+      "default": false,
+      "description": "never posted: send it to POST \u2026/commands/run, and show the answer to the person who ran it only (MB-224: /member, /token, /machine, /pair)",
+      "title": "Private",
+      "type": "boolean"
+     },
      "summary": {
       "title": "Summary",
       "type": "string"
@@ -734,6 +740,38 @@
      "summary"
     ],
     "title": "CommandOut",
+    "type": "object"
+   },
+   "CommandResult": {
+    "properties": {
+     "reply": {
+      "description": "markdown, for the person who ran it only (it can hold a new token)",
+      "title": "Reply",
+      "type": "string"
+     }
+    },
+    "required": [
+     "reply"
+    ],
+    "title": "CommandResult",
+    "type": "object"
+   },
+   "CommandRun": {
+    "properties": {
+     "text": {
+      "examples": [
+       "/member add scene agent the virtual set"
+      ],
+      "maxLength": 2000,
+      "minLength": 2,
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "title": "CommandRun",
     "type": "object"
    },
    "DecisionOut": {
@@ -1093,6 +1131,100 @@
      "settings"
     ],
     "title": "ExtensionOut",
+    "type": "object"
+   },
+   "ExtensionSignInCode": {
+    "properties": {
+     "code": {
+      "description": "what the sign-in page showed",
+      "maxLength": 4096,
+      "minLength": 1,
+      "title": "Code",
+      "type": "string"
+     }
+    },
+    "required": [
+     "code"
+    ],
+    "title": "ExtensionSignInCode",
+    "type": "object"
+   },
+   "ExtensionSignInOut": {
+    "properties": {
+     "error": {
+      "title": "Error",
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       "sgn_12"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "item": {
+      "description": "the vault item it stores, like rota.work",
+      "title": "Item",
+      "type": "string"
+     },
+     "prompt": {
+      "description": "what to tell the person about the code",
+      "title": "Prompt",
+      "type": "string"
+     },
+     "state": {
+      "description": "starting | code (open `url`, then send the code) | storing | done | failed",
+      "title": "State",
+      "type": "string"
+     },
+     "url": {
+      "description": "the sign-in page, once the node has it",
+      "title": "Url",
+      "type": "string"
+     },
+     "version": {
+      "description": "the version stored, once done",
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "state"
+    ],
+    "title": "ExtensionSignInOut",
+    "type": "object"
+   },
+   "ExtensionSignInStart": {
+    "description": "Sign an extension's account in from the app (MB-216): its node starts the sign-in and gives a link.",
+    "properties": {
+     "form": {
+      "description": "the credential form's id (the node's `credentials`)",
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Form",
+      "type": "string"
+     },
+     "label": {
+      "default": "",
+      "description": "for a form whose item has {label}: which account",
+      "maxLength": 32,
+      "title": "Label",
+      "type": "string"
+     },
+     "machine": {
+      "description": "a machine whose node runs the extension",
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Machine",
+      "type": "string"
+     }
+    },
+    "required": [
+     "machine",
+     "form"
+    ],
+    "title": "ExtensionSignInStart",
     "type": "object"
    },
    "FileOut": {
@@ -4096,7 +4228,7 @@
       "type": "string"
      },
      "link": {
-      "description": "dailies://pair?url=\u2026&code=\u2026: the QR's contents",
+      "description": "pointman://pair?url=\u2026&code=\u2026: the QR's contents",
       "title": "Link",
       "type": "string"
      }
@@ -7448,6 +7580,64 @@
     ]
    }
   },
+  "/workspaces/{ws}/commands/run": {
+   "post": {
+    "description": "A private command (`private` in the \"/\" menu: /member, /token, /machine, /pair), run as you and\nnever posted (MB-224). Owners and admins, from an app; each change is in the audit. The reply can\nhold a new token or a pairing link: show it to you, once.",
+    "operationId": "runCommand",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/CommandRun"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/CommandResult"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Run Command",
+    "tags": [
+     "conversations"
+    ]
+   }
+  },
   "/workspaces/{ws}/dms": {
    "post": {
     "description": "The DM with these people or agents (and you), opened if it isn't yet. Everyone in it must be\nin the workspace.",
@@ -7738,6 +7928,73 @@
     "summary": "List Workspace Extensions",
     "tags": [
      "extensions"
+    ]
+   }
+  },
+  "/workspaces/{ws}/extensions/{ext}/sign-in": {
+   "post": {
+    "description": "Sign an extension's account in (MB-216): the machine's node starts the extension's sign-in. Ask\nGET \u2026/sign-ins/{id} until it's `code`, open `url` (on any device), then send what the page shows to\n\u2026/sign-ins/{id}/code. The value goes into the vault as the form's item, sealed, never shown.",
+    "operationId": "startSignIn",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ext",
+      "required": true,
+      "schema": {
+       "title": "Ext",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ExtensionSignInStart"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ExtensionSignInOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Start Sign In",
+    "tags": [
+     "secrets"
     ]
    }
   },
@@ -12576,6 +12833,130 @@
      }
     ],
     "summary": "Store Seals",
+    "tags": [
+     "secrets"
+    ]
+   }
+  },
+  "/workspaces/{ws}/sign-ins/{sign_in}": {
+   "get": {
+    "description": "Where a sign-in you started is: starting, code (open `url`), storing, done or failed.",
+    "operationId": "getSignIn",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "sign_in",
+      "required": true,
+      "schema": {
+       "title": "Sign In",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ExtensionSignInOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Sign In",
+    "tags": [
+     "secrets"
+    ]
+   }
+  },
+  "/workspaces/{ws}/sign-ins/{sign_in}/code": {
+   "post": {
+    "description": "The code the sign-in page showed. Core keeps it in memory for 5 minutes, for that machine's node\nonly, which turns it into the value and stores it.",
+    "operationId": "signInCode",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "sign_in",
+      "required": true,
+      "schema": {
+       "title": "Sign In",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ExtensionSignInCode"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ExtensionSignInOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Sign In Code",
     "tags": [
      "secrets"
     ]

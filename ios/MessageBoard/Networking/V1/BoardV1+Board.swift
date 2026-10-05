@@ -503,6 +503,16 @@ extension BoardV1 {
         }
     }
 
+    /// A private command (MB-224: /member, /token, /machine, /pair), run as you and never posted:
+    /// its answer, in markdown, for you only (it can hold a new token or a pairing link).
+    func runCommand(_ text: String, in ws: String) async throws -> String {
+        switch try await client.runCommand(path: .init(ws: ws), body: .json(.init(text: text))) {
+        case .ok(let ok): return try ok.body.json.reply
+        case .unprocessableContent: throw Failure.invalid("That isn't a command.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
     // MARK: core and integrations
 
     /// Core's version, where it keeps files and its database, and this workspace's counts.

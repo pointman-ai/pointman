@@ -75,6 +75,8 @@ final class AppModel {
     // and refreshes underneath. Not observed: a refresh mustn't redraw every screen.
     @ObservationIgnored var threadCache: [Int: ThreadDetail] = [:]
     @ObservationIgnored var threadCacheOrder: [Int] = []
+    /// core's commands as the "/" menu last had them: which are private (PrivateCommands)
+    @ObservationIgnored var boardCommands: [BoardCommand] = []
     @ObservationIgnored var channelCache: [Int: [ForumThread]] = [:]
     @ObservationIgnored var inboxCache: InboxPage?
     @ObservationIgnored var needsYouCache: [NeedsYouItem]?

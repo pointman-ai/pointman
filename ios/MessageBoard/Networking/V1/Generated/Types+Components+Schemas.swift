@@ -1001,6 +1001,10 @@ extension Components {
             internal var args: [Components.Schemas.CommandArgOut]?
             /// - Remark: Generated from `#/components/schemas/CommandOut/name`.
             internal var name: Swift.String
+            /// never posted: send it to POST …/commands/run, and show the answer to the person who ran it only (MB-224: /member, /token, /machine, /pair)
+            ///
+            /// - Remark: Generated from `#/components/schemas/CommandOut/private`.
+            internal var _private: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/CommandOut/summary`.
             internal var summary: Swift.String
             /// - Remark: Generated from `#/components/schemas/CommandOut/usage`.
@@ -1010,24 +1014,60 @@ extension Components {
             /// - Parameters:
             ///   - args:
             ///   - name:
+            ///   - _private: never posted: send it to POST …/commands/run, and show the answer to the person who ran it only (MB-224: /member, /token, /machine, /pair)
             ///   - summary:
             ///   - usage:
             internal init(
                 args: [Components.Schemas.CommandArgOut]? = nil,
                 name: Swift.String,
+                _private: Swift.Bool? = nil,
                 summary: Swift.String,
                 usage: Swift.String
             ) {
                 self.args = args
                 self.name = name
+                self._private = _private
                 self.summary = summary
                 self.usage = usage
             }
             internal enum CodingKeys: String, CodingKey {
                 case args
                 case name
+                case _private = "private"
                 case summary
                 case usage
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CommandResult`.
+        internal struct CommandResult: Codable, Hashable, Sendable {
+            /// markdown, for the person who ran it only (it can hold a new token)
+            ///
+            /// - Remark: Generated from `#/components/schemas/CommandResult/reply`.
+            internal var reply: Swift.String
+            /// Creates a new `CommandResult`.
+            ///
+            /// - Parameters:
+            ///   - reply: markdown, for the person who ran it only (it can hold a new token)
+            internal init(reply: Swift.String) {
+                self.reply = reply
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case reply
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CommandRun`.
+        internal struct CommandRun: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/CommandRun/text`.
+            internal var text: Swift.String
+            /// Creates a new `CommandRun`.
+            ///
+            /// - Parameters:
+            ///   - text:
+            internal init(text: Swift.String) {
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case text
             }
         }
         /// A post that asks a person to choose (an agent's options and its pick).
@@ -1480,6 +1520,123 @@ extension Components {
                 case summary
                 case tools
                 case version
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ExtensionSignInCode`.
+        internal struct ExtensionSignInCode: Codable, Hashable, Sendable {
+            /// what the sign-in page showed
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionSignInCode/code`.
+            internal var code: Swift.String
+            /// Creates a new `ExtensionSignInCode`.
+            ///
+            /// - Parameters:
+            ///   - code: what the sign-in page showed
+            internal init(code: Swift.String) {
+                self.code = code
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case code
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ExtensionSignInOut`.
+        internal struct ExtensionSignInOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ExtensionSignInOut/error`.
+            internal var error: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ExtensionSignInOut/id`.
+            internal var id: Swift.String
+            /// the vault item it stores, like rota.work
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionSignInOut/item`.
+            internal var item: Swift.String?
+            /// what to tell the person about the code
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionSignInOut/prompt`.
+            internal var prompt: Swift.String?
+            /// starting | code (open `url`, then send the code) | storing | done | failed
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionSignInOut/state`.
+            internal var state: Swift.String
+            /// the sign-in page, once the node has it
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionSignInOut/url`.
+            internal var url: Swift.String?
+            /// the version stored, once done
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionSignInOut/version`.
+            internal var version: Swift.Int?
+            /// Creates a new `ExtensionSignInOut`.
+            ///
+            /// - Parameters:
+            ///   - error:
+            ///   - id:
+            ///   - item: the vault item it stores, like rota.work
+            ///   - prompt: what to tell the person about the code
+            ///   - state: starting | code (open `url`, then send the code) | storing | done | failed
+            ///   - url: the sign-in page, once the node has it
+            ///   - version: the version stored, once done
+            internal init(
+                error: Swift.String? = nil,
+                id: Swift.String,
+                item: Swift.String? = nil,
+                prompt: Swift.String? = nil,
+                state: Swift.String,
+                url: Swift.String? = nil,
+                version: Swift.Int? = nil
+            ) {
+                self.error = error
+                self.id = id
+                self.item = item
+                self.prompt = prompt
+                self.state = state
+                self.url = url
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case error
+                case id
+                case item
+                case prompt
+                case state
+                case url
+                case version
+            }
+        }
+        /// Sign an extension's account in from the app (MB-216): its node starts the sign-in and gives a link.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ExtensionSignInStart`.
+        internal struct ExtensionSignInStart: Codable, Hashable, Sendable {
+            /// the credential form's id (the node's `credentials`)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionSignInStart/form`.
+            internal var form: Swift.String
+            /// for a form whose item has {label}: which account
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionSignInStart/label`.
+            internal var label: Swift.String?
+            /// a machine whose node runs the extension
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionSignInStart/machine`.
+            internal var machine: Swift.String
+            /// Creates a new `ExtensionSignInStart`.
+            ///
+            /// - Parameters:
+            ///   - form: the credential form's id (the node's `credentials`)
+            ///   - label: for a form whose item has {label}: which account
+            ///   - machine: a machine whose node runs the extension
+            internal init(
+                form: Swift.String,
+                label: Swift.String? = nil,
+                machine: Swift.String
+            ) {
+                self.form = form
+                self.label = label
+                self.machine = machine
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case form
+                case label
+                case machine
             }
         }
         /// - Remark: Generated from `#/components/schemas/FileOut`.
@@ -5389,7 +5546,7 @@ extension Components {
             internal var code: Swift.String
             /// - Remark: Generated from `#/components/schemas/PairingOut/expires_at`.
             internal var expiresAt: Swift.String
-            /// dailies://pair?url=…&code=…: the QR's contents
+            /// pointman://pair?url=…&code=…: the QR's contents
             ///
             /// - Remark: Generated from `#/components/schemas/PairingOut/link`.
             internal var link: Swift.String
@@ -5398,7 +5555,7 @@ extension Components {
             /// - Parameters:
             ///   - code:
             ///   - expiresAt:
-            ///   - link: dailies://pair?url=…&code=…: the QR's contents
+            ///   - link: pointman://pair?url=…&code=…: the QR's contents
             internal init(
                 code: Swift.String,
                 expiresAt: Swift.String,

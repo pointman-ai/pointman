@@ -513,6 +513,8 @@ struct Composer: View {
     @State private var importing = false
     /// /secrets add NAME: the sheet that stores it instead of a post (Support/Secrets.swift)
     @State private var secret: SecretDraft?
+    /// /token create …: run privately, its answer in a sheet (PrivateCommands, MB-224)
+    @State private var privateRun: PrivateRun?
     @State private var picker = MentionPicker()
     @FocusState private var focused: Bool
 
@@ -547,7 +549,7 @@ struct Composer: View {
                     .textFieldStyle(.plain)
                     .lineLimit(1...10)
                     .focused($focused)
-                    .onSubmit { if !takeSecret(), canSend { onSend() } }
+                    .onSubmit { if !takeSecret(), !takePrivate(), canSend { onSend() } }
                     .mentionKeys(picker, text: $text) {
                         picker.suggestions(for: text, members: model.members, me: model.me?.id)
                     }
@@ -575,7 +577,7 @@ struct Composer: View {
                     }
                     .modifier(PasteAttachments(active: focused, pending: $pending))
                     .padding(.vertical, 5)
-                Button(action: { if !takeSecret() { onSend() } }) {
+                Button(action: { if !takeSecret(), !takePrivate() { onSend() } }) {
                     if sending || uploading { ProgressView().controlSize(.small).frame(width: 26, height: 26) } else {
                         Image(systemName: "arrow.up.circle.fill").font(.system(size: 22))
                             .foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.5))
@@ -606,6 +608,15 @@ struct Composer: View {
             if note.object as? ThreadCommand == .attach, nav?.thread == mentions.thread { importing = true }
         }
         .secretCommands($text, draft: $secret, thread: mentions.thread)
+        .sheet(item: $privateRun) { PrivateCommandSheet(run: $0) }
+    }
+
+    /// /member, /token, /machine, /pair (MB-224): run privately, the answer in a sheet, never posted.
+    private func takePrivate() -> Bool {
+        guard let name = PrivateCommands.name(text, commands: model.boardCommands) else { return false }
+        privateRun = PrivateRun(text: text.trimmingCharacters(in: .whitespacesAndNewlines), name: name)
+        text = ""
+        return true
     }
 
     /// /secrets add NAME [value], or an extension's `/rota add`: opens the vault's sheet instead of posting it.

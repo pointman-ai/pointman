@@ -117,7 +117,108 @@ struct CommandSuggestions: View {
     private func load() async {
         guard let api = model.api, let got = try? await api.commands() else { return }
         commands = got + [Self.secrets] + ExtensionForms.commands(model.extensionForms)   // the app's own: never posted
+        model.boardCommands = got
         loadedAt = Date()
+    }
+}
+
+/// The admin commands as slash commands (MB-224; James, thread 2318 [3152]; core's half d2acab2):
+/// /member, /token, /machine and /pair, for a workspace's owners and admins. They're run as you
+/// through core (POST …/commands/run) and never posted: the answer, which can hold a new token or a
+/// pairing link, shows in a sheet for you only (PrivateCommandSheet).
+enum PrivateCommands {
+    /// core marks them private; these are, too, before the "/" menu has loaded
+    static let known: Set<String> = ["member", "token", "machine", "pair"]
+
+    /// The private command a reply box's text is, or nil to post it as usual.
+    static func name(_ text: String, commands: [BoardCommand]) -> String? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.hasPrefix("/"), let word = t.dropFirst().split(whereSeparator: \.isWhitespace).first?.lowercased()
+        else { return nil }
+        return commands.first(where: { $0.name == word })?.isPrivate == true || known.contains(word) ? word : nil
+    }
+
+    /// What Copy takes from an answer: its first `code`, the new token or pairing link.
+    static func copyable(_ reply: String) -> String? {
+        reply.firstMatch(of: /`([^`\n]+)`/).map { String($0.1) }
+    }
+}
+
+/// A private command to run: the whole line, as typed.
+struct PrivateRun: Identifiable {
+    let id = UUID()
+    let text: String
+    let name: String
+}
+
+/// A private command's answer, for you only. It runs once as the sheet opens; Copy takes the token
+/// or link it gives, and a fenced command has its own Copy.
+struct PrivateCommandSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let run: PrivateRun
+    @State var reply: String? = nil
+    @State var problem: String? = nil
+    @State private var asked = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.m) {
+                    Text(run.text).font(.callout.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                    if let reply {
+                        ForEach(Array(PostSegments.split(reply).enumerated()), id: \.offset) { _, part in
+                            switch part {
+                            case .text(let text): MessageText(text: text)
+                            case .table(let table): PostTable(table: table)
+                            case .code(let code): PostCode(code: code)
+                            }
+                        }
+                        .accessibilityIdentifier("command-reply")
+                    } else if let problem {
+                        Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Tone.needsYou)
+                    } else {
+                        ProgressView().frame(maxWidth: .infinity)
+                    }
+                    Text("Only you see this. It isn't posted.").font(.footnote).foregroundStyle(.secondary)
+                }
+                .padding()
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .navigationTitle("/\(run.name)")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                if let value = reply.flatMap(PrivateCommands.copyable) {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("Copy") { copy(value) }.accessibilityIdentifier("command-copy")
+                    }
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 480, minHeight: 300)
+        #endif
+        .task { await go() }
+    }
+
+    /// Once: a second run could make a second token.
+    private func go() async {
+        guard !asked, reply == nil, problem == nil, let api = model.api else { return }
+        asked = true
+        do { reply = try await api.runCommand(run.text) } catch { problem = LoadFailure(error).message }
+    }
+
+    private func copy(_ value: String) {
+        #if os(iOS)
+        UIPasteboard.general.string = value
+        #else
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+        #endif
+        model.notice = "Copied"
     }
 }
 

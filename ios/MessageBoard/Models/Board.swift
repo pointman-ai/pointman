@@ -323,6 +323,8 @@ struct BoardCommand: Codable, Hashable, Identifiable {
     let usage: String
     let summary: String
     let args: [Arg]
+    /// run as you and never posted, its answer for you only (MB-224: /member, /token, /machine, /pair)
+    var isPrivate: Bool? = nil
     var id: String { name }
 }
 

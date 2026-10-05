@@ -389,7 +389,7 @@ enum V1Models {
             let by = a.choicesBy.flatMap { decoded($0, as: BoardCommand.ChoicesBy.self) }
             return BoardCommand.Arg(name: a.name, hint: a.hint, choices: a.choices, optional: a.optional, rest: a.rest,
                                     prefixes: a.prefixes, choicesBy: by)
-        })
+        }, isPrivate: c._private)
     }
 
     // MARK: values

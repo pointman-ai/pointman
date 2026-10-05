@@ -512,6 +512,8 @@ struct Composer: View {
     @FocusState private var focused: Bool
     /// /secrets add NAME: the sheet that stores it instead of a post (Support/Secrets.swift)
     @State private var secret: SecretDraft?
+    /// /token create …: run privately, its answer in a sheet (PrivateCommands, MB-224)
+    @State private var privateRun: PrivateRun?
 
     private var uploading: Bool { pending.contains { $0.result == nil && $0.error == nil } }
     private var failed: Int { pending.filter { $0.error != nil }.count }
@@ -561,6 +563,11 @@ struct Composer: View {
                         secret = taken
                         return
                     }
+                    if let name = PrivateCommands.name(text, commands: model.boardCommands) {
+                        privateRun = PrivateRun(text: text.trimmingCharacters(in: .whitespacesAndNewlines), name: name)
+                        text = ""                         // never posted
+                        return
+                    }
                     let sent = text
                     onSend()
                     if text.isEmpty && focused { KeyboardLeftovers.clear(sent: sent) { text.isEmpty } }
@@ -581,6 +588,7 @@ struct Composer: View {
         .padding(.top, 8).padding(.bottom, 4)
         .background(.bar)
         .secretCommands($text, draft: $secret, thread: mentions.thread)
+        .sheet(item: $privateRun) { PrivateCommandSheet(run: $0) }
         .onChange(of: picks) { _, items in
             guard !items.isEmpty, let api = model.api else { return }
             picks = []

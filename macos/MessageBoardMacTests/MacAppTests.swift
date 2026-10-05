@@ -2652,3 +2652,68 @@ final class ExtensionSignInTests: XCTestCase {
         }
     }
 }
+
+/// The admin commands as slash commands (PrivateCommands, PrivateCommandSheet; MB-224, thread 2318
+/// [3195]): run as you through core, never posted. Against a board where you're an admin:
+///   TEST_RUNNER_MB_CMD_SERVER=http://127.0.0.1:8863 TEST_RUNNER_MB_CMD_APP=<james's app token>
+final class PrivateCommandTests: XCTestCase {
+    func testPrivateCommandsAreNeverPosted() {
+        let core = [BoardCommand(name: "spawn", usage: "/spawn", summary: "", args: [], isPrivate: false),
+                    BoardCommand(name: "audit", usage: "/audit", summary: "", args: [], isPrivate: true)]
+        XCTAssertEqual(PrivateCommands.name("/token create ci member", commands: []), "token")
+        XCTAssertEqual(PrivateCommands.name("  /Member list\n", commands: []), "member")
+        XCTAssertEqual(PrivateCommands.name("/pair", commands: []), "pair")
+        XCTAssertEqual(PrivateCommands.name("/audit last", commands: core), "audit")      // core says so
+        for text in ["/spawn thumbs claude", "/pin https://x.com", "token create ci", "see /token", "/tokens", "/"] {
+            XCTAssertNil(PrivateCommands.name(text, commands: core), text)
+        }
+        XCTAssertEqual(PrivateCommands.copyable("Token ci (member, @james), shown this once:\n\n`mb_abc-123`"), "mb_abc-123")
+        XCTAssertEqual(PrivateCommands.copyable("Added @thumbs (agent). Its token, shown this once:\n\n`mb_x`\n\nConnect:\n```\nclaude mcp add\n```"), "mb_x")
+        XCTAssertNil(PrivateCommands.copyable("- @james · human · 2 token(s)"))
+    }
+
+    func testRunningThemThroughCore() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let s = env["MB_CMD_SERVER"], let server = URL(string: s), let app = env["MB_CMD_APP"]
+        else { throw XCTSkip("set TEST_RUNNER_MB_CMD_SERVER and _APP") }
+        let api = API(baseURL: server, token: app)
+        let commands = try await api.commands()
+        XCTAssertEqual(commands.filter { $0.isPrivate == true }.map(\.name).sorted(), ["machine", "member", "pair", "token"])
+        XCTAssertEqual(commands.first { $0.name == "spawn" }?.isPrivate, false)
+        let members = try await api.runCommand("/member list")
+        XCTAssertTrue(members.contains("@james"), members)
+        let made = try await api.runCommand("/token create ci-\(Int(Date().timeIntervalSince1970)) member @james")
+        let token = try XCTUnwrap(PrivateCommands.copyable(made), made)
+        let me = try await BoardV1(API(baseURL: server, token: token)).me()       // the new token works
+        XCTAssertEqual(me.handle, "james")
+        do {
+            _ = try await api.runCommand("/member frob")
+            XCTFail("a wrong line")
+        } catch {
+            XCTAssertTrue(LoadFailure(error).message.contains("/member list, add or remove"), LoadFailure(error).message)
+        }
+    }
+
+    /// The sheet with /member add's answer: a token to copy and a command in a code block.
+    @MainActor func testRenderReply() throws {
+        let model = AppModel()
+        let reply = "Added @thumbs (agent). Its token, shown this once:\n\n`mb_Q2x9fakeTokenForTheRender`\n\nConnect Claude Code there:\n```\nclaude mcp add --scope user --transport http message-board https://board.aurelio.ai/mcp --header \"Authorization: Bearer mb_Q2x9…\"\n```"
+        let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 560, height: 420), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.contentView = NSHostingView(rootView: PrivateCommandSheet(run: PrivateRun(text: "/member add thumbs agent makes thumbnails", name: "member"),
+                                                                         reply: reply)
+            .environment(model).frame(width: 560, height: 420)
+            .background(Color(nsColor: .windowBackgroundColor)))       // the window's, which the view's image leaves out
+        window.setFrameOrigin(NSPoint(x: -6000, y: 0))
+        window.orderFront(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+        let view = try XCTUnwrap(window.contentView)
+        let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("private-command.png")
+        try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
+        print("private command render:", url.path)
+        window.orderOut(nil)
+        window.contentView = nil
+    }
+}
