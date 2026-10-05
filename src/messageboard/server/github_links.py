@@ -36,6 +36,7 @@ TOOL = "github_link"                               # its cursor and retries in m
 ISSUE_URL = re.compile(r"^https?://github\.com/([A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100})/issues/([0-9]{1,9})"
                        r"(?:[/#?].*)?$", re.I)
 CLOSED = ("done", "dropped")
+WRITERS = ("OWNER", "MEMBER", "COLLABORATOR")      # authors whose "Fixes MB-14" links an issue
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS github_issue_links (  -- a task following a GitHub issue (github_links.py)
@@ -155,7 +156,7 @@ def _sync_item(conn, it: dict) -> int:
         rows = refresh(conn, it)
     written = 0
     for row in rows:
-        installation = github_mirror.installation_for(conn, row["repo"])
+        installation = github_mirror.installation_for(conn, row["repo"], it["workspace_id"])
         if installation is None or github_app.app() is None:
             if row["seen"] is None:
                 continue                            # noted once the App can read it
@@ -185,7 +186,7 @@ def open_issue(conn, it: dict, repo: str | None = None) -> dict:
     repo = (repo or repo_for(conn, it) or "").strip()
     if not github.REPO.match(repo):
         raise github_mirror.SyncError("which repo? give one (owner/name), or put the repo in the project's links")
-    installation = github_mirror.installation_for(conn, repo)
+    installation = github_mirror.installation_for(conn, repo, it["workspace_id"])
     if installation is None or github_app.app() is None:
         raise github_mirror.SyncError(f"the GitHub App isn't installed on {repo.split('/')[0]}")
     body = (it.get("body") or "").strip()
@@ -246,8 +247,8 @@ def _link_by_refs(conn, payload: dict) -> list[str]:
     """An issue that names a task in its title, or says "Fixes MB-14" in its body, joins that task's links."""
     issue = payload.get("issue") or {}
     url = issue.get("html_url")
-    if not url:
-        return []
+    if not url or issue.get("author_association") not in WRITERS:
+        return []                                   # only people who can write to the repo (shipwright, [2201])
     added = []
     for ws in github_evidence.workspaces(conn, payload):
         ks = github_evidence.keys(conn, ws)
@@ -284,6 +285,7 @@ def on_issue(conn, payload: dict) -> str | None:
     if mirrors.item_for(conn, "github", str(issue.get("id"))) is not None:
         return None                                 # a mirrored copy: github_mirror.py has it
     action = payload.get("action")
+    seen_by = github_evidence.workspaces(conn, payload)     # the installation's workspace, or the followers'
     did = []
     if action in ("opened", "edited"):
         did += [f"linked {r}" for r in _link_by_refs(conn, payload)]
@@ -292,6 +294,8 @@ def on_issue(conn, payload: dict) -> str | None:
                              WHERE l.kind = 'link' AND LOWER(l.url) LIKE ? AND NOT EXISTS (
                                SELECT 1 FROM github_issue_links g WHERE g.item_id = l.item_id AND g.repo = ?
                                AND g.number = ?)""", (f"https://github.com/{key[0]}/issues/{key[1]}%", *key)):
+        if r["workspace_id"] not in seen_by:
+            continue
         it = projects.item(conn, r["workspace_id"], r["item_id"])   # linked before the loop noted it
         if it["level"] == "task" and not _copied(conn, it) and any(
                 issue_of(u["url"]) == key for u in conn.execute(
@@ -299,7 +303,7 @@ def on_issue(conn, payload: dict) -> str | None:
             refresh(conn, it)
             fresh.add(it["id"])
     for row in [dict(r) for r in conn.execute("SELECT * FROM github_issue_links WHERE repo = ? AND number = ?", key)]:
-        if action not in ("closed", "reopened", "opened", "edited"):
+        if action not in ("closed", "reopened", "opened", "edited") or row["workspace_id"] not in seen_by:
             continue
         state, reason = issue.get("state") or "open", issue.get("state_reason")
         try:

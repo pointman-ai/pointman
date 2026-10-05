@@ -71,8 +71,8 @@ def link(m, ref, url):
     _do(m, lambda conn: projects.update(conn, projects.item(conn, 1, ref), None, {}, relations={"links": [url]}))
 
 
-def issue_event(m, action, *, state, reason=None, by="jamescalam", bot=False, **more):
-    issue = {**m["fake"]._issue(1), "state": state, "state_reason": reason, **more}
+def issue_event(m, action, *, state, reason=None, by="jamescalam", bot=False, association="OWNER", **more):
+    issue = {**m["fake"]._issue(1), "state": state, "state_reason": reason, "author_association": association, **more}
     return m["send"]("issues", {"action": action, "issue": issue,
                                 "sender": {"login": "pointman-ai[bot]" if bot else by, "type": "Bot" if bot else "User"}})
 
@@ -158,3 +158,30 @@ def test_without_the_app_nothing_is_written(linked):
     _do(m, lambda conn: conn.execute("UPDATE github_installations SET suspended_at = 1"))
     link(m, "MB-1", ISSUE)
     assert github_links.sync_once(m["db"]) == 0 and fake.calls == []
+
+
+def test_an_outsiders_fixes_doesnt_link(linked):
+    """A public repo: anyone can open "Fixes MB-3" and close it again; only writers link (shipwright, [2201])."""
+    m = linked
+    issue_event(m, "opened", state="open", title="Please fix", body="Fixes MB-3", association="NONE")
+    issue_event(m, "closed", state="closed", reason="completed", body="Fixes MB-3", association="NONE")
+    assert item(m, "MB-3")["category"] == "backlog"
+    issue_event(m, "opened", state="open", title="Please fix", body="Fixes MB-3", association="CONTRIBUTOR")
+    assert item(m, "MB-3")["category"] == "backlog"
+
+
+def test_only_the_workspaces_own_installation_writes(linked):
+    """Another workspace's installation on the same owner is never used (shipwright, [2201])."""
+    m, fake = linked, linked["fake"]
+    _do(m, lambda conn: conn.execute("UPDATE github_installations SET workspace_id = 2"))
+    c, james = m["client"], app_token(m["env"]["data"], "james", "iPhone")
+    r = c.post("/v1/workspaces/ws_1/items/MB-3/github-issue", json={"repo": REPO}, headers=james)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "not_connected"
+    link(m, "MB-1", ISSUE)
+    github_links.sync_once(m["db"])                         # can't read it: noted as unseen
+    _do(m, lambda conn: conn.execute("UPDATE github_issue_links SET seen = 'open', state = 'open'"))
+    _do(m, lambda conn: projects.move(conn, projects.item(conn, 1, "MB-1"), "done", None))
+    github_links.sync_once(m["db"])
+    assert fake.calls == []
+    pending = _do(m, lambda conn: conn.execute("SELECT error FROM mirror_pending WHERE tool = 'github_link'").fetchall())
+    assert len(pending) == 1 and "isn't installed" in pending[0]["error"]

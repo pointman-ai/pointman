@@ -145,14 +145,17 @@ def is_deploy(payload: dict) -> bool:
 
 
 def _api_installation(conn, payload: dict) -> int | None:
-    """An installation that can read the repo: the delivery's, else one on the repo's owner."""
+    """An installation that can read the repo: the delivery's, else one that a workspace following the
+    repo has on its owner (never another workspace's, shipwright [2201])."""
     inst = (payload.get("installation") or {}).get("id")
     if inst:
         return int(inst)
     owner = ((payload.get("repository") or {}).get("full_name") or "/").split("/", 1)[0]
-    row = conn.execute("""SELECT id FROM github_installations WHERE LOWER(account) = LOWER(?)
-                          AND suspended_at IS NULL ORDER BY id LIMIT 1""", (owner,)).fetchone()
-    return row["id"] if row else None
+    for ws in workspaces(conn, payload):
+        row = github_app.installation_for(conn, ws, owner)
+        if row:
+            return row["id"]
+    return None
 
 
 def commit_messages(repo: str, base: str | None, head: str, installation: int | None,
@@ -321,16 +324,18 @@ def self_deploy(db_path, path: Path = DEPLOYED) -> int:
         owner = repo.split("/", 1)[0]
         installs = conn.execute("""SELECT id, workspace_id FROM github_installations WHERE LOWER(account) = LOWER(?)
                                    AND suspended_at IS NULL ORDER BY id""", (owner,)).fetchall()
-        messages = commit_messages(repo, before, sha, installs[0]["id"] if installs else None) if before else []
-        r = Range(repo, "core", sha, messages)
+        # each workspace reads the commits through its own installation, never another's
+        messages = {i["workspace_id"]: commit_messages(repo, before, sha, i["id"]) if before else []
+                    for i in installs}
+        r = Range(repo, "core", sha, [])
         detail = {"repo": repo, "sha": sha, "title": "deploy/push.sh", "via": "core",
                   "url": f"https://github.com/{repo}/commit/{sha}"}
         calls = 0
         with db.transaction(conn):
             _record(conn, r)
-            for ws in sorted({i["workspace_id"] for i in installs}) if installs else []:
+            for ws in sorted(messages):
                 ks = keys(conn, ws)
-                refs = refs_in([(m, True) for m in messages], ks) if ks else []
+                refs = refs_in([(m, True) for m in messages[ws]], ks) if ks else []
                 if refs:
                     project_evidence.apply(conn, ws, "deploy.succeeded", {**detail, "delivery": f"core:{sha}"}, refs)
                     calls += 1
