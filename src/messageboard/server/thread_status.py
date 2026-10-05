@@ -11,6 +11,11 @@ already knows:
   nothing newer has come from it or its helpers;
 - **offline:** any of those, while its machine's node hasn't been seen for 2 minutes.
 
+A project item's own thread also shows its owner and doers wherever they're at work (James, 2484
+[2706]: gantt was building MB-81 in the thread it was spawned in, and MB-81's thread showed nothing):
+a run of theirs in another thread is a line with `thread` set to where, and one that's waiting on
+helpers it spawned shows them.
+
 Agents set `expect` ("45m", "1h") and `waiting_on` (@handles) on a post (MCP's post_message). Core keeps
 the clock (`tick`, every 30 s): a `thread.status` event whenever a thread's lines change, and, once per
 promise, a post from @board that @mentions an agent whose `expect` has passed, which wakes it.
@@ -67,17 +72,13 @@ def promise(conn, post_id: int, *, expect: str | None, waiting_on: list[str] | N
 
 def status(conn, thread_id: int) -> list[dict]:
     """The thread's lines, most urgent first: {member_id, handle, state, doing, since, last_active_at,
-    waiting_on (member ids), expect_by, run}."""
+    waiting_on (member ids), expect_by, run, thread (where, for an item's people at work elsewhere)}."""
     now = db.now()
     lines: dict[int, dict] = {}
-    for r in conn.execute("""SELECT id, member_id, started_at, activity, activity_at FROM agent_runs
+    for r in conn.execute("""SELECT id, member_id, thread_id, started_at, activity, activity_at FROM agent_runs
                              WHERE thread_id = ? AND status IN ('running', 'cancelling') ORDER BY id""",
                           (thread_id,)):
-        last = r["activity_at"] or r["started_at"]
-        quiet = now - last >= QUIET
-        lines[r["member_id"]] = {"member_id": r["member_id"], "state": "quiet" if quiet else "working",
-                                 "doing": r["activity"], "since": last if quiet else r["started_at"],
-                                 "last_active_at": last, "waiting_on": [], "expect_by": None, "run": r["id"]}
+        lines[r["member_id"]] = _run_line(r, now)
     running = set(lines)
     latest = dict(conn.execute("""SELECT author_id, MAX(created_at) FROM messages WHERE (thread_id = ? OR id = ?)
                                   AND deleted = 0 GROUP BY author_id""", (thread_id, thread_id)).fetchall())
@@ -98,11 +99,13 @@ def status(conn, thread_id: int) -> list[dict]:
             (aid, thread_id))]
         expect_by = meta.get("expect_by")
         line = {"member_id": aid, "doing": None, "since": at, "last_active_at": at,
-                "waiting_on": list(dict.fromkeys(waiting + helpers)), "expect_by": expect_by, "run": None}
+                "waiting_on": list(dict.fromkeys(waiting + helpers)), "expect_by": expect_by, "run": None,
+                "thread": thread_id}
         if expect_by and now > expect_by and not helpers:
             lines[aid] = {**line, "state": "overdue", "since": expect_by}
         elif line["waiting_on"]:
             lines[aid] = {**line, "state": "waiting"}
+    _item_people(conn, thread_id, lines, now)
     if not lines:
         return []
     marks = ",".join("?" * len(lines))
@@ -119,6 +122,46 @@ def status(conn, thread_id: int) -> list[dict]:
     return sorted(lines.values(), key=lambda x: (ORDER[x["state"]], x["since"]))
 
 
+def _run_line(r, now: float) -> dict:
+    last = r["activity_at"] or r["started_at"]
+    quiet = now - last >= QUIET
+    return {"member_id": r["member_id"], "state": "quiet" if quiet else "working", "doing": r["activity"],
+            "since": last if quiet else r["started_at"], "last_active_at": last, "waiting_on": [], "expect_by": None,
+            "run": r["id"], "thread": r["thread_id"]}
+
+
+def _item_people(conn, thread_id: int, lines: dict, now: float) -> None:
+    """For an open item's thread: its owner and doers at work elsewhere (their newest run), or waiting
+    on helpers they spawned, and those helpers, each line saying which thread it's in."""
+    item = conn.execute("""SELECT id, owner_id FROM items WHERE thread_id = ?
+                           AND category NOT IN ('done', 'dropped')""", (thread_id,)).fetchone()
+    if item is None:
+        return
+    people = [item["owner_id"], *(r[0] for r in conn.execute(
+        "SELECT member_id FROM item_people WHERE item_id = ? AND role = 'doer'", (item["id"],)))]
+    runs = {r["member_id"]: r for r in conn.execute(
+        """SELECT r.id, r.member_id, r.thread_id, r.started_at, r.activity, r.activity_at FROM agent_runs r
+           WHERE r.status IN ('running', 'cancelling') AND (r.member_id IN (SELECT member_id FROM item_people
+                 WHERE item_id = ? AND role = 'doer') OR r.member_id = ?
+                 OR r.id IN (SELECT run_id FROM item_runs WHERE item_id = ?))
+           ORDER BY r.id""", (item["id"], item["owner_id"], item["id"]))}
+    for aid, r in runs.items():             # the newest run of each wins
+        lines.setdefault(aid, _run_line(r, now))
+    for aid in dict.fromkeys(p for p in people if p and p not in lines):
+        helpers = conn.execute(
+            """SELECT r.id, r.member_id, r.thread_id, r.started_at, r.activity, r.activity_at FROM agent_runs r
+               JOIN members m ON m.id = r.member_id WHERE m.spawned_by = ?
+               AND r.status IN ('running', 'cancelling') ORDER BY r.id""", (aid,)).fetchall()
+        if not helpers:
+            continue
+        for h in helpers:
+            lines.setdefault(h["member_id"], _run_line(h, now))
+        first = min(h["started_at"] for h in helpers)
+        lines[aid] = {"member_id": aid, "state": "waiting", "doing": None, "since": first, "last_active_at": None,
+                      "waiting_on": list(dict.fromkeys(h["member_id"] for h in helpers)), "expect_by": None,
+                      "run": None, "thread": helpers[0]["thread_id"]}
+
+
 def _live_threads(conn) -> list[int]:
     """Threads that might have lines: a run going, a recent promise or wait, or lines last time."""
     now = db.now()
@@ -126,12 +169,18 @@ def _live_threads(conn) -> list[int]:
         """SELECT thread_id FROM agent_runs WHERE status IN ('running', 'cancelling') AND thread_id IS NOT NULL
            UNION SELECT COALESCE(thread_id, id) FROM messages
                  WHERE created_at > ? AND deleted = 0 AND (meta LIKE '%"expect_by"%' OR meta LIKE '%"waiting_on"%')
+           UNION SELECT i.thread_id FROM items i WHERE i.thread_id IS NOT NULL AND i.category NOT IN ('done', 'dropped')
+                 AND EXISTS (SELECT 1 FROM agent_runs r WHERE r.status IN ('running', 'cancelling')
+                             AND (r.member_id = i.owner_id OR r.member_id IN (SELECT member_id FROM item_people
+                                  WHERE item_id = i.id AND role = 'doer')
+                                  OR r.member_id IN (SELECT id FROM members WHERE spawned_by = i.owner_id)))
            UNION SELECT thread_id FROM thread_status WHERE fingerprint <> ''""", (now - RECENT,))]
 
 
 def _fingerprint(lines: list[dict]) -> str:
     """What a line shows, without the clock (last_active_at moves with every step)."""
-    keep = [(x["member_id"], x["state"], x["doing"], x["waiting_on"], x["expect_by"]) for x in lines]
+    keep = [(x["member_id"], x["state"], x["doing"], x["waiting_on"], x["expect_by"], x.get("thread"))
+            for x in lines]
     return hashlib.sha256(json.dumps(keep, default=str).encode()).hexdigest()[:16]
 
 

@@ -392,7 +392,9 @@ def status_out(c: sqlite3.Connection, x, thread_id: int) -> list[StatusLineOut]:
     return [StatusLineOut(member=author_out(people[line["member_id"]], x), state=line["state"], doing=line["doing"],
                           since=iso(line["since"]), last_active_at=iso(line["last_active_at"]),
                           waiting_on=[author_out(people[w], x) for w in line["waiting_on"] if w in people],
-                          expect_by=iso(line["expect_by"]), run=encode("run", line["run"]))
+                          expect_by=iso(line["expect_by"]), run=encode("run", line["run"]),
+                          thread=encode("thread", line["thread"]) if line.get("thread") not in (None, thread_id)
+                          else None)
             for line in lines if line["member_id"] in people]
 
 

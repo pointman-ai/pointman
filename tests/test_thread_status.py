@@ -115,6 +115,32 @@ def test_offline_when_the_agents_node_is_gone(env):
     assert line["state"] == "offline"
 
 
+def test_an_items_thread_shows_its_people_at_work_elsewhere(env):
+    """James, 2484 [2706]: gantt was building MB-81 in 2141, where loupe spawned it, and MB-81's own thread
+    showed nothing. An open item's thread shows its owner waiting on its helper, and the helper at work,
+    with the thread it's in."""
+    from messageboard.server import projects
+
+    c, james, conn, ids, root = setup(env)
+    elsewhere = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
+                       json={"title": "Projects UI", "body": "the design side"}, headers=james).json()["id"]
+    make_token(env["data"], "gantt", "member", "agent")
+    ids = dict(conn.execute("SELECT handle, id FROM members").fetchall())
+    conn.execute("UPDATE members SET spawned_by = ? WHERE id = ?", (ids["scene"], ids["gantt"]))
+    with db.transaction(conn):
+        project = projects.create(conn, 1, ids["james"], level="project", title="Board", key="MB")
+        task = projects.create(conn, 1, ids["james"], level="task", title="Gantt view", parent_id=project)
+    conn.execute("UPDATE items SET owner_id = ?, thread_id = ? WHERE id = ?", (ids["scene"], root, task))
+    run(conn, ids["gantt"], elsewhere, activity="running the iPad UI tests")
+    lines = {x["member"]["handle"]: x for x in thread(c, james, root)}
+    assert lines["scene"]["state"] == "waiting" and [w["handle"] for w in lines["scene"]["waiting_on"]] == ["gantt"]
+    assert lines["gantt"]["state"] == "working" and lines["gantt"]["doing"] == "running the iPad UI tests"
+    assert lines["gantt"]["thread"] == f"thr_{elsewhere}"                 # where it's at work
+    assert thread_status.refresh(conn) >= 1                                # the clock watches the item's thread
+    conn.execute("UPDATE items SET category = 'done' WHERE id = ?", (task,))
+    assert thread(c, james, root) == []                                   # done: nothing to show
+
+
 def test_the_clock_says_when_a_threads_status_changes(env):
     c, james, conn, ids, root = setup(env)
     after = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]

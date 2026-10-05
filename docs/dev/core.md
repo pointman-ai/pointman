@@ -215,6 +215,8 @@ again (empty when nothing's going on):
 Agents set `expect` and `waiting_on` on `post_message`. Core's clock (every 30 s) keeps
 `thread_status` (a fingerprint per live thread, whose change is the event) and, once per promise,
 posts as @board in the thread, @mentioning an agent whose `expect` has passed, which wakes it.
+An open project item's own thread also shows its owner and doers at work
+anywhere, with `thread` saying where (a helper spawned in another thread, waited on by the owner).
 Not yet: quiet runs and offline nodes in Needs you.
 
 **The agent registry** (`agent_registry.py`, PRD step 2): each agent's settings in core, where

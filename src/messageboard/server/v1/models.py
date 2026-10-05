@@ -247,6 +247,8 @@ class StatusLineOut(BaseModel):
     waiting_on: list[AuthorOut] = []
     expect_by: str | None = Field(None, description="when it said it would report")
     run: str | None = None
+    thread: str | None = Field(None, description="where it's at work, when that's another thread (an item's "
+                                                 "owner or doers, working in the thread they were spawned in)")
 
 
 class ThreadOut(BaseModel):
