@@ -78,13 +78,17 @@ struct NodeArgs {
 }
 
 #[derive(Subcommand)]
-#[command(after_help = "add, remove, list, update, restart, open, agents, status and setup still run on the \
-                        Python `mb` (`mb node …`).")]
+#[command(after_help = "add, remove, list, update, open, agents and setup still run on the Python `mb` \
+                        (`mb node …`).")]
 enum NodeCmd {
     /// Connect to core and stay connected: take jobs, and carry sessions' MCP calls from the socket.
     Run(Box<RunArgs>),
     /// Allow resident agents in a folder (and the folders inside it): adds it to this node's allowlist.
     Allow(AllowArgs),
+    /// Core and the nodes it knows: online?, their queues, Resolve
+    Status,
+    /// Restart this machine's node (launchd or systemd starts it again); woken runs carry on
+    Restart,
     #[command(external_subcommand)]
     Other(Vec<String>),
 }
@@ -267,6 +271,11 @@ fn main() -> Result<()> {
             runtime()?.block_on(run(*a))
         }
         Cmd::Node(NodeArgs { cmd: NodeCmd::Allow(a) }) | Cmd::Allow(a) => allow(a),
+        Cmd::Node(NodeArgs { cmd: NodeCmd::Status }) => {
+            let board = cli::board()?;
+            cli::node::status(&board.core(None)?, &board.server)
+        }
+        Cmd::Node(NodeArgs { cmd: NodeCmd::Restart }) => cli::node::restart(),
         Cmd::Node(NodeArgs { cmd: NodeCmd::Other(rest) }) => cli::python(&[vec!["node".to_string()], rest].concat()),
         Cmd::Post(a) => {
             let board = cli::board()?;

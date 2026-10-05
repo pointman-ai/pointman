@@ -14,6 +14,7 @@ use ureq::tls::{Certificate, RootCerts, TlsConfig, TlsProvider};
 pub const PATHS: &[(&str, &str)] = &[
     ("GET", "/v1/me"),
     ("GET", "/v1/node/channels"),
+    ("GET", "/v1/node/status"),
     ("POST", "/v1/node/dms"),
     ("POST", "/v1/node/channels/{channel_id}/messages"),
     ("POST", "/v1/node/agent/vault/redeem"),

@@ -78,8 +78,8 @@ and to grow it from the Rust node (thread 2255 [2811], [2919]). So `pointman` is
 `pyproject.toml` still installs a Python `pointman` beside `mb`; `pointman node update` then puts the
 binary over it, for each platform core has a build for (below, "mb node update").
 
-- **In Rust now:** `pointman node run | allow`, `post`, `health [show|check|fix]`, `vault run`,
-  `mcp`. Each reads agent.toml as `mb` does, and its output matches `mb`'s.
+- **In Rust now:** `pointman node run | allow | status | restart`, `post`, `health [show|check|fix]`,
+  `vault run`, `mcp`. Each reads agent.toml as `mb` does, and its output matches `mb`'s.
 - **Everything else** goes to `mb` with the same arguments, so `pointman` answers every command
   from the start. Each command moves over in turn: the rest of `node …` next, then `push` and `sync`
   with the node's publishing.

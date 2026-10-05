@@ -41,6 +41,7 @@ cargo clippy --all-targets -- -D warnings
 
 ```text
 pointman node run | allow             the node (mb-node's `run` and `allow`, below)
+pointman node status | restart        core and its nodes, as `mb status`; restart this machine's node
 pointman post '#channel' text…        a post, as this machine or --token's member; no text: stdin
 pointman health [show|check|fix]      every node's health, as you (agent.toml's admin_token)
 pointman vault run TICKET -- cmd …    a vault secret for one command (a ticket from use_secret)
@@ -62,7 +63,7 @@ pointman <anything else>              the Python `mb`, with the same arguments, 
   machine without one never spends it. Variables are set for the command only. A whole file goes in
   a new folder only you can enter (0700, the file 0600), named in `$MB_SECRET_FILE` (or
   `--file-var`), and removed afterwards. The command's exit code is pointman's.
-- **The rest** (`node add|remove|list|update|restart|open|agents|status|setup`, `push`, `sync`,
+- **The rest** (`node add|remove|list|update|open|agents|setup`, `push`, `sync`,
   `projects`, `member`, `nodes`, `pair`, `core …`) runs `mb` (`$POINTMAN_PYTHON_CLI`, else `mb` on
   PATH) in its place, until each moves here.
 
@@ -354,7 +355,7 @@ from launch to its answer to `initialize`.
 
 ## Testing
 
-- `cargo test`: 67 unit tests, 5 for the command line and 17 end-to-end tests. The live session
+- `cargo test`: 68 unit tests, 5 for the command line and 17 end-to-end tests. The live session
   tests are ignored by default (they start a herdr server; see below).
   - Unit: frames, header filtering, reply matching out of order, calls failing with a dropped stream
     or waiting for one, frame limit, backoff, offer changes, config precedence, socket permissions,
