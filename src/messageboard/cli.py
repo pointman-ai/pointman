@@ -798,6 +798,19 @@ def cmd_pair(args) -> None:
 # ---------------------------------------------------------------- agent side
 
 
+def _publish_root(args) -> Path:
+    """agent.toml's `root`, the folder whose new work this machine publishes: asked for, never assumed."""
+    root = args.root
+    if root is None and sys.stdin.isatty():
+        root = input("Which folder's work should this machine publish? ").strip()
+    if not root:
+        raise SystemExit("pass --root <folder>: the folder whose new work this machine publishes")
+    path = Path(root).expanduser()
+    if not path.is_dir():
+        raise SystemExit(f"no folder at {path}")
+    return path
+
+
 def cmd_agent(args) -> None:
     from .agent import config
 
@@ -815,7 +828,7 @@ def cmd_agent(args) -> None:
         if config.CONFIG_PATH.exists() and not args.force:
             raise SystemExit(f"{config.CONFIG_PATH} exists; pass --force to overwrite")
         config.write_template(config.CONFIG_PATH, server=args.server, token=args.token,
-                              root=Path(args.root).expanduser())
+                              root=_publish_root(args))
         print(f"wrote {config.CONFIG_PATH}")
         return
     from .agent.daemon import Agent
@@ -1214,9 +1227,9 @@ def cmd_setup_local(args) -> None:
     url = local_url(args.port)
     if config.CONFIG_PATH.exists() and not args.force:
         raise SystemExit(f"{config.CONFIG_PATH} already exists (pass --force to redo setup)")
+    root = _publish_root(args)
     agent_token = create_token(data_dir, os.uname().nodename.split(".")[0], "daemon")
-    config.write_template(config.CONFIG_PATH, server=f"http://localhost:{args.port}", token=agent_token,
-                          root=Path(args.root).expanduser())
+    config.write_template(config.CONFIG_PATH, server=f"http://localhost:{args.port}", token=agent_token, root=root)
     print(f"server data: {data_dir}\nagent config: {config.CONFIG_PATH}\n")
     print("Next:\n  uv tool install --python 3.12 --with boto3 ~/Documents/message-board   # a copy launchd may run")
     print("  ~/.local/bin/mb launchd install        # server + agent start now and at login")
@@ -1304,7 +1317,7 @@ def main(argv: list[str] | None = None) -> None:
     a.add_argument("action", choices=["init", "run", "retry"])
     a.add_argument("--server")
     a.add_argument("--token")
-    a.add_argument("--root", default="~/Documents/youtube")
+    a.add_argument("--root", help="the folder whose new work this machine publishes (asked for if left out)")
     a.add_argument("--force", action="store_true")
     a.add_argument("--once", action="store_true", help="scan, publish what's pending, then exit")
     a.add_argument("--no-dailies", action="store_true",
@@ -1465,7 +1478,7 @@ def main(argv: list[str] | None = None) -> None:
     so.set_defaults(func=cmd_storage)
 
     sl = sub.add_parser("setup-local", help="one-time setup with the server on this Mac")
-    sl.add_argument("--root", default="~/Documents/youtube")
+    sl.add_argument("--root", help="the folder whose new work this machine publishes (asked for if left out)")
     sl.add_argument("--port", type=int, default=DEFAULT_PORT)
     sl.add_argument("--data")
     sl.add_argument("--force", action="store_true")

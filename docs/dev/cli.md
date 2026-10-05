@@ -119,7 +119,7 @@ mb serve --moved-to https://board.aurelio.ai      # what the Mac runs now: point
 
 | Action | Options | What it does |
 |---|---|---|
-| `init` | `--server URL --token T [--root ~/Documents/youtube] [--force]` | Writes `agent.toml` from the template (0600); refuses to overwrite without `--force` |
+| `init` | `--server URL --token T [--root DIR] [--force]` | Writes `agent.toml` from the template (0600); refuses to overwrite without `--force`. `--root` is the folder whose new work the machine publishes: asked for if left out, and required when nobody's at the terminal |
 | `run` | `[--once] [--no-dailies] [--takeover] [--since 2d] [-v]` | Runs the agent in the foreground |
 | `retry` | — | Sets `attempts = 0, updated_at = 0` on every failed file in `state.db`, so the next scan retries them |
 
@@ -161,11 +161,12 @@ mb launchd uninstall --agent
 
 ### `mb setup-local`
 
-`mb setup-local [--root ~/Documents/youtube] [--port 8787] [--data DIR] [--force]`. This is the one-time setup for a
+`mb setup-local [--root DIR] [--port 8787] [--data DIR] [--force]`. This is the one-time setup for a
 board running on this Mac:
-1. Creates a `daemon` token named after the host in the local DB.
-2. Writes `agent.toml` with `server = http://localhost:<port>`.
-3. Prints the next steps: `uv tool install`, `mb launchd install`, `mb pair --url http://<host>.local:<port>`.
+1. Asks for `--root` if it's left out, as `mb agent init` does.
+2. Creates a `daemon` token named after the host in the local DB.
+3. Writes `agent.toml` with `server = http://localhost:<port>`.
+4. Prints the next steps: `uv tool install`, `mb launchd install`, `mb pair --url http://<host>.local:<port>`.
 
 It refuses if `agent.toml` exists, unless `--force` is given.
 
