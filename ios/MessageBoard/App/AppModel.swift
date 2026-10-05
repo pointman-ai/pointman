@@ -574,7 +574,7 @@ final class AppModel {
 
     /// A link to a file (this version, and a moment in it for video/audio).
     static func link(asset: Int, version: Int?, time: Double? = nil) -> String {
-        var s = "messageboard://asset/\(asset)"
+        var s = "pointman://asset/\(asset)"
         var q: [String] = []
         if let version { q.append("v=\(version)") }
         if let time, time > 0.5 { q.append("t=\(String(format: "%.1f", time))") }

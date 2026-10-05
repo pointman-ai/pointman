@@ -2521,12 +2521,14 @@ final class BoardLinkTests: XCTestCase {
         XCTAssertEqual(String(escaped.characters), "↗ Bug [x] *fix*")
     }
 
-    func testCopyLinkIsPointman() throws {
+    @MainActor func testCopyLinkIsPointman() throws {
         let m = Message(id: 3075, channelId: 1, threadId: 2318, author: nil, body: "", kind: "message", meta: [:],
                         createdAt: 0, editedAt: nil, deleted: false, replyCount: 0, lastReplyAt: nil, attachments: [],
                         attachmentCount: 0, reactions: [], mentions: [])
         XCTAssertEqual(PostActions.link(m), "pointman://thread/2318?post=3075")
         XCTAssertEqual(PostActions.thread(2318), "pointman://thread/2318")
+        XCTAssertEqual(AppModel.link(asset: 12, version: 34, time: 81.5), "pointman://asset/12?v=34&t=81.5")
+        XCTAssertEqual(AppModel.route(for: URL(string: AppModel.link(asset: 12, version: 34))!), .asset(12, seek: nil, version: 34))
         XCTAssertEqual(AppModel.route(for: try XCTUnwrap(URL(string: PostActions.link(m)))), .thread(2318, focus: 3075))
     }
 }
