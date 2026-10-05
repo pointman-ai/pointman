@@ -393,8 +393,8 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
     author's, if it's an agent session on one)."""
     body = (body or "").strip()
     attachments = attachments or []
-    if not body and not attachments:
-        raise BoardError("a message needs text or an attachment")
+    if not body and not attachments and not (thread_id is None and (title or "").strip()):
+        raise BoardError("a message needs text or an attachment")   # (a new thread's title is enough)
     if len(body) > 40_000:
         raise BoardError("that message is too long (40,000 characters max)")
     ch = channel(conn, channel_id)

@@ -1381,3 +1381,20 @@ def test_items_for_the_kanban_progress_working_and_threads(env):
     assert c.patch(f"{base}/items/MB", json={"channel": general}, headers=james).json()["channel"] == general
     t5 = c.post(f"{base}/items/MB-5/thread", headers=james).json()["thread"]
     assert c.get(f"{base}/threads/{t5}", headers=james).json()["channel"] == general
+
+
+def test_a_title_alone_starts_a_thread(env):
+    """James started #semantic-router's first thread with just a title (thread 1018 [2216])."""
+    c, james = env["client"], env["james"]
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
+                   if ch["name"] == "general")
+    t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "kickoff"}, headers=james)
+    assert t.status_code == 201, t.text
+    assert t.json()["title"] == "kickoff"
+    posts = c.get(f"/v1/workspaces/ws_1/threads/{t.json()['id']}/posts", headers=james).json()["items"]
+    assert [p["text"] for p in posts] == [""]
+    # a blank title still isn't a thread, and a reply still needs something to say
+    r = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "  "}, headers=james)
+    assert r.status_code == 422
+    r = c.post(f"/v1/workspaces/ws_1/threads/{t.json()['id']}/posts", json={"text": " "}, headers=james)
+    assert r.status_code == 422

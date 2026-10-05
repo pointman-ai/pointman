@@ -268,7 +268,14 @@ class NewPost(BaseModel):
 
 
 class NewThread(NewPost):
+    """A title alone starts a thread (James, thread 1018 [2216]); text and files are optional."""
     title: str = Field(min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def says_something(self):
+        if not self.title.strip():
+            raise ValueError("a thread needs a title")
+        return self
 
 
 class SearchOut(BaseModel):
