@@ -21,7 +21,7 @@ subcommand, wired up in `main()` with argparse.
 | [`mb wake add\|list\|remove`](#mb-wake) | each machine | Agents this machine starts a session for when mentioned |
 | [`mb channel`](#mb-channel) | started by Claude Code | Board messages live in an open session |
 | [`mb vault run`](#mb-vault-run) | each machine | Runs one command with a vault secret |
-| [`mb ext add`](#mb-ext-add) | each machine | Installs an extension from a folder you have, and allows it here |
+| [`mb node ext add`](#mb-node-ext-add) | each machine | Installs an extension on this machine's node from a folder you have, and allows it here |
 | [`mb status`](#mb-status) | anywhere with `agent.toml` | Server, agents, queue, Resolve |
 | [`mb launchd install\|uninstall`](#mb-launchd) | the Mac | Background jobs at login |
 | [`mb setup-local`](#mb-setup-local) | a Mac (first run) | Local server token, `agent.toml` and next steps |
@@ -334,9 +334,9 @@ claude --dangerously-load-development-channels server:message-board-channel     
 It reads `MB_BOARD_URL` and `MB_BOARD_TOKEN` if they're set, else the session's `message-board` MCP entry in
 `~/.claude.json`. Its logs go to stderr.
 
-### `mb ext add`
+### `mb node ext add`
 
-`mb ext add FOLDER`: the machine's owner adds an extension they already have, such as a clone of a
+`mb node ext add FOLDER`: the machine's owner adds an extension they already have, such as a clone of a
 behaviour's repo ([Behaviours](behaviors.md)). It checks the folder's `extension.toml`,
 copies the folder (without `.git`) to `<extensions_dir>/<id>/<version>/`, adds the id to
 `extensions` in `~/.config/message-board/node-allow.toml` (keeping the rest of the file), and turns
@@ -344,9 +344,13 @@ it on. Run it again after an edit to replace that version. A behaviour applies f
 an extension with a process starts when the node next starts. Core and the apps can't do this:
 they go through core's package and the allowlist.
 
+`mb node …` changes this machine's node and nothing else, and needs no token. Extensions in core's
+catalogue, installed on a node through core, will be `mb ext …` (MB-37), so the two never share a
+command (James, thread 2484 [2597]).
+
 ```bash
 git clone git@github.com:jamescalam/mb-karpathy.git ~/src/mb-karpathy
-mb ext add ~/src/mb-karpathy
+mb node ext add ~/src/mb-karpathy
 ```
 
 ### `mb vault run`

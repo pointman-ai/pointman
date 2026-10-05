@@ -122,8 +122,8 @@ def upkeep_allowed() -> list[str]:
 
 
 def allow(ext_id: str) -> bool:
-    """Add an id to the allowlist's `extensions`, keeping the rest of the file as it was. Only `mb ext
-    add` calls this, run by the machine's owner on the machine: core and the apps never can. False if
+    """Add an id to the allowlist's `extensions`, keeping the rest of the file as it was. Only `mb node
+    ext add` calls this, run by the machine's owner on the machine: core and the apps never can. False if
     it was there already."""
     import tomlkit
 
@@ -144,7 +144,7 @@ def allow(ext_id: str) -> bool:
 
 
 def add_local(folder: Path, cfg: AgentConfig, state_dir: Path) -> str:
-    """`mb ext add <folder>`: the owner adds an extension they already have (a clone, say) on this
+    """`mb node ext add <folder>`: the owner adds an extension they already have (a clone, say) on this
     machine, the second way in beside core's package (thread 2484 [2512]). Its manifest is checked, the
     folder is copied to <extensions_dir>/<id>/<version>, the id goes on the allowlist, and it's turned
     on. Nothing is fetched."""

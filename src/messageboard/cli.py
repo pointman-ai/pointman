@@ -512,9 +512,10 @@ def cmd_post(args) -> None:
     print(f"posted [{m['id']}] in {ch['title']}")
 
 
-def cmd_ext(args) -> None:
-    """Extensions on this machine's node, added by its owner: `mb ext add <folder>` checks the folder's
-    extension.toml, installs a copy and allows it here (core and the apps can't do this)."""
+def cmd_node_ext(args) -> None:
+    """Extensions on this machine's node, added by its owner: `mb node ext add <folder>` checks the
+    folder's extension.toml, installs a copy and allows it here (core and the apps can't do this).
+    `mb node …` changes this machine's node only; core's catalogue will be `mb ext` (MB-37)."""
     from .agent import config
     from .agent.config import STATE_DIR
     from .agent.extensions import add_local
@@ -524,7 +525,7 @@ def cmd_ext(args) -> None:
     try:
         print(add_local(Path(args.folder), config.load(), STATE_DIR))
     except (ManifestError, ExtensionError, OSError) as e:
-        raise SystemExit(f"mb ext add: {e}") from None
+        raise SystemExit(f"mb node ext add: {e}") from None
 
 
 def cmd_vault(args) -> None:
@@ -1208,11 +1209,13 @@ def main(argv: list[str] | None = None) -> None:
     pj.add_argument("--server", help="core's URL (default $MB_SERVER, else this machine's agent.toml)")
     pj.set_defaults(func=cmd_projects)
 
-    ex = sub.add_parser("ext", help="extensions on this machine's node, added by you here")
-    exsub = ex.add_subparsers(dest="action", required=True)
-    ea = exsub.add_parser("add", help="install an extension from a folder you have (a clone) and allow it here")
+    nd = sub.add_parser("node", help="this machine's node, changed by you here (core and the apps can't)")
+    ndsub = nd.add_subparsers(dest="what", required=True)
+    ne = ndsub.add_parser("ext", help="extensions on this machine's node")
+    nesub = ne.add_subparsers(dest="action", required=True)
+    ea = nesub.add_parser("add", help="install an extension from a folder you have (a clone) and allow it here")
     ea.add_argument("folder", help="the folder with its extension.toml")
-    ex.set_defaults(func=cmd_ext)
+    ne.set_defaults(func=cmd_node_ext)
 
     va = sub.add_parser("vault", help="use a vault secret without seeing it")
     vsub = va.add_subparsers(dest="action", required=True)

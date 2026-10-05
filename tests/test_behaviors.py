@@ -1,5 +1,5 @@
 """Behaviours (thread 2484): text-only extensions whose SKILL.md the node adds to an agent's wake prompt,
-installed by core's package or by the owner with `mb ext add`, and applied only where node-allow.toml
+installed by core's package or by the owner with `mb node ext add`, and applied only where node-allow.toml
 names them."""
 
 import types
