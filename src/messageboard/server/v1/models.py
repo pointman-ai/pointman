@@ -1082,6 +1082,58 @@ class ProjectFileApplied(BaseModel):
     operations: list[dict] = Field(description="what changed: create, update, move, drop, milestone.*")
     created: dict[str, str | None] = Field(description="new items' refs, by slug")
 
+
+class HealthPartOut(BaseModel):
+    """One part a node runs (node_health.py): the node, a client, an extension, an MCP server, or an
+    extension's own (under its `parent`)."""
+    id: str = Field(examples=["mcp/linear", "client/claude", "extension/swap/work"])
+    kind: str = Field(examples=["mcp"])
+    parent: str | None = None
+    name: str | None = None
+    version: str | None = None
+    latest: str | None = None
+    state: str | None = Field(None, description="ok | failing | stopped | unknown")
+    needs: list[str] = Field([], description="any of update, auth, restart")
+    why: str | None = Field(None, description="in a line")
+    for_: str | None = Field(None, alias="for", description="whose sign-in it is (handle)")
+
+    model_config = {"populate_by_name": True}
+
+
+class NodeHealthOut(BaseModel):
+    machine: str
+    reported_at: str
+    stale: bool = Field(description="not heard from in over 3 hours")
+    parts: list[HealthPartOut]
+    summary: str = Field(examples=["studio: outdated: claude 2.1.2 → 2.1.4 · needs sign-in: linear (@james)"])
+
+
+class NodeHealthReport(BaseModel):
+    machine: str
+    parts: list[dict]
+
+
+class HealthFixItem(BaseModel):
+    machine: str
+    part: str
+    action: str = Field(description="update | auth | restart")
+    force: bool = Field(False, description="restart even with an agent's run going")
+
+
+class HealthFix(BaseModel):
+    items: list[HealthFixItem] = Field(min_length=1, max_length=100)
+
+
+class HealthCheck(BaseModel):
+    machine: str | None = Field(None, description="the one to check; default every node")
+
+
+class HealthJobOut(BaseModel):
+    job: str = Field(examples=["job_812"])
+    machine: str
+    part: str | None
+    action: str
+
 EventOut.model_rebuild()
 EventPage.model_rebuild()
 SearchOut.model_rebuild()

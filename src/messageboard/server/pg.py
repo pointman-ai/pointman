@@ -1323,6 +1323,13 @@ CREATE TABLE IF NOT EXISTS item_runs (
     PRIMARY KEY (item_id, run_id)
 );
 CREATE INDEX IF NOT EXISTS item_runs_run ON item_runs(run_id);
+CREATE TABLE IF NOT EXISTS node_health (
+    workspace_id bigint NOT NULL,
+    machine text NOT NULL,
+    parts text NOT NULL,
+    reported_at double precision NOT NULL,
+    PRIMARY KEY (workspace_id, machine)
+);
 CREATE TABLE IF NOT EXISTS project_mirrors (
     project_id bigint NOT NULL,
     tool text NOT NULL,

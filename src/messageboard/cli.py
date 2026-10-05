@@ -189,6 +189,16 @@ class RemoteAdmin:
     def integrations(self):
         return self._do("GET", f"/v1/workspaces/{self._ws()}/integrations")
 
+    def health(self, machine=None, everything=False):
+        params = {**({"machine": machine} if machine else {}), **({"all": "true"} if everything else {})}
+        return self._do("GET", f"/v1/workspaces/{self._ws()}/health", params=params)
+
+    def health_fix(self, items):
+        return self._do("POST", f"/v1/workspaces/{self._ws()}/health/fix", json={"items": items})
+
+    def health_check(self, machine=None):
+        return self._do("POST", f"/v1/workspaces/{self._ws()}/health/check", json={"machine": machine})
+
     def nodes(self):
         """/v1's nodes, in the shape node_lines prints."""
         def epoch(t):
@@ -332,6 +342,47 @@ def cmd_integrations(args) -> None:
     if not hasattr(adm, "integrations"):
         raise SystemExit("mb integrations asks a running core: run it on a machine whose agent.toml points at one")
     print("\n".join(integration_lines(adm.integrations())) or "no integrations")
+
+
+def health_items(nodes: list[dict], part: str | None = None, action: str | None = None,
+                 force: bool = False) -> list[dict]:
+    """What `mb health fix` asks for: each part's needs (or the one part, or the one action)."""
+    return [{"machine": n["machine"], "part": p["id"], "action": a, "force": force}
+            for n in nodes for p in n["parts"] if part in (None, p["id"])
+            for a in p["needs"] if action in (None, a)]
+
+
+def cmd_health(args) -> None:
+    """What each node runs that needs something (node_health.py): `mb health` lists it in a line per
+    node; `check` asks the nodes to look again; `fix` updates, restarts or signs in, one job each."""
+    adm = admin_backend(args)
+    if not hasattr(adm, "health"):
+        raise SystemExit("mb health asks a running core: run it on a machine whose agent.toml points at one")
+    if args.action == "check":
+        jobs = adm.health_check(args.machine)
+        print(f"asked {len(jobs)} node(s) to check: " + ", ".join(j["machine"] for j in jobs) if jobs
+              else "no node has reported yet")
+        return
+    nodes = adm.health(args.machine, everything=args.all)
+    if args.action == "fix":
+        items = health_items(nodes, args.part, args.what, args.force)
+        if not items:
+            print("nothing to fix" + (f" on {args.machine}" if args.machine else ""))
+            return
+        for j in adm.health_fix(items):
+            print(f"{j['machine']}: {j['action']} {j['part']} ({j['job']})")
+        print("follow them with `mb nodes`, or in the apps (Machines)")
+        return
+    for n in nodes:
+        print(n["summary"])
+        if args.all:
+            for p in n["parts"]:
+                v = p.get("version") or ""
+                if p.get("latest") and p["latest"] != v:
+                    v += f" → {p['latest']}"
+                print(f"  {p['id']:<36} {p.get('state') or '':<8} {v:<24} {', '.join(p['needs'])}")
+    if not nodes:
+        print("no node has reported its health yet")
 
 
 def cmd_machine(args) -> None:
@@ -1117,6 +1168,15 @@ def main(argv: list[str] | None = None) -> None:
     nd.set_defaults(func=cmd_nodes)
     ig = sub.add_parser("integrations", help="the workspace's integrations, and the machines running each")
     ig.set_defaults(func=cmd_integrations)
+    hl = sub.add_parser("health", help="what each node runs that's outdated, needs signing in or a restart; "
+                                       "check again; fix it")
+    hl.add_argument("action", nargs="?", choices=["show", "check", "fix"], default="show")
+    hl.add_argument("machine", nargs="?", help="one node (default: every one)")
+    hl.add_argument("part", nargs="?", help="fix: one part, like client/claude or mcp/linear (default: all it needs)")
+    hl.add_argument("--what", choices=["update", "auth", "restart"], help="fix: only this")
+    hl.add_argument("--force", action="store_true", help="fix: restart even with an agent's run going")
+    hl.add_argument("--all", action="store_true", help="show: every part, not only what needs something")
+    hl.set_defaults(func=cmd_health)
     mc = sub.add_parser("machine", help="computers agent sessions run on (the name beside their posts)")
     mc.add_argument("action", choices=["list", "rename", "approve", "reject", "fingerprint"],
                     help="approve/reject: a machine's key for secrets (compare its fingerprint first); "

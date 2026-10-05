@@ -1,0 +1,187 @@
+"""Node health (thread 2255: James [2265], shaped with patchbay [2268], [2271], [2272]): what each node
+runs, what needs doing, and doing it, from the CLI (`mb health`) and the apps.
+
+- **Each node reports its parts** (`POST /v1/node/health`) hourly, after a fix, and on a `health.check`
+  job (core's "check now"): the node itself,
+  the coding clients, extensions, MCP servers, and what an extension knows of its own (its `parent`,
+  like the swap extension's accounts). A part is {id, kind, parent, name, version, latest, state,
+  needs, why, for}. Ids are `node`, `client/claude`, `extension/blender`, `mcp/<name>` (user scope) or
+  `mcp/<name>@<folder>` (a project's), and `extension/swap/<id>` under parent `extension/swap`. state
+  is ok, failing, stopped or unknown; `needs` is any of update, auth, restart, with `why` in a line;
+  `for` is the person an `auth` is theirs to do. Each report replaces that node's last.
+- **Core adds what only it knows:** an extension's `latest` from core's catalogue (outside releases
+  too), and the node's: the commit core runs (both say 0.1.0, so the node reports its commit as its
+  version once its install is stamped with it). Trust has one source.
+- **Fixes are jobs** (kind `health.fix`, {part, action}), one per item, followed like any job
+  (`job.updated`); `force` restarts even with a run going. The node never runs a command core sends: it knows how to update, restart or sign
+  in each part itself, or asks the extension (`health.fix`). Updating and restarting are for owners
+  and admins; an `auth` is for its person. Every fix is audited.
+"""
+
+from __future__ import annotations
+
+import json
+
+from . import audit, board, db
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS node_health (          -- each node's last report of its parts (node_health.py)
+    workspace_id INTEGER NOT NULL,
+    machine TEXT NOT NULL,
+    parts TEXT NOT NULL,                         -- JSON: the parts, as the node sent them (cleaned)
+    reported_at REAL NOT NULL,
+    PRIMARY KEY (workspace_id, machine)
+);
+"""
+
+ACTIONS = ("update", "auth", "restart")
+STALE_SECONDS = 3 * 3600      # nodes check hourly: a report older than this is out of date
+MAX_PARTS = 500
+FIELDS = {"id": 200, "kind": 32, "parent": 200, "name": 200, "version": 100, "latest": 100, "state": 32,
+          "why": 300, "for": 64}
+
+
+class HealthError(ValueError):
+    pass
+
+
+class NotYours(HealthError):
+    """A fix that's someone else's to make (403)."""
+
+
+def migrate(db_path) -> None:
+    """SQLite's table (Postgres has it in pg.SCHEMA)."""
+    conn = db.connect(db_path)
+    try:
+        if not db.is_postgres(conn):
+            conn.executescript(SCHEMA)
+    finally:
+        conn.close()
+
+
+def clean(parts) -> list[dict]:
+    """A node's report as core keeps it: known fields, short strings, needs from ACTIONS."""
+    if not isinstance(parts, list) or len(parts) > MAX_PARTS:
+        raise HealthError(f"parts: a list of up to {MAX_PARTS}")
+    out, seen = [], set()
+    for p in parts:
+        if not isinstance(p, dict) or not isinstance(p.get("id"), str) or not p["id"].strip():
+            raise HealthError("each part has an id")
+        part = {k: str(p[k]).strip()[:n] for k, n in FIELDS.items() if p.get(k) not in (None, "")}
+        if not part.get("kind"):
+            raise HealthError(f"part {part['id']}: a kind (node, client, extension, mcp, or the extension's own)")
+        if part["id"] in seen:
+            raise HealthError(f"part {part['id']} twice")
+        seen.add(part["id"])
+        needs = p.get("needs") or []
+        if not isinstance(needs, list) or any(n not in ACTIONS for n in needs):
+            raise HealthError(f"part {part['id']}: needs is a list of {', '.join(ACTIONS)}")
+        part["needs"] = list(dict.fromkeys(needs))
+        if part.get("for"):
+            part["for"] = part["for"].lstrip("@").lower()
+        out.append(part)
+    return out
+
+
+def report(conn, workspace_id: int, machine: str, parts: list[dict]) -> None:
+    conn.execute("""INSERT INTO node_health (workspace_id, machine, parts, reported_at) VALUES (?, ?, ?, ?)
+                    ON CONFLICT (workspace_id, machine) DO UPDATE SET parts = excluded.parts,
+                    reported_at = excluded.reported_at""",
+                 (workspace_id, machine, json.dumps(clean(parts)), db.now()))
+
+
+def _with_core(parts: list[dict], catalogue: dict[str, str]) -> list[dict]:
+    """Core's own `latest` for the node and its extensions, and an update needed when the node's is
+    behind. `catalogue`: extension id → version, and "node" → the commit core runs, when it knows."""
+    out = []
+    for p in parts:
+        p = dict(p)
+        ext = p["id"][len("extension/"):] if p["kind"] == "extension" and p["id"].startswith("extension/") else None
+        key = "node" if p["kind"] == "node" else ext if ext and "/" not in ext else None
+        if key in catalogue and catalogue[key]:
+            p["latest"] = catalogue[key]
+            if p.get("version") and p["version"] != p["latest"] and "update" not in p["needs"]:
+                p["needs"] = [*p["needs"], "update"]
+                p.setdefault("why", f"{p['version']} → {p['latest']}")
+        out.append(p)
+    return out
+
+
+def nodes(conn, workspace_id: int, catalogue: dict[str, str], *, machine: str | None = None,
+          everything: bool = False) -> list[dict]:
+    """Each node's health: {machine, reported_at, stale, parts}. Without `everything`, only the parts
+    that need something, or that failed."""
+    rows = conn.execute(f"""SELECT machine, parts, reported_at FROM node_health WHERE workspace_id = ?
+                            {'AND machine = ?' if machine else ''} ORDER BY machine""",
+                        (workspace_id, machine) if machine else (workspace_id,)).fetchall()
+    out = []
+    for r in rows:
+        parts = _with_core(json.loads(r["parts"]), catalogue)
+        if not everything:
+            parts = [p for p in parts if p["needs"] or p.get("state") == "failing"]
+        out.append({"machine": r["machine"], "reported_at": r["reported_at"],
+                    "stale": db.now() - r["reported_at"] > STALE_SECONDS, "parts": parts})
+    return out
+
+
+def fix(conn, workspace_id: int, principal, role: str, items: list[dict], catalogue: dict[str, str]) -> list[dict]:
+    """One job per {machine, part, action}, inside the caller's transaction. Refuses the lot if any
+    can't be done (unknown part, an action it doesn't need, or not this person's to do)."""
+    if not items or len(items) > 100:
+        raise HealthError("items: 1 to 100 fixes")
+    me = board.member(conn, principal.member_id)["handle"]
+    known = {n["machine"]: {p["id"]: p for p in n["parts"]}
+             for n in nodes(conn, workspace_id, catalogue, everything=True)}
+    jobs, t = [], db.now()
+    for it in items:
+        machine, pid, action = it.get("machine"), it.get("part"), it.get("action")
+        part = (known.get(machine) or {}).get(pid)
+        if part is None:
+            raise HealthError(f"{machine} hasn't reported a part {pid!r}")
+        if action not in ACTIONS or action not in part["needs"]:
+            raise HealthError(f"{pid} on {machine} doesn't need {action!r}: it needs "
+                              f"{', '.join(part['needs']) or 'nothing'}")
+        if action == "auth" and part.get("for"):
+            if part["for"] != me:
+                raise NotYours(f"signing {pid} in on {machine} is @{part['for']}'s to do")
+        elif role not in ("owner", "admin"):
+            raise NotYours("updating and restarting a machine's parts is for the workspace's owners and admins")
+        params = {"part": pid, "action": action, "kind": part["kind"], "parent": part.get("parent"),
+                  "person": me if action == "auth" else None, "force": bool(it.get("force"))}
+        rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+                                                    created_at, updated_at)
+                              VALUES ('health.fix', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                           (db.dumps(params), me, principal.member_id, machine, workspace_id, t, t)).fetchone()[0]
+        audit.by(conn, principal, "health.fix", f"job_{rid}", {"machine": machine, "part": pid, "action": action},
+                 workspace_id)
+        jobs.append({"job": rid, "machine": machine, "part": pid, "action": action})
+    return jobs
+
+
+def check_now(conn, workspace_id: int, principal, machines: list[str]) -> list[dict]:
+    """A `health.check` job for each machine: the node checks its parts again and reports."""
+    me = board.member(conn, principal.member_id)["handle"]
+    t, jobs = db.now(), []
+    for machine in machines:
+        rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+                                                    created_at, updated_at)
+                              VALUES ('health.check', '{}', ?, ?, ?, ?, ?, ?) RETURNING id""",
+                           (me, principal.member_id, machine, workspace_id, t, t)).fetchone()[0]
+        jobs.append({"job": rid, "machine": machine, "part": None, "action": "check"})
+    return jobs
+
+
+def summary(node: dict) -> str:
+    """'studio: outdated: claude 2.1.2 → 2.1.4 · needs sign-in: linear (@james)', for `mb health`."""
+    groups: dict[str, list[str]] = {}
+    for p in node["parts"]:
+        label = p.get("name") or p["id"]
+        for need in p["needs"] or (["failing"] if p.get("state") == "failing" else []):
+            word = {"update": "outdated", "auth": "needs sign-in", "restart": "needs a restart"}.get(need, "failing")
+            bit = label + (f" {p['version']} → {p['latest']}" if need == "update" and p.get("version")
+                           and p.get("latest") else "") + (f" (@{p['for']})" if need == "auth" and p.get("for") else "")
+            groups.setdefault(word, []).append(bit)
+    stale = " (not heard from in over 3 h)" if node["stale"] else ""
+    if not groups:
+        return f"{node['machine']}: all up to date{stale}"
+    return f"{node['machine']}: " + " · ".join(f"{k}: {', '.join(v)}" for k, v in groups.items()) + stale

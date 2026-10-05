@@ -277,6 +277,26 @@ The model for the board's own tracking, as pm's spec has it (`docs/dev/projects.
   - A new key makes the project. The answer is the file as applied, with refs and states filled in.
 - pm builds the MCP tools and `mb projects` on these routes.
 
+## Node health (thread 2255)
+
+What each node runs that's outdated, needs signing in or a restart, and fixing it (`node_health.py`,
+`v1/health.py`; shaped with patchbay, who builds the node's side).
+
+- **Nodes report their parts** hourly, after a fix and on a `health.check` job: `POST /v1/node/health
+  {machine, parts}` with the node's own token and its bound machine; each report replaces the last. A
+  part is `{id, kind, parent, name, version, latest, state, needs, why, for}`: ids like `node`,
+  `client/claude`, `extension/blender`, `mcp/<name>[@<folder>]`, and an extension's own parts
+  (`extension/swap/<id>`) under their `parent`. `needs` is any of update, auth, restart; `for` is
+  whose sign-in it is.
+- **Core adds `latest`** for extensions (its catalogue) and the node (the commit core runs), so trust
+  has one source.
+- **Reading:** `GET /v1/workspaces/{ws}/health` (only what needs something or is failing; `all` for
+  every part; `stale` after 3 h), with a one-line `summary` per node. `mb health [--all]`.
+- **Fixing:** `POST …/health/fix {items: [{machine, part, action, force}]}` queues one `health.fix`
+  job each, followed like any job; `POST …/health/check` asks nodes to look again. Updating and
+  restarting are for owners and admins, a sign-in for its person; audited. The node never runs a
+  command core sends: it knows how to fix each part, or asks the extension. `mb health fix|check`.
+
 ## Audit
 
 `audit.py` records who did what, with the token and its kind, per workspace: edits and deletes

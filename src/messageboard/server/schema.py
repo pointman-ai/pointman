@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from . import (agent_registry, api_usage, db, docs, github, github_app, github_evidence, github_links, linear_mirror,
-               mirrors, node_binding, oauth, pairing, project_evidence, projects, waking)
+               mirrors, node_binding, node_health, oauth, pairing, project_evidence, projects, waking)
 
 
 def create(db_path: Path) -> None:
@@ -33,3 +33,4 @@ def create(db_path: Path) -> None:
     mirrors.migrate(db_path)                 # items' copies in GitHub and Linear, and who's who there (mirrors.py)
     github_links.migrate(db_path)            # tasks following GitHub issues (github_links.py)
     linear_mirror.migrate(db_path)           # how far each Linear-led project has been read (linear_mirror.py)
+    node_health.migrate(db_path)             # what each node runs, and what needs doing (node_health.py)
