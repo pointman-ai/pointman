@@ -107,6 +107,16 @@ extension BoardV1 {
         }
     }
 
+    /// Open on GitHub: an issue for one task in its project's repo, linked to it, so closing either
+    /// closes the other (patchbay, 2065 [2208]). 409: already linked, or the GitHub App isn't installed.
+    func openOnGitHub(_ item: String, repo: String? = nil, in ws: String) async throws -> URL? {
+        switch try await client.openGithubIssue(path: .init(item: item, ws: ws), body: .json(.init(repo: repo))) {
+        case .created(let made): return URL(string: try made.body.json.url)
+        case .unprocessableContent: throw Failure.invalid("Core couldn't open that issue.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
     func sprints(team: String? = nil, in ws: String) async throws -> [Sprint] {
         switch try await client.listSprints(path: .init(ws: ws), query: .init(team: team)) {
         case .ok(let ok): return try ok.body.json

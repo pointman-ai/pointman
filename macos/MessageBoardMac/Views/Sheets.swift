@@ -65,11 +65,14 @@ struct NewThreadSheet: View {
                     }
                 }
             }
-            if let error { Text(error).foregroundStyle(.red).font(.callout) }
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Tone.needsYou).font(.callout)
+            }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Post") { Task { await post() } }
+                if posting { ProgressView().controlSize(.small).accessibilityLabel("Posting") }
+                Button(posting ? "Posting…" : "Post") { Task { await post() } }
                     .keyboardShortcut(.return, modifiers: .command)
                     .buttonStyle(.borderedProminent)
                     .disabled(!canPost)
@@ -97,6 +100,7 @@ struct NewThreadSheet: View {
     private func post() async {
         guard let api = model.api, let channelId else { return }
         posting = true
+        error = nil
         defer { posting = false }
         do {
             let atts = pending.compactMap { $0.result }.map { ($0.id, Optional($0.versionId)) }
@@ -106,7 +110,7 @@ struct NewThreadSheet: View {
             dismiss()
             nav.sidebar = .channel(channelId)
             nav.show(thread: t.id)
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = LoadFailure(error).message }        // core's reason, or "This device is offline."
     }
 }
 

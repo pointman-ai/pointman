@@ -919,6 +919,13 @@ struct NewThreadSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                if let error {                      // at the top, where you're looking (not under the keyboard)
+                    Section {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(Tone.needsYou)
+                            .accessibilityIdentifier("thread-error")
+                    }
+                }
                 Section {
                     TextField("Title", text: $title, axis: .vertical)
                         .font(.headline).lineLimit(1...3)
@@ -949,15 +956,19 @@ struct NewThreadSheet: View {
                         ForEach(model.channels) { c in Text(c.title).tag(Optional(c.id)) }
                     }
                 }
-                if let error { Section { Text(error).foregroundStyle(.red) } }
             }
-            .navigationTitle("New thread")
+            .animation(.snappy(duration: 0.2), value: error)
+            .navigationTitle(posting ? "Posting…" : "New thread")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Post") { Task { await post() } }.disabled(!canPost)
-                        .accessibilityIdentifier("thread-post")
+                    if posting {
+                        ProgressView().accessibilityLabel("Posting")
+                    } else {
+                        Button("Post") { Task { await post() } }.disabled(!canPost)
+                            .accessibilityIdentifier("thread-post")
+                    }
                 }
             }
             .onChange(of: picks) { _, items in
@@ -966,12 +977,15 @@ struct NewThreadSheet: View {
                 for item in items { Uploader.start(item, api: api, into: $pending) }
             }
             .onAppear { titleFocused = true }
+            .onChange(of: title) { _, _ in error = nil }
+            .onChange(of: text) { _, _ in error = nil }
         }
     }
 
     private func post() async {
         guard let api = model.api, let channelId else { return }
         posting = true
+        error = nil
         defer { posting = false }
         do {
             let atts = pending.compactMap { $0.result }.map { ($0.id, Optional($0.versionId)) }
@@ -980,7 +994,10 @@ struct NewThreadSheet: View {
             await model.refreshBoard()
             dismiss()
             model.open(.thread(t.id), in: .board)
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            self.error = LoadFailure(error).message           // core's reason, or "This device is offline."
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+        }
     }
 }
 

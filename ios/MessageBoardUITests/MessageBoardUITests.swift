@@ -201,6 +201,29 @@ final class MessageBoardUITests: XCTestCase {
     /// A card's view (thread 2141, the mix): what it is on top, then its thread as the comments with
     /// the moves among them; and a card nobody has commented on yet. Seed MB-11 with
     /// /tmp/mb-v1test/seed_card.py.
+    /// Open on GitHub on a task card (patchbay, 2065 [2208]): on a core without the GitHub App it
+    /// says why under the button, in core's words.
+    func testOpenOnGitHub() throws {
+        let app = try launch()
+        XCTAssertTrue(app.tabBars.buttons["Projects"].waitForExistence(timeout: 15))
+        app.tabBars.buttons["Projects"].tap()
+        let project = app.staticTexts["Message Board"].firstMatch
+        XCTAssertTrue(project.waitForExistence(timeout: 10))
+        project.tap()
+        let card = app.buttons.containing(NSPredicate(format: "label CONTAINS[c] 'kanban per project'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        card.tap()
+        let open = app.buttons["open-on-github"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 10))
+        app.swipeUp()                                     // above the reply box, not under it
+        sleep(1)
+        XCTAssertTrue(open.isHittable)
+        open.tap()
+        let why = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'installed'")).firstMatch
+        XCTAssertTrue(why.waitForExistence(timeout: 10))
+        shot(app, "open-on-github")
+    }
+
     func testProjectCardTour() throws {
         for look in ["dawn", "pulse"] {
             let app = try launch(["-look", look])
@@ -228,6 +251,26 @@ final class MessageBoardUITests: XCTestCase {
             }
             app.terminate()
         }
+    }
+
+    /// A new thread that core refuses says why at the top of the sheet, where you're looking, not
+    /// under the keyboard (thread 1018 [2216]). A 201-character title is one core refuses.
+    func testNewThreadErrorShows() throws {
+        let app = try launch()
+        app.tabBars.buttons["Board"].tap()
+        let add = app.buttons["board-add"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 15))
+        add.tap()
+        app.buttons["New thread"].firstMatch.tap()
+        let title = app.textViews["thread-title-field"].exists ? app.textViews["thread-title-field"] : app.textFields["thread-title-field"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.typeText(String(repeating: "long title ", count: 19))
+        app.buttons["thread-post"].firstMatch.tap()
+        let error = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'at most 200'")).firstMatch
+        XCTAssertTrue(error.waitForExistence(timeout: 10))
+        XCTAssertTrue(error.isHittable, "the error should be on screen without scrolling")
+        XCTAssertTrue(error.label.contains("200"), "core's own reason: \(error.label)")
+        shot(app, "new-thread-error")
     }
 
     /// Projects on the iPad: the board's columns side by side in the right-hand column.

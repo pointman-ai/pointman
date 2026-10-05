@@ -16,6 +16,9 @@ struct ProjectItemView: View {
     @State private var text = ""
     @State private var pending: [PendingUpload] = []
     @State private var starting = false
+    @State private var openingIssue = false
+    /// why Open on GitHub didn't work, in core's words
+    @State private var issueProblem: String?
 
     private var item: BoardV1.Item? { model.projects.items[id] }
 
@@ -61,7 +64,9 @@ struct ProjectItemView: View {
             fields(item)
             if let rules = item.doneWhen, !rules.isEmpty { doneWhen(item, rules) }
             if let needs = item.needs, !needs.isEmpty { section("Needs") { list(needs) } }
-            if let links = item.links, !links.isEmpty { section("Links and PRs") { linkList(links) } }
+            if !(item.links ?? []).isEmpty || Self.canOpenIssue(item) {
+                section("Links and PRs") { linkList(item.links ?? [], openIssue: Self.canOpenIssue(item)) }
+            }
             VStack(alignment: .leading, spacing: Space.s) {
                 Text("Activity").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
                     .accessibilityAddTraits(.isHeader)
@@ -201,8 +206,28 @@ struct ProjectItemView: View {
         .card()
     }
 
-    private func linkList(_ links: [String]) -> some View {
+    private func linkList(_ links: [String], openIssue: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
+            if openIssue {                           // gone once an issue is linked
+                Button { openOnGitHub() } label: {
+                    HStack(spacing: Space.s) {
+                        if openingIssue { ProgressView().controlSize(.small) }
+                        else { Image(systemName: "arrow.up.forward.square").foregroundStyle(Tone.new) }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Open on GitHub").font(.subheadline.weight(.semibold)).foregroundStyle(Tone.new)
+                            Text(issueProblem ?? "An issue in the project's repo, closed when this is")
+                                .font(.caption).foregroundStyle(issueProblem == nil ? Color.secondary : Tone.needsYou)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, Space.m).padding(.vertical, Space.s).frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(openingIssue)
+                .hoverTarget()
+                .accessibilityIdentifier("open-on-github")
+            }
             ForEach(links, id: \.self) { link in
                 Button { if let url = URL(string: link) { openURL(url) } } label: {
                     HStack(spacing: Space.s) {
@@ -382,6 +407,30 @@ struct ProjectItemView: View {
                 failed = nil
                 await load()
             } catch { failed = error.localizedDescription }
+        }
+    }
+
+    /// Only a task gets its own issue, and only one: the button goes once an issue is linked.
+    static func canOpenIssue(_ item: BoardV1.Item) -> Bool {
+        item.level == "task" && !(item.links ?? []).contains { $0.contains("github.com/") && $0.contains("/issues/") }
+    }
+
+    /// Makes the task's issue, then opens it. Core says why when it can't (the App isn't installed,
+    /// it's linked already), and that shows under the button.
+    private func openOnGitHub() {
+        openingIssue = true
+        issueProblem = nil
+        Task {
+            defer { openingIssue = false }
+            guard let (api, ws) = await session() else { return }
+            do {
+                let url = try await BoardV1(api).openOnGitHub(id, in: ws)
+                await load()
+                if let url { openURL(url) }
+            } catch {
+                let words = LoadFailure(error).message
+                issueProblem = words.prefix(1).uppercased() + words.dropFirst()
+            }
         }
     }
 
