@@ -24,33 +24,6 @@ FOLDER = "docs/dev/"
 GITHUB = "https://github.com/{repo}/blob/{branch}/{path}"
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS docs_pages (           -- the docs as published pages (docs.py)
-    workspace_id INTEGER NOT NULL,
-    name TEXT NOT NULL,                         -- overview, extensions… (index: the docs' index page)
-    repo TEXT NOT NULL,                         -- owner/name
-    source TEXT,                                -- docs/dev/extensions.md (none for the index)
-    title TEXT,
-    url TEXT NOT NULL,                          -- its page on Spacesheep
-    space TEXT,
-    sha TEXT,                                   -- the HTML last published, so a build knows what changed
-    commit_sha TEXT,
-    published_at REAL NOT NULL,
-    PRIMARY KEY (workspace_id, name)
-);
-"""
-
-
-def migrate(db_path) -> None:
-    """SQLite's table (Postgres has it in pg.SCHEMA)."""
-    conn = db.connect(db_path)
-    try:
-        if not db.is_postgres(conn):
-            conn.executescript(SCHEMA)
-    finally:
-        conn.close()
-
-
 def repo() -> str:
     """The repo whose docs are published: this one, unless MB_DOCS_REPO names another."""
     return env("DOCS_REPO") or "jamescalam/message-board"

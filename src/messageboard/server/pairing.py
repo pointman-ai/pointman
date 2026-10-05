@@ -22,30 +22,8 @@ from .admin import hash_token
 CODE_MINUTES = 10
 MAX_OPEN = 5
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS pairings (            -- pairing codes waiting to be used (pairing.py)
-    code_hash TEXT PRIMARY KEY,
-    member_id INTEGER NOT NULL REFERENCES members(id),
-    name TEXT,                                   -- what the new device will be called
-    asked_by INTEGER,                            -- the token (an app) that asked for the code
-    created_at REAL NOT NULL,
-    expires_at REAL NOT NULL,
-    used_at REAL,
-    token_id INTEGER                             -- the app token it became
-);
-"""
-
-
 class PairingError(Exception):
     pass
-
-
-def migrate(db_path) -> None:
-    conn = db.connect(db_path)
-    try:
-        conn.executescript(SCHEMA)
-    finally:
-        conn.close()
 
 
 def _hash(code: str) -> str:

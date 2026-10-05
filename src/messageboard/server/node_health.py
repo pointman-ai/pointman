@@ -25,16 +25,6 @@ import re
 
 from . import audit, board, db
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS node_health (          -- each node's last report of its parts (node_health.py)
-    workspace_id INTEGER NOT NULL,
-    machine TEXT NOT NULL,
-    parts TEXT NOT NULL,                         -- JSON: the parts, as the node sent them (cleaned)
-    reported_at REAL NOT NULL,
-    PRIMARY KEY (workspace_id, machine)
-);
-"""
-
 ACTIONS = ("update", "auth", "restart")
 COMMIT = re.compile(r"^[0-9a-f]{7,40}$")
 STALE_SECONDS = 3 * 3600      # nodes check hourly: a report older than this is out of date
@@ -49,16 +39,6 @@ class HealthError(ValueError):
 
 class NotYours(HealthError):
     """A fix that's someone else's to make (403)."""
-
-
-def migrate(db_path) -> None:
-    """SQLite's table (Postgres has it in pg.SCHEMA)."""
-    conn = db.connect(db_path)
-    try:
-        if not db.is_postgres(conn):
-            conn.executescript(SCHEMA)
-    finally:
-        conn.close()
 
 
 def clean(parts) -> list[dict]:

@@ -27,20 +27,6 @@ CODE_SECONDS = 300
 CALLBACK_WAIT = 25          # the callback page waits this long to say how it went
 EXTENSION = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS oauth_states (       -- sign-ins under way (oauth.py), by their state
-    state_hash TEXT PRIMARY KEY,
-    extension TEXT NOT NULL,
-    machine TEXT NOT NULL,
-    person_id INTEGER NOT NULL REFERENCES members(id),
-    started_by INTEGER REFERENCES members(id),
-    request_id INTEGER,                         -- the oauth_code request the callback queued
-    created_at REAL NOT NULL,
-    expires_at REAL NOT NULL,
-    used_at REAL
-);
-"""
-
 # state hash -> (code, iss, expires): in memory only, so it's never written anywhere
 _codes: dict[str, tuple[str, str | None, float]] = {}
 _lock = threading.Lock()
@@ -48,16 +34,6 @@ _lock = threading.Lock()
 
 class OAuthError(Exception):
     pass
-
-
-def migrate(db_path) -> None:
-    """SQLite's table (Postgres has it in pg.SCHEMA)."""
-    conn = db.connect(db_path)
-    try:
-        if not db.is_postgres(conn):
-            conn.executescript(SCHEMA)
-    finally:
-        conn.close()
 
 
 def _hash(state: str) -> str:

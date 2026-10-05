@@ -65,5 +65,5 @@ def test_bindings_are_seeded_from_the_keys_machines_sent(core):
     mac = conn.execute("SELECT id FROM tokens WHERE name = 'mac'").fetchone()[0]
     conn.execute("DELETE FROM node_machines")
     conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at) VALUES ('studio', 'k', 'mac', 0)")
-    node_binding.migrate(core["data"] / "board.db")
+    node_binding.seed(conn)
     assert node_binding.machine_of(conn, mac) == "studio"

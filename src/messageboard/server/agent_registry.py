@@ -25,46 +25,6 @@ FIELDS = ("machine", "folder", "client", "model", "mcp", "resident", "limits")
 MODEL = re.compile(r"^[A-Za-z0-9._:\[\]/-]{1,100}$")
 MACHINE = re.compile(r"^[^\x00-\x1f/]{1,64}$")
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS agent_settings (     -- the agent registry (agent_registry.py)
-    member_id INTEGER PRIMARY KEY REFERENCES members(id),
-    workspace_id INTEGER NOT NULL,
-    machine TEXT,                       -- the machine whose node runs it
-    folder TEXT,                        -- its project folder there
-    client TEXT NOT NULL DEFAULT 'claude',
-    model TEXT,
-    mcp TEXT NOT NULL DEFAULT 'board',
-    resident INTEGER NOT NULL DEFAULT 0,
-    limits TEXT,                        -- JSON: max_minutes, max_budget_usd, max_runs_per_hour (unset: the node's)
-    source TEXT NOT NULL,               -- node: from its machine's wake.toml | core: edited here
-    updated_at REAL NOT NULL,
-    updated_by INTEGER                  -- who edited it (none: imported)
-);
-CREATE INDEX IF NOT EXISTS agent_settings_workspace ON agent_settings(workspace_id);
-CREATE TRIGGER IF NOT EXISTS events_agent_settings_new AFTER INSERT ON agent_settings BEGIN
-    INSERT INTO events (at, workspace_id, kind, subject) VALUES (unixepoch('subsec'), new.workspace_id,
-                                                                  'agent.updated', new.member_id);
-END;
-CREATE TRIGGER IF NOT EXISTS events_agent_settings_changed AFTER UPDATE ON agent_settings
-WHEN new.machine IS NOT old.machine OR new.folder IS NOT old.folder OR new.client IS NOT old.client
-     OR new.model IS NOT old.model OR new.mcp IS NOT old.mcp OR new.resident IS NOT old.resident
-     OR new.limits IS NOT old.limits BEGIN
-    INSERT INTO events (at, workspace_id, kind, subject) VALUES (unixepoch('subsec'), new.workspace_id,
-                                                                  'agent.updated', new.member_id);
-END;
-"""
-
-
-def migrate(db_path) -> None:
-    """SQLite's table and triggers (Postgres has them in pg.SCHEMA)."""
-    conn = db.connect(db_path)
-    try:
-        if not db.is_postgres(conn):
-            conn.executescript(SCHEMA)
-    finally:
-        conn.close()
-
-
 class Invalid(ValueError):
     pass
 

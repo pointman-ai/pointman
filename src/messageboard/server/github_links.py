@@ -38,32 +38,6 @@ ISSUE_URL = re.compile(r"^https?://github\.com/([A-Za-z0-9-]{1,39}/[A-Za-z0-9._-
 CLOSED = ("done", "dropped")
 WRITERS = ("OWNER", "MEMBER", "COLLABORATOR")      # authors whose "Fixes MB-14" links an issue
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS github_issue_links (  -- a task following a GitHub issue (github_links.py)
-    item_id INTEGER NOT NULL,
-    workspace_id INTEGER NOT NULL,
-    repo TEXT NOT NULL,                          -- owner/name, in lowercase
-    number INTEGER NOT NULL,
-    url TEXT NOT NULL,                           -- as the task's links have it
-    state TEXT,                                  -- the issue: open | closed, as last seen or sent (none: not yet)
-    state_reason TEXT,
-    seen TEXT,                                   -- the task as of then: open | closed:completed | closed:not_planned…
-    PRIMARY KEY (item_id, repo, number)
-);
-CREATE INDEX IF NOT EXISTS github_issue_links_issue ON github_issue_links(repo, number);
-"""
-
-
-def migrate(db_path) -> None:
-    """SQLite's table (Postgres has it in pg.SCHEMA)."""
-    conn = db.connect(db_path)
-    try:
-        if not db.is_postgres(conn):
-            conn.executescript(SCHEMA)
-    finally:
-        conn.close()
-
-
 def issue_of(url: str | None) -> tuple[str, int] | None:
     m = ISSUE_URL.match(url or "")
     return (m.group(1).lower(), int(m.group(2))) if m else None

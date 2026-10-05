@@ -410,39 +410,6 @@ def test_each_machine_has_its_own_wake_list(board):
     assert woken == {"scene": "studio", "thumbs": "linux"}
 
 
-@pytest.mark.sqlite_only
-def test_older_databases_keep_their_secrets_and_keys(tmp_path):
-    """Before approvals and optional expiry: the keys in use stay approved, secrets keep theirs."""
-    from messageboard.server import db
-
-    conn = db.connect(tmp_path / "board.db")
-    conn.executescript(db.SCHEMA.replace("    expires_at REAL                          -- NULL: kept until revoked",
-                                         "    expires_at REAL NOT NULL")
-                       .replace("""    updated_at REAL NOT NULL,
-    approved_key TEXT,                       -- the key secrets are sealed to, once a person approves it
-    approved_at REAL,
-    approved_by TEXT,
-    opens TEXT NOT NULL DEFAULT ''          -- sealed formats its agent opens ("v1,age"); '' = v1 only
-);""", "    updated_at REAL NOT NULL\n);"))
-    key = vault.public_key(vault.load_key(tmp_path / "k"))
-    conn.execute("INSERT INTO machine_keys VALUES ('Mac', ?, 'mac', 1)", (key,))
-    mid = db.ensure_member(conn, "scene", "Scene", "agent", None)
-    cid = conn.execute("INSERT INTO channels (name, kind, created_at) VALUES ('x', 'channel', 1) RETURNING id"
-                       ).fetchone()[0]
-    conn.execute("INSERT INTO secrets (shared_by, machine, recipients, channel_id, created_at, expires_at) "
-                 "VALUES (?, 'Mac', '[]', ?, 1, 2)", (mid, cid))
-    conn.execute("INSERT INTO secret_seals VALUES (1, 'Mac', 'sealed')")
-    conn.close()
-    db.init(tmp_path / "board.db")
-    conn = db.connect(tmp_path / "board.db")
-    assert conn.execute("SELECT approved_key FROM machine_keys").fetchone()[0] == key
-    assert conn.execute("SELECT opens FROM machine_keys").fetchone()[0] == ""     # v1 until its agent says
-    assert [r["notnull"] for r in conn.execute("PRAGMA table_info(secrets)") if r["name"] == "expires_at"] == [0]
-    assert conn.execute("SELECT expires_at FROM secrets").fetchone()[0] == 2
-    assert conn.execute("SELECT COUNT(*) FROM secret_seals").fetchone()[0] == 1
-    assert not conn.execute("PRAGMA foreign_key_check").fetchall()
-
-
 # ---------------------------------------------------------------- the vault (phase 2)
 
 KEY2 = "sk-live-rotated-fedcba9876543210"

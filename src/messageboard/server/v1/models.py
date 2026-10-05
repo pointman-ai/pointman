@@ -862,8 +862,6 @@ class StatusOut(BaseModel):
     database: str = Field(description="sqlite | postgres")
     time: str
     counts: StatusCountsOut
-    postgres_rehearsal: dict | None = Field(None, description="before moving to Postgres: the live board's "
-                                                               "trial copy ({ok, at, tables, rows, seconds} or error)")
 
 
 class MemberChanges(BaseModel):

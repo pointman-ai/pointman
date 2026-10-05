@@ -43,27 +43,6 @@ DEPLOYED = Path(__file__).resolve().parent.parent / "DEPLOYED"
 SHA = re.compile(r"^[0-9a-f]{40}$")
 MAX_COMMITS = 250                                  # what one compare gives
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS github_deploys (      -- the last deploy or release per repo: the next covers what's new
-    repo TEXT NOT NULL,                          -- owner/name, in lowercase
-    track TEXT NOT NULL,                         -- deploy:<workflow> | release | core
-    sha TEXT NOT NULL,                           -- a commit, or a release's tag
-    at REAL NOT NULL,
-    PRIMARY KEY (repo, track)
-);
-"""
-
-
-def migrate(db_path) -> None:
-    """SQLite's table (Postgres has it in pg.SCHEMA)."""
-    conn = db.connect(db_path)
-    try:
-        if not db.is_postgres(conn):
-            conn.executescript(SCHEMA)
-    finally:
-        conn.close()
-
-
 @dataclass
 class Evidence:
     event: str                                   # pr.merged, deploy.succeeded…

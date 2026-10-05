@@ -73,28 +73,6 @@ def test_push_s3_copies_local_blobs_once(tmp_path, monkeypatch, capsys):
         assert "5 of 5 blobs already in the bucket; uploading 0" in capsys.readouterr().out
 
 
-@pytest.mark.sqlite_only
-def test_backup_snapshots_the_database(s3_env, capsys):
-    import gzip
-    import sqlite3
-
-    from messageboard import cli
-
-    client, agent, viewer, app = s3_env
-    data = app.state.data_dir
-    s3 = boto3.client("s3", region_name="us-east-1")
-    for _ in range(3):
-        cli.main(["backup", "--data", str(data), "--keep", "2"])
-        time.sleep(1.1)  # stamps are per second
-    keys = sorted(o["Key"] for o in s3.list_objects_v2(Bucket="dailies-test", Prefix="backups/")["Contents"])
-    snaps = [k for k in keys if k.startswith("backups/board-")]
-    assert len(snaps) == 2 and "backups/secret" in keys
-    body = gzip.decompress(s3.get_object(Bucket="dailies-test", Key=snaps[-1])["Body"].read())
-    restored = data / "restored.db"
-    restored.write_bytes(body)
-    assert sqlite3.connect(restored).execute("SELECT COUNT(*) FROM tokens").fetchone()[0] >= 2
-
-
 # ---------------------------------------------------------------- direct uploads (real HTTP to a fake S3)
 
 

@@ -3,7 +3,8 @@ copied with its ids, the sequences moved past them, the search index built, and 
 row for row against the source.
 
 The source is never written: it's copied first (SQLite's backup API, a consistent snapshot even
-while the server runs), the copy is brought up to the current schema, and that's what goes across.
+while the server runs), and that's what goes across, its tables as they are: each must be one
+Postgres has (pg.SCHEMA), with no column it lacks.
 The target gets the schema and must be empty (--replace empties it first). The copy is one
 transaction: it all goes in, or nothing does. Foreign keys are checked as rows go in, so a board
 whose SQLite file holds a broken reference stops with the table and row named."""
@@ -16,7 +17,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import agent_registry, db, github, node_binding, oauth, pg, waking
+from . import db, pg
 
 SQLITE_ONLY = ("sqlite_sequence", "sqlite_stat1", "sqlite_stat4")
 
@@ -85,14 +86,7 @@ def copy_board(sqlite_path: Path, url: str, *, replace: bool = False,
         live.close()
         dst.close()
         src = db.connect_sqlite(snap)
-        src.executescript(db.SCHEMA)
-        db.migrate(src)              # the copy at the current schema (the source file isn't touched)
-        src.executescript(github.SCHEMA)
-        src.executescript(agent_registry.SCHEMA)
-        waking.migrate(src)
-        src.executescript(oauth.SCHEMA)
-        src.executescript(node_binding.SCHEMA)
-        log(f"snapshot of {sqlite_path} taken and brought up to date")
+        log(f"snapshot of {sqlite_path} taken")
 
         conn = pg.connect(url)
         pg.create_schema(conn)

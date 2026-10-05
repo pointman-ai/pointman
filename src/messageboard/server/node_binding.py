@@ -15,14 +15,6 @@ from __future__ import annotations
 from ..env import env
 from . import audit, db, sessions
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS node_machines (      -- the machine each node token speaks for (node_binding.py)
-    token_id INTEGER PRIMARY KEY REFERENCES tokens(id),
-    machine TEXT NOT NULL,
-    bound_at REAL NOT NULL
-);
-"""
-
 _reported: set[tuple[int, str]] = set()          # mismatches audited already (once each per process)
 
 
@@ -36,18 +28,13 @@ def enforcing() -> bool:
     return env("NODE_BINDING", "log") == "enforce"
 
 
-def migrate(db_path) -> None:
-    conn = db.connect(db_path)
-    try:
-        if not db.is_postgres(conn):         # (Postgres has the table in pg.SCHEMA)
-            conn.executescript(SCHEMA)
-        # seed: a node token that sent exactly one machine's key speaks for that machine
-        conn.execute("""INSERT INTO node_machines (token_id, machine, bound_at)
-                        SELECT t.id, MIN(k.machine), ? FROM tokens t JOIN machine_keys k ON k.token_name = t.name
-                        WHERE t.kind = 'node' GROUP BY t.id HAVING COUNT(DISTINCT k.machine) = 1
-                        ON CONFLICT DO NOTHING""", (db.now(),))
-    finally:
-        conn.close()
+def seed(conn) -> None:
+    """At start (schema.create): a node token that sent exactly one machine's key speaks for that
+    machine, so tokens made before binding are bound without waiting for their next call."""
+    conn.execute("""INSERT INTO node_machines (token_id, machine, bound_at)
+                    SELECT t.id, MIN(k.machine), ? FROM tokens t JOIN machine_keys k ON k.token_name = t.name
+                    WHERE t.kind = 'node' GROUP BY t.id HAVING COUNT(DISTINCT k.machine) = 1
+                    ON CONFLICT DO NOTHING""", (db.now(),))
 
 
 def is_node(p) -> bool:

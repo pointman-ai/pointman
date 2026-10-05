@@ -20,55 +20,7 @@ import json
 
 from . import db
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS mirror_items (        -- an item's copy in an outside tool (mirrors.py)
-    item_id INTEGER NOT NULL,
-    tool TEXT NOT NULL,                          -- github | linear
-    workspace_id INTEGER NOT NULL,
-    remote_id TEXT NOT NULL,                     -- GitHub's issue id, Linear's issue id
-    remote_key TEXT,                             -- owner/repo#12, ALA-1893
-    url TEXT,
-    sent TEXT,                                   -- JSON: the fields as last written there or read from there
-    remote_updated TEXT,                         -- the remote's own updated time, as last seen
-    synced_at REAL,
-    PRIMARY KEY (item_id, tool),
-    UNIQUE (tool, remote_id)
-);
-CREATE TABLE IF NOT EXISTS identities (          -- who a member is in an outside tool (mirrors.py)
-    workspace_id INTEGER NOT NULL,
-    tool TEXT NOT NULL,
-    remote_id TEXT NOT NULL,                     -- a GitHub login (lowercase), a Linear user id
-    member_id INTEGER NOT NULL,
-    name TEXT,                                   -- as the tool shows it
-    PRIMARY KEY (workspace_id, tool, remote_id)
-);
-CREATE INDEX IF NOT EXISTS identities_member ON identities(member_id, tool);
-CREATE TABLE IF NOT EXISTS mirror_pending (      -- items a sync must still send (mirrors.py)
-    item_id INTEGER NOT NULL,
-    tool TEXT NOT NULL,
-    tries INTEGER NOT NULL DEFAULT 0,
-    error TEXT,
-    at REAL NOT NULL,
-    PRIMARY KEY (item_id, tool)
-);
-CREATE TABLE IF NOT EXISTS mirror_cursors (      -- the last core event each tool's sync has read
-    tool TEXT PRIMARY KEY,
-    event_id INTEGER NOT NULL
-);
-"""
-
-
 MAX_TRIES = 8                                    # then it waits for the item's next change
-
-
-def migrate(db_path) -> None:
-    """SQLite's tables (Postgres has them in pg.SCHEMA)."""
-    conn = db.connect(db_path)
-    try:
-        if not db.is_postgres(conn):
-            conn.executescript(SCHEMA)
-    finally:
-        conn.close()
 
 
 # ---------------------------------------------------------------- which items, and how they're mirrored

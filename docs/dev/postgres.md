@@ -10,8 +10,9 @@ install system-wide) and stops when it exits. A board still in `board.db` there 
 first start, checked row for row (`pgcopy.adopt`). The test suite runs on Postgres (`pytest`;
 `--postgres` is still accepted).
 
-No SQL is translated at run time. Statements are written once in the SQL both databases take; the
-few real differences sit behind small functions in `db.py`, with the Postgres side in `pg.py`.
+Core's SQL is Postgres's. A few helpers in `db.py` (`json_text`, `greatest`, `group_concat`, the
+search) and pg.Connection's `?` placeholders remain from when core also ran on SQLite; the schema is
+`pg.SCHEMA`, and a new table goes there (each module's own SQLite schema is gone).
 
 ## Running core on Postgres
 
@@ -27,7 +28,7 @@ MB_DATABASE_URL=postgresql://board@db.internal/board mb serve
 - The schema is made on the first start and checked on every start (`db.init` → `pg.create_schema`,
   idempotent, under a lock so two servers starting together don't race).
 - `MB_DATABASE_POOL` (default 32): how many Postgres connections a server process lends at once.
-- `mb backup` refuses on Postgres (it snapshots the SQLite file): back up with `pg_dump`.
+- Backups: the server's `pg-backup` service dumps the board every night (`mb backup` says so).
 - The data folder still holds the blobs (or `MB_STORAGE=s3`), the media-link secret and caches;
   only `board.db` is replaced.
 
@@ -42,7 +43,8 @@ MB_DATABASE_URL=postgresql://board@db.internal/board mb serve
 `mb db migrate-to-postgres` (`pgcopy.copy_board`):
 
 1. Takes a snapshot of `board.db` with SQLite's backup API (consistent even while the server
-   writes) and brings the copy up to the current schema. **The SQLite file is only read.**
+   writes); each of its tables must be one Postgres has, with no column Postgres lacks. **The
+   SQLite file is only read.**
 2. Makes the schema in Postgres and refuses unless it's empty (`--replace` empties it first).
 3. Copies every table in one transaction, with `COPY`, in foreign-key order (what a row refers to
    goes in first), ids and all. Foreign keys are checked as rows go in: a broken reference in the
@@ -86,7 +88,7 @@ and `dict(row)` like `sqlite3.Row`. Autocommit, as core's SQLite connections are
 - **Errors:** `db.OperationalError` and `db.IntegrityError` are tuples of both drivers' classes, for
   `except`.
 
-### What differs, and where
+### What differed, and where (the port; SQLite's side is gone)
 
 | Difference | SQLite | Postgres | Where |
 |---|---|---|---|

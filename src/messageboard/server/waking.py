@@ -25,32 +25,6 @@ KINDS = ("agent.wake", "agent.prompt", "agent.stop")
 NAMESPACE = uuid.UUID("6f1c2a52-3a0e-4c7e-9a35-8b1f0d2a9e11")   # the waker's, so ids look alike
 OPEN = ("working", "idle", "blocked")
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS resident_sessions (   -- what each node says its resident sessions are doing
-    machine TEXT NOT NULL,
-    handle TEXT NOT NULL,
-    thread INTEGER NOT NULL,
-    state TEXT NOT NULL,                         -- working | idle | blocked | exited | missing | stopping
-    session_id TEXT,
-    since REAL,
-    state_since REAL,                            -- when it last changed state (idle since when, say)
-    updated_at REAL NOT NULL,
-    PRIMARY KEY (machine, handle, thread)
-);
-CREATE TABLE IF NOT EXISTS resident_threads (    -- the session each agent has for each thread
-    handle TEXT NOT NULL,
-    thread INTEGER NOT NULL,
-    session_id TEXT NOT NULL,
-    PRIMARY KEY (handle, thread)
-);
-CREATE TABLE IF NOT EXISTS core_wakes (          -- how far core has woken each agent, and when it did
-    handle TEXT PRIMARY KEY,
-    last_id INTEGER NOT NULL,
-    starts TEXT NOT NULL DEFAULT '[]'
-);
-"""
-
-
 def resident_agents(conn) -> list[dict]:
     """The registry's resident agents (agent_registry.py): {handle, machine, folder, client, model, mcp,
     idle_minutes, max_runs_per_hour}. How long an idle session stays is the registry's limit, else 30
@@ -70,15 +44,6 @@ def resident_agents(conn) -> list[dict]:
                     "idle_minutes": limits.get("idle_minutes", 30),
                     "max_runs_per_hour": limits.get("max_runs_per_hour") or 12})
     return out
-
-
-def migrate(conn) -> None:
-    """SQLite's tables (Postgres has them in pg.SCHEMA)."""
-    if db.is_postgres(conn):
-        return
-    conn.executescript(SCHEMA)
-    if "state_since" not in {r["name"] for r in conn.execute("PRAGMA table_info(resident_sessions)")}:
-        conn.execute("ALTER TABLE resident_sessions ADD COLUMN state_since REAL")
 
 
 def report(conn, machine: str, sessions: list[dict]) -> None:

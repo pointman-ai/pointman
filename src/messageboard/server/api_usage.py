@@ -13,30 +13,9 @@ from .admin import hash_token
 
 FLUSH_SECONDS = 60
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS api_calls (            -- /api requests by day, route and caller (api_usage.py)
-    day TEXT NOT NULL,                           -- UTC date
-    method TEXT NOT NULL,
-    route TEXT NOT NULL,                         -- the route's template (/api/requests/{rid})
-    caller TEXT NOT NULL,                        -- the token's name, or "none"
-    kind TEXT,                                   -- app | node | agent
-    count INTEGER NOT NULL,
-    last_at REAL NOT NULL,
-    PRIMARY KEY (day, method, route, caller)
-);
-"""
-
 _counts: dict[tuple[str, str, str], list] = {}   # (method, route, token hash) -> [count, last_at]
 _lock = threading.Lock()
 _flushed = time.monotonic()
-
-
-def migrate(db_path) -> None:
-    conn = db.connect(db_path)
-    try:
-        conn.executescript(SCHEMA)
-    finally:
-        conn.close()
 
 
 def count(method: str, route: str, authorization: str | None) -> bool:

@@ -31,39 +31,6 @@ REPO = re.compile(r"^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$")
 KEEP_DELIVERIES = 7 * 86400
 FAILED = {"failure", "timed_out", "startup_failure"}
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS github_follows (     -- repos a channel follows (github.py)
-    id INTEGER PRIMARY KEY,
-    workspace_id INTEGER NOT NULL DEFAULT 1,
-    repo TEXT NOT NULL COLLATE NOCASE,          -- owner/name
-    channel_id INTEGER NOT NULL REFERENCES channels(id),
-    created_by INTEGER REFERENCES members(id),
-    created_at REAL NOT NULL,
-    UNIQUE (repo, channel_id)
-);
-CREATE INDEX IF NOT EXISTS github_follows_repo ON github_follows(repo);
-CREATE TABLE IF NOT EXISTS github_deliveries (  -- handled already: GitHub retries never post twice
-    id TEXT PRIMARY KEY,
-    at REAL NOT NULL
-);
-CREATE TABLE IF NOT EXISTS github_ci (           -- each workflow's last result per branch, to say "passing again"
-    key TEXT PRIMARY KEY,
-    conclusion TEXT NOT NULL,
-    at REAL NOT NULL
-);
-"""
-
-
-def migrate(db_path) -> None:
-    """SQLite's tables (Postgres has them in pg.SCHEMA, where a repo is matched by LOWER(repo))."""
-    conn = db.connect(db_path)
-    try:
-        if not db.is_postgres(conn):
-            conn.executescript(SCHEMA)
-    finally:
-        conn.close()
-
-
 def webhook_secret() -> str | None:
     """MB_GITHUB_WEBHOOK_SECRET, from core's environment only: core never makes or writes one
     itself (how it's made is James's call). The same value goes in the repo's webhook."""

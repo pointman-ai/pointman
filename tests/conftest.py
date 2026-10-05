@@ -22,18 +22,9 @@ def pytest_addoption(parser):
 
 
 def pytest_configure(config):
-    config.addinivalue_line("markers", "sqlite_only: tests SQLite itself (its file, its upgrades); skipped on Postgres")
     global ON_POSTGRES
     ON_POSTGRES = True
     _Postgres.start()
-
-
-def pytest_collection_modifyitems(config, items):
-    if ON_POSTGRES:
-        skip = pytest.mark.skip(reason="SQLite only")
-        for item in items:
-            if "sqlite_only" in item.keywords:
-                item.add_marker(skip)
 
 
 def pytest_report_header(config):

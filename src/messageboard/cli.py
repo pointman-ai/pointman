@@ -961,40 +961,10 @@ def cmd_status(args) -> None:
 
 
 def cmd_backup(args) -> None:
-    """Snapshot the database (and the media-link secret) into the bucket under
-    backups/, keeping the newest --keep. Safe while the server runs."""
-    import gzip
-    import shutil
-    import sqlite3
-    import tempfile
-
-    from .server import db, storage
-
-    if db.postgres():
-        sys.exit("mb backup snapshots the SQLite file; on Postgres (MB_DATABASE_URL) back up with pg_dump "
-                 "(docs/dev/postgres.md)")
-    data_dir = _data_dir(args)
-    remote = storage.from_env(data_dir)
-    if remote.kind != "s3":
-        sys.exit("mb backup writes to the bucket, so it needs MB_STORAGE=s3")
-    stamp = time.strftime("%Y-%m-%dT%H%M%SZ", time.gmtime())
-    with tempfile.TemporaryDirectory() as tmp:
-        snap, packed = Path(tmp) / "board.db", Path(tmp) / "board.db.gz"
-        src, dst = sqlite3.connect(data_dir / "board.db"), sqlite3.connect(snap)
-        with dst:
-            src.backup(dst)  # a consistent copy, even mid-write
-        src.close()
-        dst.close()
-        with open(snap, "rb") as f, gzip.open(packed, "wb") as g:
-            shutil.copyfileobj(f, g)
-        remote.put_key(f"backups/board-{stamp}.db.gz", packed)
-        if (data_dir / "secret").exists():
-            remote.put_key("backups/secret", data_dir / "secret")
-        size = packed.stat().st_size
-    old = remote.keys("backups/board-")[:-args.keep]
-    for key in old:
-        remote.delete_key(key)
-    print(f"backups/board-{stamp}.db.gz ({size / 1e6:.1f} MB)" + (f"; removed {len(old)} older" if old else ""))
+    """Backups of the board: on Postgres, the server's pg-backup service dumps it every night (03:00
+    UTC, the last 14 kept: deploy/docker-compose.yml, docs/dev/postgres.md). There's no file to snapshot."""
+    sys.exit("the board is on Postgres: the server dumps it every night (pg-backup, 14 kept); "
+             "restore one with pg_restore (docs/dev/postgres.md)")
 
 
 def cmd_db(args) -> None:

@@ -48,27 +48,6 @@ ACCOUNT = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 LINK = re.compile(r"^https://github\.com/(?P<owner>[A-Za-z0-9-]{1,39})/(?P<repo>[A-Za-z0-9._-]{1,100})/"
                   r"(?P<kind>pull|issues|commit)/(?P<ref>[0-9]{1,9}|[0-9a-f]{7,40})(?:[/#?].*)?$")
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS github_installations (  -- the App's installations a workspace connected (github_app.py)
-    id INTEGER PRIMARY KEY,                     -- GitHub's installation id
-    workspace_id INTEGER NOT NULL,
-    account TEXT NOT NULL,                      -- the user or organisation it's on
-    account_type TEXT,
-    repos TEXT NOT NULL DEFAULT 'selected',     -- 'all' or 'selected'
-    connected_by INTEGER REFERENCES members(id),
-    created_at REAL NOT NULL,
-    suspended_at REAL
-);
-CREATE TABLE IF NOT EXISTS github_states (      -- App creation and installs under way, by their state's hash
-    state_hash TEXT PRIMARY KEY,
-    purpose TEXT NOT NULL,                      -- 'create' or 'install'
-    workspace_id INTEGER NOT NULL,
-    member_id INTEGER NOT NULL,
-    detail TEXT,
-    expires_at REAL NOT NULL
-);
-"""
-
 _data_dir: Path | None = None
 _lock = threading.Lock()
 _tokens: dict[int, tuple[str, float]] = {}       # installation -> (token, expires), in memory only
@@ -96,16 +75,6 @@ class App:
 def configure(data_dir: Path) -> None:
     global _data_dir
     _data_dir = Path(data_dir)
-
-
-def migrate(db_path) -> None:
-    """SQLite's tables (Postgres has them in pg.SCHEMA)."""
-    conn = db.connect(db_path)
-    try:
-        if not db.is_postgres(conn):
-            conn.executescript(SCHEMA)
-    finally:
-        conn.close()
 
 
 def app_file() -> Path | None:

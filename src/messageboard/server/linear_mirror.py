@@ -51,30 +51,8 @@ POLL_SECONDS = 60                                  # a pull at most once a minut
 PAGES = 10                                         # 1,000 issues a pass at most
 KIND_LABELS = {"bug": "bug", "feature": "feature"}   # Linear's default labels, compared ignoring case
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS mirror_polls (        -- how far a pull from a tool has read, per project (linear_mirror.py)
-    project_id INTEGER NOT NULL,
-    tool TEXT NOT NULL,
-    cursor TEXT,                                 -- the newest updatedAt seen
-    at REAL NOT NULL,
-    error TEXT,
-    PRIMARY KEY (project_id, tool)
-);
-"""
-
-
 class SyncError(Exception):
     pass
-
-
-def migrate(db_path) -> None:
-    """SQLite's table (Postgres has it in pg.SCHEMA)."""
-    conn = db.connect(db_path)
-    try:
-        if not db.is_postgres(conn):
-            conn.executescript(SCHEMA)
-    finally:
-        conn.close()
 
 
 def api_key() -> str | None:

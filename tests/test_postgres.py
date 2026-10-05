@@ -1,45 +1,35 @@
-"""Postgres (docs/dev/postgres.md): its schema matches SQLite's table for table, and a SQLite board
-copies into it whole (`mb db migrate-to-postgres`). Runs with `pytest --postgres`."""
+"""Old boards in SQLite files come across into Postgres whole (`mb db migrate-to-postgres`, and core's
+first start: pgcopy.py). Core runs on Postgres only (thread 1808), so a SQLite board here is made the
+way old ones were: core's tables, filled by core's code, written into a SQLite file."""
 
 import sqlite3
-from pathlib import Path
 
 import pytest
 
-from messageboard.server import board, db, pg, pgcopy, schema
-
-pytestmark = pytest.mark.skipif(not db.postgres(), reason="needs Postgres: pytest --postgres")
+from messageboard.server import board, db, pg, pgcopy
 
 
-def sqlite_board(path, monkeypatch, fill=None):
-    """A SQLite board at `path`, made (and filled) with core's own code on SQLite."""
-    with monkeypatch.context() as m:
-        m.setattr(db, "postgres_url_for", None)
-        m.delenv("MB_DATABASE_URL", raising=False)
-        # core runs on Postgres only (thread 1808): an old board's SQLite file is made with core's
-        # SQLite code, still there to read such boards
-        m.setattr(db, "postgres", lambda: False)
-        m.setattr(db, "connect", lambda p: db.connect_sqlite(Path(p)))
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        schema.create(path)          # what core made on start (schema.py): the same tables on both
-        if fill:
-            conn = db.connect(path)
-            fill(conn)
-            conn.close()
-
-
-def test_the_schema_matches_sqlites(tmp_path, monkeypatch):
-    sqlite_board(tmp_path / "s" / "board.db", monkeypatch)
-    s = sqlite3.connect(tmp_path / "s" / "board.db")
-    p = db.connect(tmp_path / "p" / "board.db")
-    db.init(tmp_path / "p" / "board.db")
-    want = {t: [r[1] for r in s.execute(f"PRAGMA table_info({t})")] for (t,) in s.execute(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'messages_fts%' "
-        "AND name NOT LIKE 'sqlite_%'")}
-    have = {t: pg.columns(p, t) for t in pg.tables(p)}
-    for t, cols in want.items():
-        assert have.get(t) == cols, f"{t}: SQLite has {cols}, Postgres {have.get(t)}"
-    assert set(have) - set(want) <= {"messages_fts", "events_head"}      # Postgres's own
+def sqlite_board(path, monkeypatch=None, fill=None):
+    """A SQLite board at `path`: a board made and filled by core (on Postgres), every table of it
+    written into a SQLite file with the same columns, as an old board's file had them."""
+    made = path.parent / "made" / "board.db"
+    db.init(made)
+    conn = db.connect(made)
+    if fill:
+        fill(conn)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    out = sqlite3.connect(path)
+    for t in pg.tables(conn):
+        if t in pg.BOOKKEEPING or t in ("messages_fts", "events_head"):
+            continue
+        cols = pg.columns(conn, t)
+        out.execute(f"CREATE TABLE {t} ({', '.join(cols)})")
+        rows = [tuple(bytes(v) if isinstance(v, memoryview) else v for v in r)
+                for r in conn.execute(f"SELECT {', '.join(cols)} FROM {t}").fetchall()]
+        out.executemany(f"INSERT INTO {t} VALUES ({', '.join('?' * len(cols))})", rows)
+    out.commit()
+    out.close()
+    conn.close()
 
 
 def fill(conn):
@@ -55,7 +45,6 @@ def fill(conn):
     board.post(conn, dm, ids["editor"], "a private word")
     board.edit(conn, reply, ids["scene"], "Deployed the router to the new server")
     conn.execute("INSERT INTO file_index (agent, updated_at, root, data) VALUES ('mac', 1.5, '/x', ?)", (b"\x00\x01",))
-    conn.execute("UPDATE members SET spawned_by = '1' WHERE handle = 'editor'")    # SQLite: text in an integer column
 
 
 def test_a_sqlite_board_copies_into_postgres_whole(tmp_path, monkeypatch):

@@ -21,33 +21,6 @@ from ..projects.evidence import Ref
 from . import db
 from . import projects as pj
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS item_evidence (       -- what outside events said about items (project_evidence.py)
-    id INTEGER PRIMARY KEY,
-    workspace_id INTEGER NOT NULL,
-    item_id INTEGER NOT NULL,
-    event TEXT NOT NULL,                         -- pr.merged, deploy.succeeded, run.started…
-    key TEXT NOT NULL,                           -- the same delivery again has the same key: a sha, a URL
-    closes INTEGER NOT NULL,                     -- 0: it only names the item ("Part of MB-12")
-    detail TEXT,                                 -- JSON: url, title, sha, branch…
-    move_id INTEGER,                             -- the move it made, if any
-    at REAL NOT NULL,
-    UNIQUE (item_id, event, key)
-);
-CREATE INDEX IF NOT EXISTS item_evidence_item ON item_evidence(item_id, id);
-"""
-
-
-def migrate(db_path) -> None:
-    """SQLite's table (Postgres has it in pg.SCHEMA)."""
-    conn = db.connect(db_path)
-    try:
-        if not db.is_postgres(conn):
-            conn.executescript(SCHEMA)
-    finally:
-        conn.close()
-
-
 def apply(conn, workspace_id: int, event: str, detail: dict, refs: list[Ref], *, by: int | None = None) -> list[dict]:
     """Record `event` for each item `refs` name, and make the moves it causes. Refs to items this
     workspace doesn't have are skipped. Returns the moves made: [{ref, from, to, move}]."""
