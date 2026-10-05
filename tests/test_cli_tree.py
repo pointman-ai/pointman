@@ -1,6 +1,7 @@
 """The `mb` command tree (MB-113; James, thread 2255 [2789]): `mb node …` for this machine's node,
 `mb core …` for the server, the old names still working."""
 
+import httpx
 import pytest
 
 from messageboard import cli
@@ -31,7 +32,23 @@ def test_new_homes_run_the_old_commands(calls):
     assert status == "cmd_status" and token == "cmd_token" and e.action == "list" and f.action == "list"
 
 
-def test_node_add_takes_a_folder_an_owner_repo_or_a_name(node, monkeypatch, capsys):
+class EmptyCore:
+    """Core, with nothing in its catalogue."""
+    def get(self, url, timeout=None):
+        if url == "/v1/extensions":
+            return httpx.Response(200, json=[], request=httpx.Request("GET", url))
+        return httpx.Response(404, json={"error": "not_found"})
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_node_add_takes_a_name_or_for_development_a_folder_or_owner_repo(node, monkeypatch, capsys):
+    """MB-230: a name comes from core's catalogue only (tests/test_extension_install.py), never from a
+    clone of pointman-ai/mb-<name>; a folder or owner/repo is for development."""
     monkeypatch.setattr(config, "load", lambda: node.cfg)
     monkeypatch.setattr(config, "STATE_DIR", node.state)
     cloned = []
@@ -39,25 +56,29 @@ def test_node_add_takes_a_folder_an_owner_repo_or_a_name(node, monkeypatch, caps
     def clone(owner, repo):
         cloned.append(f"{owner}/{repo}")
         return package(node.tmp / repo)
+
     monkeypatch.setattr(cli, "_clone", clone)
-    monkeypatch.setattr(cli, "_from_core", lambda name: None)       # core's catalogue doesn't have it
+    monkeypatch.setattr(cli, "_core", lambda cfg: EmptyCore())
     cli.main(["node", "add", str(package(node.tmp / "mine"))])
     assert "Karpathy rules 0.1.0 added on studio" in capsys.readouterr().out
     cli.main(["node", "add", "jamescalam/mb-karpathy"])
     cli.main(["node", "add", "https://github.com/jamescalam/mb-karpathy.git"])
-    cli.main(["node", "add", "karpathy"])
-    assert cloned == ["jamescalam/mb-karpathy", "jamescalam/mb-karpathy", "pointman-ai/mb-karpathy"]
-    with pytest.raises(SystemExit, match="isn't a folder"):
+    with pytest.raises(SystemExit, match="karpathy isn't in core's catalogue"):
+        cli.main(["node", "add", "karpathy"])
+    assert cloned == ["jamescalam/mb-karpathy", "jamescalam/mb-karpathy"]
+    with pytest.raises(SystemExit, match="isn't an extension's name, a folder or an owner/repo"):
         cli.main(["node", "add", "not a thing!"])
 
 
 def test_node_list_and_remove(node, monkeypatch, capsys):
     monkeypatch.setattr(config, "load", lambda: node.cfg)
     monkeypatch.setattr(config, "STATE_DIR", node.state)
+    monkeypatch.setattr(cli, "_core", lambda cfg: EmptyCore())
     cli.main(["node", "add", str(package(node.tmp / "mine"))])
     capsys.readouterr()
     cli.main(["node", "list"])
-    assert "karpathy" in (out := capsys.readouterr().out) and "behavior" in out and " on" in out
+    out = capsys.readouterr().out
+    assert "karpathy" in out and "behavior" in out and " on" in out and "not in core's catalogue" in out
     cli.main(["node", "remove", "karpathy"])
     assert "off and no longer allowed" in capsys.readouterr().out and "karpathy" not in node.allow.read_text()
     cli.main(["node", "list"])

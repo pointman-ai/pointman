@@ -1206,7 +1206,7 @@ class Agent:
                         self.last_scan = time.time()
                     self._step("settle", self.settle)
                 # with live events, the board says when to look; the timers are a safety net
-                if time.time() - last_extensions > 10:      # `mb ext add` while it runs (MB-105)
+                if time.time() - last_extensions > 10:      # `pointman node add|upgrade` while it runs (MB-105)
                     last_extensions = time.time()
                     self._step("extensions", self.follow_extensions)
                 if self.want_requests or time.time() - last_requests > (30 if self.live_events else 4):

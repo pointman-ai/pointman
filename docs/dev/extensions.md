@@ -280,8 +280,9 @@ until the Rust node takes extensions over
   (`thread_id`). Frames under the dailies folder land on the same asset as the dailies would, so a
   re-render is a new version. A resumable command whose extension restarts goes back in the queue
   and carries on from its checkpoint. The heartbeat carries each extension's state and events.
-- **Installing it (until signed packages):** link the package into the extensions folder,
-  `ln -s ~/Documents/message-board-deploy/extensions/resolve ~/.local/share/message-board/extensions/resolve`
+- **Installing it:** `pointman node add resolve`, core's package ([cli.md](cli.md#mb-node-add-upgrade-list));
+  `pointman node upgrade resolve` for a newer one. For development, link a checkout in as a
+  development copy, `ln -s ~/src/message-board/extensions/resolve ~/.local/share/message-board/extensions/resolve`
   (`extensions_dir` in `agent.toml` moves the folder).
 - **Its log and state:** `~/Library/Application Support/message-board/agent/extensions/resolve/`
   (`extension.log`, checkpoints, work folders).
@@ -381,9 +382,19 @@ shipwright's part; what it needs from the manifest:
   `MB_EXTENSION_OWNERS`, a comma list. Unset, that's pointman-ai; `*` is any account the workspace
   installed the App on, and empty is none. Widening it is James's call (thread 2484 [2584]).
 - **Installed** under the node's extensions folder, `<id>/<version>/`, unpacked with tar's `data`
-  filter (no paths outside it, no links out, no devices). A new version is unpacked beside the old,
-  then the extension restarts on it. A development copy linked at `<id>/` (with its own
-  `extension.toml`) wins over installed versions.
+  filter (no paths outside it, no links out, no devices). A development copy linked at `<id>/` (with
+  its own `extension.toml`) wins over installed versions.
+- **Installing and upgrading from the machine** is `pointman node add <id>` and `pointman node
+  upgrade [<id>]` (MB-230, [cli.md](cli.md#mb-node-add-upgrade-list)): core's package only, fetched,
+  checked and unpacked the same way as from the apps (`from_core` in agent/extensions.py). A folder
+  or `owner/repo` is for development.
+- **A new version is unpacked beside the old**, and the running node moves to it within 10 s
+  (`NodeExtensions.follow`): it starts the new one, and stops the old one only once the new one is
+  running. One that exits, or doesn't answer `initialize` within 30 s, is stopped; the old one goes
+  on, the version is kept in the node's state (`extensions/failed.json`) with why, so it isn't tried
+  again even after a restart, and node health and `pointman node list` say so. Installing that
+  version again tries it again. So for a moment both versions run, sharing the extension's state
+  folder: an extension must cope with that (no exclusive locks or fixed ports held across it).
 - **Adding one from the apps** (owners and admins): `POST /v1/workspaces/{ws}/integrations/{id}/install`
   with `{machine}` queues `extension.install` for that machine's node, which fetches, checks,
   installs and starts it, and says so on the request ("Blender 0.1.0 is running on studio").

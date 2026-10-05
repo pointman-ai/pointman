@@ -1,6 +1,7 @@
 """Pointman's command line: `pointman` (`mb` and `dailies` still work, MB-114).
 
-    pointman node add <name | owner/repo | folder>   an extension or behaviour on this machine's node
+    pointman node add <name>        an extension or behaviour from core's catalogue, on this machine's node
+    pointman node upgrade [<name>]  its extensions, to core's latest versions
     pointman node agents add|list|remove|grant|revoke   agents this node wakes, and their MCP servers
     pointman node update | restart | status | list
     pointman push <path>...         publish files now (e.g. from a Claude session)
@@ -537,9 +538,8 @@ def cmd_post(args) -> None:
 
 
 def cmd_ext(args) -> None:
-    """Extensions on this machine's node, added by its owner: `pointman node add <folder>` checks the folder's
-    extension.toml, installs a copy and allows it here (core and the apps can't do this). Node
-    installs are the common case, so they get the short command; core's will be `pointman core ext …`."""
+    """`mb ext add <folder>`, the old name of `pointman node add <folder>` (for development): checks the
+    folder's extension.toml, installs a copy and allows it here (core and the apps can't do this)."""
     from .agent import config
     from .agent.config import STATE_DIR
     from .agent.extensions import add_local
@@ -552,14 +552,14 @@ def cmd_ext(args) -> None:
         raise SystemExit(f"pointman node add: {e}") from None
 
 
-SOURCES = Path("~/.local/share/message-board/sources").expanduser()   # where `mb node add` puts what it fetches
+SOURCES = Path("~/.local/share/message-board/sources").expanduser()   # where `pointman node add owner/repo` clones
 EXT_ID = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
 GITHUB = re.compile(r"^(?:https://github\.com/|git@github\.com:)?([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
 
 
 def _clone(owner: str, repo: str) -> Path:
     """A GitHub repo in SOURCES, cloned (or brought up to date) by you, at your machine, with your own
-    access: the owner's way in (thread 2484 [2512]); the node itself never fetches from outside."""
+    access: for development (thread 2484 [2512]); the node itself never fetches from outside."""
     dest = SOURCES / repo
     if (dest / ".git").exists():
         r = subprocess.run(["git", "-C", str(dest), "pull", "--ff-only", "-q"], capture_output=True, text=True)
@@ -574,32 +574,19 @@ def _clone(owner: str, repo: str) -> Path:
     return dest
 
 
-def _from_core(name: str) -> Path | None:
-    """An extension from core's catalogue, as core's package (its hash checked), unpacked in SOURCES;
-    None if core doesn't have it."""
-    import hashlib
-    import io
-    import tarfile
-
+def _core(cfg):
+    """An httpx client on core, with this machine's node token (agent.toml)."""
     import httpx
 
-    from .agent import config
-    cfg = config.load()
-    try:
-        r = httpx.get(f"{cfg.server.rstrip('/')}/v1/extensions/{name}/package",
-                      headers={"Authorization": f"Bearer {cfg.token}"}, timeout=60, follow_redirects=True)
-    except httpx.HTTPError as e:
-        raise SystemExit(f"pointman node add: couldn't reach core: {e}") from None
-    if r.status_code == 404:
-        return None
-    if r.status_code != 200 or hashlib.sha256(r.content).hexdigest() != r.headers.get("X-MB-SHA256"):
-        raise SystemExit(f"pointman node add: core's package for {name} didn't check out ({r.status_code})")
-    dest = SOURCES / "core" / f"{name}-{r.headers.get('X-MB-Version', 'latest')}"
-    shutil.rmtree(dest, ignore_errors=True)
-    dest.mkdir(parents=True)
-    with tarfile.open(fileobj=io.BytesIO(r.content), mode="r:gz") as tar:
-        tar.extractall(dest, filter="data")
-    return dest
+    return httpx.Client(base_url=cfg.server.rstrip("/"), headers={"Authorization": f"Bearer {cfg.token}"},
+                        timeout=60, follow_redirects=True)
+
+
+def _catalogue(http) -> dict[str, str]:
+    """Core's latest version of every extension this node may install: {id: version}."""
+    r = http.get("/v1/extensions")
+    r.raise_for_status()
+    return {e["id"]: e["version"] for e in r.json() if isinstance(e, dict) and e.get("id") and e.get("version")}
 
 
 def core_ext(admin, args) -> str:
@@ -636,37 +623,110 @@ def cmd_core(args) -> None:
 
 
 def cmd_node_add(args) -> None:
-    """`mb node add <name | owner/repo | folder>` (MB-113; James, thread 2255 [2737]): a folder you have is
-    used as it is; owner/repo (or its GitHub URL) is cloned by you into SOURCES; a bare name comes from
-    core's catalogue, else pointman-ai/mb-<name> (the repo naming). Then it's installed, allowed and
-    started on this machine's node."""
+    """`pointman node add <name>` (MB-113, MB-230; James, thread 2921 [3191]): an extension or behaviour
+    from core's catalogue, as core's package (from_core: fetched, hash checked, unpacked into
+    <extensions_dir>/<id>/<version>), then allowed and turned on here; the running node starts it.
+    For development, a folder you have is copied in as it is, and owner/repo (or its GitHub URL) is
+    cloned by you into SOURCES first. A name core doesn't have is never fetched from anywhere else."""
+    import httpx
+
     from .agent import config
     from .agent.config import STATE_DIR
-    from .agent.extensions import add_local
+    from .agent.extensions import NotInCatalogue, add_local, added, from_core
     from .extensions.host import ExtensionError
-    from .extensions.manifest import ManifestError
+    from .extensions.manifest import ManifestError, load
 
     source = args.source
     path = Path(source).expanduser()
-    if path.is_dir():
-        folder = path
-    elif m := GITHUB.match(source):
-        folder = _clone(m.group(1), m.group(2))
-    elif EXT_ID.match(source):
-        folder = _from_core(source) or _clone("pointman-ai", f"mb-{source}")
-    else:
-        raise SystemExit(f"pointman node add: {source} isn't a folder, an owner/repo or an extension's name")
     try:
-        print(add_local(folder, config.load(), STATE_DIR))
+        if path.is_dir() or (m := GITHUB.match(source)):
+            folder = path if path.is_dir() else _clone(m.group(1), m.group(2))
+            print(add_local(folder, config.load(), STATE_DIR))
+            got = load(folder)
+        elif EXT_ID.match(source):
+            cfg = config.load()
+            with _core(cfg) as http:
+                got, dest = from_core(http, source, cfg.extensions_dir, STATE_DIR)
+            print(added(got, dest, cfg, STATE_DIR))
+        else:
+            raise SystemExit(f"pointman node add: {source} isn't an extension's name, a folder or an owner/repo")
+    except NotInCatalogue:
+        raise SystemExit(f"pointman node add: {source} isn't in core's catalogue. For development, a folder or "
+                         f"owner/repo still works: pointman node add ~/src/mb-{source}") from None
+    except httpx.HTTPError as e:
+        raise SystemExit(f"pointman node add: couldn't reach core: {e}") from None
     except (ManifestError, ExtensionError, OSError) as e:
         raise SystemExit(f"pointman node add: {e}") from None
     # what it needs from you (MB-154): filled in in the apps, where it's sealed for your machines
-    from .extensions.manifest import load
-    got = load(folder)
     for c in got.credentials:
         if c.needed:
             print(f"It needs a {c.title}: in the apps, /{got.extension.id} add in any thread "
                   f"(or the alert on Machines).{' ' + c.help if c.help else ''}")
+
+
+def cmd_node_upgrade(args) -> None:
+    """`pointman node upgrade [<name>]` (MB-230): one extension, or every one installed here, moved to
+    core's latest version. Where core's is newer than the one the node runs, its package is fetched,
+    checked and unpacked beside it (from_core); the running node starts it and stops the old version
+    once it's running, or keeps the old one if it doesn't start. A development copy is left as it is."""
+    import httpx
+
+    from .agent import config
+    from .agent.config import STATE_DIR
+    from .agent.extensions import failed_versions, from_core, when_it_runs
+    from .extensions.host import ExtensionError, find, version_key, versions
+    from .extensions.manifest import ManifestError
+
+    cfg = config.load()
+    base = Path(cfg.extensions_dir).expanduser()
+    if args.name:
+        names = [args.name]
+    else:
+        names = sorted(d.name for d in base.glob("*") if d.is_dir() and not d.name.startswith(".")) \
+            if base.is_dir() else []
+        if not names:
+            print("Nothing installed here yet: pointman node add <name>")
+            return
+    failed = failed_versions(STATE_DIR)
+    trouble = False
+    with _core(cfg) as http:
+        try:
+            latest = _catalogue(http)
+        except (httpx.HTTPError, ValueError) as e:
+            raise SystemExit(f"pointman node upgrade: couldn't get core's catalogue: {e}") from None
+        for ext_id in names:
+            bad = failed.get(ext_id) or {}
+            if (base / ext_id / "extension.toml").exists():
+                print(f"{ext_id}: a development copy at {base / ext_id} is used; left as it is")
+                continue
+            if not versions(base, ext_id):
+                print(f"{ext_id} isn't installed here: pointman node add {ext_id}")
+                trouble = True
+                continue
+            try:
+                now = find(base, ext_id, skip=bad).name
+            except ExtensionError:
+                now = None                          # every version it has failed to start
+            core = latest.get(ext_id)
+            if core is None:
+                print(f"{ext_id} {now or '?'}: not in core's catalogue")
+                trouble = trouble or bool(args.name)
+                continue
+            if now is not None and version_key(core) <= version_key(now):
+                print(f"{ext_id} {now}: up to date" if core == now else
+                      f"{ext_id} {now}: newer than core's {core}; left as it is")
+                continue
+            again = f" (it didn't start here before: {bad[core]}; trying it again)" if core in bad else ""
+            try:
+                got, _ = from_core(http, ext_id, base, STATE_DIR)
+            except (ExtensionError, ManifestError, OSError, httpx.HTTPError) as e:
+                print(f"{ext_id} {now or '?'} → {core}: {e}")
+                trouble = True
+                continue
+            print(f"{ext_id} {now or '?'} → {got.extension.version}{again}")
+            print(f"  {when_it_runs(got, upgrade=True)}")
+    if trouble:
+        raise SystemExit(1)
 
 
 def cmd_node(args) -> None:
@@ -675,6 +735,8 @@ def cmd_node(args) -> None:
     systemd elsewhere), and woken runs carry on through it. `add`, `remove` and `list` are its extensions."""
     if args.action == "add":
         return cmd_node_add(args)
+    if args.action == "upgrade":
+        return cmd_node_upgrade(args)
     if args.action == "open":
         return cmd_node_open(args)
     if args.action in ("remove", "list"):
@@ -692,11 +754,23 @@ def cmd_node(args) -> None:
             print(remove_local(args.name, cfg, STATE_DIR) + (f"\n{back}" if back else ""))
             return
         rows = installed_list(cfg, STATE_DIR)
+        latest, why = None, None
+        if rows:
+            import httpx
+            try:
+                with _core(cfg) as http:
+                    latest = _catalogue(http)
+            except (httpx.HTTPError, ValueError) as e:
+                why = str(e) or type(e).__name__
         for r in rows:
             state = "on" if r["on"] else "off" if r["allowed"] else "not allowed"
-            print(f"  {r['id']:<14} {r['version']:<10} {r['kind']:<9} {state}")
+            print(f"  {r['id']:<14} {r['version']:<10} {r['kind']:<9} {state:<12} {_latest(r, latest)}")
+            for v, failed in sorted(r["failed"].items()):
+                print(f"  {'':<14} {v} didn't start here: {failed}")
+        if why:
+            print(f"  (core couldn't be reached, so its versions aren't shown: {why})")
         if not rows:
-            print("  nothing added yet: pointman node add <name | owner/repo | folder>")
+            print("  nothing added yet: pointman node add <name>")
         return
     if args.action == "update":
         from .agent import config
@@ -719,6 +793,18 @@ def cmd_node(args) -> None:
     if r.returncode != 0:
         raise SystemExit(f"pointman node restart: {(r.stderr or r.stdout).strip() or 'it failed'}")
     print("The node is restarting: it's back in about 10 s, and woken runs carry on.")
+
+
+def _latest(row: dict, latest: dict[str, str] | None) -> str:
+    """`pointman node list`'s last column: the installed version against core's latest."""
+    if row["dev"]:
+        return "development copy"
+    if latest is None:
+        return ""
+    core = latest.get(row["id"])
+    if core is None:
+        return "not in core's catalogue"
+    return "up to date" if core == row["version"] else f"{row['version']} → {core}"
 
 
 def _behaviors_from_core(cfg, handle: str) -> list[str] | None:
@@ -1492,11 +1578,14 @@ def main(argv: list[str] | None = None) -> None:
 
     no = sub.add_parser("node", help="this machine's node: its extensions, agents, updates (pointman node --help)")
     nosub = no.add_subparsers(dest="action", required=True)
-    na = nosub.add_parser("add", help="install an extension or behaviour here, allow it and start it")
-    na.add_argument("source", help="a name (core's catalogue, else pointman-ai/mb-<name>), owner/repo, or a folder")
+    na = nosub.add_parser("add", help="install an extension or behaviour from core's catalogue here, allow it and start it")
+    na.add_argument("source", help="its name in core's catalogue (for development: a folder, or owner/repo)")
+    nu = nosub.add_parser("upgrade", help="move extensions to core's latest version: the old one runs until the new "
+                                          "one has started")
+    nu.add_argument("name", nargs="?", help="one extension (default: every one installed here)")
     nr = nosub.add_parser("remove", help="stop an extension and take it off this node's allowlist")
     nr.add_argument("name")
-    nosub.add_parser("list", help="what's installed here: versions, kinds, on or off")
+    nosub.add_parser("list", help="what's installed here: versions, kinds, on or off, and core's latest")
     nosub.add_parser("update", help="install the node core runs over this one, then restart it")
     nosub.add_parser("restart", help="restart it (launchd or systemd starts it again); woken runs carry on")
     nop = nosub.add_parser("open", help="open Claude Code as one of this machine's agents, through the node: in "

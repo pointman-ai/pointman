@@ -72,17 +72,29 @@ class _Run:
     last_progress: float = 0.0
 
 
-def find(extensions_dir: Path, ext_id: str) -> Path:
+def version_key(version: str) -> tuple:
+    """Orders versions: 0.10.0 after 0.9.2, and a pre-release (0.6.0-rc1) before its release."""
+    main, _, pre = version.partition("+")[0].partition("-")
+    return [int(x) if x.isdigit() else 0 for x in main.split(".")], not pre, pre
+
+
+def versions(extensions_dir: Path, ext_id: str) -> list[str]:
+    """The versions installed in `<dir>/<id>/<version>`, oldest first (an install's `.partial` left out)."""
+    base = Path(extensions_dir).expanduser() / ext_id
+    return sorted((p.name for p in base.glob("*") if not p.name.startswith(".") and (p / "extension.toml").exists()),
+                  key=version_key)
+
+
+def find(extensions_dir: Path, ext_id: str, skip=()) -> Path:
     """The installed extension's folder: `<dir>/<id>` holding extension.toml, or the newest
-    `<dir>/<id>/<version>`."""
+    `<dir>/<id>/<version>` that isn't in `skip` (versions that didn't start here, MB-230)."""
     base = Path(extensions_dir).expanduser() / ext_id
     if (base / "extension.toml").exists():
         return base
-    versions = sorted((p for p in base.glob("*") if (p / "extension.toml").exists()),
-                      key=lambda p: [int(x) if x.isdigit() else 0 for x in p.name.split(".")])
-    if not versions:
+    ok = [v for v in versions(extensions_dir, ext_id) if v not in skip]
+    if not ok:
         raise ExtensionError(f"extension {ext_id} isn't installed in {base.parent}")
-    return versions[-1]
+    return base / ok[-1]
 
 
 class ExtensionHost:

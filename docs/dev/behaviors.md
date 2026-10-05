@@ -76,10 +76,11 @@ Text is as powerful as code: our agents run without permission prompts (Claude `
 who installs it (patchbay, [2512]):
 - **Sent from elsewhere** (an app, core): only as core's package, checked against the node's own
   `node-allow.toml`. A node never fetches from outside (thread 2255).
-- **The owner at the machine:** [`mb ext add <folder>`](cli.md#mb-ext-add), from a folder they
-  already have (a clone). It checks the manifest, copies the folder to `<extensions_dir>/<id>/<version>/`
-  and adds the id to `node-allow.toml`. Core can switch it on per agent, but has no release of it to
-  update it to.
+- **The owner at the machine:** [`pointman node add <id>`](cli.md#mb-node-add-upgrade-list), from
+  core's catalogue, as core's package. It checks the hash and the manifest, unpacks it into
+  `<extensions_dir>/<id>/<version>/` and adds the id to `node-allow.toml`; `pointman node upgrade`
+  moves it to core's latest release, and wakes use the newest from then on. For development,
+  `pointman node add <folder>` copies a clone in instead, which core has no release of to upgrade.
 
 On the node (`agent/behaviors.py`): a behaviour is added only if it's installed under the node's
 extensions folder and named in `node-allow.toml`'s `extensions`. Node health lists each one as
@@ -128,7 +129,7 @@ match, so it's a floor, and the same queries give the after count.
 | Part | Who | State |
 |---|---|---|
 | The registry field, `behaviors` in the run start and `agent.wake` | shipwright | Done |
-| The `behavior` kind in `extensions/manifest.py`, adding the body in `agent/wake.py`, node health, `mb ext add`, files | patchbay | Done |
+| The `behavior` kind in `extensions/manifest.py`, adding the body in `agent/wake.py`, node health, `pointman node add`, files | patchbay | Done |
 | The template repo [`pointman-ai/mb-behavior`](https://github.com/pointman-ai/mb-behavior) (private for now) | patchbay | Done |
 | Core serving outside releases (MB-37), so the apps can install from a repo | patchbay | Done |
 | `agent.wake` in the Rust node (`node/src/behaviors.rs`, `wakes.rs`): the same rule, `extensions_dir` from agent.toml, files as `--add-dir=` | patchbay (MB-93) | Done |

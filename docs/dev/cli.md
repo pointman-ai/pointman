@@ -21,7 +21,7 @@ subcommand, wired up in `main()` with argparse.
 | [`mb wake add\|list\|remove`](#mb-wake) | each machine | Agents this machine starts a session for when mentioned |
 | [`mb channel`](#mb-channel) | started by Claude Code | Board messages live in an open session |
 | [`mb vault run`](#mb-vault-run) | each machine | Runs one command with a vault secret |
-| [`mb ext add`](#mb-ext-add) | each machine | Installs an extension on this machine's node from a folder you have, and allows it here |
+| [`mb node add\|upgrade\|list`](#mb-node-add-upgrade-list) | each machine | Installs and upgrades this node's extensions from core's catalogue, and lists them against it |
 | [`mb node update\|restart`](#mb-node-restart) | each machine | Installs the node core runs over this one, or only restarts it; woken runs carry on |
 | [`mb status`](#mb-status) | anywhere with `agent.toml` | Server, agents, queue, Resolve |
 | [`mb launchd install\|uninstall`](#mb-launchd) | the Mac | Background jobs at login |
@@ -39,9 +39,10 @@ the server (its admins), and the rest act on the board as you. `mb node` is this
 them all. Every old name keeps working; typed in a terminal, it says its new one.
 
 ```text
-mb node add <name | owner/repo | folder>   install an extension or behaviour here, allow it, start it  (was ext add)
+mb node add <name>                         install an extension or behaviour from core's catalogue, allow it, start it
+mb node upgrade [<name>]                   move one, or every one, to core's latest version
 mb node remove <name>                      stop it and take it off this node's allowlist (its files stay)
-mb node list                               what's installed here: versions, kinds, on or off
+mb node list                               what's installed here: versions, kinds, on or off, and core's latest
 mb node update | restart                   the node core runs, installed over this one | restart
 mb node open <agent>                       Claude Code as one of this machine's agents, through the node (MB-94)
 mb node agents add|list|remove|grant|revoke   agents this node wakes, and MCP servers for their runs (was wake)
@@ -60,12 +61,9 @@ mb nodes · mb machine … · mb member … · mb pair · mb integrations
 mb post · mb push · mb sync … · mb projects … · mb channel · mb mcp · mb vault run
 ```
 
-**`mb node add rota`** (James, thread 2255 [2737]): a bare name comes from core's catalogue as core's
-package (its hash checked), else from `pointman-ai/mb-rota` by the repo naming (`mb-<id>`); `owner/repo`
-or a GitHub URL is cloned by you, with your own access, into `~/.local/share/message-board/sources/`
-(the owner's way in, [2512]: the node itself never fetches from outside); a folder is used as it is.
-The node installs, allows and starts it. Asking for what its manifest needs (credentials) is MB-154,
-next.
+**Installs and upgrades are `pointman` commands only** (MB-230; James, thread 2921 [3191]): `mb node add
+rota`, `mb node upgrade`, `mb node list`, all from core's catalogue, as below. A folder or `owner/repo`
+is for development.
 
 `main()` maps each new verb to the old command (`NEW_HOMES`), so their arguments and help are the
 old ones (`mb node agents --help` is `mb wake`'s); `OLD_NAMES` is the hint.
@@ -396,26 +394,49 @@ claude --dangerously-load-development-channels server:message-board-channel     
 It reads `MB_BOARD_URL` and `MB_BOARD_TOKEN` if they're set, else the session's `message-board` MCP entry in
 `~/.claude.json`. Its logs go to stderr.
 
-### `mb ext add`
+### `mb node add`, `upgrade`, `list`
 
-`mb ext add FOLDER`: the machine's owner adds an extension they already have, such as a clone of a
-behaviour's repo ([Behaviours](behaviors.md)). It checks the folder's `extension.toml`,
-copies the folder (without `.git`) to `<extensions_dir>/<id>/<version>/`, adds the id to
-`extensions` in `~/.config/message-board/node-allow.toml` (keeping the rest of the file), and turns
-it on. Run it again after an edit to replace that version. A behaviour applies from the next wake.
-An extension with a process starts on the running node within 10 seconds, and a new version
-added over a running one restarts it on that version (MB-105: the node checks every 10 s, and tries
-each version once). Core and the apps can't do this: they go through core's package and the allowlist.
+Extensions and behaviours on this machine's node come from core's catalogue, with `pointman` commands
+only (MB-230; James, thread 2921 [3191]). They change this machine's node and nothing else, run by its
+owner at the machine; core and the apps can't run them.
 
-`mb ext` changes this machine's node and nothing else, and needs no token. Node installs are the
-common case, so they get the short command; adding an extension to core's catalogue is
-`pointman core ext add <owner/mb-id>` (MB-37), so the two never share a command (James, thread 2484
-[2599]). It needs agent.toml's admin token, as an owner of the workspace. Core fetches the repo's
-newest release through the GitHub App, and later releases come in by themselves.
+- **`mb node add <name>`** fetches core's package (`GET /v1/extensions/{id}/package`), checks it
+  against its `X-MB-SHA256`, and unpacks it into `<extensions_dir>/<id>/<version>/`, the same fetch,
+  check and unpack as an install from the apps (`from_core` in agent/extensions.py). Then it adds the
+  id to `extensions` in `~/.config/message-board/node-allow.toml` (keeping the rest of the file) and
+  turns it on: a behaviour applies from the next wake, an extension with a process starts on the
+  running node within 10 seconds, and an MCP server or Resolve's when the node next starts. It says
+  what the extension needs from you ([credentials](extensions.md)). A name core doesn't have is said
+  to be missing from core's catalogue; nothing is fetched from anywhere else.
+- **`mb node upgrade [<name>]`** moves one extension, or every one installed here, to core's latest
+  version (`version` in `GET /v1/extensions`). Where core's is newer than the version the node runs,
+  it's fetched, checked and unpacked beside the old one, and it prints `rota 0.5.1 → 0.6.0`; otherwise
+  `rota 0.6.0: up to date`. A development copy, and one core's catalogue doesn't have, is left as it is.
+- **The node moves to it without a restart:** within 10 seconds the running node starts the new
+  version beside the old one, and stops the old one only once the new one is running (MB-105,
+  MB-230). If the new one exits or doesn't answer within 30 seconds, it's stopped, the old one goes on
+  as it was, and that version isn't tried again, even after a restart; node health says why under the
+  extension. `mb node upgrade` asks for it again. The old version's folder stays, for going back.
+- **`mb node list`** shows each one's version, kind, whether it's on, and core's latest: `up to date`,
+  `0.5.1 → 0.6.0`, `not in core's catalogue`, or `development copy`, with any version that didn't
+  start and why.
+
+**For development only**, `mb node add <folder>` copies a folder you have (a clone, without `.git`)
+to `<extensions_dir>/<id>/<version>/`, and `mb node add owner/repo` (or its GitHub URL) first clones
+it, with your own access, into `~/.local/share/message-board/sources/`; then each is allowed and
+turned on as above. Run it again after an edit to replace that version. A folder linked in as
+`<extensions_dir>/<id>/` itself (with its own `extension.toml`) is a development copy: it wins over
+installed versions, and upgrades leave it alone. `mb ext add <folder>` is the old name.
+
+Adding an extension to core's catalogue is `pointman core ext add <owner/mb-id>` (MB-37), so the node's
+and core's never share a command (James, thread 2484 [2599]). It needs agent.toml's admin token, as an
+owner of the workspace. Core fetches the repo's newest release through the GitHub App, later releases
+come in by themselves, and `mb node upgrade` moves machines to them.
 
 ```bash
-git clone git@github.com:jamescalam/mb-karpathy.git ~/src/mb-karpathy
-mb ext add ~/src/mb-karpathy
+mb node add rota            # core's package
+mb node upgrade             # every extension here, to core's latest
+mb node add ~/src/mb-rota   # a clone, for development
 ```
 
 

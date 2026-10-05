@@ -29,11 +29,11 @@ from pathlib import Path
 import httpx
 
 from .. import __version__
-from ..extensions.host import ExtensionError
+from ..extensions.host import ExtensionError, version_key
 from . import node_update
 from .client import ServerError
 from .behaviors import installed
-from .extensions import allow_file, allowed, upkeep_allowed, wanted
+from .extensions import allow_file, allowed, failed_versions, upkeep_allowed, wanted
 from .wake import find_claude, find_cli
 
 log = logging.getLogger(__name__)
@@ -462,10 +462,14 @@ class Health:
                                 why=f"not installed on {self.machine}, or it can't start (the node's log says why)"))
                 continue
             state = {"running": "ok", "starting": "ok", "failed": "failing", "off": "stopped"}.get(host.state, "unknown")
-            out.append(part(pid, "extension", name=host.manifest.extension.name,
-                            version=host.manifest.extension.version, state=state,
+            version = host.manifest.extension.version
+            # a newer version it moved to and gave up on, because it didn't start (MB-230)
+            held = [f"{v} didn't start ({err}), so {version} goes on"
+                    for v, err in sorted((failed_versions(self.state_dir).get(ext_id) or {}).items())
+                    if version_key(v) > version_key(version)]
+            out.append(part(pid, "extension", name=host.manifest.extension.name, version=version, state=state,
                             needs=["restart"] if state in ("failing", "stopped") else [],
-                            why=host.error if state != "ok" else None))
+                            why=host.error if state != "ok" else ("; ".join(held) or None)))
             own = self.own_parts(ext_id, host)
             out += own + self.credential_parts(ext_id, host, {p["id"] for p in own})
         return out

@@ -30,7 +30,7 @@ from PIL import Image
 
 from ..env import env
 from ..extensions.host import ExtensionError, ExtensionHost, Output, find
-from ..extensions.manifest import VERSION, load
+from ..extensions.manifest import VERSION, Manifest, load
 from . import media, pages, sequences, vault
 from .client import ServerError
 from .config import AgentConfig
@@ -123,9 +123,9 @@ def upkeep_allowed() -> list[str]:
 
 
 def allow(ext_id: str) -> bool:
-    """Add an id to the allowlist's `extensions`, keeping the rest of the file as it was. Only `mb ext
-    add` calls this, run by the machine's owner on the machine: core and the apps never can. False if
-    it was there already."""
+    """Add an id to the allowlist's `extensions`, keeping the rest of the file as it was. Only `pointman
+    node add` calls this, run by the machine's owner on the machine: core and the apps never can. False
+    if it was there already."""
     import tomlkit
 
     path = allow_file()
@@ -144,11 +144,72 @@ def allow(ext_id: str) -> bool:
     return True
 
 
+EXT_ID = r"[a-z][a-z0-9_]{1,31}"
+START_WAIT = 30.0           # seconds a new version gets to start beside the old one before it's given up
+
+
+class NotInCatalogue(ExtensionError):
+    """Core has no package for it (a 404): it isn't in core's catalogue, or not for this caller."""
+
+
+def from_core(http, ext_id: str, extensions_dir: str | Path, state_dir: Path) -> tuple[Manifest, Path]:
+    """The one way an extension is installed or upgraded on a node (MB-230): core's package, fetched
+    with the node's token (`http`, an httpx client on core), its hash checked, and unpacked into
+    <extensions_dir>/<id>/<version>, beside any version already there, which goes on running until the
+    node has started this one (NodeExtensions.follow). Used by `pointman node add|upgrade` and the apps'
+    install. Nothing is allowed or turned on here. A version that didn't start here before is tried
+    again: installing it is asking for that."""
+    if not re.fullmatch(EXT_ID, ext_id):
+        raise ExtensionError(f"no extension {ext_id!r}")
+    r = http.get(f"/v1/extensions/{ext_id}/package", timeout=120)
+    if r.status_code == 404:
+        raise NotInCatalogue(f"{ext_id} isn't in core's catalogue")
+    if r.status_code != 200:
+        raise ExtensionError(f"core didn't give the package: {r.status_code} {r.text[:200]}")
+    if hashlib.sha256(r.content).hexdigest() != r.headers.get("x-mb-sha256"):
+        raise ExtensionError("the package doesn't match its hash; not installed")
+    version = r.headers.get("x-mb-version") or ""
+    if not re.fullmatch(VERSION, version):          # it names a folder: never a path
+        raise ExtensionError(f"core gave a version that isn't one: {version!r}")
+    base = Path(extensions_dir).expanduser() / ext_id
+    dest, tmp = base / version, base / f".{version}.partial"
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True)
+    try:
+        with tarfile.open(fileobj=io.BytesIO(r.content), mode="r:gz") as tar:
+            tar.extractall(tmp, filter="data")      # no paths outside it, no links, no devices
+        got = load(tmp)
+        if got.extension.id != ext_id:
+            raise ExtensionError(f"the package is {got.extension.id}, not {ext_id}")
+        if got.extension.version != version:
+            raise ExtensionError(f"the package is {ext_id} {got.extension.version}, not {version}")
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    shutil.rmtree(dest, ignore_errors=True)
+    tmp.rename(dest)
+    _clear_failed(state_dir, ext_id, version)
+    return got, dest
+
+
+def when_it_runs(got: Manifest, *, upgrade: bool = False) -> str:
+    """When what was just installed takes effect, by its kind (as the apps' install says it)."""
+    if got.extension.id == "resolve":
+        return "it takes over from the built-in bridge when the node next starts (`pointman node restart`)"
+    if got.mcp is not None:
+        return "it starts when the node next starts (`pointman node restart`)"
+    if got.behavior is not None:
+        return "wakes add it for the agents it's switched on for: behaviors in wake.toml, or the apps"
+    if upgrade:
+        return "the node starts it within 10 s, and stops the old version once it's running"
+    return "the node starts it within 10 s (`pointman nodes` says when it's running)"
+
+
 def add_local(folder: Path, cfg: AgentConfig, state_dir: Path) -> str:
-    """`mb ext add <folder>`: the owner adds an extension they already have (a clone, say) on this
-    machine, the second way in beside core's package (thread 2484 [2512]). Its manifest is checked, the
-    folder is copied to <extensions_dir>/<id>/<version>, the id goes on the allowlist, and it's turned
-    on. Nothing is fetched."""
+    """`pointman node add <folder>`, for development: the owner adds an extension they have (a clone,
+    say) on this machine (thread 2484 [2512]). Its manifest is checked, the folder is copied to
+    <extensions_dir>/<id>/<version>, the id goes on the allowlist, and it's turned on. Nothing is
+    fetched."""
     folder = Path(folder).expanduser().resolve()
     got = load(folder)                                # ManifestError when it doesn't check
     ext_id, version = got.extension.id, got.extension.version
@@ -161,17 +222,21 @@ def add_local(folder: Path, cfg: AgentConfig, state_dir: Path) -> str:
     shutil.copytree(folder, tmp, ignore=shutil.ignore_patterns(".git", "__pycache__", ".venv"))
     shutil.rmtree(dest, ignore_errors=True)
     tmp.rename(dest)
+    _clear_failed(state_dir, ext_id, version)
+    return added(got, dest, cfg, state_dir)
+
+
+def added(got: Manifest, dest: Path, cfg: AgentConfig, state_dir: Path) -> str:
+    """Allow what was just installed here and turn it on (the owner at the machine), and say so."""
+    ext_id, base = got.extension.id, dest.parent
     allowed_now = allow(ext_id)
     _turn(state_dir, ext_id, True)
-    lines = [f"{got.extension.name} {version} added on {cfg.name}, in {dest}"]
+    lines = [f"{got.extension.name} {got.extension.version} added on {cfg.name}, in {dest}"]
     if allowed_now:
         lines.append(f"{ext_id} is now in extensions in {allow_file()}")
     if (base / "extension.toml").exists():
         lines.append(f"a development copy at {base} is used instead")
-    if got.behavior is not None:
-        lines.append("wakes add it for the agents it's switched on for: behaviors in wake.toml, or the apps")
-    else:
-        lines.append("the node starts it within 10 s (`pointman nodes` says when it's running)")
+    lines.append(when_it_runs(got))
     return "\n".join(lines)
 
 
@@ -208,23 +273,59 @@ def remove_local(ext_id: str, cfg: AgentConfig, state_dir: Path) -> str:
 
 
 def installed_list(cfg: AgentConfig, state_dir: Path) -> list[dict]:
-    """`mb node list`: what's in the extensions folder, each {id, version, kind, on, allowed}; kind is
-    behavior, mcp, process or service."""
+    """`pointman node list`: what's in the extensions folder, each {id, version, kind, on, allowed, dev,
+    failed}; kind is behavior, mcp, process or service. `version` is the one the node runs: the newest
+    that didn't fail to start here, or the development copy (`dev`); `failed` is {version: why} for
+    those it gave up on."""
     base = Path(cfg.extensions_dir).expanduser()
-    on, ok, out = set(wanted(cfg, state_dir)), set(allowed()), []
+    on, ok, failed, out = set(wanted(cfg, state_dir)), set(allowed()), failed_versions(state_dir), []
     for d in sorted(base.glob("*")) if base.is_dir() else []:
         if not d.is_dir() or d.name.startswith("."):
             continue
+        dev, bad = (d / "extension.toml").exists(), failed.get(d.name) or {}
         try:
-            m = load(find(base, d.name))
+            m = load(find(base, d.name, skip=bad))
         except Exception:  # noqa: BLE001 - a broken copy is listed, not fatal
-            out.append({"id": d.name, "version": "?", "kind": "broken", "on": False, "allowed": d.name in ok})
+            out.append({"id": d.name, "version": "?", "kind": "broken", "on": False, "allowed": d.name in ok,
+                        "dev": dev, "failed": bad})
             continue
         kind = "behavior" if m.behavior is not None else "mcp" if m.mcp is not None else \
             "process" if m.run is not None else "service"
         out.append({"id": m.extension.id, "version": m.extension.version, "kind": kind,
-                    "on": m.extension.id in on, "allowed": m.extension.id in ok})
+                    "on": m.extension.id in on, "allowed": m.extension.id in ok, "dev": dev, "failed": bad})
     return out
+
+
+def failed_versions(state_dir: Path) -> dict[str, dict[str, str]]:
+    """The versions that didn't start here when the node moved to them, each with why: {id: {version:
+    why}} (extensions/failed.json). The node runs the newest version not in it, so a bad release isn't
+    tried again; installing that version again (`pointman node upgrade`) clears it."""
+    try:
+        got = json.loads((Path(state_dir) / "extensions" / "failed.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def _write_failed(state_dir: Path, failed: dict) -> None:
+    path = Path(state_dir) / "extensions" / "failed.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({k: v for k, v in failed.items() if v}), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _mark_failed(state_dir: Path, ext_id: str, version: str, why: str) -> None:
+    failed = failed_versions(state_dir)
+    failed.setdefault(ext_id, {})[version] = why[:300]
+    _write_failed(state_dir, failed)
+
+
+def _clear_failed(state_dir: Path, ext_id: str, version: str) -> None:
+    failed = failed_versions(state_dir)
+    if version in (failed.get(ext_id) or {}):
+        failed[ext_id].pop(version)
+        _write_failed(state_dir, failed)
 
 
 def wanted(cfg: AgentConfig, state_dir: Path) -> list[str]:
@@ -256,6 +357,16 @@ def _turn(state_dir: Path, ext_id: str, on: bool) -> None:
     tmp.replace(path)
 
 
+def _ready(host: ExtensionHost, timeout: float) -> bool:
+    """Whether it's running within `timeout`: False as soon as it fails once (exits, or doesn't answer
+    initialize), not after every retry."""
+    end = time.monotonic() + timeout
+    while not host.wait_ready(0.2):
+        if host.error is not None or time.monotonic() > end:
+            return False
+    return True
+
+
 class NodeExtensions:
     """The node's extensions other than Resolve (`extensions = ["blender"]`, or added from the apps):
     the node takes their command kinds from the board's requests (blender.render, from the phone or
@@ -278,15 +389,20 @@ class NodeExtensions:
         self._detect: tuple[float, dict] = (0.0, {})
         self._started = False
         self._tried: dict[str, Path] = {}           # the version of each it last tried, so follow() tries once
+        self._moving = threading.Lock()             # held while one moves to another version (follow, install)
         self.have: dict[str, dict[str, int]] = {}   # each extension's credentials this machine holds (MB-154)
         for ext_id in wanted(cfg, state_dir):
             if ext_id == "resolve":                 # Resolve's goes through the daemon's Resolve thread
                 continue
             self._add(ext_id)
 
+    def _root(self, ext_id: str) -> Path:
+        """The folder it runs from: the newest installed version that hasn't failed to start here."""
+        return find(Path(self.cfg.extensions_dir), ext_id, skip=failed_versions(self.state_dir).get(ext_id) or {})
+
     def _make(self, ext_id: str) -> ExtensionHost | None:
         try:
-            root = find(Path(self.cfg.extensions_dir), ext_id)
+            root = self._root(ext_id)
             self._tried[ext_id] = root
             host = ExtensionHost(root, node=self.cfg.name, machine=self.cfg.name, state_dir=self.state_dir,
                                  env=self.env, roots=[self.cfg.root, *self._roots()],
@@ -329,17 +445,29 @@ class NodeExtensions:
 
     def follow(self) -> list[str]:
         """Keep up with what's installed and turned on, without a restart (MB-105): one added since the
-        node started (`mb ext add` copies it in and turns it on) starts, one whose newest installed
-        version changed restarts on it, and one turned off stops. Each version is tried once, so a
-        behaviour or one that can't start isn't tried again every time. Returns what it did."""
+        node started (`pointman node add` puts it in and turns it on) starts, one turned off stops, and
+        one whose newest installed version changed (`pointman node upgrade`) moves to it: the new version
+        starts beside the old, which stops only once the new one is running (MB-230). A version that
+        doesn't start is stopped, the old one goes on, and it's marked so it isn't tried again. Each
+        version is tried once, so a behaviour or one that can't start isn't tried every time. Returns
+        what it did."""
+        if not self._moving.acquire(blocking=False):    # an install from the apps is moving one now
+            return []
+        try:
+            return self._follow()
+        finally:
+            self._moving.release()
+
+    def _follow(self) -> list[str]:
         want = [e for e in wanted(self.cfg, self.state_dir) if e != "resolve"]
         hosts, done = dict(self.hosts), []        # swapped in whole: other threads read self.hosts
         for ext_id in [e for e in hosts if e not in want]:
             hosts.pop(ext_id).stop()
             done.append(f"stopped {ext_id}")
+        self.hosts = dict(hosts)
         for ext_id in want:
             try:
-                root = find(Path(self.cfg.extensions_dir), ext_id)
+                root = self._root(ext_id)
             except ExtensionError:
                 continue
             old = hosts.get(ext_id)
@@ -348,14 +476,42 @@ class NodeExtensions:
             new = self._make(ext_id)
             if new is None:
                 continue
-            if old is not None:
-                old.stop()
-            hosts[ext_id] = new
-            if self._started:
-                new.start()
-            done.append(f"{'restarted' if old else 'started'} {ext_id} {new.manifest.extension.version}")
+            version = new.manifest.extension.version
+            if old is None or not self._started:
+                if old is not None:
+                    old.stop()
+                hosts[ext_id] = new
+                self.hosts = dict(hosts)
+                if self._started:
+                    new.start()
+                done.append(f"{'restarted' if old else 'started'} {ext_id} {version}")
+                continue
+            was = old.manifest.extension.version
+            why = self._move(ext_id, old, new)
+            if why is None:
+                hosts[ext_id] = new
+                done.append(f"{ext_id} {was} → {version}")
+            else:
+                done.append(f"kept {ext_id} {was}: {version} didn't start ({why})")
         self.hosts = hosts
         return done
+
+    def _move(self, ext_id: str, old: ExtensionHost, new: ExtensionHost) -> str | None:
+        """Start `new` beside `old`, and once it's running, put it in old's place and stop old. None when
+        it did; else why not: new is stopped, old goes on as it was, and new's version is marked failed
+        so the node doesn't try it again (until it's installed again)."""
+        new.start()
+        if _ready(new, START_WAIT):
+            self.hosts = {**self.hosts, ext_id: new}
+            old.stop()
+            return None
+        why = new.error or f"no answer in {START_WAIT:.0f} s"
+        new.stop()
+        version = new.manifest.extension.version
+        _mark_failed(self.state_dir, ext_id, version, why)
+        log.warning("extension %s %s didn't start (%s): %s %s goes on, and %s won't be tried again until "
+                    "it's installed again", ext_id, version, why, ext_id, old.manifest.extension.version, version)
+        return why
 
     def start(self) -> None:
         self._started = True
@@ -478,57 +634,37 @@ class NodeExtensions:
             self._finish(req, "failed", str(e))
 
     def install(self, ext_id: str, version: str) -> str:
-        """Fetch the package from core, check its hash, unpack it in its own folder
-        (<extensions_dir>/<id>/<version>), turn it on and start it."""
-        if not re.fullmatch(r"[a-z][a-z0-9_]{1,31}", ext_id):
+        """The apps' install (extension.install): core's package, fetched, checked and unpacked as
+        `pointman node add` does (from_core), turned on and started. A version already running goes on
+        until the new one is running, and stays if it doesn't start."""
+        if not re.fullmatch(EXT_ID, ext_id):
             raise ExtensionError(f"no extension {ext_id!r}")
         # the node has the last word: whatever core or an owner's token asks, nothing is fetched or
         # run unless this machine's own allowlist names it
         if ext_id not in allowed():
             raise ExtensionError(f"not allowed on this machine: add {ext_id} to extensions in {allow_file()}")
-        r = self.client.http.get(f"/v1/extensions/{ext_id}/package", timeout=120)
-        if r.status_code != 200:
-            raise ExtensionError(f"core didn't give the package: {r.status_code} {r.text[:200]}")
-        sha = hashlib.sha256(r.content).hexdigest()
-        if sha != r.headers.get("x-mb-sha256"):
-            raise ExtensionError("the package doesn't match its hash; not installed")
-        version = r.headers.get("x-mb-version") or version
-        if not re.fullmatch(VERSION, version):          # it names a folder: never a path
-            raise ExtensionError(f"core gave a version that isn't one: {version!r}")
-        base = Path(self.cfg.extensions_dir).expanduser() / ext_id
-        dest = base / version
-        tmp = base / f".{version}.partial"
-        shutil.rmtree(tmp, ignore_errors=True)
-        tmp.mkdir(parents=True)
-        with tarfile.open(fileobj=io.BytesIO(r.content), mode="r:gz") as tar:
-            tar.extractall(tmp, filter="data")      # no paths outside it, no links, no devices
-        got = load(tmp)
-        if got.extension.id != ext_id:
-            shutil.rmtree(tmp, ignore_errors=True)
-            raise ExtensionError(f"the package is {got.extension.id}, not {ext_id}")
-        shutil.rmtree(dest, ignore_errors=True)
-        tmp.rename(dest)
+        got, dest = from_core(self.client.http, ext_id, self.cfg.extensions_dir, self.state_dir)
         _turn(self.state_dir, ext_id, True)
-        name = got.extension.name
-        if (base / "extension.toml").exists():
-            note = f" (a development copy at {base} is used instead)"
+        name, version = got.extension.name, got.extension.version
+        if (dest.parent / "extension.toml").exists():
+            note = f" (a development copy at {dest.parent} is used instead)"
         else:
             note = ""
-        if ext_id == "resolve":
-            return f"{name} {version} installed on {self.cfg.name}{note}; it takes over from the built-in bridge when the node next starts"
-        if got.mcp is not None:          # an MCP server's runs beside the node's socket for sessions (integrations.py)
-            return f"{name} {version} installed on {self.cfg.name}{note}; it starts when the node next starts"
-        if got.behavior is not None:
-            return f"{name} {version} installed on {self.cfg.name}{note}; wakes add it for the agents it's switched on for"
-        old = self.hosts.pop(ext_id, None)
-        if old is not None:
-            old.stop()
-        host = self._add(ext_id)
-        if host is None:
-            raise ExtensionError(f"{name} installed but can't start; see the node's log")
-        host.start()
-        if not host.wait_ready(30):
-            raise ExtensionError(f"{name} installed but didn't start: {host.error or 'no answer'}")
+        if ext_id == "resolve" or got.mcp is not None or got.behavior is not None:
+            return f"{name} {version} installed on {self.cfg.name}{note}; {when_it_runs(got)}"
+        with self._moving:
+            old = self.hosts.get(ext_id)
+            new = self._make(ext_id)
+            if new is None:
+                raise ExtensionError(f"{name} installed but can't start; see the node's log")
+            if old is None:
+                self.hosts = {**self.hosts, ext_id: new}
+                new.start()
+                if not new.wait_ready(START_WAIT):
+                    raise ExtensionError(f"{name} installed but didn't start: {new.error or 'no answer'}")
+            elif why := self._move(ext_id, old, new):
+                raise ExtensionError(f"{name} {version} installed but didn't start ({why}); "
+                                     f"{old.manifest.extension.version} goes on")
         return f"{name} {version} is running on {self.cfg.name}{note}"
 
     def detected(self) -> list[str]:
