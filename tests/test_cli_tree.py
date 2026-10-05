@@ -85,6 +85,16 @@ def test_node_remove_puts_a_moved_server_back(node, monkeypatch, capsys):
     assert json.loads(settings.read_text())["mcpServers"]["linear"] == {"httpUrl": "https://mcp.linear.app/mcp"}
 
 
-def test_core_ext_says_it_isnt_there_yet():
-    with pytest.raises(SystemExit, match="MB-37"):
-        cli.main(["core", "ext"])
+def test_core_ext_goes_to_cores_catalogue(monkeypatch, capsys):
+    """`pointman core ext add|list|remove` (MB-37) with agent.toml's admin token; the calls themselves are
+    in tests/test_extension_releases.py."""
+    asked = []
+    monkeypatch.setattr(config, "load", lambda: type("C", (), {"server": "https://core", "admin_token": "t"})())
+    monkeypatch.setattr(cli, "core_ext", lambda admin, args: asked.append(
+        (args.ext_action, getattr(args, "repo", None), getattr(args, "tag", None))) or "ok")
+    cli.main(["core", "ext", "add", "pointman-ai/mb-rota", "v0.6.0"])
+    cli.main(["core", "ext", "list"])
+    assert asked == [("add", "pointman-ai/mb-rota", "v0.6.0"), ("list", None, None)]
+    monkeypatch.setattr(config, "load", lambda: type("C", (), {"server": "https://core", "admin_token": None})())
+    with pytest.raises(SystemExit, match="admin_token"):
+        cli.main(["core", "ext", "list"])

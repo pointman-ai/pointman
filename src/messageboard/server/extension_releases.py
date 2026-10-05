@@ -1,0 +1,319 @@
+"""Extensions from their own repos (MB-37; docs/dev/extensions.md, "Packaging and trust"): a release of
+an `mb-<id>` repo the workspace's GitHub App covers joins that workspace's catalogue, beside the
+extensions core ships with.
+
+- **Core fetches, nodes never do:** on GitHub's `release` delivery (`released`: not a draft or a
+  prerelease), or when an owner adds a repo (`pointman core ext add pointman-ai/mb-rota`), core asks
+  GitHub for the tag's commit and its tarball with the installation's token. Its extension.toml must
+  check, have the repo's id and the tag's version, and run on a node (a service runs in core, so only
+  core's own are). Core packs it as it packs its own (`pack`): the same bytes for the same files, so
+  the SHA-256 names it. The tag, commit and hash are kept with the package, and a version once kept
+  never changes, even if its tag is moved.
+- **Served only to that workspace:** `GET /v1/extensions/{id}/package` gives a caller its workspaces'
+  newest version, after core's own (a repo can't take the name of one core ships). Nodes check the
+  hash and their own allowlist as before, and this version is the `latest` node health compares with.
+- **Whose repos:** until releases are signed, only those of the GitHub accounts in
+  MB_EXTENSION_OWNERS (a comma list; `*` is any account the workspace installed the App on, empty is
+  none). Unset, pointman-ai's, as MB-37 was written; widening it is James's call (thread 2484 [2584]).
+"""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import io
+import logging
+import re
+import tarfile
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from urllib.parse import quote
+
+from ..env import env
+from ..extensions import manifest
+from . import audit, db, github_app
+
+log = logging.getLogger("messageboard.extension_releases")
+
+REPO = re.compile(r"^(?P<owner>[A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/mb-(?P<id>[a-z][a-z0-9_]{1,31})$")
+COMMIT = re.compile(r"^[0-9a-f]{40}$")
+MAX_TARBALL = 20 << 20                     # what core takes from GitHub for one release
+MAX_FILES, MAX_BYTES = 2000, 50 << 20      # and what it unpacks from it
+SKIP = ("__pycache__", ".venv", ".git")
+
+
+class ReleaseError(Exception):
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+# ---------------------------------------------------------------- packing (core's own, and releases)
+
+def skipped(parts) -> bool:
+    """Caches, environments and dotfiles (.github, .gitignore) aren't packed."""
+    return any(p in SKIP or p.startswith(".") for p in parts)
+
+
+def folder_files(root: Path) -> dict[str, bytes]:
+    out = {}
+    for path in sorted(root.rglob("*")):
+        rel = path.relative_to(root)
+        if not skipped(rel.parts) and path.is_file():
+            out[rel.as_posix()] = path.read_bytes()
+    return out
+
+
+def pack(files: dict[str, bytes]) -> tuple[bytes, str]:
+    """Files (path → bytes) as a .tar.gz, the same bytes every time for the same files: sorted, no
+    times or owners, and no time in the gzip header either. Returns it and its SHA-256."""
+    buf = io.BytesIO()
+    with gzip.GzipFile(fileobj=buf, mode="wb", compresslevel=6, mtime=0) as gz, \
+            tarfile.open(fileobj=gz, mode="w") as tar:
+        for name in sorted(files):
+            info = tarfile.TarInfo(name)
+            info.size, info.mtime, info.mode = len(files[name]), 0, 0o644
+            tar.addfile(info, io.BytesIO(files[name]))
+    data = buf.getvalue()
+    return data, hashlib.sha256(data).hexdigest()
+
+
+def _files(tarball: bytes) -> dict[str, bytes]:
+    """A GitHub tarball's files, from under its one top folder (owner-repo-commit/), less what isn't
+    packed. Links, devices and paths that climb out are refused."""
+    out, total = {}, 0
+    with tarfile.open(fileobj=io.BytesIO(tarball), mode="r:gz") as tar:
+        for m in tar:
+            parts = m.name.split("/")[1:]
+            if m.name.startswith("/") or ".." in parts:
+                raise ReleaseError(f"the release has a path that isn't safe to unpack: {m.name!r}")
+            if m.isdir() or not parts or skipped(parts):
+                continue
+            if "" in parts:
+                raise ReleaseError(f"the release has a path that isn't safe to unpack: {m.name!r}")
+            if not m.isfile():
+                raise ReleaseError(f"the release has {'/'.join(parts)}, which isn't a plain file (links aren't packed)")
+            total += m.size
+            if len(out) >= MAX_FILES or total > MAX_BYTES:
+                raise ReleaseError("the release is too big to pack")
+            out["/".join(parts)] = tar.extractfile(m).read()
+    return out
+
+
+# ---------------------------------------------------------------- fetching a release (calls GitHub)
+
+@dataclass
+class Release:
+    ext: str
+    repo: str
+    tag: str
+    commit: str
+    version: str
+    manifest: str            # its extension.toml, as text
+    package: bytes
+    sha256: str
+
+
+def owner_allowed(owner: str) -> bool:
+    raw = env("EXTENSION_OWNERS", "pointman-ai") or ""
+    if raw.strip() == "*":
+        return True              # any account the workspace installed the App on
+    return owner.lower() in {o.strip().lower() for o in raw.split(",") if o.strip()}
+
+
+def fetch(installation: int, repo: str, tag: str | None = None) -> Release:
+    """A repo's release (its newest, or the tag's) as core packs it, checked. It calls GitHub, so never
+    inside a transaction."""
+    m = REPO.match(repo)
+    if m is None:
+        raise ReleaseError(f"{repo} isn't an extension's repo: those are named <owner>/mb-<id>")
+    ext = m["id"]
+    r = github_app.call("GET", f"/repos/{repo}/releases/" + (f"tags/{quote(tag, safe='')}" if tag else "latest"),
+                        installation=installation)
+    if r.status_code == 404:
+        raise ReleaseError(f"{repo} has no release{' ' + tag if tag else ''} the App can see", 404)
+    if r.status_code != 200:
+        raise ReleaseError(f"GitHub didn't give {repo}'s release ({r.status_code})", 502)
+    tag = r.json().get("tag_name") or ""
+    r = github_app.call("GET", f"/repos/{repo}/commits/{quote(tag, safe='')}", installation=installation)
+    commit = (r.json().get("sha") if r.status_code == 200 else None) or ""
+    if not COMMIT.match(commit):
+        raise ReleaseError(f"GitHub didn't give {repo} {tag}'s commit ({r.status_code})", 502)
+    r = github_app.call("GET", f"/repos/{repo}/tarball/{commit}", installation=installation, follow_redirects=True)
+    if r.status_code != 200:
+        raise ReleaseError(f"GitHub didn't give {repo} {tag}'s files ({r.status_code})", 502)
+    if len(r.content) > MAX_TARBALL:
+        raise ReleaseError("the release is too big to pack")
+    try:
+        files = _files(r.content)
+    except (tarfile.TarError, OSError, EOFError) as e:
+        raise ReleaseError(f"{repo} {tag}'s files didn't unpack: {e}", 502) from None
+    if "extension.toml" not in files:
+        raise ReleaseError(f"{repo} {tag} has no extension.toml at its top")
+    try:
+        got = manifest.parse(files["extension.toml"].decode("utf-8"), f"{repo} {tag}: extension.toml")
+    except (manifest.ManifestError, UnicodeDecodeError) as e:
+        raise ReleaseError(str(e)) from None
+    if got.extension.id != ext:
+        raise ReleaseError(f"{repo}'s extension.toml says id {got.extension.id!r}: it must be {ext!r}, "
+                           "the repo's name without mb-")
+    if got.extension.version != tag.removeprefix("v"):
+        raise ReleaseError(f"{repo}'s release {tag} has version {got.extension.version} in its extension.toml: "
+                           "the tag and the version must match")
+    if got.service:
+        raise ReleaseError(f"{ext} has neither [run] nor [behavior], so there's nothing for a node to run")
+    data, sha = pack(files)
+    return Release(ext, repo, tag, commit, got.extension.version, files["extension.toml"].decode("utf-8"), data, sha)
+
+
+# ---------------------------------------------------------------- the workspace's catalogue
+
+def keep(conn, workspace_id: int, rel: Release, member_id: int | None, via: str) -> bool:
+    """Keep a fetched release in the workspace's catalogue (in the caller's transaction). A version
+    is kept once: the same files again change nothing (False), and other files under a version
+    already kept are refused, as a moved tag would give."""
+    have = conn.execute("""SELECT sha256, tag, commit_sha FROM extension_releases
+                           WHERE workspace_id = ? AND ext = ? AND version = ?""",
+                        (workspace_id, rel.ext, rel.version)).fetchone()
+    if have is not None:
+        if have["sha256"] != rel.sha256:
+            raise ReleaseError(f"{rel.ext} {rel.version} is already in the catalogue from {have['tag']} "
+                               f"({have['commit_sha'][:7]}), with other files: release it as a new version", 409)
+        return False
+    if conn.execute("""INSERT INTO extension_releases (workspace_id, ext, repo, tag, commit_sha, version, sha256,
+                           manifest, package, added_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                           ON CONFLICT DO NOTHING""",
+                    (workspace_id, rel.ext, rel.repo, rel.tag, rel.commit, rel.version, rel.sha256, rel.manifest,
+                     rel.package, member_id, db.now())).rowcount == 0:
+        return False                # kept a moment ago, by the same release's other delivery
+    if member_id is not None:
+        audit.record(conn, member_id, "extension.release", rel.ext,
+                     {"repo": rel.repo, "tag": rel.tag, "commit": rel.commit, "sha256": rel.sha256, "via": via},
+                     workspace_id=workspace_id)
+    return True
+
+
+def add(conn, workspace_id: int, repo: str, tag: str | None, p, taken) -> Entry:
+    """An owner adds a repo's release (`pointman core ext add`): through the workspace's own App
+    installation on the repo's owner."""
+    m = REPO.match(repo)
+    if m is None:
+        raise ReleaseError(f"{repo} isn't an extension's repo: those are named <owner>/mb-<id>")
+    if m["id"] in taken:
+        raise ReleaseError(f"{m['id']} is one core ships: a repo can't take its name", 409)
+    if not owner_allowed(m["owner"]):
+        raise ReleaseError(f"core serves no extensions from {m['owner']}'s repos (MB_EXTENSION_OWNERS)", 403)
+    inst = github_app.installation_for(conn, workspace_id, m["owner"])
+    if inst is None:
+        raise ReleaseError(f"the GitHub App isn't installed on {m['owner']} for this workspace: install it first")
+    rel = fetch(inst["id"], repo, tag)
+    with db.transaction(conn):
+        keep(conn, workspace_id, rel, p.member_id, "owner")
+    return catalogue(conn, workspace_id=workspace_id)[rel.ext]
+
+
+def on_release(db_path: Path, payload: dict, taken) -> None:
+    """GitHub's `release` delivery: a release of an mb-<id> repo (`released`: published, or a prerelease
+    made a release; drafts and prereleases aren't) joins the catalogue of each workspace that connected
+    the installation. Runs on its own thread, as it calls GitHub; what goes wrong is logged."""
+    release = payload.get("release") or {}
+    repo = (payload.get("repository") or {}).get("full_name") or ""
+    installation = (payload.get("installation") or {}).get("id")
+    m = REPO.match(repo)
+    if payload.get("action") != "released" or release.get("draft") or release.get("prerelease") \
+            or not installation or m is None or m["id"] in taken or not owner_allowed(m["owner"]):
+        return
+    conn = db.connect(db_path)
+    try:
+        spaces = conn.execute("""SELECT workspace_id, connected_by FROM github_installations
+                                 WHERE id = ? AND suspended_at IS NULL""", (installation,)).fetchall()
+        if not spaces:
+            return
+        rel = fetch(installation, repo, release.get("tag_name"))
+        for row in spaces:
+            with db.transaction(conn):
+                if keep(conn, row["workspace_id"], rel, row["connected_by"], "github"):
+                    log.info("extensions: %s %s (%s) joined workspace %s's catalogue", rel.ext, rel.version, repo,
+                             row["workspace_id"])
+    except (ReleaseError, github_app.GitHubError) as e:
+        log.warning("extensions: %s's release %s wasn't added: %s", repo, release.get("tag_name"), e)
+    except Exception:  # noqa: BLE001 - a delivery's thread mustn't die silently
+        log.exception("extensions: %s's release %s wasn't added", repo, release.get("tag_name"))
+    finally:
+        conn.close()
+
+
+@dataclass
+class Entry:
+    id: int                  # its row
+    workspace_id: int
+    manifest: manifest.Manifest
+    source: dict             # repo, tag, commit, sha256, added_at
+
+
+@lru_cache(maxsize=256)
+def _parsed(sha: str, text: str) -> manifest.Manifest:
+    return manifest.parse(text, sha)
+
+
+def _version_key(v: str) -> tuple[int, int, int]:
+    try:
+        return manifest._version_tuple(v)
+    except (ValueError, TypeError):
+        return (-1, -1, -1)
+
+
+def catalogue(conn, *, workspace_id: int | None = None, member_id: int | None = None) -> dict[str, Entry]:
+    """Each outside extension's newest version (by version, then by when it came): a workspace's, or
+    those of every workspace a member is in."""
+    if workspace_id is not None:
+        cond, arg = "workspace_id = ?", workspace_id
+    else:
+        cond, arg = "workspace_id IN (SELECT workspace_id FROM workspace_members WHERE member_id = ?)", member_id
+    out: dict[str, Entry] = {}
+    best: dict[str, tuple] = {}
+    for r in conn.execute(f"""SELECT id, workspace_id, ext, repo, tag, commit_sha, version, sha256, manifest,
+                                     created_at FROM extension_releases WHERE {cond}""", (arg,)):
+        key = (_version_key(r["version"]), r["created_at"])
+        if r["ext"] in best and best[r["ext"]] >= key:
+            continue
+        try:
+            m = _parsed(r["sha256"], r["manifest"])
+        except (manifest.ManifestError, ValueError) as e:      # a manifest core's checks have since tightened
+            log.warning("extensions: %s %s left out: %s", r["ext"], r["version"], e)
+            continue
+        best[r["ext"]] = key
+        out[r["ext"]] = Entry(r["id"], r["workspace_id"], m, {
+            "repo": r["repo"], "tag": r["tag"], "commit": r["commit_sha"], "sha256": r["sha256"],
+            "added_at": r["created_at"]})
+    return out
+
+
+def package(conn, entry: Entry) -> bytes:
+    row = conn.execute("SELECT package FROM extension_releases WHERE id = ?", (entry.id,)).fetchone()
+    return bytes(row["package"])
+
+
+def remove(conn, workspace_id: int, ext: str) -> int:
+    """Take an extension out of the workspace's catalogue, every version (nodes keep what they have)."""
+    return conn.execute("DELETE FROM extension_releases WHERE workspace_id = ? AND ext = ?",
+                        (workspace_id, ext)).rowcount
+
+
+def taken(registry) -> set[str]:
+    """The names core ships (extensions and services): no repo takes one."""
+    return set(registry.manifests) | set(registry.services) if registry is not None else set()
+
+
+def manifests(registry, conn, *, workspace_id: int | None = None,
+              member_id: int | None = None) -> dict[str, tuple[manifest.Manifest, dict | None]]:
+    """Every extension a workspace (or a member's workspaces) can install: core's own, then those from
+    their own repos, each with its source (None for core's own)."""
+    out: dict[str, tuple[manifest.Manifest, dict | None]] = \
+        {i: (m, None) for i, m in (registry.manifests.items() if registry is not None else [])}
+    names = taken(registry)
+    for i, e in catalogue(conn, workspace_id=workspace_id, member_id=member_id).items():
+        if i not in names:
+            out[i] = (e.manifest, e.source)
+    return out

@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, Response
 
 from ...env import env
-from .. import audit, github_evidence, node_binding, node_health, otel, sessions
+from .. import audit, extension_releases, github_evidence, node_binding, node_health, otel, sessions
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, iso, workspace
 from .conversations import actor
@@ -21,10 +21,12 @@ from .models import HealthCheck, HealthFix, HealthJobOut, NodeHealthOut, NodeHea
 router = APIRouter()
 
 
-def catalogue(request: Request) -> dict[str, str]:
-    """What core says is latest: each extension's version in its catalogue."""
+def catalogue(request: Request, c, workspace_id: int) -> dict[str, str]:
+    """What core says is latest: each extension's version in the workspace's catalogue, core's own and
+    those from their own repos (MB-37)."""
     reg = getattr(request.app.state.ctx, "registry", None)
-    return {i: m.extension.version for i, m in (reg.manifests.items() if reg else ()) if m.extension.version}
+    return {i: m.extension.version for i, (m, _) in
+            extension_releases.manifests(reg, c, workspace_id=workspace_id).items() if m.extension.version}
 
 
 def node(p=Depends(caller)):
@@ -160,7 +162,7 @@ def health(request: Request, machine: str | None = None, all: bool = False, w: W
            p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """Each node's health: by default only what needs something (an update, a sign-in, a restart) or is
     failing; `all` for every part. `stale` when a node hasn't reported in over 3 hours."""
-    out = node_health.nodes(c, w.id, catalogue(request), machine=machine, everything=all)
+    out = node_health.nodes(c, w.id, catalogue(request, c, w.id), machine=machine, everything=all)
     return [NodeHealthOut(machine=n["machine"], reported_at=iso(n["reported_at"]), stale=n["stale"],
                           parts=n["parts"], summary=node_health.summary(n)) for n in out]
 
@@ -174,7 +176,7 @@ def health_fix(body: HealthFix, request: Request, w: Workspace = Depends(workspa
         raise ApiError(403, "forbidden", "guests read node health")
     with core_db.transaction(c):
         jobs = errors(lambda: node_health.fix(c, w.id, p, w.role, [i.model_dump() for i in body.items],
-                                              catalogue(request)))
+                                              catalogue(request, c, w.id)))
     return [HealthJobOut(job=f"job_{j['job']}", machine=j["machine"], part=j["part"], action=j["action"])
             for j in jobs]
 

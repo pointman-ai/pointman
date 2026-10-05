@@ -53,7 +53,7 @@ mb core serve                              the server                           
 mb core token create | list | revoke       access tokens                                            (was token)
 mb core backup | db … | storage …          upkeep                                                   (moved as they are)
 mb core setup-local                        one-time setup with the server on this Mac               (was setup-local)
-mb core ext                                the workspace's catalogue of extensions: not yet (MB-37)
+mb core ext add <owner/mb-id> [tag] | list | remove <id>   the workspace's catalogue of extensions (MB-37)
 
 mb health [show | check | fix]             every node's health
 mb nodes · mb machine … · mb member … · mb pair · mb integrations
@@ -408,8 +408,10 @@ added over a running one restarts it on that version (MB-105: the node checks ev
 each version once). Core and the apps can't do this: they go through core's package and the allowlist.
 
 `mb ext` changes this machine's node and nothing else, and needs no token. Node installs are the
-common case, so they get the short command; adding an extension to core's catalogue will be
-`mb core ext …` (MB-37), so the two never share a command (James, thread 2484 [2599]).
+common case, so they get the short command; adding an extension to core's catalogue is
+`pointman core ext add <owner/mb-id>` (MB-37), so the two never share a command (James, thread 2484
+[2599]). It needs agent.toml's admin token, as an owner of the workspace. Core fetches the repo's
+newest release through the GitHub App, and later releases come in by themselves.
 
 ```bash
 git clone git@github.com:jamescalam/mb-karpathy.git ~/src/mb-karpathy

@@ -253,6 +253,15 @@ workflow, MIT-licensed as extension repos are (thread 2484 [2627]). The install 
 somewhere public. tests/test_extension_sdk_package.py checks the template is a valid extension
 whose own tests pass, and that the wheel ships the very files a node uses.
 
+**Releasing one (MB-37):** bump `version` in extension.toml, then publish a GitHub release whose
+tag is that version (`v0.6.0` or `0.6.0`) in a repo named `mb-<id>`, on an account the workspace
+installed the GitHub App on. Core takes the release event, fetches the tag's files through the App,
+checks them and packs them, and that version becomes the workspace's latest
+([extension_releases.py](../../src/messageboard/server/extension_releases.py)). Machines move to it
+with `pointman node upgrade`, and health shows them behind until they do. The first time, an
+owner adds the repo: `pointman core ext add pointman-ai/mb-rota` (its newest release). Drafts
+and prereleases are left out.
+
 ## On the Python node today
 
 The Mac's Python node can run the Resolve extension instead of its built-in bridge, behind a switch,
@@ -349,13 +358,28 @@ shipwright's part; what it needs from the manifest:
 
 - **A package** is the extension's folder (manifest, code, lockfile) as a `.tar.gz`, the same bytes
   for the same files (sorted, no times or owners), so its SHA-256 names it.
-- **Core serves ours today:** `GET /v1/extensions/{id}/package` gives the package with its hash
-  (`X-MB-SHA256`) and version (`X-MB-Version`), built from the `extensions/` core ships with. A
-  node checks the hash before unpacking and refuses anything else. The trust root is core itself,
-  over TLS with the node's token, as for every command the node takes from it.
+- **Core serves every package:** `GET /v1/extensions/{id}/package` gives the package with its hash
+  (`X-MB-SHA256`) and version (`X-MB-Version`). It's built from the `extensions/` core ships with,
+  or else it's the newest release core keeps from the extension's own repo for one of the caller's
+  workspaces. A node checks the hash before unpacking and refuses anything else. The trust root is
+  core itself, over TLS with the node's token, as for every command the node takes from it.
+- **Extensions from their own repos (MB-37):** core fetches a release through the workspace's
+  GitHub App and nodes never fetch from GitHub: repos may be private, nodes have no GitHub
+  credentials, and a tag can be moved. Core checks the release's extension.toml: the id must be
+  the repo's (`mb-<id>`) and the version the tag's, it must have a `[run]` or a `[behavior]` (a
+  service runs in core, so only core's own are services), and it can't take a name core ships.
+  Core then packs it the way it packs its own: sorted, no times or owners, gzip header included,
+  so the same files give the same hash. The tag, commit and hash are kept with it. A version is
+  kept once, so a moved tag can't change what a version is. Each workspace sees only its own:
+  `GET /v1/extensions` lists them with their `source` (repo, tag, commit, sha256), and health's
+  `latest` is their newest version. Owners and admins add one with
+  `POST /v1/workspaces/{ws}/extensions {repo, tag?}` (`pointman core ext add`) and take one out with
+  `DELETE …/extensions/{id}`.
 - **Signing comes with third-party extensions:** the catalogue entry will carry an Ed25519
   signature over the hash, made by a release key, and the node checks it too. Who holds that key
-  is James's call.
+  is James's call. Until then, core takes only the repos of the GitHub accounts in
+  `MB_EXTENSION_OWNERS`, a comma list. Unset, that's pointman-ai; `*` is any account the workspace
+  installed the App on, and empty is none. Widening it is James's call (thread 2484 [2584]).
 - **Installed** under the node's extensions folder, `<id>/<version>/`, unpacked with tar's `data`
   filter (no paths outside it, no links out, no devices). A new version is unpacked beside the old,
   then the extension restarts on it. A development copy linked at `<id>/` (with its own

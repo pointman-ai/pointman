@@ -10,10 +10,7 @@ Settings › Integrations shows, and what tells an app how to show a file (loupe
 
 from __future__ import annotations
 
-import hashlib
-import io
 import sqlite3
-import tarfile
 from functools import lru_cache
 from pathlib import Path
 
@@ -23,7 +20,7 @@ from pydantic import BaseModel, Field
 from ...extensions import manifest
 from .. import audit
 from .. import db as core_db
-from .. import github, github_app
+from .. import extension_releases, github, github_app
 from .common import ApiError, Workspace, caller, conn, encode, iso, not_found, person, workspace
 
 router = APIRouter()
@@ -165,7 +162,7 @@ def list_integrations(request: Request, w: Workspace = Depends(workspace), c: sq
     node has it; `files` says which file types each understands and what opens them."""
     out = []
     registry = getattr(request.app.state.ctx, "registry", None)
-    for m in (registry.manifests.values() if registry else []):
+    for m, source in extension_releases.manifests(registry, c, workspace_id=w.id).values():
         e = m.extension
         nodes = _extension_nodes(request, c, w, e.id)
         outputs = sorted({str(o) for cmd in m.commands for o in cmd.outputs})
@@ -174,6 +171,8 @@ def list_integrations(request: Request, w: Workspace = Depends(workspace), c: sq
                             if e.id in (pn["info"].get("detected") or [])} - running - {None})
         detail = {"version": e.version, "platforms": list(e.platforms), "settings": m.settings,
                   "commands": [cmd.kind for cmd in m.commands]}
+        if source is not None:          # from its own repo (MB-37): repo, tag, commit, sha256
+            detail["source"] = source
         if m.mcp is not None:
             # signed in once per person, on a machine whose node runs it: the link comes back from
             # POST /v1/workspaces/{ws}/integrations/{id}/sign-in {"machine": …}
@@ -226,41 +225,37 @@ def _folder(request: Request, ext: str) -> tuple[object, Path]:
 def _pack(folder: str, version: str) -> tuple[bytes, str]:
     """The extension's folder as a .tar.gz, the same bytes every time for the same files (sorted, no
     times or owners), so its SHA-256 names it. Caches and environments are left out."""
-    buf = io.BytesIO()
-    root = Path(folder)
-    with tarfile.open(fileobj=buf, mode="w:gz", compresslevel=6) as tar:
-        tar.mtime = 0
-        for path in sorted(root.rglob("*")):
-            rel = path.relative_to(root)
-            if any(part in ("__pycache__", ".venv", ".git") or part.startswith(".") for part in rel.parts):
-                continue
-            if not path.is_file():
-                continue
-            info = tarfile.TarInfo(rel.as_posix())
-            data = path.read_bytes()
-            info.size, info.mtime, info.mode = len(data), 0, 0o644
-            tar.addfile(info, io.BytesIO(data))
-    data = buf.getvalue()
-    return data, hashlib.sha256(data).hexdigest()
+    return extension_releases.pack(extension_releases.folder_files(Path(folder)))
 
 
 @router.get("/extensions/{ext}/package", tags=["integrations"], response_class=Response,
             responses={200: {"content": {"application/gzip": {}}}})
-def extension_package(ext: str, request: Request, p=Depends(caller)):
-    """An extension's package as core ships it: its folder as a .tar.gz, its SHA-256 in `X-MB-SHA256`
-    and version in `X-MB-Version`. A node installs from it, after checking the hash."""
-    m, folder = _folder(request, ext)
-    data, sha = _pack(str(folder), m.extension.version)
+def extension_package(ext: str, request: Request, p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
+    """An extension's package: one core ships, its folder as a .tar.gz, else the newest release core
+    keeps from its own repo for one of the caller's workspaces (MB-37). Its SHA-256 is in `X-MB-SHA256`
+    and its version in `X-MB-Version`. A node installs from it, after checking the hash."""
+    registry = getattr(request.app.state.ctx, "registry", None)
+    if registry is not None and ext in registry.manifests:
+        m, folder = _folder(request, ext)
+        version = m.extension.version
+        data, sha = _pack(str(folder), version)
+    else:
+        got = extension_releases.catalogue(c, member_id=p.member_id).get(ext)
+        if got is None or ext in extension_releases.taken(registry):
+            raise not_found("extension")
+        version, sha = got.manifest.extension.version, got.source["sha256"]
+        data = extension_releases.package(c, got)
     return Response(data, media_type="application/gzip", headers={
-        "X-MB-SHA256": sha, "X-MB-Version": m.extension.version,
-        "Content-Disposition": f'attachment; filename="{ext}-{m.extension.version}.tar.gz"'})
+        "X-MB-SHA256": sha, "X-MB-Version": version,
+        "Content-Disposition": f'attachment; filename="{ext}-{version}.tar.gz"'})
 
 
 @router.get("/extensions/detect", tags=["integrations"])
-def extensions_detect(request: Request, p=Depends(caller)) -> dict:
+def extensions_detect(request: Request, p=Depends(caller), c: sqlite3.Connection = Depends(conn)) -> dict:
     """For nodes: each extension's detect paths by platform, so a node can say what it could add."""
     registry = getattr(request.app.state.ctx, "registry", None)
-    return {i: m.detect.model_dump() for i, m in (registry.manifests.items() if registry else [])}
+    return {i: m.detect.model_dump()
+            for i, (m, _) in extension_releases.manifests(registry, c, member_id=p.member_id).items()}
 
 
 class MachineIn(BaseModel):
@@ -271,7 +266,10 @@ def _machine_request(request: Request, c: sqlite3.Connection, w: Workspace, p, e
                      kind: str) -> dict:
     if w.role not in ("owner", "admin"):
         raise ApiError(403, "forbidden", "only the workspace's owners and admins add or remove extensions")
-    m, _ = _folder(request, ext)
+    got = extension_releases.manifests(getattr(request.app.state.ctx, "registry", None), c, workspace_id=w.id).get(ext)
+    if got is None:
+        raise not_found("extension")
+    m = got[0]
     machines = {pn["info"].get("hostname") for pn in _python_nodes(c, w)}
     if machine not in machines:
         raise ApiError(404, "not_found", f"no machine called {machine!r} is online")

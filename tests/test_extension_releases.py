@@ -1,0 +1,318 @@
+"""Extensions from their own repos (server/extension_releases.py, MB-37): a release of an mb-<id> repo
+the workspace's GitHub App covers joins that workspace's catalogue, packed by core, served only to it,
+and given as the latest node health compares with. GitHub is a stand-in (tests/test_github_app.py's)."""
+
+import hashlib
+import io
+import re
+import tarfile
+import time
+
+import httpx
+import pytest
+
+from messageboard.server import db, extension_releases, github_app
+from tests.test_board import env  # noqa: F401  (env is a fixture)
+from tests.test_github_app import CONVERSION, FakeGitHub, connect, signed
+from tests.test_server import make_token
+from tests.test_v1 import app_token
+
+SHA = "c0ffee" + "0" * 34
+MANIFEST = """[extension]
+id = "{id}"
+name = "Rota"
+publisher = "aurelio"
+version = "{version}"
+summary = "Claude accounts taken in turns."
+node = ">=0.1,<1"
+platforms = ["macos-arm64", "linux-x86_64"]
+{run}
+[detect]
+macos = ["/usr/local/bin/claude"]
+
+[[commands]]
+kind = "{id}.status"
+title = "Accounts and their limits"
+params = {{ type = "object", properties = {{}} }}
+"""
+RUN = '\n[run]\ncommand = ["python", "-m", "rota"]\nruntime = "python3.12"\n'
+
+
+def tarball(files: dict[str, str], top: str = "pointman-ai-mb-rota-c0ffee0") -> bytes:
+    """As GitHub gives one: a pax global header with the commit, then everything under one folder."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz", format=tarfile.PAX_FORMAT, pax_headers={"comment": SHA}) as tar:
+        dirs = {top} | {f"{top}/{p.rsplit('/', 1)[0]}" for p in files if "/" in p}
+        for d in sorted(dirs):
+            info = tarfile.TarInfo(d)
+            info.type, info.mtime = tarfile.DIRTYPE, time.time()
+            tar.addfile(info)
+        for name, text in files.items():
+            data = text.encode()
+            info = tarfile.TarInfo(f"{top}/{name}")
+            info.size, info.mtime, info.mode = len(data), time.time(), 0o755
+            tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def rota_files(version: str = "0.6.0", ext: str = "rota", run: str = RUN) -> dict[str, str]:
+    return {"extension.toml": MANIFEST.format(id=ext, version=version, run=run),
+            "rota/__init__.py": f"VERSION = {version!r}\n", "README.md": "# Rota\n",
+            ".github/workflows/test.yml": "on: push\n", "rota/__pycache__/x.pyc": "junk"}
+
+
+class FakeReleases(FakeGitHub):
+    """GitHub with extension repos: each repo's releases (tag → files) under pointman-ai."""
+
+    def __init__(self):
+        super().__init__()
+        self.releases: dict[str, dict[str, dict[str, str]]] = {"pointman-ai/mb-rota": {"v0.6.0": rota_files()}}
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.url.host == "codeload.github.com":         # where the tarball's redirect goes
+            self.calls.append(("GET", path))
+            repo, tag = request.url.params["repo"], request.url.params["tag"]
+            return httpx.Response(200, content=tarball(self.releases[repo][tag]))
+        m = re.fullmatch(r"/repos/([^/]+/[^/]+)/"
+                         r"(releases/latest|releases/tags/([^/]+)|commits/([^/]+)|tarball/([^/]+))", path)
+        if m and request.headers.get("authorization") == "Bearer inst-77" and m[1] in self.releases:
+            self.calls.append(("GET", path))
+            tags = self.releases[m[1]]
+            if m[2] == "releases/latest":
+                return httpx.Response(200, json={"tag_name": list(tags)[-1]})
+            if m[3]:
+                return httpx.Response(200 if m[3] in tags else 404, json={"tag_name": m[3]})
+            if m[4]:
+                return httpx.Response(200, json={"sha": SHA, "tag": m[4]}) if m[4] in tags else httpx.Response(404)
+            # the tarball of a commit: GitHub sends it from codeload; the commit's tag is the newest asked
+            tag = self.asked_tag(m[1])
+            return httpx.Response(302, headers={"Location": f"https://codeload.github.com/x?repo={m[1]}&tag={tag}"})
+        return super().__call__(request)
+
+    def asked_tag(self, repo: str) -> str:
+        for method, path in reversed(self.calls):
+            if path.startswith(f"/repos/{repo}/commits/"):
+                return path.rsplit("/", 1)[1]
+        raise AssertionError("no commit asked for")
+
+
+@pytest.fixture
+def gh(env, monkeypatch):  # noqa: F811
+    f = FakeReleases()
+    monkeypatch.setattr(github_app, "http", lambda: httpx.Client(transport=httpx.MockTransport(f), timeout=5))
+    github_app._tokens.clear()
+    github_app.save(CONVERSION)
+    made = {"env": env, "fake": f, "client": env["client"], "james": app_token(env["data"], "james", "iPhone")}
+    connect(made)                    # installation 77, on pointman-ai, linked to ws_1
+    return made
+
+
+def release(c, repo: str, tag: str, action: str = "released", installation: int = 77, **rel):
+    return signed(c, "release", {"action": action, "installation": {"id": installation},
+                                 "repository": {"full_name": repo}, "release": {"tag_name": tag, **rel}})
+
+
+def catalogue(c, headers) -> dict:
+    return {e["id"]: e for e in c.get("/v1/extensions", headers=headers).json()}
+
+
+def until(fn, seconds: float = 5.0):
+    """The release is fetched on its own thread: wait for what it should have done."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if got := fn():
+            return got
+        time.sleep(0.05)
+    raise AssertionError("it didn't happen")
+
+
+def other_workspace(data) -> dict:
+    conn = db.connect(data / "board.db")
+    conn.execute("INSERT INTO workspaces (id, slug, name, created_at) VALUES (2, 'acme', 'Acme', 0)")
+    olive = db.ensure_member(conn, "olive", "Olive", "human", None)
+    conn.execute("DELETE FROM workspace_members WHERE member_id = ?", (olive,))
+    conn.execute("INSERT INTO workspace_members VALUES (2, ?, 'owner', 0)", (olive,))
+    conn.close()
+    return make_token(data, "olive", "member", "human")
+
+
+def test_a_release_joins_its_workspaces_catalogue_and_is_served_only_there(gh):
+    c, james = gh["client"], gh["james"]
+    assert "rota" not in catalogue(c, james)
+    assert c.get("/v1/extensions/rota/package", headers=james).status_code == 404
+
+    assert release(c, "pointman-ai/mb-rota", "v0.6.0").status_code == 202
+    rota = until(lambda: catalogue(c, james).get("rota"))
+    assert rota["version"] == "0.6.0" and [k["kind"] for k in rota["commands"]] == ["rota.status"]
+    assert {k: rota["source"][k] for k in ("repo", "tag", "commit")} == \
+        {"repo": "pointman-ai/mb-rota", "tag": "v0.6.0", "commit": SHA}
+    assert {"resolve", "blender"} <= set(catalogue(c, james))          # core's own are still there
+
+    # the package core made: its hash names it, and only what the repo's code is went in
+    r = c.get("/v1/extensions/rota/package", headers=james)
+    assert r.status_code == 200 and r.headers["x-mb-version"] == "0.6.0"
+    assert hashlib.sha256(r.content).hexdigest() == r.headers["x-mb-sha256"] == rota["source"]["sha256"]
+    with tarfile.open(fileobj=io.BytesIO(r.content), mode="r:gz") as tar:
+        members = {m.name: m for m in tar.getmembers()}
+        assert sorted(members) == ["README.md", "extension.toml", "rota/__init__.py"]
+        assert all(m.mtime == 0 and m.mode == 0o644 and m.isfile() for m in members.values())
+    # the same files pack to the same bytes, gzip header and all
+    again = extension_releases.pack(extension_releases._files(tarball(rota_files())))
+    assert again == (r.content, r.headers["x-mb-sha256"])
+    assert r.content[4:8] == b"\x00\x00\x00\x00"                         # no time in the gzip header
+
+    # a node of this workspace sees it, and health's latest is its version
+    assert c.get("/v1/extensions/rota/package", headers=gh["env"]["mac"]).status_code == 200
+    assert "rota" in c.get("/v1/extensions/detect", headers=james).json()
+    from messageboard.server.v1 import health
+    conn = db.connect(gh["env"]["data"] / "board.db")
+    try:
+        assert health.catalogue(type("R", (), {"app": gh["env"]["app"]})(), conn, 1)["rota"] == "0.6.0"
+    finally:
+        conn.close()
+    # it's in the workspace's integrations, with where it came from, and can be added to a machine
+    got = {i["id"]: i for i in c.get("/v1/workspaces/ws_1/integrations", headers=james).json()}
+    assert got["rota"]["kind"] == "extension" and got["rota"]["detail"]["source"]["tag"] == "v0.6.0"
+    ws = {e["id"]: e for e in c.get("/v1/workspaces/ws_1/extensions", headers=james).json()}
+    assert ws["rota"]["source"]["repo"] == "pointman-ai/mb-rota"
+
+    # another workspace never sees it
+    olive = other_workspace(gh["env"]["data"])
+    assert "rota" not in catalogue(c, olive)
+    assert c.get("/v1/extensions/rota/package", headers=olive).status_code == 404
+
+    # a newer release becomes the latest; the old version stays kept
+    gh["fake"].releases["pointman-ai/mb-rota"]["v0.7.0"] = rota_files("0.7.0")
+    release(c, "pointman-ai/mb-rota", "v0.7.0")
+    until(lambda: catalogue(c, james)["rota"]["version"] == "0.7.0")
+    assert c.get("/v1/extensions/rota/package", headers=james).headers["x-mb-version"] == "0.7.0"
+
+
+def test_only_released_releases_from_a_connected_installation_come_in(gh):
+    c, james, fake = gh["client"], gh["james"], gh["fake"]
+    fake.releases["pointman-ai/mb-rota"]["v0.7.0-rc1"] = rota_files("0.7.0-rc1")
+    release(c, "pointman-ai/mb-rota", "v0.6.0", action="published")      # its `released` twin is the one taken
+    release(c, "pointman-ai/mb-rota", "v0.7.0-rc1", prerelease=True)
+    release(c, "pointman-ai/mb-rota", "v0.6.0", draft=True)
+    release(c, "pointman-ai/mb-rota", "v0.6.0", installation=5)          # not this workspace's installation
+    release(c, "pointman-ai/message-board", "v1.0.0")                    # not an extension's repo
+    time.sleep(0.3)
+    assert "rota" not in catalogue(c, james)
+    assert not any("/releases" in p or "/tarball" in p for _, p in fake.calls)
+
+
+def test_a_release_that_doesnt_check_isnt_kept(gh):
+    c, james, fake = gh["client"], gh["james"], gh["fake"]
+
+    def add(repo, tag=None):
+        return c.post("/v1/workspaces/ws_1/extensions", json={"repo": repo, "tag": tag}, headers=james)
+
+    fake.releases["pointman-ai/mb-rota"]["v0.9.0"] = rota_files("0.8.0")
+    r = add("pointman-ai/mb-rota", "v0.9.0")
+    assert r.status_code == 400 and "the tag and the version must match" in r.json()["error"]["message"]
+    fake.releases["pointman-ai/mb-other"] = {"v1.0.0": rota_files("1.0.0")}             # says id rota
+    r = add("pointman-ai/mb-other")
+    assert r.status_code == 400 and "it must be 'other'" in r.json()["error"]["message"]
+    fake.releases["pointman-ai/mb-svc"] = {"v1.0.0": {"extension.toml": "\n".join(
+        MANIFEST.format(id="svc", version="1.0.0", run="").splitlines()[:8])}}     # a service: no [run], no commands
+    r = add("pointman-ai/mb-svc")
+    assert r.status_code == 400 and "nothing for a node to run" in r.json()["error"]["message"]
+    fake.releases["pointman-ai/mb-blender"] = {"v9.0.0": rota_files("9.0.0", "blender")}
+    r = add("pointman-ai/mb-blender")
+    assert r.status_code == 409 and "one core ships" in r.json()["error"]["message"]
+    assert add("pointman-ai/rota").status_code == 400                                     # not mb-<id>
+    r = add("jamescalam/mb-karpathy")
+    assert r.status_code == 403 and "jamescalam's repos" in r.json()["error"]["message"]
+    assert "rota" not in catalogue(c, james)
+    # paths that climb out, and links, are never unpacked
+    with pytest.raises(extension_releases.ReleaseError, match="isn't safe"):
+        extension_releases._files(tarball({"../escape": "x", **rota_files()}))
+    buf = io.BytesIO(tarball(rota_files()))
+    with tarfile.open(fileobj=buf, mode="r:gz") as tar:
+        members = [(m, tar.extractfile(m).read() if m.isfile() else None) for m in tar.getmembers()]
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as tar:
+        for m, data in members:
+            tar.addfile(m, io.BytesIO(data) if data is not None else None)
+        link = tarfile.TarInfo("pointman-ai-mb-rota-c0ffee0/rota/secrets")
+        link.type, link.linkname = tarfile.SYMTYPE, "/etc/passwd"
+        tar.addfile(link)
+    with pytest.raises(extension_releases.ReleaseError, match="isn't a plain file"):
+        extension_releases._files(out.getvalue())
+
+
+def test_a_version_is_kept_once_even_if_its_tag_moves(gh):
+    c, james, fake = gh["client"], gh["james"], gh["fake"]
+    first = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "pointman-ai/mb-rota"}, headers=james)
+    assert first.status_code == 201 and first.json()["version"] == "0.6.0"
+    # the same release again: nothing changes
+    again = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "pointman-ai/mb-rota", "tag": "v0.6.0"},
+                   headers=james)
+    assert again.status_code == 201 and again.json()["source"] == first.json()["source"]
+    # the tag moved to other files: refused, and the package stays the one kept
+    fake.releases["pointman-ai/mb-rota"]["v0.6.0"] = {**rota_files(), "rota/extra.py": "x = 1\n"}
+    moved = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "pointman-ai/mb-rota"}, headers=james)
+    assert moved.status_code == 409 and "release it as a new version" in moved.json()["error"]["message"]
+    r = c.get("/v1/extensions/rota/package", headers=james)
+    assert r.headers["x-mb-sha256"] == first.json()["source"]["sha256"]
+
+
+def test_owners_add_and_take_out_others_cant(gh, monkeypatch):
+    c, james, board = gh["client"], gh["james"], gh["env"]
+    # an agent's token isn't a person's; a member who isn't an owner or admin can't either
+    assert c.post("/v1/workspaces/ws_1/extensions", json={"repo": "pointman-ai/mb-rota"},
+                  headers=board["scene"]).status_code == 403
+    conn = db.connect(board["data"] / "board.db")
+    conn.execute("UPDATE workspace_members SET role = 'member' WHERE member_id = "
+                 "(SELECT id FROM members WHERE handle = 'james')")
+    conn.close()
+    assert c.post("/v1/workspaces/ws_1/extensions", json={"repo": "pointman-ai/mb-rota"},
+                  headers=james).status_code == 403
+    conn = db.connect(board["data"] / "board.db")
+    conn.execute("UPDATE workspace_members SET role = 'owner' WHERE member_id = "
+                 "(SELECT id FROM members WHERE handle = 'james')")
+    conn.close()
+
+    # until releases are signed, core is told whose repos it serves: pointman-ai's unless it's told
+    for owners in ("jamescalam", ""):
+        monkeypatch.setenv("MB_EXTENSION_OWNERS", owners)
+        r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "pointman-ai/mb-rota"}, headers=james)
+        assert r.status_code == 403 and "MB_EXTENSION_OWNERS" in r.json()["error"]["message"]
+    for owners in ("jamescalam, Pointman-AI", "*"):
+        monkeypatch.setenv("MB_EXTENSION_OWNERS", owners)
+        assert extension_releases.owner_allowed("pointman-ai")
+    monkeypatch.delenv("MB_EXTENSION_OWNERS")
+    assert not extension_releases.owner_allowed("jamescalam")
+    assert c.post("/v1/workspaces/ws_1/extensions", json={"repo": "pointman-ai/mb-rota"},
+                  headers=james).status_code == 201
+
+    assert c.delete("/v1/workspaces/ws_1/extensions/rota", headers=board["scene"]).status_code == 403
+    assert c.delete("/v1/workspaces/ws_1/extensions/rota", headers=james).json() == {"removed": "rota", "versions": 1}
+    assert "rota" not in catalogue(c, james)
+    assert c.delete("/v1/workspaces/ws_1/extensions/rota", headers=james).status_code == 404
+    conn = db.connect(board["data"] / "board.db")
+    try:
+        acts = [r["action"] for r in conn.execute("SELECT action FROM audit WHERE target = 'rota' ORDER BY id")]
+    finally:
+        conn.close()
+    assert acts == ["extension.release", "extension.unlisted"]
+
+
+def test_pointman_core_ext_adds_lists_and_takes_out(gh):
+    import argparse
+
+    from fastapi.testclient import TestClient
+
+    from messageboard.cli import RemoteAdmin, core_ext
+    admin = RemoteAdmin("", "", http=TestClient(gh["env"]["app"], headers=gh["james"]))
+    out = core_ext(admin, argparse.Namespace(ext_action="add", repo="pointman-ai/mb-rota", tag=None))
+    assert out.startswith("Rota 0.6.0 is in the catalogue, from pointman-ai/mb-rota v0.6.0 (c0ffee0)")
+    assert out.endswith("pointman node add rota")
+    rows = core_ext(admin, argparse.Namespace(ext_action="list")).splitlines()
+    assert any(r.split()[:3] == ["rota", "0.6.0", "pointman-ai/mb-rota"] for r in rows)
+    assert any(r.split()[0] == "blender" and r.split()[2] == "core" for r in rows)
+    out = core_ext(admin, argparse.Namespace(ext_action="remove", id="rota"))
+    assert out.startswith("rota is out of the catalogue (1 version(s))")
+    with pytest.raises(SystemExit, match="no such extension"):
+        core_ext(admin, argparse.Namespace(ext_action="remove", id="rota"))

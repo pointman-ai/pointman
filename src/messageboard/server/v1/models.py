@@ -385,6 +385,8 @@ class ExtensionOut(BaseModel):
     commands: list[ExtensionCommandOut] = []
     tools: list[str] = Field([], description="tools it gives agents")
     settings: dict = Field(description="JSON Schema (type object), drawn as a form per machine")
+    source: dict | None = Field(None, description="from its own repo (MB-37): repo, tag, commit, sha256 and "
+                                                  "added_at; none for one core ships")
 
 
 class ExtensionOnNodeOut(BaseModel):

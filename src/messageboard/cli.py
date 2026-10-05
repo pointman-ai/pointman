@@ -216,6 +216,15 @@ class RemoteAdmin:
     def rename_machine(self, old, new):
         return self._do("POST", "/v1/admin/machines/rename", json={"old": old, "new": new})["renamed"]
 
+    def extensions(self):
+        return self._do("GET", f"/v1/workspaces/{self._ws()}/extensions")
+
+    def add_extension(self, repo, tag=None):
+        return self._do("POST", f"/v1/workspaces/{self._ws()}/extensions", json={"repo": repo, "tag": tag})
+
+    def remove_extension(self, ext):
+        return self._do("DELETE", f"/v1/workspaces/{self._ws()}/extensions/{quote(ext)}")
+
     def machine_keys(self):
         return self._do("GET", f"/v1/workspaces/{self._ws()}/machines")
 
@@ -593,11 +602,37 @@ def _from_core(name: str) -> Path | None:
     return dest
 
 
+def core_ext(admin, args) -> str:
+    """`pointman core ext add <owner/mb-id> [tag] | list | remove <id>` (MB-37): the workspace's catalogue
+    of extensions. One from its own repo comes in through the GitHub App, and later releases follow by
+    themselves; machines then install it with `pointman node add <id>`."""
+    if args.ext_action == "add":
+        e = admin.add_extension(args.repo, args.tag)
+        src = e["source"]
+        return (f"{e['name']} {e['version']} is in the catalogue, from {src['repo']} {src['tag']} "
+                f"({src['commit'][:7]}).\nIts later releases come in by themselves. On a machine: "
+                f"pointman node add {e['id']}")
+    if args.ext_action == "remove":
+        got = admin.remove_extension(args.id)
+        return f"{got['removed']} is out of the catalogue ({got['versions']} version(s)); machines keep what they have"
+    rows = []
+    for e in admin.extensions():
+        src = e.get("source")
+        where = f"{src['repo']} {src['tag']} ({src['commit'][:7]})" if src else "core"
+        on = ", ".join(n["machine"] or "?" for n in e.get("nodes") or [])
+        rows.append(f"  {e['id']:<14} {e['version']:<10} {where}{'  on ' + on if on else ''}")
+    return "\n".join(rows) or "  nothing yet"
+
+
 def cmd_core(args) -> None:
     """`pointman core ext`: what's left under `pointman core` once its other verbs went to their old
     commands (main)."""
-    raise SystemExit("pointman core ext: core's catalogue of extensions comes with MB-37; for now, "
-                     "`pointman node add` on the machine")
+    from .agent import config
+
+    cfg = config.load()
+    if not cfg.admin_token:
+        raise SystemExit("pointman core ext uses core's API as an owner: add admin_token = \"...\" to agent.toml")
+    print(core_ext(RemoteAdmin(cfg.server, cfg.admin_token), args))
 
 
 def cmd_node_add(args) -> None:
@@ -1471,7 +1506,15 @@ def main(argv: list[str] | None = None) -> None:
     cosub = co.add_subparsers(dest="action", required=True)
     for verb, (old, what) in NEW_HOMES["core"].items():
         cosub.add_parser(verb, help=f"{what} (mb {' '.join(old)})", add_help=False)
-    cosub.add_parser("ext", help="the workspace's catalogue of extensions (MB-37: not yet)", add_help=False)
+    ce = cosub.add_parser("ext", help="the workspace's catalogue of extensions: those from their own repos")
+    cesub = ce.add_subparsers(dest="ext_action", required=True)
+    cea = cesub.add_parser("add", help="add a repo's release: core fetches it through the GitHub App, and its "
+                                       "later releases come in by themselves")
+    cea.add_argument("repo", help="owner/mb-<id>, e.g. pointman-ai/mb-rota")
+    cea.add_argument("tag", nargs="?", help="a release's tag; left out, its newest")
+    cesub.add_parser("list", help="what the workspace's machines can install, where each comes from, who runs it")
+    cer = cesub.add_parser("remove", help="take one from its own repo out of the catalogue")
+    cer.add_argument("id")
     co.set_defaults(func=cmd_core)
 
     va = sub.add_parser("vault", help="use a vault secret without seeing it")

@@ -7,13 +7,14 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import threading
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from .. import audit, docs, github, github_app, github_evidence, github_links, github_mirror
+from .. import audit, docs, extension_releases, github, github_app, github_evidence, github_links, github_mirror
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, workspace
 from .conversations import actor, visible
@@ -150,6 +151,11 @@ async def github_hook(request: Request):
                     github_app.on_installation(c, event, payload)
                 return 0
             again = github.handled(c, delivery)
+            if event == "release" and not again:      # an extension's release joins the catalogue (MB-37)
+                threading.Thread(target=extension_releases.on_release, name="extension-release", daemon=True,
+                                 args=(request.app.state.ctx.db_path, payload,
+                                       extension_releases.taken(getattr(request.app.state.ctx, "registry", None)))
+                                 ).start()
             prepared = None
             if not again:
                 try:                                   # a deploy's commits, asked of GitHub outside the transaction
