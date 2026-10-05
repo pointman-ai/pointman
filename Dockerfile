@@ -7,7 +7,9 @@ RUN apk add --no-cache musl-dev
 WORKDIR /build
 COPY crates ./crates
 COPY node ./node
-RUN cd node && cargo build --release --locked \
+# on one CPU at the lowest priority: the server has two, and core keeps serving from the other while
+# this builds (a full build on both starved it, and push.sh's SSH timed out waiting on 6 Oct)
+RUN cd node && nice -n 19 cargo build --release --locked -j 1 \
     && mkdir -p /out && cp target/release/pointman "/out/pointman-$(uname -m)-linux"
 
 FROM python:3.12-slim
