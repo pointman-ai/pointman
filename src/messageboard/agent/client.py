@@ -257,6 +257,22 @@ class Client:
     def oauth_code(self, state: str, machine: str) -> dict:
         return self._call("POST", "/v1/node/agent/oauth/code", json={"state": state, "machine": machine}, retries=1)
 
+    # Signing an extension's account in from the apps (MB-216): the code once, the value only sealed
+
+    def sign_in_code(self, sign_in: str, machine: str) -> str:
+        """The code the person pasted in the app: core keeps it in memory and gives it out once."""
+        got = self._call("GET", f"/v1/node/sign-ins/{quote(sign_in, safe='')}/code", params={"machine": machine},
+                         retries=1)
+        return str((got or {}).get("code") or "")
+
+    def sign_in_secret(self, sign_in: str, name: str) -> dict:
+        """A new version of the sign-in's vault item: {id, item, version, seal_to: [{machine, key}]}."""
+        return self._call("POST", "/v1/node/secrets", json={"sign_in": sign_in, "name": name}, retries=1)
+
+    def sign_in_seals(self, secret: str, seals: dict[str, str]) -> dict:
+        return self._call("PUT", f"/v1/node/secrets/{quote(secret, safe='')}/seals",
+                          json={"seals": [{"machine": m, "sealed": v} for m, v in seals.items()]}, retries=1)
+
     def vault_names(self, prefix: str, machine: str) -> list[str]:
         """An extension's vault items this machine holds a seal for, under its prefix ("rota."), for its
         secret.list. Core answers only for an extension the node's last health report has installed."""

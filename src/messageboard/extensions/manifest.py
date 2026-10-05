@@ -207,6 +207,10 @@ class Credential(_Strict):
     value: str = Field(default=".+", description="a regular expression a pasted value must match")
     placeholder: str = Field(default="", max_length=80)
     needed: int = Field(default=1, ge=0, le=20, description="how many health asks for until there are")
+    sign_in: bool = Field(default=False, description="the extension can sign the person in itself (MB-216): the "
+                                                     "apps offer Sign in, the extension's `credentials.sign_in` gives "
+                                                     "a link, `credentials.code` takes the code the page shows and "
+                                                     "gives the value, and the node seals it into the vault")
 
     @field_validator("value")
     @classmethod

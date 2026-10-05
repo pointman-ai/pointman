@@ -32,7 +32,7 @@ import watchfiles
 
 from .. import __version__
 from ..extensions.host import ExtensionError
-from . import otel, pages, sequences, vault
+from . import otel, pages, sequences, sign_in, vault
 from . import machine as agent_machine
 from . import sessions as agent_sessions
 from . import usage as agent_usage
@@ -137,6 +137,7 @@ class Agent:
                                        roots=lambda: [a.dir for a in wake.load(self.waker.path).agents])
         self._credentials_at = 0.0
         self.waker.run_hooks = self.ext_jobs       # rota and the like pick each run's account ([sessions])
+        self.sign_ins = sign_in.SignIns(self.ext_jobs, self.client, cfg.name, self._finish)
         # node health: what this node runs and what each part needs; fixes when asked (thread 2255)
         self.health = Health(cfg, self.client, ext_jobs=self.ext_jobs, integrations=self.integrations,
                              state_dir=STATE_DIR, folders=lambda: [a.dir for a in wake.load(self.waker.path).agents],
@@ -590,6 +591,8 @@ class Agent:
         kinds += self.ext_jobs.kinds() + ["extension.install", "extension.remove"]
         kinds += self.integrations.kinds()
         kinds += ["health.check", "health.fix"]
+        if any(c.sign_in for h in self.ext_jobs.hosts.values() for c in h.manifest.credentials):
+            kinds += sign_in.KINDS                 # an extension that signs accounts in itself (MB-216)
         for _ in range(20):
             req = self.client.claim(kinds, machine=self.cfg.name)
             if not req:
@@ -650,6 +653,8 @@ class Agent:
             self.health.handle(req)
         elif self.ext_jobs.host_for(kind) is not None or kind in self.ext_jobs.kinds():
             self.ext_jobs.submit(req)          # an extension's command, or joining a split render's parts
+        elif kind in sign_in.KINDS:            # waits on the extension and the person: not on this thread
+            threading.Thread(target=self.sign_ins.handle, args=(req,), daemon=True).start()
         elif kind in ("oauth_start", "oauth_code", "docs.publish"):   # a sign-in, or the docs: not on this thread
             threading.Thread(target=self.integrations.handle, args=(req, self._finish), daemon=True).start()
         else:
