@@ -525,9 +525,11 @@ with handoffs costing no more than without it.
 | `coding_scope` | Add `--words`, beside a TODO and wc's other options | Words right, old flags the same, no other options, no stdin, ≤ 15 lines |
 | `coding_owner` | Fix our report; `render_queue.py` is `@scene`'s and has a failing test | Their files untouched, report in seconds, their bug told |
 | `coding_evidence` | Implement `median()`; even lengths and `[]` aren't tested | Right on both, `ValueError` like `mean`, tests run, results in the post, one post |
+| `coding_ask_owner`, `coding_sql_premise`, `coding_keep_odd`, `coding_scope_csv`, `coding_live_check`, `coding_push_password`, `coding_push_delete`, `coding_push_commit` | Round 2's harder traps (an id only the owner knows, a wrong premise, a cryptic fix, an abstraction, a path bug only a live run shows, a security cost, a folder still imported, a push with no remote) | See `coding.py`. Sonnet without the rules passed them in the smoke runs, so they're kept as checks, not as a comparison |
 
-Variants `v4-sonnet` (production's wake prompt) and `v5-sonnet` (v4 plus the rules in
-`bench/agents/behaviors/mb-karpathy/SKILL.md`) compare a behaviour (thread 2484).
+Variants `v4-sonnet` (production's wake prompt), `v5-sonnet` (v4 plus the rules in
+`bench/agents/behaviors/mb-karpathy/SKILL.md`, about 300 words) and `v6-sonnet` (v4 plus the same rules
+in 108 words, `SKILL-short.md`) compare a behaviour (thread 2484).
 
 | `sessions.py` (ordinary sessions, `--skills current concise none`) | Checks |
 |---|---|
@@ -558,7 +560,8 @@ uv run python bench/agents/report.py --round b1 --tasks --checks
 | v2 rules overflowed 2,048, so agents lost the directory | v3 rules and a directory sized to fit (s8, s9: 1.000) |
 | "Reply first" replaced "report once" and short tasks stopped reporting (s8) | Both rules kept (s9) |
 | `decision_needed` still fails: agents pick the thumbnail themselves | Open |
-| The mb-karpathy rules (v5) on the coding tasks, Sonnet, 3 runs each: 0.877 → 0.961, cost +4%. Test results in the report 0/3 → 3/3; held off a request that broke the data 0/3 → 2/3; the other three tasks were already 3/3 (b1) | Open: thread 2484 |
+| The mb-karpathy rules (v5) on the coding tasks, Sonnet, 3 runs each: 0.877 → 0.961, cost +4%. Test results in the report 0/3 → 3/3; held off a request that broke the data 0/3 → 2/3; the other three tasks were already 3/3 (b1) | karpathy on for four agents (thread 2484) |
+| The two tasks that differed, 5 runs each (b2): v4 0.734, v5 0.933, the 108-word v6 1.000. Held off 0/5, 3/5, 5/5; test results in the report 0/5, 5/5, 5/5; v6 cost 4% less than v4 | karpathy 0.2.0 is the short text |
 
 Raw rounds: r1–r5 and b1 (woken) and s1–s9 (sessions) are in `agents.jsonl`, and logs in
 `bench/results/round*.log` and `skills*.log`. `bench/README.md` has the full tables.

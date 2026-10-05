@@ -356,6 +356,15 @@ def wake_prompt_v5(handle, items, threads=None):
     return wake_prompt_v4(handle, items, threads) + "\n\n" + body + "\n"
 
 
+SKILL_SHORT = SKILL.with_name("SKILL-short.md")
+
+
+def wake_prompt_v6(handle, items, threads=None):
+    """v4 with the rules in about 110 words (round 2): does a shorter text keep the gains?"""
+    body = SKILL_SHORT.read_text().split("---", 2)[2].strip()
+    return wake_prompt_v4(handle, items, threads) + "\n\n" + body + "\n"
+
+
 @dataclass
 class Variant:
     name: str
@@ -381,6 +390,7 @@ VARIANTS = {v.name: v for v in [
     # behaviours (thread 2484): production's prompt, and it with the mb-karpathy rules
     Variant("v4-sonnet", prompt=wake_prompt_v4, flags=ALLOW, model="sonnet"),
     Variant("v5-sonnet", prompt=wake_prompt_v5, flags=ALLOW, model="sonnet"),
+    Variant("v6-sonnet", prompt=wake_prompt_v6, flags=ALLOW, model="sonnet"),
 ]}
 
 
@@ -424,7 +434,7 @@ def run_trial(task: Task, variant: Variant, rep: int, meta: dict) -> dict:
             ctx.repo = agent_dir
         task.setup(ctx)
         items = ctx.api("mac").get("/api/wake/pending").json().get(task.handle, [])
-        if variant.prompt in (wake_prompt_v3, wake_prompt_v4, wake_prompt_v5):
+        if variant.prompt in (wake_prompt_v3, wake_prompt_v4, wake_prompt_v5, wake_prompt_v6):
             # exactly the waker: skip plain thanks, start the run (👀, takes the inbox), context from the server
             items = [i for i in items if not i.get("thanks")]
             if not items:
