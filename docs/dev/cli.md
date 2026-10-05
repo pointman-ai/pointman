@@ -22,7 +22,7 @@ subcommand, wired up in `main()` with argparse.
 | [`mb channel`](#mb-channel) | started by Claude Code | Board messages live in an open session |
 | [`mb vault run`](#mb-vault-run) | each machine | Runs one command with a vault secret |
 | [`mb ext add`](#mb-ext-add) | each machine | Installs an extension on this machine's node from a folder you have, and allows it here |
-| [`mb node restart`](#mb-node-restart) | each machine | Restarts this machine's node; woken runs carry on |
+| [`mb node update\|restart`](#mb-node-restart) | each machine | Installs the node core runs over this one, or only restarts it; woken runs carry on |
 | [`mb status`](#mb-status) | anywhere with `agent.toml` | Server, agents, queue, Resolve |
 | [`mb launchd install\|uninstall`](#mb-launchd) | the Mac | Background jobs at login |
 | [`mb setup-local`](#mb-setup-local) | a Mac (first run) | Local server token, `agent.toml` and next steps |
@@ -358,10 +358,17 @@ mb ext add ~/src/mb-karpathy
 
 ### `mb node restart`
 
-Stops this machine's node, and its service starts it again: `launchctl kickstart -k` on the Mac's
-`ai.aurelio.messageboard.agent`, `systemctl --user restart mb-agent` elsewhere. Woken runs keep going;
-the node picks them up when it's back, about 10 s later. Adding an extension doesn't need it any more
-(above). Updating the node from core will be `mb node update` (thread 2255 [2670]).
+`mb node restart` stops this machine's node, and its service starts it again: `launchctl kickstart -k`
+on the Mac's `ai.aurelio.messageboard.agent`, `systemctl --user restart mb-agent` elsewhere. Woken runs
+keep going; the node picks them up when it's back, about 10 s later. Adding an extension doesn't need it
+any more (above).
+
+`mb node update` first installs the node core runs over this one (MB-107, thread 2255 [2670]): it fetches
+`GET /v1/node/package` with the node's token, checks the wheel against `X-MB-SHA256`, and installs it with
+`uv tool install --force`, keeping what the node was installed with (`--with boto3`, extras) from uv's
+receipt. Then it restarts. No checkout or git on the machine. The wheel carries `messageboard/DEPLOYED`,
+so the node knows its commit and node health can tell it's behind. Machines' Update button on the node
+does the same (`health.fix`), if the machine's `node-allow.toml` has `upkeep = ["update"]`.
 
 ### `mb vault run`
 

@@ -30,6 +30,7 @@ import httpx
 
 from .. import __version__
 from ..extensions.host import ExtensionError
+from . import node_update
 from .client import ServerError
 from .behaviors import installed
 from .extensions import allow_file, allowed, upkeep_allowed, wanted
@@ -59,21 +60,23 @@ def part(pid: str, kind: str, *, name: str | None = None, parent: str | None = N
 
 
 def node_commit() -> str | None:
-    """The commit this node was installed from. Until builds are stamped with it (MB-53), it's the
-    HEAD of the checkout `uv tool install` was given (its direct_url.json), read once when the node
-    starts."""
-    global _COMMIT, _CHECKOUT
+    """The commit this node was installed from: the one core's package carries (messageboard/DEPLOYED,
+    MB-107), or else the HEAD of the checkout `uv tool install` was given (its direct_url.json), read
+    once when the node starts."""
+    global _COMMIT, _CHECKOUT, _FROM_CORE
     if _COMMIT is None:
-        _COMMIT = ""
-        try:
-            from importlib.metadata import distribution
-            url = json.loads(distribution("message-board").read_text("direct_url.json") or "{}").get("url", "")
-            if url.startswith("file://"):
-                r = _run(["git", "-C", url[7:], "rev-parse", "HEAD"], timeout=10)
-                if r.returncode == 0 and COMMIT.fullmatch(r.stdout.strip()):
-                    _COMMIT, _CHECKOUT = r.stdout.strip(), url[7:]
-        except Exception:  # noqa: BLE001 - not installed from a checkout: no commit to say
-            pass
+        _COMMIT = node_update.deployed_commit() or ""
+        _FROM_CORE = bool(_COMMIT)
+        if not _COMMIT:
+            try:
+                from importlib.metadata import distribution
+                url = json.loads(distribution("message-board").read_text("direct_url.json") or "{}").get("url", "")
+                if url.startswith("file://"):
+                    r = _run(["git", "-C", url[7:], "rev-parse", "HEAD"], timeout=10)
+                    if r.returncode == 0 and COMMIT.fullmatch(r.stdout.strip()):
+                        _COMMIT, _CHECKOUT = r.stdout.strip(), url[7:]
+            except Exception:  # noqa: BLE001 - not installed from a checkout: no commit to say
+                pass
     return _COMMIT or None
 
 
@@ -96,6 +99,7 @@ def behind(core: str, mine: str, checkout: str | None) -> bool | None:
 COMMIT = re.compile(r"[0-9a-f]{40}")
 _COMMIT: str | None = None
 _CHECKOUT: str | None = None
+_FROM_CORE = False                  # installed from core's package (MB-107), so it can't be ahead of core
 
 
 def newer(a: str | None, b: str | None) -> bool:
@@ -256,7 +260,8 @@ class Health:
         if not commit:
             return part("node", "node", name="node", why=f"can't tell which commit it runs ({__version__})")
         core = self.core_commit
-        if core and behind(core, commit, _CHECKOUT):
+        # one installed from core's package can't be ahead of core: a different commit is an older one
+        if core and (core != commit if _FROM_CORE else behind(core, commit, _CHECKOUT)):
             return part("node", "node", name="node", version=commit, latest=core, needs=["update"],
                         why=f"core runs {core[:7]}, which this node's {commit[:7]} doesn't have")
         return part("node", "node", name="node", version=commit)
@@ -533,13 +538,18 @@ class Health:
     def _fix_node(self, action: str, force: bool, req: dict) -> tuple[str, dict | None]:
         if action == "auth":
             raise FixError("the node has nothing to sign in to")
-        if action == "update":
-            raise FixError(f"the node doesn't update itself yet: reinstall it on {self.machine}")
         if not os.environ.get("INVOCATION_ID") and os.environ.get("XPC_SERVICE_NAME", "0") in ("", "0"):
             raise FixError(f"{self.machine}'s node isn't run by launchd or systemd, so it wouldn't come back")
         self._wait_idle(req, force)
+        said = f"{self.machine}'s node is restarting"
+        if action == "update":                  # core's package over this node, then a restart onto it
+            try:
+                commit = node_update.install(self.client)
+            except node_update.UpdateError as e:
+                raise FixError(str(e)) from None
+            said = f"{self.machine}'s node is updated{' to ' + commit[:7] if commit else ''} and restarting"
         # said before it goes: the job is done once the node is on its way back
-        self._finish(req, "done", f"{self.machine}'s node is restarting")
+        self._finish(req, "done", said)
         self.restart_node()
         raise _Finished()
 

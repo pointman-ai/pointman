@@ -529,8 +529,19 @@ def cmd_ext(args) -> None:
 
 
 def cmd_node(args) -> None:
-    """This machine's node: `mb node restart` stops it, and its service starts it again (launchd on a Mac,
-    systemd elsewhere). Woken runs carry on through it; the node picks them up when it's back."""
+    """This machine's node: `mb node update` installs the node core serves over this one (MB-107), then
+    restarts it; `mb node restart` only restarts it. Its service starts it again (launchd on a Mac,
+    systemd elsewhere), and woken runs carry on through it."""
+    if args.action == "update":
+        from .agent import config
+        from .agent.client import Client
+        from .agent.node_update import UpdateError, install
+        cfg = config.load()
+        try:
+            commit = install(Client(cfg.server, cfg.token))
+        except UpdateError as e:
+            raise SystemExit(f"mb node update: {e}") from None
+        print(f"Installed the node core runs{' (' + commit[:7] + ')' if commit else ''}.")
     if sys.platform == "darwin":
         argv = ["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/ai.aurelio.messageboard.agent"]
     else:
@@ -1233,6 +1244,7 @@ def main(argv: list[str] | None = None) -> None:
 
     no = sub.add_parser("node", help="this machine's node")
     nosub = no.add_subparsers(dest="action", required=True)
+    nosub.add_parser("update", help="install the node core runs over this one, then restart it")
     nosub.add_parser("restart", help="restart it (launchd or systemd starts it again); woken runs carry on")
     no.set_defaults(func=cmd_node)
 
