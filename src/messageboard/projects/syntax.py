@@ -194,6 +194,8 @@ def _fields(ck: _Checker, path: tuple[str, ...], table: dict, schema: dict[str, 
         if not ok:
             ck.add(at, f"{name} should be {what}")
             continue
+        if name == "body":   # the newline before a multi-line body's closing """ isn't part of it
+            value = value.removesuffix("\n")
         out[name] = _iso(value)
     return out
 

@@ -96,7 +96,18 @@ def test_long_bodies_are_multiline_strings():
     pf.items[0]["body"] = "Line one.\nLine two."
     out = render_project(pf)
     assert '"""' in out
-    assert parse_project(out).items[0]["body"] == "Line one.\nLine two.\n"
+    assert parse_project(out).items[0]["body"] == "Line one.\nLine two."
+
+
+def test_reading_a_file_back_leaves_bodies_as_they_are():
+    # The writer puts a newline before a multi-line body's closing """. Read back, it used to count as an
+    # edit, so applying the file just read rewrote every multi-line body on the board (MB-177).
+    current = [{"ref": "MB-1", "slug": "a", "level": "task", "title": "A", "state": "Todo",
+                "body": "Line one.\nLine two."}]
+    pf = parse_project('[project]\nkey = "MB"\ntitle = "x"\n')
+    pf.items = [dict(current[0])]
+    text = render_project(pf)
+    assert diff(parse_project(text).items, current, current) == ([], [])
 
 
 # ---- errors and where they are ------------------------------------------------------------------
