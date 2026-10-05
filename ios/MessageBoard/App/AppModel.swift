@@ -342,7 +342,9 @@ final class AppModel {
                 liveUpdates = false
                 return                                   // a core without API v1
             } catch {
-                liveUpdates = false
+                // a failed request (a 429, a stalled connection) keeps live updates on while it retries:
+                // turning them off made the open thread reload every 4 s and the board every 10 s, more
+                // requests, more 429s (patchbay, thread 1018 [3055]). Screens poll every 60 s meanwhile.
                 try? await Task.sleep(for: .seconds(pause))
                 pause = min(pause * 2, 60)
             }
