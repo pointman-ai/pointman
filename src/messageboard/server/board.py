@@ -8,7 +8,7 @@ import re
 import sqlite3
 import time
 
-from . import charts, db, sessions
+from . import charts, db, otel, sessions
 
 # a handle right after ":" is a search filter written out (from:@scene), not a mention
 MENTION = re.compile(r"(?<![\w@/.:])@([a-z0-9][a-z0-9_-]{0,31})", re.IGNORECASE)
@@ -467,10 +467,12 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
         title = None
     if machine is None:
         machine = conn.execute("SELECT machine FROM members WHERE id = ?", (author_id,)).fetchone()["machine"]
+    # the trace it's posted in, so the run it wakes joins it (otel.py, MB-71): None with OTel off
     mid = conn.execute("""INSERT INTO messages (channel_id, author_id, thread_id, body, kind, meta, created_at, title,
-                                                machine)
-                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                       (channel_id, author_id, thread_id, body, kind, db.dumps(meta), t, title, machine)).fetchone()[0]
+                                                machine, traceparent)
+                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                       (channel_id, author_id, thread_id, body, kind, db.dumps(meta), t, title, machine,
+                        otel.traceparent())).fetchone()[0]
     for i, (asset_id, version_id) in enumerate(attachments):
         conn.execute("INSERT INTO message_attachments (message_id, position, asset_id, version_id) VALUES (?, ?, ?, ?)",
                      (mid, i, asset_id, version_id))
@@ -1000,7 +1002,8 @@ def wake_item(conn, row, why: str) -> dict | None:
             "root": root, "thanks": is_thanks(row["body"]),
             "title": (row["title"] if not row["thread_id"] else
                       conn.execute("SELECT title FROM messages WHERE id = ?", (root,)).fetchone()[0]),
-            "context": thread_context(conn, root, row["id"]) if row["thread_id"] else []}
+            "context": thread_context(conn, root, row["id"]) if row["thread_id"] else [],
+            "traceparent": row["traceparent"]}
 
 
 def pending_wakes(conn) -> dict[str, list[dict]]:

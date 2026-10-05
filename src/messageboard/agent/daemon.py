@@ -32,7 +32,7 @@ import watchfiles
 
 from .. import __version__
 from ..extensions.host import ExtensionError
-from . import pages, sequences, vault
+from . import otel, pages, sequences, vault
 from . import machine as agent_machine
 from . import sessions as agent_sessions
 from . import usage as agent_usage
@@ -1163,6 +1163,7 @@ class Agent:
                      self.cfg.server, self.cfg.name)
         self.requeue_stale()
         self.setup_secrets()
+        otel.setup(self.client, self.cfg.name)      # woken runs traced through core, when it passes it on (MB-71)
         threads = [threading.Thread(target=self.heartbeat_loop, daemon=True)]
         if self.cfg.dailies:
             threads += [threading.Thread(target=self.worker, args=("heavy", self.heavy), daemon=True),

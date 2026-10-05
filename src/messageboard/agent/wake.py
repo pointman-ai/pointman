@@ -30,6 +30,7 @@ from pathlib import Path
 from ..env import env
 from .client import Client, ServerError
 from .config import LOG_DIR
+from . import otel
 from .sessions import BOARD_NAMES, Finder, board_entry, board_of
 from .state import State
 
@@ -958,16 +959,22 @@ class Waker:
         make_prompt = PROMPTS.get(self.cfg.prompt, prompt_v4)
         # take only what the prompt carries: anything past it stays in the inbox for check_inbox
         through = max(i["id"] for i in items[:PROMPT_ITEMS])
+        # the run in the trace of the post that woke it, when core passes telemetry on (otel.py, MB-71)
+        span, traced = otel.run_started(agent.handle, root, trigger, self.machine)
         run = self.client._call("POST", "/v1/node/runs", json={
             "handle": agent.handle, "message_id": trigger["id"], "session_id": session_id,
             # v2+ prompts carry the messages themselves, so the agent needn't check_inbox for them
-            "taken_through": through if self.cfg.prompt != "v1" else None})
+            "taken_through": through if self.cfg.prompt != "v1" else None},
+            **({"headers": {"traceparent": traced}} if traced else {}))
+        otel.run_known(span, run["id"])
         self.state.set(f"wake_last:{agent.handle}", through)
         self._record_start(agent.handle)
         model = agent.model or (self.cfg.model if agent.type == "claude" else None)
         environ = dict(os.environ)
         environ["PATH"] = f"{Path.home() / '.local/bin'}:{environ.get('PATH', '/usr/bin:/bin')}"
         environ["MB_RUN_ID"] = str(run["id"])
+        if traced:
+            environ["TRACEPARENT"] = traced      # `mb mcp` sends it with the session's calls to core
         # runs are on each CLI's own login (the subscription), never an API key that happens to be set
         for var in API_KEY_VARS:
             environ.pop(var, None)
@@ -1343,6 +1350,7 @@ class Waker:
                 error: str | None = None) -> None:
         self.runs.pop(r.handle, None)
         self._persist()
+        otel.run_finished(r.run_id, status, error, cost)
         log.info("wake: @%s run %s %s%s", r.handle, r.run_id, status, f" ({error})" if error else "")
         try:
             done = self.client._call("PATCH", f"/v1/node/runs/{r.run_id}", json={

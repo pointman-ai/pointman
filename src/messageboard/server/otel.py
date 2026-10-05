@@ -14,21 +14,29 @@ With no endpoint it's off: nothing is set up, and the board's metrics below are 
 
 `start()` runs before core opens its first database connection, since the Postgres instrumentation
 only sees connections made after it; `instrument(app)` once the FastAPI app exists.
+
+Nodes (MB-71) send theirs through core, `POST /v1/node/otlp/v1/<signal>` with their own token, and
+core passes it on as it is with its own credentials: a machine never holds the Grafana key. A post
+keeps the trace it was made in (`messages.traceparent`), and a node's woken run joins that trace.
 """
 
 from __future__ import annotations
 
 import logging
 import os
+from urllib.parse import unquote
 
 from opentelemetry import metrics, trace
 
 log = logging.getLogger(__name__)
 
 SERVICE = "pointman-core"
-QUIET = "api/health,v1/health"          # the health checks every few seconds: no spans for them
+# the health checks every few seconds, and nodes' telemetry passing through: no spans for them
+QUIET = "api/health,v1/health,v1/node/otlp"
+SIGNALS = ("traces", "metrics", "logs")
 
 _on = False
+_transport = None                       # tests: where forward() sends, instead of the network
 meter = metrics.get_meter("pointman.core")
 # the board's own metrics: no-ops until start() installs a meter provider (the API's proxies follow it)
 stream_connections = meter.create_up_down_counter(
@@ -108,3 +116,53 @@ def stream_call(client: str, method: str, status: int, seconds: float) -> None:
 def woke(agent: str, seconds: float) -> None:
     if seconds >= 0:
         wake_latency.record(seconds, {"agent": agent})
+
+
+def traceparent() -> str | None:
+    """The W3C traceparent of the span now, when it's sampled (a post keeps it); None with OTel off."""
+    if not _on:
+        return None
+    ctx = trace.get_current_span().get_span_context()
+    if not ctx.is_valid or not ctx.trace_flags.sampled:
+        return None
+    return f"00-{ctx.trace_id:032x}-{ctx.span_id:016x}-{int(ctx.trace_flags):02x}"
+
+
+def destination(signal: str) -> tuple[str, dict[str, str]] | None:
+    """Where core sends a signal and the headers it sends with it, from OTEL_* as the exporters read
+    them (a signal's own endpoint, else the shared one + /v1/<signal>); None when it sends nowhere."""
+    if not _on:
+        return None
+    url = os.environ.get(f"OTEL_EXPORTER_OTLP_{signal.upper()}_ENDPOINT")
+    if not url and (base := os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")):
+        url = base.rstrip("/") + f"/v1/{signal}"
+    if not url:
+        return None
+    raw = os.environ.get(f"OTEL_EXPORTER_OTLP_{signal.upper()}_HEADERS") or os.environ.get("OTEL_EXPORTER_OTLP_HEADERS") or ""
+    headers = {}
+    for part in raw.split(","):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            headers[unquote(k.strip())] = unquote(v.strip())
+    return url, headers
+
+
+async def forward(signal: str, body: bytes, content_type: str | None, encoding: str | None) -> int:
+    """A node's export, passed on as it is to where core sends its own. Returns the status to give it."""
+    import httpx
+    from opentelemetry.instrumentation.utils import suppress_instrumentation
+
+    to = destination(signal)
+    if to is None:
+        return 404
+    url, headers = to
+    headers = {**headers, "Content-Type": content_type or "application/x-protobuf",
+               **({"Content-Encoding": encoding} if encoding else {})}
+    try:
+        with suppress_instrumentation():      # no span about passing spans on
+            async with httpx.AsyncClient(timeout=30, transport=_transport) as http:
+                r = await http.post(url, content=body, headers=headers)
+    except httpx.HTTPError as e:
+        log.warning("otel: a node's %s weren't passed on: %s", signal, e)
+        return 502
+    return 200 if r.status_code < 300 else (r.status_code if r.status_code in (400, 413, 429) else 502)

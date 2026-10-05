@@ -9,10 +9,10 @@ import sqlite3
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 
 from ...env import env
-from .. import audit, github_evidence, node_binding, node_health, sessions
+from .. import audit, github_evidence, node_binding, node_health, otel, sessions
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, iso, workspace
 from .conversations import actor
@@ -128,6 +128,31 @@ def node_package(p=Depends(node)):
     version = github_evidence.deployed_commit() or path.name.split("-")[1]
     return FileResponse(path, media_type="application/octet-stream", filename=path.name,
                         headers={"X-MB-SHA256": sha, "X-MB-Version": version})
+
+
+@router.get("/node/otlp", include_in_schema=False)
+def node_otlp(p=Depends(node)) -> dict:
+    """Whether core passes nodes' telemetry on (MB-71): a node sends its own only when it does."""
+    return {"on": otel.destination("traces") is not None}
+
+
+OTLP_MAX = 8 << 20
+
+
+@router.post("/node/otlp/v1/{signal}", include_in_schema=False)
+async def node_otlp_send(signal: str, request: Request, p=Depends(node)):
+    """A node's traces, metrics or logs over OTLP/HTTP (MB-71), passed on as they are to where core
+    sends its own, with core's credentials: nodes never hold the Grafana key."""
+    if signal not in otel.SIGNALS:
+        raise ApiError(404, "not_found", f"OTLP signals are {', '.join(otel.SIGNALS)}")
+    body = await request.body()
+    if len(body) > OTLP_MAX:
+        raise ApiError(413, "too_large", f"at most {OTLP_MAX >> 20} MB at once")
+    status = await otel.forward(signal, body, request.headers.get("content-type"),
+                                request.headers.get("content-encoding"))
+    if status == 404:
+        raise ApiError(404, "not_found", "core isn't sending telemetry anywhere")
+    return Response(status_code=status)
 
 
 @router.get("/workspaces/{ws}/health", response_model=list[NodeHealthOut], tags=["machines"])

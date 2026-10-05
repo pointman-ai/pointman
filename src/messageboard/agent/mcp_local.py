@@ -94,6 +94,8 @@ class LocalMCP:
             headers["X-MB-Machine"] = self.machine
         if self.node:
             headers["X-MB-Node"] = self.node
+        if tp := os.environ.get("TRACEPARENT"):
+            headers["traceparent"] = tp              # a woken run's trace (agent/otel.py, MB-71)
         body = {"jsonrpc": "2.0", "id": next(self.ids), "method": method, "params": params or {}}
         last: Exception | None = None
         for attempt in range(tries):

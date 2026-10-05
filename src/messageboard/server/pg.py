@@ -500,8 +500,10 @@ CREATE TABLE IF NOT EXISTS messages (
     title text,
     last_post_id bigint,
     updated_at double precision,
-    machine text
+    machine text,
+    traceparent text
 );
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS traceparent text;   -- the trace it was posted in (otel.py, MB-71)
 CREATE INDEX IF NOT EXISTS messages_channel ON messages(channel_id, id);
 CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id, id);
 CREATE INDEX IF NOT EXISTS messages_threads ON messages(channel_id, last_post_id) WHERE thread_id IS NULL;
