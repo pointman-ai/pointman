@@ -426,7 +426,7 @@ struct ThemeLink: View {
                 Section {
                     BackdropPicker()
                 } footer: {
-                    Text("Each theme has a scene of its own, behind Today's rings, like Oura's.")
+                    Text("Each theme has a scene of its own, behind Today's rings.")
                 }
             }
             .navigationTitle("Theme")
