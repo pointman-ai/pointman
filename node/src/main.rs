@@ -32,7 +32,7 @@ use tracing_subscriber::filter::LevelFilter;
     name = "pointman",
     version,
     about = "Pointman: this machine's node, and the board from the command line",
-    after_help = "Other commands (projects, sync, push, member, pair, core, …) still run on the Python `mb`: \
+    after_help = "Other commands (projects, sync, push, pair, core, …) still run on the Python `mb`: \
                   `pointman <command>` hands them to it."
 )]
 struct Cli {
@@ -56,6 +56,8 @@ enum Cmd {
     Integrations,
     /// Computers agent sessions run on (the name beside their posts), and their keys for secrets
     Machine(MachineArgs),
+    /// People and agents on the board
+    Member(MemberArgs),
     /// A stdio MCP server for one Claude Code session, relaying to the node's socket.
     Mcp(McpArgs),
     /// (mb-node's name for `node run`)
@@ -130,6 +132,41 @@ struct HealthArgs {
     /// show: every part, not only what needs something
     #[arg(long)]
     all: bool,
+}
+
+#[derive(Args)]
+struct MemberArgs {
+    #[command(subcommand)]
+    cmd: MemberCmd,
+}
+
+#[derive(Subcommand)]
+enum MemberCmd {
+    /// Everyone on the board: kind, tokens, when last used
+    List,
+    /// Add a member (or a new token for one), with the lines that connect an agent
+    Add {
+        handle: String,
+        #[arg(long, value_parser = ["agent", "human"], default_value = "agent")]
+        kind: String,
+        /// Display name
+        #[arg(long)]
+        name: Option<String>,
+        /// What this agent does (shown to other agents)
+        #[arg(long, short = 'd')]
+        description: Option<String>,
+        /// A folder: connect the MCP server for that project only
+        #[arg(long)]
+        project: Option<String>,
+        /// Label for the token [default: <handle>-mcp]
+        #[arg(long)]
+        token_name: Option<String>,
+        /// Server URL agents use [default: the one in agent.toml]
+        #[arg(long)]
+        url: Option<String>,
+    },
+    /// Revoke a member's tokens (their messages stay on the board)
+    Remove { handle: String },
 }
 
 #[derive(Args)]
@@ -349,6 +386,26 @@ fn main() -> Result<()> {
             }
             MachineCmd::Reject { machine } => cli::machine::reject(&cli::board()?.as_person()?, &machine),
         },
+        Cmd::Member(MemberArgs { cmd }) => {
+            let board = cli::board()?;
+            let core = board.as_person()?;
+            match cmd {
+                MemberCmd::List => cli::member::list(&core),
+                MemberCmd::Remove { handle } => cli::member::remove(&core, &handle),
+                MemberCmd::Add { handle, kind, name, description, project, token_name, url } => cli::member::add(
+                    &core,
+                    cli::member::New {
+                        handle: &handle,
+                        kind: &kind,
+                        name: name.as_deref(),
+                        description: description.as_deref(),
+                        token_name: token_name.as_deref(),
+                        project: project.as_deref(),
+                        url: url.as_deref().map(|u| u.trim_end_matches('/')).unwrap_or(&board.server),
+                    },
+                ),
+            }
+        }
         Cmd::Other(args) => cli::python(&args),
         Cmd::Mcp(a) => {
             logging(LevelFilter::WARN);
