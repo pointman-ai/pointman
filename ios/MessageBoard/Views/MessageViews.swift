@@ -28,7 +28,7 @@ struct Avatar: View {
             if member?.isAgent == true && member?.handle != "mac" {
                 Image(systemName: member?.isSession == true ? "terminal.fill" : "sparkles")
                     .font(.system(size: size * 0.28, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Tone.ink)
                     .padding(size * 0.07)
                     .background(Color.accentColor, in: Circle())
                     .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 1.5))
@@ -194,7 +194,7 @@ struct MessageRow: View {
         .padding(.horizontal, 12)
         .padding(.top, showHeader ? Space.m : Space.xs)   // 8 between one person's posts, 16 between people
         .padding(.bottom, Space.xs)
-        .background(highlighted ? Color.accentColor.opacity(0.08) : Color.clear)
+        .background(highlighted ? Tone.highlight.opacity(0.08) : Color.clear)
         .offset(x: swipe)
         .background(alignment: .leading) {             // revealed as you swipe right: reply
             if swipe > 0 {
