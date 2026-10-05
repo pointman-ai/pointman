@@ -195,6 +195,8 @@ def test_an_agent_opened_by_hand_goes_through_the_node(node, tmp_path, monkeypat
                                              path=cfg)
     assert where == folder and missing == ["careful"]
     assert argv[:3] == ["/opt/homebrew/bin/claude", "--name", "@scene"]
+    tools = argv[argv.index("--allowedTools") + 1:]
+    assert tools[:3] == ["mcp__message-board", "Bash(pointman:*)", "Bash(mb:*)"]     # the CLI too ([3138])
     session = argv[argv.index("--session-id") + 1]
     guidance = argv[argv.index("--append-system-prompt") + 1]
     assert guidance.startswith("# How to work") and "mb-karpathy" not in guidance        # no frontmatter

@@ -224,6 +224,13 @@ def test_thanks_in_a_thread_doesnt_start_a_session(world):
     settle(waker)
 
 
+def test_the_cli_is_allowed_whatever_wake_toml_says():
+    """James, thread 2318 [3138]: a session the node starts may run `pointman` (and `mb`), every command,
+    with no prompt, even with a wake.toml that lists its own allowed tools or none."""
+    assert wake.session_tools([]) == ["Bash(pointman:*)", "Bash(mb:*)"]
+    assert wake.session_tools(["Read", "Bash(mb:*)"]) == ["Read", "Bash(mb:*)", "Bash(pointman:*)"]
+
+
 def test_woken_sessions_get_the_messages_and_the_board_tools(world):
     http, james, waker, tmp = world["http"], world["james"], world["waker"], world["tmp"]
     ch = general(http, james)
@@ -233,7 +240,8 @@ def test_woken_sessions_get_the_messages_and_the_board_tools(world):
     waker.tick()
     settle(waker)
     call = (tmp / "calls.log").read_text().splitlines()[0]
-    assert "--allowedTools mcp__message-board" in call
+    # the board's tools, and Pointman's own CLI, every command (James, thread 2318 [3138])
+    assert "--allowedTools mcp__message-board Bash(pointman:*) Bash(mb:*)" in call
     # the prompt carries the thread so far and says exactly how to reply
     assert "Loft v3 is up" in call and f"post_message(thread_id={root['id']}" in call and "leave the @ off" in call
     # and the waker took the message from the agent's inbox for it

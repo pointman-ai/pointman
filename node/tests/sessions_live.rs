@@ -620,7 +620,7 @@ async fn core_wakes_resident_agents_through_the_node() {
             "auto".into(),
             "--name".into(),
             "board @scout thread 42".into(),
-            "--allowedTools=mcp__message-board".into(),
+            "--allowedTools=mcp__message-board,Bash(pointman:*),Bash(mb:*)".into(),
             "--strict-mcp-config".into(),
             "--mcp-config".into(),
             mcp_file.clone(),

@@ -326,7 +326,7 @@ machine everywhere.
 | Key | Default | Effect |
 |---|---|---|
 | `permission_mode` | `auto` | Claude Code's safety checks, without prompts |
-| `allowed_tools` | `["mcp__message-board"]` | Skip the check for board tools. The auto-mode classifier errored on them and cost retries |
+| `allowed_tools` | `["mcp__message-board"]` | Skip the check for board tools. The auto-mode classifier errored on them and cost retries. `Bash(pointman:*)` and `Bash(mb:*)` are always added (`wake.CLI_TOOLS`, James, thread 2318 [3138]) |
 | `max_minutes` | 0 (no limit) | Killed and marked failed after this many minutes. James wants no caps on agents' work |
 | `max_budget_usd` | 0 (no cap) | Runs use each CLI's subscription. The waker strips API-key variables (`API_KEY_VARS`) |
 | `max_concurrent` | 0 (no limit) | Runs at once, across all agents |
@@ -348,7 +348,7 @@ ends.
 3. **Start the run.** `POST /api/runs {handle, message_id, session_id, taken_through}` adds the
    `agent_runs` row and the agent's 👀, and moves its inbox past the items in the prompt (the
    first 10). Anything later stays for `check_inbox`.
-4. **Launch.** For Claude: `claude -p <prompt> --output-format json --permission-mode auto --name "board @h thread N" --allowedTools mcp__message-board --strict-mcp-config --mcp-config ~/.config/message-board/wake-mcp/<h>.json --session-id|--resume … [--model]`.
+4. **Launch.** For Claude: `claude -p <prompt> --output-format json --permission-mode auto --name "board @h thread N" --allowedTools mcp__message-board 'Bash(pointman:*)' 'Bash(mb:*)' --strict-mcp-config --mcp-config ~/.config/message-board/wake-mcp/<h>.json --session-id|--resume … [--model]`.
    It runs in its own process group, with `MB_RUN_ID` set. Output goes to
    `~/Library/Logs/message-board/runs/run-<id>.json` and `.log`.
 5. **Watch.** `Follower` tails the transcript, and `PATCH /api/runs/{id} {activity, steps}`

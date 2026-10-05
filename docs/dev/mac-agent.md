@@ -414,7 +414,7 @@ headless CLI session as that agent in its folder.
 | `max_runs_per_hour` | 12 | Per agent; stops agents waking each other in a loop |
 | `model` | `""` | Default `--model` for Claude agents |
 | `prompt` | `v4` | Wake prompt version (`PROMPTS`) |
-| `allowed_tools` | `["mcp__message-board"]` | `--allowedTools`: the board's tools skip the permission check |
+| `allowed_tools` | `["mcp__message-board"]` | `--allowedTools`: the board's tools skip the permission check. Pointman's CLI (`Bash(pointman:*)`, `Bash(mb:*)`) is always added, whatever this says |
 | `[[agents]]` `handle`, `dir` | — | The agent and its folder |
 | `[[agents]]` `model` | — | Per-agent model |
 | `[[agents]]` `mcp` | `board` | `board`: only the board and the project's own servers; `all`: everything |

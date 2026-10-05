@@ -86,6 +86,17 @@ def read_token(handle: str) -> str | None:
         return None
 
 
+# Pointman's own command line, which every Claude Code session the node starts may run with no
+# prompt, whatever wake.toml's allowed_tools says (James, thread 2318 [3138]): `pointman` and its old
+# name `mb`, every command, `vault run` included
+CLI_TOOLS = ("Bash(pointman:*)", "Bash(mb:*)")
+
+
+def session_tools(configured: list[str]) -> list[str]:
+    """--allowedTools for a session the node starts: wake.toml's, then Pointman's CLI."""
+    return list(dict.fromkeys([*configured, *CLI_TOOLS]))
+
+
 @dataclass
 class WakeConfig:
     claude: str = ""
@@ -485,7 +496,8 @@ def open_command(handle: str, *, machine: str | None, extensions_dir: str | Path
     guidance, missing, read = behaviors.add("", agent.behaviors if wanted is None else wanted, client="claude",
                                             extensions_dir=extensions_dir)
     session_id = str(uuid.uuid4())
-    argv = [cfg.claude, "--name", f"@{handle}", "--session-id", session_id]
+    argv = [cfg.claude, "--name", f"@{handle}", "--session-id", session_id,
+            "--allowedTools", *session_tools(cfg.allowed_tools)]
     via = cfg.board_mcp
     local = via in ("local", "node")
     mcp = board_mcp_config(agent, session_id=session_id, machine=machine, local=local, via=via,
@@ -1016,8 +1028,7 @@ class Waker:
                    "--permission-mode", self.cfg.permission_mode, "--name", f"board @{agent.handle} thread {root}"]
             if self.cfg.max_budget_usd > 0:
                 cmd += ["--max-budget-usd", str(self.cfg.max_budget_usd)]
-            if self.cfg.allowed_tools:
-                cmd += ["--allowedTools", *self.cfg.allowed_tools]
+            cmd += ["--allowedTools", *session_tools(self.cfg.allowed_tools)]
             via = self.cfg.board_mcp
             local = via in ("local", "node")
             granted = run.get("mcp_servers") if isinstance(run.get("mcp_servers"), list) else agent.mcp_servers
@@ -1076,8 +1087,7 @@ class Waker:
                     # compaction (MB-94); a resumed one ignores --append-system-prompt, so its prompt has them
                     argv[1] = plain
                     argv += ["--append-system-prompt", guidance]
-                if self.cfg.allowed_tools:
-                    argv += ["--allowedTools", *self.cfg.allowed_tools]
+                argv += ["--allowedTools", *session_tools(self.cfg.allowed_tools)]
                 if agent.mcp != "all" and (mcp := board_mcp_config(agent, session_id=session_id, machine=self.machine,
                                                                     local=True, via="node")):
                     argv += ["--strict-mcp-config", "--mcp-config", str(mcp)]
