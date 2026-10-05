@@ -141,6 +141,8 @@ def spawn(conn, spawner_id: int, name: str, kind: str, *, machine: str | None = 
         if match is None:
             raise SpawnError(f"no machine called {machine!r} (known: {', '.join(known)})")
         machine = match
+    elif existing is not None and existing["spawned_machine"] in known:
+        machine = existing["spawned_machine"]       # brought back: where its files are (editor, 1018 [2452])
     else:
         machine = known[0]
     folder = (folder or "").strip() or f"~/agents/{handle}"

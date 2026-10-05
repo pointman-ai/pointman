@@ -350,3 +350,20 @@ def test_a_despawned_agent_comes_back_under_its_name(world):
     call(c, scene, "post_message", thread_id=tid, text="/despawn thumbs")
     r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex"}, headers=james)
     assert r.status_code == 200 and r.json()["body"].startswith("⏳ Bringing **thumbs** back")
+
+
+def test_a_revived_agent_goes_back_to_its_own_machine(world):
+    """editor, thread 1018 [2452]: brought back with no machine named, @thumbs went to the machine seen
+    last (nixos), where none of its files are; it goes back to its own."""
+    c, james, tid = world["c"], world["james"], world["tid"]
+    mac = world["agent"]()
+    c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex studio"}, headers=james)
+    mac.poll_requests()
+    c.post(f"/api/threads/{tid}/posts", json={"body": "/despawn thumbs"}, headers=james)
+    mac.poll_requests()
+    c.post("/api/agent/sessions", headers=world["mac"], json={"machine": "nixos", "sessions": [
+        {"session_id": "S9", "name": "y", "cwd": "/tmp", "status": "idle", "pid": 2}]})       # seen last
+    r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex"}, headers=james)
+    assert r.status_code == 200 and r.json()["meta"]["spawn"]["machine"] == "studio"
+    r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn other codex"}, headers=james)
+    assert r.json()["meta"]["spawn"]["machine"] == "nixos"                  # a new one: the machine seen last
