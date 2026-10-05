@@ -2413,6 +2413,10 @@ extension Components {
             internal var slug: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ItemChanges/sprint`.
             internal var sprint: Swift.String?
+            /// YYYY-MM-DD: when work is planned to begin
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/start`.
+            internal var start: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ItemChanges/target`.
             internal var target: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ItemChanges/team`.
@@ -2468,6 +2472,7 @@ extension Components {
             ///   - reviewers:
             ///   - slug:
             ///   - sprint:
+            ///   - start: YYYY-MM-DD: when work is planned to begin
             ///   - target:
             ///   - team:
             ///   - title:
@@ -2498,6 +2503,7 @@ extension Components {
                 reviewers: [Swift.String]? = nil,
                 slug: Swift.String? = nil,
                 sprint: Swift.String? = nil,
+                start: Swift.String? = nil,
                 target: Swift.String? = nil,
                 team: Swift.String? = nil,
                 title: Swift.String? = nil,
@@ -2528,6 +2534,7 @@ extension Components {
                 self.reviewers = reviewers
                 self.slug = slug
                 self.sprint = sprint
+                self.start = start
                 self.target = target
                 self.team = team
                 self.title = title
@@ -2559,6 +2566,7 @@ extension Components {
                 case reviewers
                 case slug
                 case sprint
+                case start
                 case target
                 case team
                 case title
@@ -2587,6 +2595,8 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ItemOut/channel`.
             internal var channel: Swift.String?
+            /// when it actually finished (done or dropped)
+            ///
             /// - Remark: Generated from `#/components/schemas/ItemOut/closed_at`.
             internal var closedAt: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ItemOut/created_at`.
@@ -2707,8 +2717,18 @@ extension Components {
             internal var slug: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ItemOut/sprint`.
             internal var sprint: Swift.String?
+            /// when work is planned to begin (YYYY-MM-DD): a Gantt bar's left end
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/start`.
+            internal var start: Swift.String?
+            /// when work on it actually began: its first move to active, review or done that wasn't undone (or when it was made, if it was made active or in review)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/started_at`.
+            internal var startedAt: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ItemOut/state`.
             internal var state: Swift.String
+            /// when it's planned to finish (YYYY-MM-DD)
+            ///
             /// - Remark: Generated from `#/components/schemas/ItemOut/target`.
             internal var target: Swift.String?
             /// a project's team
@@ -2763,7 +2783,7 @@ extension Components {
             ///   - body:
             ///   - category: triage | backlog | todo | active | review | done | dropped
             ///   - channel: a project's: where its items' threads go (else #projects)
-            ///   - closedAt:
+            ///   - closedAt: when it actually finished (done or dropped)
             ///   - createdAt:
             ///   - deadline:
             ///   - doers:
@@ -2795,8 +2815,10 @@ extension Components {
             ///   - revision: send it back as If-Match when you change it
             ///   - slug: its name in its file
             ///   - sprint:
+            ///   - start: when work is planned to begin (YYYY-MM-DD): a Gantt bar's left end
+            ///   - startedAt: when work on it actually began: its first move to active, review or done that wasn't undone (or when it was made, if it was made active or in review)
             ///   - state:
-            ///   - target:
+            ///   - target: when it's planned to finish (YYYY-MM-DD)
             ///   - team: a project's team
             ///   - thread: its own thread, once someone opens it (POST …/items/{item}/thread)
             ///   - title:
@@ -2842,6 +2864,8 @@ extension Components {
                 revision: Swift.Int,
                 slug: Swift.String? = nil,
                 sprint: Swift.String? = nil,
+                start: Swift.String? = nil,
+                startedAt: Swift.String? = nil,
                 state: Swift.String,
                 target: Swift.String? = nil,
                 team: Swift.String? = nil,
@@ -2889,6 +2913,8 @@ extension Components {
                 self.revision = revision
                 self.slug = slug
                 self.sprint = sprint
+                self.start = start
+                self.startedAt = startedAt
                 self.state = state
                 self.target = target
                 self.team = team
@@ -2937,6 +2963,8 @@ extension Components {
                 case revision
                 case slug
                 case sprint
+                case start
+                case startedAt = "started_at"
                 case state
                 case target
                 case team
@@ -3819,7 +3847,7 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/NeedsYouItem`.
         internal struct NeedsYouItem: Codable, Hashable, Sendable {
-            /// decision | question
+            /// decision | question | request (an agent asking you to do something)
             ///
             /// - Remark: Generated from `#/components/schemas/NeedsYouItem/kind`.
             internal var kind: Swift.String
@@ -3830,7 +3858,7 @@ extension Components {
             /// Creates a new `NeedsYouItem`.
             ///
             /// - Parameters:
-            ///   - kind: decision | question
+            ///   - kind: decision | question | request (an agent asking you to do something)
             ///   - post:
             ///   - thread:
             internal init(
@@ -3995,6 +4023,10 @@ extension Components {
             internal var slug: Swift.String?
             /// - Remark: Generated from `#/components/schemas/NewItem/sprint`.
             internal var sprint: Swift.String?
+            /// YYYY-MM-DD: when work is planned to begin
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewItem/start`.
+            internal var start: Swift.String?
             /// default: the kind's backlog state
             ///
             /// - Remark: Generated from `#/components/schemas/NewItem/state`.
@@ -4054,6 +4086,7 @@ extension Components {
             ///   - reviewers:
             ///   - slug:
             ///   - sprint:
+            ///   - start: YYYY-MM-DD: when work is planned to begin
             ///   - state: default: the kind's backlog state
             ///   - target:
             ///   - team:
@@ -4085,6 +4118,7 @@ extension Components {
                 reviewers: [Swift.String]? = nil,
                 slug: Swift.String? = nil,
                 sprint: Swift.String? = nil,
+                start: Swift.String? = nil,
                 state: Swift.String? = nil,
                 target: Swift.String? = nil,
                 team: Swift.String? = nil,
@@ -4116,6 +4150,7 @@ extension Components {
                 self.reviewers = reviewers
                 self.slug = slug
                 self.sprint = sprint
+                self.start = start
                 self.state = state
                 self.target = target
                 self.team = team
@@ -4148,6 +4183,7 @@ extension Components {
                 case reviewers
                 case slug
                 case sprint
+                case start
                 case state
                 case target
                 case team
@@ -6953,6 +6989,84 @@ extension Components {
                 case id
                 case path
                 case paused
+            }
+        }
+        /// One event behind a panel's point (agent_log.py): for "agents", an agent that joined (a session
+        /// registering itself, `mb member add`), was spawned, despawned or renamed.
+        ///
+        /// - Remark: Generated from `#/components/schemas/TelemetryEventOut`.
+        internal struct TelemetryEventOut: Codable, Hashable, Sendable {
+            /// its handle
+            ///
+            /// - Remark: Generated from `#/components/schemas/TelemetryEventOut/agent`.
+            internal var agent: Swift.String
+            /// - Remark: Generated from `#/components/schemas/TelemetryEventOut/at`.
+            internal var at: Swift.String
+            /// who brought it in, or renamed it (handle)
+            ///
+            /// - Remark: Generated from `#/components/schemas/TelemetryEventOut/by`.
+            internal var by: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TelemetryEventOut/folder`.
+            internal var folder: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TelemetryEventOut/how`.
+            internal var how: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TelemetryEventOut/machine`.
+            internal var machine: Swift.String?
+            /// renamed: its handle before
+            ///
+            /// - Remark: Generated from `#/components/schemas/TelemetryEventOut/old`.
+            internal var old: Swift.String?
+            /// where it was spawned
+            ///
+            /// - Remark: Generated from `#/components/schemas/TelemetryEventOut/thread`.
+            internal var thread: Swift.String?
+            /// joined | spawned | despawned | renamed
+            ///
+            /// - Remark: Generated from `#/components/schemas/TelemetryEventOut/what`.
+            internal var what: Swift.String
+            /// Creates a new `TelemetryEventOut`.
+            ///
+            /// - Parameters:
+            ///   - agent: its handle
+            ///   - at:
+            ///   - by: who brought it in, or renamed it (handle)
+            ///   - folder:
+            ///   - how:
+            ///   - machine:
+            ///   - old: renamed: its handle before
+            ///   - thread: where it was spawned
+            ///   - what: joined | spawned | despawned | renamed
+            internal init(
+                agent: Swift.String,
+                at: Swift.String,
+                by: Swift.String? = nil,
+                folder: Swift.String? = nil,
+                how: Swift.String? = nil,
+                machine: Swift.String? = nil,
+                old: Swift.String? = nil,
+                thread: Swift.String? = nil,
+                what: Swift.String
+            ) {
+                self.agent = agent
+                self.at = at
+                self.by = by
+                self.folder = folder
+                self.how = how
+                self.machine = machine
+                self.old = old
+                self.thread = thread
+                self.what = what
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agent
+                case at
+                case by
+                case folder
+                case how
+                case machine
+                case old
+                case thread
+                case what
             }
         }
         /// - Remark: Generated from `#/components/schemas/ThreadChanges`.

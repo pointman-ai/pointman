@@ -861,6 +861,14 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/telemetry`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/telemetry/get(getTelemetry)`.
     func getTelemetry(_ input: Operations.GetTelemetry.Input) async throws -> Operations.GetTelemetry.Output
+    /// Telemetry Events
+    ///
+    /// The events behind a telemetry panel's points (its `drill`): from day `from` to day `to`, in
+    /// your time zone, newest first.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/telemetry/events`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/telemetry/events/get(telemetryEvents)`.
+    func telemetryEvents(_ input: Operations.TelemetryEvents.Input) async throws -> Operations.TelemetryEvents.Output
     /// Set Layout
     ///
     /// Which panels the telemetry board shows, at what size, in what order ([] for the default).
@@ -2775,6 +2783,24 @@ extension APIProtocol {
         headers: Operations.GetTelemetry.Input.Headers = .init()
     ) async throws -> Operations.GetTelemetry.Output {
         try await getTelemetry(Operations.GetTelemetry.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Telemetry Events
+    ///
+    /// The events behind a telemetry panel's points (its `drill`): from day `from` to day `to`, in
+    /// your time zone, newest first.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/telemetry/events`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/telemetry/events/get(telemetryEvents)`.
+    internal func telemetryEvents(
+        path: Operations.TelemetryEvents.Input.Path,
+        query: Operations.TelemetryEvents.Input.Query,
+        headers: Operations.TelemetryEvents.Input.Headers = .init()
+    ) async throws -> Operations.TelemetryEvents.Output {
+        try await telemetryEvents(Operations.TelemetryEvents.Input(
             path: path,
             query: query,
             headers: headers
