@@ -103,7 +103,7 @@ class Board:
 
     def report_health(self, machine, parts):
         self.reports.append((machine, parts))
-        return {}
+        return dict(getattr(self, "reply", {}))
 
     def update_request(self, rid, **fields):
         self.updates.append(fields)
@@ -564,3 +564,34 @@ def test_the_extension_made_for_a_moved_server_signs_in_and_calls(tmp_path):
             assert tools["signed_in"] and tools["tools"]
         finally:
             host.stop()
+
+
+def test_a_node_kept_up_to_date_updates_on_its_own_when_idle(node, monkeypatch):
+    """MB-52: with "keep up to date" on for the node (core says, from the apps) and updates allowed on
+    the machine, what's behind is updated without anyone asking, while nothing is going on."""
+    restarted = []
+    node.restart_node = lambda: restarted.append(True)
+    monkeypatch.setenv("XPC_SERVICE_NAME", "ai.aurelio.messageboard.agent")
+    monkeypatch.setattr(health.node_update, "install", lambda client: "c" * 40)
+    monkeypatch.setattr(health, "_FROM_CORE", True)          # installed from core's package
+    parts = node.report()
+    assert node.keep_current(parts) == []                    # off unless core says it's on
+    node.board.reply = {"keep_up_to_date": True, "commit": "b" * 40}
+    node.report()
+    assert node.keep_up_to_date and node.core_commit == "b" * 40
+    parts = node.check()                                     # the node is behind core now too
+
+    busy = ["a run"]
+    node.busy = lambda: busy[0]
+    assert node.keep_current(parts) == []                    # never while something's going on
+    monkeypatch.setattr(health, "upkeep_allowed", lambda: ["restart"])
+    busy[0] = ""
+    assert node.keep_current(parts) == []                    # nor unless the machine allows updates
+    monkeypatch.setattr(health, "upkeep_allowed", lambda: ["update", "restart"])
+
+    done = node.keep_current(parts)
+    assert done[0] == "claude 2.1.284 → 2.1.289 on studio"
+    assert "gone 0.4.0 is running on studio" in done and any(d.startswith("github: ") for d in done)
+    assert restarted == [True]                               # the node itself last: it restarts onto it
+    # one that couldn't be updated (gemini, installed by hand) is left for a day; the rest are clear
+    assert "client/gemini" in node._tried_update and "client/claude" not in node._tried_update

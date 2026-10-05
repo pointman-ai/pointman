@@ -41,6 +41,7 @@ log = logging.getLogger(__name__)
 STATES = ("ok", "failing", "stopped", "unknown")
 ACTIONS = ("update", "auth", "restart")
 EVERY = 3600                 # a full check: it starts every stdio MCP server once
+RETRY_UPDATE = 86400         # keeping up to date: a part whose update failed is tried again a day later
 LATEST_SECONDS = 6 * 3600    # how long a registry's newest version is kept
 CLIENTS = {"claude": "@anthropic-ai/claude-code", "codex": "@openai/codex", "gemini": "@google/gemini-cli"}
 SIGN_IN = {"claude": "claude auth login", "codex": "codex login", "gemini": "gemini"}
@@ -279,6 +280,8 @@ class Health:
         self._lock = threading.Lock()            # one check at a time
         self._unheard = False                    # core said it doesn't take reports (yet)
         self.core_commit: str | None = None      # what core runs, from its answer to the last report
+        self.keep_up_to_date = False             # core says, from its answer: the node's setting in the apps
+        self._tried_update: dict[str, float] = {}
 
     # ------------------------------------------------------------ checking
 
@@ -311,6 +314,7 @@ class Health:
         try:
             got = self.client.report_health(self.machine, parts)
             self._unheard = False
+            self.keep_up_to_date = isinstance(got, dict) and got.get("keep_up_to_date") is True
             core = got.get("commit") if isinstance(got, dict) else None
             if isinstance(core, str) and COMMIT.fullmatch(core) and core != self.core_commit:
                 # learnt only from the answer: say again at once, with the node judged against it
@@ -330,11 +334,52 @@ class Health:
         stop.wait(60)                            # let the extensions start first
         while not stop.is_set():
             try:
-                self.report()
+                if self.keep_current(self.report()):
+                    self.report()                    # what it's like now
             except Exception:  # noqa: BLE001 - a bad check mustn't end the loop
                 log.exception("health check failed")
             self.now.wait(EVERY)
             self.now.clear()
+
+    def keep_current(self, parts: list[dict]) -> list[str]:
+        """"Keep up to date" (MB-52): with it on for this node (core says, from the apps) and updates
+        allowed here (`upkeep` in node-allow.toml), what's behind is updated without anyone asking, while
+        no run, job or publishing is going: clients, extensions and pinned servers first, the node itself
+        last, since that restarts it. A part whose update fails is left for a day. What it did."""
+        if not self.keep_up_to_date or "update" not in upkeep_allowed() or self.busy():
+            return []
+        due = sorted((p for p in parts if "update" in p["needs"]), key=lambda p: p["id"] == "node")
+        done = []
+        for p in due:
+            if time.time() - self._tried_update.get(p["id"], 0) < RETRY_UPDATE:
+                continue
+            if self.busy():
+                break
+            self._tried_update[p["id"]] = time.time()
+            try:
+                if p["id"] == "node":
+                    self._update_node()          # doesn't come back: the node restarts onto it
+                said, _ = self.fix(p["id"], "update", False, {})
+            except _Finished:
+                return done
+            except (FixError, ExtensionError, ServerError) as e:
+                log.warning("health: keeping %s up to date failed: %s", p["id"], e)
+                continue
+            self._tried_update.pop(p["id"], None)
+            log.info("health: kept up to date: %s", said)
+            done.append(said)
+        return done
+
+    def _update_node(self) -> None:
+        if not os.environ.get("INVOCATION_ID") and os.environ.get("XPC_SERVICE_NAME", "0") in ("", "0"):
+            raise FixError(f"{self.machine}'s node isn't run by launchd or systemd, so it wouldn't come back")
+        try:
+            commit = node_update.install(self.client)
+        except node_update.UpdateError as e:
+            raise FixError(str(e)) from None
+        log.info("health: kept up to date: the node is updated to %s and restarting", (commit or "?")[:7])
+        self.restart_node()
+        raise _Finished()
 
     def _cli(self, name: str) -> str:
         return find_claude() if name == "claude" else find_cli(name)
@@ -641,6 +686,10 @@ class Health:
 
     def _wait_idle(self, req: dict, force: bool) -> None:
         if force:
+            return
+        if not req.get("id"):                    # not a job (keeping up to date): no waiting, only skipping
+            if busy := self.busy():
+                raise FixError(f"{self.machine} is busy ({busy})")
             return
         end = time.monotonic() + 3600
         while busy := self.busy():
