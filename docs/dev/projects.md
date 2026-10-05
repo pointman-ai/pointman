@@ -24,7 +24,7 @@ serves three jobs:
 Board engineering and Spark come first. Creative work (videos, shots, designs) uses the same model
 later through its own kinds ([section 8](#8--later-creative-kinds)).
 
-## Decided ([2093], [2129], [2132], [2138])
+## Decided ([2093], [2129], [2132], [2138], [2244])
 
 | Question | Answer |
 |---|---|
@@ -35,7 +35,7 @@ later through its own kinds ([section 8](#8--later-creative-kinds)).
 | Owners | People **or agents** can own items. |
 | First fit | Board engineering and Spark. |
 | Projects | **Their own thing.** A project links threads, channels and repos; it isn't one of them. |
-| Files | Held **on the board**. `mb projects export` and `apply` let a repo keep a copy in CI, since automation shouldn't need a commit for every move ([2096]). |
+| Files | Held **on the board**, with no file kept in step in a repo ([2244]). Automation shouldn't need a commit for every move. `mb projects export` and `apply` still copy a file out and back by hand, and `mb projects check` reads one in CI. A plan-only repo sync is left for later, if open source wants one. |
 | Linear | Core uses **James's Linear API key** (from the vault), so nothing needs refreshing. Its changes show in Linear as James ([2138]). |
 | Merging | shipwright reviews and merges the projects PRs, and deploys them ([2129]). |
 | Apps | A **kanban per project**, with task views and the rest ([2132]). loupe brings design options first, in its own thread ([2133], [2140]). |
