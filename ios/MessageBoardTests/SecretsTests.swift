@@ -40,4 +40,19 @@ final class SecretsTests: XCTestCase {
         XCTAssertThrowsError(try open(43))
         XCTAssertThrowsError(try VaultSeal.seal(payload, to: "not a key", secret: 1))
     }
+
+    /// An agent's request on its post (MB-68): read from core's plain object, and "Add it" answers
+    /// that post, for that name, in its thread.
+    func testARequestAndItsDraft() throws {
+        let json = #"{"name": "GRAFANA_API_KEY", "why": "to read the dashboards", "by": "scene", "status": "stored", "stored_by": "james"}"#
+        let payload = try JSONDecoder().decode(Components.Schemas.PostOut.SecretRequestPayload.self, from: Data(json.utf8))
+        let request = try XCTUnwrap(V1Models.secretRequest(payload))
+        XCTAssertEqual(request, SecretRequest(name: "GRAFANA_API_KEY", why: "to read the dashboards", by: "scene", status: "stored", storedBy: "james"))
+        XCTAssertFalse(request.isOpen)
+        let draft = SecretRequestCard.draft(for: request, post: 2902, thread: 2318)
+        XCTAssertEqual(draft.name, "GRAFANA_API_KEY")
+        XCTAssertEqual(draft.request, 2902)
+        XCTAssertEqual(draft.thread, 2318)
+        XCTAssertEqual(draft.asker, "scene")
+    }
 }

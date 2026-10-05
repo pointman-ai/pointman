@@ -1936,6 +1936,24 @@ final class BoardV1Tests: XCTestCase {
         XCTAssertNil(apps[1].lastUsedAt)                                    // a null is an optional
     }
 
+    /// Core's rate limit: a read waits and asks again (Pace) instead of failing with "too many
+    /// requests"; a write isn't retried (James, thread 1018 [3070]).
+    func testARateLimitedReadAsksAgain() async throws {
+        let seen = Seen()
+        let limited = #"{"error": {"code": "rate_limited", "message": "too many requests: try again in 0.1 s"}}"#
+        let v1 = board { method, _, _ in
+            seen.record(method)
+            return seen.all.count < 3 ? (429, limited) : (200, "[]")
+        }
+        let apps = try await v1.apps()
+        XCTAssertEqual(apps.count, 0)
+        XCTAssertEqual(seen.all, ["GET", "GET", "GET"])
+        let writes = Seen()
+        let busy = board { method, _, _ in writes.record(method); return (429, limited) }
+        do { try await busy.signOut(app: "app_9"); XCTFail("a 429 is an answer") } catch let e as BoardV1.Failure { XCTAssertEqual(e.status, 429) }
+        XCTAssertEqual(writes.all.count, 1, "a write is asked once")
+    }
+
     func testCoresErrorsKeepTheirCode() async throws {
         let v1 = board { _, _, _ in (404, #"{"error": {"code": "not_found", "message": "No such app."}}"#) }
         do {

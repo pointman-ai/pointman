@@ -45,8 +45,8 @@ struct BoardV1 {
     init(base: URL, token: String, transport: (any ClientTransport)? = nil) {
         self.token = token
         client = Client(serverURL: base.appending(path: "v1"),
-                        transport: transport ?? URLSessionTransport(configuration: .init(session: API.session)),
-                        middlewares: [Bearer(token: token), Moved(base: base), CoreReasons()])
+                        transport: transport ?? H3Transport(session: API.session),
+                        middlewares: [Bearer(token: token), Moved(base: base), CoreReasons(), Pace()])
     }
 
     init(_ api: API) { self.init(base: api.baseURL, token: api.token) }
@@ -54,7 +54,7 @@ struct BoardV1 {
     /// For long polls (`events`): a session whose requests may wait longer than the app's usual
     /// 20 s, since core holds the request open until something happens.
     static func following(_ api: API) -> BoardV1 {
-        BoardV1(base: api.baseURL, token: api.token, transport: URLSessionTransport(configuration: .init(session: longPoll)))
+        BoardV1(base: api.baseURL, token: api.token, transport: H3Transport(session: longPoll))
     }
 
     static let maxWait = 50.0
@@ -418,6 +418,52 @@ private struct CoreReasons: ClientMiddleware {
             m = m[..<colon.upperBound] + rest.prefix(1).lowercased() + rest.dropFirst()
         }
         return m.prefix(1).uppercased() + m.dropFirst()
+    }
+}
+
+/// Core's rate limit (429, with Retry-After): a read waits as long as core says and asks again, up to
+/// three times, instead of showing "too many requests" (James, thread 1018 [3070]). Writes aren't
+/// retried here, since their body is read once; their Idempotency-Key covers a retry by hand.
+struct Pace: ClientMiddleware {
+    static let tries = 3
+
+    func intercept(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String,
+                   next: @Sendable (HTTPRequest, HTTPBody?, URL) async throws -> (HTTPResponse, HTTPBody?))
+        async throws -> (HTTPResponse, HTTPBody?) {
+        var tried = 0
+        while true {
+            let (response, responseBody) = try await next(request, body, baseURL)
+            guard response.status.code == 429, request.method == .get, tried < Self.tries else { return (response, responseBody) }
+            tried += 1
+            let wait = response.headerFields[.retryAfter].flatMap(Double.init) ?? 1
+            try await Task.sleep(for: .seconds(min(max(wait, 0.5), 10)))
+        }
+    }
+}
+
+/// Requests to core over URLSession, each saying core can take HTTP/3: about 0.3 s off a request on
+/// a new connection, the first screen after launch or a stall (patchbay's measure, thread 1018
+/// [3078]). URLSession falls back to HTTP/2 where UDP is blocked. URLSessionTransport builds its own
+/// URLRequest, with no way to set that, so this is the same thing with it set.
+struct H3Transport: ClientTransport {
+    let session: URLSession
+
+    func send(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String) async throws -> (HTTPResponse, HTTPBody?) {
+        var base = baseURL.absoluteString
+        if base.hasSuffix("/") { base.removeLast() }
+        guard let url = URL(string: base + (request.path ?? "")) else { throw URLError(.badURL) }
+        var req = URLRequest(url: url)
+        req.httpMethod = request.method.rawValue
+        for field in request.headerFields { req.addValue(field.value, forHTTPHeaderField: field.name.canonicalName) }
+        req.assumesHTTP3Capable = true
+        if let body { req.httpBody = try await Data(collecting: body, upTo: 64 * 1024 * 1024) }
+        let (data, answer) = try await session.data(for: req)
+        guard let http = answer as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        var fields = HTTPFields()
+        for (key, value) in http.allHeaderFields {
+            if let key = key as? String, let name = HTTPField.Name(key) { fields.append(HTTPField(name: name, value: "\(value)")) }
+        }
+        return (HTTPResponse(status: .init(code: http.statusCode), headerFields: fields), HTTPBody(data))
     }
 }
 

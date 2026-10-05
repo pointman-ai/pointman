@@ -562,6 +562,7 @@ struct API {
         if !items.isEmpty { comps.queryItems = items }
         var req = URLRequest(url: comps.url!)
         req.httpMethod = method
+        req.assumesHTTP3Capable = true                    // core takes HTTP/3 (BoardV1's H3Transport)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if let body {
             req.httpBody = body
