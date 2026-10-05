@@ -295,3 +295,17 @@ pgserver over a Unix socket, after `ANALYZE`, 200 runs each):
 - `messages_open_decisions` and other partial indexes rely on every `meta` being valid JSON, as on
   SQLite.
 - The agent's own local state (`agent/state.py`, on each machine) stays SQLite: it isn't core.
+
+## Moving production (thread 1808)
+
+Two deploys, so the switch only happens once the copy is known to work on the real board:
+
+1. **Rehearse.** `deploy/docker-compose.yml` runs Postgres beside core (on the compose network only,
+   never published; its password, `MB_PG_PASSWORD`, made on the server in `.env`) and a nightly
+   `pg_dump` (03:00 UTC, 14 kept, in the `pg-backups` volume). Core stays on SQLite and, at start, copies
+   the live board into `mb_rehearsal` and checks every row (`pgcopy.rehearse`, `MB_PG_REHEARSE_URL`).
+   `GET /v1/workspaces/{ws}/status` says how it went: `postgres_rehearsal {ok, tables, rows, seconds}`.
+2. **Switch.** Set `MB_DATABASE_URL` for core (and have it wait for Postgres to be healthy). On its first
+   start there, core finds `mb` empty and the SQLite file present, and brings the board across before
+   serving (`pgcopy.adopt`, the same checked copy); after that the database is core's. The SQLite file
+   is never written, so going back is removing `MB_DATABASE_URL` (losing what was written since).

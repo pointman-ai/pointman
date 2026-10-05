@@ -489,6 +489,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     db_path = data_dir / "board.db"
     AGENT_REST = env("AGENT_REST", "0") == "1"     # agent tokens on the REST API (off: MCP only)
     github_app.configure(data_dir)
+    # production's move to Postgres (pgcopy.py, thread 1808): on core's first start there, the board
+    # comes across from its SQLite file, checked row for row, before anything is served
+    if env("DATABASE_URL") and (data_dir / "board.db").exists():
+        from . import pgcopy
+
+        pgcopy.adopt(data_dir / "board.db", env("DATABASE_URL"), log=log.info)
     schema.create(db_path)      # the board's tables and every module's (schema.py)
     storage = from_env(data_dir)
     secret = load_secret(data_dir)
@@ -625,6 +631,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         indexer = asyncio.create_task(search_indexing())
         asyncio.get_running_loop().run_in_executor(None, adopt_plain_images)
         asyncio.get_running_loop().run_in_executor(None, own_deploy)
+        asyncio.get_running_loop().run_in_executor(None, rehearse_postgres)
         # the MCP app is mounted, and mounted apps don't get lifespan events: run its manager here
         try:
             async with app.state.mcp.session_manager.run():
@@ -1145,6 +1152,32 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             if im.getexif().get(0x0112, 1) in (5, 6, 7, 8):       # rotated a quarter turn: as shown, it's the other way
                 w, h = h, w
         conn.execute("UPDATE files SET width = ?, height = ? WHERE sha256 = ? AND width IS NULL", (w, h, sha))
+
+    ctx.postgres_rehearsal = None
+
+    def rehearse_postgres() -> None:
+        """Before production moves to Postgres: with MB_PG_REHEARSE_URL set (and core still on SQLite),
+        copy the live board into a database of its own and check every row, at start. The result is
+        in GET /v1/workspaces/{ws}/status, so the switch only happens once the copy is known to work."""
+        url = env("PG_REHEARSE_URL")
+        if not url or db.postgres() or not db_path.exists():
+            return
+        import psycopg
+
+        from . import pgcopy
+
+        try:
+            for attempt in range(24):          # Postgres may still be starting beside core: up to 2 minutes
+                try:
+                    ctx.postgres_rehearsal = {"ok": True, **pgcopy.rehearse(db_path, url, log=log.info)}
+                    break
+                except psycopg.OperationalError:
+                    if attempt == 23:
+                        raise
+                    time.sleep(5)
+        except Exception as e:  # noqa: BLE001 - a rehearsal that fails says why, and core carries on
+            log.exception("postgres rehearsal failed")
+            ctx.postgres_rehearsal = {"ok": False, "at": time.time(), "error": f"{type(e).__name__}: {e}"[:500]}
 
     def own_deploy() -> None:
         """This core's own deploy as project evidence (github_evidence.self_deploy): once, at start."""

@@ -79,3 +79,34 @@ def test_a_sqlite_board_copies_into_postgres_whole(tmp_path, monkeypatch):
     from messageboard.server import decisions
     assert [r["body"] for r, _ in decisions.needs_you(conn, james)] == ["Deployed the router to the new server"]
     assert bytes(conn.execute("SELECT data FROM file_index").fetchone()[0]) == b"\x00\x01"
+
+
+def test_production_moves_by_a_rehearsal_then_core_adopting_the_board(tmp_path, monkeypatch):
+    """James, thread 1808: the live board is copied into a database of its own first (core stays on
+    SQLite), then core's first start on an empty Postgres brings it across before serving."""
+    import psycopg
+
+    src = tmp_path / "s" / "board.db"
+    sqlite_board(src, monkeypatch, fill)
+    base = db.postgres_url(tmp_path / "p" / "board.db")
+    name = "mbt_move_" + tmp_path.name[-12:].replace("-", "_").lower()
+    url = psycopg.conninfo.make_conninfo(base, dbname=name)
+    admin = psycopg.conninfo.make_conninfo(base, dbname="postgres")
+    with psycopg.connect(admin, autocommit=True) as a:
+        a.execute(f'CREATE DATABASE "{name}"')                    # empty: no schema, no rows
+    try:
+        out = pgcopy.rehearse(src, url, log=lambda _: None)
+        assert out["rows"] > 0 and out["tables"] > 20
+        assert pgcopy._empty(url)                                  # the rehearsal left the real one alone
+        assert pgcopy.adopt(src, url, log=lambda _: None) is True
+        assert not pgcopy._empty(url)
+        assert pgcopy.adopt(src, url, log=lambda _: None) is False    # once only: then it's core's
+        assert pgcopy.adopt(tmp_path / "nothing.db", url, log=lambda _: None) is False
+        conn = pg.connect(url)
+        assert conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 3
+        conn.close()
+    finally:
+        pg.close_pools()
+        with psycopg.connect(admin, autocommit=True) as a:
+            a.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+            a.execute(f'DROP DATABASE IF EXISTS "{name}_rehearsal" WITH (FORCE)')

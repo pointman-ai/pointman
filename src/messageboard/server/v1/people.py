@@ -166,7 +166,8 @@ def status(request: Request, w: Workspace = Depends(workspace), c: sqlite3.Conne
     return StatusOut(version=__version__, api=API_VERSION, storage=ctx.storage.kind,
                      database="postgres" if core_db.postgres() else "sqlite", time=iso(core_db.now()),
                      counts=StatusCountsOut(files=r["files"], versions=r["versions"], open_notes=r["open_notes"],
-                                            open_jobs=r["open_jobs"], bytes_stored=r["bytes"]))
+                                            open_jobs=r["open_jobs"], bytes_stored=r["bytes"]),
+                     postgres_rehearsal=getattr(ctx, "postgres_rehearsal", None))
 
 
 @router.get("/apps", response_model=list[AppOut], tags=["you"])

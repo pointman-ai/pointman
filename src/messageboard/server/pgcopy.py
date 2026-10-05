@@ -170,3 +170,50 @@ def check(src: sqlite3.Connection, conn, tables: list[str]) -> None:
     m = conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
     if n != m:
         raise RuntimeError(f"the search index has {n} posts of {m}")
+
+
+# ---------------------------------------------------------------- production's move (James, thread 1808)
+
+
+def _with_db(url: str, name: str) -> str:
+    import psycopg
+
+    return psycopg.conninfo.make_conninfo(url, dbname=name)
+
+
+def _empty(url: str) -> bool:
+    conn = pg.connect(url)
+    try:
+        if conn.execute("SELECT to_regclass('members')").fetchone()[0] is None:
+            return True
+        return conn.execute("SELECT 1 FROM members LIMIT 1").fetchone() is None
+    finally:
+        conn.close()
+
+
+def rehearse(sqlite_path: Path, url: str, log: Callable[[str], None] = print) -> dict:
+    """Copy the live board into a database of its own beside `url`'s (`<name>_rehearsal`, made if need
+    be, emptied each time) and check every row, while core keeps running on SQLite: the move,
+    tried on the real board without switching. Returns {at, tables, rows, seconds}."""
+    import psycopg
+
+    name = psycopg.conninfo.conninfo_to_dict(url).get("dbname") or "mb"
+    target = f"{name}_rehearsal"
+    with psycopg.connect(_with_db(url, "postgres"), autocommit=True) as admin:
+        if not admin.execute("SELECT 1 FROM pg_database WHERE datname = %s", (target,)).fetchone():
+            admin.execute(f'CREATE DATABASE "{target}"')
+    started = time.monotonic()
+    counts = copy_board(sqlite_path, _with_db(url, target), replace=True, log=log)
+    return {"at": time.time(), "tables": len(counts), "rows": sum(counts.values()),
+            "seconds": round(time.monotonic() - started, 1)}
+
+
+def adopt(sqlite_path: Path, url: str, log: Callable[[str], None] = print) -> bool:
+    """Core's first start on Postgres: if its database is empty and the SQLite board is there, copy
+    the board across (checked row for row) before serving. The SQLite file isn't touched, so it stays
+    the way back. Returns whether it copied."""
+    if not sqlite_path.exists() or not _empty(url):
+        return False
+    log(f"Postgres is empty and {sqlite_path} is here: moving the board across")
+    copy_board(sqlite_path, url, log=log)
+    return True
