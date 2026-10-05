@@ -410,3 +410,15 @@ patchbay's shape, thread 2255 [3156], with core's checks [3158] (`server/sign_in
 
 The state comes from the two jobs (a failed one fails the sign-in) and fails by itself after 10
 minutes. The audit records `secret.store` as the person, `via: node <machine>`, with the sign-in.
+
+## Admin commands in the apps (MB-224)
+
+James, thread 2318 [3151], [3152]: what `pointman member|token|machine|pair` do with agent.toml's admin
+token, a workspace's owners and admins do from the composer, as themselves (`server/admin_commands.py`).
+
+- `GET /v1/workspaces/{ws}/commands` lists `/member`, `/token`, `/machine` and `/pair` to owners and
+  admins only, each with `private: true`.
+- A private command is never posted: the app sends `{text}` to `POST /v1/workspaces/{ws}/commands/run`
+  and shows `reply` (markdown) to the person who ran it, once. It can hold a new token or a pairing link.
+- Owners and admins, from an app; anyone else gets 403. Each change is in the audit, as the person.
+- Agents' sessions don't get these commands without a prompt (MB-219): they're people's.

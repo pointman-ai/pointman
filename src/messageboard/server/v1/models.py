@@ -862,6 +862,16 @@ class CommandOut(BaseModel):
     usage: str
     summary: str
     args: list[CommandArgOut] = []
+    private: bool = Field(False, description="never posted: send it to POST …/commands/run, and show the answer "
+                                              "to the person who ran it only (MB-224: /member, /token, /machine, /pair)")
+
+
+class CommandRun(BaseModel):
+    text: str = Field(min_length=2, max_length=2000, examples=["/member add scene agent the virtual set"])
+
+
+class CommandResult(BaseModel):
+    reply: str = Field(description="markdown, for the person who ran it only (it can hold a new token)")
 
 
 class SyncItemOut(BaseModel):

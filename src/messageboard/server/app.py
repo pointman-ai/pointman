@@ -1779,8 +1779,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     owner = db.owner_member(conn)
                     what = "sent a new key" if out["status"] == "changed" else "wants to join the vault"
                     text = (f"🔑 **{machine}** {what}. Fingerprint `{out['fingerprint']}`.\n\n"
-                            f"If it matches what {machine} shows (its agent's log, or `mb machine fingerprint` "
-                            f"there), approve it in Settings → Machines, or `mb machine approve \"{machine}\"`. "
+                            f"If it matches what {machine} shows (`pointman machine fingerprint` there), approve "
+                            f"it on Machines, or type `/machine approve {machine} {out['fingerprint']}` in the apps. "
                             "Until then nothing secret is sealed to it.")
                     if owner != p.member_id:
                         board.post(conn, board.dm(conn, [owner, p.member_id]), p.member_id, text,
