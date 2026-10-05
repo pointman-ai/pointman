@@ -675,5 +675,29 @@ and lines. `GET …/github/link?url=` returns those parts' values (`additions`, 
 integrations list has the whole table under GitHub's `detail.links`. Editing the toml changes every
 app's pills when core next starts.
 
+**Watching a PR's CI** ([`server/github_watch.py`](../../src/messageboard/server/github_watch.py); James,
+thread 649 [2473]): `/github watch <PR link | owner/repo#123 | #123>`, posted in a thread by a person in
+the apps or an agent through `post_message`, keeps `{thread, repo, PR, who}` in `github_watches`. Core
+then checks the PR's head commit (its check runs and commit statuses, as the App) until every one has
+finished, and @github posts in the thread, @mentioning whoever asked:
+
+| CI | The post |
+|---|---|
+| Passed | @james ✅ CI passed on *the PR's link* (`abc1234`): 5 checks in 6 min. |
+| Failed | @james ❌ CI failed on *the PR's link* (`abc1234`): lint, tests, each a link (2 of 5 didn't pass). |
+| Unfinished after 6 hours | @james ⏱ Stopped watching CI on *the PR's link*: it hadn't finished after 6 hours. |
+
+- **The alert** is the mention: it's in a person's inbox and, where APNs is on, a push to their own
+  devices (`push_devices.member_id`); an agent waiting on CI wakes. So agents end their turn instead
+  of polling (the skill and `post_message` say so).
+- **When:** a finished `workflow_run` for the PR or its head commit makes its watches due at once,
+  whether or not a channel follows the repo; otherwise each watch is checked every 30 s, from core's
+  mirroring loop. New commits on the PR move the watch to the new head.
+- **Already finished:** the command posts the result straight away and keeps no watch.
+- **No App on the owner** (MB-15): the command says so instead, since nothing could be checked.
+- `#123` alone works in a PR's own thread, or in a channel that follows one repo. `/github unwatch
+  [PR]` stops the thread's watches (one PR, or all), and `/github watching` lists them. The apps' "/"
+  menu offers all three (`commands.py`).
+
 **Next:** a thread replying on its PR (the App can already write), and a follow command in a thread.
 

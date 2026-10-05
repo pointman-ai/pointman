@@ -36,17 +36,22 @@ class Notifier:
                 self._jwt = (time.time(), token)
             return self._jwt[1]
 
-    def send_async(self, *, conn_factory, title: str, body: str, data: dict | None = None) -> None:
+    def send_async(self, *, conn_factory, title: str, body: str, data: dict | None = None,
+                   member_id: int | None = None) -> None:
+        """A push to every registered device, or only member_id's."""
         if not self.enabled:
             return
-        threading.Thread(target=self._send, args=(conn_factory, title, body, data or {}), daemon=True).start()
+        threading.Thread(target=self._send, args=(conn_factory, title, body, data or {}, member_id),
+                         daemon=True).start()
 
-    def _send(self, conn_factory, title: str, body: str, data: dict) -> None:
+    def _send(self, conn_factory, title: str, body: str, data: dict, member_id: int | None = None) -> None:
         import httpx
 
         conn = conn_factory()
         try:
-            devices = conn.execute("SELECT token, environment FROM push_devices").fetchall()
+            devices = conn.execute("SELECT token, environment FROM push_devices"
+                                   + (" WHERE member_id = ?" if member_id is not None else ""),
+                                   (member_id,) if member_id is not None else ()).fetchall()
             payload = json.dumps({"aps": {"alert": {"title": title, "body": body}, "sound": "default",
                                           "thread-id": "board"}, **data})
             headers = {"authorization": f"bearer {self._token()}", "apns-topic": self.topic,

@@ -45,7 +45,7 @@ def plan(conn, message_id: int) -> dict | None:
     m = conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone()
     if m is None or m["deleted"] or m["kind"] != "message" or (m["body"] or "").lstrip().startswith("/"):
         return None
-    if {"pin", "spawn"} & set(db.loads(m["meta"], {}) or {}):     # what a /pin or /spawn posted
+    if {"pin", "spawn", "github_watch"} & set(db.loads(m["meta"], {}) or {}):   # what a /pin, /spawn, /github posted
         return None
     author = conn.execute("SELECT * FROM members WHERE id = ?", (m["author_id"],)).fetchone()
     channel = conn.execute("SELECT * FROM channels WHERE id = ?", (m["channel_id"],)).fetchone()

@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_registry, api_usage, audit, avatars, board, commands, db, decisions, design, docs, github, github_app, github_evidence, github_links, github_mirror, linear_mirror, mcp_tools, node_binding, oauth, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, usage, v1, vault, waking
+from . import admin, agent_registry, api_usage, audit, avatars, board, commands, db, decisions, design, docs, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, node_binding, oauth, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, usage, v1, vault, waking
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -615,7 +615,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             while not changes.closing:
                 seen = changes.version
                 for name, sync in (("github", github_mirror.sync_once), ("github links", github_links.sync_once),
-                                   ("linear", linear_mirror.sync_once)):
+                                   ("linear", linear_mirror.sync_once),
+                                   ("github watches", lambda path: github_watch.sync_once(path, notifier))):
                     try:
                         if n := await asyncio.to_thread(sync, db_path):
                             log.info("%s mirror: %d item(s)", name, n)
@@ -2478,7 +2479,8 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     @app.post("/api/channels/{cid}/messages")
     def post_message(cid: int, body: MessageIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
         if (mid := slash_spawn(conn, p, body.body, body.thread_id, cid)) is None and \
-                (mid := slash_pin(conn, p, body.body, body.thread_id)) is None:
+                (mid := slash_pin(conn, p, body.body, body.thread_id)) is None and \
+                (mid := slash_github(conn, p, body.body, body.thread_id)) is None:
             with db.transaction(conn):
                 mid = board.post(conn, cid, p.member_id, body.body, thread_id=body.thread_id, title=body.title,
                                  attachments=[(a.asset_id, a.version_id) for a in body.attachments])
@@ -2509,6 +2511,17 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                 return None
             with db.transaction(conn):
                 return pins.run(conn, p.member_id, text, thread_id=thread_id)
+        except board.BoardError as e:
+            raise HTTPException(400, str(e)) from e
+
+    def slash_github(conn, p: Principal, text: str, thread_id: int | None) -> int | None:
+        """A post that's `/github watch <PR>` (or unwatch, watching: github_watch.py) does that, posted
+        as a note of it: returns the note, or None if it's an ordinary post."""
+        try:
+            if github_watch.parse(text) is None:
+                return None
+            with db.transaction(conn):
+                return github_watch.run(conn, p.member_id, text, thread_id=thread_id)
         except board.BoardError as e:
             raise HTTPException(400, str(e)) from e
 
@@ -2611,7 +2624,8 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     def reply(tid: int, body: MessageIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
         m = visible_message(conn, tid, p)
         if (mid := slash_spawn(conn, p, body.body, m["thread_id"] or m["id"])) is None and \
-                (mid := slash_pin(conn, p, body.body, m["thread_id"] or m["id"])) is None:
+                (mid := slash_pin(conn, p, body.body, m["thread_id"] or m["id"])) is None and \
+                (mid := slash_github(conn, p, body.body, m["thread_id"] or m["id"])) is None:
             with db.transaction(conn):
                 mid = board.post(conn, m["channel_id"], p.member_id, body.body, thread_id=m["thread_id"] or m["id"],
                                  attachments=[(a.asset_id, a.version_id) for a in body.attachments])

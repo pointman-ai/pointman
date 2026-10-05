@@ -4,7 +4,8 @@ Each command has its usage line and its arguments in order; an argument with `ch
 it can be right now (the agent types, the machines whose agent has checked in, the agents this
 member may despawn), so the apps suggest them as you type. A `rest` argument takes words (a machine
 name has spaces) until one starts with a later argument's `prefixes`. A new command is one entry here
-(and its handling: spawning.py for /spawn and /despawn, pins.py for /pin and /unpin).
+(and its handling: spawning.py for /spawn and /despawn, pins.py for /pin and /unpin, github_watch.py
+for /github).
 """
 
 from . import board, spawning
@@ -38,4 +39,10 @@ def listing(conn, member_id: int) -> list[dict]:
         {"name": "unpin", "usage": "/unpin <link or title>",
          "summary": "Take a pinned link off this thread",
          "args": [{"name": "pin", "rest": True, "hint": "the pinned link, or its title"}]},
+        {"name": "github", "usage": "/github watch <PR link or #123> · /github unwatch [PR] · /github watching",
+         "summary": "Watch a PR's CI from this thread: when every check has finished, the result comes here "
+                    "with an @mention of you",
+         "args": [{"name": "action", "choices": ["watch", "unwatch", "watching"]},
+                  {"name": "pr", "optional": True,
+                   "hint": "the PR's link, owner/repo#123, or #123 in a PR's thread"}]},
     ]

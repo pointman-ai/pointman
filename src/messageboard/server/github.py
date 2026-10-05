@@ -225,6 +225,14 @@ def deliver(conn, event: str, delivery: str | None, payload: dict) -> list[int]:
     repo = (payload.get("repository") or {}).get("full_name")
     if not repo:
         return []
+    run = payload.get("workflow_run") or {}
+    if event == "workflow_run" and payload.get("action") == "completed" and run:
+        # PRs' CI watched from threads (github_watch.py): checked on the next pass, followed or not
+        numbers = [int(p["number"]) for p in run.get("pull_requests") or [] if str(p.get("number", "")).isdigit()]
+        marks = ",".join("?" * len(numbers))
+        conn.execute(f"""UPDATE github_watches SET due_at = 0 WHERE done_at IS NULL AND LOWER(repo) = LOWER(?)
+                          AND (sha = ?{f' OR number IN ({marks})' if numbers else ''})""",
+                     (repo, run.get("head_sha") or "", *numbers))
     installation = (payload.get("installation") or {}).get("id")
     if installation:
         # the App's: only workspaces that connected this installation (github_app.py) see its repos

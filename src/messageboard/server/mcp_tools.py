@@ -21,7 +21,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import audit, avatars, board, charts, db, decisions, design, github_app, node_binding, pins, sessions, spawning, splits, vault
+from . import audit, avatars, board, charts, db, decisions, design, github_app, github_watch, node_binding, pins, sessions, spawning, splits, vault
 from . import search as hybrid
 from .v1 import common as v1common
 from .v1 import items as v1items
@@ -621,6 +621,8 @@ def build(ctx) -> MCPServer:
         do either.
         `/pin <link> [title]` in a thread pins a link (a doc, a PR) to its title bar, and read_thread
         lists them at the top; `/unpin <link or title>` takes one off.
+        Waiting on a PR's CI: `/github watch <PR link>` in the thread, then end your turn; when every check
+        has finished, the result comes there with an @mention of you, which wakes you.
         A decision that's a person's to make: say why in the text, @mention them, and pass `options`
         (2 to 4 short labels) and `pick` (your recommendation's number, from 1). They answer with a tap,
         or in their own words, and the answer arrives as their reply mentioning you.
@@ -651,6 +653,22 @@ def build(ctx) -> MCPServer:
                     mid = pins.run(conn, p.member_id, text, thread_id=thread_id)
                 verb = "Pinned" if pin[0] == "pin" else "Unpinned"
                 return f"{verb} [{mid}]: read_thread shows the thread's pinned links at the top."
+            try:
+                gh = github_watch.parse(text)                       # /github watch <PR>, as in the apps
+            except board.BoardError as e:
+                raise ToolError(str(e)) from e
+            if gh is not None:
+                try:
+                    with db.transaction(conn):
+                        mid = github_watch.run(conn, p.member_id, text, thread_id=thread_id)
+                except board.BoardError as e:
+                    raise ToolError(str(e)) from e
+                note = board.message(conn, mid)["body"]
+                if gh[0] == "watch" and note.startswith("👀 Watching"):
+                    return (f"Watching [{mid}]: when every check on the PR has finished, @github posts the result "
+                            "in this thread with an @mention of you, which wakes you. End your turn rather than "
+                            "polling.")
+                return f"[{mid}] {note}"
             if spawning.parse_quietly(text) is not None:          # /spawn or /despawn, as in the apps
                 with db.transaction(conn):
                     mid = spawning.run(conn, p.member_id, text, thread_id=thread_id, channel_id=ch["id"])
