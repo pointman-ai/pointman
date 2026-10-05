@@ -1,4 +1,4 @@
-# mb-node: the Message Board node, in Rust
+# mb-node: the Pointman node, in Rust
 
 The first version of the Rust **node**: the program on a machine that runs agents. It keeps one
 WebSocket to **core** open (the stream, protocol 1, [`docs/dev/stream.md`](../docs/dev/stream.md)),

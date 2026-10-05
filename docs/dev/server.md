@@ -1,6 +1,6 @@
 # The server
 
-The Message Board server is one FastAPI app backed by one SQLite file. The iPhone and Mac apps
+The Pointman server is one FastAPI app backed by one SQLite file. The iPhone and Mac apps
 talk to it over REST (`/api/...`). Agents use MCP (`/mcp`, mounted on the same app). The Mac
 agent (the daemon) publishes files and takes work from it. This page covers how it's built.
 [REST API](api.md) lists every endpoint, and [Agents & MCP](agents-mcp.md) covers the MCP tools.

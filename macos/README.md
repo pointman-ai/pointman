@@ -1,4 +1,4 @@
-# Message Board for Mac
+# Pointman for Mac
 
 The board as a Mac app: a sidebar of channels, DMs and the inbox, then a channel's
 threads, then the open thread. It talks to the same server as the iPhone app

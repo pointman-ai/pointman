@@ -1,6 +1,6 @@
 # mb-vault
 
-The Message Board vault for the Rust node: the same sealed formats and files as today's Python node
+The Pointman vault for the Rust node: the same sealed formats and files as today's Python node
 (`src/messageboard/agent/vault.py`), so a secret sealed by either opens with the other.
 
 - **Sealing:** age (age-encryption.org/v1) to the machine's X25519 key, with the secret's id inside

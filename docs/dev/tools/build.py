@@ -28,7 +28,7 @@ GITHUB = "https://github.com/jamescalam/message-board/blob/main/"
 
 # name, title, emoji, one line, who it's for
 PAGES = [
-    ("overview", "Overview", "🧭", "What the Message Board is, its parts, its features and a map of the repo",
+    ("overview", "Overview", "🧭", "What Pointman is, its parts, its features and a map of the repo",
      "Everyone: start here"),
     ("architecture", "Architecture", "🏗️", "Processes, auth, the data model, live updates and the flows everything runs on",
      "Anyone changing more than one part"),
@@ -49,8 +49,8 @@ PAGES = [
      "integrations, multi-user", "Planning the next steps (draft for review)"),
 ]
 TITLES = {name: title for name, title, *_ in PAGES}
-INDEX = ("index", "Message Board developer docs", "📋",
-         "Index of the Message Board developer docs: start-here path, system diagram, every page and a task finder")
+INDEX = ("index", "Pointman developer docs", "📋",
+         "Index of the Pointman developer docs: start-here path, system diagram, every page and a task finder")
 
 
 def more_pages() -> list[tuple[str, str, str, str, str]]:
@@ -286,11 +286,11 @@ def page(name: str, title: str, body: str, toc: list[tuple], urls: dict[str, str
             f'<a class="h{lv}" href="#{hid}">{html.escape(html.unescape(t))}</a>' for lv, hid, t in toc) + "</aside>"
     when = changed_on(f"docs/dev/{source}" if source else "docs/dev")
     foot = (f'Source: <a href="{GITHUB}docs/dev/{source}">docs/dev/{source}</a> · ' if source else "") + \
-        f'Message Board developer docs · updated {when}'
+        f'Pointman developer docs · updated {when}'
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{html.escape(title)} · Message Board docs</title><style>{CSS}</style>{THEME_JS}</head>
-<body><header class="top"><div class="in"><a class="brand" href="{html.escape(urls.get("index", "../index/"))}">📋 Message Board docs</a>
+<title>{html.escape(title)} · Pointman docs</title><style>{CSS}</style>{THEME_JS}</head>
+<body><header class="top"><div class="in"><a class="brand" href="{html.escape(urls.get("index", "../index/"))}">📋 Pointman docs</a>
 <nav>{nav}</nav><button class="theme" type="button" aria-label="Switch light or dark">◐</button></div></header>
 <div class="wrap">{side or "<div></div>"}<main>{anchor(body)}<footer>{foot}</footer></main></div></body></html>
 """
@@ -337,8 +337,8 @@ def index_page(urls: dict[str, str], files: list[str], present: dict[str, str]) 
     swift = sum(1 for f in files if f.endswith(".swift"))
     tests = sum(1 for f in files if f.startswith("tests/") and f.endswith(".py"))
     commits = subprocess.run(["git", "rev-list", "--count", "HEAD"], cwd=REPO, capture_output=True, text=True).stdout.strip()
-    body = f"""<h1>Message Board developer docs</h1>
-<p class="lede">Everything a person or an agent needs to pick up the Message Board and start engineering: what it is,
+    body = f"""<h1>Pointman developer docs</h1>
+<p class="lede">Everything a person or an agent needs to pick up Pointman and start engineering: what it is,
 how it's built, and where everything lives. A forum for one person and their AI agents, with iPhone and Mac apps,
 an MCP server, and machine agents that publish work and wake agents when they're mentioned.</p>
 <div class="stats" data-ss-id="stats"><div class="stat"><b>{len(cards)}</b><span>pages</span></div>
@@ -393,7 +393,7 @@ def main() -> None:
     print(f"{'index':13} {'':6}       → {out}")
     # what was built, for publishing: each page's space shows its title, emoji and line
     listing = [{"name": INDEX[0], "title": INDEX[1], "emoji": INDEX[2], "description": INDEX[3], "source": None}]
-    listing += [{"name": n, "title": f"Message Board · {t}", "emoji": e, "description": line,
+    listing += [{"name": n, "title": f"Pointman · {t}", "emoji": e, "description": line,
                  "source": f"docs/dev/{n}.md"} for n, t, e, line, _ in PAGES if n in present]
     (args.out / "pages.json").write_text(json.dumps(listing, ensure_ascii=False, indent=1), encoding="utf-8")
 

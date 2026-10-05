@@ -1,6 +1,6 @@
 # Operations
 
-How the Message Board runs: the Hetzner box, the bucket, deploys, backups, the machines that run
+How Pointman runs: the Hetzner box, the bucket, deploys, backups, the machines that run
 agents, local development, the benches, the git rules for many agents in one repo, and a runbook.
 For what the pieces *are*, start with the [overview](overview.md).
 

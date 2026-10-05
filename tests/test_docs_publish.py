@@ -63,9 +63,9 @@ def test_core_keeps_each_page_and_lists_them(env):  # noqa: F811
     rid = int(r.json()["job"].removeprefix("job_"))
     job = c.post("/api/requests/claim", json={"kinds": ["docs.publish"], "machine": "studio"}, headers=mac).json()
     assert job["id"] == rid and job["params"]["commit"] == "main" and job["params"]["person"] == "james"
-    pages = [{"name": "index", "title": "Message Board developer docs", "source": None, "sha": "1",
+    pages = [{"name": "index", "title": "Pointman developer docs", "source": None, "sha": "1",
               "url": "https://spacesheep.dev/@james/message-board-docs", "space": "u1"},
-             {"name": "extensions", "title": "Message Board · Extensions and integrations", "sha": "2",
+             {"name": "extensions", "title": "Pointman · Extensions and integrations", "sha": "2",
               "source": "docs/dev/extensions.md", "url": "https://spacesheep.dev/@james/message-board-extensions",
               "space": "u2"},
              {"name": "../evil", "url": "https://x"}, {"name": "bad", "url": "javascript:alert(1)"}]
@@ -161,7 +161,7 @@ def test_the_node_publishes_only_the_pages_that_changed(checkout):
     assert {"index", "overview", "extensions", "stream", "core"} <= set(names) and "README" not in names
     assert result["changed"] == names and message.startswith(f"Published {len(names)} of {len(names)} doc pages")
     deploys = {a.get("slug") or a["uuid"]: a for n, a in sheep.calls if n == "deploy"}
-    assert deploys["message-board-extensions"]["title"] == "Message Board · Extensions and integrations"
+    assert deploys["message-board-extensions"]["title"] == "Pointman · Extensions and integrations"
     index = json.loads((ROOT / "docs" / "dev" / "tools" / "spaces.json").read_text())["index"]
     # a page with a space already (spaces.json's) gets a new version of it, never a second space
     assert deploys[index["space"]]["emoji"] == "📋" and len(sheep.uploads) == len(names)

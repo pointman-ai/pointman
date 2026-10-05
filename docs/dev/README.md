@@ -1,6 +1,6 @@
 # Developer docs
 
-Everything a person or an agent needs to pick up the Message Board and start engineering.
+Everything a person or an agent needs to pick up Pointman (formerly Message Board) and start engineering.
 Start with the overview, then architecture, then the page for your area.
 
 | Page | What's in it |

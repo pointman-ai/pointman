@@ -13,7 +13,7 @@
 One syntax, in TOML, for defining **initiatives, projects, epics, tasks, milestones and sprints**. It
 serves three jobs:
 
-1. **The board's native projects**, for our own work: building the Message Board, and open source
+1. **The board's native projects**, for our own work: building Pointman, and open source
    such as semantic-router. Here the board is the source of truth.
 2. **The language other tools translate through.** Spark stays in Linear, and Linear leads there.
    GitHub (and later Jira) map onto the same words. Each concept has one board word, and every
