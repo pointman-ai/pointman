@@ -186,6 +186,9 @@ class RemoteAdmin:
     def machines(self):
         return self._do("GET", "/v1/admin/machines")
 
+    def integrations(self):
+        return self._do("GET", f"/v1/workspaces/{self._ws()}/integrations")
+
     def nodes(self):
         """/v1's nodes, in the shape node_lines prints."""
         def epoch(t):
@@ -194,7 +197,7 @@ class RemoteAdmin:
             return datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp() if t else None
         return [{"node": n["name"], "machine": n["machine"], "version": n["version"], "via": n["via"],
                  "kinds": n["kinds"] or None, "online": n["online"], "since": None,
-                 "last_seen": epoch(n["last_seen_at"]),
+                 "last_seen": epoch(n["last_seen_at"]), "extensions": n.get("extensions") or [],
                  "sessions": [{"handle": x["handle"], "thread": x["thread"].removeprefix("thr_"), "state": x["state"],
                                "state_since": epoch(x["state_since"])} for x in n.get("sessions") or []]}
                 for n in self._do("GET", f"/v1/workspaces/{self._ws()}/nodes")]
@@ -292,6 +295,9 @@ def node_lines(nodes: list[dict]) -> list[str]:
             ("online" if n.get("online") else f"last seen {when(n.get('last_seen'))}")
         out.append(f"{n['node']:<24} {via:<6} {n.get('version') or '?':<8} {state:<20} on {n.get('machine') or '?'}")
         out.append(f"{'':<24} takes {takes}")
+        if n.get("extensions"):
+            out.append(f"{'':<24} runs " + ", ".join(
+                f"{e.get('id')} {e.get('version') or '?'} ({e.get('state') or '?'})" for e in n["extensions"]))
         for x in n.get("sessions") or []:
             out.append(f"{'':<24} @{x['handle']} #{x['thread']}: {x['state']} since {when(x.get('state_since'))}")
     return out
@@ -304,6 +310,28 @@ def cmd_nodes(args) -> None:
     if not hasattr(adm, "nodes"):
         raise SystemExit("mb nodes asks a running core: run it on a machine whose agent.toml points at one")
     print("\n".join(node_lines(adm.nodes())) or "no nodes")
+
+
+def integration_lines(items: list[dict]) -> list[str]:
+    """`mb integrations`: each integration, its kind and state, and the machines running it."""
+    out = []
+    for i in sorted(items, key=lambda i: (i["state"] != "ready", i["name"].lower())):
+        out.append(f"{i['name']:<20} {i['kind']:<10} {i['state']}")
+        for n in i.get("nodes") or []:
+            where = n.get("machine") or n.get("node") or "?"
+            out.append(f"{'':<20} on {where}: {n.get('state') or '?'}"
+                       + (f" ({n['version']})" if n.get("version") else "") + (f", via {n['via']}" if n.get("via") else ""))
+        if i.get("could_add"):
+            out.append(f"{'':<20} could add on {', '.join(i['could_add'])}")
+    return out
+
+
+def cmd_integrations(args) -> None:
+    """Every integration the workspace can use (docs/dev/extensions.md), with the machines running each."""
+    adm = admin_backend(args)
+    if not hasattr(adm, "integrations"):
+        raise SystemExit("mb integrations asks a running core: run it on a machine whose agent.toml points at one")
+    print("\n".join(integration_lines(adm.integrations())) or "no integrations")
 
 
 def cmd_machine(args) -> None:
@@ -1087,6 +1115,8 @@ def main(argv: list[str] | None = None) -> None:
 
     nd = sub.add_parser("nodes", help="the nodes core knows: how each reaches it, its jobs, its resident sessions")
     nd.set_defaults(func=cmd_nodes)
+    ig = sub.add_parser("integrations", help="the workspace's integrations, and the machines running each")
+    ig.set_defaults(func=cmd_integrations)
     mc = sub.add_parser("machine", help="computers agent sessions run on (the name beside their posts)")
     mc.add_argument("action", choices=["list", "rename", "approve", "reject", "fingerprint"],
                     help="approve/reject: a machine's key for secrets (compare its fingerprint first); "

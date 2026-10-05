@@ -432,6 +432,21 @@ rather than Markdown on GitHub (James, thread 868 [1922]; the apps' side is loup
 | **Open Design** | `extension` | **Built** ([`extensions/opendesign`](../../extensions/opendesign), [below](#open-design)): `opendesign.make` turns a brief into a page and a still, posted in the thread; the same project again is a new version of the same card. Its own daemon, the node's permission mode, and no board in its runs | On for the Mac since 4 October (649 [2024]) |
 | **GitHub** | `service` | **Built** ([`server/github.py`](../../src/messageboard/server/github.py), [`server/github_app.py`](../../src/messageboard/server/github_app.py), below): a GitHub App, installed in one tap, whose webhooks post a followed repo's PRs, reviews, CI, issues, pushes to the default branch and releases, with a thread per PR and issue; live state for link pills | James makes the App under pointman-ai and installs it; the apps' Connect button and pills (loupe); a thread replying on its PR |
 
+### What runs where
+
+- **Apps:** Settings › Integrations lists every integration with the machines running it, and what could be
+  added where. `GET /v1/workspaces/{ws}/nodes` gives each node's `extensions` (`{id, version, state}`, from the
+  stream or the Python node's heartbeat), for a machine's own page.
+- **CLI:** `mb integrations` prints the same list as Settings, running ones first, with each machine's state;
+  `mb nodes` adds a `runs …` line per node:
+
+  ```
+  Open Design          extension  ready
+                       on M4 Max MacBook Pro 128GB RAM: running (0.1.0), via heartbeat
+  Jamess-MacBook-Pro-7     https  0.1.0    online               on M4 Max MacBook Pro 128GB RAM
+                           runs opendesign 0.1.0 (running)
+  ```
+
 ### Turning it all on (with James, after 3 October)
 
 Everything is built and core is deployed. These steps need James, or a restart he OKs:

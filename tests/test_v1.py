@@ -244,6 +244,27 @@ def test_a_node_on_the_stream_says_so(env):
     assert c.get("/v1/workspaces/ws_1/nodes", headers=james).json()[0]["via"] == "http"
 
 
+def test_a_python_node_lists_the_integrations_it_runs(env):
+    """`mb nodes` and the Machines page: the Python node's extensions come from its heartbeat."""
+    c, james, mac = env["client"], env["james"], env["mac"]
+    info = {"hostname": "studio", "version": "0.1.0", "extensions": [
+        {"id": "opendesign", "version": "0.1.0", "state": "running", "events": {"opendesign.status": {"running": True}}},
+        {"id": "blender", "version": "0.1.0", "state": "failed"}, "junk", {"version": "1"}]}
+    c.post("/api/agent/heartbeat", json={"info": info}, headers=mac)
+    n = c.get("/v1/workspaces/ws_1/nodes", headers=james).json()[0]
+    assert n["via"] == "http" and n["extensions"] == [{"id": "opendesign", "version": "0.1.0", "state": "running"},
+                                                      {"id": "blender", "version": "0.1.0", "state": "failed"}]
+
+    from messageboard.cli import integration_lines, node_lines
+    text = "\n".join(node_lines([{"node": "studio", "via": "http", "version": "0.1.0", "online": True,
+                                   "machine": "studio", "kinds": None, "extensions": n["extensions"]}]))
+    assert "runs opendesign 0.1.0 (running), blender 0.1.0 (failed)" in text
+    listed = c.get("/v1/workspaces/ws_1/integrations", headers=james).json()
+    text = "\n".join(integration_lines(listed))
+    assert "Open Design" in text and "on studio: running (0.1.0), via heartbeat" in text
+    assert text.index("Open Design") < text.index("GitHub")          # what's running comes first
+
+
 def test_extensions_catalogue_workspace_view_and_request_kinds(env):
     c, james, mac = env["client"], env["james"], env["mac"]
     cat = {e["id"]: e for e in c.get("/v1/extensions", headers=james).json()}

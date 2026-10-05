@@ -146,7 +146,7 @@ def _extension_nodes(request: Request, c: sqlite3.Connection, w: Workspace, ext_
         info = pn["info"]
         machine = info.get("hostname")
         for e in info.get("extensions") or []:
-            if e.get("id") == ext_id:
+            if isinstance(e, dict) and e.get("id") == ext_id:     # a heartbeat's odd entry is skipped
                 nodes.append(IntegrationOnNodeOut(machine=machine, via="heartbeat", version=e.get("version"),
                                                   state=e.get("state"),
                                                   status=(e.get("events") or {}).get(f"{ext_id}.status") or {}))

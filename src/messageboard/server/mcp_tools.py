@@ -1467,7 +1467,8 @@ def build(ctx) -> MCPServer:
         out = []
         for r in conn.execute("SELECT info FROM agents WHERE last_seen > ?", (db.now() - 120,)):
             info = db.loads(r["info"], {}) or {}
-            running = any(e.get("id") == ext_id and e.get("state") == "running" for e in info.get("extensions") or [])
+            running = any(isinstance(e, dict) and e.get("id") == ext_id and e.get("state") == "running"
+                          for e in info.get("extensions") or [])
             if running or (ext_id == "resolve" and (info.get("resolve") or {}).get("connected")):
                 out.append(info.get("hostname") or "?")
         return out

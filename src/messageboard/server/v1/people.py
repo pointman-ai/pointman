@@ -311,10 +311,22 @@ def list_nodes(request: Request, w: Workspace = Depends(workspace), c: sqlite3.C
                            last_seen_at=iso(seen), disk_free_gb=info.get("disk_free_gb"),
                            opens=[x for x in (r["opens"] or "v1").split(",") if x] if r["machine"] else [],
                            via="stream" if s else "http", kinds=list(s["kinds"]) if s else [],
-                           extensions=list(s.get("extensions") or []) if s else [],
+                           extensions=node_extensions(s, info),
                            publishing=publishing_out(info),
                            sessions=resident.get((s and s["machine"]) or r["machine"] or info.get("hostname"), [])))
     return sorted(out, key=lambda n: (not n.online, n.name))
+
+
+def node_extensions(s: dict | None, info: dict) -> list[dict]:
+    """What a node runs (`mb nodes`, the Machines page): its extensions as it said on the stream, then
+    the Python node's from its heartbeat, each {id, version, state}."""
+    out = list(s.get("extensions") or []) if s else []
+    have = {e.get("id") for e in out}
+    for e in info.get("extensions") or []:
+        if isinstance(e, dict) and e.get("id") and e["id"] not in have:
+            out.append({"id": e["id"], "version": e.get("version"), "state": e.get("state")})
+            have.add(e["id"])
+    return out
 
 
 def publishing_out(info: dict) -> NodePublishingOut | None:
