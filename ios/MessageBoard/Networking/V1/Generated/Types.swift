@@ -492,6 +492,15 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/items/{item}/evidence`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/evidence/get(evidence)`.
     func evidence(_ input: Operations.Evidence.Input) async throws -> Operations.Evidence.Output
+    /// Open Github Issue
+    ///
+    /// Open on GitHub: the issue for one task, in its project's repo, linked to it. From then on,
+    /// closing either one closes the other (github_links.py); nothing else of the project is copied.
+    /// Needs the GitHub App installed on the repo's owner.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/items/{item}/github-issue`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/github-issue/post(openGithubIssue)`.
+    func openGithubIssue(_ input: Operations.OpenGithubIssue.Input) async throws -> Operations.OpenGithubIssue.Output
     /// Move Item
     ///
     /// The only way an item's state changes: to a state of its kind, or a category. Logged with who
@@ -683,6 +692,14 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /workspaces/{ws}/posts/{post}/reactions/{emoji}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/reactions/{emoji}/delete(removeReaction)`.
     func removeReaction(_ input: Operations.RemoveReaction.Input) async throws -> Operations.RemoveReaction.Output
+    /// Settle Decision
+    ///
+    /// Mark a decision as already made in the conversation (no reply is posted): by the agent that
+    /// asked, or someone it's for. An option's number, or what was decided in words.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/posts/{post}/settle`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/settle/post(settleDecision)`.
+    func settleDecision(_ input: Operations.SettleDecision.Input) async throws -> Operations.SettleDecision.Output
     /// Get Workspace File
     ///
     /// The workspace file (TOML): teams and their sprint cadences, initiatives, and kinds.
@@ -1911,6 +1928,25 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Open Github Issue
+    ///
+    /// Open on GitHub: the issue for one task, in its project's repo, linked to it. From then on,
+    /// closing either one closes the other (github_links.py); nothing else of the project is copied.
+    /// Needs the GitHub App installed on the repo's owner.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/items/{item}/github-issue`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/github-issue/post(openGithubIssue)`.
+    internal func openGithubIssue(
+        path: Operations.OpenGithubIssue.Input.Path,
+        headers: Operations.OpenGithubIssue.Input.Headers = .init(),
+        body: Operations.OpenGithubIssue.Input.Body
+    ) async throws -> Operations.OpenGithubIssue.Output {
+        try await openGithubIssue(Operations.OpenGithubIssue.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Move Item
     ///
     /// The only way an item's state changes: to a state of its kind, or a category. Logged with who
@@ -2340,6 +2376,24 @@ extension APIProtocol {
         try await removeReaction(Operations.RemoveReaction.Input(
             path: path,
             headers: headers
+        ))
+    }
+    /// Settle Decision
+    ///
+    /// Mark a decision as already made in the conversation (no reply is posted): by the agent that
+    /// asked, or someone it's for. An option's number, or what was decided in words.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/posts/{post}/settle`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/settle/post(settleDecision)`.
+    internal func settleDecision(
+        path: Operations.SettleDecision.Input.Path,
+        headers: Operations.SettleDecision.Input.Headers = .init(),
+        body: Operations.SettleDecision.Input.Body
+    ) async throws -> Operations.SettleDecision.Output {
+        try await settleDecision(Operations.SettleDecision.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// Get Workspace File

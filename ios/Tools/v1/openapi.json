@@ -169,7 +169,7 @@
       "type": "string"
      },
      "by": {
-      "description": "who answered (handle)",
+      "description": "who answered or settled it (handle)",
       "title": "By",
       "type": "string"
      },
@@ -178,8 +178,14 @@
       "title": "Choice",
       "type": "integer"
      },
+     "how": {
+      "default": "answer",
+      "description": "answer (a tap or own words) | asker (the agent that asked settled it) | reply (a reply named an option) | asked_again (a newer question replaced it) | marked (someone it's for marked it decided)",
+      "title": "How",
+      "type": "string"
+     },
      "post": {
-      "description": "their reply in the thread",
+      "description": "their reply in the thread, or the post that settled it",
       "title": "Post",
       "type": "string"
      },
@@ -191,8 +197,7 @@
     "required": [
      "by",
      "text",
-     "at",
-     "post"
+     "at"
     ],
     "title": "AnswerOut",
     "type": "object"
@@ -726,7 +731,7 @@
       "type": "integer"
      },
      "status": {
-      "description": "open | answered",
+      "description": "open | answered | settled (decided in the conversation, not by a tap)",
       "title": "Status",
       "type": "string"
      }
@@ -3234,6 +3239,7 @@
     "type": "object"
    },
    "NewThread": {
+    "description": "A title alone starts a thread (James, thread 1018 [2216]); text and files are optional.",
     "properties": {
      "files": {
       "default": [],
@@ -3298,7 +3304,7 @@
      },
      "extensions": {
       "default": [],
-      "description": "its extensions on the stream: id, version, state",
+      "description": "the integrations it runs, as it last reported them (on the stream, or the Python node's heartbeat): id, version, state",
       "items": {
        "additionalProperties": true,
        "type": "object"
@@ -3545,6 +3551,40 @@
      "message"
     ],
     "title": "OfferOut",
+    "type": "object"
+   },
+   "OpenIssue": {
+    "properties": {
+     "repo": {
+      "description": "owner/name; left out, the project's repo (its [project.github] table, or a GitHub repo in the project's links)",
+      "title": "Repo",
+      "type": "string"
+     }
+    },
+    "title": "OpenIssue",
+    "type": "object"
+   },
+   "OpenIssueOut": {
+    "properties": {
+     "number": {
+      "title": "Number",
+      "type": "integer"
+     },
+     "repo": {
+      "title": "Repo",
+      "type": "string"
+     },
+     "url": {
+      "title": "Url",
+      "type": "string"
+     }
+    },
+    "required": [
+     "url",
+     "number",
+     "repo"
+    ],
+    "title": "OpenIssueOut",
     "type": "object"
    },
    "Page_AuditOut_": {
@@ -4715,6 +4755,23 @@
      }
     },
     "title": "SessionOut",
+    "type": "object"
+   },
+   "Settle": {
+    "properties": {
+     "choice": {
+      "description": "the option it came to, from 1",
+      "title": "Choice",
+      "type": "integer"
+     },
+     "text": {
+      "description": "or what was decided, in words",
+      "maxLength": 2000,
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "title": "Settle",
     "type": "object"
    },
    "SignIn": {
@@ -9046,6 +9103,73 @@
     ]
    }
   },
+  "/workspaces/{ws}/items/{item}/github-issue": {
+   "post": {
+    "description": "Open on GitHub: the issue for one task, in its project's repo, linked to it. From then on,\nclosing either one closes the other (github_links.py); nothing else of the project is copied.\nNeeds the GitHub App installed on the repo's owner.",
+    "operationId": "openGithubIssue",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "item",
+      "required": true,
+      "schema": {
+       "title": "Item",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/OpenIssue"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OpenIssueOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Open Github Issue",
+    "tags": [
+     "github"
+    ]
+   }
+  },
   "/workspaces/{ws}/items/{item}/moves": {
    "post": {
     "description": "The only way an item's state changes: to a state of its kind, or a category. Logged with who\nand why; closing it sets its outcome.",
@@ -10665,6 +10789,73 @@
      }
     ],
     "summary": "Add Reaction",
+    "tags": [
+     "conversations"
+    ]
+   }
+  },
+  "/workspaces/{ws}/posts/{post}/settle": {
+   "post": {
+    "description": "Mark a decision as already made in the conversation (no reply is posted): by the agent that\nasked, or someone it's for. An option's number, or what was decided in words.",
+    "operationId": "settleDecision",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "post",
+      "required": true,
+      "schema": {
+       "title": "Post",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Settle"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DecisionOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Settle Decision",
     "tags": [
      "conversations"
     ]

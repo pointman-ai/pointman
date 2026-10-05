@@ -248,7 +248,7 @@ extension Components {
         internal struct AnswerOut: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/AnswerOut/at`.
             internal var at: Swift.String
-            /// who answered (handle)
+            /// who answered or settled it (handle)
             ///
             /// - Remark: Generated from `#/components/schemas/AnswerOut/by`.
             internal var by: Swift.String
@@ -256,30 +256,37 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AnswerOut/choice`.
             internal var choice: Swift.Int?
-            /// their reply in the thread
+            /// answer (a tap or own words) | asker (the agent that asked settled it) | reply (a reply named an option) | asked_again (a newer question replaced it) | marked (someone it's for marked it decided)
+            ///
+            /// - Remark: Generated from `#/components/schemas/AnswerOut/how`.
+            internal var how: Swift.String?
+            /// their reply in the thread, or the post that settled it
             ///
             /// - Remark: Generated from `#/components/schemas/AnswerOut/post`.
-            internal var post: Swift.String
+            internal var post: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AnswerOut/text`.
             internal var text: Swift.String
             /// Creates a new `AnswerOut`.
             ///
             /// - Parameters:
             ///   - at:
-            ///   - by: who answered (handle)
+            ///   - by: who answered or settled it (handle)
             ///   - choice: the option they chose, from 1; null when they wrote their own
-            ///   - post: their reply in the thread
+            ///   - how: answer (a tap or own words) | asker (the agent that asked settled it) | reply (a reply named an option) | asked_again (a newer question replaced it) | marked (someone it's for marked it decided)
+            ///   - post: their reply in the thread, or the post that settled it
             ///   - text:
             internal init(
                 at: Swift.String,
                 by: Swift.String,
                 choice: Swift.Int? = nil,
-                post: Swift.String,
+                how: Swift.String? = nil,
+                post: Swift.String? = nil,
                 text: Swift.String
             ) {
                 self.at = at
                 self.by = by
                 self.choice = choice
+                self.how = how
                 self.post = post
                 self.text = text
             }
@@ -287,6 +294,7 @@ extension Components {
                 case at
                 case by
                 case choice
+                case how
                 case post
                 case text
             }
@@ -1008,7 +1016,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/DecisionOut/pick`.
             internal var pick: Swift.Int?
-            /// open | answered
+            /// open | answered | settled (decided in the conversation, not by a tap)
             ///
             /// - Remark: Generated from `#/components/schemas/DecisionOut/status`.
             internal var status: Swift.String
@@ -1020,7 +1028,7 @@ extension Components {
             ///   - _for: who decides (member ids)
             ///   - options:
             ///   - pick: the asker's recommendation, from 1
-            ///   - status: open | answered
+            ///   - status: open | answered | settled (decided in the conversation, not by a tap)
             internal init(
                 answer: Components.Schemas.AnswerOut? = nil,
                 asker: Swift.String,
@@ -4323,6 +4331,8 @@ extension Components {
                 case title
             }
         }
+        /// A title alone starts a thread (James, thread 1018 [2216]); text and files are optional.
+        ///
         /// - Remark: Generated from `#/components/schemas/NewThread`.
         internal struct NewThread: Codable, Hashable, Sendable {
             /// files to attach (ids from POST …/files), in order
@@ -4405,11 +4415,11 @@ extension Components {
                     try encoder.encodeAdditionalProperties(additionalProperties)
                 }
             }
-            /// its extensions on the stream: id, version, state
+            /// the integrations it runs, as it last reported them (on the stream, or the Python node's heartbeat): id, version, state
             ///
             /// - Remark: Generated from `#/components/schemas/NodeOut/extensions`.
             internal typealias ExtensionsPayload = [Components.Schemas.NodeOut.ExtensionsPayloadPayload]
-            /// its extensions on the stream: id, version, state
+            /// the integrations it runs, as it last reported them (on the stream, or the Python node's heartbeat): id, version, state
             ///
             /// - Remark: Generated from `#/components/schemas/NodeOut/extensions`.
             internal var extensions: Components.Schemas.NodeOut.ExtensionsPayload?
@@ -4453,7 +4463,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - diskFreeGb:
-            ///   - extensions: its extensions on the stream: id, version, state
+            ///   - extensions: the integrations it runs, as it last reported them (on the stream, or the Python node's heartbeat): id, version, state
             ///   - id:
             ///   - kinds: the jobs it has taken over on the stream
             ///   - lastSeenAt:
@@ -4744,6 +4754,52 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case message
                 case sentTo = "sent_to"
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/OpenIssue`.
+        internal struct OpenIssue: Codable, Hashable, Sendable {
+            /// owner/name; left out, the project's repo (its [project.github] table, or a GitHub repo in the project's links)
+            ///
+            /// - Remark: Generated from `#/components/schemas/OpenIssue/repo`.
+            internal var repo: Swift.String?
+            /// Creates a new `OpenIssue`.
+            ///
+            /// - Parameters:
+            ///   - repo: owner/name; left out, the project's repo (its [project.github] table, or a GitHub repo in the project's links)
+            internal init(repo: Swift.String? = nil) {
+                self.repo = repo
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case repo
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/OpenIssueOut`.
+        internal struct OpenIssueOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/OpenIssueOut/number`.
+            internal var number: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/OpenIssueOut/repo`.
+            internal var repo: Swift.String
+            /// - Remark: Generated from `#/components/schemas/OpenIssueOut/url`.
+            internal var url: Swift.String
+            /// Creates a new `OpenIssueOut`.
+            ///
+            /// - Parameters:
+            ///   - number:
+            ///   - repo:
+            ///   - url:
+            internal init(
+                number: Swift.Int,
+                repo: Swift.String,
+                url: Swift.String
+            ) {
+                self.number = number
+                self.repo = repo
+                self.url = url
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case number
+                case repo
+                case url
             }
         }
         /// - Remark: Generated from `#/components/schemas/Page_AuditOut_`.
@@ -6301,6 +6357,33 @@ extension Components {
                 case machine
                 case open
                 case parent
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/Settle`.
+        internal struct Settle: Codable, Hashable, Sendable {
+            /// the option it came to, from 1
+            ///
+            /// - Remark: Generated from `#/components/schemas/Settle/choice`.
+            internal var choice: Swift.Int?
+            /// or what was decided, in words
+            ///
+            /// - Remark: Generated from `#/components/schemas/Settle/text`.
+            internal var text: Swift.String?
+            /// Creates a new `Settle`.
+            ///
+            /// - Parameters:
+            ///   - choice: the option it came to, from 1
+            ///   - text: or what was decided, in words
+            internal init(
+                choice: Swift.Int? = nil,
+                text: Swift.String? = nil
+            ) {
+                self.choice = choice
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case choice
+                case text
             }
         }
         /// - Remark: Generated from `#/components/schemas/SignIn`.
