@@ -1790,7 +1790,7 @@ def build(ctx) -> MCPServer:
             try:
                 if github_app.app() is None:
                     with db.transaction(conn):
-                        mid = github_app.offer_creation(conn, url, 1, org, "Message Board")
+                        mid = github_app.offer_creation(conn, url, 1, org, "Pointman")
                     return (f"There's no GitHub App yet, so the owner has a one-time link to make it, in a DM "
                             f"(message [{mid}]). Once they've made it, call this again for an install link.")
                 with db.transaction(conn):

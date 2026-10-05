@@ -143,7 +143,7 @@ def test_open_on_github_makes_one_issue_and_links_it(linked):
     assert r.status_code == 201, r.text
     made = r.json()
     assert made["repo"].lower() == REPO and made["number"] == 2
-    assert fake.issues[2]["title"] == "Retry uploads" and "From MB-3 on the Message Board." in fake.issues[2]["body"]
+    assert fake.issues[2]["title"] == "Retry uploads" and "From MB-3 on Pointman." in fake.issues[2]["body"]
     again = c.post("/v1/workspaces/ws_1/items/MB-3/github-issue", json={}, headers=james)
     assert again.status_code == 409
     _do(m, lambda conn: projects.move(conn, projects.item(conn, 1, "MB-3"), "done", None))

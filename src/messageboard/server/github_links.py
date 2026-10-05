@@ -164,7 +164,7 @@ def open_issue(conn, it: dict, repo: str | None = None) -> dict:
     if installation is None or github_app.app() is None:
         raise github_mirror.SyncError(f"the GitHub App isn't installed on {repo.split('/')[0]}")
     body = (it.get("body") or "").strip()
-    note = f"From {it['ref']} on the Message Board." if it.get("ref") else ""
+    note = f"From {it['ref']} on Pointman." if it.get("ref") else ""
     issue = github_mirror._call("POST", f"/repos/{repo}/issues", installation, json={
         "title": it["title"], "body": f"{body}\n\n{note}".strip()})
     url = issue["html_url"]

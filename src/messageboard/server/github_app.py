@@ -238,7 +238,7 @@ def manifest(base: str, name: str) -> dict:
     return {
         "name": name,
         "url": base,
-        "description": "Message Board: PRs, reviews, CI, issues and releases in the channels that follow a repo.",
+        "description": "Pointman: PRs, reviews, CI, issues and releases in the channels that follow a repo.",
         "hook_attributes": {"url": f"{base}/v1/hooks/github", "active": True},
         "redirect_url": f"{base}/v1/github/app/created",
         "callback_urls": [f"{base}/v1/github/installed"],
@@ -282,7 +282,7 @@ def creation_page(conn, base: str, state: str) -> tuple[str, int]:
     d = db.loads(row["detail"], {}) or {}
     org = d.get("org")
     action = (f"{WEB}/organizations/{org}/settings/apps/new" if org else f"{WEB}/settings/apps/new") + f"?state={state}"
-    m = json.dumps(manifest(base, d.get("name") or "Message Board"))
+    m = json.dumps(manifest(base, d.get("name") or "Pointman"))
     where = f"the {org} organisation" if org else "your account"
     form = (f'<form action="{escape(action)}" method="post"><input type="hidden" name="manifest" value="{escape(m)}">'
             f'<button>Create GitHub App</button></form>')
