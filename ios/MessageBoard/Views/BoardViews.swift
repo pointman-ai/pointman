@@ -603,8 +603,8 @@ struct ThreadView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button {
-                        UIPasteboard.general.string = "messageboard://thread/\(threadId)"
-                    } label: { Label("Copy link for agents", systemImage: "link") }
+                        UIPasteboard.general.string = PostActions.thread(threadId)
+                    } label: { Label("Copy link", systemImage: "link") }
                     if mine && lead == nil {          // an item's thread keeps its ref and title
                         Button { newTitle = thread?.title ?? ""; renaming = true } label: {
                             Label("Rename", systemImage: "pencil")

@@ -31,8 +31,8 @@ struct ThreadListView: View {
                 ThreadRow(thread: t).themedRow(t.id, selection: nav.thread)
                     .onAppear { if t.id == threads.first?.id { Perf.end("channel", "\(threads.count) threads") } }
                     .contextMenu {
-                        Button("Copy Link for Agents") {
-                            Pasteboard.copy("messageboard://thread/\(t.id)")
+                        Button("Copy Link") {
+                            Pasteboard.copy(PostActions.thread(t.id))
                             model.notice = "Copied the thread's link"
                         }
                     }

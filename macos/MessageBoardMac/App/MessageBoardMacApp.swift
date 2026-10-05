@@ -101,7 +101,7 @@ struct BoardCommands: Commands {
                 .keyboardShortcut("j")
                 .disabled(nav.thread == nil)
             Divider()
-            Button("Copy Link for Agents") { NotificationCenter.default.post(name: .threadCommand, object: ThreadCommand.copyLink) }
+            Button("Copy Link") { NotificationCenter.default.post(name: .threadCommand, object: ThreadCommand.copyLink) }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(nav.thread == nil)
             Button("Rename Thread…") { NotificationCenter.default.post(name: .threadCommand, object: ThreadCommand.rename) }

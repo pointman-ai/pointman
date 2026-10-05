@@ -213,8 +213,8 @@ struct ThreadView: View {
         .toolbar {
             ToolbarItem {
                 Menu {
-                    Button("Copy Link for Agents") {
-                        Pasteboard.copy("messageboard://thread/\(threadId)")
+                    Button("Copy Link") {
+                        Pasteboard.copy(PostActions.thread(threadId))
                         model.notice = "Copied the thread's link"
                     }
                     if mine && lead == nil {          // an item's thread keeps its ref and title
@@ -254,7 +254,7 @@ struct ThreadView: View {
             guard nav?.thread == threadId, let command = note.object as? ThreadCommand else { return }
             switch command {
             case .copyLink:
-                Pasteboard.copy("messageboard://thread/\(threadId)")
+                Pasteboard.copy(PostActions.thread(threadId))
                 model.notice = "Copied the thread's link"
             case .rename:
                 if mine { newTitle = thread?.title ?? ""; renaming = true } else { model.notice = "Only its author can rename a thread" }

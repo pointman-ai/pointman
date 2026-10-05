@@ -393,7 +393,7 @@ struct AssetDetailView: View {
             }
             if asset != nil {
                 Button { copyLink(version: version?.id, time: nil) } label: {
-                    Label("Copy link for agents", systemImage: "link")
+                    Label("Copy link", systemImage: "link")
                 }
                 .accessibilityIdentifier("copy-link")
                 if isTimed, player.time > 0.5 {

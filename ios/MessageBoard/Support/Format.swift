@@ -107,6 +107,53 @@ enum ThreadRefs {
     }
 }
 
+/// A board link pasted as it is (a post's Copy Link: pointman://thread/2318?post=3075) reads as a
+/// short one you can tap, "↗ Core Telemetry · post 3075", with the thread's title when the app has
+/// loaded it (MB-228; James, thread 1018 [3162]). Files' links have their own (MessageText.linkify).
+enum BoardLinks {
+    private static let url = try! NSRegularExpression(
+        pattern: #"(?<![\w(<\[/])(?:pointman|messageboard|dailies)://(?:thread|message|channel|member)/[^\s)\]>"'`]+"#)
+    // left alone: `code` and text that's already a [link](…)
+    private static let skip = try! NSRegularExpression(pattern: #"(`+)[\s\S]*?\1|\[[^\]\n]*\]\([^)\s]*\)"#)
+
+    /// What a link reads as, or nil for one the apps don't open. `title` gives a thread's title.
+    static func label(_ link: String, title: (Int) -> String? = { _ in nil }) -> String? {
+        guard let url = URL(string: link), let route = AppModel.route(for: url) else { return nil }
+        switch route {
+        case .thread(let id, let focus) where url.host == "message":
+            return "post \(focus ?? id)"
+        case .thread(let id, let focus):
+            let name = title(id) ?? "thread \(id)"
+            return focus.map { "\(name) · post \($0)" } ?? name
+        case .channel(let id, _):
+            guard let c = Directory.shared.channel(id) else { return "channel \(id)" }
+            return c.isDM ? c.title : "#\(c.name ?? c.title)"
+        case .profile(let handle):
+            return "@\(handle)"
+        default:
+            return nil
+        }
+    }
+
+    static func linkify(_ text: String, title: (Int) -> String? = { _ in nil }) -> String {
+        let ns = text as NSString
+        let whole = NSRange(location: 0, length: ns.length)
+        let skipped = skip.matches(in: text, range: whole).map(\.range)
+        var out = text
+        for m in url.matches(in: text, range: whole).reversed()
+        where !skipped.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) {
+            var s = ns.substring(with: m.range)
+            while let last = s.last, ".,;:!?".contains(last) { s.removeLast() }     // the sentence's, not the link's
+            guard let label = label(s, title: title),
+                  let range = Range(NSRange(location: m.range.location, length: (s as NSString).length), in: out)
+            else { continue }
+            let escaped = label.replacingOccurrences(of: #"([\\\[\]*_`])"#, with: #"\\$1"#, options: .regularExpression)
+            out.replaceSubrange(range, with: "[↗ \(escaped)](\(s))")
+        }
+        return out
+    }
+}
+
 /// GitHub links read as pills: a bare https://github.com/… URL in a post becomes a short link
 /// ("PR #42 · message-board", "charts.py:10–20 · message-board") that the apps draw as a chip
 /// (PillText). Agents are asked to paste full links rather than bare numbers.

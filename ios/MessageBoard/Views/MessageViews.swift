@@ -51,7 +51,7 @@ struct MessageText: View {
     var body: some View {
         let attributed = Self.attributed(text, titles: Dictionary(attachments.map { ($0.asset.id, $0.asset.title) },
                                                                   uniquingKeysWith: { a, _ in a }),
-                                         me: model?.me?.handle)
+                                         me: model?.me?.handle, thread: { model?.threadTitle($0) })
         Group {
             if PillText.has(attributed) {       // GitHub links drawn as pills (copy from the post's menu)
                 LivePillText(attributed: attributed)
@@ -64,8 +64,10 @@ struct MessageText: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    static func attributed(_ text: String, titles: [Int: String] = [:], me: String? = nil) -> AttributedString {
-        let linked = ThreadRefs.linkify(GitHubLinks.linkify(linkify(text, titles: titles)))
+    /// `thread` gives a thread's title for its links (BoardLinks).
+    static func attributed(_ text: String, titles: [Int: String] = [:], me: String? = nil,
+                           thread: (Int) -> String? = { _ in nil }) -> AttributedString {
+        let linked = ThreadRefs.linkify(GitHubLinks.linkify(BoardLinks.linkify(linkify(text, titles: titles), title: thread)))
         let bolded = linked.replacingOccurrences(of: #"(?<![\w@/.`*\[])@([A-Za-z0-9][A-Za-z0-9_-]*)"#,
                                                  with: "**@$1**", options: .regularExpression)
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)

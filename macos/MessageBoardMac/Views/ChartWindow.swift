@@ -46,8 +46,8 @@ struct ChartWindowView: View {
                 .disabled(message?.chart == nil)
             }
             ToolbarItem {
-                Button { Pasteboard.copy("messageboard://thread/\(message?.threadId ?? ref.message)") } label: {
-                    Label("Copy Link for Agents", systemImage: "link")
+                Button { Pasteboard.copy(PostActions.thread(message?.threadId ?? ref.message)) } label: {
+                    Label("Copy Link", systemImage: "link")
                 }
                 .help("Copy a link to the chart's thread")
             }

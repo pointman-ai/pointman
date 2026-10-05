@@ -1493,7 +1493,7 @@ final class PostKeysTests: XCTestCase {
 
     @MainActor func testAPostsLinkOpensItsThreadAtIt() throws {
         let m = try post(1170, by: "loupe", authorId: 5)
-        XCTAssertEqual(PostActions.link(m), "messageboard://thread/649?post=1170")
+        XCTAssertEqual(PostActions.link(m), "pointman://thread/649?post=1170")
         XCTAssertEqual(AppModel.route(for: URL(string: PostActions.link(m))!), .thread(649, focus: 1170))
         XCTAssertEqual(AppModel.route(for: URL(string: "messageboard://thread/649")!), .thread(649, focus: nil))
         XCTAssertEqual(AppModel.route(for: URL(string: "messageboard://message/1170")!), .thread(1170, focus: 1170))
@@ -2487,9 +2487,47 @@ final class PostTextMenuTests: XCTestCase {
         XCTAssertEqual(texts.count, 3, "the posts' text, and the second's code")
         for text in texts {
             let (menu, _) = try XCTUnwrap(PostTextMenus.menu(for: rightClick(text)), "\(text.stringValue)")
-            XCTAssertEqual(menu.items.map(\.title).filter { !$0.isEmpty }, ["React", "Copy Text", "Copy Link for Agents"])
+            XCTAssertEqual(menu.items.map(\.title).filter { !$0.isEmpty }, ["React", "Copy Text", "Copy Link"])
         }
         let reply = try XCTUnwrap(fields.first { $0.isEditable })
         XCTAssertNil(PostTextMenus.menu(for: rightClick(reply)), "the reply box keeps its text menu")
     }
 }
+
+/// A board link pasted as it is reads as a short link you can tap (BoardLinks, MB-228; James, thread
+/// 1018 [3162]), and Copy Link gives pointman:// ([3161]).
+final class BoardLinkTests: XCTestCase {
+    func testBareBoardLinksBecomeShortLinks() {
+        let title: (Int) -> String? = { $0 == 2318 ? "Core Telemetry" : nil }
+        XCTAssertEqual(BoardLinks.linkify("See pointman://thread/2318?post=3075.", title: title),
+                       "See [↗ Core Telemetry · post 3075](pointman://thread/2318?post=3075).")
+        XCTAssertEqual(BoardLinks.linkify("messageboard://thread/40, then pointman://message/2578", title: title),
+                       "[↗ thread 40](messageboard://thread/40), then [↗ post 2578](pointman://message/2578)")
+        XCTAssertEqual(BoardLinks.linkify("ask pointman://member/shipwright"), "ask [↗ @shipwright](pointman://member/shipwright)")
+        XCTAssertEqual(BoardLinks.linkify("pointman://thread/5?post=6", title: { _ in "Bug [x] *fix*" }),
+                       #"[↗ Bug \[x\] \*fix\* · post 6](pointman://thread/5?post=6)"#)
+        // code, links already made, files (MessageText.linkify's), and what the apps don't open stay as they are
+        for text in ["`pointman://thread/1`", "[see](pointman://thread/1)", "<pointman://thread/1>", "pointman://asset/3?v=4",
+                     "pointman://nothing/3", "https://example.com/x/pointman://thread/1"] {
+            XCTAssertEqual(BoardLinks.linkify(text), text)
+        }
+    }
+
+    func testAPostsLinkReadsAsItsThread() throws {
+        let s = MessageText.attributed("see pointman://thread/2318?post=3075 @scene", thread: { _ in "Core Telemetry" })
+        XCTAssertEqual(String(s.characters), "see ↗ Core Telemetry · post 3075 @scene")
+        XCTAssertEqual(s.runs.compactMap(\.link), [URL(string: "pointman://thread/2318?post=3075")!])
+        let escaped = MessageText.attributed("pointman://thread/5", thread: { _ in "Bug [x] *fix*" })
+        XCTAssertEqual(String(escaped.characters), "↗ Bug [x] *fix*")
+    }
+
+    func testCopyLinkIsPointman() throws {
+        let m = Message(id: 3075, channelId: 1, threadId: 2318, author: nil, body: "", kind: "message", meta: [:],
+                        createdAt: 0, editedAt: nil, deleted: false, replyCount: 0, lastReplyAt: nil, attachments: [],
+                        attachmentCount: 0, reactions: [], mentions: [])
+        XCTAssertEqual(PostActions.link(m), "pointman://thread/2318?post=3075")
+        XCTAssertEqual(PostActions.thread(2318), "pointman://thread/2318")
+        XCTAssertEqual(AppModel.route(for: try XCTUnwrap(URL(string: PostActions.link(m)))), .thread(2318, focus: 3075))
+    }
+}
+

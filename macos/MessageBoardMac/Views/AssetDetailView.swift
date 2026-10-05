@@ -369,7 +369,7 @@ struct AssetDetailView: View {
                 openWindow(id: "file", value: FileWindow(asset: assetId, version: version?.id, thread: threadId,
                                                          seek: isTimed && player.time > 0.5 ? player.time : nil))
             }
-            Button("Copy Link for Agents") { copyLink(version: version?.id, time: nil) }
+            Button("Copy Link") { copyLink(version: version?.id, time: nil) }
             if isTimed, player.time > 0.5 {
                 Button("Copy Link at \(Fmt.timecode(player.time))") { copyLink(version: version?.id, time: player.time) }
             }

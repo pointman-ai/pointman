@@ -535,6 +535,11 @@ final class AppModel {
         return nil
     }
 
+    /// A thread's title, if the app has it (the thread opened, or its channel's list loaded).
+    func threadTitle(_ id: Int) -> String? {
+        threadCache[id]?.thread.title ?? channelCache.values.lazy.flatMap { $0 }.first { $0.id == id }?.title
+    }
+
     /// Opens a link's route. A link to a post (messageboard://message/1893) opens its thread at it:
     /// core takes a thread's id for a thread, so the post's thread is asked for first.
     func openLink(_ route: Route, in tab: Tab? = nil) {
@@ -547,10 +552,10 @@ final class AppModel {
 
     /// The board's own links: pointman:// as core will write them (MB-119), and messageboard:// and
     /// dailies:// as older posts have them.
-    static let schemes: Set<String> = ["pointman", "messageboard", "dailies"]
+    nonisolated static let schemes: Set<String> = ["pointman", "messageboard", "dailies"]
 
     /// messageboard://asset/12?v=34&t=81.5, messageboard://channel/3, messageboard://thread/40
-    static func route(for url: URL) -> Route? {
+    nonisolated static func route(for url: URL) -> Route? {
         guard Self.schemes.contains(url.scheme ?? "") else { return nil }
         if url.host == "member", !url.lastPathComponent.isEmpty, url.lastPathComponent != "/" {
             return .profile(url.lastPathComponent.lowercased())      // messageboard://member/shipwright
