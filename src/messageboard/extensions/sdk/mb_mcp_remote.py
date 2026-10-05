@@ -37,7 +37,8 @@ from mb_extension import Extension
 SIGN_IN_SECONDS = 900          # how long a sign-in link stays good
 TOOLS_SECONDS = 300            # a person's tool list is asked for again after this
 # and their tokens read from the vault again, so a revoke takes effect
-RELOAD_SECONDS = float(os.environ.get("MB_MCP_RELOAD_SECONDS") or 600)
+RELOAD_SECONDS = float(os.environ.get("POINTMAN_MCP_RELOAD_SECONDS") or os.environ.get("MB_MCP_RELOAD_SECONDS")
+                       or 600)
 CALL_SECONDS = 600
 TOOL_KEYS = {"name", "title", "description", "inputSchema", "outputSchema", "annotations", "icons", "_meta"}
 RESULT_KEYS = {"content", "structuredContent", "isError", "_meta"}

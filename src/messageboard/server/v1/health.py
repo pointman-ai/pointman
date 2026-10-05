@@ -3,15 +3,14 @@ doing it. Members read it; owners and admins update and restart; a sign-in is it
 
 from __future__ import annotations
 
-import sqlite3
-
 import hashlib
-import os
+import sqlite3
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse
 
+from ...env import env
 from .. import audit, github_evidence, node_binding, node_health, sessions
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, iso, workspace
@@ -59,7 +58,7 @@ def node_report(body: NodeHealthReport, p=Depends(node), c: sqlite3.Connection =
     return {"ok": True, "commit": github_evidence.deployed_commit()}
 
 
-WHEELS = Path(os.environ.get("MB_NODE_WHEELS", "/app/dist"))   # the Dockerfile builds core's own wheel there
+WHEELS = Path(env("NODE_WHEELS", "/app/dist"))   # the Dockerfile builds core's own wheel there
 _sha: dict[tuple, str] = {}
 
 

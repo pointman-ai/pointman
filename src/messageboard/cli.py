@@ -24,6 +24,8 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
+from .env import env
+
 DEFAULT_PORT = 8787
 
 
@@ -1073,11 +1075,11 @@ def cmd_projects(args) -> None:
                     print(f"{path}:{p.line + (1 if head else 0)}:{p.column}: {p.message}")
         raise SystemExit(1 if failed else 0)
 
-    token = args.token or os.environ.get("MB_TOKEN")
+    token = args.token or env("TOKEN")
     if not token:
         raise SystemExit("mb projects needs a person's or agent's token: --token or $MB_TOKEN "
                          "(the machine's own token can't read projects)")
-    server = args.server or os.environ.get("MB_SERVER")
+    server = args.server or env("SERVER")
     if not server:
         from .agent import config
         server = config.load().server
