@@ -1994,6 +1994,9 @@ final class SettingsScrollTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("settings-scrolled.png")
         try png.write(to: url)
         print("render:", url.path)
+    }
+}
+
 /// A page above the thread it's talked about in, and what Add to Chat writes (James, 1018 [2376]).
 @MainActor
 final class PageAboveThreadTests: XCTestCase {
