@@ -161,17 +161,18 @@ def test_the_node_publishes_only_the_pages_that_changed(checkout):
     assert {"index", "overview", "extensions", "stream", "core"} <= set(names) and "README" not in names
     assert result["changed"] == names and message.startswith(f"Published {len(names)} of {len(names)} doc pages")
     deploys = {a.get("slug") or a["uuid"]: a for n, a in sheep.calls if n == "deploy"}
-    assert deploys["message-board-extensions"]["title"] == "Pointman · Extensions and integrations"
-    index = json.loads((ROOT / "docs" / "dev" / "tools" / "spaces.json").read_text())["index"]
-    # a page with a space already (spaces.json's) gets a new version of it, never a second space
+    homes = json.loads((ROOT / "docs" / "dev" / "tools" / "spaces.json").read_text())
+    index = homes["index"]
+    # every page has its space already (spaces.json, MB-168): each gets a new version of it, never a second
+    assert deploys[homes["extensions"]["space"]]["title"] == "Pointman · Extensions and integrations"
     assert deploys[index["space"]]["emoji"] == "📋" and len(sheep.uploads) == len(names)
     assert next(p for p in result["pages"] if p["name"] == "index")["url"] == index["url"]
     assert not any(slug.endswith("-2") for slug in sheep.spaces.values())
     ext = next(p for p in result["pages"] if p["name"] == "extensions")
-    assert ext["url"] == "https://spacesheep.dev/@james/message-board-extensions" and ext["source"] == "docs/dev/extensions.md"
-    # a page links to the others' published pages, new ones included
+    assert ext["url"] == homes["extensions"]["url"] and ext["source"] == "docs/dev/extensions.md"
+    # a page links to the others' published pages
     html = next(u for u in sheep.uploads if b"<title>Extensions and integrations" in u)
-    assert b'href="https://spacesheep.dev/@james/message-board-stream"' in html
+    assert f'href="{homes["stream"]["url"]}"'.encode() in html
 
     # the same commit again: nothing to deploy
     known = {p["name"]: p for p in result["pages"]}
@@ -185,7 +186,7 @@ def test_the_node_publishes_only_the_pages_that_changed(checkout):
     git(origin, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "stream")
     message, third = pub.publish({"person": "james", "commit": "main", "pages": known})
     assert set(third["changed"]) == {"stream", "index"}
-    # each into its own space: stream's, made by the first publish, and the index's from spaces.json
+    # each into its own space, from spaces.json: stream's and the index's
     assert sorted(a["uuid"] for n, a in sheep.calls if n == "deploy") == sorted([known["stream"]["space"], index["space"]])
     assert not any(slug.endswith("-2") for slug in sheep.spaces.values())
     assert third["commit"] == subprocess.run(["git", "-C", str(origin), "rev-parse", "HEAD"], capture_output=True,
