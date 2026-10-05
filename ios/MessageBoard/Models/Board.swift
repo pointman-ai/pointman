@@ -474,7 +474,11 @@ struct AgentRun: Codable, Hashable, Identifiable {
     /// What it's doing, when the Mac can see that ("Scene: Running the tests"), else the plain line.
     var headline: String {
         if status == "cancelling" { return "Stopping \(name)…" }
-        if let activity, !activity.isEmpty { return "\(name): \(activity)" }
+        // its first line only: a node can report a run's latest text, reasoning and all (thread 1018)
+        if let line = activity?.split(whereSeparator: \.isNewline).first.map({ $0.trimmingCharacters(in: .whitespaces) }),
+           !line.isEmpty {
+            return "\(name): \(line)"
+        }
         return "\(name) is working on this…"
     }
     /// "7:12 · 29 steps" under the headline.

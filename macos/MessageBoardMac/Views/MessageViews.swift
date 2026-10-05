@@ -920,6 +920,78 @@ struct PendingChip: View {
 // MARK: - agents at work
 
 /// "Scene: Rendering the loft" (or "Scene is working on this…") while a woken agent's session runs, with Stop.
+/// The agents at work in a thread, above the reply box: one row for one run; for more, one line
+/// ("3 agents working", their faces and names) that opens to their rows, as on the iPhone. A
+/// reply that woke six agents stacked six rows over the posts (thread 1018 [2848]).
+struct WorkingRuns: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let runs: [AgentRun]
+    let posts: [Message]
+    var status: [StatusLine] = []
+    var onStop: (AgentRun) -> Void
+    @State private var open = false
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if runs.count == 1, let run = runs.first {
+                WorkingRow(run: run, end: Estimate.end(of: run, posts: posts), status: line(run)) { onStop(run) }
+            } else {
+                summary
+                if open {
+                    ForEach(runs) { run in
+                        WorkingRow(run: run, end: Estimate.end(of: run, posts: posts), status: line(run)) { onStop(run) }
+                            .transition(.opacity)
+                    }
+                }
+            }
+        }
+    }
+
+    private func line(_ run: AgentRun) -> StatusLine? { status.first { $0.run == run.id } }
+
+    /// "Gantt · Cairn (quiet)": a run that's gone quiet or whose machine is offline says so
+    private var names: [String] {
+        runs.map { run in
+            let name = model.members.first { $0.handle == run.handle }?.name ?? run.name
+            guard let l = line(run), l.warm else { return name }
+            return "\(name) (\(l.state))"
+        }
+    }
+
+    private var warm: Bool { runs.contains { line($0)?.warm == true } }
+
+    private var summary: some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { open.toggle() }
+        } label: {
+            HStack(spacing: 10) {
+                HStack(spacing: -8) {                   // their faces, overlapping
+                    ForEach(runs.prefix(3)) { run in
+                        Avatar(member: model.members.first { $0.handle == run.handle }, size: 24)
+                            .background(Circle().fill(.background).padding(-1.5))
+                    }
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("\(runs.count) agents working").font(.callout.weight(.medium))
+                    Text(names.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(open ? 180 : 0))
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .contentShape(Rectangle())
+            .statusCard(warm ? Tone.warm : Tone.working)
+            .padding(.horizontal, 16)
+        }
+        .buttonStyle(.plain).clickable()
+        .help(open ? "Hide them" : "Show them, with Stop")
+        .accessibilityLabel("\(runs.count) agents working: \(names.joined(separator: ", "))")
+        .accessibilityIdentifier("working-summary")
+    }
+}
+
 struct WorkingRow: View {
     @Environment(AppModel.self) private var model
     let run: AgentRun

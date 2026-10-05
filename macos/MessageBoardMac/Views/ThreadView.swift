@@ -257,12 +257,7 @@ struct ThreadView: View {
                 .background(SkyEdge.bottomEdge)
         }
         if !runs.isEmpty {
-            VStack(spacing: 6) {
-                ForEach(runs) { run in
-                    WorkingRow(run: run, end: Estimate.end(of: run, posts: posts),
-                               status: status.first { $0.run == run.id }) { Task { await stop(run) } }
-                }
-            }
+            WorkingRuns(runs: runs, posts: posts, status: status) { run in Task { await stop(run) } }
             .padding(.top, 8)
             .frame(maxWidth: .infinity)
             .background(SkyEdge.bottomEdge)
