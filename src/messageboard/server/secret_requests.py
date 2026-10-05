@@ -26,6 +26,9 @@ def request(conn, agent_id: int, name: str, why: str, thread_id: int) -> int:
     agent = board.member(conn, agent_id)
     if agent["kind"] != "agent":
         raise board.BoardError("request_secret is for agents; a person adds a secret with /secrets add in the apps")
+    if shared(conn, agent_id):
+        raise board.BoardError(f"you're posting as @{agent['handle']}, which other sessions share: a secret given "
+                               "to it is everyone's. Ask under your own name (set_name), then ask again")
     name = str(name or "").strip()
     if not vault.ITEM_NAME.match(name):
         raise board.BoardError("name: what the secret is called in the vault, like GRAFANA_API_KEY "
@@ -66,6 +69,12 @@ def _ask_to_use(conn, agent, name: str, why: str, root) -> int:
     return mid
 
 
+def shared(conn, member_id: int) -> bool:
+    """A member other sessions post through (the board's fallback @claude, whose token every unnamed
+    session uses): what it's given, they all have. It never asks for, or is given, a secret."""
+    return conn.execute("SELECT 1 FROM members WHERE parent_id = ? LIMIT 1", (member_id,)).fetchone() is not None
+
+
 def on_decided(conn, message_id: int, member_id: int, choice: int | None) -> bool:
     """A decision was answered or settled: if it's an agent asking to use a stored secret, allowed
     (option 1) by a person who stored it or is an owner or admin of the agent's workspace, the agent
@@ -78,8 +87,8 @@ def on_decided(conn, message_id: int, member_id: int, choice: int | None) -> boo
     ws = audit.workspace_of(conn, ask["agent"])
     role = conn.execute("SELECT role FROM workspace_members WHERE workspace_id = ? AND member_id = ?",
                         (ws, member_id)).fetchone()
-    may = it is not None and it["revoked_at"] is None and who["kind"] == "human" and (
-        it["created_by"] == member_id or (role is not None and role["role"] in ("owner", "admin")))
+    may = (it is not None and it["revoked_at"] is None and who["kind"] == "human" and not shared(conn, ask["agent"])
+           and (it["created_by"] == member_id or (role is not None and role["role"] in ("owner", "admin"))))
     if not may or not vault.give(conn, ask["name"], ask["agent"], member_id):
         return False
     audit.record(conn, member_id, "secret.access_given", ask["name"],

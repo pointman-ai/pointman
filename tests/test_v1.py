@@ -1687,3 +1687,33 @@ def test_an_agent_asks_to_use_a_secret_stored_already(env):
     assert any(a["action"] == "secret.access_given" and a["target"] == "GRAFANA_API_KEY" for a in audit)
     text, err = call(c, scene, "request_secret", name="GRAFANA_API_KEY", why="again", thread_id=root)
     assert err and "already" in text
+
+
+def test_a_shared_identity_is_never_given_a_secret(env):
+    """[2998]: a request sent with the board's fallback @claude token, which every unnamed session uses,
+    nearly gave them all GRAFANA_API_KEY. A member other sessions post through can't ask for a secret,
+    and one asked before it was shared isn't given it."""
+    from tests.test_board import call
+
+    c, james, scene = env["client"], env["james"], env["scene"]
+    app = app_token(env["data"], "james", "iphone")
+    conn = db.connect(env["data"] / "board.db")
+    conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
+                 "VALUES ('studio', 'age1studio', 'mac', 0, 'age1studio')")
+    made = c.post("/v1/workspaces/ws_1/secrets", json={"name": "GRAFANA_API_KEY"}, headers=app).json()
+    c.put(f"/v1/workspaces/ws_1/secrets/{made['id']}/seals",
+          json={"seals": [{"machine": "studio", "sealed": "SEALED"}]}, headers=app)
+    root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
+                  json={"title": "OTel", "body": "@scene send core's traces to Grafana"}, headers=james).json()["id"]
+    text, err = call(c, scene, "request_secret", name="GRAFANA_API_KEY", why="for traces", thread_id=root)
+    assert not err, text
+    ask = c.get(f"/v1/workspaces/ws_1/threads/thr_{root}/posts", headers=james).json()["items"][-1]
+    # then a session starts posting through scene's token: scene is shared now
+    scene_id = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()["id"]
+    conn.execute("INSERT INTO members (handle, name, kind, parent_id, session_id, created_at) "
+                 "VALUES ('scene-ab', 'scene-ab', 'agent', ?, 'sess-ab', 0)", (scene_id,))
+    r = c.post(f"/v1/workspaces/ws_1/posts/{ask['id']}/answer", json={"choice": 1}, headers=james)
+    assert r.status_code == 200
+    assert c.get("/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY", headers=james).json()["access"] == ["james"]
+    text, err = call(c, scene, "request_secret", name="OTHER_KEY", why="for traces", thread_id=root)
+    assert err and "other sessions share" in text
