@@ -206,7 +206,7 @@ struct ThreadView: View {
             Text("It can't be undone.")
         }
         .sheet(item: $editing) { m in
-            EditPostSheet(original: m.body) { body in Task { await save(m, body) } }
+            EditPostSheet(original: m.body, place: "edit-\(m.id)") { body in Task { await save(m, body) } }
         }
         .onReceive(NotificationCenter.default.publisher(for: .threadCommand)) { note in
             guard nav?.thread == threadId, let command = note.object as? ThreadCommand else { return }
@@ -551,6 +551,8 @@ struct DayDivider: View {
 struct EditPostSheet: View {
     @Environment(\.dismiss) private var dismiss
     let original: String
+    /// where an unsaved edit is kept (Support/Drafts.swift): back if you leave and open it again
+    var place: String? = nil
     var onSave: (String) -> Void
     @State private var text = ""
 
@@ -566,15 +568,18 @@ struct EditPostSheet: View {
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(.quaternary))
             HStack {
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save") { onSave(text); dismiss() }
+                Button("Cancel", role: .cancel) { forget(); dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save") { onSave(text); forget(); dismiss() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(20)
-        .onAppear { text = original }
+        .onAppear { text = place.map(Drafts.text).flatMap { $0.isEmpty ? nil : $0 } ?? original }
+        .onChange(of: text) { _, now in if let place { Drafts.save(now == original ? "" : now, place) } }
     }
+
+    private func forget() { if let place { Drafts.save("", place) } }
 }
 
 // MARK: - every attachment of one post

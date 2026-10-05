@@ -957,6 +957,10 @@ struct WorkingRuns: View {
 struct EditPostSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Binding var text: String
+    /// the post as it is, and where an unsaved edit is kept (Support/Drafts.swift): the edit comes
+    /// back if you leave and open it again; Save or Cancel ends it
+    var original = ""
+    var place: String? = nil
     var onSave: () -> Void
     @FocusState private var focused: Bool
 
@@ -968,14 +972,17 @@ struct EditPostSheet: View {
                 .navigationTitle("Edit post")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { forget(); dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Save") { onSave(); dismiss() }
+                        Button("Save") { onSave(); forget(); dismiss() }
                             .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
                 .onAppear { focused = true }
+                .onChange(of: text) { _, now in if let place { Drafts.save(now == original ? "" : now, place) } }
         }
         .presentationDetents([.medium, .large])
     }
+
+    private func forget() { if let place { Drafts.save("", place) } }
 }

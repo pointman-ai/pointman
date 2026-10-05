@@ -632,7 +632,7 @@ struct ThreadView: View {
             Button("Cancel", role: .cancel) {}
         }
         .sheet(item: $editing) { m in                 // the whole post, every line of it
-            EditPostSheet(text: $editText) { Task { await save(m) } }
+            EditPostSheet(text: $editText, original: m.body, place: "edit-\(m.id)") { Task { await save(m) } }
         }
         .confirmationDialog("Delete this post?", isPresented: Binding(get: { deleting != nil },
                                                                      set: { if !$0 { deleting = nil } }),
@@ -673,7 +673,7 @@ struct ThreadView: View {
                        inThread: true, highlighted: m.id == focus || arrived.contains(m.id),
                        onReply: { reply(to: m) },
                        onReact: { e in Task { await react(m, e) } },
-                       onEdit: { editing = m; editText = m.body },
+                       onEdit: { editing = m; editText = Drafts.text("edit-\(m.id)").isEmpty ? m.body : Drafts.text("edit-\(m.id)") },
                        onDelete: { deleting = m })
         }
         .id(m.id)

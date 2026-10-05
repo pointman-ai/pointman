@@ -191,9 +191,11 @@ struct DecisionCard: View {
                 }
             }
             .onAppear { wordsFocused = true }
+            .keepsDraft($words, place: "decision-\(message.id)")   // a card scrolled away keeps your words (649 [2420])
         } else {
             HStack(spacing: Space.l) {
                 Button { writing = .answer } label: { wordsLabel("Other…") }
+                    .onAppear { if writing == nil, !Drafts.text("decision-\(message.id)").isEmpty { writing = .answer } }   // your words, still there
                     .buttonStyle(.plain).clickable()
                 Menu {
                     ForEach(Array(d.options.enumerated()), id: \.offset) { i, label in
