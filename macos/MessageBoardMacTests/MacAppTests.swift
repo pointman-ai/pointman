@@ -1028,6 +1028,23 @@ final class SidebarFoldTests: XCTestCase {
         logPNG("real-thread", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
     }
 
+    /// No thread open: the right-hand pane is the sky edge to edge, not a box of it behind
+    /// "No thread selected" (1018 [2856]).
+    @MainActor func testRealEmptyDetailOnTheSky() throws {
+        let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 1300, height: 800),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        let nav = Navigator()
+        nav.sidebar = .today
+        window.contentViewController = NSHostingController(rootView: BoardSplitView()
+            .environment(AppModel()).environment(nav).lookScheme())
+        window.setContentSize(NSSize(width: 1300, height: 800))
+        for _ in 0..<120 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)); window.layoutIfNeeded() }
+        let view = try XCTUnwrap(window.contentView)
+        let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        logPNG("real-empty-detail", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
+    }
+
     /// MB-178: the Roadmap's names column and axis on the pane's sky (nothing scrolls under them).
     @MainActor func testRealRoadmapOnTheSky() throws {
         let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 1300, height: 800),

@@ -186,6 +186,8 @@ struct BoardSplitView: View {
                     } else {
                         ContentUnavailableView("No thread selected", systemImage: "bubble.left.and.bubble.right",
                                                description: Text("Pick a thread, or start one with ⌘N."))
+                            // the whole pane: at its own size, the sky behind it was a box mid-pane (1018 [2856])
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
                 .navigationDestination(for: Route.self) { route in RouteView(route: route) }
