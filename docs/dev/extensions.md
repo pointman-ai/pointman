@@ -101,7 +101,7 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | `run` | `command` | for anything with a process | argv, run from the package's folder. A `service` (GitHub) has no `run`: it runs in core, so core's registry keeps it apart (`registry.services`), nothing installs it, and it may only have `links` and `settings` |
 | | `runtime` | yes | `python3.12` etc. (the node makes a uv environment from the package's lockfile, so extensions never share dependencies) or `binary` |
 | `detect` | per platform | no | Paths whose presence means the machine could use it. Only for suggestions; never installs anything |
-| `permissions` | `drives_apps`, `network`, `gpu`, `secrets`, `folders` | no | Shown when someone adds it. `secrets` are vault names; the node opens only those, for this extension, through the vault's one-use tickets |
+| `permissions` | `drives_apps`, `network`, `gpu`, `secrets`, `folders` | no | Shown when someone adds it. `secrets` are vault names, or every name under a prefix (`rota.*`: rota.work, rota.spare). The node opens only those for this extension, with the machine's key, from the seal core keeps for that machine (`GET /v1/node/vault/{name}`), and lists only those (`secret.list`) |
 | `settings` | | no | A JSON Schema object. Per machine; the apps draw the form; changes reach the running extension. Nothing secret is ever a setting's value: a setting names a vault secret (one of `permissions.secrets`), and the extension asks the node for it with `secret.get` |
 | `commands[]` | `kind` | yes | `<id>.<verb>`. What core's request log and the stream's `command` carry |
 | | `title` | yes | What the apps show on the job |
@@ -159,7 +159,8 @@ and the extension's process.
 | `command.start` | node → ext | `id`, `kind`, `params`, `work` (its folder), `checkpoint` (when resuming) | `{accepted: true}`, at once; the same `id` again is the same command |
 | `command.cancel` | node → ext | `id` | `{}` |
 | `settings.changed` | node → ext | `settings` | `{}` |
-| `secret.get` | ext → node | `name` (one of `permissions.secrets`) | `{value}`, opened through a one-use ticket; any other name is refused |
+| `secret.get` | ext → node | `name` (one `permissions.secrets` names or covers) | `{value}`, opened with the machine's key; any other name is refused before core is asked |
+| `secret.list` | ext → node | `prefix` | `{names}`: the vault items this machine holds a seal for, under the prefix, that `permissions.secrets` covers. Rota finds its accounts (`rota.*`) this way |
 | `shutdown` | node → ext | | `{}`, then it exits |
 | `progress` | ext → node, notification | `id`, `fraction`, `stage`, `detail` (frames, ETA, GPU) | |
 | `checkpoint` | ext → node, notification | `id`, `state` (small JSON) | |

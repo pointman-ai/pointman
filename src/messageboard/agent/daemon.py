@@ -133,7 +133,7 @@ class Agent:
         # the other extensions (blender…): their kinds come in as requests. They may use files in the
         # dailies folder and this machine's agents' project folders, nowhere else
         self.ext_jobs = NodeExtensions(cfg, STATE_DIR, self.client, self.publisher, finish=self._finish,
-                                       cancelled=self._cancelled,
+                                       cancelled=self._cancelled, key=lambda: self.secret_key,
                                        roots=lambda: [a.dir for a in wake.load(self.waker.path).agents])
         self.waker.run_hooks = self.ext_jobs       # rota and the like pick each run's account ([sessions])
         # node health: what this node runs and what each part needs; fixes when asked (thread 2255)
@@ -851,8 +851,11 @@ class Agent:
             self.stop.wait(10)
 
     def follow_extensions(self) -> None:
-        for what in self.ext_jobs.follow():
+        done = self.ext_jobs.follow()
+        for what in done:
             log.info("extensions: %s", what)
+        if done:
+            self.health.now.set()       # core opens an extension's vault items once a report has it installed
 
     def _busy(self) -> str:
         """What a restart would interrupt, said simply ("2 agent runs, 1 extension job"), or ""."""

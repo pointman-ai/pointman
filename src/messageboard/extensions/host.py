@@ -89,7 +89,8 @@ class ExtensionHost:
     def __init__(self, root: Path, *, node: str, machine: str, state_dir: Path, settings: dict | None = None,
                  env: dict[str, str] | None = None, on_event: Callable[[str, dict], None] | None = None,
                  secrets: Callable[[str], str] | None = None, node_version: str = "0.1.0",
-                 methods: dict[str, Callable[[dict], Any]] | None = None, roots: list[Path] | None = None):
+                 methods: dict[str, Callable[[dict], Any]] | None = None, roots: list[Path] | None = None,
+                 secret_names: Callable[[str], list[str]] | None = None):
         self.root = Path(root)
         # the folders it may read and write files in, besides its own work and state folders: the
         # machine's dailies and its agents' project folders. An extension given a path outside
@@ -107,6 +108,7 @@ class ExtensionHost:
         self.extra_env = env or {}
         self.on_event = on_event
         self.secrets = secrets           # opens a vault secret by name (the node's vault)
+        self.secret_names = secret_names  # the vault names this machine holds, under a prefix
         self.methods = methods or {}     # more the extension may ask the node (an mcp extension's oauth.load)
         self.events: dict[str, dict] = {}
         self.state = "off"           # off | starting | running | failed
@@ -271,11 +273,19 @@ class ExtensionHost:
         try:
             if method in self.methods:
                 reply = {"result": self.methods[method](p)}
+            elif method == "secret.list":
+                # only the names its permissions cover, so it learns nothing of the rest of the vault
+                if self.secret_names is None:
+                    raise ExtensionError("this node can't list secrets for extensions")
+                prefix = str(p.get("prefix") or "")
+                names = [n for n in self.secret_names(prefix) if n.startswith(prefix)
+                         and self.manifest.permissions.allows_secret(n)]
+                reply = {"result": {"names": sorted(set(names))}}
             elif method != "secret.get":
                 raise ExtensionError(f"no method {method}")
             else:
                 name = str(p.get("name", ""))
-                if name not in self.manifest.permissions.secrets:
+                if not self.manifest.permissions.allows_secret(name):
                     raise ExtensionError(f"{self.id} may not use the secret {name!r}: it isn't in its permissions")
                 if self.secrets is None:
                     raise ExtensionError("this node can't open secrets for extensions")

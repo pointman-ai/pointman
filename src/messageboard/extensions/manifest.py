@@ -104,8 +104,22 @@ class Permissions(_Strict):
     drives_apps: list[str] = Field(default=[], description="other apps on the machine it controls")
     network: bool = False
     gpu: bool = False
-    secrets: list[str] = Field(default=[], description="vault secrets it may use, by name")
+    secrets: list[str] = Field(default=[], description="vault secrets it may use, by name, or every name under "
+                                                       "a prefix: `rota.*` (rota.work, rota.spare)")
     folders: list[str] = Field(default=[], description="folders it reads or writes beyond its own work folder")
+
+    @field_validator("secrets")
+    @classmethod
+    def _secret_names(cls, v: list[str]) -> list[str]:
+        for name in v:
+            if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)*(\.\*)?", name):
+                raise ValueError(f"permissions.secrets: {name!r} is a vault name, or a prefix ending .*")
+        return v
+
+    def allows_secret(self, name: str) -> bool:
+        """Whether it may use this vault secret: named outright, or under one of its prefixes."""
+        return any(p == name or (p.endswith(".*") and name.startswith(p[:-1]) and len(name) > len(p) - 1)
+                   for p in self.secrets)
 
 
 class Command(_Strict):

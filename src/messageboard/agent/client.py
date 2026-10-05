@@ -11,6 +11,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 
@@ -255,6 +256,25 @@ class Client:
 
     def oauth_code(self, state: str, machine: str) -> dict:
         return self._call("POST", "/v1/node/agent/oauth/code", json={"state": state, "machine": machine}, retries=1)
+
+    def vault_names(self, prefix: str, machine: str) -> list[str]:
+        """An extension's vault items this machine holds a seal for, under its prefix ("rota."), for its
+        secret.list. Core answers only for an extension the node's last health report has installed."""
+        got = self._call("GET", "/v1/node/vault", params={"prefix": prefix, "machine": machine}, retries=1)
+        items = got.get("items", []) if isinstance(got, dict) else got or []
+        return [i if isinstance(i, str) else str(i.get("name")) for i in items if isinstance(i, (str, dict))]
+
+    def vault_item(self, name: str, machine: str) -> dict | None:
+        """This machine's seal of an extension's vault item, newest version: {secret, version, sealed}, or None."""
+        try:
+            r = self.http.get(f"/v1/node/vault/{quote(name, safe='')}", params={"machine": machine})
+        except httpx.TransportError as e:
+            raise ServerError(f"can't reach {self.server}: {e}") from e
+        if r.status_code == 404:
+            return None
+        if r.status_code >= 400:
+            raise ServerError(f"GET /v1/node/vault/{name} -> {r.status_code}: {r.text[:300]}")
+        return r.json()
 
     def oauth_tokens(self, extension: str, person: str, machine: str) -> dict | None:
         """This machine's seal of the person's tokens, or None when they haven't signed in here."""

@@ -31,7 +31,7 @@ from PIL import Image
 from ..env import env
 from ..extensions.host import ExtensionError, ExtensionHost, Output, find
 from ..extensions.manifest import VERSION, load
-from . import media, pages, sequences
+from . import media, pages, sequences, vault
 from .config import AgentConfig
 from .resolve import ResolveUnavailable
 
@@ -211,8 +211,10 @@ class NodeExtensions:
     (extension.install, extension.remove), and says which ones this machine could add."""
 
     def __init__(self, cfg: AgentConfig, state_dir: Path, client, publisher, *, finish, cancelled,
-                 env: dict[str, str] | None = None, roots: Callable[[], list[Path]] | None = None):
+                 env: dict[str, str] | None = None, roots: Callable[[], list[Path]] | None = None,
+                 key: Callable[[], object | None] = lambda: None):
         self.cfg, self.client, self.publisher = cfg, client, publisher
+        self._key = key                             # this machine's key for vault secrets, once it has one
         self.state_dir, self.env = Path(state_dir), env
         # where extensions may read and write: the dailies folder, plus what the daemon gives (its
         # agents' project folders, read when each extension starts)
@@ -234,7 +236,8 @@ class NodeExtensions:
             self._tried[ext_id] = root
             host = ExtensionHost(root, node=self.cfg.name, machine=self.cfg.name, state_dir=self.state_dir,
                                  env=self.env, roots=[self.cfg.root, *self._roots()],
-                                 settings=dict(self.cfg.extension_settings.get(ext_id) or {}))
+                                 settings=dict(self.cfg.extension_settings.get(ext_id) or {}),
+                                 secrets=self._open_secret, secret_names=self._secret_names)
         except (ExtensionError, ValueError) as e:      # not installed, or a bad manifest
             log.warning("extension %s can't start: %s", ext_id, e)
             return None
@@ -251,6 +254,24 @@ class NodeExtensions:
             if self._started:
                 host.start()
         return host
+
+    def _open_secret(self, name: str) -> str:
+        """A vault item this machine holds a seal for, opened with its key (the host has checked the
+        extension's permissions first, and logs the use)."""
+        key = self._key()
+        if key is None:
+            raise ExtensionError(f"{self.cfg.name}'s key for secrets isn't set up yet (approve it in Settings › Machines)")
+        got = self.client.vault_item(name, self.cfg.name)
+        if got is None:
+            raise ExtensionError(f"{self.cfg.name} has no seal of {name}: store it in the vault, for this machine")
+        if not isinstance(got.get("secret"), int):      # the seal is bound to the version it was made for
+            raise ExtensionError(f"core didn't say which version of {name} its seal is for")
+        return vault.unseal(got["sealed"], key, got["secret"]).decode()
+
+    def _secret_names(self, prefix: str) -> list[str]:
+        if not re.fullmatch(r"[a-z][a-z0-9_]{1,31}\.", prefix):     # core lists only an extension's own items
+            raise ExtensionError('secret.list takes an extension\'s prefix, like "rota."')
+        return self.client.vault_names(prefix, self.cfg.name)
 
     def follow(self) -> list[str]:
         """Keep up with what's installed and turned on, without a restart (MB-105): one added since the
