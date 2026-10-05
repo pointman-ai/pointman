@@ -30,20 +30,17 @@ pub fn is_secret_kind(kind: &str) -> bool {
     jobs::KINDS.contains(&kind)
 }
 
-/// `$MB_AGENT_STATE/secret.key`, else where the Python node keeps it (config.py's STATE_DIR):
+/// `$POINTMAN_AGENT_STATE/secret.key` (or `MB_`), else where the Python node keeps it (config.py's STATE_DIR):
 /// `~/Library/Application Support/message-board/agent` on a Mac, `~/.local/state/message-board/agent`
 /// elsewhere.
 pub fn default_key_file() -> PathBuf {
-    let state = std::env::var_os("MB_AGENT_STATE")
-        .or_else(|| std::env::var_os("DAILIES_AGENT_STATE"))
-        .map(|p| config::expand(Path::new(&p)))
-        .unwrap_or_else(|| {
-            if cfg!(target_os = "macos") {
-                config::home().join("Library/Application Support/message-board/agent")
-            } else {
-                config::home().join(".local/state/message-board/agent")
-            }
-        });
+    let state = config::env("AGENT_STATE").map(|p| config::expand(Path::new(&p))).unwrap_or_else(|| {
+        if cfg!(target_os = "macos") {
+            config::home().join("Library/Application Support/message-board/agent")
+        } else {
+            config::home().join(".local/state/message-board/agent")
+        }
+    });
     state.join("secret.key")
 }
 
@@ -96,7 +93,8 @@ impl Vault {
                     tokio::time::sleep(Duration::from_secs(1u64 << (attempt - 1).min(5)).min(Duration::from_secs(30)))
                         .await;
                 }
-                match stream.call("PUT", "/v1/node/agent/machine-key", &Map::new(), &BTreeMap::new(), Some(&body)).await {
+                match stream.call("PUT", "/v1/node/agent/machine-key", &Map::new(), &BTreeMap::new(), Some(&body)).await
+                {
                     Ok(r) if (200..300).contains(&r.status) => {
                         let out: Value = r.body.and_then(|b| serde_json::from_str(b.get()).ok()).unwrap_or_default();
                         if out["status"] == "approved" {

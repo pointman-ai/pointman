@@ -133,7 +133,7 @@ def startup_times(cmd: list[str], env: dict, n: int) -> list[float]:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--bin", default=str(NODE_DIR / "target/release/mb-node"))
+    ap.add_argument("--bin", default=str(NODE_DIR / "target/release/pointman"))
     ap.add_argument("--n", type=int, default=200, help="requests per latency run")
     ap.add_argument("--launches", type=int, default=20, help="launches per start-up run")
     ap.add_argument("--keep", action="store_true", help="keep the scratch dir")

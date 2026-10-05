@@ -1,4 +1,4 @@
-# mb-node: the Pointman node, in Rust
+# pointman: the Pointman node and command line, in Rust
 
 The first version of the Rust **node**: the program on a machine that runs agents. It keeps one
 WebSocket to **core** open (the stream, protocol 1, [`docs/dev/stream.md`](../docs/dev/stream.md)),
@@ -11,7 +11,12 @@ config sets. It runs beside today's Python node and takes only the job kinds it 
 (default: `node_ping`); core then gives those kinds to it alone, so the two never race for a job.
 Why Rust: PRD step 6, "Language" ([`docs/dev/arch-prd.md`](../docs/dev/arch-prd.md)).
 
-One 5.5 MiB file. The node uses 7.8–8.4 MB of memory while connected, and `mb-node mcp` answers a
+It's also the **command line** (MB-114; James, thread 2255 [2919]: "Rust, grown from mb-node"): the
+binary is `pointman`, and the commands that act on the board call core's /v1 (below). Installed as
+`mb-node` (packaging/install-macos.sh still does), it takes mb-node's commands as before: `run`,
+`mcp`, `update`, `allow`, `bench` and `session-exec` stay at the top, hidden from the help.
+
+One 6.2 MiB file (5.5 before the command line's HTTP client). The node uses 7.8–8.4 MB of memory while connected, and `mb-node mcp` answers a
 session's first call about 4.5 ms (median) after it's launched (numbers below).
 
 ## Build
@@ -27,12 +32,41 @@ resend that still-running job after the reconnect and the node would crash in a 
 
 ```sh
 cd node
-cargo build --release          # target/release/mb-node
-cargo test                     # unit tests, and end to end against a mock core
+cargo build --release          # target/release/pointman
+cargo test                     # unit tests, end to end against a mock core, the CLI against a stand-in
 cargo clippy --all-targets -- -D warnings
 ```
 
-## Subcommands
+## The command line
+
+```text
+pointman node run | allow             the node (mb-node's `run` and `allow`, below)
+pointman post '#channel' text…        a post, as this machine or --token's member; no text: stdin
+pointman health [show|check|fix]      every node's health, as you (agent.toml's admin_token)
+pointman vault run TICKET -- cmd …    a vault secret for one command (a ticket from use_secret)
+pointman mcp                          one session's MCP server (`mb-node mcp`, below)
+pointman <anything else>              the Python `mb`, with the same arguments, until it moves here
+```
+
+- **Settings** are agent.toml's (`server`, `token`, `name`, `admin_token`): `$POINTMAN_AGENT_CONFIG`
+  (or `MB_`), else `~/.config/message-board/agent.toml`. They behave as `mb`'s do, with the same
+  output.
+- **Calls** go through `cli/api.rs`: blocking (ureq), on the node's own rustls with ring and the
+  system's root certificates. A call that couldn't connect is tried again, and so is a GET after a
+  5xx. Anything else that reached core is never sent twice by itself, so a post can't land twice.
+  Core's error (`{"error": {"message"}}`, or `detail`) is what the command says.
+- **Every path it calls is in `api::PATHS`.** Debug builds assert each call is listed, and core's
+  tests/test_rust_cli.py checks that core serves each one with that method. A new call goes in the
+  list, or the tests fail.
+- **`vault run`** checks the machine's key is there before redeeming the one-use ticket, so a
+  machine without one never spends it. Variables are set for the command only. A whole file goes in
+  a new folder only you can enter (0700, the file 0600), named in `$MB_SECRET_FILE` (or
+  `--file-var`), and removed afterwards. The command's exit code is pointman's.
+- **The rest** (`node add|remove|list|update|restart|open|agents|status|setup`, `push`, `sync`,
+  `projects`, `member`, `nodes`, `pair`, `core …`) runs `mb` (`$POINTMAN_PYTHON_CLI`, else `mb` on
+  PATH) in its place, until each moves here.
+
+## Subcommands (mb-node's)
 
 ### `mb-node run`: connect, stay connected
 
@@ -320,8 +354,8 @@ from launch to its answer to `initialize`.
 
 ## Testing
 
-- `cargo test`: 54 unit tests and 17 end-to-end tests. The live session tests are ignored by default
-  (they start a herdr server; see below).
+- `cargo test`: 67 unit tests, 5 for the command line and 17 end-to-end tests. The live session
+  tests are ignored by default (they start a herdr server; see below).
   - Unit: frames, header filtering, reply matching out of order, calls failing with a dropped stream
     or waiting for one, frame limit, backoff, offer changes, config precedence, socket permissions,
     relay answers and the relay's cache, report bodies, the key file. For sessions: handles, labels
@@ -333,6 +367,12 @@ from launch to its answer to `initialize`.
     root, `..`, a root's name as a prefix, `mb-node allow`), the board token's order (token file,
     project, user) and both forms of entry, the MCP config for board and all (owner-only), how runs
     end, the session's PATH, and typed text without escapes.
+  - The command line (`tests/cli.rs`): the real binary against a stand-in core (a plain HTTP server
+    that records each request): `post` to a channel and a DM, with stdin's text and `--reply-to`;
+    core's refusal said as core said it; `vault run` with variables (the command's exit code passed
+    on, no value in its output) and with a whole file (0600 in a 0700 folder, removed afterwards);
+    with no machine key, no ticket is spent and no key is made. Unit tests: agent.toml's keys, the
+    paths' list, health's fix items, error messages.
   - End to end (`tests/e2e.rs`): the real binary against a mock core in `tests/mock/`, over a real
     WebSocket and a real Unix socket:
     - hello fields and token, node_ping and unknown kinds;

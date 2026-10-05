@@ -70,6 +70,22 @@ next.
 `main()` maps each new verb to the old command (`NEW_HOMES`), so their arguments and help are the
 old ones (`mb node agents --help` is `mb wake`'s); `OLD_NAMES` is the hint.
 
+## `pointman`, in Rust (MB-114)
+
+James chose to move the command line off Python, "fast, native, and lightweight… usable anywhere",
+and to grow it from the Rust node (thread 2255 [2811], [2919]). So `pointman` is one binary
+(`node/`, [`node/README.md`](../../node/README.md)) that is both the node and the command line.
+`pyproject.toml` still installs a Python `pointman` beside `mb`, until machines get the binary
+(core serving it per platform is the next step).
+
+- **In Rust now:** `pointman node run | allow`, `post`, `health [show|check|fix]`, `vault run`,
+  `mcp`. Each reads agent.toml as `mb` does, and its output matches `mb`'s.
+- **Everything else** goes to `mb` with the same arguments, so `pointman` answers every command
+  from the start. Each command moves over in turn: the rest of `node …` next, then `push` and `sync`
+  with the node's publishing.
+- **Kept in step with core:** each /v1 path the binary calls is listed in `node/src/cli/api.rs`'s
+  `PATHS`, and tests/test_rust_cli.py checks that core serves each one with that method.
+
 ## Where commands act
 
 Most commands read `~/.config/message-board/agent.toml` (`config.load()`) for the board's URL and this machine's

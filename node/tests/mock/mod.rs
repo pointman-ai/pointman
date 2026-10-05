@@ -372,7 +372,7 @@ impl Node {
         std::fs::write(&token_file, format!("{token}\n")).unwrap();
         let socket = dir.path("node.sock");
         let log = dir.path("node.log");
-        let child = Command::new(env!("CARGO_BIN_EXE_mb-node"))
+        let child = Command::new(env!("CARGO_BIN_EXE_pointman"))
             .args(["run", "--server", server, "--name", "testnode", "--socket"])
             .arg(&socket)
             // never a herdr session anyone uses: one that doesn't run, unless the test names its own

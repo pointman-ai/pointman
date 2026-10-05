@@ -22,6 +22,12 @@ struct File {
     name: Option<String>,
 }
 
+/// A setting from the environment: `POINTMAN_<name>`, else `MB_<name>`, else the older
+/// `DAILIES_<name>` (as env.py), so each machine moves to the new names in its own time (MB-117).
+pub fn env(name: &str) -> Option<std::ffi::OsString> {
+    ["POINTMAN_", "MB_", "DAILIES_"].iter().find_map(|p| std::env::var_os(format!("{p}{name}")))
+}
+
 pub fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
 }
@@ -34,9 +40,9 @@ pub fn expand(p: &Path) -> PathBuf {
     }
 }
 
-/// `$MB_AGENT_CONFIG`, else `~/.config/message-board/agent.toml` (as config.py).
+/// `$POINTMAN_AGENT_CONFIG` (or `MB_`), else `~/.config/message-board/agent.toml` (as config.py).
 pub fn default_config_path() -> PathBuf {
-    match std::env::var_os("MB_AGENT_CONFIG") {
+    match env("AGENT_CONFIG") {
         Some(p) => expand(Path::new(&p)),
         None => home().join(".config/message-board/agent.toml"),
     }

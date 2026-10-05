@@ -4,11 +4,11 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.89"
 resolver = "3"
-description = "The Message Board node: one stream to core, a local socket for sessions' MCP calls"
+description = "Pointman on a machine: the node (one stream to core, a local socket for sessions' MCP calls) and the CLI"
 publish = false
 
 [[bin]]
-name = "mb-node"
+name = "pointman"
 path = "src/main.rs"
 
 [dependencies]
@@ -27,6 +27,8 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["c
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+# the CLI's calls to core's /v1: blocking, on the node's rustls (ring) and the system's root certificates
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "json"] }
 
 [profile.release]
 opt-level = 3

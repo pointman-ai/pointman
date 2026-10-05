@@ -116,7 +116,7 @@ class Session:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--bin", default=str(NODE_DIR / "target/release/mb-node"))
+    ap.add_argument("--bin", default=str(NODE_DIR / "target/release/pointman"))
     ap.add_argument("--keep", action="store_true")
     a = ap.parse_args()
     binary = Path(a.bin)

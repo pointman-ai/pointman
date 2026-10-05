@@ -1,0 +1,240 @@
+//! `pointman`'s board commands, the real binary against a stand-in core: a plain HTTP server that
+//! records each request and answers from a script. Core's own side of these calls is tested in the
+//! Python suite (tests/test_rust_cli.py checks every path the CLI calls is served).
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+
+use serde_json::{json, Value};
+
+const TOKEN: &str = "machine-token";
+
+/// A request core got: method, path, the Authorization header, the JSON body.
+#[derive(Debug, Clone)]
+struct Got {
+    method: String,
+    path: String,
+    auth: String,
+    body: Value,
+}
+
+/// A stand-in core on 127.0.0.1 that answers each request with the next (status, body) in order.
+struct Core {
+    url: String,
+    got: Arc<Mutex<Vec<Got>>>,
+}
+
+impl Core {
+    fn start(answers: Vec<(u16, Value)>) -> Core {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let got = Arc::new(Mutex::new(vec![]));
+        let seen = got.clone();
+        std::thread::spawn(move || {
+            for (stream, (status, answer)) in listener.incoming().zip(answers) {
+                let mut stream = stream.unwrap();
+                let mut r = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                r.read_line(&mut line).unwrap();
+                let mut parts = line.split_whitespace();
+                let (method, path) = (parts.next().unwrap().to_string(), parts.next().unwrap().to_string());
+                let (mut len, mut auth) = (0usize, String::new());
+                loop {
+                    let mut h = String::new();
+                    r.read_line(&mut h).unwrap();
+                    if h.trim().is_empty() {
+                        break;
+                    }
+                    let (k, v) = h.split_once(':').unwrap();
+                    match k.to_ascii_lowercase().as_str() {
+                        "content-length" => len = v.trim().parse().unwrap(),
+                        "authorization" => auth = v.trim().to_string(),
+                        _ => {}
+                    }
+                }
+                let mut buf = vec![0; len];
+                r.read_exact(&mut buf).unwrap();
+                let body = serde_json::from_slice(&buf).unwrap_or(Value::Null);
+                seen.lock().unwrap().push(Got { method, path, auth, body });
+                let out = answer.to_string();
+                write!(
+                    stream,
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}",
+                    out.len()
+                )
+                .unwrap();
+            }
+        });
+        Core { url, got }
+    }
+
+    fn got(&self) -> Vec<Got> {
+        self.got.lock().unwrap().clone()
+    }
+}
+
+/// A folder of its own for one test, with an agent.toml pointing at `core`.
+fn scratch(name: &str, core: &Core) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("pointman-cli-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("agent.toml"),
+        format!("server = \"{}\"\ntoken = \"{TOKEN}\"\nroot = \"~\"\nname = \"studio\"\n", core.url),
+    )
+    .unwrap();
+    dir
+}
+
+fn pointman(dir: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_pointman"))
+        .args(args)
+        .env("POINTMAN_AGENT_CONFIG", dir.join("agent.toml"))
+        .env_remove("MB_AGENT_CONFIG")
+        .output()
+        .unwrap()
+}
+
+fn text(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).into_owned()
+}
+
+#[test]
+fn post_to_a_channel_and_a_dm() {
+    let core = Core::start(vec![
+        (
+            200,
+            json!([{"id": 3, "name": "general", "title": "#general"}, {"id": 4, "name": "scene", "title": "#scene"}]),
+        ),
+        (201, json!({"id": 41})),
+        (200, json!({"id": 9, "title": "Scene"})),
+        (201, json!({"id": 42})),
+    ]);
+    let dir = scratch("post", &core);
+    let out = pointman(&dir, &["post", "#scene", "lights", "are", "up", "--reply-to", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout).trim(), "posted [41] in #scene");
+    let out = pointman(&dir, &["post", "@scene", "a DM"]);
+    assert_eq!(text(&out.stdout).trim(), "posted [42] in Scene", "{}", text(&out.stderr));
+    let got = core.got();
+    let calls: Vec<String> = got.iter().map(|g| format!("{} {}", g.method, g.path)).collect();
+    assert_eq!(
+        calls,
+        [
+            "GET /v1/node/channels",
+            "POST /v1/node/channels/4/messages",
+            "POST /v1/node/dms",
+            "POST /v1/node/channels/9/messages"
+        ]
+    );
+    assert!(got.iter().all(|g| g.auth == format!("Bearer {TOKEN}")));
+    assert_eq!(got[1].body, json!({"body": "lights are up", "thread_id": 7}));
+    assert_eq!(got[2].body, json!({"handle": "scene"}));
+    assert_eq!(got[3].body, json!({"body": "a DM", "thread_id": null}));
+}
+
+#[test]
+fn says_what_core_refused() {
+    let core = Core::start(vec![
+        (200, json!([{"id": 3, "name": "general", "title": "#general"}])),
+        (403, json!({"error": {"code": "forbidden", "message": "agents use MCP"}})),
+        (200, json!([{"id": 3, "name": "general", "title": "#general"}])),
+    ]);
+    let dir = scratch("refused", &core);
+    let out = pointman(&dir, &["post", "general", "hi"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("403 agents use MCP"), "{}", text(&out.stderr));
+    let out = pointman(&dir, &["post", "#nowhere", "hi"]);
+    assert!(text(&out.stderr).contains("no channel #nowhere"), "{}", text(&out.stderr));
+}
+
+/// A machine key in `dir`, and `payload` sealed to it as core hands a ticket's secret over.
+fn sealed(dir: &Path, payload: &[u8], secret_id: i64) -> (PathBuf, String) {
+    let key_file = dir.join("secret.key");
+    let key = mb_vault::MachineKey::load(&key_file).unwrap();
+    (key_file, mb_vault::seal(payload, &key.public_key(), secret_id, true).unwrap())
+}
+
+#[test]
+fn vault_run_sets_variables_for_one_command() {
+    let dir = std::env::temp_dir().join(format!("pointman-cli-envsrc-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let env_file = dir.join("vars.env");
+    std::fs::write(&env_file, "API_KEY=\"s3cr3t value\"\nOTHER=x\n").unwrap();
+    let (payload, _) = mb_vault::read(&env_file, &["API_KEY".into()], Path::new("/nonexistent-home")).unwrap();
+    let (key_file, seal) = sealed(&dir, &payload, 12);
+    let core = Core::start(vec![(200, json!({"sealed": seal, "secret_id": 12}))]);
+    let dir = scratch("env", &core);
+    let key = key_file.to_str().unwrap();
+    let out = pointman(
+        &dir,
+        &[
+            "vault",
+            "run",
+            "tk_1",
+            "--key-file",
+            key,
+            "--",
+            "sh",
+            "-c",
+            "test \"$API_KEY\" = 's3cr3t value' && echo ok; exit 3",
+        ],
+    );
+    assert_eq!(text(&out.stdout).trim(), "ok", "{}", text(&out.stderr));
+    assert_eq!(out.status.code(), Some(3), "the command's own exit code");
+    assert!(!text(&out.stdout).contains("s3cr3t") && !text(&out.stderr).contains("s3cr3t"));
+    let got = core.got();
+    assert_eq!((got[0].method.as_str(), got[0].path.as_str()), ("POST", "/v1/node/agent/vault/redeem"));
+    assert_eq!(got[0].body, json!({"ticket": "tk_1", "machine": "studio", "command": "sh"}));
+}
+
+#[test]
+fn vault_run_puts_a_file_in_a_private_folder_and_removes_it() {
+    let dir = std::env::temp_dir().join(format!("pointman-cli-filesrc-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("service.json");
+    std::fs::write(&file, "{\"k\": 1}").unwrap();
+    let (payload, _) = mb_vault::read(&file, &[], Path::new("/nonexistent-home")).unwrap();
+    let (key_file, seal) = sealed(&dir, &payload, 13);
+    let core = Core::start(vec![(200, json!({"sealed": seal, "secret_id": 13}))]);
+    let dir = scratch("file", &core);
+    let script = "cat \"$GCP\"; echo; stat -f '%Lp' \"$GCP\" 2>/dev/null || stat -c '%a' \"$GCP\"; \
+                  d=$(dirname \"$GCP\"); stat -f '%Lp' \"$d\" 2>/dev/null || stat -c '%a' \"$d\"; echo \"$GCP\"";
+    let out = pointman(
+        &dir,
+        &[
+            "vault",
+            "run",
+            "tk_2",
+            "--file-var",
+            "GCP",
+            "--key-file",
+            key_file.to_str().unwrap(),
+            "--",
+            "sh",
+            "-c",
+            script,
+        ],
+    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines[..3], ["{\"k\": 1}", "600", "700"]);
+    assert!(lines[3].ends_with("/service.json"));
+    assert!(!Path::new(lines[3]).exists(), "removed afterwards");
+}
+
+#[test]
+fn vault_run_without_a_key_spends_no_ticket() {
+    let core = Core::start(vec![]);
+    let dir = scratch("nokey", &core);
+    let missing = dir.join("no.key");
+    let out = pointman(&dir, &["vault", "run", "tk_3", "--key-file", missing.to_str().unwrap(), "--", "true"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("no key for secrets"), "{}", text(&out.stderr));
+    assert!(!missing.exists(), "no key is made");
+    assert!(core.got().is_empty(), "core was never asked");
+}

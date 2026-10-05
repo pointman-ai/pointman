@@ -1,8 +1,12 @@
-//! mb-node: the Message Board node. One stream to core (docs/dev/stream.md), the jobs core sends
-//! it, and a local socket that carries the machine's sessions' MCP calls up that stream.
+//! pointman: Pointman on a machine (MB-114; James, thread 2255 [2919]). It's the node, grown from
+//! mb-node: one stream to core (docs/dev/stream.md), the jobs core sends it, and a local socket that
+//! carries the machine's sessions' MCP calls up that stream. And it's the command line: commands
+//! that act on the board call core's /v1 (`cli`). One it doesn't do yet goes to the Python `mb`.
+//! mb-node's own names (`mb-node run`, `mb-node mcp`, …) still work, so installs needn't change.
 
 mod behaviors;
 mod bench;
+mod cli;
 mod config;
 mod health;
 mod jobs;
@@ -24,7 +28,13 @@ use tracing::{info, warn};
 use tracing_subscriber::filter::LevelFilter;
 
 #[derive(Parser)]
-#[command(name = "mb-node", version, about = "The Message Board node: one stream to core")]
+#[command(
+    name = "pointman",
+    version,
+    about = "Pointman: this machine's node, and the board from the command line",
+    after_help = "Other commands (projects, sync, push, member, nodes, pair, core, …) still run on the Python \
+                  `mb`: `pointman <command>` hands them to it."
+)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -32,19 +42,108 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Connect to core and stay connected: take jobs, and carry sessions' MCP calls from the socket.
-    Run(Box<RunArgs>),
+    /// This machine's node: run it, what it allows, its extensions and agents
+    Node(NodeArgs),
+    /// Post a message: to '#channel' or '@handle', the text or stdin
+    Post(PostArgs),
+    /// What each node runs that's outdated, needs signing in or a restart; check again; fix it
+    Health(HealthArgs),
+    /// Use a vault secret without seeing it
+    Vault(VaultArgs),
     /// A stdio MCP server for one Claude Code session, relaying to the node's socket.
     Mcp(McpArgs),
-    /// Time requests through the node's socket (or `mb-node mcp`'s start-up, with --startup).
+    /// (mb-node's name for `node run`)
+    #[command(hide = true)]
+    Run(Box<RunArgs>),
+    /// Time requests through the node's socket (or `pointman mcp`'s start-up, with --startup).
+    #[command(hide = true)]
     Bench(BenchArgs),
     /// Change the job kinds a running node takes, without reconnecting (core hears an `update`).
+    #[command(hide = true)]
     Update(UpdateArgs),
-    /// Allow resident agents in a folder (and the folders inside it): adds it to this node's allowlist.
+    /// (mb-node's name for `node allow`)
+    #[command(hide = true)]
     Allow(AllowArgs),
     /// (In a resident session's pane) run the session's command from its launch file.
     #[command(hide = true)]
     SessionExec { file: PathBuf },
+    #[command(external_subcommand)]
+    Other(Vec<String>),
+}
+
+#[derive(Args)]
+struct NodeArgs {
+    #[command(subcommand)]
+    cmd: NodeCmd,
+}
+
+#[derive(Subcommand)]
+#[command(after_help = "add, remove, list, update, restart, open, agents, status and setup still run on the \
+                        Python `mb` (`mb node …`).")]
+enum NodeCmd {
+    /// Connect to core and stay connected: take jobs, and carry sessions' MCP calls from the socket.
+    Run(Box<RunArgs>),
+    /// Allow resident agents in a folder (and the folders inside it): adds it to this node's allowlist.
+    Allow(AllowArgs),
+    #[command(external_subcommand)]
+    Other(Vec<String>),
+}
+
+#[derive(Args)]
+struct PostArgs {
+    /// '#channel', or '@handle' for a DM
+    channel: String,
+    /// The message [default: stdin]
+    text: Vec<String>,
+    /// Reply in this thread
+    #[arg(long, alias = "thread")]
+    reply_to: Option<i64>,
+    /// Post as this token's member, not this machine
+    #[arg(long)]
+    token: Option<String>,
+}
+
+#[derive(Args)]
+struct HealthArgs {
+    #[arg(value_enum, default_value = "show")]
+    action: cli::health::Action,
+    /// One node [default: every one]
+    machine: Option<String>,
+    /// fix: one part, like client/claude or mcp/linear [default: all it needs]
+    part: Option<String>,
+    /// fix: only this
+    #[arg(long, value_parser = ["update", "auth", "restart"])]
+    what: Option<String>,
+    /// fix: restart even with an agent's run going
+    #[arg(long)]
+    force: bool,
+    /// show: every part, not only what needs something
+    #[arg(long)]
+    all: bool,
+}
+
+#[derive(Args)]
+struct VaultArgs {
+    #[command(subcommand)]
+    cmd: VaultCmd,
+}
+
+#[derive(Subcommand)]
+enum VaultCmd {
+    /// Run one command with a secret: pointman vault run TICKET -- cmd …
+    Run {
+        /// From the use_secret tool (one use, 5 minutes)
+        ticket: String,
+        /// For a whole-file secret: the variable that holds its temporary path
+        #[arg(long, default_value = "MB_SECRET_FILE")]
+        file_var: String,
+        /// This machine's key for secrets [default: the node's]
+        #[arg(long, hide = true)]
+        key_file: Option<PathBuf>,
+        /// -- then the command and its arguments
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
+        command: Vec<String>,
+    },
 }
 
 #[derive(Args)]
@@ -163,10 +262,37 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
-        Cmd::Run(a) => {
+        Cmd::Node(NodeArgs { cmd: NodeCmd::Run(a) }) | Cmd::Run(a) => {
             logging(LevelFilter::INFO);
             runtime()?.block_on(run(*a))
         }
+        Cmd::Node(NodeArgs { cmd: NodeCmd::Allow(a) }) | Cmd::Allow(a) => allow(a),
+        Cmd::Node(NodeArgs { cmd: NodeCmd::Other(rest) }) => cli::python(&[vec!["node".to_string()], rest].concat()),
+        Cmd::Post(a) => {
+            let board = cli::board()?;
+            cli::post::run(&board.core(a.token.as_deref())?, &a.channel, &a.text, a.reply_to)
+        }
+        Cmd::Health(a) => {
+            let core = cli::board()?.as_person()?;
+            cli::health::run(
+                &core,
+                cli::health::Args {
+                    action: a.action,
+                    machine: a.machine.as_deref(),
+                    part: a.part.as_deref(),
+                    what: a.what.as_deref(),
+                    force: a.force,
+                    all: a.all,
+                },
+            )
+        }
+        Cmd::Vault(VaultArgs { cmd: VaultCmd::Run { ticket, file_var, key_file, command } }) => {
+            let board = cli::board()?;
+            let key = key_file.map(|p| config::expand(&p)).unwrap_or_else(secrets::default_key_file);
+            let code = cli::vault::run(&board.core(None)?, &board.name, &key, &ticket, &file_var, &command)?;
+            std::process::exit(code)
+        }
+        Cmd::Other(args) => cli::python(&args),
         Cmd::Mcp(a) => {
             logging(LevelFilter::WARN);
             let socket = a.socket.map(|p| config::expand(&p)).unwrap_or_else(config::default_socket);
@@ -180,21 +306,22 @@ fn main() -> Result<()> {
             runtime()?.block_on(update(socket, a.kinds))
         }
         Cmd::SessionExec { file } => std::process::exit(sessions::exec_launch(&file)),
-        Cmd::Allow(a) => {
-            let file = a.allow_file.map(|p| config::expand(&p)).unwrap_or_else(wakes::default_allow_file);
-            let folders = wakes::allow_folder(&file, &a.folder).map_err(anyhow::Error::msg)?;
-            println!("{} allows resident agents in:", file.display());
-            for f in folders {
-                println!("  {f}");
-            }
-            Ok(())
-        }
         Cmd::Bench(a) => {
             logging(LevelFilter::WARN);
             let socket = a.socket.map(|p| config::expand(&p)).unwrap_or_else(config::default_socket);
             runtime()?.block_on(bench::run(socket, a.n, a.method, a.startup))
         }
     }
+}
+
+fn allow(a: AllowArgs) -> Result<()> {
+    let file = a.allow_file.map(|p| config::expand(&p)).unwrap_or_else(wakes::default_allow_file);
+    let folders = wakes::allow_folder(&file, &a.folder).map_err(anyhow::Error::msg)?;
+    println!("{} allows resident agents in:", file.display());
+    for f in folders {
+        println!("  {f}");
+    }
+    Ok(())
 }
 
 async fn run(a: RunArgs) -> Result<()> {
@@ -212,7 +339,7 @@ async fn run(a: RunArgs) -> Result<()> {
     let link = stream::Link { url, tls, token: cfg.token, name: cfg.name.clone(), machine: cfg.machine };
     let socket_path = a.socket.map(|p| config::expand(&p)).unwrap_or_else(config::default_socket);
     let listener = socket::bind(&socket_path)?;
-    info!("mb-node {} as {} on {}, taking {:?}", proto::VERSION, link.name, link.machine, offer.kinds);
+    info!("pointman {} as {} on {}, taking {:?}", proto::VERSION, link.name, link.machine, offer.kinds);
 
     let takes_secrets = offer.kinds.iter().any(|k| secrets::is_secret_kind(k));
     let key_file = a.key_file.map(|p| config::expand(&p)).unwrap_or_else(secrets::default_key_file);
@@ -285,13 +412,13 @@ async fn run(a: RunArgs) -> Result<()> {
     Ok(())
 }
 
-/// `mb-node update`: tells the running node, through its socket, what it takes now.
+/// `pointman update --kinds`: tells the running node, through its socket, what it takes now.
 async fn update(socket: PathBuf, kinds: Vec<String>) -> Result<()> {
     use anyhow::Context;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let s = tokio::net::UnixStream::connect(&socket)
         .await
-        .with_context(|| format!("no node on {} (is `mb-node run` running?)", socket.display()))?;
+        .with_context(|| format!("no node on {} (is `pointman node run` running?)", socket.display()))?;
     let (r, mut w) = s.into_split();
     let change = proto::OfferChange { kinds: Some(stream::clean_kinds(kinds)), extensions: None };
     let line = serde_json::json!({"id": 1, "update": change}).to_string() + "\n";

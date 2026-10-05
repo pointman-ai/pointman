@@ -27,8 +27,9 @@ KINDS=${1:-node_ping,secret_read,secret_save,secret_reseal}
 if [ "$WAKES" = yes ]; then KINDS="$KINDS,agent.wake,agent.prompt,agent.stop"; fi
 cargo build --release --manifest-path "$HERE/Cargo.toml"
 mkdir -p "$HOME/.local/bin" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
-# a new file, then a rename: a running node keeps its old binary until it restarts
-cp "$HERE/target/release/mb-node" "$BIN.new" && mv -f "$BIN.new" "$BIN"
+# a new file, then a rename: a running node keeps its old binary until it restarts. The binary is
+# `pointman` now (MB-114); installed under the node's old name, it takes the same commands as before
+cp "$HERE/target/release/pointman" "$BIN.new" && mv -f "$BIN.new" "$BIN"
 
 if [ "$WAKES" = yes ]; then
     # the node's allowlist: the folders this machine's agents already run in (wake.toml), nothing more

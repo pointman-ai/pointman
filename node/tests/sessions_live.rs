@@ -525,7 +525,7 @@ async fn core_wakes_resident_agents_through_the_node() {
     assert_eq!((run["status"].clone(), run["error"].clone()), (json!("failed"), r["message"].clone()));
 
     // 2. mb-node allow adds the root
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_mb-node"))
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
         .args(["allow", "--folder", &s(&root), "--allow-file", &af])
         .output()
         .unwrap();
@@ -638,7 +638,7 @@ async fn core_wakes_resident_agents_through_the_node() {
     assert_eq!(names, ["local-one", "message-board", "proj"]);
     assert_eq!(
         mcp["mcpServers"]["message-board"],
-        json!({"type": "stdio", "command": env!("CARGO_BIN_EXE_mb-node"), "args": ["mcp", "--socket", sock],
+        json!({"type": "stdio", "command": env!("CARGO_BIN_EXE_pointman"), "args": ["mcp", "--socket", sock],
                "env": {"MB_TOKEN": "scout-tok-0123456789", "MB_SESSION": sid, "MB_MACHINE": "studio"}})
     );
 

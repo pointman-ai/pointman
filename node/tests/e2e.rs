@@ -99,7 +99,9 @@ async fn undeclared_kinds_are_refused_and_never_run() {
     }
     // nothing of the job ran: no machine keys asked for, no run touched
     let more = core
-        .call(1.0, |f| f["path"].as_str().is_some_and(|p| p.starts_with("/v1/node/agent") || p.starts_with("/v1/node/runs")))
+        .call(1.0, |f| {
+            f["path"].as_str().is_some_and(|p| p.starts_with("/v1/node/agent") || p.starts_with("/v1/node/runs"))
+        })
         .await;
     assert!(more.is_none(), "{more:?}");
     // what it does take still runs
@@ -186,7 +188,7 @@ async fn update_changes_kinds_without_reconnecting() {
     assert_eq!(hello["kinds"], json!(["node_ping"]));
     node.socket_ready().await;
     let update = |kinds: &str| {
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_mb-node"))
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
             .args(["update", "--kinds", kinds, "--socket"])
             .arg(&node.socket)
             .output()
@@ -459,7 +461,7 @@ async fn mcp_relay_end_to_end() {
     core.hello(5.0).await.unwrap();
     node.socket_ready().await;
 
-    let mut relay = tokio::process::Command::new(env!("CARGO_BIN_EXE_mb-node"))
+    let mut relay = tokio::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
         .arg("mcp")
         .env("MB_CACHE", dir.path("cache"))
         .env("MB_TOKEN", "session-token-relay")
@@ -531,7 +533,7 @@ async fn mcp_relay_survives_a_node_restart() {
     let mut node = Node::start(&dir, &core.url(), TOKEN, &[]);
     core.hello(5.0).await.unwrap();
     node.socket_ready().await;
-    let mut relay = tokio::process::Command::new(env!("CARGO_BIN_EXE_mb-node"))
+    let mut relay = tokio::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
         .arg("mcp")
         .env("MB_CACHE", dir.path("cache"))
         .env("MB_TOKEN", "session-token-relay")
@@ -570,7 +572,7 @@ async fn mcp_relay_survives_a_node_restart() {
 async fn mcp_relay_keeps_tools_for_when_core_is_away() {
     let dir = Scratch::new("cache");
     let spawn = |socket: &std::path::Path, extra: &[&str]| {
-        tokio::process::Command::new(env!("CARGO_BIN_EXE_mb-node"))
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
             .arg("mcp")
             .arg("--socket")
             .arg(socket)
@@ -643,7 +645,7 @@ async fn mcp_relay_keeps_tools_for_when_core_is_away() {
 #[tokio::test]
 async fn mcp_relay_without_a_node_answers_with_an_error() {
     let dir = Scratch::new("nonode");
-    let mut relay = tokio::process::Command::new(env!("CARGO_BIN_EXE_mb-node"))
+    let mut relay = tokio::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
         .args(["mcp", "--wait", "2", "--socket"])
         .env("MB_CACHE", dir.path("cache"))
         .env("MB_TOKEN", "session-token-relay")
