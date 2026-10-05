@@ -16,10 +16,11 @@ from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from .. import audit, board, db as core_db, decisions, pins, search as core_search, spawning
 from ..renditions import RESIZABLE
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, workspace
-from .models import (Answer, AnswerOut, AnswerResult, AttachedFileOut, AuthorOut, ChannelOut, ChannelRead, CommandArgOut,
-                     CommandOut, DecisionOut, EditPost, InboxCount, InboxSeen, ProfileOut, ProfilePostOut, ProfileStatsOut,
-                     InboxItem, InboxPage, LastPostOut, NeedsYouItem, NewChannel, NewDM, NewPost, NewThread, Page, PinOut,
-                     PostInThread, PostOut, PresentOut, ReactionOut, ReadThrough, RenditionOut, SearchOut, SyncOut, ThreadChanges, ThreadFileOut, ThreadOut, ThreadRef)
+from .models import (Answer, AnswerOut, AnswerResult, AttachedFileOut, AuthorOut, ChannelOut, ChannelRead,
+                     CommandArgOut, CommandOut, DecisionOut, EditPost, InboxCount, InboxItem, InboxPage, InboxSeen,
+                     LastPostOut, NeedsYouItem, NewChannel, NewDM, NewPost, NewThread, Page, PinOut, PostInThread,
+                     PostOut, PresentOut, ProfileOut, ProfilePostOut, ProfileStatsOut, ReactionOut, ReadThrough,
+                     RenditionOut, SearchOut, Settle, SyncOut, ThreadChanges, ThreadFileOut, ThreadOut, ThreadRef)
 
 router = APIRouter()
 IDEMPOTENT_SECONDS = 86400
@@ -214,7 +215,8 @@ def decision_out(r: sqlite3.Row) -> DecisionOut | None:
     return DecisionOut(options=d["options"], pick=d.get("pick"), asker=d["asker"],
                        for_=[encode("member", m) for m in d.get("for", [])], status=d["status"],
                        answer=AnswerOut(by=a["handle"], choice=a.get("choice"), text=a["text"], at=iso(a["at"]),
-                                        post=encode("post", a["message_id"])) if a else None)
+                                        post=encode("post", a.get("message_id")), how=a.get("how") or "answer")
+                       if a else None)
 
 
 def cursor(value: str | None) -> int | None:
@@ -538,6 +540,18 @@ def remove_reaction(post: str, emoji: str, w: Workspace = Depends(workspace), p=
     c.execute("DELETE FROM reactions WHERE message_id = ? AND member_id = ? AND emoji = ?",
               (row["id"], p.member_id, emoji.strip()))
     return Response(status_code=204)
+
+
+@router.post("/workspaces/{ws}/posts/{post}/settle", response_model=DecisionOut, tags=["conversations"])
+def settle_decision(post: str, body: Settle, w: Workspace = Depends(workspace), p=Depends(actor),
+                    c: sqlite3.Connection = Depends(conn)):
+    """Mark a decision as already made in the conversation (no reply is posted): by the agent that
+    asked, or someone it's for. An option's number, or what was decided in words."""
+    row = post_row(c, w, p, post)
+    with core_db.transaction(c):
+        decisions.settle(c, row["id"], p.member_id, choice=body.choice, text=body.text, how="marked")
+        audit.by(c, p, "decision.settle", encode("post", row["id"]), {"choice": body.choice, "text": body.text}, w.id)
+    return decision_out(board.message(c, row["id"]))
 
 
 @router.post("/workspaces/{ws}/posts/{post}/answer", response_model=AnswerResult, tags=["conversations"])

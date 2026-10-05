@@ -8,6 +8,13 @@ in the thread; else the board's owner). One of them answers with a tap, or in th
 reply, "@asker Option 2: FLUX on this Mac", which wakes the agent that asked and no one else, and
 the decision records {choice (null for their own words), text, by, at, message_id}.
 
+Settled in the thread (James, thread 649 [2220]): a decision can be made before anyone taps it, so
+it fills itself in, status "settled", with how:
+- "asker": the agent that asked says so, post_message(settles=<decision>, choice=n) or settle();
+- "reply": a person it's for replies in the thread naming an option ("option 2", "2.", its label);
+- "asked_again": the asker asks a new decision in the same thread, which replaces the old one.
+It then shows what was decided, by whom and where, and drops out of Needs you.
+
 needs_you(): what's waiting on a person, newest first: open decisions for them, and agents'
 questions that @mention them and that they haven't replied to in that thread since. Done takes an
 item off (they dealt with it somewhere else).
@@ -65,6 +72,10 @@ def attach(conn, message_id: int, options: list[str], pick: int | None) -> None:
     meta["decision"] = {"options": options, "pick": pick, "for": deciders(conn, message_id),
                         "asker": board.member(conn, m["author_id"])["handle"], "status": "open"}
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), message_id))
+    if m["thread_id"]:   # asking again in the same thread replaces what it asked before
+        for row in open_in_thread(conn, m["thread_id"], message_id):
+            if row["author_id"] == m["author_id"]:
+                settle(conn, row["id"], m["author_id"], text="Asked again below", where=message_id, how="asked_again")
 
 
 def answer(conn, message_id: int, member_id: int, choice: int | None = None, text: str | None = None) -> int:
@@ -77,7 +88,8 @@ def answer(conn, message_id: int, member_id: int, choice: int | None = None, tex
         raise board.BoardError("that post isn't a decision")
     if d["status"] != "open":
         a = d["answer"]
-        raise board.BoardError(f"@{a['handle']} already answered: “{a['text']}”")
+        raise board.BoardError(f"@{a['handle']} already {'settled' if d['status'] == 'settled' else 'answered'} it: "
+                               f"“{a['text']}”")
     if member_id not in d["for"]:
         names = ", ".join("@" + board.member(conn, i)["handle"] for i in d["for"])
         raise board.BoardError(f"this decision is for {names}")
@@ -99,6 +111,79 @@ def answer(conn, message_id: int, member_id: int, choice: int | None = None, tex
                                         "choice": choice, "text": answered, "at": db.now(), "message_id": reply})
     conn.execute("UPDATE messages SET meta = ?, updated_at = ? WHERE id = ?", (db.dumps(meta), db.now(), message_id))
     return reply
+
+
+def _open(conn, message_id: int) -> tuple:
+    m = board.message(conn, message_id)
+    meta = db.loads(m["meta"], {}) or {}
+    d = meta.get("decision")
+    if not d or m["deleted"]:
+        raise board.BoardError("that post isn't a decision")
+    return m, meta, d
+
+
+def settle(conn, message_id: int, member_id: int, *, choice: int | None = None, text: str | None = None,
+           where: int | None = None, how: str = "asker") -> None:
+    """A decision made in the conversation rather than by a tap (inside the caller's transaction): by
+    the agent that asked, or someone it's for. `where`: the post that settled it."""
+    m, meta, d = _open(conn, message_id)
+    who = board.member(conn, member_id)
+    if d["status"] != "open":
+        a = d["answer"]
+        raise board.BoardError(f"it's {d['status']} already: “{a['text']}” (@{a['handle']})")
+    if who["handle"] != d["asker"] and member_id not in d["for"]:
+        raise board.BoardError("only the agent that asked, or who it's for, can settle a decision")
+    if choice is not None:
+        if not (isinstance(choice, int) and 1 <= choice <= len(d["options"])):
+            raise board.BoardError(f"choice is an option's number, 1 to {len(d['options'])}")
+        settled = d["options"][choice - 1]
+    else:
+        settled = " ".join((text or "").split())[:MAX_TEXT]
+        if not settled:
+            raise board.BoardError("say what was decided: choice=<option number>, or the words")
+    d.update(status="settled", answer={"member_id": member_id, "handle": who["handle"], "choice": choice,
+                                       "text": settled, "at": db.now(), "message_id": where, "how": how})
+    conn.execute("UPDATE messages SET meta = ?, updated_at = ? WHERE id = ?", (db.dumps(meta), db.now(), message_id))
+
+
+_NAMED = re.compile(r"^(?:option\s*([1-4])\b|#([1-4])\b|([1-4])[.):](?:\s|$)|([1-4])$)")
+
+
+def option_named(options: list[str], body: str) -> int | None:
+    """The option a reply names at its start: "option 2", "#2", "2.", "2" alone, or its label."""
+    t = " ".join(_URL.sub(" ", body or "").split()).lower()
+    t = re.sub(r"^(?:@[\w.-]+[\s,:]*)+", "", t).strip()
+    m = _NAMED.match(t)
+    if m:
+        n = int(next(g for g in m.groups() if g))
+        return n if n <= len(options) else None
+    for i, o in enumerate(options, 1):
+        label = o.lower()
+        if t == label or (t.startswith(label) and not t[len(label):len(label) + 1].isalnum()):
+            return i
+    return None
+
+
+def open_in_thread(conn, root: int, before: int):
+    return conn.execute(f"""SELECT id, meta, author_id FROM messages WHERE (id = ? OR thread_id = ?) AND id < ?
+                            AND deleted = 0 AND {db.json_text('meta', 'decision.status')} = 'open' ORDER BY id""",
+                        (root, root, before)).fetchall()
+
+
+def on_reply(conn, reply_id: int) -> list[int]:
+    """A reply in a thread with open decisions (from board.post): one that names an option, by a
+    person a decision is for, settles it. Returns the decisions it settled."""
+    r = board.message(conn, reply_id)
+    meta = db.loads(r["meta"], {}) or {}
+    if not r["thread_id"] or meta.get("answer") or meta.get("decision"):
+        return []
+    done = []
+    for row in open_in_thread(conn, r["thread_id"], reply_id):
+        d = (db.loads(row["meta"], {}) or {}).get("decision") or {}
+        if r["author_id"] in d.get("for", []) and (n := option_named(d["options"], r["body"])):
+            settle(conn, row["id"], r["author_id"], choice=n, where=reply_id, how="reply")
+            done.append(row["id"])
+    return done
 
 
 def is_question(body: str) -> bool:

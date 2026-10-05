@@ -109,3 +109,48 @@ def test_is_question():
     assert decisions.is_question("Two things. Which one do you want? I'd go with A.")
     assert not decisions.is_question("Done: https://x.dev/page?id=3")
     assert not decisions.is_question("Use `a ? b : c` there.")
+
+
+def test_a_decision_settled_in_the_conversation_fills_itself_in(env):
+    """James, thread 649 [2220]: the thread decides before anyone taps, and the card says so."""
+    c, conn = env["c"], env["conn"]
+    # the agent that asked says so with its reply: settles=, with the option it came to
+    mid, _ = ask(env)
+    text, err = call(c, env["scene"], "post_message", thread_id=env["tid"],
+                     text="James said FLUX in DMs, so going ahead with it.", settles=mid, choice=2)
+    assert not err and f"Decision [{mid}] is settled." in text
+    d = c.get(f"/api/messages/{mid}", headers=env["james"]).json()["decision"]
+    assert d["status"] == "settled" and d["answer"]["text"] == "FLUX on this Mac" and d["answer"]["how"] == "asker"
+    assert mid not in [i["id"] for i in decisions.needs_you(conn, conn.execute(
+        "SELECT id FROM members WHERE handle = 'james'").fetchone()[0])]
+    # a tap afterwards says it's been settled, and by whom
+    r = c.post(f"/api/messages/{mid}/answer", json={"choice": 1}, headers=env["james"])
+    assert r.status_code == 400 and "settled" in r.text and "@scene" in r.text
+    text, _ = call(c, env["scene"], "read_thread", thread_id=env["tid"])
+    assert "▸ Decision (settled by @scene: “FLUX on this Mac”" in text
+
+    # a person it's for replies naming an option: that settles it; other words leave it open
+    mid2, _ = ask(env)
+    call(c, env["james"], "post_message", thread_id=env["tid"], text="@scene I'll think about it")
+    assert c.get(f"/api/messages/{mid2}", headers=env["james"]).json()["decision"]["status"] == "open"
+    call(c, env["james"], "post_message", thread_id=env["tid"], text="@scene option 1, it's quicker")
+    d = c.get(f"/api/messages/{mid2}", headers=env["james"]).json()["decision"]
+    assert (d["status"], d["answer"]["choice"], d["answer"]["how"]) == ("settled", 1, "reply")
+
+    # asking again replaces the earlier question; the asker is reminded of one still open
+    mid3, _ = ask(env)
+    mid4, _ = ask(env)
+    d3 = c.get(f"/api/messages/{mid3}", headers=env["james"]).json()["decision"]
+    assert (d3["status"], d3["answer"]["how"], d3["answer"]["message_id"]) == ("settled", "asked_again", mid4)
+    text, _ = call(c, env["scene"], "post_message", thread_id=env["tid"], text="Rendering a test frame meanwhile.")
+    assert f"Your decision [{mid4}] here is still open" in text
+    # only the asker or who it's for can settle; a bad settle posts nothing
+    text, err = call(c, env["editor"], "post_message", thread_id=env["tid"], text="Done", settles=mid4, choice=1)
+    assert err and "Not posted" in text
+    # the apps: someone it's for marks it decided, without a reply
+    general = channel_id(c, env["james"], "general")
+    r = c.post(f"/v1/workspaces/ws_1/posts/post_{mid4}/settle", json={"text": "We went with FLUX on the call"},
+               headers=env["james"])
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "settled" and r.json()["answer"]["how"] == "marked" and r.json()["answer"]["post"] is None
+    assert general

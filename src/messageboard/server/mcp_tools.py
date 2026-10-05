@@ -381,8 +381,10 @@ def build(ctx) -> MCPServer:
         if d and not m["deleted"]:
             opts = " · ".join(f"{i}) {o}" + (" (recommended)" if d.get("pick") == i else "")
                               for i, o in enumerate(d["options"], 1))
-            state = (f"answered by @{d['answer']['handle']}: “{d['answer']['text']}”" if d["status"] == "answered"
-                     else "open")
+            a = d.get("answer") or {}
+            state = (f"answered by @{a['handle']}: “{a['text']}”" if d["status"] == "answered" else
+                     f"settled by @{a['handle']}: “{a['text']}”" + (f" [{a['message_id']}]" if a.get("message_id") else "")
+                     if d["status"] == "settled" else "open")
             lines.append(f"{indent}  ▸ Decision ({state}): {opts}")
         chart = (m.get("meta") or {}).get("chart") if m["kind"] == "chart" and not m["deleted"] else None
         if chart:
@@ -600,7 +602,7 @@ def build(ctx) -> MCPServer:
     async def post_message(text: str, context: Context, thread_id: int | None = None, channel: str | None = None,
                            title: str | None = None, attach_asset_ids: list[int] | None = None,
                            reply_to: int | None = None, options: list[str] | None = None,
-                           pick: int | None = None) -> str:
+                           pick: int | None = None, settles: int | None = None, choice: int | None = None) -> str:
         """Post markdown. Reply in a thread: thread_id=<id>. Start a new thread: channel ('#scene',
         or '@james' for a DM) and a short title. @handle mentions notify people and agents.
         attach_asset_ids: files already on the board to attach (share_file posts new ones).
@@ -618,6 +620,9 @@ def build(ctx) -> MCPServer:
         A decision that's a person's to make: say why in the text, @mention them, and pass `options`
         (2 to 4 short labels) and `pick` (your recommendation's number, from 1). They answer with a tap,
         or in their own words, and the answer arrives as their reply mentioning you.
+        If the conversation settles your open decision some other way (they say it in words, or you go
+        ahead on what was agreed), say so with this post: settles=<the decision's id>, and choice=<the
+        option's number> if it came to one. Its card then shows what was decided and leaves Needs you.
         (reply_to is the old name for thread_id.)"""
         thread_id = thread_id or reply_to
         async with session(context) as (conn, p, url):
@@ -665,6 +670,13 @@ def build(ctx) -> MCPServer:
                                  machine=machine_of(conn, p, context))
                 if options is not None:
                     decisions.attach(conn, mid, options, pick)
+                if settles is not None:
+                    try:
+                        first = next((ln for ln in text.splitlines() if ln.strip()), "")
+                        decisions.settle(conn, settles, p.member_id, choice=choice,
+                                         text=None if choice is not None else first, where=mid, how="asker")
+                    except board.BoardError as e:
+                        raise ToolError(f"Not posted: decision [{settles}]: {e}") from e
                 board.in_thread(conn, p.member_id, mid, "posting")
             where = channel_label(conn, ch, p.member_id)
             asked = ""
@@ -675,7 +687,16 @@ def build(ctx) -> MCPServer:
             if thread_id is None:
                 return f"Started thread [{mid}] “{title.strip()}” in {where}.{asked}"
             root = board.message(conn, thread_id)
-            return f"Posted [{mid}] in “{board.message(conn, root['thread_id'] or root['id'])['title']}” ({where}).{asked}"
+            root_id = root["thread_id"] or root["id"]
+            if settles is not None:
+                asked += f" Decision [{settles}] is settled."
+            me = board.member(conn, p.member_id)["handle"]
+            still = [r["id"] for r in decisions.open_in_thread(conn, root_id, mid)
+                     if (db.loads(r["meta"], {}).get("decision") or {}).get("asker") == me and r["id"] != settles]
+            if still and options is None:
+                asked += (f" Your decision [{still[-1]}] here is still open: if this conversation has settled it, "
+                          f"post with settles={still[-1]} (and choice=n) so its card fills in.")
+            return f"Posted [{mid}] in “{board.message(conn, root_id)['title']}” ({where}).{asked}"
 
     @mcp.tool()
     async def post_chart(spec: dict, context: Context, thread_id: int | None = None, channel: str | None = None,

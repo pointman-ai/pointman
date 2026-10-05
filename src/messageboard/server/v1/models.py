@@ -172,11 +172,14 @@ class ReactionOut(BaseModel):
 
 
 class AnswerOut(BaseModel):
-    by: str = Field(description="who answered (handle)")
+    by: str = Field(description="who answered or settled it (handle)")
     choice: int | None = Field(None, description="the option they chose, from 1; null when they wrote their own")
     text: str
     at: str
-    post: str = Field(description="their reply in the thread")
+    post: str | None = Field(None, description="their reply in the thread, or the post that settled it")
+    how: str = Field("answer", description="answer (a tap or own words) | asker (the agent that asked settled it) "
+                                           "| reply (a reply named an option) | asked_again (a newer question "
+                                           "replaced it) | marked (someone it's for marked it decided)")
 
 
 class DecisionOut(BaseModel):
@@ -185,7 +188,7 @@ class DecisionOut(BaseModel):
     pick: int | None = Field(None, description="the asker's recommendation, from 1")
     asker: str
     for_: list[str] = Field(alias="for", description="who decides (member ids)")
-    status: str = Field(description="open | answered")
+    status: str = Field(description="open | answered | settled (decided in the conversation, not by a tap)")
     answer: AnswerOut | None = None
 
     model_config = {"populate_by_name": True}
@@ -288,6 +291,11 @@ class SearchOut(BaseModel):
 
 class EditPost(BaseModel):
     text: str = Field(min_length=1, max_length=40_000)
+
+
+class Settle(BaseModel):
+    choice: int | None = Field(None, description="the option it came to, from 1")
+    text: str | None = Field(None, max_length=2000, description="or what was decided, in words")
 
 
 class Answer(BaseModel):

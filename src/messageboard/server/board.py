@@ -452,6 +452,9 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
     mark_read(conn, channel_id, author_id, mid)
     mark_thread_read(conn, thread_id or mid, author_id, mid)
     touch(conn, author_id)
+    if thread_id is not None and kind == "message":
+        from . import decisions   # (it imports this module) a reply naming an option settles a decision
+        decisions.on_reply(conn, mid)
     return mid
 
 
