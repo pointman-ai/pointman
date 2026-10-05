@@ -1961,3 +1961,38 @@ final class DocsTests: XCTestCase {
                        "https://spacesheep.dev/@james/message-board-apps")                      // lines, not a heading
     }
 }
+
+/// The Mac's Settings scrolls (James, thread 649 [2235]): it asks for a height of its own, not its whole
+/// content's, so in a window shorter than the form, the form scrolls to its last section.
+@MainActor
+final class SettingsScrollTests: XCTestCase {
+    func testSettingsScrolls() async throws {
+        let host = NSHostingView(rootView: SettingsView().environment(AppModel()).lookScheme()
+            .background(Color(nsColor: .windowBackgroundColor)))
+        XCTAssertLessThanOrEqual(host.fittingSize.height, 721, "a height of its own, not the whole form's")
+        let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 480, height: 560),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.setFrameOrigin(NSPoint(x: -6000, y: 0))
+        window.orderFront(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+        try await Task.sleep(for: .seconds(1))
+        func scrollViews(_ view: NSView) -> [NSScrollView] {
+            (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrollViews)
+        }
+        let scroll = try XCTUnwrap(scrollViews(host).max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) },
+                                   "the form scrolls")
+        let content = try XCTUnwrap(scroll.documentView).frame.height
+        XCTAssertGreaterThan(content, scroll.contentView.bounds.height, "more form than window: something to scroll")
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: content - scroll.contentView.bounds.height))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        try await Task.sleep(for: .milliseconds(500))
+        window.displayIfNeeded()
+        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("settings-scrolled.png")
+        try png.write(to: url)
+        print("render:", url.path)
+    }
+}
