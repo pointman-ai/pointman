@@ -62,9 +62,15 @@ def expired(secret) -> bool:
     return secret["expires_at"] is not None and secret["expires_at"] < db.now()
 
 
+APP = "(app)"     # where a secret was read when an app sealed it on the device (MB-62): no machine
+
+
 def machines(conn, secret) -> list[str]:
     """The machines to seal it for: where it was read, and where each recipient's session runs
-    (for a vault item, everyone on its access list now)."""
+    (for a vault item, everyone on its access list now). One an app sealed on the device goes to every
+    approved machine, since a person has no machine of their own; its list still says who may use it."""
+    if secret["machine"] == APP:
+        return sorted(r[0] for r in conn.execute("SELECT machine FROM machine_keys WHERE approved_key IS NOT NULL"))
     ids = access(conn, secret["item"]) if secret["item"] else recipients(secret)
     rows = conn.execute(f"SELECT machine FROM members WHERE id IN ({','.join('?' * len(ids))})", ids) if ids else []
     return sorted({secret["machine"], *(r["machine"] for r in rows if r["machine"])})

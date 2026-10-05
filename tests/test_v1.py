@@ -24,7 +24,7 @@ def app_token(data_dir, handle, name):
 
 def test_the_spec_is_served_and_names_every_route(env):
     spec = env["client"].get("/v1/openapi.json").json()
-    assert spec["info"]["title"] == "Message Board API"
+    assert spec["info"]["title"] == "Pointman API"
     paths = set(spec["paths"])
     for p in ("/me", "/apps", "/apps/{app}", "/workspaces", "/workspaces/{ws}", "/workspaces/{ws}/nodes",
               "/workspaces/{ws}/channels", "/workspaces/{ws}/channels/{ch}/threads", "/workspaces/{ws}/threads/{thr}",
@@ -1578,3 +1578,31 @@ def test_a_title_alone_starts_a_thread(env):
     assert r.status_code == 422
     r = c.post(f"/v1/workspaces/ws_1/threads/{t.json()['id']}/posts", json={"text": " "}, headers=james)
     assert r.status_code == 422
+
+
+def test_a_person_stores_a_secret_from_an_app_sealed_on_the_device(env):
+    """MB-62 (loupe, thread 2333): core makes the version and names the machines to seal it to; the app
+    seals it and sends the sealed copies; the version goes live. Core never has the value, and only a
+    person in an app does this."""
+    c, james, scene = env["client"], env["james"], env["scene"]
+    app = app_token(env["data"], "james", "iphone")
+    conn = db.connect(env["data"] / "board.db")
+    r = c.post("/v1/workspaces/ws_1/secrets", json={"name": "GRAFANA_API_KEY"}, headers=app)
+    assert r.status_code == 409 and "approve" in r.json()["error"]["message"]         # nowhere to seal it yet
+    for machine, approved in (("studio", "age1studio"), ("nixos", "age1nixos"), ("new", None)):
+        conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
+                     "VALUES (?, ?, 'mac', 0, ?)", (machine, approved or "age1new", approved))
+    made = c.post("/v1/workspaces/ws_1/secrets", json={"name": "GRAFANA_API_KEY", "access": ["scene"]},
+                  headers=app).json()
+    assert made["item"] == "GRAFANA_API_KEY" and made["id"].startswith("sec_") and made["version"] == 1   # the refusal made nothing
+    assert made["seal_to"] == [{"machine": "nixos", "key": "age1nixos"}, {"machine": "studio", "key": "age1studio"}]
+    assert c.post("/v1/workspaces/ws_1/secrets", json={"name": "X"}, headers=scene).status_code == 403
+    seals = {"seals": [{"machine": "studio", "sealed": "SEALED-studio"}, {"machine": "nixos", "sealed": "SEALED-nixos"}]}
+    assert c.put(f"/v1/workspaces/ws_1/secrets/{made['id']}/seals", json=seals, headers=scene).status_code == 403
+    r = c.put(f"/v1/workspaces/ws_1/secrets/{made['id']}/seals", json=seals, headers=app)
+    assert r.status_code == 200 and r.json()["access"] == ["james", "scene"]
+    assert dict(conn.execute("SELECT machine, sealed FROM secret_seals WHERE secret_id = ?",
+                             (int(made["id"][4:]),)).fetchall()) == {"studio": "SEALED-studio", "nixos": "SEALED-nixos"}
+    assert c.put(f"/v1/workspaces/ws_1/secrets/{made['id']}/seals", json=seals, headers=app).status_code == 409
+    audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]
+    assert any(a["action"] == "secret.store" and a["target"] == "GRAFANA_API_KEY" for a in audit)

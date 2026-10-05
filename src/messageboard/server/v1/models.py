@@ -680,6 +680,38 @@ class SecretLogOut(BaseModel):
     at: str
 
 
+class NewSecret(BaseModel):
+    """A secret from an app (MB-62): core makes the version and says which machines' keys to seal it to;
+    the app seals it on the device and sends the sealed copies (PUT …/secrets/{id}/seals). Core never
+    has the value."""
+    name: str = Field(min_length=1, max_length=64, examples=["GRAFANA_API_KEY"])
+    access: list[str] = Field([], description="handles that may use it besides you")
+    expires_hours: float | None = Field(None, gt=0, le=24 * 365, description="only for something short-lived")
+    note: str = Field("", max_length=300)
+    request: str | None = Field(None, description="the post of an agent's request_secret, which this answers")
+
+
+class SealTarget(BaseModel):
+    machine: str
+    key: str = Field(description="the machine's approved public key, to seal to (the vault's v1 format)")
+
+
+class SecretMade(BaseModel):
+    id: str = Field(examples=["sec_412"], description="the version's id: each seal is bound to its number")
+    item: str
+    version: int | None
+    seal_to: list[SealTarget]
+
+
+class Seal(BaseModel):
+    machine: str
+    sealed: str = Field(max_length=200_000)
+
+
+class Seals(BaseModel):
+    seals: list[Seal] = Field(min_length=1, max_length=64)
+
+
 class SecretOut(BaseModel):
     """An item in the vault: its versions, who may use it, the machines that hold it, and every use.
     Never its value: that's sealed to machines' keys, and only a node opens it."""

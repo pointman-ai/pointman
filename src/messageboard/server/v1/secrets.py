@@ -22,10 +22,10 @@ from fastapi import APIRouter, Depends, Query
 
 from .. import audit, board, node_binding, sessions, vault
 from .. import db as core_db
-from .common import ApiError, Workspace, conn, iso, not_found, workspace
+from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor
 from .health import node
-from .models import SecretLogOut, SecretOut, SecretVersionOut
+from .models import NewSecret, SealTarget, Seals, SecretLogOut, SecretMade, SecretOut, SecretVersionOut
 
 router = APIRouter()
 
@@ -64,6 +64,70 @@ def list_secrets(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3
            if p.kind == "human" or vault.may_use_item(c, n, p.member_id)]
     out.sort(key=lambda i: -(i["log"][0]["at"] if i["log"] else i["created_at"]))
     return [secret_out(d) for d in out]
+
+
+def person_in_app(p) -> None:
+    if p.token_kind != "app" or p.kind != "human":
+        raise ApiError(403, "forbidden", "a person stores a secret from an app; an agent uses store_secret, "
+                                        "which its machine reads and seals")
+
+
+@router.post("/workspaces/{ws}/secrets", response_model=SecretMade, status_code=201, tags=["secrets"])
+def make_secret(body: NewSecret, w: Workspace = Depends(workspace), p=Depends(actor),
+                c: sqlite3.Connection = Depends(conn)):
+    """Store a secret from an app (MB-62; loupe, thread 2333): a new version of the named item (made on
+    first store), which can't be used until it's sealed. The answer says which machines to seal it to,
+    with their approved keys: every approved machine, since a person has no machine of their own. The
+    app seals the value on the device, bound to this version's id, and sends the sealed copies to
+    PUT …/secrets/{id}/seals. Core never has the value."""
+    person_in_app(p)
+    grant = []
+    for h in body.access:
+        m = board.member_by_handle(c, h.lstrip("@").lower())
+        if m is None:
+            raise ApiError(400, "invalid_request", f"access: there's no @{h.lstrip('@')}")
+        grant.append(m["id"])
+    request = decode("post", body.request) if body.request else None
+    if not c.execute("SELECT 1 FROM machine_keys WHERE approved_key IS NOT NULL").fetchone():
+        raise ApiError(409, "conflict", "no machine's key is approved yet: approve one (Machines, or "
+                                        "`pointman machine approve`) so there's somewhere to seal it")
+    try:
+        with core_db.transaction(c):
+            sid = vault.store(c, name=body.name, member_id=p.member_id, machine=vault.APP, grant=grant,
+                              hours=body.expires_hours, note=body.note, channel_id=None, thread_id=None,
+                              title=None, text="")
+            c.execute("UPDATE vault_items SET workspace_id = ? WHERE name = ?", (w.id, body.name))
+            if request:     # the agent's request it answers (MB-67): an app's version has no announcement post
+                c.execute("UPDATE secrets SET message_id = ? WHERE id = ?", (request, sid))
+            audit.by(c, p, "secret.store", body.name, {"via": "app", "version": vault.get(c, sid)["version"]}, w.id)
+    except board.BoardError as e:
+        raise ApiError(400, "invalid_request", str(e)) from None
+    s = vault.get(c, sid)
+    keys = vault.machine_keys(c, vault.machines(c, s))
+    return SecretMade(id=encode("secret", sid), item=s["item"], version=s["version"],
+                      seal_to=[SealTarget(machine=m, key=k) for m, k in sorted(keys.items())])
+
+
+@router.put("/workspaces/{ws}/secrets/{secret}/seals", response_model=SecretOut, tags=["secrets"])
+def store_seals(secret: str, body: Seals, w: Workspace = Depends(workspace), p=Depends(actor),
+                c: sqlite3.Connection = Depends(conn)):
+    """The sealed copies an app made of a version it stored: kept for the machines it was to be sealed
+    to, and the version goes live. Only for whoever stored it, once."""
+    person_in_app(p)
+    sid = decode("secret", secret)
+    s = vault.get(c, sid)
+    if s is None or s["machine"] != vault.APP or s["shared_by"] != p.member_id:
+        raise not_found("secret")
+    if s["status"] != "reading":
+        raise ApiError(409, "conflict", "it's sealed already")
+    try:
+        with core_db.transaction(c):
+            vault.ready(c, sid, {x.machine: x.sealed for x in body.seals}, {"kind": "value", "name": s["item"]})
+            vault.log(c, "stored", secret=vault.get(c, sid), member_id=p.member_id, machine=vault.APP,
+                      detail="sealed in an app")
+    except board.BoardError as e:
+        raise ApiError(400, "invalid_request", str(e)) from None
+    return secret_out(vault.item_out(c, s["item"], log_limit=20))
 
 
 @router.get("/workspaces/{ws}/secrets/{name}", response_model=SecretOut, tags=["secrets"])
