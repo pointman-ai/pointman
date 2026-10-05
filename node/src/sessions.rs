@@ -358,6 +358,16 @@ impl Sessions {
         Ok(())
     }
 
+    /// The herdr this node runs sessions with (node health, MB-50).
+    pub fn herdr_bin(&self) -> &Path {
+        &self.opts.herdr_bin
+    }
+
+    /// Whether the node's herdr session is running now (it isn't started to find out).
+    pub async fn running(&self) -> bool {
+        self.herdr(false).await.is_ok()
+    }
+
     fn lock_for(&self, handle: &str) -> Arc<tokio::sync::Mutex<()>> {
         self.locks.lock().unwrap().entry(handle.to_string()).or_default().clone()
     }

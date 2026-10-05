@@ -47,6 +47,7 @@ CLIENTS = {"claude": "@anthropic-ai/claude-code", "codex": "@openai/codex", "gem
 SIGN_IN = {"claude": "claude auth login", "codex": "codex login", "gemini": "gemini"}
 VERSION = re.compile(r"\d+(?:\.\d+)+")
 OWN_PART = re.compile(r"[\w.@+-]{1,64}")
+RUST_PARTS = ("node/mb-node", "herdr")    # the Rust node's, when it runs beside this one (MB-50)
 
 
 class FixError(RuntimeError):
@@ -296,7 +297,31 @@ class Health:
             parts += self.extension_parts()
             parts += self.behavior_parts()
             parts += self.mcp_parts()
+            parts += self.rust_parts()
             return parts
+
+    def rust_parts(self) -> list[dict]:
+        """The Rust node's own parts (MB-50: itself, and herdr, which keeps the resident sessions), when
+        it runs beside this node. Both have the machine's one token and core keeps one report per
+        machine, so its parts go in this node's report: it answers `node.health` on its socket."""
+        from . import wake
+        if not wake.NODE_SOCKET.exists():
+            return []
+        try:
+            got = wake.node_op("node.health", timeout=20)
+        except (wake.NodeError, ValueError) as e:
+            log.warning("health: the Rust node didn't say its parts: %s", e)
+            return []
+        out = []
+        for p in got.get("parts") or []:
+            if not isinstance(p, dict) or p.get("id") not in RUST_PARTS:
+                continue
+            out.append(part(p["id"], str(p.get("kind") or "node")[:24], name=_short(p.get("name"), 80),
+                            parent=p.get("parent") if p.get("parent") == "node" else None,
+                            version=_short(p.get("version"), 40), state=p.get("state") if p.get("state") in STATES
+                            else "unknown", needs=[n for n in p.get("needs") or [] if n in ACTIONS],
+                            why=_short(p.get("why"), 200)))
+        return out
 
     def node_part(self) -> dict:
         commit = node_commit()
@@ -676,6 +701,13 @@ class Health:
             raise FixError(f"not allowed on {self.machine}: add \"{action}\" to upkeep in {allow_file()}")
         if pid == "node":
             return self._fix_node(action, force, req)
+        if pid in RUST_PARTS:                    # the Rust node's: it knows how (node.fix on its socket)
+            from . import wake
+            try:
+                got = wake.node_op("node.fix", part=pid, action=action, timeout=30)
+            except wake.NodeError as e:
+                raise FixError(str(e)) from None
+            return _short(got.get("message"), 300) or f"{action} done for {pid}", None
         if pid.startswith("client/") and pid[7:] in CLIENTS:
             return self._fix_client(pid[7:], action)
         if pid.startswith("extension/"):

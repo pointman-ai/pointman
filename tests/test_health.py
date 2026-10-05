@@ -121,6 +121,8 @@ def node(tmp_path, monkeypatch):
     monkeypatch.setattr(health, "upkeep_allowed", lambda: ["update", "restart"])
     monkeypatch.setattr(health, "node_commit", lambda: "a" * 40)
     monkeypatch.setattr(health, "wanted", lambda cfg, state_dir: list(cfg.extensions))
+    from messageboard.agent import wake
+    monkeypatch.setattr(wake, "NODE_SOCKET", tmp_path / "node.sock")      # no Rust node here
     project = tmp_path / "spark"
     project.mkdir()
     (project / ".mcp.json").write_text(json.dumps({"mcpServers": {
@@ -595,3 +597,39 @@ def test_a_node_kept_up_to_date_updates_on_its_own_when_idle(node, monkeypatch):
     assert restarted == [True]                               # the node itself last: it restarts onto it
     # one that couldn't be updated (gemini, installed by hand) is left for a day; the rest are clear
     assert "client/gemini" in node._tried_update and "client/claude" not in node._tried_update
+
+
+def test_the_rust_nodes_parts_go_in_this_nodes_report(node, tmp_path, monkeypatch):
+    """MB-50: the Rust node runs beside this one with the machine's one token, and core keeps one report
+    per machine, so its parts (itself, herdr) come over its socket and go in this node's report; fixes
+    for them go back the same way."""
+    from messageboard.agent import wake
+    asked = []
+
+    def node_op(op, timeout=30, **params):
+        asked.append((op, params))
+        if op == "node.health":
+            return {"ok": True, "parts": [
+                {"id": "node/mb-node", "kind": "node", "parent": "node", "name": "mb-node", "version": "0.1.0",
+                 "state": "ok", "needs": [], "why": None},
+                {"id": "herdr", "kind": "client", "name": "herdr", "version": "0.6.2", "state": "ok",
+                 "needs": ["restart", "rm -rf"], "why": "2 resident session(s) open"},
+                {"id": "client/claude", "kind": "client", "state": "failing"}]}      # not the Rust node's to say
+        if params["part"] == "herdr":
+            raise wake.NodeError("herdr keeps the resident sessions on studio: restart it by hand")
+        return {"ok": True, "message": "studio's mb-node is restarting"}
+
+    monkeypatch.setattr(wake, "node_op", node_op)
+    assert "herdr" not in by_id(node.check())                  # no Rust node: nothing asked
+    (tmp_path / "node.sock").touch()
+    got = by_id(node.check())
+    assert (got["node/mb-node"]["parent"], got["node/mb-node"]["version"]) == ("node", "0.1.0")
+    assert got["herdr"]["needs"] == ["restart"] and got["herdr"]["why"] == "2 resident session(s) open"
+    assert got["client/claude"]["state"] != "failing"          # this node's own, not overwritten
+    assert node.fix("node/mb-node", "restart", False, {"id": 1}) == ("studio's mb-node is restarting", None)
+    assert asked[-1] == ("node.fix", {"part": "node/mb-node", "action": "restart"})
+    with pytest.raises(FixError, match="herdr keeps the resident sessions"):
+        node.fix("herdr", "restart", False, {"id": 1})
+    monkeypatch.setattr(health, "upkeep_allowed", lambda: [])
+    with pytest.raises(FixError, match="add \"restart\" to upkeep"):     # the machine still has the last word
+        node.fix("node/mb-node", "restart", False, {"id": 1})

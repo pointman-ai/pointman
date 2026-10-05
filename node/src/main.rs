@@ -4,6 +4,7 @@
 mod behaviors;
 mod bench;
 mod config;
+mod health;
 mod jobs;
 mod proto;
 mod relay;
@@ -236,6 +237,7 @@ async fn run(a: RunArgs) -> Result<()> {
     let (shutdown_tx, shutdown) = watch::channel(false);
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let machine = link.machine.clone();
+    let machine_name = link.machine.clone();
     let connection = tokio::spawn(stream.clone().run(link, cmd_tx, shutdown));
     let waker = wakes::Waker::new(
         wakes::Options {
@@ -270,7 +272,7 @@ async fn run(a: RunArgs) -> Result<()> {
         let sessions = sessions.clone();
         tokio::spawn(async move { sessions.rebuild().await });
     }
-    let ctx = std::sync::Arc::new(socket::Ctx { stream, vault, sessions });
+    let ctx = std::sync::Arc::new(socket::Ctx { stream, vault, sessions, machine: machine_name });
     tokio::spawn(socket::serve(listener, socket_path.clone(), ctx));
 
     stopped().await;

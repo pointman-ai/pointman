@@ -24,6 +24,8 @@ pub struct Ctx {
     pub stream: Arc<Stream>,
     pub vault: Arc<Vault>,
     pub sessions: Arc<Sessions>,
+    /// The machine this node is on, as fixes say it.
+    pub machine: String,
 }
 
 /// Binds the socket: its directory made if needed (0700), a stale file from an earlier run removed,
@@ -131,9 +133,15 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
     if let Ok(Op { id, op: Some(_) }) = serde_json::from_str::<Op>(line) {
         // a request to the node itself (docs/dev/sessions.md): {id, ok, ...} or {id, error}
         let id: serde_json::Value = id.and_then(|i| serde_json::from_str(i.get()).ok()).unwrap_or_default();
-        let out = match serde_json::from_str::<sessions::Request>(line) {
-            Ok(req) => ctx.sessions.handle(req).await,
-            Err(e) => Err(format!("not an op line: {e}")),
+        let op = serde_json::from_str::<Op>(line).ok().and_then(|o| o.op).unwrap_or_default();
+        let out = match op.as_str() {
+            // node health (MB-50): the Python node adds these parts to its report, and passes their fixes
+            "node.health" => Ok(crate::health::parts(&ctx.sessions).await),
+            "node.fix" => crate::health::fix(line, &ctx.machine),
+            _ => match serde_json::from_str::<sessions::Request>(line) {
+                Ok(req) => ctx.sessions.handle(req).await,
+                Err(e) => Err(format!("not an op line: {e}")),
+            },
         };
         let mut v = match out {
             Ok(fields) => fields,
@@ -212,7 +220,7 @@ mod tests {
             settle: Duration::from_secs(1),
         })
         .unwrap();
-        let ctx = Ctx { stream: s.clone(), vault, sessions };
+        let ctx = Ctx { stream: s.clone(), vault, sessions, machine: "studio".into() };
         let v: Value = serde_json::from_str(&answer("nope", &ctx).await).unwrap();
         assert_eq!((v["status"].as_u64(), v["id"].is_null()), (Some(400), true));
         let five = r#"{"id": 5, "headers": {"Authorization": "Bearer s"}, "body": {"jsonrpc": "2.0"}}"#;
@@ -254,6 +262,17 @@ mod tests {
         assert!(v["error"].as_str().unwrap().starts_with("handle"));
         let v: Value = serde_json::from_str(&answer(r#"{"id": 10, "op": "session.nope"}"#, &ctx).await).unwrap();
         assert_eq!(v["error"], "no op \"session.nope\"");
+        // node health (MB-50): this node's parts, for the Python node's report; herdr isn't there
+        let v: Value = serde_json::from_str(&answer(r#"{"id": 13, "op": "node.health"}"#, &ctx).await).unwrap();
+        let parts = v["parts"].as_array().unwrap();
+        assert_eq!((v["id"].clone(), parts.len()), (serde_json::json!(13), 2));
+        assert_eq!((parts[0]["id"].as_str(), parts[0]["parent"].as_str()), (Some("node/mb-node"), Some("node")));
+        assert_eq!(parts[0]["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!((parts[1]["id"].as_str(), parts[1]["state"].as_str()), (Some("herdr"), Some("failing")));
+        assert!(parts[1]["why"].as_str().unwrap().contains("resident agents can't start"));
+        let fix = r#"{"id": 14, "op": "node.fix", "part": "herdr", "action": "restart"}"#;
+        let v: Value = serde_json::from_str(&answer(fix, &ctx).await).unwrap();
+        assert!(v["error"].as_str().unwrap().contains("herdr keeps the resident sessions on studio"));
     }
 
     #[test]
