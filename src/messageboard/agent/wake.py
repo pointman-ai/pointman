@@ -618,6 +618,21 @@ def step_text(block: dict) -> str:
     return name
 
 
+def last_limits(path: Path) -> dict | None:
+    """The account's limits as a stream-json run last reported them (its last rate_limit_event): the
+    5-hour and weekly windows' utilization and resets, and whether it's still allowed."""
+    found = None
+    try:
+        with open(path, "rb") as f:
+            for line in f:
+                if b'"rate_limit_event"' in line:
+                    found = line
+        info = json.loads(found).get("rate_limit_info") if found else None
+    except (OSError, ValueError, AttributeError):
+        return None
+    return info if isinstance(info, dict) else None
+
+
 class Follower:
     """What a running session is doing, from its transcript as Claude Code writes it: its
     latest step in a few words, and how many tool calls it has made since the run started (a
@@ -686,6 +701,7 @@ class Running:
     resident: bool = False             # an interactive session in herdr, through the node (docs/dev/sessions.md)
     seen_working: bool = False         # its turn has started (herdr said working), so idle means done
     closed_at: float | None = None     # when its turn was over and its input closed (EXIT_GRACE)
+    account: str | None = None         # the account an extension started it on (rota), if one did
 
     def alive(self) -> bool:
         if self.resident:
@@ -724,6 +740,9 @@ class Waker:
         # wake asked for that this node hasn't got, by handle, for node health
         self.extensions_dir = "~/.local/share/message-board/extensions"
         self.missing_behaviors: dict[str, list[str]] = {}
+        # the extensions with [sessions] (rota): asked before a run starts, told when it ends (the daemon's
+        # NodeExtensions)
+        self.run_hooks = None
         self._adopt()
 
     def wait_for_work(self, timeout: float) -> bool:
@@ -893,6 +912,12 @@ class Waker:
             if not session:
                 self.state.set(key, session_id)
             return
+        account = None
+        if self.run_hooks is not None:
+            got = self.run_hooks.prepare_session({"run": run["id"], "handle": agent.handle, "client": agent.type,
+                                                 "folder": str(agent.dir), "model": model})
+            environ.update(got["env"])
+            account = got["account"]
         if agent.type == "codex":
             cmd = codex_command(self.cfg.codex or "codex", agent, text, session_id, self.machine, model)
             environ["MB_BOARD_TOKEN"] = read_token(agent.handle) or ""
@@ -938,7 +963,8 @@ class Waker:
             self.state.set(key, session_id)
         continues = session["session_id"] if session else existing      # the session this run carries on, if any
         r = Running(run["id"], agent.handle, proc.pid, time.time(), str(out), str(err), trigger["channel_id"], root,
-                    proc, session_id, agent.type, live, self._cost_total(continues) if continues else 0.0)
+                    proc, session_id, agent.type, live, self._cost_total(continues) if continues else 0.0,
+                    account=account)
         self.runs[agent.handle] = r
         self._persist()
         kind = ("forked" if session.get("open") else "resumed") if session else ("resumed" if existing else "new")
@@ -1189,6 +1215,10 @@ class Waker:
                     "thread_id": r.thread_id})
         except ServerError as e:
             log.warning("wake: couldn't report run %s: %s", r.run_id, e)
+        if self.run_hooks is not None and not r.resident:
+            self.run_hooks.session_ended({"run": r.run_id, "handle": r.handle, "client": r.type, "account": r.account,
+                                         "status": status, "error": error,
+                                         "limits": last_limits(Path(r.out)) if r.type == "claude" else None})
 
     def _note(self, handle: str, item: dict, text: str) -> None:
         """Say why an agent isn't starting, at most once an hour."""
@@ -1206,7 +1236,8 @@ class Waker:
     def _persist(self) -> None:
         self.state.set("wake_runs", json.dumps([
             {k: getattr(r, k) for k in ("run_id", "handle", "pid", "started", "out", "err", "channel_id", "thread_id",
-                                        "session_id", "type", "live", "cost_base", "resident", "seen_working")}
+                                        "session_id", "type", "live", "cost_base", "resident", "seen_working",
+                                        "account")}
             for r in self.runs.values()]))
 
     def _adopt(self) -> None:

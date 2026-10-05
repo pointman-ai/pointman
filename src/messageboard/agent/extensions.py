@@ -264,6 +264,42 @@ class NodeExtensions:
     def status(self) -> list[dict]:
         return [h.status() for h in self.hosts.values()]
 
+    # ------------------------------------------------------------ agent runs ([sessions]: rota)
+
+    def _session_hosts(self, client: str) -> list[ExtensionHost]:
+        return [h for h in self.hosts.values() if h.state == "running" and h.manifest.sessions is not None
+                and client in h.manifest.sessions.clients]
+
+    def prepare_session(self, info: dict) -> dict:
+        """What the extensions with [sessions] add to a run before it starts: {env, account}. Only the
+        variables each one's manifest names are kept, and one that fails or is slow changes nothing:
+        a run never waits on an extension to start."""
+        env: dict[str, str] = {}
+        account = None
+        for host in self._session_hosts(str(info.get("client"))):
+            try:
+                got = host.call("session.prepare", info, timeout=10, start_timeout=1)
+            except ExtensionError as e:
+                log.warning("%s couldn't prepare run %s: %s", host.id, info.get("run"), e)
+                continue
+            got = got if isinstance(got, dict) else {}
+            allowed_env = host.manifest.sessions.env
+            env.update({k: v for k, v in (got.get("env") or {}).items() if k in allowed_env and isinstance(v, str)})
+            if isinstance(got.get("account"), str):
+                account = got["account"][:64]
+        return {"env": env, "account": account}
+
+    def session_ended(self, info: dict) -> None:
+        """Tell them how a run ended, with its account's limits as Claude Code last reported them."""
+        for host in self._session_hosts(str(info.get("client"))):
+            threading.Thread(target=self._tell, args=(host, info), name=f"ext-ended-{host.id}", daemon=True).start()
+
+    def _tell(self, host: ExtensionHost, info: dict) -> None:
+        try:
+            host.call("session.ended", info, timeout=30, start_timeout=1)
+        except ExtensionError as e:
+            log.warning("%s wasn't told run %s ended: %s", host.id, info.get("run"), e)
+
     def running_in(self, ext_id: str) -> int:
         """How many of the board's jobs that extension is doing now."""
         host = self.hosts.get(ext_id)

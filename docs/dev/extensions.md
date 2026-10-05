@@ -118,6 +118,8 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | | `preview` | no | The command that turns such a file into something every app can show (`blender.preview`) |
 | `mcp` | `url` | for the `mcp` kind | The MCP server's Streamable HTTP endpoint. The extension is its client, and sessions reach it with `mb mcp --server <id>` |
 | | `scopes`, `instructions` | no | The OAuth scopes to ask for; what sessions are told about it if the server says nothing |
+| `sessions` | `env` | for runs' hooks | The environment variables it may set on the agent runs its node starts (`CLAUDE_CODE_OAUTH_TOKEN`); the node drops any other, and never sets `MB_*`, `PATH` or `HOME` from one. With it, the node asks the extension before each run (`session.prepare`) and tells it how the run ended (`session.ended`). Rota picks each run's Claude account this way (thread 2255, MB-39) |
+| | `clients` | no | Whose runs it hears about: any of `claude` (the default), `codex`, `gemini` |
 | `links[]` | `kind`, `match`, `show` | yes | How a link to the service shows in a post: a pill with the parts in `show`, in that order (James, thread 868 [1948]). `kind` is the service's name for it (`pull`), `match` what such a link looks like (`https://github.com/{owner}/{repo}/pull/{number}`). Parts: `state` (an icon, as the service draws it), `number`, `sha`, `title`, `checks` (CI: passing, failing, in progress), `lines` (+added −removed), `repo`. As with outputs, a new part is a change to the apps; an app skips a part it doesn't know |
 
 ### Outputs: the viewing half is data
@@ -167,6 +169,8 @@ and the extension's process.
 | `event` | ext → node, notification | `name`, `data` | |
 | `health.check` | node → ext, optional | `people` (an `mcp` extension's: whose sign-ins this machine has used) | `[{id, kind, name, version, latest, state, needs, why, for}]`: what it knows of its own ([node health](#node-health)) |
 | `health.fix` | node → ext, optional | `part`, `action`, `force`, `person` (who asked) | `{message, url}` (an `https` link for a sign-in) |
+| `session.prepare` | node → ext, with `[sessions]` | `run`, `handle`, `client`, `folder`, `model` | `{env, account}`, within 10 s: what to add to the run's environment (only the manifest's `sessions.env`), and the account it chose. One that fails or is slow changes nothing, so a run never waits on an extension |
+| `session.ended` | node → ext, with `[sessions]` | `run`, `handle`, `client`, `account`, `status`, `error`, `limits` | `{}`. `limits` is the account's last `rate_limit_event` from a Claude Code run's stream (`unifiedWindows.five_hour` and `seven_day`: `utilization` and `resetsAt`), or null |
 
 - **Progress** is sent as often as the extension likes; the node passes on at most one a second per
   command, and core stores only the latest.

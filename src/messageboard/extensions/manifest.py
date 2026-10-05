@@ -180,6 +180,24 @@ class Behavior(_Strict):
         return v
 
 
+class Sessions(_Strict):
+    """Hooks into the agent runs its node starts (thread 2255, MB-39): asked before each run what to add
+    to its environment (`session.prepare`), and told how the run ended and how its account's limits
+    stood (`session.ended`). Rota picks the Claude account each run uses this way."""
+    clients: list[Literal["claude", "codex", "gemini"]] = Field(default=["claude"], min_length=1,
+                                                                 description="the clients whose runs it hears about")
+    env: list[str] = Field(min_length=1, description="the environment variables it may set on a run "
+                                                     "(CLAUDE_CODE_OAUTH_TOKEN); the node drops any other")
+
+    @field_validator("env")
+    @classmethod
+    def _names(cls, v: list[str]) -> list[str]:
+        for name in v:
+            if not re.fullmatch(r"[A-Z][A-Z0-9_]*", name) or name.startswith("MB_") or name in ("PATH", "HOME"):
+                raise ValueError(f"sessions.env: {name!r} can't be set on a run")
+        return v
+
+
 class Link(_Strict):
     """A link to the service in a post, drawn as a pill: these parts, in this order. state: an icon
     as the service draws it (a PR's open, draft, merged, closed); number: #42; sha: a commit's short
@@ -210,6 +228,7 @@ class Manifest(_Strict):
     mcp: Mcp | None = None
     links: list[Link] = []
     behavior: Behavior | None = None
+    sessions: Sessions | None = None
 
     @property
     def service(self) -> bool:
@@ -231,8 +250,8 @@ class Manifest(_Strict):
     @model_validator(mode="after")
     def _names(self) -> Manifest:
         ext = self.extension.id
-        if self.run is None and (self.commands or self.tools or self.events or self.mcp):
-            raise ValueError("commands, tools, events and an MCP server need a process: add [run]")
+        if self.run is None and (self.commands or self.tools or self.events or self.mcp or self.sessions):
+            raise ValueError("commands, tools, events, an MCP server and sessions need a process: add [run]")
         if self.behavior is not None and (self.run or self.links or self.files):
             raise ValueError("a behaviour is guidance only: no [run], links or files")
         if self.run is not None and not self.extension.platforms:

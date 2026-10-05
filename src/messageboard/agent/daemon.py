@@ -135,6 +135,7 @@ class Agent:
         self.ext_jobs = NodeExtensions(cfg, STATE_DIR, self.client, self.publisher, finish=self._finish,
                                        cancelled=self._cancelled,
                                        roots=lambda: [a.dir for a in wake.load(self.waker.path).agents])
+        self.waker.run_hooks = self.ext_jobs       # rota and the like pick each run's account ([sessions])
         # node health: what this node runs and what each part needs; fixes when asked (thread 2255)
         self.health = Health(cfg, self.client, ext_jobs=self.ext_jobs, integrations=self.integrations,
                              state_dir=STATE_DIR, folders=lambda: [a.dir for a in wake.load(self.waker.path).agents],
