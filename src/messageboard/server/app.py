@@ -2520,8 +2520,9 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         try:
             if github_watch.parse(text) is None:
                 return None
+            asked = github_watch.ask(conn, text, thread_id=thread_id)     # GitHub, before the transaction
             with db.transaction(conn):
-                return github_watch.run(conn, p.member_id, text, thread_id=thread_id)
+                return github_watch.run(conn, p.member_id, text, thread_id=thread_id, asked=asked)
         except board.BoardError as e:
             raise HTTPException(400, str(e)) from e
 

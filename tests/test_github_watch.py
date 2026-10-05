@@ -159,3 +159,47 @@ def test_parse():
     assert github_watch.parse("/GitHub watching") == ("watching", None)
     assert github_watch.parse("/githubber") is None and github_watch.parse("hi /github") is None
     assert REPO["full_name"] == "pointman-ai/message-board"
+
+
+def test_github_is_asked_outside_the_posting_transaction(made, monkeypatch):
+    """On Postgres every write holds the board's one writer lock: a slow GitHub mustn't hold up every
+    post (shipwright, 649 [2494]). Each path asks GitHub before its transaction opens."""
+    import contextlib
+    import threading
+
+    c, fake = made["client"], made["fake"]
+    connect(made)
+    thr, _ = thread(made)
+    inside = threading.local()
+    real_tx, real_call = db.transaction, github_app.call
+
+    @contextlib.contextmanager
+    def tracked(conn):
+        inside.n = getattr(inside, "n", 0) + 1
+        try:
+            with real_tx(conn) as x:
+                yield x
+        finally:
+            inside.n -= 1
+
+    asked = []
+
+    def call(method, path, **kw):
+        asked.append((path, getattr(inside, "n", 0)))
+        return real_call(method, path, **kw)
+
+    monkeypatch.setattr(db, "transaction", tracked)
+    monkeypatch.setattr(github_app, "call", call)
+    fake.checks = RUNNING
+    assert say(made, thr, f"/github watch {PR_URL}").status_code == 201                       # the apps (/v1)
+    text, err = call_tool(made, thr, "/github watch pointman-ai/message-board#42")             # agents (MCP)
+    assert not err, text
+    tid = int(thr.removeprefix("thr_"))
+    old_api = c.post(f"/api/threads/{tid}/posts", json={"body": "/github watch " + PR_URL},     # the old /api
+                     headers=made["env"]["james"])
+    assert old_api.status_code == 400 and "already watching" in old_api.text
+    assert asked and all(n == 0 for _, n in asked), asked
+
+
+def call_tool(made, thr, text):
+    return call(made["client"], made["env"]["scene"], "post_message", thread_id=int(thr.removeprefix("thr_")), text=text)

@@ -143,17 +143,42 @@ def result_text(repo: str, number: int, sha: str, state: dict) -> str:
             + f" ({len(state['failed'])} of {n} didn't pass).")
 
 
-def run(conn, actor_id: int, text: str, *, thread_id: int | None) -> int | None:
+def _root(conn, thread_id: int | None):
+    if thread_id is None:
+        raise board.BoardError("/github goes in a thread: reply with it there, and the result comes there too")
+    m = board.message(conn, thread_id)
+    return board.message(conn, m["thread_id"] or m["id"])
+
+
+def ask(conn, text: str, *, thread_id: int | None) -> dict | None:
+    """What `/github watch` needs from GitHub (the PR's head commit and its CI), asked before the posting
+    transaction opens: on Postgres a write holds the board's one writer lock, and a slow GitHub
+    mustn't hold up every post (shipwright, 649 [2494]). None for any other post; reads only."""
+    parsed = parse(text)
+    if parsed is None or parsed[0] != "watch":
+        return None
+    root = _root(conn, thread_id)
+    repo, number = resolve(conn, parsed[1], root)
+    inst = _installation(conn, board.channel(conn, root["channel_id"])["workspace_id"], repo)
+    try:
+        pr = _pr(repo, number, inst["id"])
+        repo = ((pr.get("base") or {}).get("repo") or {}).get("full_name") or repo
+        sha = (pr.get("head") or {}).get("sha") or ""
+        state = ci(repo, sha, inst["id"])
+    except (httpx.HTTPError, github_app.GitHubError) as e:
+        raise board.BoardError(f"GitHub didn't answer about {repo}#{number}'s CI: {e}") from None
+    return {"repo": repo, "number": number, "sha": sha, "installation": inst["id"], "state": state}
+
+
+def run(conn, actor_id: int, text: str, *, thread_id: int | None, asked: dict | None = None) -> int | None:
     """A post that's a /github command does that, posted as a note of it: returns the note's id, or
-    None if the text is an ordinary post. Asks GitHub for the PR, inside the caller's transaction."""
+    None if the text is an ordinary post. Writes only, inside the caller's transaction: a watch takes
+    what ask() got from GitHub before it opened."""
     parsed = parse(text)
     if parsed is None:
         return None
-    if thread_id is None:
-        raise board.BoardError("/github goes in a thread: reply with it there, and the result comes there too")
-    root = board.message(conn, thread_id)
-    root_id = root["thread_id"] or root["id"]
-    root = board.message(conn, root_id)
+    root = _root(conn, thread_id)
+    root_id = root["id"]
     ch = board.channel(conn, root["channel_id"])
     action, target = parsed
     open_here = conn.execute("""SELECT * FROM github_watches WHERE thread_id = ? AND done_at IS NULL
@@ -179,19 +204,13 @@ def run(conn, actor_id: int, text: str, *, thread_id: int | None) -> int | None:
         body = "Stopped watching CI on " + ", ".join(f"https://github.com/{w['repo']}/pull/{w['number']}" for w in drop)
         return board.post(conn, root["channel_id"], actor_id, body, thread_id=root_id,
                           meta={"github_watch": {"action": "unwatch"}})
-    repo, number = resolve(conn, target, root)
-    inst = _installation(conn, ch["workspace_id"], repo)
-    pr = _pr(repo, number, inst["id"])
-    repo = ((pr.get("base") or {}).get("repo") or {}).get("full_name") or repo
-    sha = (pr.get("head") or {}).get("sha") or ""
+    if asked is None:
+        raise RuntimeError("/github watch asks GitHub first: github_watch.ask(), before the transaction")
+    repo, number, sha, state = asked["repo"], asked["number"], asked["sha"], asked["state"]
     url = f"https://github.com/{repo}/pull/{number}"
     if any(w["repo"].lower() == repo.lower() and w["number"] == number and w["member_id"] == actor_id
            for w in open_here):
         raise board.BoardError(f"you're already watching {repo}#{number}'s CI in this thread")
-    try:
-        state = ci(repo, sha, inst["id"])
-    except (httpx.HTTPError, github_app.GitHubError) as e:
-        raise board.BoardError(f"GitHub didn't answer about {repo}#{number}'s CI: {e}") from None
     meta = {"github_watch": {"action": "watch", "repo": repo, "number": number, "sha": sha}}
     if state["done"]:
         body = f"👀 `/github watch` {url}: its CI has already finished. " + result_text(repo, number, sha, state)
@@ -199,7 +218,7 @@ def run(conn, actor_id: int, text: str, *, thread_id: int | None) -> int | None:
     now = db.now()
     conn.execute("""INSERT INTO github_watches (workspace_id, repo, number, sha, thread_id, member_id, installation,
                     created_at, due_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                 (ch["workspace_id"], repo, number, sha, root_id, actor_id, inst["id"], now, now + EVERY))
+                 (ch["workspace_id"], repo, number, sha, root_id, actor_id, asked["installation"], now, now + EVERY))
     n = state["total"]
     left = f" ({n} check{'s' if n != 1 else ''} so far)" if n else " (no checks have started yet)"
     body = (f"👀 Watching CI on {url} at `{sha[:7]}`{left}. When every check has finished, the result comes "

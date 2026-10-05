@@ -659,8 +659,9 @@ def build(ctx) -> MCPServer:
                 raise ToolError(str(e)) from e
             if gh is not None:
                 try:
+                    asked = github_watch.ask(conn, text, thread_id=thread_id)     # GitHub, before the transaction
                     with db.transaction(conn):
-                        mid = github_watch.run(conn, p.member_id, text, thread_id=thread_id)
+                        mid = github_watch.run(conn, p.member_id, text, thread_id=thread_id, asked=asked)
                 except board.BoardError as e:
                     raise ToolError(str(e)) from e
                 note = board.message(conn, mid)["body"]

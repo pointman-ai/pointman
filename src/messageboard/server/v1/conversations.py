@@ -235,7 +235,8 @@ def attachable(c: sqlite3.Connection, request: Request, w: Workspace, p, files: 
     return [(file_row(c, request.app.state.ctx, w, p, f)["id"], None) for f in dict.fromkeys(files)]
 
 
-def command(c: sqlite3.Connection, p, text: str, thread_id: int | None, channel_id: int) -> int | None:
+def command(c: sqlite3.Connection, p, text: str, thread_id: int | None, channel_id: int,
+            asked: dict | None = None) -> int | None:
     """A post that's a command does that instead, as on every surface: `/spawn` and `/despawn`
     (spawning.py), `/pin` and `/unpin` (pins.py), `/github watch` (github_watch.py). Returns the post it makes, or None for an ordinary
     post. Inside the caller's transaction."""
@@ -245,8 +246,8 @@ def command(c: sqlite3.Connection, p, text: str, thread_id: int | None, channel_
         if thread_id is None:
             raise ApiError(400, "invalid_request", "/pin and /unpin go in a thread: reply with them")
         return pins.run(c, p.member_id, text, thread_id=thread_id)
-    if github_watch.parse(text) is not None:
-        return github_watch.run(c, p.member_id, text, thread_id=thread_id)
+    if github_watch.parse(text) is not None:          # GitHub was asked before the transaction (asked)
+        return github_watch.run(c, p.member_id, text, thread_id=thread_id, asked=asked)
     return None
 
 
@@ -461,9 +462,10 @@ def reply(thr: str, body: NewPost, request: Request, idempotency_key: str | None
     """Reply in a thread. @mentions in the text reach who they name."""
     root = thread_row(c, w, p, thr)
     attachments = attachable(c, request, w, p, body.files)
+    asked = github_watch.ask(c, body.text, thread_id=root["id"])    # GitHub, before the transaction
 
     def make():
-        mid = command(c, p, body.text, root["id"], root["channel_id"]) or board.post(
+        mid = command(c, p, body.text, root["id"], root["channel_id"], asked) or board.post(
             c, root["channel_id"], p.member_id, body.text, thread_id=root["id"], attachments=attachments)
         return posts_out(c, x, p.member_id, [board.message(c, mid)])[0].model_dump()
     return once(c, p, idempotency_key, make)
