@@ -71,7 +71,7 @@ struct MessageText: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .modifier(LinkCursor())
+        .modifier(LinkCursor(active: attributed.runs.contains { $0.link != nil }))
     }
 
     static func attributed(_ text: String, titles: [Int: String] = [:], me: String? = nil) -> AttributedString {
@@ -446,12 +446,21 @@ struct AttachmentCard: View {
 /// anywhere on the thread, or ⌘V.
 /// The pointer becomes a hand over a post's links and pills, as over a button: SwiftUI's Text keeps
 /// its I-beam there. The link runs are marked (LinkRun, PillText.Pill), and where they landed comes
-/// from the text's own layout (Text.LayoutKey), so the text stays selectable.
+/// from the text's own layout (Text.LayoutKey), so the text stays selectable. Only a text with
+/// links reads its layout: that query lays the text out again on every update, and both hang
+/// reports of the Mac's freezes were full of it (thread 1018).
 private struct LinkCursor: ViewModifier {
+    /// the text has links or pills
+    var active = true
     @State private var links: [CGRect] = []
     @State private var overLink = false
 
+    @ViewBuilder
     func body(content: Content) -> some View {
+        if active { cursor(content) } else { content }
+    }
+
+    private func cursor(_ content: Content) -> some View {
         content
             .overlayPreferenceValue(Text.LayoutKey.self) { layouts in
                 GeometryReader { geo in
