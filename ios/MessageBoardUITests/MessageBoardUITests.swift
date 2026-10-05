@@ -299,6 +299,35 @@ final class MessageBoardUITests: XCTestCase {
         XCTAssertFalse(after.contains("secrets"), "nothing of the command is left to post: \(after)")
     }
 
+    /// A part-written reply survives leaving the thread and quitting the app (James, 649 [2420]).
+    func testDraftsKept() throws {
+        func openCard(_ app: XCUIApplication) -> XCUIElement {
+            XCTAssertTrue(app.tabBars.buttons["Projects"].waitForExistence(timeout: 15))
+            app.tabBars.buttons["Projects"].tap()
+            app.staticTexts["Message Board"].firstMatch.tap()
+            let card = app.buttons.containing(NSPredicate(format: "label CONTAINS[c] 'kanban per project'")).firstMatch
+            XCTAssertTrue(card.waitForExistence(timeout: 10))
+            card.tap()
+            let box = app.textFields["composer"].exists ? app.textFields["composer"] : app.textViews["composer"]
+            XCTAssertTrue(box.waitForExistence(timeout: 10))
+            return box
+        }
+        let words = "half-written \(Int.random(in: 1000...9999))"
+        var app = try launch()
+        var box = openCard(app)
+        box.tap()
+        box.typeText(words)
+        app.navigationBars.buttons.element(boundBy: 0).tap()          // leave the card
+        sleep(1)
+        box = openCard(app)
+        XCTAssertEqual(box.value as? String, words, "back after leaving")
+        app.terminate()
+        app = try launch()
+        box = openCard(app)
+        XCTAssertEqual(box.value as? String, words, "back after quitting")
+        shot(app, "draft-kept")
+    }
+
     /// Today's Done today (MB-27): results however they start, and tasks closed today.
     func testDoneToday() throws {
         let app = try launch(["-look", env["DAILIES_LOOK"] ?? "dawn"])

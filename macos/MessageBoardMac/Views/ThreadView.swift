@@ -153,6 +153,7 @@ struct ThreadView: View {
                             await deliver(id)
                         }
                     }
+                    .keepsDraft($text, place: "thread-\(threadId)")  // what you were writing, back when you return (649 [2420])
                 }
             }
         }
