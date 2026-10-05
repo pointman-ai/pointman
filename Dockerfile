@@ -4,11 +4,11 @@ COPY --from=ghcr.io/astral-sh/uv:0.7 /uv /usr/local/bin/uv
 ENV PYTHONUNBUFFERED=1 UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy MB_DATA=/data
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --extra s3 --no-install-project
+RUN uv sync --frozen --no-dev --extra s3 --extra postgres --no-install-project
 COPY src ./src
 # the extensions core knows (registry.py): their manifests, from extensions/*/extension.toml
 COPY extensions ./extensions
-RUN uv sync --frozen --no-dev --extra s3 --no-editable
+RUN uv sync --frozen --no-dev --extra s3 --extra postgres --no-editable
 ENV PATH="/app/.venv/bin:$PATH"
 VOLUME /data
 EXPOSE 8787

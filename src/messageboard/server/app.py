@@ -1162,11 +1162,11 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         url = env("PG_REHEARSE_URL")
         if not url or db.postgres() or not db_path.exists():
             return
-        import psycopg
-
-        from . import pgcopy
-
         try:
+            import psycopg
+
+            from . import pgcopy
+
             for attempt in range(24):          # Postgres may still be starting beside core: up to 2 minutes
                 try:
                     ctx.postgres_rehearsal = {"ok": True, **pgcopy.rehearse(db_path, url, log=log.info)}
