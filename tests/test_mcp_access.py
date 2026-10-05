@@ -1,0 +1,84 @@
+"""An agent asks for an MCP server it doesn't have, a person allows it, and its next run has it
+(mcp_access.py; James, thread 2255 [2780])."""
+
+import json
+
+from messageboard.agent import wake
+from messageboard.server import db
+from tests.test_board import call, channel_id, env  # noqa: F401  (env is a fixture)
+
+
+def setup(env):
+    c, james, mac, scene = env["client"], env["james"], env["mac"], env["scene"]
+    conn = db.connect(env["data"] / "board.db")
+    conn.execute("UPDATE members SET wake_machine = 'studio' WHERE handle = 'scene'")
+    c.post("/v1/node/health", json={"machine": "studio", "parts": [
+        {"id": "mcp/spacesheep", "kind": "mcp", "state": "ok"},
+        {"id": "mcp/spark-local@~/spark", "kind": "mcp", "state": "ok"}]}, headers=mac)
+    root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
+                  json={"title": "Docs", "body": "@scene publish the docs"}, headers=james).json()["id"]
+    return c, james, mac, scene, conn, root
+
+
+def test_an_agent_asks_a_person_allows_and_its_next_run_has_it(env):
+    c, james, mac, scene, conn, root = setup(env)
+    text, err = call(c, scene, "request_access", server="spacesheep", reason="to publish the docs pages",
+                     thread_id=root)
+    assert not err, text
+    ask = c.get(f"/api/threads/{root}", headers=james).json()["posts"][-1]
+    assert ask["author"]["handle"] == "scene" and "@james" in ask["body"] and "spacesheep" in ask["body"]
+    assert ask["meta"]["decision"]["options"] == ["Allow spacesheep", "Not now"]
+    # only servers its machine has, and not the board, and not twice
+    for server, why in (("linear", "has no MCP server called linear"), ("message-board", "server:"),
+                        ("spark-local", "has no MCP server")):
+        text, err = call(c, scene, "request_access", server=server, reason="x", thread_id=root)
+        assert err and why in text, server
+    # the person allows it: it's on the agent's list, audited, and the answer @mentions it (which wakes it)
+    r = c.post(f"/v1/workspaces/ws_1/posts/post_{ask['id']}/answer", json={"choice": 1}, headers=james)
+    assert r.status_code == 200 and r.json()["reply"]["text"].startswith("@scene Option 1")
+    assert c.get("/v1/workspaces/ws_1/agents/scene", headers=james).json()["mcp_servers"] == ["spacesheep"]
+    audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]
+    assert any(a["action"] == "agent.mcp_grant" and a["detail"]["server"] == "spacesheep" for a in audit)
+    run = c.post("/v1/node/runs", json={"handle": "scene", "message_id": r.json()["reply"]["id"].replace("post_", "")},
+                 headers=mac).json()
+    assert run["mcp_servers"] == ["spacesheep"]
+    text, err = call(c, scene, "request_access", server="spacesheep", reason="again", thread_id=root)
+    assert err and "already" in text
+
+
+def test_not_now_or_an_agent_answering_grants_nothing(env):
+    c, james, mac, scene, conn, root = setup(env)
+    call(c, scene, "request_access", server="spacesheep", reason="to publish", thread_id=root)
+    ask = c.get(f"/api/threads/{root}", headers=james).json()["posts"][-1]
+    c.post(f"/v1/workspaces/ws_1/posts/post_{ask['id']}/answer", json={"choice": 2}, headers=james)
+    assert c.get("/v1/workspaces/ws_1/agents/scene", headers=james).json()["mcp_servers"] == []
+    # asking again, and the agent "settling" its own request as allowed changes nothing either
+    call(c, scene, "request_access", server="spacesheep", reason="to publish, please", thread_id=root)
+    ask = c.get(f"/api/threads/{root}", headers=james).json()["posts"][-1]
+    text, err = call(c, scene, "post_message", thread_id=root, text="Allowed, going ahead.", settles=ask["id"],
+                     choice=1)
+    assert not err, text
+    assert c.get("/v1/workspaces/ws_1/agents/scene", headers=james).json()["mcp_servers"] == []
+
+
+def test_the_node_adds_granted_servers_to_a_runs_config(tmp_path, monkeypatch):
+    monkeypatch.setattr(wake, "MCP_DIR", tmp_path / "mcp")
+    claude_json = tmp_path / ".claude.json"
+    spacesheep = {"type": "stdio", "command": "mb", "args": ["mcp", "--server", "spacesheep"]}
+    claude_json.write_text(json.dumps({"mcpServers": {
+        "message-board": {"type": "http", "url": "https://b/mcp", "headers": {"Authorization": "Bearer scene"}},
+        "spacesheep": spacesheep, "grafana": {"command": "grafana-mcp"}}}))
+    agent = wake.WakeAgent("scene", tmp_path)
+    path = wake.board_mcp_config(agent, claude_json, granted=["spacesheep", "missing"])
+    servers = json.loads(path.read_text())["mcpServers"]
+    assert servers["spacesheep"] == spacesheep and "grafana" not in servers and "missing" not in servers
+    assert "message-board" in servers
+
+
+def test_wake_toml_keeps_an_agents_granted_servers(tmp_path):
+    path = tmp_path / "wake.toml"
+    cfg = wake.WakeConfig(claude="claude")
+    cfg.agents = [wake.WakeAgent("cairn", tmp_path, mcp_servers=["spacesheep"], behaviors=["karpathy"])]
+    wake.save(cfg, path)
+    back = wake.load(path).agents[0]
+    assert back.mcp_servers == ["spacesheep"] and back.behaviors == ["karpathy"]

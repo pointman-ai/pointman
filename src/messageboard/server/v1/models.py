@@ -585,6 +585,8 @@ class AgentOut(BaseModel):
     limits: AgentLimits = AgentLimits()
     behaviors: list[str] = Field([], description="behaviours switched on for it (extension ids): its node adds "
                                                  "those it has installed to each wake prompt")
+    mcp_servers: list[str] = Field([], description="MCP servers from its machine's Claude Code config that its runs "
+                                                   "get besides the board (granted by a person)")
     source: str | None = Field(None, description="node: as its machine's wake.toml says | core: edited here | "
                                                  "none: not set up")
     wakes: bool = Field(False, description="a node wakes it when it's mentioned")
@@ -602,6 +604,7 @@ class AgentChanges(BaseModel):
     resident: bool | None = None
     limits: AgentLimits | None = None
     behaviors: list[str] | None = Field(None, description="extension ids, the whole list; [] or null for none")
+    mcp_servers: list[str] | None = Field(None, description="MCP servers' names, the whole list; [] or null for none")
 
 
 class NewChannel(BaseModel):

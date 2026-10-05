@@ -21,7 +21,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import audit, avatars, board, charts, db, decisions, design, github_app, github_watch, node_binding, pins, sessions, spawning, splits, thread_status, vault
+from . import audit, avatars, board, charts, db, decisions, design, github_app, github_watch, mcp_access, node_binding, pins, sessions, spawning, splits, thread_status, vault
 from . import search as hybrid
 from .v1 import common as v1common
 from .v1 import items as v1items
@@ -600,6 +600,22 @@ def build(ctx) -> MCPServer:
             out = ctx.messages_out(conn, [m], p.member_id, attachment_limit=None)[0]
             board.in_thread(conn, p.member_id, message_id, "reading")
             return message_text(out, url)
+
+    @mcp.tool()
+    async def request_access(server: str, reason: str, thread_id: int, context: Context) -> str:
+        """Ask for an MCP server you don't have (like spacesheep), from your machine's Claude Code config:
+        a decision for the workspace's owners, posted in the thread you're working in. If they allow it,
+        their answer wakes you here with the server added, and you carry on. reason: what it's for, in a
+        line. You can't widen your own access any other way."""
+        async with session(context) as (conn, p, url):
+            try:
+                with db.transaction(conn):
+                    mid = mcp_access.request(conn, p.member_id, server, reason, thread_id)
+                    board.in_thread(conn, p.member_id, mid, "posting")
+            except board.BoardError as e:
+                raise ToolError(str(e)) from e
+            return (f"Asked [{mid}]: when they allow it, their answer @mentions you and you're woken here with "
+                    f"{server}. End your turn now, or carry on with what doesn't need it.")
 
     @mcp.tool()
     async def post_message(text: str, context: Context, thread_id: int | None = None, channel: str | None = None,

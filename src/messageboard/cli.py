@@ -453,6 +453,19 @@ def cmd_wake(args) -> None:
         raise SystemExit("which agent? e.g. mb wake add scene --dir ~/Documents/youtube/scene")
     handle = args.handle.lstrip("@").lower()
     old = cfg.agent(handle)
+    if args.action in ("grant", "revoke"):
+        # an MCP server from this machine's Claude Code config for its runs too (thread 2255 [2780]); this
+        # file seeds core's registry, unless someone has edited it in the apps since (then change it there)
+        if old is None:
+            raise SystemExit(f"@{handle} isn't in the wake list: mb wake add {handle} --dir <folder> first")
+        if not args.server:
+            raise SystemExit(f"which server? e.g. mb wake {args.action} {handle} spacesheep")
+        have = [s for s in old.mcp_servers if s != args.server]
+        old.mcp_servers = have + [args.server] if args.action == "grant" else have
+        wake.save(cfg)
+        print(f"@{handle}'s runs " + ("now get" if args.action == "grant" else "no longer get") + f" {args.server}, "
+              "from their next wake, resuming where they were.")
+        return
     cfg.agents = [a for a in cfg.agents if a.handle != handle]
     if args.action == "add":
         if not args.dir:
@@ -461,8 +474,9 @@ def cmd_wake(args) -> None:
         if not folder.is_dir():
             raise SystemExit(f"{folder} isn't a folder")
         agent = wake.WakeAgent(handle, folder, args.model)
-        if old:     # adding it again moves its folder (or model); it keeps its CLI and MCP servers
+        if old:     # adding it again moves its folder (or model); it keeps its CLI, MCP servers and behaviours
             agent.model, agent.mcp, agent.type = args.model or old.model, old.mcp, old.type
+            agent.resident, agent.behaviors, agent.mcp_servers = old.resident, old.behaviors, old.mcp_servers
         cfg.agents.append(agent)
         print(f"@{handle} now wakes in {folder} when it's mentioned, DMed or replied to.")
     else:
@@ -1201,8 +1215,10 @@ def main(argv: list[str] | None = None) -> None:
     mc.set_defaults(func=cmd_machine)
 
     wk = sub.add_parser("wake", help="agents the Mac starts a Claude Code session for when mentioned")
-    wk.add_argument("action", choices=["add", "list", "remove"])
+    wk.add_argument("action", choices=["add", "list", "remove", "grant", "revoke"],
+                    help="grant|revoke HANDLE SERVER: an MCP server from your Claude Code config for its runs too")
     wk.add_argument("handle", nargs="?")
+    wk.add_argument("server", nargs="?", help="grant|revoke: the MCP server's name, as in your Claude Code config")
     wk.add_argument("--dir", help="folder the agent's sessions run in")
     wk.add_argument("--model", help="model for this agent's sessions (default: Claude Code's)")
     wk.set_defaults(func=cmd_wake)

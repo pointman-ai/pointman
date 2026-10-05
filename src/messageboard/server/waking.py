@@ -31,7 +31,8 @@ def resident_agents(conn) -> list[dict]:
     minutes. The permission mode and the tools allowed without asking aren't core's at all: the node
     sets them."""
     try:
-        rows = conn.execute("""SELECT m.handle, s.machine, s.folder, s.client, s.model, s.mcp, s.limits, s.behaviors
+        rows = conn.execute("""SELECT m.handle, s.machine, s.folder, s.client, s.model, s.mcp, s.limits, s.behaviors,
+                                      s.mcp_servers
                                FROM agent_settings s JOIN members m ON m.id = s.member_id
                                WHERE s.resident = 1 AND m.despawned_at IS NULL""").fetchall()
     except db.OperationalError:          # a core from before the registry
@@ -43,7 +44,8 @@ def resident_agents(conn) -> list[dict]:
                     "client": r["client"] or "claude", "model": r["model"], "mcp": r["mcp"] or "board",
                     "idle_minutes": limits.get("idle_minutes", 30),
                     "max_runs_per_hour": limits.get("max_runs_per_hour") or 12,
-                    "behaviors": db.loads(r["behaviors"], []) or []})
+                    "behaviors": db.loads(r["behaviors"], []) or [],
+                    "mcp_servers": db.loads(r["mcp_servers"], []) or []})
     return out
 
 
@@ -176,7 +178,7 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
                     "session": {"id": session_id, "how": "resume" if known else "new"},
                     "prompt": prompt_v4(handle, items),
                     # added to the prompt by the node, from those it has installed (docs/dev/behaviors.md)
-                    "behaviors": a.get("behaviors") or []}
+                    "behaviors": a.get("behaviors") or [], "mcp_servers": a.get("mcp_servers") or []}
                 conn.execute("INSERT INTO resident_threads (handle, thread, session_id) VALUES (?, ?, ?) "
                              "ON CONFLICT DO NOTHING", (handle, root, session_id))
             rid = _queue(conn, kind, params, a.get("machine"), m["id"])

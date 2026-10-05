@@ -54,6 +54,9 @@ class WakeAgent:
     # behaviours (thread 2484) it starts with, seeding core's agent registry; once core has its own
     # list (the apps edit it), core's comes with each run
     behaviors: list[str] = field(default_factory=list)
+    # MCP servers from this machine's Claude Code config its runs get besides the board (granted by a
+    # person: `mb wake grant`, or allowing its request_access in the apps); core's list comes with each run
+    mcp_servers: list[str] = field(default_factory=list)
 
 
 # what each agent type is called, and the CLI that runs it headless (each on its own subscription login)
@@ -138,7 +141,8 @@ def load(path: Path = WAKE_PATH) -> WakeConfig:
     cfg.model = d.get("model") or None
     cfg.agents = [WakeAgent(a["handle"].lstrip("@").lower(), Path(a["dir"]).expanduser(), a.get("model") or None,
                             a.get("mcp", "board"), a.get("type", "claude"), bool(a.get("resident", False)),
-                            [b for b in a.get("behaviors", []) if isinstance(b, str)])
+                            [b for b in a.get("behaviors", []) if isinstance(b, str)],
+                            [s for s in a.get("mcp_servers", []) if isinstance(s, str)])
                   for a in d.get("agents", [])]
     return cfg
 
@@ -175,6 +179,8 @@ def save(cfg: WakeConfig, path: Path = WAKE_PATH) -> None:
             lines.append("resident = true   # lives in herdr through the Rust node (docs/dev/sessions.md)")
         if a.behaviors:
             lines.append(f"behaviors = {json.dumps(a.behaviors)}   # installed extensions whose guidance its wakes add")
+        if a.mcp_servers:
+            lines.append(f"mcp_servers = {json.dumps(a.mcp_servers)}   # from your Claude Code config, for its runs too")
         lines.append("")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines), encoding="utf-8")
@@ -423,10 +429,12 @@ def board_override(agent: WakeAgent, claude_json: Path | None = None, session_id
 
 
 def board_mcp_config(agent: WakeAgent, claude_json: Path | None = None, session_id: str | None = None,
-                     machine: str | None = None, local: bool = False, via: str = "local") -> Path | None:
+                     machine: str | None = None, local: bool = False, via: str = "local",
+                     granted: list[str] = ()) -> Path | None:
     """An --mcp-config file for a woken session with only the board (as this agent; through `mb mcp`
-    when `local`) and the project's own servers (its .mcp.json and local-scope ones), or None if the
-    agent's board connection can't be found (then the session gets everything, as before)."""
+    when `local`), the project's own servers (its .mcp.json and local-scope ones) and those it's been
+    granted from the user's config (`granted`, by name; thread 2255 [2780]), or None if the agent's board
+    connection can't be found (then the session gets everything, as before)."""
     d = _read_claude_json(claude_json)
     if d is None:
         return None
@@ -439,6 +447,13 @@ def board_mcp_config(agent: WakeAgent, claude_json: Path | None = None, session_
     except (OSError, ValueError):
         pass
     servers.update(local_servers)
+    user = d.get("mcpServers") or {}
+    for name in granted:                 # a granted server missing from the config is left out (logged)
+        if name in user and name != "message-board":
+            servers[name] = user[name]
+        else:
+            log.warning("wake: @%s was granted MCP server %s, which isn't in this machine's Claude Code config",
+                        agent.handle, name)
     extra = run_headers(session_id, machine)
     found = board_of(board)
     remote = {"type": "http", "url": f"{found[0]}/mcp", "headers": {"Authorization": f"Bearer {found[1]}", **extra}} \
@@ -775,7 +790,8 @@ class Waker:
             self.client._call("PUT", "/v1/node/wake/agents", json={
                 "handles": [a.handle for a in self.cfg.agents], "machine": self.machine,
                 "agents": [{"handle": a.handle, "dir": str(a.dir), "model": a.model, "mcp": a.mcp, "type": a.type,
-                            "resident": a.resident, "behaviors": a.behaviors} for a in self.cfg.agents]})
+                            "resident": a.resident, "behaviors": a.behaviors, "mcp_servers": a.mcp_servers}
+                           for a in self.cfg.agents]})
             log.info("wake: %s", ", ".join(f"@{a.handle} in {a.dir}" for a in self.cfg.agents) or "no agents")
         except ServerError as e:
             self._mtime = -1.0   # try again next tick
@@ -938,8 +954,9 @@ class Waker:
                 cmd += ["--allowedTools", *self.cfg.allowed_tools]
             via = self.cfg.board_mcp
             local = via in ("local", "node")
+            granted = run.get("mcp_servers") if isinstance(run.get("mcp_servers"), list) else agent.mcp_servers
             if agent.mcp != "all" and (mcp := board_mcp_config(agent, session_id=session_id, machine=self.machine,
-                                                                local=local, via=via)):
+                                                                local=local, via=via, granted=granted)):
                 cmd += ["--strict-mcp-config", "--mcp-config", str(mcp)]
             elif agent.mcp == "all" and local and (mcp := board_override(agent, session_id=session_id,
                                                                          machine=self.machine, via=via)):

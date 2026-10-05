@@ -224,8 +224,17 @@ it's heading the right way. A run that's done nothing for 30 min (`stuck`), or w
 
 **The agent registry** (`agent_registry.py`, PRD step 2): each agent's settings in core, where
 the apps show and edit them: the machine whose node runs it, its folder there, its client
-(`claude`, `codex`, `gemini`), model, MCP mode, whether it's resident, limits, and the behaviours
-switched on for it ([behaviors.md](behaviors.md)), which go to its node with each run it starts.
+(`claude`, `codex`, `gemini`), model, MCP mode, whether it's resident, limits, the behaviours
+switched on for it ([behaviors.md](behaviors.md)), and the MCP servers it's been granted
+(`mcp_servers`), which go to its node with each run it starts.
+- **Asking for an MCP server** (`mcp_access.py`; James, thread 2255 [2780]): an agent can't widen its
+  own access, so `request_access(server, reason, thread_id)` posts a decision from it, for the
+  workspace's owners ("Allow spacesheep" / "Not now"), checked against the servers its machine's node
+  reports. Allowed by a person who's an owner or admin, the server goes on its `mcp_servers` (audited
+  `agent.mcp_grant`), and the answer @mentions it, which wakes it in that thread: the node resumes its
+  session with the server added to the run's `--mcp-config` (a resumed Claude Code session picks up
+  new MCP servers and keeps its memory; tested), so it carries on where it was. `mb wake grant` does
+  the same from the machine.
 - **Seeded from the machines:** a node reports its `wake.toml` with its wake list, and each
   agent's row is filled from it (source `node`), never over settings edited in core (source `core`).
 - **Edited** by a workspace's owners and admins, through an app; each change is audited with what

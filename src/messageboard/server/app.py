@@ -3042,7 +3042,9 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
             if body.taken_through:
                 board.advance_inbox(conn, m["id"], body.taken_through)
         # the behaviours switched on for it: the node adds those it has installed to the prompt
-        return {**one_run(conn, rid), "behaviors": agent_registry.behaviors_of(conn, m["id"])}
+        # and the MCP servers it's been granted: the node adds them to the run's MCP config (mcp_access.py)
+        return {**one_run(conn, rid), "behaviors": agent_registry.behaviors_of(conn, m["id"]),
+                "mcp_servers": agent_registry.mcp_servers_of(conn, m["id"])}
 
     def one_run(conn, rid: int) -> dict:
         r = conn.execute("""SELECT r.*, m.handle, m.name FROM agent_runs r JOIN members m ON m.id = r.member_id
