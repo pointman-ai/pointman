@@ -14,6 +14,7 @@ is never woken for twice.
 import json
 import logging
 import os
+import re
 import signal
 import shutil
 import socket
@@ -671,6 +672,18 @@ def step_text(block: dict) -> str:
     return name
 
 
+MAX_MOVES = 2           # a run moves to another account after a limit at most this often (MB-42)
+CARRY_ON = ("Your account hit its usage limit partway through this, so the node has moved this session to "
+            "another account. Carry on from where you stopped, then reply in the thread as usual.")
+LIMIT_WORDS = re.compile(r"usage limit|limit reached|out of (extra )?usage|rate.?limit", re.I)
+
+
+def hit_limit(limits: dict | None, error: str | None) -> bool:
+    """Whether a run ended because its account was out of room: Claude Code's last rate_limit_event
+    said rejected, or its error says so."""
+    return (limits or {}).get("status") == "rejected" or bool(LIMIT_WORDS.search(error or ""))
+
+
 def last_limits(path: Path) -> dict | None:
     """The account's limits as a stream-json run last reported them (its last rate_limit_event): the
     5-hour and weekly windows' utilization and resets, and whether it's still allowed."""
@@ -755,6 +768,11 @@ class Running:
     seen_working: bool = False         # its turn has started (herdr said working), so idle means done
     closed_at: float | None = None     # when its turn was over and its input closed (EXIT_GRACE)
     account: str | None = None         # the account an extension started it on (rota), if one did
+    moves: int = 0                     # times it moved to another account after hitting a limit (MB-42)
+    # how it was started, to start it again on another account: Claude Code's argv with the session
+    # flags left out (`head`, `tail`), where the prompt sits in it (None: live, on stdin), the
+    # environment before the session hooks, its folder and model. Not kept across node restarts
+    launch: dict | None = None
 
     def alive(self) -> bool:
         if self.resident:
@@ -968,11 +986,13 @@ class Waker:
                 self.state.set(key, session_id)
             return
         account = None
+        base_env = dict(environ)
         if self.run_hooks is not None:
             got = self.run_hooks.prepare_session({"run": run["id"], "handle": agent.handle, "client": agent.type,
                                                  "folder": str(agent.dir), "model": model})
             environ.update(got["env"])
             account = got["account"]
+        launch = None
         if agent.type == "codex":
             cmd = codex_command(self.cfg.codex or "codex", agent, text, session_id, self.machine, model)
             environ["MB_BOARD_TOKEN"] = read_token(agent.handle) or ""
@@ -1000,9 +1020,10 @@ class Waker:
             elif agent.mcp == "all" and local and (mcp := board_override(agent, session_id=session_id,
                                                                          machine=self.machine, via=via)):
                 cmd += ["--mcp-config", str(mcp)]
-            cmd += add_dirs + how
-            if model:
-                cmd += ["--model", model]
+            tail = ["--model", model] if model else []
+            launch = {"head": cmd + add_dirs, "tail": tail, "prompt_at": None if self.cfg.live_runs else 2,
+                      "env": {**base_env, "CLAUDE_CODE_DISABLE_CRON": "1"}, "folder": str(agent.dir), "model": model}
+            cmd += add_dirs + how + tail
         out = RUN_LOGS / f"run-{run['id']}.json"
         err = RUN_LOGS / f"run-{run['id']}.log"
         live = agent.type == "claude" and self.cfg.live_runs
@@ -1020,7 +1041,7 @@ class Waker:
         continues = session["session_id"] if session else existing      # the session this run carries on, if any
         r = Running(run["id"], agent.handle, proc.pid, time.time(), str(out), str(err), trigger["channel_id"], root,
                     proc, session_id, agent.type, live, self._cost_total(continues) if continues else 0.0,
-                    account=account)
+                    account=account, launch=launch)
         self.runs[agent.handle] = r
         self._persist()
         kind = ("forked" if session.get("open") else "resumed") if session else ("resumed" if existing else "new")
@@ -1192,8 +1213,47 @@ class Waker:
                     if Path(r.err).exists() else []
                 error = (result.get("result") if isinstance(result.get("result"), str) else None) \
                     or " | ".join(tail) or "the session ended without a result"
+                if self._move_on(r, error):
+                    continue
             self._finish(r, "failed" if failed else "done", cost=result.get("total_cost_usd"),
                          summary=(result.get("result") or "")[:2000] if not failed else None, error=error)
+
+    def _move_on(self, r: Running, error: str | None) -> bool:
+        """A run that hit its account's limit partway (MB-42) carries on in the same session on the
+        account the session hooks (rota) pick now, instead of failing. The hooks hear how the first
+        part ended, so the full account is known before they pick. True: it's running again. Twice at
+        most, and only while there's another account to go to."""
+        if self.run_hooks is None or r.launch is None or r.moves >= MAX_MOVES or not r.session_id:
+            return False
+        limits = last_limits(Path(r.out))
+        if not hit_limit(limits, error):
+            return False
+        self.run_hooks.session_ended({"run": r.run_id, "handle": r.handle, "client": r.type, "account": r.account,
+                                     "status": "limited", "error": error, "limits": limits})
+        got = self.run_hooks.prepare_session({"run": r.run_id, "handle": r.handle, "client": r.type,
+                                              "folder": r.launch["folder"], "model": r.launch["model"]})
+        if not got.get("account") or got["account"] == r.account:
+            return False                     # nowhere else to go: it fails as it would have
+        cmd = list(r.launch["head"])
+        if r.launch["prompt_at"] is not None:
+            cmd[r.launch["prompt_at"]] = CARRY_ON
+        cmd += ["--resume", r.session_id] + r.launch["tail"]
+        n = r.moves + 1
+        out, err = RUN_LOGS / f"run-{r.run_id}-{n}.json", RUN_LOGS / f"run-{r.run_id}-{n}.log"
+        with open(out, "wb") as o, open(err, "wb") as e:
+            proc = subprocess.Popen(cmd, cwd=r.launch["folder"], stdout=o, stderr=e,
+                                    stdin=subprocess.PIPE if r.live else subprocess.DEVNULL,
+                                    env={**r.launch["env"], **got["env"]}, start_new_session=True)
+        if r.live:
+            try:
+                send_user(proc, CARRY_ON)
+            except (OSError, ValueError) as e:
+                log.warning("wake: couldn't tell @%s's run %s to carry on: %s", r.handle, r.run_id, e)
+        log.info("wake: @%s's run %s hit %s's limit: carrying on on %s", r.handle, r.run_id, r.account, got["account"])
+        r.proc, r.pid, r.out, r.err, r.closed_at = proc, proc.pid, str(out), str(err), None
+        r.account, r.moves = got["account"], n
+        self._persist()
+        return True
 
     def deliver(self, r: Running, items: list[dict]) -> None:
         """New posts for an agent that's running: if they're all in the thread its run is working on,

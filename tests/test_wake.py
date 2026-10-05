@@ -22,6 +22,10 @@ if [[ " $* " == *" --input-format stream-json "* ]]; then
   # posts handed to it while it runs (FAKE_LOG.more), each answered with a result, until stdin closes
   IFS= read -r first
   echo "$* $first [cron:${CLAUDE_CODE_DISABLE_CRON:-on}]" | tr '\n' ' ' >> "$FAKE_LOG"; echo >> "$FAKE_LOG"
+  if [ -n "$FAKE_LIMIT_TOKEN" ] && [ "$CLAUDE_CODE_OAUTH_TOKEN" = "$FAKE_LIMIT_TOKEN" ]; then
+    echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour","resetsAt":4102444800}}'
+    echo '{"type":"result","is_error":true,"result":"Claude AI usage limit reached"}'; exit 1
+  fi
   while :; do
     sleep ${FAKE_SLEEP:-0}
     if [ -n "$FAKE_FAIL" ]; then echo '{"type":"result","is_error":true,"result":"boom"}'; exit 1; fi
@@ -31,6 +35,10 @@ if [[ " $* " == *" --input-format stream-json "* ]]; then
   done
 fi
 echo "$* [cron:${CLAUDE_CODE_DISABLE_CRON:-on}]" | tr '\n' ' ' >> "$FAKE_LOG"; echo >> "$FAKE_LOG"
+if [ -n "$FAKE_LIMIT_TOKEN" ] && [ "$CLAUDE_CODE_OAUTH_TOKEN" = "$FAKE_LIMIT_TOKEN" ]; then
+  echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour","resetsAt":4102444800}}'
+  echo '{"type":"result","is_error":true,"result":"Claude AI usage limit reached"}'; exit 1
+fi
 sleep ${FAKE_SLEEP:-0}
 if [ -n "$FAKE_FAIL" ]; then echo '{"type":"result","is_error":true,"result":"boom"}'; exit 1; fi
 echo '{"type":"result","is_error":false,"result":"Replied in the thread.","total_cost_usd":0.02}'
@@ -881,3 +889,39 @@ def test_a_finished_run_whose_session_never_exits_is_ended(world, monkeypatch):
     assert "scene" not in waker.runs and not r.alive()
     run = http.get("/api/runs", headers=james).json()[0]
     assert run["status"] == "done" and run["summary"] == "Replied in the thread."
+
+
+def test_a_run_that_hits_its_limit_carries_on_on_another_account(world, monkeypatch):
+    """MB-42: a woken run whose account runs out partway resumes its own session on the account the
+    session hooks (rota) pick next, instead of failing; with nowhere else to go it fails as before."""
+    http, james, waker, tmp = world["http"], world["james"], world["waker"], world["tmp"]
+    monkeypatch.setenv("FAKE_LIMIT_TOKEN", "tok-work")
+    told, picks = [], [("work", "tok-work"), ("spare", "tok-spare")]
+
+    def prepare(info):
+        label, token = picks.pop(0) if len(picks) > 1 else picks[0]
+        return {"env": {"CLAUDE_CODE_OAUTH_TOKEN": token}, "account": label}
+
+    waker.run_hooks = types.SimpleNamespace(prepare_session=prepare, session_ended=told.append)
+    ch = general(http, james)
+    msg = http.post(f"/api/channels/{ch}/messages", json={"body": "@scene relight the loft"}, headers=james).json()
+    waker.tick()
+    settle(waker)
+    assert http.get("/api/runs", headers=james).json()[0]["status"] == "done"
+    calls = (tmp / "calls.log").read_text().splitlines()
+    session = calls[0].split("--session-id ")[1].split()[0]
+    assert len(calls) == 2 and f"--resume {session}" in calls[1] and "moved this session to another account" in calls[1]
+    assert [(t["account"], t["status"]) for t in told] == [("work", "limited"), ("spare", "done")]
+    assert told[0]["limits"]["status"] == "rejected"
+    replies = http.get(f"/api/messages/{msg['id']}/thread", headers=james).json()["replies"]
+    assert not any("couldn't finish" in r["body"] for r in replies)
+
+    # one account only: nowhere to go, so it fails as before
+    picks[:] = [("work", "tok-work")]
+    told.clear()
+    msg = http.post(f"/api/channels/{ch}/messages", json={"body": "@scene and again"}, headers=james).json()
+    waker.tick()
+    settle(waker)
+    assert http.get("/api/runs", headers=james).json()[0]["status"] == "failed"
+    replies = http.get(f"/api/messages/{msg['id']}/thread", headers=james).json()["replies"]
+    assert any("couldn't finish" in r["body"] and "usage limit" in r["body"] for r in replies)

@@ -172,7 +172,7 @@ and the extension's process.
 | `health.check` | node → ext, optional | `people` (an `mcp` extension's: whose sign-ins this machine has used) | `[{id, kind, name, version, latest, state, needs, why, for}]`: what it knows of its own ([node health](#node-health)) |
 | `health.fix` | node → ext, optional | `part`, `action`, `force`, `person` (who asked) | `{message, url}` (an `https` link for a sign-in) |
 | `session.prepare` | node → ext, with `[sessions]` | `run`, `handle`, `client`, `folder`, `model` | `{env, account}`, within 10 s: what to add to the run's environment (only the manifest's `sessions.env`), and the account it chose. One that fails or is slow changes nothing, so a run never waits on an extension |
-| `session.ended` | node → ext, with `[sessions]` | `run`, `handle`, `client`, `account`, `status`, `error`, `limits` | `{}`. `limits` is the account's last `rate_limit_event` from a Claude Code run's stream (`unifiedWindows.five_hour` and `seven_day`: `utilization` and `resetsAt`), or null |
+| `session.ended` | node → ext, with `[sessions]` | `run`, `handle`, `client`, `account`, `status`, `error`, `limits` | `{}`. `limits` is the account's last `rate_limit_event` from a Claude Code run's stream (`unifiedWindows.five_hour` and `seven_day`: `utilization` and `resetsAt`), or null. `status` `limited`: the run hit its account's limit partway (MB-42); the node then asks `session.prepare` again for the same run, and if it gets another account, resumes the run's session there ("carry on from where you stopped"), twice at most. With nowhere else to go, the run fails as before |
 
 - **Progress** is sent as often as the extension likes; the node passes on at most one a second per
   command, and core stores only the latest.
