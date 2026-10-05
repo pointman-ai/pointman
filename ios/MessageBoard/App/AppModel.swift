@@ -96,6 +96,8 @@ final class AppModel {
     let gitHubLinks = GitHubLinkStates()
     /// projects and their boards (Support/Projects.swift)
     let projects = ProjectsModel()
+    /// what each machine runs and what needs updating or signing in (Support/MachineParts.swift)
+    let upkeep = UpkeepModel()
     /// others' new posts as they arrive on API v1's events, by thread (Support/LivePosts.swift)
     var arrived: [Int: [Message]] = [:]
     @ObservationIgnored private var eventCursor: String?

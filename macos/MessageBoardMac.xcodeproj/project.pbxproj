@@ -63,6 +63,7 @@
 		A2742168DFC0C370AF0063C3 /* PostEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 330772625CDC48E78041A2E5 /* PostEntry.swift */; };
 		A709B9449053B6323CA894A4 /* NeedsYou.swift in Sources */ = {isa = PBXBuildFile; fileRef = 440423F34A982FF77B3CCAAA /* NeedsYou.swift */; };
 		A96ABC435384ED053555263F /* TimelineStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DA9D856BF67F6E17623F16B /* TimelineStrip.swift */; };
+		AA7E98A9257ABD567B321C82 /* MachineParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD001FF693DB7A013842B5D4 /* MachineParts.swift */; };
 		AA945A56C1AA4E9850750891 /* Projects.swift in Sources */ = {isa = PBXBuildFile; fileRef = 338377E10D8BC0FFF0D44A71 /* Projects.swift */; };
 		AE72DD8ED191DE263B4418CE /* Nodes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E73331F4116C7A2A1151B18 /* Nodes.swift */; };
 		B08D57842C2F4B4FB4A98F3B /* ChartWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = AED868E5BA7B3B3EC15F5E43 /* ChartWindow.swift */; };
@@ -179,6 +180,7 @@
 		B4601F56F9F192B12589797E /* BoardV1+Board.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BoardV1+Board.swift"; sourceTree = "<group>"; };
 		B6E1D88E2D4F3D66ECB6E310 /* Pins.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Pins.swift; path = ../ios/MessageBoard/Support/Pins.swift; sourceTree = "<group>"; };
 		BBEEB3605ED55C528DB78097 /* LivePosts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LivePosts.swift; path = ../ios/MessageBoard/Support/LivePosts.swift; sourceTree = "<group>"; };
+		BD001FF693DB7A013842B5D4 /* MachineParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MachineParts.swift; path = ../ios/MessageBoard/Support/MachineParts.swift; sourceTree = "<group>"; };
 		BF9C520871534B0EDDF4CD16 /* MediaCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaCache.swift; sourceTree = "<group>"; };
 		C20D8D4E09BFA140B5A782B8 /* Types+Components+Parameters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Types+Components+Parameters.swift"; sourceTree = "<group>"; };
 		C39513EFB0CEFAED3EF5240A /* Machines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Machines.swift; path = ../ios/MessageBoard/Support/Machines.swift; sourceTree = "<group>"; };
@@ -286,6 +288,7 @@
 				248A8DA965F97E0214073054 /* LoadStates.swift */,
 				4DAC36C7CD4AF2D6F42B04F7 /* Looks.swift */,
 				75957F8D1B253E7FB6744337 /* MachineHealth.swift */,
+				BD001FF693DB7A013842B5D4 /* MachineParts.swift */,
 				C39513EFB0CEFAED3EF5240A /* Machines.swift */,
 				440423F34A982FF77B3CCAAA /* NeedsYou.swift */,
 				5E73331F4116C7A2A1151B18 /* Nodes.swift */,
@@ -576,6 +579,7 @@
 				C5E16AA5AD778298725DA50F /* LoadStates.swift in Sources */,
 				6F62E5772F9C090E12B537E2 /* Looks.swift in Sources */,
 				E8819BF7404355F4AC10AA6A /* MachineHealth.swift in Sources */,
+				AA7E98A9257ABD567B321C82 /* MachineParts.swift in Sources */,
 				2C10A4E31FF12099AF4EC692 /* Machines.swift in Sources */,
 				2626F806E2039364629B1108 /* MainWindow.swift in Sources */,
 				775CA063333DC3DA31212531 /* MediaCache.swift in Sources */,

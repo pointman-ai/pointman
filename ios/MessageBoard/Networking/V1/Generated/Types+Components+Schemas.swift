@@ -1782,6 +1782,194 @@ extension Components {
                 case detail
             }
         }
+        /// - Remark: Generated from `#/components/schemas/HealthCheck`.
+        internal struct HealthCheck: Codable, Hashable, Sendable {
+            /// the one to check; default every node
+            ///
+            /// - Remark: Generated from `#/components/schemas/HealthCheck/machine`.
+            internal var machine: Swift.String?
+            /// Creates a new `HealthCheck`.
+            ///
+            /// - Parameters:
+            ///   - machine: the one to check; default every node
+            internal init(machine: Swift.String? = nil) {
+                self.machine = machine
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case machine
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/HealthFix`.
+        internal struct HealthFix: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/HealthFix/items`.
+            internal var items: [Components.Schemas.HealthFixItem]
+            /// Creates a new `HealthFix`.
+            ///
+            /// - Parameters:
+            ///   - items:
+            internal init(items: [Components.Schemas.HealthFixItem]) {
+                self.items = items
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case items
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/HealthFixItem`.
+        internal struct HealthFixItem: Codable, Hashable, Sendable {
+            /// update | auth | restart
+            ///
+            /// - Remark: Generated from `#/components/schemas/HealthFixItem/action`.
+            internal var action: Swift.String
+            /// restart even with an agent's run going
+            ///
+            /// - Remark: Generated from `#/components/schemas/HealthFixItem/force`.
+            internal var force: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/HealthFixItem/machine`.
+            internal var machine: Swift.String
+            /// - Remark: Generated from `#/components/schemas/HealthFixItem/part`.
+            internal var part: Swift.String
+            /// Creates a new `HealthFixItem`.
+            ///
+            /// - Parameters:
+            ///   - action: update | auth | restart
+            ///   - force: restart even with an agent's run going
+            ///   - machine:
+            ///   - part:
+            internal init(
+                action: Swift.String,
+                force: Swift.Bool? = nil,
+                machine: Swift.String,
+                part: Swift.String
+            ) {
+                self.action = action
+                self.force = force
+                self.machine = machine
+                self.part = part
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case action
+                case force
+                case machine
+                case part
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/HealthJobOut`.
+        internal struct HealthJobOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/HealthJobOut/action`.
+            internal var action: Swift.String
+            /// - Remark: Generated from `#/components/schemas/HealthJobOut/job`.
+            internal var job: Swift.String
+            /// - Remark: Generated from `#/components/schemas/HealthJobOut/machine`.
+            internal var machine: Swift.String
+            /// - Remark: Generated from `#/components/schemas/HealthJobOut/part`.
+            internal var part: Swift.String?
+            /// Creates a new `HealthJobOut`.
+            ///
+            /// - Parameters:
+            ///   - action:
+            ///   - job:
+            ///   - machine:
+            ///   - part:
+            internal init(
+                action: Swift.String,
+                job: Swift.String,
+                machine: Swift.String,
+                part: Swift.String? = nil
+            ) {
+                self.action = action
+                self.job = job
+                self.machine = machine
+                self.part = part
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case action
+                case job
+                case machine
+                case part
+            }
+        }
+        /// One part a node runs (node_health.py): the node, a client, an extension, an MCP server, or an
+        /// extension's own (under its `parent`).
+        ///
+        /// - Remark: Generated from `#/components/schemas/HealthPartOut`.
+        internal struct HealthPartOut: Codable, Hashable, Sendable {
+            /// whose sign-in it is (handle)
+            ///
+            /// - Remark: Generated from `#/components/schemas/HealthPartOut/for`.
+            internal var _for: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/HealthPartOut/id`.
+            internal var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/HealthPartOut/kind`.
+            internal var kind: Swift.String
+            /// - Remark: Generated from `#/components/schemas/HealthPartOut/latest`.
+            internal var latest: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/HealthPartOut/name`.
+            internal var name: Swift.String?
+            /// any of update, auth, restart
+            ///
+            /// - Remark: Generated from `#/components/schemas/HealthPartOut/needs`.
+            internal var needs: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/HealthPartOut/parent`.
+            internal var parent: Swift.String?
+            /// ok | failing | stopped | unknown
+            ///
+            /// - Remark: Generated from `#/components/schemas/HealthPartOut/state`.
+            internal var state: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/HealthPartOut/version`.
+            internal var version: Swift.String?
+            /// in a line
+            ///
+            /// - Remark: Generated from `#/components/schemas/HealthPartOut/why`.
+            internal var why: Swift.String?
+            /// Creates a new `HealthPartOut`.
+            ///
+            /// - Parameters:
+            ///   - _for: whose sign-in it is (handle)
+            ///   - id:
+            ///   - kind:
+            ///   - latest:
+            ///   - name:
+            ///   - needs: any of update, auth, restart
+            ///   - parent:
+            ///   - state: ok | failing | stopped | unknown
+            ///   - version:
+            ///   - why: in a line
+            internal init(
+                _for: Swift.String? = nil,
+                id: Swift.String,
+                kind: Swift.String,
+                latest: Swift.String? = nil,
+                name: Swift.String? = nil,
+                needs: [Swift.String]? = nil,
+                parent: Swift.String? = nil,
+                state: Swift.String? = nil,
+                version: Swift.String? = nil,
+                why: Swift.String? = nil
+            ) {
+                self._for = _for
+                self.id = id
+                self.kind = kind
+                self.latest = latest
+                self.name = name
+                self.needs = needs
+                self.parent = parent
+                self.state = state
+                self.version = version
+                self.why = why
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case _for = "for"
+                case id
+                case kind
+                case latest
+                case name
+                case needs
+                case parent
+                case state
+                case version
+                case why
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/InboxCount`.
         internal struct InboxCount: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/InboxCount/unread`.
@@ -4389,6 +4577,49 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case caption
                 case renditions
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/NodeHealthOut`.
+        internal struct NodeHealthOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/NodeHealthOut/machine`.
+            internal var machine: Swift.String
+            /// - Remark: Generated from `#/components/schemas/NodeHealthOut/parts`.
+            internal var parts: [Components.Schemas.HealthPartOut]
+            /// - Remark: Generated from `#/components/schemas/NodeHealthOut/reported_at`.
+            internal var reportedAt: Swift.String
+            /// not heard from in over 3 hours
+            ///
+            /// - Remark: Generated from `#/components/schemas/NodeHealthOut/stale`.
+            internal var stale: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/NodeHealthOut/summary`.
+            internal var summary: Swift.String
+            /// Creates a new `NodeHealthOut`.
+            ///
+            /// - Parameters:
+            ///   - machine:
+            ///   - parts:
+            ///   - reportedAt:
+            ///   - stale: not heard from in over 3 hours
+            ///   - summary:
+            internal init(
+                machine: Swift.String,
+                parts: [Components.Schemas.HealthPartOut],
+                reportedAt: Swift.String,
+                stale: Swift.Bool,
+                summary: Swift.String
+            ) {
+                self.machine = machine
+                self.parts = parts
+                self.reportedAt = reportedAt
+                self.stale = stale
+                self.summary = summary
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case machine
+                case parts
+                case reportedAt = "reported_at"
+                case stale
+                case summary
             }
         }
         /// Software that runs agents on a machine (the Mac's daemon, nixos).

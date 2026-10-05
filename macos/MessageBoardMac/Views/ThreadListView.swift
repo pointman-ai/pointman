@@ -371,11 +371,18 @@ struct MachinesListView: View {
                     }
                 }
             }
+            UpkeepSection()
             Section("Machines") {
                 if model.machines.isEmpty && model.status != nil {
                     Text("No machine has checked in yet.").foregroundStyle(.secondary)
                 }
-                ForEach(model.machines) { MachineNodesRow(machine: $0) }
+                ForEach(model.machines) { m in
+                    MachineNodesRow(machine: m)
+                    DisclosureGroup("What it runs") {             // MB-32: the node, clients, extensions, MCP servers
+                        MachinePartsList(machine: m.machine)
+                    }
+                    .font(.callout)
+                }
             }
         }
         .listStyle(.inset)

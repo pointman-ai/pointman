@@ -30,6 +30,7 @@ struct MachinesView: View {
             } header: {
                 Text(model.machineProblems.isEmpty ? "Status" : "Needs attention")
             }
+            UpkeepSection()
             Section("Machines") {
                 if model.machines.isEmpty && model.status != nil {
                     Text("No machine has checked in yet.").foregroundStyle(.secondary)
@@ -39,7 +40,7 @@ struct MachinesView: View {
                         NavigationLink { MacView() } label: { MachineNodesRow(machine: m) }
                             .accessibilityIdentifier("open-mac")
                     } else {
-                        MachineNodesRow(machine: m)
+                        NavigationLink { MachinePartsPage(machine: m.machine) } label: { MachineNodesRow(machine: m) }
                     }
                 }
             }
@@ -85,6 +86,15 @@ struct MacView: View {
     var body: some View {
         List {
             agentSection
+            if let machine = model.machines.first(where: { $0.agent?.id == model.agent?.id })?.machine {
+                Section {
+                    NavigationLink { MachinePartsPage(machine: machine) } label: {
+                        Label("What it runs", systemImage: "shippingbox")
+                    }
+                } footer: {
+                    Text("The node, Claude Code and the other clients, extensions and MCP servers, with what needs an update or a sign-in.")
+                }
+            }
             resolveSection
             Section {
                 if runs.isEmpty {
@@ -529,5 +539,24 @@ struct RunRow: View {
         case "cancelled": Image(systemName: "stop.circle").foregroundStyle(.secondary)
         default: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
         }
+    }
+}
+
+/// One machine's page of what it runs (MB-32): every part by kind, with its version and state.
+struct MachinePartsPage: View {
+    @Environment(AppModel.self) private var model
+    let machine: String
+
+    var body: some View {
+        List { MachinePartsList(machine: machine) }
+            .lookSky()
+            .navigationTitle(machine)
+            .refreshable { await load() }
+            .task { await load() }
+    }
+
+    private func load() async {
+        guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else { return }
+        await model.upkeep.load(api, ws: ws)
     }
 }

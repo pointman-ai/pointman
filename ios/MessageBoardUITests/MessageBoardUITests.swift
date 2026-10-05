@@ -201,6 +201,22 @@ final class MessageBoardUITests: XCTestCase {
     /// A card's view (thread 2141, the mix): what it is on top, then its thread as the comments with
     /// the moves among them; and a card nobody has commented on yet. Seed MB-11 with
     /// /tmp/mb-v1test/seed_card.py.
+    /// Machines' updates and sign-ins (MB-51): each need with its fix, Fix all, and a fix in progress.
+    /// Needs a test core with node health reports (studio, nixos).
+    func testUpkeep() throws {
+        let app = try launch(["-look", env["DAILIES_LOOK"] ?? "dawn"])
+        XCTAssertTrue(app.tabBars.buttons["Machines"].waitForExistence(timeout: 15))
+        app.tabBars.buttons["Machines"].tap()
+        XCTAssertTrue(app.staticTexts["Claude Code"].firstMatch.waitForExistence(timeout: 15))
+        sleep(1)
+        shot(app, "upkeep")
+        let update = app.buttons["upkeep-update-client/claude"].firstMatch
+        XCTAssertTrue(update.waitForExistence(timeout: 5))
+        update.tap()
+        XCTAssertTrue(app.staticTexts["Updating…"].firstMatch.waitForExistence(timeout: 5))
+        shot(app, "upkeep-updating")
+    }
+
     /// Today's Done today (MB-27): results however they start, and tasks closed today.
     func testDoneToday() throws {
         let app = try launch(["-look", env["DAILIES_LOOK"] ?? "dawn"])

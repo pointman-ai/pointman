@@ -111,6 +111,8 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/ProjectItem.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/MachineParts.swift
+        group: Shared
       - path: ../ios/MessageBoard/Viewers/PlayerModel.swift
         group: Shared
       - path: ../ios/MessageBoard/Viewers/TimelineStrip.swift

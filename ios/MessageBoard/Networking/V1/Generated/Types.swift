@@ -400,6 +400,29 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/github/repos`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/github/repos/get(listRepos)`.
     func listRepos(_ input: Operations.ListRepos.Input) async throws -> Operations.ListRepos.Output
+    /// Health
+    ///
+    /// Each node's health: by default only what needs something (an update, a sign-in, a restart) or is
+    /// failing; `all` for every part. `stale` when a node hasn't reported in over 3 hours.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/health`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/health/get(health)`.
+    func health(_ input: Operations.Health.Input) async throws -> Operations.Health.Output
+    /// Health Check
+    ///
+    /// Check now: each node (or the one named) checks its parts again and reports.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/health/check`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/health/check/post(healthCheck)`.
+    func healthCheck(_ input: Operations.HealthCheck.Input) async throws -> Operations.HealthCheck.Output
+    /// Health Fix
+    ///
+    /// Fix one part or a batch: one job each (`health.fix`), followed like any job. Updating and
+    /// restarting are for owners and admins; a sign-in is for its person. All or none are queued.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/health/fix`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/health/fix/post(healthFix)`.
+    func healthFix(_ input: Operations.HealthFix.Input) async throws -> Operations.HealthFix.Output
     /// List Inbox
     ///
     /// What's for you, newest first: mentions, DMs, and replies in threads you're in, each saying
@@ -1722,6 +1745,59 @@ extension APIProtocol {
         try await listRepos(Operations.ListRepos.Input(
             path: path,
             headers: headers
+        ))
+    }
+    /// Health
+    ///
+    /// Each node's health: by default only what needs something (an update, a sign-in, a restart) or is
+    /// failing; `all` for every part. `stale` when a node hasn't reported in over 3 hours.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/health`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/health/get(health)`.
+    internal func health(
+        path: Operations.Health.Input.Path,
+        query: Operations.Health.Input.Query = .init(),
+        headers: Operations.Health.Input.Headers = .init()
+    ) async throws -> Operations.Health.Output {
+        try await health(Operations.Health.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Health Check
+    ///
+    /// Check now: each node (or the one named) checks its parts again and reports.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/health/check`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/health/check/post(healthCheck)`.
+    internal func healthCheck(
+        path: Operations.HealthCheck.Input.Path,
+        headers: Operations.HealthCheck.Input.Headers = .init(),
+        body: Operations.HealthCheck.Input.Body
+    ) async throws -> Operations.HealthCheck.Output {
+        try await healthCheck(Operations.HealthCheck.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Health Fix
+    ///
+    /// Fix one part or a batch: one job each (`health.fix`), followed like any job. Updating and
+    /// restarting are for owners and admins; a sign-in is for its person. All or none are queued.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/health/fix`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/health/fix/post(healthFix)`.
+    internal func healthFix(
+        path: Operations.HealthFix.Input.Path,
+        headers: Operations.HealthFix.Input.Headers = .init(),
+        body: Operations.HealthFix.Input.Body
+    ) async throws -> Operations.HealthFix.Output {
+        try await healthFix(Operations.HealthFix.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// List Inbox

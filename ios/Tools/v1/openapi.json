@@ -1330,6 +1330,162 @@
     "title": "HTTPValidationError",
     "type": "object"
    },
+   "HealthCheck": {
+    "properties": {
+     "machine": {
+      "description": "the one to check; default every node",
+      "title": "Machine",
+      "type": "string"
+     }
+    },
+    "title": "HealthCheck",
+    "type": "object"
+   },
+   "HealthFix": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/HealthFixItem"
+      },
+      "maxItems": 100,
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+     }
+    },
+    "required": [
+     "items"
+    ],
+    "title": "HealthFix",
+    "type": "object"
+   },
+   "HealthFixItem": {
+    "properties": {
+     "action": {
+      "description": "update | auth | restart",
+      "title": "Action",
+      "type": "string"
+     },
+     "force": {
+      "default": false,
+      "description": "restart even with an agent's run going",
+      "title": "Force",
+      "type": "boolean"
+     },
+     "machine": {
+      "title": "Machine",
+      "type": "string"
+     },
+     "part": {
+      "title": "Part",
+      "type": "string"
+     }
+    },
+    "required": [
+     "machine",
+     "part",
+     "action"
+    ],
+    "title": "HealthFixItem",
+    "type": "object"
+   },
+   "HealthJobOut": {
+    "properties": {
+     "action": {
+      "title": "Action",
+      "type": "string"
+     },
+     "job": {
+      "examples": [
+       "job_812"
+      ],
+      "title": "Job",
+      "type": "string"
+     },
+     "machine": {
+      "title": "Machine",
+      "type": "string"
+     },
+     "part": {
+      "title": "Part",
+      "type": "string"
+     }
+    },
+    "required": [
+     "job",
+     "machine",
+     "action"
+    ],
+    "title": "HealthJobOut",
+    "type": "object"
+   },
+   "HealthPartOut": {
+    "description": "One part a node runs (node_health.py): the node, a client, an extension, an MCP server, or an\nextension's own (under its `parent`).",
+    "properties": {
+     "for": {
+      "description": "whose sign-in it is (handle)",
+      "title": "For",
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       "mcp/linear",
+       "client/claude",
+       "extension/swap/work"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "examples": [
+       "mcp"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "latest": {
+      "title": "Latest",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "needs": {
+      "default": [],
+      "description": "any of update, auth, restart",
+      "items": {
+       "type": "string"
+      },
+      "title": "Needs",
+      "type": "array"
+     },
+     "parent": {
+      "title": "Parent",
+      "type": "string"
+     },
+     "state": {
+      "description": "ok | failing | stopped | unknown",
+      "title": "State",
+      "type": "string"
+     },
+     "version": {
+      "title": "Version",
+      "type": "string"
+     },
+     "why": {
+      "description": "in a line",
+      "title": "Why",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "kind"
+    ],
+    "title": "HealthPartOut",
+    "type": "object"
+   },
    "InboxCount": {
     "properties": {
      "unread": {
@@ -3293,6 +3449,46 @@
      "renditions"
     ],
     "title": "NewVersion",
+    "type": "object"
+   },
+   "NodeHealthOut": {
+    "properties": {
+     "machine": {
+      "title": "Machine",
+      "type": "string"
+     },
+     "parts": {
+      "items": {
+       "$ref": "#/components/schemas/HealthPartOut"
+      },
+      "title": "Parts",
+      "type": "array"
+     },
+     "reported_at": {
+      "title": "Reported At",
+      "type": "string"
+     },
+     "stale": {
+      "description": "not heard from in over 3 hours",
+      "title": "Stale",
+      "type": "boolean"
+     },
+     "summary": {
+      "examples": [
+       "studio: outdated: claude 2.1.2 \u2192 2.1.4 \u00b7 needs sign-in: linear (@james)"
+      ],
+      "title": "Summary",
+      "type": "string"
+     }
+    },
+    "required": [
+     "machine",
+     "reported_at",
+     "stale",
+     "parts",
+     "summary"
+    ],
+    "title": "NodeHealthOut",
     "type": "object"
    },
    "NodeOut": {
@@ -8238,6 +8434,201 @@
     "summary": "List Repos",
     "tags": [
      "github"
+    ]
+   }
+  },
+  "/workspaces/{ws}/health": {
+   "get": {
+    "description": "Each node's health: by default only what needs something (an update, a sign-in, a restart) or is\nfailing; `all` for every part. `stale` when a node hasn't reported in over 3 hours.",
+    "operationId": "health",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "machine",
+      "required": false,
+      "schema": {
+       "title": "Machine",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "all",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "All",
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/NodeHealthOut"
+         },
+         "title": "Response Health",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Health",
+    "tags": [
+     "machines"
+    ]
+   }
+  },
+  "/workspaces/{ws}/health/check": {
+   "post": {
+    "description": "Check now: each node (or the one named) checks its parts again and reports.",
+    "operationId": "healthCheck",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/HealthCheck"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/HealthJobOut"
+         },
+         "title": "Response Healthcheck",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Health Check",
+    "tags": [
+     "machines"
+    ]
+   }
+  },
+  "/workspaces/{ws}/health/fix": {
+   "post": {
+    "description": "Fix one part or a batch: one job each (`health.fix`), followed like any job. Updating and\nrestarting are for owners and admins; a sign-in is for its person. All or none are queued.",
+    "operationId": "healthFix",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/HealthFix"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/HealthJobOut"
+         },
+         "title": "Response Healthfix",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Health Fix",
+    "tags": [
+     "machines"
     ]
    }
   },

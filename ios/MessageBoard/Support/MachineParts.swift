@@ -1,0 +1,394 @@
+import SwiftUI
+
+// Node health in the apps (James, thread 2255 [2265]; core's GET/POST …/health, shipwright 7e1ed1d;
+// MB-51, MB-32): what each machine runs (the node, its clients, extensions and MCP servers), and
+// what needs an update, a sign-in or a restart, fixed one at a time or all at once. A fix is a job on
+// the machine; its progress shows on the row until it's done. Who can do what is core's rule: a
+// sign-in is its own person's, updates and restarts are owners' and admins'. Shared with the Mac.
+
+extension BoardV1 {
+    typealias NodeHealth = Components.Schemas.NodeHealthOut
+    typealias Part = Components.Schemas.HealthPartOut
+    typealias HealthJob = Components.Schemas.HealthJobOut
+
+    /// Each machine's parts: only what needs something (or is failing), unless `all`.
+    func health(machine: String? = nil, all: Bool = false, in ws: String) async throws -> [NodeHealth] {
+        switch try await client.health(path: .init(ws: ws), query: .init(machine: machine, all: all)) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure.invalid("Core couldn't read that.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// One job per fix. Core refuses the lot if any isn't yours to do.
+    func fix(_ items: [(machine: String, part: String, action: String)], force: Bool = false, in ws: String) async throws -> [HealthJob] {
+        let body = Components.Schemas.HealthFix(items: items.map { .init(action: $0.action, force: force, machine: $0.machine, part: $0.part) })
+        switch try await client.healthFix(path: .init(ws: ws), body: .json(body)) {
+        case .created(let made): return try made.body.json
+        case .unprocessableContent: throw Failure.invalid("Core couldn't take those fixes.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Asks machines to look again now (all of them, or one).
+    func checkHealth(machine: String? = nil, in ws: String) async throws -> [HealthJob] {
+        switch try await client.healthCheck(path: .init(ws: ws), body: .json(.init(machine: machine))) {
+        case .created(let made): return try made.body.json
+        case .unprocessableContent: throw Failure.invalid("Core couldn't ask that machine.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    func job(_ id: String, in ws: String) async throws -> Job {
+        switch try await client.getJob(path: .init(job: id, ws: ws)) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure.invalid("That isn't a job's id.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+}
+
+/// What one part on one machine needs: its fix does all of it (an update and the restart after it
+/// are one row and one tap). `action` is the one that names the button.
+struct PartNeed: Identifiable, Hashable {
+    let machine: String
+    let part: BoardV1.Part
+    let actions: [String]
+
+    var id: String { "\(machine)/\(part.id)" }
+    var action: String { ["auth", "update", "restart"].first(where: actions.contains) ?? actions.first ?? "" }
+
+    var verb: String {
+        switch action {
+        case "update": "Update"
+        case "auth": "Sign in"
+        case "restart": "Restart"
+        default: action.capitalized
+        }
+    }
+
+    /// "Node", or the part's own name
+    var title: String { part.kind == "node" ? "Node" : (part.name ?? part.id) }
+}
+
+@MainActor
+@Observable
+final class UpkeepModel {
+    /// every machine's parts (all of them, so a machine's page can show what it runs)
+    private(set) var machines: [BoardV1.NodeHealth] = []
+    private(set) var failure: LoadFailure?
+    private(set) var loadedOnce = false
+    /// fixes under way or just finished, by part ("machine/part"): "Updating…", "Done", or what went wrong
+    private(set) var progress: [String: FixProgress] = [:]
+    private(set) var checking = false
+
+    struct FixProgress: Equatable {
+        var words: String
+        var running: Bool
+        var failed = false
+    }
+
+    /// Everything that needs something, across machines, sign-ins first (they wait on a person).
+    var needs: [PartNeed] {
+        machines.flatMap { m in m.parts.compactMap { p in (p.needs ?? []).isEmpty ? nil : PartNeed(machine: m.machine, part: p, actions: p.needs ?? []) } }
+            .sorted { ($0.action == "auth" ? 0 : 1, $0.machine, $0.part.id) < ($1.action == "auth" ? 0 : 1, $1.machine, $1.part.id) }
+    }
+
+    func parts(on machine: String) -> [BoardV1.Part] {
+        machines.first { $0.machine == machine }?.parts ?? []
+    }
+
+    /// Core's rule: a sign-in that's someone's is theirs alone; the rest is owners' and admins'.
+    static func canFix(_ need: PartNeed, me: String?, role: String?) -> Bool {
+        if need.action == "auth", let person = need.part._for { return person == me }
+        return ["owner", "admin"].contains(role ?? "")
+    }
+
+    func load(_ api: API, ws: String) async {
+        do {
+            machines = try await BoardV1(api).health(all: true, in: ws).sorted { $0.machine < $1.machine }
+            failure = nil
+        } catch {
+            failure = LoadFailure(error)
+        }
+        loadedOnce = true
+    }
+
+    /// Fixes these (one or all), then follows each job until it's done. A sign-in's job answers with
+    /// the page to open (`open`).
+    func fix(_ needs: [PartNeed], api: API, ws: String, open: @escaping (URL) -> Void) async {
+        guard !needs.isEmpty else { return }
+        for n in needs { progress[n.id] = FixProgress(words: Self.doing(n.action), running: true) }
+        do {
+            let items = needs.flatMap { n in n.actions.map { (machine: n.machine, part: n.part.id, action: $0) } }
+            let jobs = try await BoardV1(api).fix(items, in: ws)
+            await withTaskGroup(of: Void.self) { group in
+                for job in jobs {
+                    let key = "\(job.machine)/\(job.part)"
+                    group.addTask { await self.follow(job.job, key: key, api: api, ws: ws, open: open) }
+                }
+            }
+            await load(api, ws: ws)
+        } catch {
+            let words = LoadFailure(error).message
+            for n in needs { progress[n.id] = FixProgress(words: words, running: false, failed: true) }
+        }
+    }
+
+    /// A fix's job, every 2 s for up to 5 min, until it's done, failed or cancelled.
+    private func follow(_ job: String, key: String, api: API, ws: String, open: @escaping (URL) -> Void) async {
+        let v1 = BoardV1(api)
+        for _ in 0..<150 {
+            guard let j = try? await v1.job(job, in: ws) else { try? await Task.sleep(for: .seconds(2)); continue }
+            switch j.status {
+            case "done":
+                if let link = j.result?.additionalProperties.value["url"] as? String, let url = URL(string: link) {
+                    open(url)
+                    progress[key] = FixProgress(words: "Finish signing in, in the page that opened", running: false)
+                } else {
+                    progress[key] = FixProgress(words: j.message ?? "Done", running: false)
+                }
+                return
+            case "failed", "cancelled":
+                progress[key] = FixProgress(words: j.message ?? "It didn't work", running: false, failed: true)
+                return
+            default:
+                if let words = j.message, !words.isEmpty { progress[key]?.words = words }
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+        progress[key] = FixProgress(words: "Still going: check back soon", running: false)
+    }
+
+    /// Asks every machine to look again, then reloads once they've had a moment.
+    func check(api: API, ws: String) async {
+        checking = true
+        defer { checking = false }
+        _ = try? await BoardV1(api).checkHealth(in: ws)
+        try? await Task.sleep(for: .seconds(8))
+        await load(api, ws: ws)
+    }
+
+    static func doing(_ action: String) -> String {
+        switch action {
+        case "update": "Updating…"
+        case "auth": "Getting the sign-in page…"
+        case "restart": "Restarting…"
+        default: "Working…"
+        }
+    }
+
+    /// "2.1.2 → 2.1.4", "2d8a17f → 88ae50f, then a restart", or the part's own words
+    static func line(_ p: BoardV1.Part, action: String) -> String {
+        let then = action == "update" && (p.needs ?? []).contains("restart") ? ", then a restart" : ""
+        if action == "update", let v = p.version, let latest = p.latest, v != latest { return "\(v) → \(latest)\(then)" }
+        if let why = p.why, !why.isEmpty { return why }
+        switch action {
+        case "auth": return p._for.map { "Needs @\($0) to sign in" } ?? "Needs a sign-in"
+        case "restart": return "Needs a restart"
+        default: return "Out of date"
+        }
+    }
+
+    static func icon(_ kind: String) -> String {
+        switch kind {
+        case "node": "cpu"
+        case "client": "terminal"
+        case "extension": "puzzlepiece.extension"
+        case "mcp": "server.rack"
+        default: "shippingbox"
+        }
+    }
+
+    static func kindTitle(_ kind: String) -> String {
+        switch kind {
+        case "node": "Node"
+        case "client": "Clients"
+        case "extension": "Extensions"
+        case "mcp": "MCP servers"
+        default: kind.capitalized
+        }
+    }
+}
+
+/// What needs looking after across the machines, at the top of Machines: a row each with its fix,
+/// and Fix all for everything that's yours to do. All good: when they last checked, and Check now.
+struct UpkeepSection: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
+
+    private var upkeep: UpkeepModel { model.upkeep }
+    private var mine: [PartNeed] {
+        upkeep.needs.filter { UpkeepModel.canFix($0, me: model.me?.handle, role: model.workspaceRole) && upkeep.progress[$0.id]?.running != true }
+    }
+
+    var body: some View {
+        Section {
+            if upkeep.needs.isEmpty {
+                if let failure = upkeep.failure, !upkeep.loadedOnce || upkeep.machines.isEmpty {
+                    Label(failure.message, systemImage: failure.icon).foregroundStyle(.secondary)
+                } else if upkeep.loadedOnce {
+                    HStack {
+                        Label(upkeep.machines.isEmpty ? "No machine has reported its parts yet" : "Everything's up to date",
+                              systemImage: upkeep.machines.isEmpty ? "clock" : "checkmark.circle.fill")
+                            .foregroundStyle(upkeep.machines.isEmpty ? Color.secondary : Tone.done)
+                        Spacer()
+                        checkButton
+                    }
+                } else {
+                    LoadingRow()
+                }
+            }
+            ForEach(upkeep.needs) { need in UpkeepRow(need: need) }
+        } header: {
+            HStack {
+                Text("Updates and sign-ins")
+                Spacer()
+                if mine.count > 1 {
+                    Button("Fix all \(mine.count)") { fix(mine) }
+                        .font(.subheadline.weight(.semibold)).textCase(nil)
+                        .hoverTarget()
+                        .accessibilityIdentifier("upkeep-fix-all")
+                }
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                if let (api, ws) = await session() { await upkeep.load(api, ws: ws) }
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
+    }
+
+    private var checkButton: some View {
+        Button {
+            Task { if let (api, ws) = await session() { await upkeep.check(api: api, ws: ws) } }
+        } label: {
+            if upkeep.checking { ProgressView().controlSize(.small) } else { Text("Check now") }
+        }
+        .buttonStyle(.borderless)
+        .disabled(upkeep.checking)
+        .hoverTarget()
+    }
+
+    private func fix(_ needs: [PartNeed]) {
+        Task {
+            guard let (api, ws) = await session() else { return }
+            await upkeep.fix(needs, api: api, ws: ws) { url in openURL(url) }
+        }
+    }
+
+    private func session() async -> (API, String)? {
+        guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else { return nil }
+        return (api, ws)
+    }
+}
+
+/// One part that needs something: what and where, why, and its fix (or whose it is).
+struct UpkeepRow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
+    let need: PartNeed
+
+    var body: some View {
+        let progress = model.upkeep.progress[need.id]
+        let mayFix = UpkeepModel.canFix(need, me: model.me?.handle, role: model.workspaceRole)
+        HStack(spacing: Space.m) {
+            Image(systemName: UpkeepModel.icon(need.part.kind)).font(.body).foregroundStyle(.secondary)
+                .frame(width: 28)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(need.title).font(.body.weight(.semibold)).lineLimit(1)
+                Text(progress?.words ?? "\(need.machine) · \(UpkeepModel.line(need.part, action: need.action))")
+                    .font(.subheadline)
+                    .foregroundStyle(progress?.failed == true ? Tone.needsYou : Color.secondary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: Space.s)
+            if progress?.running == true {
+                ProgressView().controlSize(.small).accessibilityLabel(progress?.words ?? "Working")
+            } else if mayFix {
+                Button(need.verb) { fix() }
+                    .buttonStyle(.bordered).controlSize(.small)
+                    .hoverTarget()
+                    .accessibilityIdentifier("upkeep-\(need.action)-\(need.part.id)")
+            } else if let person = need.part._for, need.action == "auth" {
+                Text("@\(person)'s").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, Space.xs)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func fix() {
+        Task {
+            guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else { return }
+            await model.upkeep.fix([need], api: api, ws: ws) { url in openURL(url) }
+        }
+    }
+}
+
+/// Everything one machine runs, by kind: the node, clients, extensions and MCP servers, each with
+/// its version and how it's doing (MB-32).
+struct MachinePartsList: View {
+    @Environment(AppModel.self) private var model
+    let machine: String
+
+    var body: some View {
+        let parts = model.upkeep.parts(on: machine)
+        if parts.isEmpty {
+            Text(model.upkeep.loadedOnce ? "\(machine) hasn't reported what it runs yet." : "Loading…")
+                .foregroundStyle(.secondary)
+        }
+        ForEach(["node", "client", "extension", "mcp"], id: \.self) { kind in
+            let some = parts.filter { $0.kind == kind && $0.parent == nil }
+            if !some.isEmpty {
+                Section(UpkeepModel.kindTitle(kind)) {
+                    ForEach(some, id: \.id) { p in
+                        PartRow(part: p)
+                        ForEach(parts.filter { $0.parent == p.id }, id: \.id) { PartRow(part: $0).padding(.leading, Space.xl) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One part: its name and version, and its state in the board's colours (failing red, needing
+/// something warm, fine quiet).
+struct PartRow: View {
+    let part: BoardV1.Part
+
+    var body: some View {
+        HStack(spacing: Space.m) {
+            Image(systemName: UpkeepModel.icon(part.kind)).foregroundStyle(.secondary).frame(width: 24)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(part.name ?? part.id).font(.body).lineLimit(1)
+                if let line = detail { Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+            }
+            Spacer(minLength: Space.s)
+            Text(status.words).font(.caption.weight(.semibold)).foregroundStyle(status.tone)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var detail: String? {
+        var bits: [String] = []
+        if let v = part.version { bits.append(v) }
+        if let why = part.why, !why.isEmpty { bits.append(why) }
+        return bits.isEmpty ? nil : bits.joined(separator: " · ")
+    }
+
+    private var status: (words: String, tone: Color) {
+        if part.state == "failing" { return ("Failing", Tone.needsYou) }
+        if let first = part.needs?.first {
+            return (first == "update" ? "Update" : first == "auth" ? "Sign in" : "Restart", Tone.warm)
+        }
+        switch part.state {
+        case "stopped": return ("Stopped", .secondary)
+        case "unknown": return ("Unknown", .secondary)
+        default: return ("OK", Tone.done)
+        }
+    }
+}
