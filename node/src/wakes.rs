@@ -96,6 +96,9 @@ pub struct Allow {
     /// The tools sessions here may use without asking; the board's own when unset.
     #[serde(default)]
     pub allowed_tools: Option<Vec<String>>,
+    /// The extensions this machine allows, behaviours among them (the Python node's list too).
+    #[serde(default)]
+    pub extensions: Vec<String>,
     #[serde(skip)]
     file: PathBuf,
 }
@@ -242,6 +245,10 @@ pub struct Wake {
     pub session_id: String,
     pub resume: bool,
     pub prompt: String,
+    /// The behaviours core has switched on for the agent (MB-93), added to the prompt by the node.
+    pub behaviors: Vec<String>,
+    /// Folders the session may read: behaviours' files (`--add-dir`).
+    pub add_dirs: Vec<PathBuf>,
 }
 
 pub fn valid_uuid(s: &str) -> bool {
@@ -315,6 +322,11 @@ pub fn parse_wake(p: &Value) -> Result<Wake, String> {
         other => return Err(format!("session how {other:?}: new or resume")),
     };
     let prompt = str_field(p, "prompt").filter(|t| !t.trim().is_empty()).ok_or("no prompt")?.to_string();
+    let behaviors: Vec<String> = match p.get("behaviors") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+        Some(_) => return Err("behaviors: a list of extension ids".into()),
+    };
     Ok(Wake {
         run_id,
         handle,
@@ -328,6 +340,8 @@ pub fn parse_wake(p: &Value) -> Result<Wake, String> {
         session_id,
         resume,
         prompt,
+        behaviors,
+        add_dirs: Vec::new(),
     })
 }
 
@@ -458,6 +472,10 @@ pub fn argv(claude: &Path, wake: &Wake, mcp_file: &Path, strict: bool) -> Vec<St
     }
     a.push("--mcp-config".into());
     a.push(mcp_file.to_string_lossy().into_owned());
+    for d in &wake.add_dirs {
+        // one argument each: --add-dir takes several values and would swallow what follows
+        a.push(format!("--add-dir={}", d.display()));
+    }
     a.push(if wake.resume { "--resume" } else { "--session-id" }.into());
     a.push(wake.session_id.clone());
     if let Some(m) = &wake.model {
@@ -526,6 +544,8 @@ pub struct Options {
     pub relay: Relay,
     /// Where MCP configs and the runs file go.
     pub state_dir: PathBuf,
+    /// Where extensions are installed: behaviours are read from there (agent.toml's `extensions_dir`).
+    pub extensions_dir: PathBuf,
     pub poll: Duration,
 }
 
@@ -636,6 +656,19 @@ impl Waker {
         let folder = allow.check_folder(&wake.folder)?;
         allow.check_client(&wake.client)?;
         allow.apply_to(&mut wake)?;
+        // behaviours (MB-93): core says which, the node adds those it has and allows
+        let added = crate::behaviors::add(
+            &wake.prompt,
+            &wake.behaviors,
+            &wake.client,
+            &self.opts.extensions_dir,
+            &allow.extensions,
+        );
+        if !added.missing.is_empty() {
+            warn!("agent.wake: @{} asked for behaviours this node lacks: {}", wake.handle, added.missing.join(", "));
+        }
+        wake.prompt = added.prompt;
+        wake.add_dirs = added.folders;
         let claude = self.opts.claude.clone().or_else(find_claude).ok_or("claude isn't installed on this machine")?;
         let given = expand(&wake.folder);
         let (token, local) = self.opts.board.find(&wake.handle, &[given.as_path(), folder.as_path()]);
@@ -976,6 +1009,24 @@ mod tests {
         let a = argv(Path::new("claude"), &w, Path::new("/m.json"), false);
         assert!(a.contains(&"--allowedTools=mcp__message-board,Read".to_string()));
         assert!(a.windows(2).any(|p| p[0] == "--resume" && p[1] == w.session_id));
+        // a behaviour's files: one argument each, so --add-dir can't take in the flags after it
+        w.add_dirs = vec![PathBuf::from("/x/ext/youtube/0.1.0")];
+        let a = argv(Path::new("claude"), &w, Path::new("/m.json"), false);
+        let at = a.iter().position(|x| x == "--add-dir=/x/ext/youtube/0.1.0").unwrap();
+        assert_eq!(a[at + 1], "--resume");
+    }
+
+    #[test]
+    fn a_wake_carries_its_behaviours() {
+        assert!(parse_wake(&wake_params()).unwrap().behaviors.is_empty());
+        let w = parse_wake(&with("behaviors", json!(["karpathy", 3, "youtube"]))).unwrap();
+        assert_eq!(w.behaviors, vec!["karpathy", "youtube"]);
+        assert!(parse_wake(&with("behaviors", json!("karpathy"))).unwrap_err().contains("behaviors"));
+        // the allowlist's extensions are read beside its folders and clients
+        let d = scratch("ext");
+        let file = d.join("allow.toml");
+        std::fs::write(&file, "folders = [\"/tmp\"]\nclients = [\"claude\"]\nextensions = [\"karpathy\"]\n").unwrap();
+        assert_eq!(Allow::load(&file).unwrap().extensions, vec!["karpathy"]);
     }
 
     #[test]

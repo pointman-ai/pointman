@@ -116,6 +116,22 @@ fn read_token(path: &Path) -> Result<String> {
     Ok(t.trim().to_string())
 }
 
+/// Where extensions are installed: agent.toml's `extensions_dir` (as config.py), else
+/// `~/.local/share/message-board/extensions`. The config named by `--config`, else the default one.
+pub fn extensions_dir(config: Option<&Path>) -> PathBuf {
+    #[derive(Deserialize)]
+    struct Dir {
+        extensions_dir: Option<String>,
+    }
+    let path = config.map(expand).unwrap_or_else(default_config_path);
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| toml::from_str::<Dir>(&t).ok())
+        .and_then(|d| d.extensions_dir)
+        .map(|d| expand(Path::new(&d)))
+        .unwrap_or_else(crate::behaviors::default_dir)
+}
+
 /// `https://core` -> `wss://core/v1/stream` (and http -> ws).
 pub fn stream_url(server: &str) -> Result<String> {
     let s = server.trim().trim_end_matches('/');

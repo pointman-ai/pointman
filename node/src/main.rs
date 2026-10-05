@@ -1,6 +1,7 @@
 //! mb-node: the Message Board node. One stream to core (docs/dev/stream.md), the jobs core sends
 //! it, and a local socket that carries the machine's sessions' MCP calls up that stream.
 
+mod behaviors;
 mod bench;
 mod config;
 mod jobs;
@@ -196,6 +197,7 @@ fn main() -> Result<()> {
 }
 
 async fn run(a: RunArgs) -> Result<()> {
+    let extensions_dir = config::extensions_dir(a.config.as_deref());
     let cfg = config::load(&config::Overrides {
         config: a.config,
         server: a.server,
@@ -251,6 +253,7 @@ async fn run(a: RunArgs) -> Result<()> {
             },
             relay: wakes::Relay { exe: std::env::current_exe()?, socket: socket_path.clone(), machine },
             state_dir: socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home),
+            extensions_dir,
             poll: Duration::from_millis(a.wake_poll_ms.max(50)),
         },
         sessions.clone(),
