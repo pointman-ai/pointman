@@ -157,8 +157,30 @@ def cadence_sprint(conn, workspace_id: int, team: str | None, name: str) -> int 
     s = cad.sprint(n)
     return conn.execute("""INSERT INTO sprints (workspace_id, team, name, start, finish, created_at)
                            VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, team, name) DO UPDATE SET
-                           start = excluded.start RETURNING id""",
+                           start = excluded.start, finish = excluded.finish RETURNING id""",
                         (workspace_id, team, s["name"], s["start"], s["end"], db.now())).fetchone()[0]
+
+
+def redate_sprints(conn, workspace_id: int, team: str, spec: dict | None) -> list[str]:
+    """A team's cadence changed (the workspace file): each sprint it made moves to its dates under the
+    new one, so with 1-week sprints from 5 Oct "Sprint 1" ends 11 Oct and "Sprint 2" is 12-18 Oct
+    (cairn, thread 2800 [2840]). Sprints named otherwise (a mirror's) stay as they are, and items keep
+    their sprint. Returns the names that moved."""
+    table = (spec or {}).get("sprints")
+    if not table:
+        return []
+    cad = syntax.Cadence.from_table(table)
+    moved = []
+    for r in conn.execute("SELECT id, name, start, finish FROM sprints WHERE workspace_id = ? AND team = ? "
+                          "ORDER BY id", (workspace_id, team)).fetchall():
+        n = cad.number_in(r["name"])
+        if n is None:
+            continue
+        s = cad.sprint(n)
+        if (r["start"], r["finish"]) != (s["start"], s["end"]):
+            conn.execute("UPDATE sprints SET start = ?, finish = ? WHERE id = ?", (s["start"], s["end"], r["id"]))
+            moved.append(r["name"])
+    return moved
 
 
 def _file(data: dict) -> syntax.ProjectFile:
@@ -655,6 +677,8 @@ def apply_workspace(conn, workspace_id: int, text: str, by: int | None, revision
                             ON CONFLICT (workspace_id, slug) DO UPDATE SET spec = excluded.spec""",
                          (workspace_id, slug, json.dumps(spec)))
         ops.append({"op": "team.remove" if spec is None else "team.set", "slug": slug})
+        if spec is not None and (moved := redate_sprints(conn, workspace_id, slug, spec)):
+            ops.append({"op": "sprints.redate", "slug": slug, "sprints": moved})
     run = _Apply(conn, {"id": None, "workspace_id": workspace_id, "ref": "workspace"}, by, index)
     made = {}
     for op in ini_ops:

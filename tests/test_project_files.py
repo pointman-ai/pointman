@@ -233,6 +233,21 @@ def test_the_workspace_file_sets_teams_kinds_and_initiatives(env):  # noqa: F811
     assert c.get(f"{BASE}/sprints", params={"team": "mb"}, headers=james).json() == [
         {"id": "sprint_1", "team": "mb", "name": "Sprint 2", "start": "2026-10-19", "finish": "2026-11-01"}]
     assert put(c, james, project.replace("Sprint 2", "Sprint two")).status_code == 422
+    # a new cadence re-dates the sprints it made (cairn, thread 2800 [2840]); a sprint named otherwise stays
+    conn = db.connect(env["data"] / "board.db")
+    conn.execute("INSERT INTO sprints (workspace_id, team, name, start, finish, created_at) "
+                 "VALUES (1, 'mb', 'Launch week', '2026-10-20', '2026-10-24', 0)")
+    weekly = c.get(f"{BASE}/projects.toml", headers=james).json()
+    r = put_ws(c, james, weekly["text"].replace('length = "2w"', 'length = "1w"'), revision=weekly["revision"])
+    assert r.status_code == 200, r.text
+    assert {"op": "sprints.redate", "slug": "mb", "sprints": ["Sprint 2"]} in r.json()["operations"]
+    sprints = {s["name"]: (s["start"], s["finish"]) for s in c.get(f"{BASE}/sprints", params={"team": "mb"},
+                                                                   headers=james).json()}
+    assert sprints == {"Sprint 2": ("2026-10-12", "2026-10-18"), "Launch week": ("2026-10-20", "2026-10-24")}
+    assert c.get(f"{BASE}/items/MB-2", headers=james).json()["sprint"] == "Sprint 2"
+    r = put_ws(c, james, r.json()["text"], revision=r.json()["revision"])         # again: nothing moves
+    assert not [o for o in r.json()["operations"] if o["op"] == "sprints.redate"]
+    out["revision"] = r.json()["revision"]                                         # what follows builds on it
 
     rev = out["revision"]
     # a kind can't lose a state an item is in, or go while items use it
