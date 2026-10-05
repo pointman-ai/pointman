@@ -586,7 +586,7 @@ struct Composer: View {
                 .accessibilityLabel("Send")
             }
             .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(LookSurface(), in: RoundedRectangle(cornerRadius: 10, style: .continuous))   // on the theme, not grey (MB-193)
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(focused ? Color.accentColor.opacity(0.6) : Color.secondary.opacity(0.25)))
         }

@@ -74,3 +74,48 @@ extension View {
             .background { PaneBackdrop(style: style).ignoresSafeArea() }
     }
 }
+
+// A list's picked row on the theme (MB-193; James, 649 [2949], [2951]): AppKit drew it as an opaque
+// grey slab over the sky whenever the list didn't have the keys (and in the accent when it did). The
+// list keeps its selection, its keys and VoiceOver's "selected"; only the drawing is ours: a tint of
+// the theme's highlight with the sky showing through, as the iPad marks the open row.
+
+extension View {
+    /// A row of a list with a selection: tagged `tag`, and picked out while it's the one `selection` holds.
+    func themedRow<T: Hashable>(_ tag: T, selection: T?) -> some View {
+        self.tag(tag).listRowBackground(PickedRowBackground(picked: tag == selection))
+    }
+}
+
+private struct PickedRowBackground: View {
+    let picked: Bool
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+            .fill(picked ? Tone.highlight.opacity(Fill.chip) : .clear)
+            .padding(.horizontal, 10)            // where AppKit drew its own
+            .background(SystemSelectionOff())
+    }
+}
+
+/// Turns off the selection AppKit draws for the list this is in; SwiftUI's List is an NSTableView.
+private struct SystemSelectionOff: NSViewRepresentable {
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ probe: Probe, context: Context) { probe.turnOff() }
+
+    final class Probe: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            turnOff()
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }   // clicks go to the row
+
+        func turnOff() {
+            var view = superview
+            while let v = view, !(v is NSTableView) { view = v.superview }
+            guard let table = view as? NSTableView, table.selectionHighlightStyle != .none else { return }
+            table.selectionHighlightStyle = .none
+        }
+    }
+}

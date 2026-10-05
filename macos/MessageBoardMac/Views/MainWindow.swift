@@ -268,21 +268,21 @@ struct Sidebar: View {
         @Bindable var nav = nav
         List(selection: $nav.sidebar) {
             Label("Today", systemImage: "sun.horizon")
-                .tag(SidebarItem.today)
+                .themedRow(SidebarItem.today, selection: nav.sidebar)
             HStack {                              // red: it's waiting on you
                 Label("Needs you", systemImage: "hand.point.up.left")
                 Spacer(minLength: 4)
                 if model.needsYou > 0 { CountBadge(text: "\(model.needsYou)", tone: Tone.needsYou, label: "\(model.needsYou) waiting on you") }
             }
-            .tag(SidebarItem.needsYou)
+            .themedRow(SidebarItem.needsYou, selection: nav.sidebar)
             HStack {
                 Label("Inbox", systemImage: "tray")
                 Spacer(minLength: 4)
                 if model.inboxUnread > 0 { CountBadge(text: "\(model.inboxUnread)") }
             }
-            .tag(SidebarItem.inbox)
+            .themedRow(SidebarItem.inbox, selection: nav.sidebar)
             Label("Telemetry", systemImage: "chart.bar.xaxis")
-                .tag(SidebarItem.usage)
+                .themedRow(SidebarItem.usage, selection: nav.sidebar)
             HStack {                              // red while something's wrong with a machine
                 Label("Machines", systemImage: "desktopcomputer")
                 Spacer(minLength: 4)
@@ -291,14 +291,14 @@ struct Sidebar: View {
                                label: "\(model.machinesBadge) problem\(model.machinesBadge == 1 ? "" : "s")")
                 }
             }
-            .tag(SidebarItem.machines)
+            .themedRow(SidebarItem.machines, selection: nav.sidebar)
             if !model.projects.projects.isEmpty {
                 Section("Projects") {
                     Label("Roadmap", systemImage: "chart.bar.doc.horizontal")     // every project's plan (MB-81)
-                        .tag(SidebarItem.roadmap)
+                        .themedRow(SidebarItem.roadmap, selection: nav.sidebar)
                     ForEach(model.projects.projects, id: \.id) { p in
                         Label { Text(p.title) } icon: { ProjectKey(key: p.ref ?? "?", size: 18) }
-                            .tag(SidebarItem.project(p.ref ?? p.id))
+                            .themedRow(SidebarItem.project(p.ref ?? p.id), selection: nav.sidebar)
                     }
                 }
             }
@@ -307,12 +307,12 @@ struct Sidebar: View {
                     LoadFailedRow(failure: error) { await model.refreshBoard() }
                 }
                 ForEach(channels) { c in
-                    SidebarChannelRow(channel: c).tag(SidebarItem.channel(c.id))
+                    SidebarChannelRow(channel: c).themedRow(SidebarItem.channel(c.id), selection: nav.sidebar)
                 }
             }
             Section("Direct messages") {
                 ForEach(dms) { c in
-                    SidebarChannelRow(channel: c).tag(SidebarItem.channel(c.id))
+                    SidebarChannelRow(channel: c).themedRow(SidebarItem.channel(c.id), selection: nav.sidebar)
                 }
             }
         }

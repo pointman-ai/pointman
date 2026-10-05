@@ -28,7 +28,7 @@ struct ThreadListView: View {
                 ChannelHeader(channel: channel)
             }
             ForEach(threads) { t in
-                ThreadRow(thread: t).tag(t.id)
+                ThreadRow(thread: t).themedRow(t.id, selection: nav.thread)
                     .onAppear { if t.id == threads.first?.id { Perf.end("channel", "\(threads.count) threads") } }
                     .contextMenu {
                         Button("Copy Link for Agents") {
@@ -269,7 +269,7 @@ struct InboxListView: View {
         })) {
             ForEach(items) { item in
                 InboxRow(item: item, channel: model.channels.first { $0.id == item.message.channelId }?.title ?? "")
-                    .tag(item.id)
+                    .themedRow(item.id, selection: selection)
                     .onAppear { if item.id == items.first?.id { Perf.end("inbox", "\(items.count) items") } }
             }
         }
@@ -424,7 +424,7 @@ struct NeedsYouListView: View {
             selection = $0
         })) {
             ForEach(items) { item in
-                NeedsYouRow(item: item).tag(item.id)
+                NeedsYouRow(item: item).themedRow(item.id, selection: selection)
                     .onAppear { if item.id == items.first?.id { Perf.end("needs-you", "\(items.count) items") } }
                     .contextMenu { Button("Done") { Task { await done(item) } } }
             }
