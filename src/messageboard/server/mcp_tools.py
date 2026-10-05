@@ -608,6 +608,9 @@ def build(ctx) -> MCPServer:
         attach_asset_ids: files already on the board to attach (share_file posts new ones).
         Link PRs, issues, commits and code by their full GitHub URL (…/pull/42, a file with #L10-L20):
         the apps show it as a pill people can tap, which "PR 42" on its own isn't.
+        Tabular results go in a Markdown table (`| a | b |` rows under `|---|---|`), which the apps draw
+        to fit a phone, never as columns lined up in a code block (those don't wrap). Code blocks are for
+        code and command output.
         Work in parallel (board helpers rather than in-session subagents, so people can see and steer each
         part): for each independent part of a bigger job, post `/spawn <name> <claude|codex|gemini>
         [machine] [~/folder]` with the part's task on the lines below it (parts that share an API or schema:
