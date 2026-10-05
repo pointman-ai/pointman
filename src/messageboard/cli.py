@@ -19,6 +19,7 @@ import logging
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import time
@@ -542,10 +543,110 @@ def cmd_ext(args) -> None:
         raise SystemExit(f"mb ext add: {e}") from None
 
 
+SOURCES = Path("~/.local/share/message-board/sources").expanduser()   # where `mb node add` puts what it fetches
+EXT_ID = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
+GITHUB = re.compile(r"^(?:https://github\.com/|git@github\.com:)?([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
+
+
+def _clone(owner: str, repo: str) -> Path:
+    """A GitHub repo in SOURCES, cloned (or brought up to date) by you, at your machine, with your own
+    access: the owner's way in (thread 2484 [2512]); the node itself never fetches from outside."""
+    dest = SOURCES / repo
+    if (dest / ".git").exists():
+        r = subprocess.run(["git", "-C", str(dest), "pull", "--ff-only", "-q"], capture_output=True, text=True)
+    else:
+        SOURCES.mkdir(parents=True, exist_ok=True)
+        gh = shutil.which("gh")
+        argv = [gh, "repo", "clone", f"{owner}/{repo}", str(dest), "--", "-q"] if gh else \
+            ["git", "clone", "-q", f"https://github.com/{owner}/{repo}.git", str(dest)]
+        r = subprocess.run(argv, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit(f"mb node add: couldn't get {owner}/{repo}: {(r.stderr or r.stdout).strip()}")
+    return dest
+
+
+def _from_core(name: str) -> Path | None:
+    """An extension from core's catalogue, as core's package (its hash checked), unpacked in SOURCES;
+    None if core doesn't have it."""
+    import hashlib
+    import io
+    import tarfile
+
+    import httpx
+
+    from .agent import config
+    cfg = config.load()
+    try:
+        r = httpx.get(f"{cfg.server.rstrip('/')}/v1/extensions/{name}/package",
+                      headers={"Authorization": f"Bearer {cfg.token}"}, timeout=60, follow_redirects=True)
+    except httpx.HTTPError as e:
+        raise SystemExit(f"mb node add: couldn't reach core: {e}") from None
+    if r.status_code == 404:
+        return None
+    if r.status_code != 200 or hashlib.sha256(r.content).hexdigest() != r.headers.get("X-MB-SHA256"):
+        raise SystemExit(f"mb node add: core's package for {name} didn't check out ({r.status_code})")
+    dest = SOURCES / "core" / f"{name}-{r.headers.get('X-MB-Version', 'latest')}"
+    shutil.rmtree(dest, ignore_errors=True)
+    dest.mkdir(parents=True)
+    with tarfile.open(fileobj=io.BytesIO(r.content), mode="r:gz") as tar:
+        tar.extractall(dest, filter="data")
+    return dest
+
+
+def cmd_core(args) -> None:
+    """`mb core ext`: what's left under `mb core` once its other verbs went to their old commands (main)."""
+    raise SystemExit("mb core ext: core's catalogue of extensions comes with MB-37; for now, `mb node add` "
+                     "on the machine")
+
+
+def cmd_node_add(args) -> None:
+    """`mb node add <name | owner/repo | folder>` (MB-113; James, thread 2255 [2737]): a folder you have is
+    used as it is; owner/repo (or its GitHub URL) is cloned by you into SOURCES; a bare name comes from
+    core's catalogue, else pointman-ai/mb-<name> (the repo naming). Then it's installed, allowed and
+    started on this machine's node."""
+    from .agent import config
+    from .agent.config import STATE_DIR
+    from .agent.extensions import add_local
+    from .extensions.host import ExtensionError
+    from .extensions.manifest import ManifestError
+
+    source = args.source
+    path = Path(source).expanduser()
+    if path.is_dir():
+        folder = path
+    elif m := GITHUB.match(source):
+        folder = _clone(m.group(1), m.group(2))
+    elif EXT_ID.match(source):
+        folder = _from_core(source) or _clone("pointman-ai", f"mb-{source}")
+    else:
+        raise SystemExit(f"mb node add: {source} isn't a folder, an owner/repo or an extension's name")
+    try:
+        print(add_local(folder, config.load(), STATE_DIR))
+    except (ManifestError, ExtensionError, OSError) as e:
+        raise SystemExit(f"mb node add: {e}") from None
+
+
 def cmd_node(args) -> None:
     """This machine's node: `mb node update` installs the node core serves over this one (MB-107), then
     restarts it; `mb node restart` only restarts it. Its service starts it again (launchd on a Mac,
-    systemd elsewhere), and woken runs carry on through it."""
+    systemd elsewhere), and woken runs carry on through it. `add`, `remove` and `list` are its extensions."""
+    if args.action == "add":
+        return cmd_node_add(args)
+    if args.action in ("remove", "list"):
+        from .agent import config
+        from .agent.config import STATE_DIR
+        from .agent.extensions import installed_list, remove_local
+        cfg = config.load()
+        if args.action == "remove":
+            print(remove_local(args.name, cfg, STATE_DIR))
+            return
+        rows = installed_list(cfg, STATE_DIR)
+        for r in rows:
+            state = "on" if r["on"] else "off" if r["allowed"] else "not allowed"
+            print(f"  {r['id']:<14} {r['version']:<10} {r['kind']:<9} {state}")
+        if not rows:
+            print("  nothing added yet: mb node add <name | owner/repo | folder>")
+        return
     if args.action == "update":
         from .agent import config
         from .agent.client import Client
@@ -1136,7 +1237,31 @@ def cmd_launchd(args) -> None:
 # ---------------------------------------------------------------- main
 
 
+# MB-113 (James, thread 2255 [2789]): nouns first. `mb node …` is this machine's node, `mb core …` the
+# server; these verbs are the old commands under their new home, and the old names keep working.
+NEW_HOMES = {
+    "node": {"agents": (["wake"], "agents this node wakes when mentioned: add, list, remove, grant, revoke"),
+             "status": (["status"], "connected?, its agents and runs, the queue"),
+             "setup": (["agent", "init"], "first run: write agent.toml"),
+             "run": (["agent", "run"], "the node itself, in the foreground (launchd and systemd run this)")},
+    "core": {"serve": (["serve"], "run the server"),
+             "token": (["token"], "access tokens: create, list, revoke"),
+             "backup": (["backup"], "snapshot the database into the bucket"),
+             "db": (["db"], "the database"),
+             "storage": (["storage"], "blob storage: stats, verify, push-s3"),
+             "setup-local": (["setup-local"], "one-time setup with the server on this Mac")},
+}
+OLD_NAMES = {"wake": "mb node agents", "status": "mb node status", "serve": "mb core serve", "token": "mb core token",
+             "backup": "mb core backup", "db": "mb core db", "storage": "mb core storage",
+             "setup-local": "mb core setup-local", "ext": "mb node add"}
+
+
 def main(argv: list[str] | None = None) -> None:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if len(argv) >= 2 and argv[0] in NEW_HOMES and argv[1] in NEW_HOMES[argv[0]]:
+        argv = NEW_HOMES[argv[0]][argv[1]][0] + argv[2:]          # the old command, under its new name
+    elif argv and argv[0] in OLD_NAMES and sys.stderr.isatty():
+        print(f"(`mb {argv[0]}` is now `{OLD_NAMES[argv[0]]}`; the old name keeps working)", file=sys.stderr)
     p = argparse.ArgumentParser(prog="mb", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="command", required=True)
 
@@ -1252,17 +1377,31 @@ def main(argv: list[str] | None = None) -> None:
     pj.add_argument("--server", help="core's URL (default $MB_SERVER, else this machine's agent.toml)")
     pj.set_defaults(func=cmd_projects)
 
-    ex = sub.add_parser("ext", help="extensions on this machine's node, added by you here")
+    ex = sub.add_parser("ext", help="(old name: mb node add)")
     exsub = ex.add_subparsers(dest="action", required=True)
     ea = exsub.add_parser("add", help="install an extension from a folder you have (a clone) and allow it here")
     ea.add_argument("folder", help="the folder with its extension.toml")
     ex.set_defaults(func=cmd_ext)
 
-    no = sub.add_parser("node", help="this machine's node")
+    no = sub.add_parser("node", help="this machine's node: its extensions, agents, updates (mb node --help)")
     nosub = no.add_subparsers(dest="action", required=True)
+    na = nosub.add_parser("add", help="install an extension or behaviour here, allow it and start it")
+    na.add_argument("source", help="a name (core's catalogue, else pointman-ai/mb-<name>), owner/repo, or a folder")
+    nr = nosub.add_parser("remove", help="stop an extension and take it off this node's allowlist")
+    nr.add_argument("name")
+    nosub.add_parser("list", help="what's installed here: versions, kinds, on or off")
     nosub.add_parser("update", help="install the node core runs over this one, then restart it")
     nosub.add_parser("restart", help="restart it (launchd or systemd starts it again); woken runs carry on")
+    for verb, (old, what) in NEW_HOMES["node"].items():
+        nosub.add_parser(verb, help=f"{what} (mb {' '.join(old)})", add_help=False)
     no.set_defaults(func=cmd_node)
+
+    co = sub.add_parser("core", help="the server, for its admins: serve, tokens, backups (mb core --help)")
+    cosub = co.add_subparsers(dest="action", required=True)
+    for verb, (old, what) in NEW_HOMES["core"].items():
+        cosub.add_parser(verb, help=f"{what} (mb {' '.join(old)})", add_help=False)
+    cosub.add_parser("ext", help="the workspace's catalogue of extensions (MB-37: not yet)", add_help=False)
+    co.set_defaults(func=cmd_core)
 
     va = sub.add_parser("vault", help="use a vault secret without seeing it")
     vsub = va.add_subparsers(dest="action", required=True)

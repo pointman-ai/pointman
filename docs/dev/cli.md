@@ -32,39 +32,42 @@ subcommand, wired up in `main()` with argparse.
 
 `mb --help` and `mb <command> --help` print argparse's help, and the module docstring is the short overview.
 
-## The command tree (MB-113, proposed; James reviews)
+## The command tree (MB-113; James agreed it, thread 2255 [2789])
 
 Nouns first, and three homes: `mb node` is this machine's node (what a person runs most), `mb core` is
 the server (its admins), and the rest act on the board as you. `mb node` is this one; `mb nodes` lists
-them all. Every old name keeps working as an alias that prints the new one.
+them all. Every old name keeps working; typed in a terminal, it says its new one.
 
 ```text
 mb node add <name | owner/repo | folder>   install an extension or behaviour here, allow it, start it  (was ext add)
-mb node remove <name>                      stop it and take it off this node's allowlist
-mb node list                               what's installed here: versions, health, behaviours
+mb node remove <name>                      stop it and take it off this node's allowlist (its files stay)
+mb node list                               what's installed here: versions, kinds, on or off
 mb node update | restart                   the node core runs, installed over this one | restart
-mb node agents add | list | remove         agents this node wakes when mentioned                    (was wake)
+mb node agents add|list|remove|grant|revoke   agents this node wakes, and MCP servers for their runs (was wake)
 mb node status                             connected?, its agents and runs, the queue               (was status)
-mb node setup                              first run: agent.toml, then launchd/systemd    (was agent init, setup-local, launchd)
+mb node setup                              first run: write agent.toml                              (was agent init)
 mb node run                                the node itself in the foreground; launchd runs this    (was agent run)
 
 mb core serve                              the server                                                (was serve)
-mb core ext add | list <owner/repo>        the workspace's catalogue of extensions (MB-37)
 mb core token create | list | revoke       access tokens                                            (was token)
 mb core backup | db … | storage …          upkeep                                                   (moved as they are)
+mb core setup-local                        one-time setup with the server on this Mac               (was setup-local)
+mb core ext                                the workspace's catalogue of extensions: not yet (MB-37)
 
 mb health [show | check | fix]             every node's health
 mb nodes · mb machine … · mb member … · mb pair · mb integrations
-mb post · mb push · mb sync … · mb projects … · mb channel · mb mcp
-mb vault run | store                       store: a secret from this terminal, sealed here (new)
+mb post · mb push · mb sync … · mb projects … · mb channel · mb mcp · mb vault run
 ```
 
-**`mb node add rota`** (James, thread 2255 [2737]): the name resolves to core's catalogue, else to
-`pointman-ai/mb-rota` by the repo naming (`mb-<id>`); `owner/repo` is cloned by you, at your machine
+**`mb node add rota`** (James, thread 2255 [2737]): a bare name comes from core's catalogue as core's
+package (its hash checked), else from `pointman-ai/mb-rota` by the repo naming (`mb-<id>`); `owner/repo`
+or a GitHub URL is cloned by you, with your own access, into `~/.local/share/message-board/sources/`
 (the owner's way in, [2512]: the node itself never fetches from outside); a folder is used as it is.
-The node installs, allows and starts it, then asks for what its manifest needs (credentials, MB-154):
-here at the prompt, stored with `mb vault store rota.<label>`, or as an alert in the apps with
-`/rota add`.
+The node installs, allows and starts it. Asking for what its manifest needs (credentials) is MB-154,
+next.
+
+`main()` maps each new verb to the old command (`NEW_HOMES`), so their arguments and help are the
+old ones (`mb node agents --help` is `mb wake`'s); `OLD_NAMES` is the hint.
 
 ## Where commands act
 

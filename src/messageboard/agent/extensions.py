@@ -174,6 +174,58 @@ def add_local(folder: Path, cfg: AgentConfig, state_dir: Path) -> str:
     return "\n".join(lines)
 
 
+def disallow(ext_id: str) -> bool:
+    """Take an id off the allowlist's `extensions`, keeping the rest of the file (`mb node remove`, the
+    owner at the machine). False if it wasn't there."""
+    import tomlkit
+
+    path = allow_file()
+    if not path.exists():
+        return False
+    doc = tomlkit.parse(path.read_text(encoding="utf-8"))
+    ids = doc.get("extensions")
+    if not isinstance(ids, list) or ext_id not in ids:
+        return False
+    ids.remove(ext_id)
+    path.write_text(tomlkit.dumps(doc), encoding="utf-8")
+    return True
+
+
+def remove_local(ext_id: str, cfg: AgentConfig, state_dir: Path) -> str:
+    """`mb node remove <id>`: turned off (the node stops it within 10 s) and off the allowlist, so
+    neither the owner's copy nor core's package runs here until it's added again. Its files stay, for
+    a quick add back."""
+    was_on = ext_id in wanted(cfg, state_dir)
+    _turn(state_dir, ext_id, False)
+    was_allowed = disallow(ext_id)
+    if not (was_on or was_allowed):
+        return f"{ext_id} isn't on {cfg.name}'s node"
+    if ext_id in getattr(cfg, "extensions", []):
+        return (f"{ext_id} is off and no longer allowed on {cfg.name}. agent.toml's extensions still names it: "
+                "take it out there too, then `mb node restart`")
+    return f"{ext_id} is off and no longer allowed on {cfg.name}: the node stops it within 10 s"
+
+
+def installed_list(cfg: AgentConfig, state_dir: Path) -> list[dict]:
+    """`mb node list`: what's in the extensions folder, each {id, version, kind, on, allowed}; kind is
+    behavior, mcp, process or service."""
+    base = Path(cfg.extensions_dir).expanduser()
+    on, ok, out = set(wanted(cfg, state_dir)), set(allowed()), []
+    for d in sorted(base.glob("*")) if base.is_dir() else []:
+        if not d.is_dir() or d.name.startswith("."):
+            continue
+        try:
+            m = load(find(base, d.name))
+        except Exception:  # noqa: BLE001 - a broken copy is listed, not fatal
+            out.append({"id": d.name, "version": "?", "kind": "broken", "on": False, "allowed": d.name in ok})
+            continue
+        kind = "behavior" if m.behavior is not None else "mcp" if m.mcp is not None else \
+            "process" if m.run is not None else "service"
+        out.append({"id": m.extension.id, "version": m.extension.version, "kind": kind,
+                    "on": m.extension.id in on, "allowed": m.extension.id in ok})
+    return out
+
+
 def wanted(cfg: AgentConfig, state_dir: Path) -> list[str]:
     """The extensions this node runs: agent.toml's `extensions`, plus those added from the apps
     that are still on the allowlist, less those turned off there (kept in the node's state,

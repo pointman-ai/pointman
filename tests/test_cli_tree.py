@@ -1,0 +1,71 @@
+"""The `mb` command tree (MB-113; James, thread 2255 [2789]): `mb node …` for this machine's node,
+`mb core …` for the server, the old names still working."""
+
+import pytest
+
+from messageboard import cli
+from messageboard.agent import config
+from tests.test_behaviors import node, package  # noqa: F401  (node is a fixture)
+
+
+@pytest.fixture
+def calls(monkeypatch):
+    got = []
+    for name in ("cmd_wake", "cmd_serve", "cmd_agent", "cmd_status", "cmd_token"):
+        monkeypatch.setattr(cli, name, lambda args, name=name: got.append((name, args)))
+    return got
+
+
+def test_new_homes_run_the_old_commands(calls):
+    cli.main(["node", "agents", "grant", "cairn", "spacesheep"])
+    cli.main(["core", "serve", "--port", "9999"])
+    cli.main(["node", "run", "--once"])
+    cli.main(["node", "setup", "--force"])
+    cli.main(["node", "status"])
+    cli.main(["core", "token", "list"])
+    cli.main(["wake", "list"])                                   # the old name still works
+    (wake, a), (serve, b), (agent, c), (_, d), (status, _), (token, e), (_, f) = calls
+    assert wake == "cmd_wake" and (a.action, a.handle, a.server) == ("grant", "cairn", "spacesheep")
+    assert serve == "cmd_serve" and b.port == 9999
+    assert agent == "cmd_agent" and c.action == "run" and c.once and d.action == "init" and d.force
+    assert status == "cmd_status" and token == "cmd_token" and e.action == "list" and f.action == "list"
+
+
+def test_node_add_takes_a_folder_an_owner_repo_or_a_name(node, monkeypatch, capsys):
+    monkeypatch.setattr(config, "load", lambda: node.cfg)
+    monkeypatch.setattr(config, "STATE_DIR", node.state)
+    cloned = []
+
+    def clone(owner, repo):
+        cloned.append(f"{owner}/{repo}")
+        return package(node.tmp / repo)
+    monkeypatch.setattr(cli, "_clone", clone)
+    monkeypatch.setattr(cli, "_from_core", lambda name: None)       # core's catalogue doesn't have it
+    cli.main(["node", "add", str(package(node.tmp / "mine"))])
+    assert "Karpathy rules 0.1.0 added on studio" in capsys.readouterr().out
+    cli.main(["node", "add", "jamescalam/mb-karpathy"])
+    cli.main(["node", "add", "https://github.com/jamescalam/mb-karpathy.git"])
+    cli.main(["node", "add", "karpathy"])
+    assert cloned == ["jamescalam/mb-karpathy", "jamescalam/mb-karpathy", "pointman-ai/mb-karpathy"]
+    with pytest.raises(SystemExit, match="isn't a folder"):
+        cli.main(["node", "add", "not a thing!"])
+
+
+def test_node_list_and_remove(node, monkeypatch, capsys):
+    monkeypatch.setattr(config, "load", lambda: node.cfg)
+    monkeypatch.setattr(config, "STATE_DIR", node.state)
+    cli.main(["node", "add", str(package(node.tmp / "mine"))])
+    capsys.readouterr()
+    cli.main(["node", "list"])
+    assert "karpathy" in (out := capsys.readouterr().out) and "behavior" in out and " on" in out
+    cli.main(["node", "remove", "karpathy"])
+    assert "off and no longer allowed" in capsys.readouterr().out and "karpathy" not in node.allow.read_text()
+    cli.main(["node", "list"])
+    assert "not allowed" in capsys.readouterr().out
+    cli.main(["node", "remove", "karpathy"])
+    assert "isn't on studio's node" in capsys.readouterr().out
+
+
+def test_core_ext_says_it_isnt_there_yet():
+    with pytest.raises(SystemExit, match="MB-37"):
+        cli.main(["core", "ext"])
