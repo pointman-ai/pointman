@@ -1,0 +1,138 @@
+import SwiftUI
+
+// A thread opens on its newest 50 posts, and earlier ones load as you scroll up (MB-200; cairn's plan,
+// thread 1018 [2968]). Core serves a thread's posts newest first (…/posts?order=newest), with a cursor
+// that pages back, so a long thread shows after one round trip instead of after every page. A screen
+// keeps what it has loaded: each reload asks only for the newest page and puts it after the earlier
+// posts already there. Shared with the Mac.
+
+enum ThreadPages {
+    /// Posts a thread opens on.
+    static let first = 50
+    /// Posts each scroll up brings in.
+    static let more = 50
+    /// Posts a page when paging back to reach a post (one you were sent to, the first unread, the whole
+    /// of a task card's thread): fewer round trips.
+    static let reach = 200
+
+    /// Posts and the cursor for the ones before them (nil: they start at the thread's first post).
+    struct Page: Equatable {
+        var posts: [Message]
+        var earlier: String?
+    }
+
+    /// What's loaded, with a fresh newest page: the earlier posts kept, then the page as core has it
+    /// now (edits, reactions, deletions). A page that is the whole thread replaces everything; one
+    /// that doesn't meet what's loaded (more new posts than a page since) starts again from it.
+    static func merged(_ loaded: Page, newest page: Page) -> Page {
+        guard page.earlier != nil, let start = page.posts.first?.id,
+              loaded.posts.contains(where: { $0.id >= start }) else { return page }
+        return Page(posts: loaded.posts.filter { $0.id < start } + page.posts, earlier: loaded.earlier)
+    }
+
+    /// An earlier page put before what's loaded.
+    static func prepended(_ older: Page, to loaded: [Message]) -> Page {
+        let known = Set(loaded.map(\.id))
+        return Page(posts: older.posts.filter { !known.contains($0.id) } + loaded, earlier: older.earlier)
+    }
+
+    /// What's loaded with the posts after the newest one core gave last (a new post's reload): new
+    /// ones in, and ones already there (sent from here, arrived on events) as core has them now.
+    static func appended(_ newer: [Message], to loaded: [Message]) -> [Message] {
+        var fresh: [Int: Message] = [:]
+        for m in newer { fresh[m.id] = m }
+        var out = loaded.map { fresh.removeValue(forKey: $0.id) ?? $0 }
+        out += newer.filter { fresh[$0.id] != nil }
+        return out.sorted { $0.id < $1.id }
+    }
+
+    /// Posts as events left them, in place: edited or reacted to (each as it is now, a first post
+    /// keeping its title) and deleted. Nil when none of them is loaded.
+    static func changed(_ posts: [Message], edited: [Message], removed: Set<Int>) -> [Message]? {
+        var out = posts
+        var any = false
+        for e in edited {
+            guard let i = out.firstIndex(where: { $0.id == e.id }) else { continue }
+            var m = e
+            if m.title == nil { m.title = out[i].title }
+            if m != out[i] { out[i] = m; any = true }
+        }
+        let before = out.count
+        out.removeAll { removed.contains($0.id) }
+        return any || out.count != before ? out : nil
+    }
+
+    /// Whether to page back before showing: a post that must show isn't loaded yet (the one you were
+    /// sent to, or the first you haven't read), or the screen shows the whole thread (a task card's).
+    static func needsEarlier(_ loaded: Page, focus: Int?, unread: Int, me: Int?, whole: Bool = false) -> Bool {
+        guard loaded.earlier != nil else { return false }
+        if whole { return true }
+        if let focus, (loaded.posts.first?.id ?? .max) > focus { return true }
+        return unread > 0 && ReadPlace.firstUnread(in: loaded.posts, unread: unread, me: me) == nil
+    }
+}
+
+/// Where a thread's scroll view is, kept outside SwiftUI's state so scrolling doesn't redraw the thread
+/// (as GanttScroll), and where it was as earlier posts went in above. The scroll view keeps its offset
+/// from the top while its content grows, so the posts on screen would jump: it's moved down by what
+/// went in, and they stay put. It can't be moved while you drag it or it glides, so posts wait for it
+/// to stop (as they wait for nothing else: a page comes in a moment before you'd reach it).
+final class ThreadScroll {
+    struct Seen: Equatable {
+        /// the content's y at the top of the view, below its bars (where ScrollPosition scrolls to)
+        var top: CGFloat = 0
+        var height: CGFloat = 0
+    }
+    var seen = Seen()
+    /// where it was as earlier posts went in, until the content has grown
+    var prepending: Seen?
+    /// you're dragging it or it's still gliding
+    var moving = false
+
+    /// Earlier posts are going in above.
+    func prepend() { prepending = seen }
+
+    /// The scroll view moved or its content changed size: where to scroll to, once earlier posts have
+    /// gone in (as far down as they take).
+    func moved(to now: Seen) -> CGFloat? {
+        seen = now
+        guard let from = prepending, now.height != from.height else { return nil }
+        prepending = nil
+        return from.top + now.height - from.height
+    }
+}
+
+extension API {
+    /// `loaded` with earlier pages put before it, as long as `ThreadPages.needsEarlier` says so.
+    func reachBack(in thread: ForumThread, _ loaded: ThreadPages.Page, focus: Int?, unread: Int, me: Int?,
+                   whole: Bool = false) async throws -> ThreadPages.Page {
+        var page = loaded
+        while ThreadPages.needsEarlier(page, focus: focus, unread: unread, me: me, whole: whole), let cursor = page.earlier {
+            page = ThreadPages.prepended(try await earlierPosts(in: thread, before: cursor, limit: ThreadPages.reach), to: page.posts)
+        }
+        return page
+    }
+}
+
+/// Above a thread's earliest loaded post while there are earlier ones: a spinner while they come, else
+/// a button that asks for them (after a failed fetch, or where scrolling didn't).
+struct EarlierPostsRow: View {
+    let loading: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Group {
+            if loading {
+                ProgressView().controlSize(.small)
+                    .accessibilityLabel("Loading earlier posts")
+            } else {
+                Button(action: action) { Label("Show earlier posts", systemImage: "arrow.up") }
+                    .font(.footnote.weight(.semibold)).foregroundStyle(.tint)
+                    .buttonStyle(.plain).clickable()
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .accessibilityIdentifier("earlier-posts")
+    }
+}

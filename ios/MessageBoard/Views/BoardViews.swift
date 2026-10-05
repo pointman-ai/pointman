@@ -506,44 +506,36 @@ struct ThreadView: View {
     @State private var workingOpen = false
     /// the keyboard is coming up while you're at the newest post: it mustn't cover it
     @State private var keyboardAtBottom = false
+    /// a long thread opens on its newest posts (MB-200, ThreadPages.swift): the cursor for the ones
+    /// before what's loaded (nil: it starts at the thread's first post), whether they're on their
+    /// way, whether you've scrolled near the top of what's loaded, and whether you've scrolled at all
+    @State private var earlier: String?
+    @State private var loadingEarlier = false
+    @State private var nearTop = false
+    @State private var scrolled = false
+    @State private var scroll = ThreadScroll()
+    @State private var position = ScrollPosition(idType: Int.self)
+    /// the newest post core gave (not ones sent from here or drawn from events): a new post's reload
+    /// asks only for what's after it; and a tick per run change, for one fetch of the runs after a burst
+    @State private var loadedThrough: Int?
+    @State private var runsChanged = 0
 
     private var mine: Bool { thread?.author?.id == model.me?.id }
 
     var body: some View {
         ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if let lead {
-                        lead
-                    } else if let thread {
-                        header(thread)
-                    }
-                    let shown = shownPosts
-                    let placed = ThreadEvent.place(events, among: shown)
-                    // one view per post, dividers inside it (PostEntry): a lazy stack otherwise walks the whole thread
-                    ForEach(PostEntry.rows(shown, firstUnread: firstUnread)) { row in
-                        postRow(row, after: placed.before[row.id] ?? [])
-                    }
-                    if !placed.after.isEmpty { eventRows(placed.after) }
-                    ForEach(model.outbox[threadId] ?? []) { post in
-                        OutgoingRow(post: post, me: model.me,
-                                    onRetry: { Task { await deliver(post.id) } },
-                                    onEdit: { edit(post) },
-                                    onDelete: { _ = model.unqueue(post.id, in: threadId) })
-                            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-                    }
-                    Color.clear.frame(height: 9).id("bottom")     // the margin below the posts: scrolling to it is the very end
-                }
-            }
-            .defaultScrollAnchor(focus == nil && lead == nil ? .bottom : .top)
+            livePosts
             .scrollDismissesKeyboard(.interactively)        // drag the thread down to put the keyboard away (Messages),
             .simultaneousGesture(TapGesture().onEnded {     // or tap it (WhatsApp)
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             })
-            .task(id: focus) {
+            .task(id: focusLoaded) {
                 if let focus {
                     try? await Task.sleep(for: .milliseconds(400))
-                    proxy.scrollTo(focus, anchor: .center)
+                    for _ in 0..<3 {             // a lazy stack places far posts by estimate: each pass draws
+                        proxy.scrollTo(focus, anchor: .center)          // the ones around it, and lands nearer
+                        try? await Task.sleep(for: .milliseconds(250))
+                    }
                 }
             }
             .task(id: firstUnread) {             // open where you left off, not at the bottom
@@ -654,8 +646,6 @@ struct ThreadView: View {
         .task { Perf.start("thread"); showCached(); await load() }
         .keepsDraft($text, place: "thread-\(threadId)")      // what you were writing, back when you return (649 [2420])
         .keepsDraftFiles($pending, place: "thread-\(threadId)")
-        // only while on screen: loading marks it read, which a covered thread mustn't do
-        .onChange(of: thread.map { model.channelRevs[$0.channelId] }) { _, _ in if onScreen { Task { await load() } } }
         .onChange(of: model.arrived[threadId]) { _, arrived in      // shown at once; the reload fills in the rest
             if let arrived, let merged = LivePosts.merged(posts, with: arrived) {
                 show(merged)
@@ -670,6 +660,90 @@ struct ThreadView: View {
                 try? await Task.sleep(for: .seconds(model.liveUpdates ? 60 : 4))
                 if onScreen { await load() }
             }
+        }
+    }
+
+    /// The posts kept current from events (MB-200; patchbay, 1018 [3055]): only what happens to them
+    /// reloads the thread, and then only what's after its newest; status and faces change in place
+    /// (LiveThreadState), and so do edits, reactions and deletions. Only while on screen: loading marks
+    /// it read, which a covered thread mustn't do.
+    private var livePosts: some View {
+        postsScroll
+            .onChange(of: model.threadRevs[threadId]) { _, _ in if onScreen { Task { await loadNewer() } } }
+            .onChange(of: model.gaps) { _, _ in if onScreen { Task { await load() } } }
+            .onChange(of: model.edited[threadId]) { _, now in
+                if let changed = ThreadPages.changed(posts, edited: now ?? [], removed: []) { posts = changed }
+                if now?.contains(where: { $0.id == threadId }) == true, onScreen { Task { await loadNewer() } }   // a new title?
+            }
+            .onChange(of: model.removed[threadId]) { _, now in
+                if let changed = ThreadPages.changed(posts, edited: [], removed: now ?? []) { withAnimation { posts = changed } }
+            }
+            .onChange(of: model.runRevs[threadId]) { _, _ in runsChanged += 1 }
+            .task(id: runsChanged) {
+                guard runsChanged > 0 else { return }
+                try? await Task.sleep(for: .seconds(1))
+                if !Task.isCancelled, onScreen { await loadRuns() }
+            }
+    }
+
+    /// The post you were sent to, once it's loaded (it can be further back than the newest page).
+    private var focusLoaded: Int? {
+        guard let focus, posts.contains(where: { $0.id == focus }) else { return nil }
+        return focus
+    }
+
+    /// The posts in their scroll view, with what brings in earlier ones as you near the top (MB-200);
+    /// `body` adds what scrolls it and keeps it current (apart, so it type-checks in time).
+    private var postsScroll: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if let lead {
+                    lead
+                } else if let thread {
+                    header(thread)
+                }
+                if earlier != nil {
+                    EarlierPostsRow(loading: loadingEarlier) { scrolled = true; Task { await loadEarlier() } }
+                }
+                let shown = shownPosts
+                let placed = ThreadEvent.place(events, among: shown)
+                // one view per post, dividers inside it (PostEntry): a lazy stack otherwise walks the whole thread
+                ForEach(PostEntry.rows(shown, firstUnread: firstUnread)) { row in
+                    postRow(row, after: placed.before[row.id] ?? [])
+                }
+                if !placed.after.isEmpty { eventRows(placed.after) }
+                ForEach(model.outbox[threadId] ?? []) { post in
+                    OutgoingRow(post: post, me: model.me,
+                                onRetry: { Task { await deliver(post.id) } },
+                                onEdit: { edit(post) },
+                                onDelete: { _ = model.unqueue(post.id, in: threadId) })
+                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                }
+                Color.clear.frame(height: 9).id("bottom")     // the margin below the posts: scrolling to it is the very end
+            }
+        }
+        .defaultScrollAnchor(focus == nil && lead == nil ? .bottom : .top)
+        .scrollPosition($position)
+        // earlier posts put in above leave the ones on screen where they were (MB-200, ThreadScroll)
+        .onScrollGeometryChange(for: ThreadScroll.Seen.self) { g in
+            ThreadScroll.Seen(top: g.contentOffset.y + g.contentInsets.top, height: g.contentSize.height)
+        } action: { _, now in
+            if let y = scroll.moved(to: now) {     // after this update: one made during it is lost
+                Task { @MainActor in position.scrollTo(point: CGPoint(x: 0, y: y)) }
+            }
+        }
+        // within a screen of the top of what's loaded, the posts before it come in (MB-200)
+        .onScrollGeometryChange(for: Bool.self) { g in
+            g.visibleRect.minY < max(600, g.containerSize.height)
+        } action: { _, now in
+            nearTop = now
+            if now { Task { await loadEarlier() } }
+        }
+        .onScrollPhaseChange { _, phase in          // you scrolled (not the thread placing itself as it opens)
+            scroll.moving = phase != .idle
+            guard [.tracking, .interacting, .decelerating].contains(phase) else { return }
+            scrolled = true
+            if nearTop { Task { await loadEarlier() } }
         }
     }
 
@@ -744,43 +818,118 @@ struct ThreadView: View {
         newCount = t.thread.unread
         thread = t.thread
         posts = t.posts
+        earlier = t.earlier
         present = t.present ?? []
         status = t.status ?? []
     }
 
+    /// The thread's newest posts after the earlier ones already loaded, and further back first when a
+    /// post that must show isn't in them (the one you were sent to, the first unread; ThreadPages.swift).
     private func load() async {
         guard let api = model.api else { return }
         do {
             let t = try await api.forumThread(threadId)
-            if readUpTo == 0 {                 // before this load marks it read
-                firstUnread = ReadPlace.firstUnread(in: t.posts, unread: t.thread.unread, me: model.me?.id)
+            let opening = readUpTo == 0        // before this load marks it read
+            var page = ThreadPages.merged(.init(posts: posts, earlier: earlier), newest: .init(posts: t.posts, earlier: t.earlier))
+            page = try await api.reachBack(in: t.thread, page, focus: focus, unread: opening ? t.thread.unread : 0,
+                                           me: model.me?.id, whole: lead != nil)
+            if opening {
+                firstUnread = ReadPlace.firstUnread(in: page.posts, unread: t.thread.unread, me: model.me?.id)
                 newCount = t.thread.unread
             }
             if t.thread != thread { thread = t.thread }
-            if t.posts != posts {
-                if let last = t.posts.last?.id, !posts.contains(where: { $0.id == last }) {
+            if page.earlier != earlier { earlier = page.earlier }
+            loadedThrough = t.posts.last?.id
+            if let shown = posts.first?.id, let first = page.posts.first?.id, first < shown { scroll.prepend() }
+            if page.posts != posts {
+                if let last = page.posts.last?.id, !posts.contains(where: { $0.id == last }) {
                     Perf.mark("thread shows post \(last) from the reload")
                 }
-                show(t.posts)
-                let media = ThreadMedia.from(t.posts)
+                show(page.posts)
+                let media = ThreadMedia.from(page.posts)
                 if media.count > (model.threadMedia[threadId]?.count ?? -1) { model.threadMedia[threadId] = media }
-                prefetch(t.posts)
+                prefetch(page.posts)
             }
             if (t.present ?? []) != present { present = t.present ?? [] }
             if (t.status ?? []) != status { status = t.status ?? [] }
             let active = (try? await api.activeRuns(channel: t.thread.channelId))?.filter { $0.threadId == t.thread.id } ?? []
             if active != runs { runs = active }
             failure = nil
-            var seen = t                       // kept for next time, as read
+            var seen = ThreadDetail(thread: t.thread, posts: page.posts, present: t.present, status: t.status,
+                                    earlier: page.earlier)     // kept for next time, as read, with what's loaded
             seen.thread.unread = 0
             seen.thread.mentions = 0
             model.remember(seen)
-            if onScreen || readUpTo == 0, let last = t.posts.last?.id, last > readUpTo {
+            if onScreen || readUpTo == 0, let last = page.posts.last?.id, last > readUpTo {
                 readUpTo = last
                 try? await api.markThreadRead(threadId, upTo: last)
                 await model.refreshBoard()
             }
         } catch { failure = LoadFailure(error) }
+    }
+
+    /// What's new since the newest post core gave, when one arrives: the thread's head and pins, and
+    /// the posts after it, rather than the thread again (MB-200; patchbay, 1018 [3055]).
+    private func loadNewer() async {
+        guard let api = model.api, let through = loadedThrough, thread != nil else { return await load() }
+        do {
+            let (t, more) = try await api.forumThread(threadId, after: through)
+            if more { return await load() }              // over a page since: from the newest page
+            if t.thread != thread { thread = t.thread }
+            loadedThrough = max(loadedThrough ?? 0, t.posts.last?.id ?? 0)
+            let all = ThreadPages.appended(t.posts, to: posts)
+            if all != posts {
+                if let last = all.last?.id, !posts.contains(where: { $0.id == last }) {
+                    Perf.mark("thread shows post \(last) from the reload")
+                }
+                show(all)
+                prefetch(t.posts)
+            }
+            if (t.present ?? []) != present { present = t.present ?? [] }
+            if (t.status ?? []) != status { status = t.status ?? [] }
+            failure = nil
+            var seen = ThreadDetail(thread: t.thread, posts: all, present: t.present, status: t.status, earlier: earlier)
+            seen.thread.unread = 0
+            seen.thread.mentions = 0
+            model.remember(seen)
+            if onScreen, let last = all.last?.id, last > readUpTo {
+                readUpTo = last
+                try? await api.markThreadRead(threadId, upTo: last)
+                await model.refreshBoard()
+            }
+        } catch { failure = LoadFailure(error) }
+    }
+
+    /// The agents at work here, after their runs change.
+    private func loadRuns() async {
+        guard let api = model.api, let thread,
+              let active = try? await api.activeRuns(channel: thread.channelId).filter({ $0.threadId == thread.id }) else { return }
+        if active != runs { runs = active }
+    }
+
+    /// The posts before the earliest loaded, put above it, while you're near the top of what's
+    /// loaded. The scroll view keeps its place from the bottom, so the posts on screen stay put.
+    private func loadEarlier() async {
+        guard !loadingEarlier, let api = model.api, let thread else { return }
+        loadingEarlier = true
+        defer { loadingEarlier = false }
+        while scrolled, nearTop, let cursor = earlier {
+            do {
+                let page = try await api.earlierPosts(in: thread, before: cursor)
+                while scroll.moving { try? await Task.sleep(for: .milliseconds(50)) }   // ThreadScroll
+                guard earlier == cursor else { return }        // a reload started over meanwhile
+                let all = ThreadPages.prepended(page, to: posts)
+                scroll.prepend()
+                posts = all.posts
+                earlier = all.earlier
+                Perf.mark("thread \(threadId) loads \(page.posts.count) earlier posts")
+            } catch {
+                model.notice = "Couldn't load earlier posts: \(error.localizedDescription)"
+                return
+            }
+            while scroll.prepending != nil { try? await Task.sleep(for: .milliseconds(50)) }
+            try? await Task.sleep(for: .milliseconds(100))      // moved down by them: still near the top?
+        }
     }
 
     /// Pictures for the posts before they scroll into view, and the latest images at screen size,
@@ -892,7 +1041,10 @@ struct ThreadView: View {
     }
 
     private func remove(_ m: Message) async {
-        await attempt("Couldn't delete") { try await $0.deleteMessage(m.id) }
+        await attempt("Couldn't delete") { api in
+            try await api.deleteMessage(m.id)
+            posts.removeAll { $0.id == m.id }        // an earlier post's gone too, not only the newest page's
+        }
         await load()
     }
 

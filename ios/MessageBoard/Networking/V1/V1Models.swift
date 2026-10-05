@@ -12,6 +12,16 @@ enum V1Models {
     /// A post as the apps draw it; nil if its ids aren't ones the apps can follow. A thread's first
     /// post carries the thread's title and reply count.
     static func message(_ p: BoardV1.Post, thread t: Thread? = nil) -> Message? {
+        message(p, title: t?.title, replies: t?.replies ?? 0, lastReplyAt: BoardV1.seconds(t?.lastPostAt))
+    }
+
+    /// A post in a thread the app already has (an earlier page, ThreadPages.swift): its first post
+    /// with the thread's title and replies, as `detail` gives them.
+    static func message(_ p: BoardV1.Post, in t: ForumThread) -> Message? {
+        message(p, title: t.title, replies: t.replyCount, lastReplyAt: t.lastPostAt)
+    }
+
+    private static func message(_ p: BoardV1.Post, title: String?, replies: Int, lastReplyAt: Double?) -> Message? {
         guard let id = BoardV1.number(p.id), let thread = BoardV1.number(p.thread),
               let channel = BoardV1.number(p.channel), let at = BoardV1.seconds(p.createdAt) else { return nil }
         var meta: [String: JSONValue] = [:]
@@ -20,7 +30,7 @@ enum V1Models {
         var m = Message(id: id, channelId: channel, threadId: first ? nil : thread,
                         author: member(p.author), body: p.text, kind: p.kind ?? "message",
                         meta: meta, createdAt: at, editedAt: BoardV1.seconds(p.editedAt), deleted: false,
-                        replyCount: first ? t?.replies ?? 0 : 0, lastReplyAt: first ? BoardV1.seconds(t?.lastPostAt) : nil,
+                        replyCount: first ? replies : 0, lastReplyAt: first ? lastReplyAt : nil,
                         attachments: (p.files ?? []).compactMap { attachment($0, at: at) },
                         attachmentCount: p.files?.count ?? 0,
                         reactions: (p.reactions ?? []).map { Reaction(emoji: $0.emoji, count: $0.count, handles: $0.by, mine: $0.mine) },
@@ -28,7 +38,7 @@ enum V1Models {
         m.machine = p.machine
         m.decision = decision(p.decision)
         m.secretRequest = p.secretRequest.flatMap(secretRequest)
-        if first { m.title = t?.title }
+        if first { m.title = title }
         return m
     }
 

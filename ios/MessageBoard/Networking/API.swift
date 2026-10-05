@@ -109,8 +109,22 @@ struct API {
         return try V1Models.thread(t).orThrow()
     }
 
+    /// A thread with its newest posts (MB-200): `earlier` pages back (`earlierPosts`).
     func forumThread(_ id: Int) async throws -> ThreadDetail {
         try await v1.threadDetail(id, in: try await ws()).orThrow()
+    }
+
+    /// A thread with only the posts after `post`, oldest first; `more` when there are over a page of them.
+    func forumThread(_ id: Int, after post: Int) async throws -> (detail: ThreadDetail, more: Bool) {
+        let got = try await v1.threadDetail(id, in: try await ws(), after: post)
+        return (try got.detail.orThrow(), got.more)
+    }
+
+    /// A thread's posts before `cursor` (ThreadDetail.earlier), oldest first, and the cursor for the
+    /// ones before those: what scrolling up brings in.
+    func earlierPosts(in thread: ForumThread, before cursor: String, limit: Int = ThreadPages.more) async throws -> ThreadPages.Page {
+        let page = try await v1.posts("thr_\(thread.id)", in: try await ws(), after: cursor, newest: true, limit: limit)
+        return ThreadPages.Page(posts: page.items.reversed().compactMap { V1Models.message($0, in: thread) }, earlier: page.next)
     }
 
     /// Every file in a thread, first to last, for swiping through them.

@@ -155,20 +155,28 @@ struct BoardV1 {
         }
     }
 
-    /// A thread and every post in it, oldest first, as the thread screen shows them (the apps' own
-    /// models, through V1Models), with its pins. Posts come 200 a page; the thread, its pins and the
-    /// first page side by side.
-    func threadDetail(_ id: Int, in ws: String) async throws -> ThreadDetail? {
+    /// A thread and its newest posts (`newest` of them), oldest first, as the thread screen shows them
+    /// (the apps' own models, through V1Models), with its pins and the cursor for the posts before
+    /// those (`earlier`; nil when they start at the thread's first post). The thread, its pins and its
+    /// newest posts side by side: one round trip however long the thread is (MB-200).
+    func threadDetail(_ id: Int, in ws: String, newest: Int = ThreadPages.first) async throws -> ThreadDetail? {
         let thr = "thr_\(id)"
         async let head = thread(thr, in: ws)
         async let pinned = pins(thr, in: ws)
-        var page = try await posts(thr, in: ws, after: nil)
-        var all = page.items
-        while let next = page.next {
-            page = try await posts(thr, in: ws, after: next)
-            all += page.items
-        }
-        return V1Models.detail(try await head, posts: all, pins: try await pinned)
+        let page = try await posts(thr, in: ws, after: nil, newest: true, limit: newest)
+        var detail = V1Models.detail(try await head, posts: Array(page.items.reversed()), pins: try await pinned)
+        detail?.earlier = page.next
+        return detail
+    }
+
+    /// A thread with only the posts after `post` (the newest a screen has from core), oldest first:
+    /// what a new post's reload needs, not the whole thread again (MB-200). `more`: over a page of them.
+    func threadDetail(_ id: Int, in ws: String, after post: Int) async throws -> (detail: ThreadDetail?, more: Bool) {
+        let thr = "thr_\(id)"
+        async let head = thread(thr, in: ws)
+        async let pinned = pins(thr, in: ws)
+        let page = try await posts(thr, in: ws, after: "post_\(post)")
+        return (V1Models.detail(try await head, posts: page.items, pins: try await pinned), page.next != nil)
     }
 
     func thread(_ thr: String, in ws: String) async throws -> V1Models.Thread {
@@ -188,8 +196,10 @@ struct BoardV1 {
         }
     }
 
-    func posts(_ thr: String, in ws: String, after: String?) async throws -> (items: [Post], next: String?) {
-        switch try await client.listPosts(path: .init(thr: thr, ws: ws), query: .init(after: after, limit: 200)) {
+    /// A page of a thread's posts: oldest first after `after`; or (`newest`) newest first, before `after`.
+    func posts(_ thr: String, in ws: String, after: String?, newest: Bool = false, limit: Int = 200) async throws -> (items: [Post], next: String?) {
+        switch try await client.listPosts(path: .init(thr: thr, ws: ws),
+                                          query: .init(after: after, limit: limit, order: newest ? .newest : nil)) {
         case .ok(let ok):
             let page = try ok.body.json
             return (page.items, page.next)

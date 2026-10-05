@@ -112,6 +112,16 @@ final class AppModel {
     var threadStatus: [Int: [StatusLine]] = [:]
     /// who's in a thread as `thread.present` events say, by thread
     var threadPresent: [Int: [Presence]] = [:]
+    /// what events changed in a thread's posts, by thread, for the open thread to follow without
+    /// reloading all of it (MB-200; patchbay, thread 1018 [3055]; Support/ThreadPages.swift): the cursor
+    /// of its latest new post (it then asks only for the posts after its newest), posts as edits and
+    /// reactions left them, posts deleted, and the cursor of its agents' latest run change
+    var threadRevs: [Int: String] = [:]
+    var edited: [Int: [Message]] = [:]
+    var removed: [Int: Set<Int>] = [:]
+    var runRevs: [Int: String] = [:]
+    /// how many times events fell too far behind to follow: open screens load again
+    var gaps = 0
     @ObservationIgnored private var eventCursor: String?
 
     /// your role in it: owner | admin | member | guest
@@ -326,6 +336,7 @@ final class AppModel {
                 if starting { continue }                 // from now on
                 if page.gap {                            // too far behind to catch up from events
                     for id in channels.map(\.id) { channelRevs[id] = eventCursor }
+                    gaps += 1
                     boardRev += 1
                     reloadBoardSoon()
                     continue
@@ -356,16 +367,34 @@ final class AppModel {
         guard !events.isEmpty else { return }
         boardRev += 1
         for e in events {
-            if let ch = BoardV1.number(e.channel) { channelRevs[ch] = e.cursor }
+            // a thread's status and faces change in place (LiveThreadState): nothing a channel lists
+            if let ch = BoardV1.number(e.channel), e._type != "thread.status", e._type != "thread.present" {
+                channelRevs[ch] = e.cursor
+            }
             guard let thread = BoardV1.number(e.thread) else { continue }
-            if e._type == "thread.status" {
+            switch e._type {
+            case "thread.status":
                 var lines: [StatusLine] = []
                 for l in e.status ?? [] { if let line = V1Models.statusLine(l) { lines.append(line) } }
                 if threadStatus[thread] != lines { threadStatus[thread] = lines }
-            } else if e._type == "thread.present" {
+            case "thread.present":
                 var here: [Presence] = []
                 for p in e.present ?? [] { if let one = V1Models.presence(p) { here.append(one) } }
                 if threadPresent[thread] != here { threadPresent[thread] = here }
+            case "thread.created", "post.created":
+                threadRevs[thread] = e.cursor
+            case "post.edited", "reaction.changed":
+                guard let post = e.post, let m = V1Models.message(post) else { break }
+                var list = edited[thread] ?? []
+                list.removeAll { $0.id == m.id }
+                list.append(m)
+                edited[thread] = Array(list.suffix(LivePosts.keep))
+            case "post.deleted":
+                if let id = BoardV1.number(e.postId) { removed[thread, default: []].insert(id) }
+            case "run.updated":
+                runRevs[thread] = e.cursor
+            default:
+                break
             }
         }
         reloadBoardSoon()

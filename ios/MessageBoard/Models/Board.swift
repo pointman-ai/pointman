@@ -196,6 +196,9 @@ struct ThreadDetail: Codable {
     var present: [Presence]? = nil
     /// what's going on in it (Support/ThreadStatus.swift)
     var status: [StatusLine]? = nil
+    /// the cursor for the posts before these (Support/ThreadPages.swift); nil when they start at the
+    /// thread's first post
+    var earlier: String? = nil
 }
 
 /// An agent in a thread now: reading it, posting, or a woken session working there. Its face

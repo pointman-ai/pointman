@@ -1508,6 +1508,70 @@ final class MessageBoardUITests: XCTestCase {
         }
     }
 
+    /// A long thread opens on its newest 50 posts and earlier ones load as you scroll up (MB-200),
+    /// with no jump as they come in: the posts in view only ever step back a little. One you're sent
+    /// to from further back is loaded and shown. DAILIES_LONG_THREAD: a thread of 300+ posts whose
+    /// replies read "Post <n> of …" (n from 1); DAILIES_SHORT_THREAD (optional): one of under 50.
+    func testLongThreadPagesBack() throws {
+        guard let long = env["DAILIES_LONG_THREAD"].flatMap(Int.init) else { throw XCTSkip("set TEST_RUNNER_DAILIES_LONG_THREAD") }
+        let newest = try XCTUnwrap(try get(v1("threads/thr_\(long)/posts?order=newest&limit=20"))["items"] as? [[String: Any]])
+        let replies = try XCTUnwrap(newest.lazy.compactMap { ($0["text"] as? String)?.split(separator: " ") }
+            .first { $0.first == "Post" }.flatMap { Int($0[1]) }, "the newest numbered post")
+        var app = try launch(["-DailiesThread", "\(long)"])
+        let numbered = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Post '"))
+        func post(_ n: Int) -> XCUIElement { app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Post \(n) of")).firstMatch }
+        /// the earliest post in view
+        func top() -> Int? {
+            numbered.allElementsBoundByIndex.filter { $0.isHittable }
+                .compactMap { Int($0.label.split(separator: " ")[1]) }.min()
+        }
+        XCTAssertTrue(post(replies).waitForExistence(timeout: 15), "opens on the newest post")
+        shot(app, "paging-1-newest")
+        // up through the newest 50 and past them, a swipe at a time
+        var last = try XCTUnwrap(top())
+        var steps: [Int] = [last]
+        while last > replies - 120 && steps.count < 60 {
+            app.swipeDown(velocity: .slow)
+            sleep(1)                                         // earlier posts come in
+            guard let now = top() else { continue }
+            XCTAssertLessThanOrEqual(now, last + 2, "scrolling up never moves the thread forward")
+            XCTAssertGreaterThanOrEqual(now, last - 25, "nor jumps back: earlier posts go in above, out of view")
+            steps.append(now)
+            last = now
+        }
+        print("PAGING-STEPS \(steps)")
+        XCTAssertLessThanOrEqual(last, replies - 120, "scrolled back past the first page")
+        shot(app, "paging-2-earlier")
+        // on up to the thread's first post
+        let root = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'the first post'")).firstMatch
+        for _ in 0..<80 where !(root.exists && root.isHittable) { app.swipeDown(velocity: .fast) }
+        XCTAssertTrue(root.waitForExistence(timeout: 5), "reaches the thread's first post")
+        XCTAssertFalse(app.descendants(matching: .any)["earlier-posts"].exists, "nothing before the first post")
+        shot(app, "paging-3-first")
+
+        // sent to post 20 from a link, the app just opened: it's loaded and in view
+        let items = try XCTUnwrap(try get(v1("threads/thr_\(long)/posts?limit=30"))["items"] as? [[String: Any]])
+        let twenty = try XCTUnwrap(items.first { ($0["text"] as? String)?.hasPrefix("Post 20 of") == true }?["id"] as? String)
+        app.terminate()
+        app = try launch()
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15))
+        app.open(URL(string: "messageboard://thread/\(long)?post=\(twenty.split(separator: "_").last!)")!)
+        XCTAssertTrue(post(20).waitForExistence(timeout: 15), "the post it was sent to")
+        XCTAssertTrue(post(20).isHittable, "in view")
+        shot(app, "paging-4-focus")
+
+        if let short = env["DAILIES_SHORT_THREAD"] {
+            app.terminate()
+            app = try launch(["-DailiesThread", short])
+            XCTAssertTrue(app.descendants(matching: .any)["composer"].waitForExistence(timeout: 15))
+            let first = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'the first post'")).firstMatch
+            for _ in 0..<4 where !(first.exists && first.isHittable) { app.swipeDown() }
+            XCTAssertTrue(first.isHittable, "a short thread is whole")
+            XCTAssertFalse(app.descendants(matching: .any)["earlier-posts"].exists)
+            shot(app, "paging-5-short")
+        }
+    }
+
     /// The Machines tab lists the machines; the Mac's row opens its page (Resolve, requests, files).
     private func openMac(_ app: XCUIApplication) {
         let row = app.buttons["open-mac"]

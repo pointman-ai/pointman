@@ -1,0 +1,153 @@
+import XCTest
+@testable import MessageBoard
+
+/// A thread opens on its newest posts and pages back as you scroll up (MB-200, Support/ThreadPages.swift).
+final class ThreadPagesTests: XCTestCase {
+    private func post(_ id: Int, by author: Int = 2, body: String = "") -> Message {
+        Message(id: id, channelId: 1, threadId: id == 1 ? nil : 1,
+                author: Member(id: author, handle: "m\(author)", name: "M\(author)", kind: "human", description: nil,
+                               lastSeen: nil, wake: nil),
+                body: body, kind: "message", meta: [:], createdAt: Double(id), editedAt: nil, deleted: false,
+                replyCount: 0, lastReplyAt: nil, attachments: [], attachmentCount: 0, reactions: [], mentions: [])
+    }
+
+    private func posts(_ ids: ClosedRange<Int>) -> [Message] { ids.map { post($0) } }
+
+    private func page(_ ids: ClosedRange<Int>, earlier: Bool = true) -> ThreadPages.Page {
+        ThreadPages.Page(posts: posts(ids), earlier: earlier ? "post_\(ids.lowerBound)" : nil)
+    }
+
+    func testAShortThreadIsWholeFromTheStart() {
+        let opened = ThreadPages.merged(.init(posts: [], earlier: nil), newest: page(1...12, earlier: false))
+        XCTAssertEqual(opened.posts.map(\.id), Array(1...12))
+        XCTAssertNil(opened.earlier)
+        XCTAssertFalse(ThreadPages.needsEarlier(opened, focus: 3, unread: 12, me: 9, whole: true))
+    }
+
+    func testAReloadKeepsTheEarlierPostsLoaded() {
+        // scrolled back to 151; a new post (321) moves the newest page on by one
+        let loaded = ThreadPages.Page(posts: posts(151...320), earlier: "post_151")
+        let merged = ThreadPages.merged(loaded, newest: page(272...321))
+        XCTAssertEqual(merged.posts.map(\.id), Array(151...321))
+        XCTAssertEqual(merged.earlier, "post_151")
+    }
+
+    func testAReloadShowsEditsAndDeletesInTheNewestPage() {
+        let loaded = ThreadPages.Page(posts: posts(201...320), earlier: "post_201")
+        var fresh = posts(270...320).filter { $0.id != 300 }      // 300 deleted, 310 edited
+        fresh[fresh.firstIndex { $0.id == 310 }!] = post(310, body: "edited")
+        let merged = ThreadPages.merged(loaded, newest: .init(posts: fresh, earlier: "post_270"))
+        XCTAssertFalse(merged.posts.contains { $0.id == 300 })
+        XCTAssertEqual(merged.posts.first { $0.id == 310 }?.body, "edited")
+        XCTAssertEqual(merged.posts.first?.id, 201)
+        XCTAssertEqual(merged.posts.count, 119)
+    }
+
+    func testMoreNewPostsThanAPageStartsAgainFromThem() {
+        // 60 posts since: the newest page doesn't meet what's loaded, so there'd be a hole
+        let loaded = ThreadPages.Page(posts: posts(251...320), earlier: "post_251")
+        let merged = ThreadPages.merged(loaded, newest: page(331...380))
+        XCTAssertEqual(merged.posts.map(\.id), Array(331...380))
+        XCTAssertEqual(merged.earlier, "post_331")
+    }
+
+    func testAThreadThatShrankUnderAPageIsWhole() {
+        let loaded = ThreadPages.Page(posts: posts(1...51), earlier: nil)
+        let merged = ThreadPages.merged(loaded, newest: .init(posts: posts(1...49), earlier: nil))
+        XCTAssertEqual(merged.posts.map(\.id), Array(1...49))
+        XCTAssertNil(merged.earlier)
+    }
+
+    func testEarlierPagesGoAboveWithoutDoubles() {
+        let all = ThreadPages.prepended(page(221...271), to: posts(271...320))
+        XCTAssertEqual(all.posts.map(\.id), Array(221...320))
+        XCTAssertEqual(all.earlier, "post_221")
+        let first = ThreadPages.prepended(.init(posts: posts(1...20), earlier: nil), to: all.posts)
+        XCTAssertEqual(first.posts.first?.id, 1)
+        XCTAssertNil(first.earlier)
+    }
+
+    func testPagesBackToAPostYouWereSentTo() {
+        let opened = page(271...320)
+        XCTAssertTrue(ThreadPages.needsEarlier(opened, focus: 20, unread: 0, me: 9))
+        XCTAssertFalse(ThreadPages.needsEarlier(opened, focus: 300, unread: 0, me: 9))
+        XCTAssertFalse(ThreadPages.needsEarlier(opened, focus: nil, unread: 0, me: 9))
+        XCTAssertFalse(ThreadPages.needsEarlier(.init(posts: posts(1...320), earlier: nil), focus: 20, unread: 0, me: 9))
+    }
+
+    func testPagesBackToTheFirstUnread() {
+        // others' posts: 60 unread is more than the newest page holds
+        let opened = page(271...320)
+        XCTAssertFalse(ThreadPages.needsEarlier(opened, focus: nil, unread: 12, me: 9))
+        XCTAssertTrue(ThreadPages.needsEarlier(opened, focus: nil, unread: 60, me: 9))
+        let back = ThreadPages.prepended(page(71...270), to: opened.posts)
+        XCTAssertFalse(ThreadPages.needsEarlier(back, focus: nil, unread: 60, me: 9))
+        XCTAssertEqual(ReadPlace.firstUnread(in: back.posts, unread: 60, me: 9), 261)
+    }
+
+    func testANewPostsReloadAddsOnlyWhatsAfter() {
+        // 322 sent from here and 321 drawn from its event are already shown; core has 321–323
+        var shown = posts(271...320) + [post(322, by: 9)]
+        shown.insert(post(321, body: "from the event"), at: 50)
+        let all = ThreadPages.appended([post(321, body: "as core has it"), post(322, by: 9), post(323)], to: shown)
+        XCTAssertEqual(all.map(\.id), Array(271...323))
+        XCTAssertEqual(all.first { $0.id == 321 }?.body, "as core has it")
+    }
+
+    func testEditsReactionsAndDeletesApplyInPlace() {
+        var root = post(1)
+        root.title = "The thread"
+        let shown = [root] + posts(2...5)
+        var edited = post(1, body: "reworded")                      // an event's post has no title
+        edited.reactions = [Reaction(emoji: "👍", count: 1, handles: ["m2"], mine: false)]
+        let changed = ThreadPages.changed(shown, edited: [edited, post(99, body: "not loaded")], removed: [3])
+        XCTAssertEqual(changed?.map(\.id), [1, 2, 4, 5])
+        XCTAssertEqual(changed?.first?.body, "reworded")
+        XCTAssertEqual(changed?.first?.title, "The thread")
+        XCTAssertEqual(changed?.first?.reactions.count, 1)
+        XCTAssertNil(ThreadPages.changed(shown, edited: [post(99)], removed: [42]), "nothing loaded changed")
+    }
+
+    func testThePostsOnScreenStayPutAsEarlierOnesGoIn() {
+        let scroll = ThreadScroll()
+        XCTAssertNil(scroll.moved(to: .init(top: 300, height: 7_000)), "scrolling alone moves nothing")
+        scroll.prepend()
+        XCTAssertNil(scroll.moved(to: .init(top: 300, height: 7_000)), "not grown yet")
+        XCTAssertEqual(scroll.moved(to: .init(top: 300, height: 14_200)), 7_500, "down by what went in")
+        XCTAssertNil(scroll.moved(to: .init(top: 7_500, height: 14_200)), "once")
+    }
+
+    func testATaskCardsThreadIsWhole() {
+        XCTAssertTrue(ThreadPages.needsEarlier(page(271...320), focus: nil, unread: 0, me: 9, whole: true))
+    }
+
+    /// Against a board (TEST_RUNNER_DAILIES_SERVER/_TOKEN, and _LONG_THREAD: a thread of more than 50
+    /// posts): it opens on the newest 50, and paging back reaches its first post, each post once.
+    func testOpensOnTheNewestAndPagesBackToTheFirst() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let server = env["DAILIES_SERVER"].flatMap(URL.init(string:)), let token = env["DAILIES_TOKEN"],
+              let thread = env["DAILIES_LONG_THREAD"].flatMap(Int.init) else {
+            throw XCTSkip("set TEST_RUNNER_DAILIES_SERVER, _TOKEN and _LONG_THREAD")
+        }
+        let api = API(baseURL: server, token: token)
+        let opened = try await api.forumThread(thread)
+        XCTAssertEqual(opened.posts.count, ThreadPages.first)
+        XCTAssertNotNil(opened.earlier)
+        XCTAssertEqual(opened.posts.map(\.id), opened.posts.map(\.id).sorted())
+        var all = ThreadPages.Page(posts: opened.posts, earlier: opened.earlier)
+        var pages = 1
+        while let cursor = all.earlier {
+            all = ThreadPages.prepended(try await api.earlierPosts(in: opened.thread, before: cursor), to: all.posts)
+            pages += 1
+        }
+        XCTAssertEqual(all.posts.first?.id, thread, "the thread's first post")
+        XCTAssertEqual(all.posts.first?.title, opened.thread.title)
+        XCTAssertEqual(all.posts.count, opened.thread.replyCount + 1)
+        XCTAssertEqual(Set(all.posts.map(\.id)).count, all.posts.count)
+        XCTAssertEqual(all.posts.map(\.id), all.posts.map(\.id).sorted())
+        let reached = try await api.reachBack(in: opened.thread, .init(posts: opened.posts, earlier: opened.earlier),
+                                              focus: thread + 20, unread: 0, me: nil)
+        XCTAssertTrue(reached.posts.contains { $0.id == thread + 20 })
+        print("THREAD-PAGES \(all.posts.count) posts in \(pages) pages")
+    }
+}
