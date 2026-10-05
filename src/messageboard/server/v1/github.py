@@ -40,8 +40,8 @@ class GitHubStatus(BaseModel):
 
 
 class AppIn(BaseModel):
-    org: str | None = Field("pointman-ai", description="the organisation that owns the App; null for the owner's "
-                                                       "own account")
+    org: str | None = Field(None, examples=["pointman-ai"], description="the organisation that owns the App; "
+                                                                      "left out, the owner's own account")
     name: str = Field("Message Board", min_length=3, max_length=34, description="its name on GitHub (unique there)")
 
 

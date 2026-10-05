@@ -1776,11 +1776,12 @@ def build(ctx) -> MCPServer:
     # ------------------------------------------------------------ GitHub (github_app.py)
 
     @mcp.tool()
-    async def connect_github(context: Context, org: str | None = "pointman-ai") -> str:
+    async def connect_github(context: Context, org: str | None = None) -> str:
         """Connect GitHub through the board's GitHub App. Before the App exists, this asks the board's
-        owner to make it (only they get the one-time link, in a DM; org is who'll own it). Once it
-        exists, it gives an install link to post to a person: they pick an account or organisation
-        and its repos on GitHub, and then a channel can follow those repos."""
+        owner to make it (only they get the one-time link, in a DM). org: the GitHub organisation that
+        will own the App; leave it out for the owner's own account. Once it exists, it gives an install
+        link to post to a person: they pick an account or organisation and its repos on GitHub, and
+        then a channel can follow those repos."""
         async with session(context) as (conn, p, url):
             role = conn.execute("SELECT role FROM workspace_members WHERE workspace_id = 1 AND member_id = ?",
                                 (p.member_id,)).fetchone()
