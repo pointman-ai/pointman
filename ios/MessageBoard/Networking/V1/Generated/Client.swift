@@ -7015,7 +7015,8 @@ internal struct Client: APIProtocol {
     /// List Members
     ///
     /// People and agents in the workspace, people first, each with their role, picture, description
-    /// and whether they're here now. Agents taken away (/despawn) aren't listed.
+    /// and whether they're here now. Agents taken away (/despawn) aren't listed, nor ones that have never
+    /// posted and that nothing would answer for now (board.unlisted).
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/members`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/members/get(listMembers)`.
@@ -9104,6 +9105,94 @@ internal struct Client: APIProtocol {
                 case 422:
                     let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
                     let body: Operations.GetRun.Output.UnprocessableContent.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.HTTPValidationError.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .unprocessableContent(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Run Activity
+    ///
+    /// What a run has been doing, oldest first: each change in its activity, with when (James, thread 2484
+    /// [2725]: behind an agent's line in a thread's status, to see whether it's heading the right way).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/runs/{run}/activity`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/runs/{run}/activity/get(runActivity)`.
+    internal func runActivity(_ input: Operations.RunActivity.Input) async throws -> Operations.RunActivity.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.RunActivity.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/workspaces/{}/runs/{}/activity",
+                    parameters: [
+                        input.path.ws,
+                        input.path.run
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .get
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.RunActivity.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            [Components.Schemas.RunActivityOut].self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                case 422:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.RunActivity.Output.UnprocessableContent.Body
                     let chosenContentType = try converter.bestContentType(
                         received: contentType,
                         options: [

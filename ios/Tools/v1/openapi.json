@@ -4,6 +4,14 @@
    "AgentChanges": {
     "description": "Only what's sent changes; null clears a setting.",
     "properties": {
+     "behaviors": {
+      "description": "extension ids, the whole list; [] or null for none",
+      "items": {
+       "type": "string"
+      },
+      "title": "Behaviors",
+      "type": "array"
+     },
      "client": {
       "title": "Client",
       "type": "string"
@@ -61,6 +69,15 @@
    "AgentOut": {
     "description": "An agent and its settings (the registry): where it runs, and how.",
     "properties": {
+     "behaviors": {
+      "default": [],
+      "description": "behaviours switched on for it (extension ids): its node adds those it has installed to each wake prompt",
+      "items": {
+       "type": "string"
+      },
+      "title": "Behaviors",
+      "type": "array"
+     },
      "client": {
       "default": "claude",
       "description": "claude | codex | gemini",
@@ -874,12 +891,20 @@
       "$ref": "#/components/schemas/RunOut",
       "description": "run.updated: the run as it is now"
      },
+     "status": {
+      "description": "thread.status: what's going on in the thread now",
+      "items": {
+       "$ref": "#/components/schemas/StatusLineOut"
+      },
+      "title": "Status",
+      "type": "array"
+     },
      "thread": {
       "title": "Thread",
       "type": "string"
      },
      "type": {
-      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | item.created | item.updated | item.moved",
+      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved",
       "examples": [
        "post.created"
       ],
@@ -2857,7 +2882,7 @@
    "NeedsYouItem": {
     "properties": {
      "kind": {
-      "description": "decision | question | request (an agent asking you to do something)",
+      "description": "decision | question | request (an agent asking you to do something) | stuck (a run your post woke has done nothing for 30 min) | offline (its machine's node is gone): `post` is the post that woke it",
       "title": "Kind",
       "type": "string"
      },
@@ -4686,6 +4711,33 @@
     "title": "ResidentSessionOut",
     "type": "object"
    },
+   "RunActivityOut": {
+    "description": "One change in what a run was doing.",
+    "properties": {
+     "activity": {
+      "examples": [
+       "Running xcodebuild test (iPad, Dawn)"
+      ],
+      "title": "Activity",
+      "type": "string"
+     },
+     "at": {
+      "title": "At",
+      "type": "string"
+     },
+     "steps": {
+      "description": "its tool calls so far, then",
+      "title": "Steps",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "at",
+     "activity"
+    ],
+    "title": "RunActivityOut",
+    "type": "object"
+   },
    "RunOut": {
     "description": "An agent's run: a session woken for a post, from start to finish.",
     "properties": {
@@ -5137,6 +5189,62 @@
     "title": "StatusCountsOut",
     "type": "object"
    },
+   "StatusLineOut": {
+    "description": "An agent at work in a thread, or owing it something (thread_status.py, MB-101).",
+    "properties": {
+     "doing": {
+      "description": "working or quiet: the run's activity",
+      "title": "Doing",
+      "type": "string"
+     },
+     "expect_by": {
+      "description": "when it said it would report",
+      "title": "Expect By",
+      "type": "string"
+     },
+     "last_active_at": {
+      "title": "Last Active At",
+      "type": "string"
+     },
+     "member": {
+      "$ref": "#/components/schemas/AuthorOut"
+     },
+     "run": {
+      "title": "Run",
+      "type": "string"
+     },
+     "since": {
+      "description": "when this state began",
+      "title": "Since",
+      "type": "string"
+     },
+     "state": {
+      "description": "working | quiet (a run with nothing for 15 min: maybe stuck) | waiting (on waiting_on) | overdue (its expect_by passed with nothing new) | offline (its machine's node not seen for 2 min)",
+      "title": "State",
+      "type": "string"
+     },
+     "thread": {
+      "description": "where it's at work, when that's another thread (an item's owner or doers, working in the thread they were spawned in)",
+      "title": "Thread",
+      "type": "string"
+     },
+     "waiting_on": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/AuthorOut"
+      },
+      "title": "Waiting On",
+      "type": "array"
+     }
+    },
+    "required": [
+     "member",
+     "state",
+     "since"
+    ],
+    "title": "StatusLineOut",
+    "type": "object"
+   },
    "StatusOut": {
     "description": "Core and this workspace: its version, where files are kept, and counts.",
     "properties": {
@@ -5426,6 +5534,14 @@
      },
      "started_by": {
       "$ref": "#/components/schemas/AuthorOut"
+     },
+     "status": {
+      "description": "what's going on in it (one thread's read only; `thread.status` events say when to read it again): empty when nothing is",
+      "items": {
+       "$ref": "#/components/schemas/StatusLineOut"
+      },
+      "title": "Status",
+      "type": "array"
      },
      "sync": {
       "$ref": "#/components/schemas/SyncOut"
@@ -10282,7 +10398,7 @@
   },
   "/workspaces/{ws}/members": {
    "get": {
-    "description": "People and agents in the workspace, people first, each with their role, picture, description\nand whether they're here now. Agents taken away (/despawn) aren't listed.",
+    "description": "People and agents in the workspace, people first, each with their role, picture, description\nand whether they're here now. Agents taken away (/despawn) aren't listed, nor ones that have never\nposted and that nothing would answer for now (board.unlisted).",
     "operationId": "listMembers",
     "parameters": [
      {
@@ -11731,6 +11847,67 @@
      }
     ],
     "summary": "Get Run",
+    "tags": [
+     "agents"
+    ]
+   }
+  },
+  "/workspaces/{ws}/runs/{run}/activity": {
+   "get": {
+    "description": "What a run has been doing, oldest first: each change in its activity, with when (James, thread 2484\n[2725]: behind an agent's line in a thread's status, to see whether it's heading the right way).",
+    "operationId": "runActivity",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "run",
+      "required": true,
+      "schema": {
+       "title": "Run",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/RunActivityOut"
+         },
+         "title": "Response Runactivity",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Run Activity",
     "tags": [
      "agents"
     ]

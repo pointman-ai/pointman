@@ -16,6 +16,10 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/AgentChanges`.
         internal struct AgentChanges: Codable, Hashable, Sendable {
+            /// extension ids, the whole list; [] or null for none
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentChanges/behaviors`.
+            internal var behaviors: [Swift.String]?
             /// - Remark: Generated from `#/components/schemas/AgentChanges/client`.
             internal var client: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AgentChanges/folder`.
@@ -33,6 +37,7 @@ extension Components {
             /// Creates a new `AgentChanges`.
             ///
             /// - Parameters:
+            ///   - behaviors: extension ids, the whole list; [] or null for none
             ///   - client:
             ///   - folder:
             ///   - limits:
@@ -41,6 +46,7 @@ extension Components {
             ///   - model:
             ///   - resident:
             internal init(
+                behaviors: [Swift.String]? = nil,
                 client: Swift.String? = nil,
                 folder: Swift.String? = nil,
                 limits: Components.Schemas.AgentLimits? = nil,
@@ -49,6 +55,7 @@ extension Components {
                 model: Swift.String? = nil,
                 resident: Swift.Bool? = nil
             ) {
+                self.behaviors = behaviors
                 self.client = client
                 self.folder = folder
                 self.limits = limits
@@ -58,6 +65,7 @@ extension Components {
                 self.resident = resident
             }
             internal enum CodingKeys: String, CodingKey {
+                case behaviors
                 case client
                 case folder
                 case limits
@@ -104,6 +112,10 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/AgentOut`.
         internal struct AgentOut: Codable, Hashable, Sendable {
+            /// behaviours switched on for it (extension ids): its node adds those it has installed to each wake prompt
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentOut/behaviors`.
+            internal var behaviors: [Swift.String]?
             /// claude | codex | gemini
             ///
             /// - Remark: Generated from `#/components/schemas/AgentOut/client`.
@@ -153,6 +165,7 @@ extension Components {
             /// Creates a new `AgentOut`.
             ///
             /// - Parameters:
+            ///   - behaviors: behaviours switched on for it (extension ids): its node adds those it has installed to each wake prompt
             ///   - client: claude | codex | gemini
             ///   - description:
             ///   - folder: its project folder there
@@ -169,6 +182,7 @@ extension Components {
             ///   - updatedBy: who last edited it (handle); none when imported
             ///   - wakes: a node wakes it when it's mentioned
             internal init(
+                behaviors: [Swift.String]? = nil,
                 client: Swift.String? = nil,
                 description: Swift.String? = nil,
                 folder: Swift.String? = nil,
@@ -185,6 +199,7 @@ extension Components {
                 updatedBy: Swift.String? = nil,
                 wakes: Swift.Bool? = nil
             ) {
+                self.behaviors = behaviors
                 self.client = client
                 self.description = description
                 self.folder = folder
@@ -202,6 +217,7 @@ extension Components {
                 self.wakes = wakes
             }
             internal enum CodingKeys: String, CodingKey {
+                case behaviors
                 case client
                 case description
                 case folder
@@ -1175,9 +1191,13 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/run`.
             internal var run: Components.Schemas.RunOut?
+            /// thread.status: what's going on in the thread now
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/status`.
+            internal var status: [Components.Schemas.StatusLineOut]?
             /// - Remark: Generated from `#/components/schemas/EventOut/thread`.
             internal var thread: Swift.String?
-            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | item.created | item.updated | item.moved
+            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/type`.
             internal var _type: Swift.String
@@ -1198,8 +1218,9 @@ extension Components {
             ///   - present: thread.present: who's in the thread now
             ///   - readThrough: thread.read: read up to this post
             ///   - run: run.updated: the run as it is now
+            ///   - status: thread.status: what's going on in the thread now
             ///   - thread:
-            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | item.created | item.updated | item.moved
+            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved
             ///   - workspace:
             internal init(
                 agent: Components.Schemas.AgentOut? = nil,
@@ -1214,6 +1235,7 @@ extension Components {
                 present: [Components.Schemas.PresentOut]? = nil,
                 readThrough: Swift.String? = nil,
                 run: Components.Schemas.RunOut? = nil,
+                status: [Components.Schemas.StatusLineOut]? = nil,
                 thread: Swift.String? = nil,
                 _type: Swift.String,
                 workspace: Swift.String
@@ -1230,6 +1252,7 @@ extension Components {
                 self.present = present
                 self.readThrough = readThrough
                 self.run = run
+                self.status = status
                 self.thread = thread
                 self._type = _type
                 self.workspace = workspace
@@ -1247,6 +1270,7 @@ extension Components {
                 case present
                 case readThrough = "read_through"
                 case run
+                case status
                 case thread
                 case _type = "type"
                 case workspace
@@ -3847,7 +3871,7 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/NeedsYouItem`.
         internal struct NeedsYouItem: Codable, Hashable, Sendable {
-            /// decision | question | request (an agent asking you to do something)
+            /// decision | question | request (an agent asking you to do something) | stuck (a run your post woke has done nothing for 30 min) | offline (its machine's node is gone): `post` is the post that woke it
             ///
             /// - Remark: Generated from `#/components/schemas/NeedsYouItem/kind`.
             internal var kind: Swift.String
@@ -3858,7 +3882,7 @@ extension Components {
             /// Creates a new `NeedsYouItem`.
             ///
             /// - Parameters:
-            ///   - kind: decision | question | request (an agent asking you to do something)
+            ///   - kind: decision | question | request (an agent asking you to do something) | stuck (a run your post woke has done nothing for 30 min) | offline (its machine's node is gone): `post` is the post that woke it
             ///   - post:
             ///   - thread:
             internal init(
@@ -6256,6 +6280,39 @@ extension Components {
                 case thread
             }
         }
+        /// One change in what a run was doing.
+        ///
+        /// - Remark: Generated from `#/components/schemas/RunActivityOut`.
+        internal struct RunActivityOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RunActivityOut/activity`.
+            internal var activity: Swift.String
+            /// - Remark: Generated from `#/components/schemas/RunActivityOut/at`.
+            internal var at: Swift.String
+            /// its tool calls so far, then
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunActivityOut/steps`.
+            internal var steps: Swift.Int?
+            /// Creates a new `RunActivityOut`.
+            ///
+            /// - Parameters:
+            ///   - activity:
+            ///   - at:
+            ///   - steps: its tool calls so far, then
+            internal init(
+                activity: Swift.String,
+                at: Swift.String,
+                steps: Swift.Int? = nil
+            ) {
+                self.activity = activity
+                self.at = at
+                self.steps = steps
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case activity
+                case at
+                case steps
+            }
+        }
         /// An agent's run: a session woken for a post, from start to finish.
         ///
         /// - Remark: Generated from `#/components/schemas/RunOut`.
@@ -6832,6 +6889,83 @@ extension Components {
                 case versions
             }
         }
+        /// An agent at work in a thread, or owing it something (thread_status.py, MB-101).
+        ///
+        /// - Remark: Generated from `#/components/schemas/StatusLineOut`.
+        internal struct StatusLineOut: Codable, Hashable, Sendable {
+            /// working or quiet: the run's activity
+            ///
+            /// - Remark: Generated from `#/components/schemas/StatusLineOut/doing`.
+            internal var doing: Swift.String?
+            /// when it said it would report
+            ///
+            /// - Remark: Generated from `#/components/schemas/StatusLineOut/expect_by`.
+            internal var expectBy: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/StatusLineOut/last_active_at`.
+            internal var lastActiveAt: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/StatusLineOut/member`.
+            internal var member: Components.Schemas.AuthorOut
+            /// - Remark: Generated from `#/components/schemas/StatusLineOut/run`.
+            internal var run: Swift.String?
+            /// when this state began
+            ///
+            /// - Remark: Generated from `#/components/schemas/StatusLineOut/since`.
+            internal var since: Swift.String
+            /// working | quiet (a run with nothing for 15 min: maybe stuck) | waiting (on waiting_on) | overdue (its expect_by passed with nothing new) | offline (its machine's node not seen for 2 min)
+            ///
+            /// - Remark: Generated from `#/components/schemas/StatusLineOut/state`.
+            internal var state: Swift.String
+            /// where it's at work, when that's another thread (an item's owner or doers, working in the thread they were spawned in)
+            ///
+            /// - Remark: Generated from `#/components/schemas/StatusLineOut/thread`.
+            internal var thread: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/StatusLineOut/waiting_on`.
+            internal var waitingOn: [Components.Schemas.AuthorOut]?
+            /// Creates a new `StatusLineOut`.
+            ///
+            /// - Parameters:
+            ///   - doing: working or quiet: the run's activity
+            ///   - expectBy: when it said it would report
+            ///   - lastActiveAt:
+            ///   - member:
+            ///   - run:
+            ///   - since: when this state began
+            ///   - state: working | quiet (a run with nothing for 15 min: maybe stuck) | waiting (on waiting_on) | overdue (its expect_by passed with nothing new) | offline (its machine's node not seen for 2 min)
+            ///   - thread: where it's at work, when that's another thread (an item's owner or doers, working in the thread they were spawned in)
+            ///   - waitingOn:
+            internal init(
+                doing: Swift.String? = nil,
+                expectBy: Swift.String? = nil,
+                lastActiveAt: Swift.String? = nil,
+                member: Components.Schemas.AuthorOut,
+                run: Swift.String? = nil,
+                since: Swift.String,
+                state: Swift.String,
+                thread: Swift.String? = nil,
+                waitingOn: [Components.Schemas.AuthorOut]? = nil
+            ) {
+                self.doing = doing
+                self.expectBy = expectBy
+                self.lastActiveAt = lastActiveAt
+                self.member = member
+                self.run = run
+                self.since = since
+                self.state = state
+                self.thread = thread
+                self.waitingOn = waitingOn
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case doing
+                case expectBy = "expect_by"
+                case lastActiveAt = "last_active_at"
+                case member
+                case run
+                case since
+                case state
+                case thread
+                case waitingOn = "waiting_on"
+            }
+        }
         /// Core and this workspace: its version, where files are kept, and counts.
         ///
         /// - Remark: Generated from `#/components/schemas/StatusOut`.
@@ -7158,6 +7292,10 @@ extension Components {
             internal var replies: Swift.Int
             /// - Remark: Generated from `#/components/schemas/ThreadOut/started_by`.
             internal var startedBy: Components.Schemas.AuthorOut?
+            /// what's going on in it (one thread's read only; `thread.status` events say when to read it again): empty when nothing is
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThreadOut/status`.
+            internal var status: [Components.Schemas.StatusLineOut]?
             /// - Remark: Generated from `#/components/schemas/ThreadOut/sync`.
             internal var sync: Components.Schemas.SyncOut?
             /// - Remark: Generated from `#/components/schemas/ThreadOut/title`.
@@ -7182,6 +7320,7 @@ extension Components {
             ///   - readThrough: the last post you've read: open at the one after
             ///   - replies:
             ///   - startedBy:
+            ///   - status: what's going on in it (one thread's read only; `thread.status` events say when to read it again): empty when nothing is
             ///   - sync:
             ///   - title:
             ///   - unread: posts from others you haven't read
@@ -7199,6 +7338,7 @@ extension Components {
                 readThrough: Swift.String? = nil,
                 replies: Swift.Int,
                 startedBy: Components.Schemas.AuthorOut? = nil,
+                status: [Components.Schemas.StatusLineOut]? = nil,
                 sync: Components.Schemas.SyncOut? = nil,
                 title: Swift.String? = nil,
                 unread: Swift.Int? = nil
@@ -7216,6 +7356,7 @@ extension Components {
                 self.readThrough = readThrough
                 self.replies = replies
                 self.startedBy = startedBy
+                self.status = status
                 self.sync = sync
                 self.title = title
                 self.unread = unread
@@ -7234,6 +7375,7 @@ extension Components {
                 case readThrough = "read_through"
                 case replies
                 case startedBy = "started_by"
+                case status
                 case sync
                 case title
                 case unread
