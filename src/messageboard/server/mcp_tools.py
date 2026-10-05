@@ -104,6 +104,8 @@ REPORT_WAIT = float(env("REPORT_WAIT", "4"))
 # this long for the Mac to say which session it is (its slowest answers take ~25 s), then refuses
 # rather than go out as @claude. Reading needs no one, so those calls carry on regardless.
 SURE_WAIT = float(env("SURE_WAIT", "30"))
+# read_project's header line, and any copies of it an earlier edit saved into a file
+REVISION_LINE = re.compile(r"\A(?:# [A-Z][A-Z0-9]{1,9} · revision \d+[^\n]*\n)+")
 READ_ONLY = {"read_thread", "read_channel", "get_message", "search", "list_channels", "list_members",
              "who_is_available", "get_asset", "get_profile", "list_syncs", "usage", "read_project"}
 
@@ -1662,6 +1664,9 @@ def build(ctx) -> MCPServer:
         Add items as new [task.<slug>] tables, change fields, set a state to move one, or take an item
         out to drop it. A new key makes a new project. Answers with the file as applied, new refs
         filled in."""
+        # read_project's first line ("# MB · revision 2") is ours, not the file's: an edit sent back
+        # whole would otherwise keep it as a comment, one more each round
+        text = REVISION_LINE.sub("", text)
         async with session(context) as (conn, p, url):
             w = workspace_of(conn, p)
             body = v1call(ProjectFileIn, text=text)
