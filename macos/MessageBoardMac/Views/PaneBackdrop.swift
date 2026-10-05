@@ -67,9 +67,10 @@ private struct FollowsBackground<Content: View>: View {
 }
 
 extension View {
-    /// A pane's list on the theme: its own background hidden, the theme's sky or scene behind it.
-    func paneBackdrop() -> some View {
+    /// A pane's list on the theme: its own background hidden, the theme's sky or scene behind it
+    /// (`style` fixes one: a thread is always on the sky, MB-178).
+    func paneBackdrop(_ style: PaneStyle? = nil) -> some View {
         scrollContentBackground(.hidden)
-            .background { PaneBackdrop().ignoresSafeArea() }
+            .background { PaneBackdrop(style: style).ignoresSafeArea() }
     }
 }

@@ -253,7 +253,7 @@ struct ThreadView: View {
             ThreadStatusLines(lines: others, here: threadId, inset: 16)
                 .padding(.top, 8)
                 .frame(maxWidth: .infinity)
-                .background(.bar)
+                .background(SkyEdge.bottomEdge)
         }
         if !runs.isEmpty {
             VStack(spacing: 6) {
@@ -264,7 +264,7 @@ struct ThreadView: View {
             }
             .padding(.top, 8)
             .frame(maxWidth: .infinity)
-            .background(.bar)
+            .background(SkyEdge.bottomEdge)
         }
     }
 
@@ -289,7 +289,7 @@ struct ThreadView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
-        .background(.bar)
+        .background(SkyEdge.topEdge)
         .overlay(alignment: .bottom) { Divider() }
     }
 

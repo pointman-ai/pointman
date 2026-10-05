@@ -236,6 +236,18 @@ struct LookSurface: ShapeStyle {
     func resolve(in environment: EnvironmentValues) -> Color { environment.sky.surface }
 }
 
+/// The sky's own colour at its top or bottom: for a bar that has to hide what scrolls under it at
+/// that edge of a pane on the sky (the Mac's thread title and reply box, MB-178), with no seam.
+struct SkyEdge: ShapeStyle {
+    let top: Bool
+    static let topEdge = SkyEdge(top: true)
+    static let bottomEdge = SkyEdge(top: false)
+    func resolve(in environment: EnvironmentValues) -> Color {
+        let stops = environment.sky.stops
+        return (top ? stops.first : stops.last)?.color ?? .clear
+    }
+}
+
 /// The edge of a card on the theme's sky.
 struct LookEdge: ShapeStyle {
     func resolve(in environment: EnvironmentValues) -> Color { environment.sky.edge }

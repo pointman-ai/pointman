@@ -1010,6 +1010,40 @@ final class SidebarFoldTests: XCTestCase {
         logPNG("real-pane", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
     }
 
+    /// MB-178 in the real window: a thread on the theme's sky, beside the middle pane. Uses the
+    /// paired board, so its render is for checking here, not for sharing.
+    @MainActor func testRealThreadOnTheSky() throws {
+        let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 1300, height: 800),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        let nav = Navigator()
+        nav.sidebar = .inbox
+        nav.thread = 649
+        window.contentViewController = NSHostingController(rootView: BoardSplitView()
+            .environment(AppModel()).environment(nav).lookScheme())
+        window.setContentSize(NSSize(width: 1300, height: 800))
+        for _ in 0..<120 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)); window.layoutIfNeeded() }
+        let view = try XCTUnwrap(window.contentView)
+        let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        logPNG("real-thread", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
+    }
+
+    /// MB-178: the Roadmap's names column and axis on the pane's sky (nothing scrolls under them).
+    @MainActor func testRealRoadmapOnTheSky() throws {
+        let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 1300, height: 800),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        let nav = Navigator()
+        nav.sidebar = .roadmap
+        window.contentViewController = NSHostingController(rootView: BoardSplitView()
+            .environment(AppModel()).environment(nav).lookScheme())
+        window.setContentSize(NSSize(width: 1300, height: 800))
+        for _ in 0..<160 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)); window.layoutIfNeeded() }
+        let view = try XCTUnwrap(window.contentView)
+        let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        logPNG("real-roadmap", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
+    }
+
     /// MB-76: a pane (a channel's threads) in each theme, flat, on its sky, and on its blurred scene,
     /// for James to pick from (base64 in the log). The theme comes in through the environment only,
     /// so the test app's settings (which may be James's) are left alone.

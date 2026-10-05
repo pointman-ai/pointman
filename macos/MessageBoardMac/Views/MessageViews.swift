@@ -588,7 +588,7 @@ struct Composer: View {
                 .stroke(focused ? Color.accentColor.opacity(0.6) : Color.secondary.opacity(0.25)))
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
-        .background(.bar)
+        .background(SkyEdge.bottomEdge)                   // the foot of the thread's sky (MB-178)
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             guard let api = model.api, let urls = try? result.get() else { return }
             for url in urls { Uploader.start(url, api: api, into: $pending) }

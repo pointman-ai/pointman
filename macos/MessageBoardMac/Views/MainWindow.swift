@@ -133,6 +133,7 @@ struct BoardSplitView: View {
                     Group {
                         if let item = nav.item { ProjectItemView(id: item).id(item) }   // its card, then its thread as the comments
                     }
+                    .paneBackdrop(.sky)
                     .inspectorColumnWidth(min: 380, ideal: 500, max: 800)
                 }
                 .toolbar {
@@ -189,6 +190,7 @@ struct BoardSplitView: View {
                 }
                 .navigationDestination(for: Route.self) { route in RouteView(route: route) }
             }
+            .paneBackdrop(.sky)                       // MB-178: the thread on the theme's sky, as on the iPhone
             .navigationSplitViewColumnWidth(min: 400, ideal: 640)
         }
     }

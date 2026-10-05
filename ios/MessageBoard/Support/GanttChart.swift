@@ -45,6 +45,14 @@ struct GanttChart: View {
         names ? min(300, max(180, (width * 0.3).rounded())) : 0
     }
     static let header: CGFloat = 56
+    /// Behind the names column and the axis: nothing scrolls under them (chartArea), so on the Mac
+    /// they're the pane's sky itself, where a bar drew flat grey (MB-178); the iPhone and iPad keep
+    /// their translucent bar.
+    #if os(macOS)
+    static let sticky = AnyShapeStyle(Color.clear)
+    #else
+    static let sticky = AnyShapeStyle(.bar)
+    #endif
 
     var body: some View {
         GeometryReader { geo in
@@ -98,20 +106,23 @@ struct GanttChart: View {
 
     @ViewBuilder private func content(_ layout: GanttLayout) -> some View {
         ZStack(alignment: .topLeading) {
-            GanttGrid(layout: layout, scroll: scroll, dayWidth: layout.dayWidth, scope: scope)
-                .allowsHitTesting(false)
-            ForEach(layout.placed) { row in
-                if let bar = row.row.bar {
-                    GanttBarView(row: row.row, bar: bar, layout: layout, labels: true,
-                                 open: open, replan: replan)
-                        .offset(x: layout.x(bar.firstDay), y: row.y + (row.row.height - GanttBarView.height(row.row)) / 2)
-                        .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
+            ZStack(alignment: .topLeading) {
+                GanttGrid(layout: layout, scroll: scroll, dayWidth: layout.dayWidth, scope: scope)
+                    .allowsHitTesting(false)
+                ForEach(layout.placed) { row in
+                    if let bar = row.row.bar {
+                        GanttBarView(row: row.row, bar: bar, layout: layout, labels: true,
+                                     open: open, replan: replan)
+                            .offset(x: layout.x(bar.firstDay), y: row.y + (row.row.height - GanttBarView.height(row.row)) / 2)
+                            .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
+                    }
                 }
+                GanttTitles(layout: layout, scroll: scroll)
+                    .allowsHitTesting(false)
+                GanttMarks(layout: layout, scroll: scroll)
+                    .allowsHitTesting(false)
             }
-            GanttTitles(layout: layout, scroll: scroll)
-                .allowsHitTesting(false)
-            GanttMarks(layout: layout, scroll: scroll)
-                .allowsHitTesting(false)
+            .mask(alignment: .topLeading) { chartArea(layout) }
             if names {
                 GanttNames(layout: layout, scroll: scroll, open: open)
             }
@@ -119,6 +130,15 @@ struct GanttChart: View {
                 .allowsHitTesting(false)
         }
         .frame(width: layout.contentSize.width, height: layout.contentSize.height, alignment: .topLeading)
+    }
+
+    /// Where the scrolling chart shows: the screen less the names column and the axis, so nothing
+    /// passes under them and they can sit on the sky as it is (MB-178), not on a bar of their own.
+    private func chartArea(_ layout: GanttLayout) -> some View {
+        let screen = scroll.seen.screen(layout.viewport)
+        return Rectangle()
+            .frame(width: max(screen.width - layout.nameWidth, 0), height: max(screen.height - GanttChart.header, 0))
+            .offset(x: screen.minX + layout.nameWidth, y: screen.minY + GanttChart.header)
     }
 
     // MARK: zoom
@@ -683,7 +703,7 @@ struct GanttAxis: View, Animatable {
         let sprints = model.projects.sprints
         let milestones = model.projects.milestones
         ZStack(alignment: .topLeading) {
-            Rectangle().fill(.bar)
+            Rectangle().fill(GanttChart.sticky)
                 .overlay(alignment: .bottom) { Divider() }
                 .frame(width: cover.width, height: GanttChart.header)
                 .offset(x: cover.minX)
@@ -762,7 +782,7 @@ struct GanttNames: View {
         let origin = screen.origin
         let size = screen.size
         ZStack(alignment: .topLeading) {
-            Rectangle().fill(.bar)
+            Rectangle().fill(GanttChart.sticky)
                 .overlay(alignment: .trailing) { Rectangle().fill(.separator).frame(width: 1) }
                 .frame(width: layout.nameWidth, height: size.height)
                 .offset(y: origin.y)
