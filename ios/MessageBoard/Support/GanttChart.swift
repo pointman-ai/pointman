@@ -55,6 +55,7 @@ struct GanttChart: View {
                 content(layout)
             }
             .scrollPosition($position)
+            .defaultScrollAnchor(layout.opening, for: .initialOffset)
             .scrollIndicators(.automatic)
             .onScrollGeometryChange(for: GanttScroll.Seen.self) { g in
                 GanttScroll.Seen(offset: g.contentOffset, insets: g.contentInsets, visible: g.visibleRect)
@@ -190,14 +191,20 @@ struct GanttChart: View {
         return layout.placed.last { $0.y <= middle && $0.row.lane != nil }?.row.lane
     }
 
-    /// First look: today a quarter of the way across.
+    /// First look: today a quarter of the way across. Asked again a moment later if the scroll view
+    /// didn't have its content yet the first time.
     private func place(_ layout: GanttLayout) {
         guard !placed else { return }
         placed = true
-        let chart = max(layout.viewport.width - layout.nameWidth, 1)
-        let x = max(0, layout.x(layout.today) - layout.nameWidth - chart * 0.25)
         Task { @MainActor in
-            position.scrollTo(point: CGPoint(x: x, y: 0))
+            for wait in [0, 150, 500] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                let seen = scroll.seen
+                let chart = max(seen.screen(layout.viewport).width - layout.nameWidth, 1)
+                let x = max(0, layout.x(layout.today) - layout.nameWidth - chart * 0.25 - seen.insets.leading)
+                if wait > 0, abs(seen.offset.x - x) < 2 { break }
+                position.scrollTo(point: CGPoint(x: x, y: seen.offset.y))
+            }
         }
     }
 
@@ -224,12 +231,22 @@ final class GanttScroll {
         /// what's on screen, in the content's coordinates (under the side and bottom bars too)
         var visible: CGRect = .zero
 
-        /// The part of the content the pinned layers cover: all of what's on screen across, and from
-        /// below the bars on top (the pickers, the navigation bar) to the bottom.
+        /// The part of the content the chart is read in: from what's beside it on the left (the Mac's
+        /// floating sidebar) across what's on screen, and from below the bars on top (the pickers, the
+        /// navigation bar) to the bottom.
         func screen(_ viewport: CGSize) -> CGRect {
             guard visible.width > 0 else { return CGRect(origin: .zero, size: viewport) }
-            let left = max(0, visible.minX), top = max(0, offset.y + insets.top)
-            return CGRect(x: left, y: top, width: visible.maxX - left, height: max(visible.maxY - top, 1))
+            let left = max(0, offset.x + insets.leading), top = max(0, offset.y + insets.top)
+            return CGRect(x: left, y: top, width: max(visible.maxX - left, 1), height: max(visible.maxY - top, 1))
+        }
+
+        /// All of what's on screen across (under a sidebar or a sideways iPhone's notch too), for the
+        /// grid and the axis behind the bars.
+        func cover(_ viewport: CGSize) -> CGRect {
+            let screen = screen(viewport)
+            guard visible.width > 0 else { return screen }
+            let left = min(screen.minX, max(0, visible.minX))
+            return CGRect(x: left, y: screen.minY, width: screen.maxX - left, height: screen.height)
         }
     }
 
@@ -275,6 +292,13 @@ struct GanttLayout {
     }
 
     var ready: Bool { !placed.isEmpty && viewport.width > 0 }
+
+    /// Where the chart first opens: today a quarter of the way across, at the top.
+    var opening: UnitPoint {
+        let chart = max(viewport.width - nameWidth, 1)
+        let room = max(contentSize.width - viewport.width, 1)
+        return UnitPoint(x: min(max((x(today) - nameWidth - chart * 0.25) / room, 0), 1), y: 0)
+    }
 
     /// A day's left edge, across the content.
     func x(_ day: Date) -> CGFloat {
@@ -485,7 +509,10 @@ struct GanttGrid: View, Animatable {
     }
 
     var body: some View {
-        let frame = GanttPin.rows(layout, scroll.seen)
+        let rows = GanttPin.rows(layout, scroll.seen)
+        let cover = scroll.seen.cover(layout.viewport)
+        let frame = CGRect(x: cover.minX, y: rows.minY, width: max(cover.maxX - cover.minX, 1), height: rows.height)
+        let lanesFrom = rows.minX - frame.minX
         let sprints = model.projects.sprints
         let start = layout.range.lowerBound
         let nameWidth = layout.nameWidth
@@ -523,7 +550,7 @@ struct GanttGrid: View, Animatable {
                     lanes[lane] = lanes[lane].map { (min($0.0, top), max($0.1, bottom)) } ?? (top, bottom)
                 }
                 for (_, span) in lanes {
-                    let rect = CGRect(x: 6, y: span.0 - 3, width: size.width - 12, height: span.1 - span.0 + 6)
+                    let rect = CGRect(x: lanesFrom + 6, y: span.0 - 3, width: size.width - lanesFrom - 12, height: span.1 - span.0 + 6)
                     context.fill(Path(roundedRect: rect, cornerRadius: Radius.card), with: .color(.primary.opacity(0.03)))
                     context.stroke(Path(roundedRect: rect, cornerRadius: Radius.card), with: .color(.primary.opacity(0.07)), lineWidth: 1)
                 }
@@ -536,9 +563,12 @@ struct GanttGrid: View, Animatable {
                     guard let bar = p.row.bar else { continue }
                     for need in p.row.needs {
                         guard let from = at[need] else { continue }
-                        let end = GanttDay.adding(1, to: from.bar.planEnd ?? from.bar.lastDay(today: layout.today))
+                        // from where what's needed ends as drawn (done: when it closed) to where this one begins
+                        let needed = from.bar.tone == .done ? (from.bar.finished ?? from.bar.planEnd) : from.bar.planEnd
+                        let end = GanttDay.adding(1, to: needed ?? from.bar.lastDay(today: layout.today))
+                        let begins = bar.tone == .done && p.row.kind == .task ? (bar.started ?? bar.firstDay) : bar.firstDay
                         let a = CGPoint(x: x(end), y: from.row.y + from.row.row.height / 2 - frame.minY)
-                        let b = CGPoint(x: x(bar.planStart), y: p.y + p.row.height / 2 - frame.minY)
+                        let b = CGPoint(x: x(begins), y: p.y + p.row.height / 2 - frame.minY)
                         var path = Path()
                         path.move(to: a)
                         let bend = max(12, abs(b.x - a.x) / 2)
@@ -641,6 +671,7 @@ struct GanttAxis: View, Animatable {
 
     var body: some View {
         let screen = scroll.seen.screen(layout.viewport)
+        let cover = scroll.seen.cover(layout.viewport)
         let origin = screen.origin
         let size = screen.size
         let width = max(size.width - layout.nameWidth, 1)
@@ -654,8 +685,8 @@ struct GanttAxis: View, Animatable {
         ZStack(alignment: .topLeading) {
             Rectangle().fill(.bar)
                 .overlay(alignment: .bottom) { Divider() }
-                .frame(width: size.width, height: GanttChart.header)
-                .offset(x: origin.x)
+                .frame(width: cover.width, height: GanttChart.header)
+                .offset(x: cover.minX)
             Canvas { context, canvas in
                 func x(_ d: Date) -> CGFloat { nameWidth + CGFloat(GanttDay.between(start, d)) * dw - left }
                 let first = max(0, Int(((left - nameWidth) / dw).rounded(.down)) - 1)
@@ -732,7 +763,7 @@ struct GanttNames: View {
         let size = screen.size
         ZStack(alignment: .topLeading) {
             Rectangle().fill(.bar)
-                .overlay(alignment: .trailing) { Divider() }
+                .overlay(alignment: .trailing) { Rectangle().fill(.separator).frame(width: 1) }
                 .frame(width: layout.nameWidth, height: size.height)
                 .offset(y: origin.y)
             ForEach(layout.placed) { p in
