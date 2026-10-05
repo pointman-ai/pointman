@@ -281,7 +281,7 @@ class Health:
         self._lock = threading.Lock()            # one check at a time
         self._unheard = False                    # core said it doesn't take reports (yet)
         self.core_commit: str | None = None      # what core runs, from its answer to the last report
-        self.keep_up_to_date = False             # core says, from its answer: the node's setting in the apps
+        self.keep_up_to_date = True              # every node does (James, 2255 [2902]), unless core turns it off
         self._tried_update: dict[str, float] = {}
 
     # ------------------------------------------------------------ checking
@@ -339,7 +339,7 @@ class Health:
         try:
             got = self.client.report_health(self.machine, parts)
             self._unheard = False
-            self.keep_up_to_date = isinstance(got, dict) and got.get("keep_up_to_date") is True
+            self.keep_up_to_date = not (isinstance(got, dict) and got.get("keep_up_to_date") is False)
             core = got.get("commit") if isinstance(got, dict) else None
             if isinstance(core, str) and COMMIT.fullmatch(core) and core != self.core_commit:
                 # learnt only from the answer: say again at once, with the node judged against it
@@ -367,9 +367,9 @@ class Health:
             self.now.clear()
 
     def keep_current(self, parts: list[dict]) -> list[str]:
-        """"Keep up to date" (MB-52): with it on for this node (core says, from the apps) and updates
-        allowed here (`upkeep` in node-allow.toml), what's behind is updated without anyone asking, while
-        no run, job or publishing is going: clients, extensions and pinned servers first, the node itself
+        """"Keep up to date" (MB-52): every node is (James, thread 2255 [2902]) unless core turns it off
+        for one; with updates allowed here (`upkeep` in node-allow.toml), what's behind is updated
+        without anyone asking, while no run, job or publishing is going: clients, extensions and pinned servers first, the node itself
         last, since that restarts it. A part whose update fails is left for a day. What it did."""
         if not self.keep_up_to_date or "update" not in upkeep_allowed() or self.busy():
             return []

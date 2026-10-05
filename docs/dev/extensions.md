@@ -515,13 +515,12 @@ node's side is [`agent/health.py`](../../src/messageboard/agent/health.py).
   mcp_through_node = true    # sign clients' own OAuth servers in from the apps (MB-49)
   ```
 
-- **Keeping up to date** (MB-52): a node with "keep up to date" on updates what's behind without
-  anyone asking, whenever no run, job or publishing is going: clients, extensions and pinned servers
-  first, the node itself last, since it restarts onto core's package. Core says whether it's on, in
-  its answer to each report (`{"commit", "keep_up_to_date"}`), from the node's setting in the apps;
-  the machine still has to allow `update` in `upkeep`. A part whose update fails is left for a day.
-  The node's half is built; core's setting and the apps' switch wait on James's choice 1 in thread
-  2255 [2268].
+- **Keeping up to date** (MB-52): every node updates what's behind without anyone asking (James,
+  thread 2255 [2902]), whenever no run, job or publishing is going: clients, extensions and pinned
+  servers first, the node itself last, since it restarts onto core's package. Core can turn it off for
+  one node by answering a report with `"keep_up_to_date": false`. The machine still has to allow
+  `update` in `upkeep`: core never puts code on a machine its owner hasn't agreed to. A part whose
+  update fails is left for a day.
 - **Signing a client's own server in from the apps** (MB-49): Claude Code, Codex and Gemini sign
   their remote servers in on the machine, where the browser comes back to localhost, so a phone
   can't. With `mcp_through_node = true` in node-allow.toml, an `auth` fix moves the server behind

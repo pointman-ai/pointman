@@ -569,16 +569,18 @@ def test_the_extension_made_for_a_moved_server_signs_in_and_calls(tmp_path):
 
 
 def test_a_node_kept_up_to_date_updates_on_its_own_when_idle(node, monkeypatch):
-    """MB-52: with "keep up to date" on for the node (core says, from the apps) and updates allowed on
-    the machine, what's behind is updated without anyone asking, while nothing is going on."""
+    """MB-52: every node keeps up to date (James, 2255 [2902]) unless core turns it off for one; with
+    updates allowed on the machine, what's behind is updated without anyone asking, while nothing is
+    going on."""
     restarted = []
     node.restart_node = lambda: restarted.append(True)
     monkeypatch.setenv("XPC_SERVICE_NAME", "ai.aurelio.messageboard.agent")
     monkeypatch.setattr(health.node_update, "install", lambda client: "c" * 40)
     monkeypatch.setattr(health, "_FROM_CORE", True)          # installed from core's package
+    node.board.reply = {"keep_up_to_date": False}
     parts = node.report()
-    assert node.keep_current(parts) == []                    # off unless core says it's on
-    node.board.reply = {"keep_up_to_date": True, "commit": "b" * 40}
+    assert not node.keep_up_to_date and node.keep_current(parts) == []     # core turned it off for this one
+    node.board.reply = {"commit": "b" * 40}                  # on, as for every node, unless core says
     node.report()
     assert node.keep_up_to_date and node.core_commit == "b" * 40
     parts = node.check()                                     # the node is behind core now too
