@@ -118,19 +118,24 @@ enum VaultWrite {
         var errorDescription: String? { message }
     }
 
-    /// One call to core with the app's token, core's {"error": {message}} as the error's words.
-    private static func send<T: Decodable>(_ method: String, _ path: String, _ body: [String: Any], api: API) async throws -> T {
+    /// One call to core with the app's token, core's {"error": {message}} as the error's words; a GET
+    /// has no body. `missing`: what a board without the route says.
+    static func send<T: Decodable>(_ method: String, _ path: String, _ body: [String: Any]?, api: API,
+                                   missing: String = "This board can't take secrets from the app yet.") async throws -> T {
         var req = URLRequest(url: api.baseURL.appending(path: path))
         req.httpMethod = method
         req.setValue("Bearer \(api.token)", forHTTPHeaderField: "Authorization")
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(UUID().uuidString, forHTTPHeaderField: "Idempotency-Key")
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue(UUID().uuidString, forHTTPHeaderField: "Idempotency-Key")
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
         let (data, response) = try await Wire.shared.data(for: req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            if status == 404 || status == 405 { throw Problem("This board can't take secrets from the app yet.") }
-            throw Problem((try? JSONDecoder().decode(Envelope.self, from: data))?.error.message ?? "Core answered \(status).")
+            let said = (try? JSONDecoder().decode(Envelope.self, from: data))?.error.message
+            if status == 405 || (status == 404 && (said == nil || said == "Not Found")) { throw Problem(missing) }   // no such route
+            throw Problem(said ?? "Core answered \(status).")
         }
         if T.self == Empty.self, data.isEmpty { return Empty() as! T }
         return try JSONDecoder().decode(T.self, from: data.isEmpty ? Data("{}".utf8) : data)
@@ -179,7 +184,9 @@ struct SecretSheet: View {
             }
             .onAppear {
                 others = draft.access.map { "@" + $0 }.joined(separator: " ")
-                if draft.value.isEmpty && !(draft.form?.form.asksLabel ?? false) { valueFocused = true }
+                if draft.value.isEmpty && !(draft.form?.form.asksLabel ?? false) && draft.form?.form.signIn != true {
+                    valueFocused = true
+                }
             }
         }
         #if os(macOS)
@@ -189,38 +196,65 @@ struct SecretSheet: View {
     }
 
     /// An extension's form: how to get the value, a label when its item has one, the value, checked.
+    /// One that signs in by itself (MB-216) has Sign in first, and pasting a value under it.
     @ViewBuilder private func formFields(_ f: ExtensionForm) -> some View {
+        let signs = f.form.signIn == true
         if let help = f.form.help, !help.isEmpty {
             Section {
                 Text((try? AttributedString(markdown: help)) ?? AttributedString(help)).font(.callout)
             }
         }
-        Section {
+        if signs {
             if f.form.asksLabel {
-                TextField("Label, like work", text: $draft.label)
-                    .autocorrectionDisabled()
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    #endif
-                    .onChange(of: draft.label) { _, now in if now != now.lowercased() { draft.label = now.lowercased() } }
-                    .accessibilityIdentifier("credential-label")
+                Section { labelField } footer: { labelProblem(f) }
             }
+            SignInSection(form: f, label: draft.label) { signedIn($0, f) }
+        }
+        Section {
+            if f.form.asksLabel && !signs { labelField }
             SecureField(f.form.placeholder ?? "Value", text: $draft.value)
                 .focused($valueFocused)
                 .accessibilityIdentifier("secret-value")
+        } header: {
+            if signs { Text("Or paste one") }
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 if !draft.value.isEmpty && !f.form.accepts(draft.value) {
                     Text("That doesn't look like a \(f.form.title)\(f.form.placeholder.map { " (\($0))" } ?? "").")
                         .foregroundStyle(Tone.needsYou)
                 }
-                if f.form.asksLabel && !draft.label.isEmpty && !CredentialForm.validLabel(draft.label) {
-                    Text("A label is lowercase letters, digits, - and _.").foregroundStyle(Tone.needsYou)
-                }
-                let item = f.form.asksLabel ? (draft.label.isEmpty ? f.form.item : f.form.name(label: draft.label)) : f.form.item
-                Text("Stored as \(item) for \(f.ext), sealed on this device for the machines that may open it. It's never posted, and nobody gets it back, you included.")
+                if !signs { labelProblem(f) }
+                Text("Stored as \(item(f)) for \(f.ext), sealed on this device for the machines that may open it. It's never posted, and nobody gets it back, you included.")
             }
         }
+    }
+
+    private var labelField: some View {
+        TextField("Label, like work", text: $draft.label)
+            .autocorrectionDisabled()
+            #if os(iOS)
+            .textInputAutocapitalization(.never)
+            #endif
+            .onChange(of: draft.label) { _, now in if now != now.lowercased() { draft.label = now.lowercased() } }
+            .accessibilityIdentifier("credential-label")
+    }
+
+    @ViewBuilder private func labelProblem(_ f: ExtensionForm) -> some View {
+        if f.form.asksLabel && !draft.label.isEmpty && !CredentialForm.validLabel(draft.label) {
+            Text("A label is lowercase letters, digits, - and _.").foregroundStyle(Tone.needsYou)
+        }
+    }
+
+    /// The vault item the form stores, with the label typed so far.
+    private func item(_ f: ExtensionForm) -> String {
+        f.form.asksLabel && !draft.label.isEmpty ? f.form.name(label: draft.label) : f.form.item
+    }
+
+    private func signedIn(_ s: ExtensionSignIn.State, _ f: ExtensionForm) {
+        draft.value = ""
+        model.notice = "Signed in: \(s.item ?? item(f))\(s.version.map { " v\($0)" } ?? "") is in the vault"
+        onStored()
+        dismiss()
     }
 
     /// A secret by name, and who else may use it.
@@ -274,6 +308,133 @@ struct SecretSheet: View {
         } catch {
             problem = LoadFailure(error).message
         }
+    }
+}
+
+/// Sign in, on the sheet of an extension's form that signs the person in itself (MB-216): the
+/// machine's node starts it, the link it gives opens here (or copy it to any device), the code that
+/// page shows goes back, and the node stores the value. Core is asked each second until it's done.
+struct SignInSection: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
+    let form: ExtensionForm
+    let label: String
+    var onDone: (ExtensionSignIn.State) -> Void
+    @State private var now: ExtensionSignIn.State?
+    @State private var code = ""
+    @State private var busy = false
+    @State private var problem: String?
+    @State private var opened: String?
+
+    /// `now`: a sign-in already under way (the Mac's renders start from one).
+    init(form: ExtensionForm, label: String, now: ExtensionSignIn.State? = nil,
+         onDone: @escaping (ExtensionSignIn.State) -> Void) {
+        self.form = form
+        self.label = label
+        self.onDone = onDone
+        _now = State(initialValue: now)
+    }
+
+    private var labelOK: Bool { !form.form.asksLabel || CredentialForm.validLabel(label) }
+
+    var body: some View {
+        Section {
+            switch now?.state {
+            case "starting":
+                Label { Text("Asking \(form.machine) for a sign-in link…") } icon: { ProgressView().controlSize(.small) }
+            case "code":
+                if let url = now?.url.flatMap(URL.init(string:)) {
+                    Button { openURL(url) } label: { Label("Open the sign-in page", systemImage: "safari") }
+                        .accessibilityIdentifier("sign-in-open")
+                }
+                SecureField("Code from the page", text: $code)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .onSubmit { Task { await send() } }
+                    .accessibilityIdentifier("sign-in-code")
+                Button { Task { await send() } } label: {
+                    if busy { ProgressView().controlSize(.small) } else { Text("Send the code") }
+                }
+                .disabled(busy || code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityIdentifier("sign-in-send")
+            case "storing", "done":
+                Label { Text("\(form.machine) is storing it in the vault…") } icon: { ProgressView().controlSize(.small) }
+            default:                                    // not started, or failed
+                Button { Task { await start() } } label: {
+                    Label(now == nil ? "Sign in" : "Start again", systemImage: "person.badge.key")
+                }
+                .disabled(busy || !labelOK)
+                .accessibilityIdentifier("sign-in-start")
+            }
+        } header: {
+            Text("Sign in")
+        } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                if let trouble = problem ?? (now?.state == "failed" ? now?.error ?? "The sign-in didn't finish." : nil) {
+                    Text(trouble).foregroundStyle(Tone.needsYou)
+                }
+                if now?.state == "code" {
+                    Text(now?.prompt ?? "Sign in on the page that opened, then paste the code it shows.")
+                } else if now == nil || now?.state == "failed" {
+                    Text("\(form.ext) on \(form.machine) opens a page where you sign in, on this device or any other, and you paste the code it shows here. It goes into the vault without anyone seeing it, you included.")
+                }
+            }
+        }
+        .task(id: now?.id) { await follow() }
+    }
+
+    private func start() async {
+        guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else { return }
+        busy = true
+        problem = nil
+        defer { busy = false }
+        do { show(try await ExtensionSignIn.start(form, label: label, api: api, ws: ws)) } catch { problem = LoadFailure(error).message }
+    }
+
+    private func send() async {
+        let typed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty, !busy, let id = now?.id, let api = model.api,
+              let ws = try? await model.workspaceID(BoardV1(api)) else { return }
+        busy = true
+        problem = nil
+        defer { busy = false }
+        do {
+            let s = try await ExtensionSignIn.code(typed, for: id, api: api, ws: ws)
+            code = ""
+            show(s)
+        } catch {
+            problem = LoadFailure(error).message
+        }
+    }
+
+    /// Core's state for this sign-in each second, until it's done or failed (or the sheet closes).
+    private func follow() async {
+        guard let id = now?.id, now?.finished == false, let api = model.api,
+              let ws = try? await model.workspaceID(BoardV1(api)) else { return }
+        var misses = 0
+        while !Task.isCancelled, now?.id == id, now?.finished == false {
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            do {
+                show(try await ExtensionSignIn.state(id, api: api, ws: ws))
+                misses = 0
+            } catch {
+                misses += 1
+                if misses >= 10 { problem = LoadFailure(error).message; return }
+            }
+        }
+    }
+
+    /// The link opens once, when it first arrives.
+    private func show(_ s: ExtensionSignIn.State) {
+        now = s
+        if s.state == "code", let link = s.url, opened != link, let url = URL(string: link) {
+            opened = link
+            openURL(url)
+        }
+        if s.state == "done" { onDone(s) }
     }
 }
 

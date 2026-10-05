@@ -2531,3 +2531,122 @@ final class BoardLinkTests: XCTestCase {
     }
 }
 
+/// Signing an extension's account in from the app (ExtensionSignIn, SignInSection; MB-216, thread 2255
+/// [3156]). Against a board, the test plays the machine's node:
+///   TEST_RUNNER_MB_SIGNIN_SERVER=http://127.0.0.1:8863 TEST_RUNNER_MB_SIGNIN_APP=<james's app token> \
+///   TEST_RUNNER_MB_SIGNIN_NODE=<the Mac daemon's token> (machine "studio", its key approved)
+final class ExtensionSignInTests: XCTestCase {
+    private static let rota = ExtensionForm(ext: "rota", machine: "studio",
+                                            form: CredentialForm(id: "claude", title: "Claude account", item: "rota.{label}",
+                                                                 signIn: true))
+
+    func testAFormSaysItSignsIn() throws {
+        let json = #"{"id":"rota","credentials":[{"id":"claude","title":"Claude account","item":"rota.{label}","needed":1,"have":0,"sign_in":true},{"id":"key","title":"API key","item":"rota.key"}]}"#
+        let ext = try JSONDecoder().decode(NodeExtension.self, from: Data(json.utf8))
+        XCTAssertEqual(ext.credentials?.map(\.signIn), [true, nil])
+        XCTAssertEqual(ext.credentials?.first?.missing, true)
+    }
+
+    /// The whole sign-in as core has it: the app starts, the node gives the link, the app sends the
+    /// code, the node takes it once and stores the value, and the app sees it's done.
+    func testSigningInThroughCore() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let s = env["MB_SIGNIN_SERVER"], let server = URL(string: s), let app = env["MB_SIGNIN_APP"],
+              let node = env["MB_SIGNIN_NODE"] else { throw XCTSkip("set TEST_RUNNER_MB_SIGNIN_SERVER, _APP and _NODE") }
+        let api = API(baseURL: server, token: app)
+        let ws = "ws_1"
+        func asNode(_ method: String, _ path: String, _ body: [String: Any]? = nil, query: [URLQueryItem] = []) async throws -> Any {
+            var req = URLRequest(url: server.appending(path: path).appending(queryItems: query))
+            req.httpMethod = method
+            req.setValue("Bearer \(node)", forHTTPHeaderField: "Authorization")
+            if let body {
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                req.httpBody = try JSONSerialization.data(withJSONObject: body)
+            }
+            let (data, response) = try await URLSession.shared.data(for: req)
+            XCTAssertLessThan((response as! HTTPURLResponse).statusCode, 300, String(decoding: data, as: UTF8.self))
+            return try JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)
+        }
+        func claim(_ kind: String) async throws -> [String: Any] {
+            let got = try await asNode("POST", "v1/node/requests/claim", ["kinds": [kind], "machine": "studio"])
+            return try XCTUnwrap(got as? [String: Any], "no \(kind) job")
+        }
+
+        let started = try await ExtensionSignIn.start(Self.rota, label: "work", api: api, ws: ws)
+        XCTAssertTrue(started.id.hasPrefix("sgn_"))
+        XCTAssertEqual(started.state, "starting")
+        let start = try await claim("credential.sign_in")
+        XCTAssertEqual((start["params"] as? [String: Any])?["sign_in"] as? String, started.id)
+        _ = try await asNode("PATCH", "v1/node/requests/\(start["id"]!)", ["status": "done", "message": "ok", "result": [
+            "url": "https://claude.ai/oauth/authorize?code=true", "prompt": "Paste the code the page shows", "item": "rota.work"]])
+
+        let waiting = try await ExtensionSignIn.state(started.id, api: api, ws: ws)
+        XCTAssertEqual(waiting.state, "code")
+        XCTAssertEqual(waiting.url, "https://claude.ai/oauth/authorize?code=true")
+        XCTAssertEqual(waiting.prompt, "Paste the code the page shows")
+        let storing = try await ExtensionSignIn.code("abc-123#state", for: started.id, api: api, ws: ws)
+        XCTAssertEqual(storing.state, "storing")
+        do {
+            _ = try await ExtensionSignIn.code("again", for: started.id, api: api, ws: ws)
+            XCTFail("a second code")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("isn't waiting for a code"), error.localizedDescription)
+        }
+
+        let job = try await claim("credential.code")
+        let code = try await asNode("GET", "v1/node/sign-ins/\(started.id)/code", query: [.init(name: "machine", value: "studio")])
+            as? [String: Any]
+        XCTAssertEqual(code?["code"] as? String, "abc-123#state")
+        let stored = try await asNode("POST", "v1/node/secrets", ["sign_in": started.id, "name": "rota.work"])
+        let made = try XCTUnwrap(stored as? [String: Any])
+        let secret = try XCTUnwrap(made["id"] as? String)
+        _ = try await asNode("PUT", "v1/node/secrets/\(secret)/seals", ["seals": [["machine": "studio", "sealed": "SEALED"]]])
+        _ = try await asNode("PATCH", "v1/node/requests/\(job["id"]!)", ["status": "done", "message": "ok",
+                                                                          "result": ["item": "rota.work", "version": 1]])
+        let done = try await ExtensionSignIn.state(started.id, api: api, ws: ws)
+        XCTAssertEqual(done.state, "done")
+        XCTAssertEqual(done.item, "rota.work")
+        XCTAssertEqual(done.version, 1)
+        XCTAssertTrue(done.finished)
+
+        do {
+            _ = try await ExtensionSignIn.state("sgn_999999", api: api, ws: ws)
+            XCTFail("no such sign-in")
+        } catch {
+            XCTAssertNotEqual(error.localizedDescription, "This board can't sign extensions in yet.")
+        }
+    }
+
+    /// Sign in on the form's sheet as it goes: not started, waiting for the link, the code, storing,
+    /// and failed (the PNG paths are printed).
+    @MainActor func testRenderSignIn() throws {
+        let model = AppModel()
+        let states: [(String, ExtensionSignIn.State?)] = [
+            ("new", nil),
+            ("starting", .init(id: "sgn_1", state: "starting")),
+            ("code", .init(id: "sgn_1", state: "code", url: "https://claude.ai/oauth/authorize", prompt: "Sign in, then paste the code the page shows.")),
+            ("storing", .init(id: "sgn_1", state: "storing")),
+            ("failed", .init(id: "sgn_1", state: "failed", error: "rota isn't running on studio")),
+        ]
+        for (name, now) in states {
+            let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 480, height: 300),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+            window.contentView = NSHostingView(rootView: Form {
+                SignInSection(form: Self.rota, label: "work", now: now) { _ in }
+                Section { SecureField("Value", text: .constant("")) } header: { Text("Or paste one") }
+            }
+            .formStyle(.grouped).environment(model).frame(width: 480, height: 300))
+            window.setFrameOrigin(NSPoint(x: -6000, y: 0))
+            window.orderFront(nil)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+            let view = try XCTUnwrap(window.contentView)
+            let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: rep)
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("sign-in-\(name).png")
+            try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
+            print("sign-in render:", url.path)
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+    }
+}

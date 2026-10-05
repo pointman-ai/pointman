@@ -19,6 +19,12 @@ struct CredentialForm: Codable, Hashable {
     var placeholder: String? = nil
     var needed: Int? = nil
     var have: Int? = nil
+    /// the extension can sign the person in itself (MB-216): the sheet offers Sign in (ExtensionSignIn)
+    var signIn: Bool? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, help, item, value, placeholder, needed, have, signIn = "sign_in"
+    }
 
     var asksLabel: Bool { item.contains("{label}") }
     var missing: Bool { (have ?? 0) < (needed ?? 0) }
@@ -117,5 +123,40 @@ enum ExtensionForms {
                                 summary: "Add a \(titles) for \(ext): typed in a hidden field and sealed in the vault, never posted",
                                 args: args)
         }
+    }
+}
+
+/// Signing an extension's account in from the app (MB-216; patchbay's shape, thread 2255 [3156]):
+/// core asks the machine's node to start, and its extension gives a link to sign in at, on any
+/// device. The code that page shows goes back through core (kept in memory, given to the node once),
+/// and the node turns it into the value and seals it into the vault as the form's item. The app
+/// never has the value.
+enum ExtensionSignIn {
+    /// GET …/sign-ins/{id}: starting, code (open `url`, then send the code), storing, done or failed.
+    struct State: Decodable, Equatable {
+        let id: String
+        let state: String
+        var url: String? = nil
+        var prompt: String? = nil
+        var item: String? = nil
+        var version: Int? = nil
+        var error: String? = nil
+
+        var finished: Bool { state == "done" || state == "failed" }
+    }
+
+    private static let missing = "This board can't sign extensions in yet."
+
+    static func start(_ f: ExtensionForm, label: String, api: API, ws: String) async throws -> State {
+        try await VaultWrite.send("POST", "v1/workspaces/\(ws)/extensions/\(f.ext)/sign-in",
+                                  ["machine": f.machine, "form": f.form.id, "label": label], api: api, missing: missing)
+    }
+
+    static func state(_ id: String, api: API, ws: String) async throws -> State {
+        try await VaultWrite.send("GET", "v1/workspaces/\(ws)/sign-ins/\(id)", nil, api: api, missing: missing)
+    }
+
+    static func code(_ code: String, for id: String, api: API, ws: String) async throws -> State {
+        try await VaultWrite.send("POST", "v1/workspaces/\(ws)/sign-ins/\(id)/code", ["code": code], api: api, missing: missing)
     }
 }
