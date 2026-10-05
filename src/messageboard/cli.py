@@ -121,7 +121,7 @@ class LocalAdmin:
 
         try:
             with db.transaction(self.conn):
-                return vault.approve(self.conn, name, "mb machine approve", fingerprint)
+                return vault.approve(self.conn, name, "pointman machine approve", fingerprint)
         except board.BoardError as e:
             raise SystemExit(str(e)) from e
 
@@ -230,8 +230,8 @@ class RemoteAdmin:
 
     def approve_machine(self, name, fingerprint):
         if not fingerprint:
-            raise SystemExit(f"compare {name}'s fingerprint with what it shows (`mb machine fingerprint` there), "
-                             f"then: mb machine approve {name} --fingerprint <it>")
+            raise SystemExit(f"compare {name}'s fingerprint with what it shows (`pointman machine fingerprint` there), "
+                             f"then: pointman machine approve {name} --fingerprint <it>")
         return self._do("POST", f"/v1/workspaces/{self._ws()}/machines/{quote(name)}/approve",
                         json={"fingerprint": fingerprint})
 
@@ -257,7 +257,7 @@ def admin_backend(args):
         return LocalAdmin(_data_dir(args))
     if not cfg.admin_token:
         raise SystemExit(f"The server runs at {cfg.server}. Add admin_token = \"...\" to agent.toml "
-                         f"(on the server: mb token create mac-cli --role admin), or run this there.")
+                         f"(on the server: pointman core token create mac-cli --role admin), or run this there.")
     return RemoteAdmin(cfg.server, cfg.admin_token)
 
 
@@ -282,7 +282,7 @@ def cmd_member(args) -> None:
                   + (f"  — {m['description']}" if m["description"] else ""))
         return
     if not args.handle:
-        raise SystemExit("which member? e.g. mb member add scene")
+        raise SystemExit("which member? e.g. pointman member add scene")
     handle = args.handle.lstrip("@").lower()
     if args.action == "remove":
         n = adm.remove_member(handle)
@@ -304,7 +304,7 @@ def cmd_member(args) -> None:
 
 
 def node_lines(nodes: list[dict]) -> list[str]:
-    """`mb nodes`: each node, how it reaches core, what it takes, and its resident sessions."""
+    """`pointman nodes`: each node, how it reaches core, what it takes, and its resident sessions."""
     def when(t):
         return time.strftime("%H:%M", time.localtime(t)) if t else "?"
     out = []
@@ -328,12 +328,12 @@ def cmd_nodes(args) -> None:
     resident sessions, or reporting over HTTPS (the Python node)."""
     adm = admin_backend(args)
     if not hasattr(adm, "nodes"):
-        raise SystemExit("mb nodes asks a running core: run it on a machine whose agent.toml points at one")
+        raise SystemExit("pointman nodes asks a running core: run it on a machine whose agent.toml points at one")
     print("\n".join(node_lines(adm.nodes())) or "no nodes")
 
 
 def integration_lines(items: list[dict]) -> list[str]:
-    """`mb integrations`: each integration, its kind and state, and the machines running it."""
+    """`pointman integrations`: each integration, its kind and state, and the machines running it."""
     out = []
     for i in sorted(items, key=lambda i: (i["state"] != "ready", i["name"].lower())):
         out.append(f"{i['name']:<20} {i['kind']:<10} {i['state']}")
@@ -350,13 +350,13 @@ def cmd_integrations(args) -> None:
     """Every integration the workspace can use (docs/dev/extensions.md), with the machines running each."""
     adm = admin_backend(args)
     if not hasattr(adm, "integrations"):
-        raise SystemExit("mb integrations asks a running core: run it on a machine whose agent.toml points at one")
+        raise SystemExit("pointman integrations asks a running core: run it on a machine whose agent.toml points at one")
     print("\n".join(integration_lines(adm.integrations())) or "no integrations")
 
 
 def health_items(nodes: list[dict], part: str | None = None, action: str | None = None,
                  force: bool = False) -> list[dict]:
-    """What `mb health fix` asks for: each part's needs (or the one part, or the one action)."""
+    """What `pointman health fix` asks for: each part's needs (or the one part, or the one action)."""
     return [{"machine": n["machine"], "part": p["id"], "action": a, "force": force}
             for n in nodes for p in n["parts"] if part in (None, p["id"])
             for a in p["needs"] if action in (None, a)]
@@ -367,7 +367,7 @@ def cmd_health(args) -> None:
     node; `check` asks the nodes to look again; `fix` updates, restarts or signs in, one job each."""
     adm = admin_backend(args)
     if not hasattr(adm, "health"):
-        raise SystemExit("mb health asks a running core: run it on a machine whose agent.toml points at one")
+        raise SystemExit("pointman health asks a running core: run it on a machine whose agent.toml points at one")
     if args.action == "check":
         jobs = adm.health_check(args.machine)
         print(f"asked {len(jobs)} node(s) to check: " + ", ".join(j["machine"] for j in jobs) if jobs
@@ -381,7 +381,7 @@ def cmd_health(args) -> None:
             return
         for j in adm.health_fix(items):
             print(f"{j['machine']}: {j['action']} {j['part']} ({j['job']})")
-        print("follow them with `mb nodes`, or in the apps (Machines)")
+        print("follow them with `pointman nodes`, or in the apps (Machines)")
         return
     for n in nodes:
         print(n["summary"])
@@ -404,7 +404,7 @@ def cmd_machine(args) -> None:
 
         path = STATE_DIR / "secret.key"
         if not path.exists():
-            raise SystemExit(f"no key yet at {path}: start the agent (mb agent run) and it makes one")
+            raise SystemExit(f"no key yet at {path}: start the node (pointman node run) and it makes one")
         print(vault.fingerprint(vault.public_key(vault.load_key(path))))
         return
     adm = admin_backend(args)
@@ -419,7 +419,7 @@ def cmd_machine(args) -> None:
         return
     if args.action in ("approve", "reject"):
         if not args.old:
-            raise SystemExit(f'which machine? e.g. mb machine {args.action} linux')
+            raise SystemExit(f'which machine? e.g. pointman machine {args.action} linux')
         if args.action == "reject":
             adm.reject_machine(args.old)
             print(f"Turned down the key {args.old} sent: nothing is sealed to it.")
@@ -428,10 +428,10 @@ def cmd_machine(args) -> None:
         print(f"Approved {args.old} ({k['fingerprint']}): secrets can be sealed to it now.")
         return
     if not (args.old and args.new):
-        raise SystemExit('which machine, and its new name? e.g. mb machine rename Jamess-MacBook-Pro-7 Mac')
+        raise SystemExit('which machine, and its new name? e.g. pointman machine rename Jamess-MacBook-Pro-7 Mac')
     n = adm.rename_machine(args.old, args.new)
     print(f"{args.old} is now {args.new!r} ({n} session(s)). Its agent must report under that name too:\n"
-          f"  name = \"{args.new}\" in its agent.toml, then restart the agent (mb launchd install --agent).")
+          f"  name = \"{args.new}\" in its agent.toml, then restart its node (pointman node restart).")
 
 
 def _key_line(k: dict | None) -> str:
@@ -456,20 +456,20 @@ def cmd_wake(args) -> None:
         for a in cfg.agents:
             print(f"  @{a.handle:<12} {a.dir}" + (f"  (model {a.model})" if a.model else ""))
         if not cfg.agents:
-            print("  no agents wake yet: mb wake add <handle> --dir <folder>")
+            print("  no agents wake yet: pointman node agents add <handle> --dir <folder>")
         print(f"config: {wake.WAKE_PATH}")
         return
     if not args.handle:
-        raise SystemExit("which agent? e.g. mb wake add scene --dir ~/Documents/youtube/scene")
+        raise SystemExit("which agent? e.g. pointman node agents add scene --dir ~/Documents/youtube/scene")
     handle = args.handle.lstrip("@").lower()
     old = cfg.agent(handle)
     if args.action in ("grant", "revoke"):
         # an MCP server from this machine's Claude Code config for its runs too (thread 2255 [2780]); this
         # file seeds core's registry, unless someone has edited it in the apps since (then change it there)
         if old is None:
-            raise SystemExit(f"@{handle} isn't in the wake list: mb wake add {handle} --dir <folder> first")
+            raise SystemExit(f"@{handle} isn't in the wake list: pointman node agents add {handle} --dir <folder> first")
         if not args.server:
-            raise SystemExit(f"which server? e.g. mb wake {args.action} {handle} spacesheep")
+            raise SystemExit(f"which server? e.g. pointman node agents {args.action} {handle} spacesheep")
         have = [s for s in old.mcp_servers if s != args.server]
         old.mcp_servers = have + [args.server] if args.action == "grant" else have
         wake.save(cfg)
@@ -537,9 +537,9 @@ def cmd_post(args) -> None:
 
 
 def cmd_ext(args) -> None:
-    """Extensions on this machine's node, added by its owner: `mb ext add <folder>` checks the folder's
+    """Extensions on this machine's node, added by its owner: `pointman node add <folder>` checks the folder's
     extension.toml, installs a copy and allows it here (core and the apps can't do this). Node
-    installs are the common case, so they get the short command; core's will be `mb core ext …`."""
+    installs are the common case, so they get the short command; core's will be `pointman core ext …`."""
     from .agent import config
     from .agent.config import STATE_DIR
     from .agent.extensions import add_local
@@ -549,7 +549,7 @@ def cmd_ext(args) -> None:
     try:
         print(add_local(Path(args.folder), config.load(), STATE_DIR))
     except (ManifestError, ExtensionError, OSError) as e:
-        raise SystemExit(f"mb ext add: {e}") from None
+        raise SystemExit(f"pointman node add: {e}") from None
 
 
 SOURCES = Path("~/.local/share/message-board/sources").expanduser()   # where `mb node add` puts what it fetches
@@ -706,7 +706,7 @@ def cmd_node(args) -> None:
         try:
             commit = install(Client(cfg.server, cfg.token))
         except UpdateError as e:
-            raise SystemExit(f"mb node update: {e}") from None
+            raise SystemExit(f"pointman node update: {e}") from None
         print(f"Installed the node core runs{' (' + commit[:7] + ')' if commit else ''}.")
     if sys.platform == "darwin":
         argv = ["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/ai.aurelio.messageboard.agent"]
@@ -715,9 +715,9 @@ def cmd_node(args) -> None:
     try:
         r = subprocess.run(argv, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as e:
-        raise SystemExit(f"mb node restart: {e}") from None
+        raise SystemExit(f"pointman node restart: {e}") from None
     if r.returncode != 0:
-        raise SystemExit(f"mb node restart: {(r.stderr or r.stdout).strip() or 'it failed'}")
+        raise SystemExit(f"pointman node restart: {(r.stderr or r.stdout).strip() or 'it failed'}")
     print("The node is restarting: it's back in about 10 s, and woken runs carry on.")
 
 
@@ -773,7 +773,7 @@ def cmd_vault(args) -> None:
     if command[:1] == ["--"]:
         command = command[1:]
     if not command:
-        raise SystemExit("what to run: mb vault run TICKET -- <command>")
+        raise SystemExit("what to run: pointman vault run TICKET -- <command>")
     key_path = STATE_DIR / "secret.key"
     if not key_path.exists():
         raise SystemExit(f"this machine has no key for secrets ({key_path}): its agent makes one when it starts")
@@ -781,11 +781,11 @@ def cmd_vault(args) -> None:
     try:
         got = Client(cfg.server, cfg.token).redeem(args.ticket, cfg.name, Path(command[0]).name)
     except ServerError as e:
-        raise SystemExit(f"mb vault: {e}") from None
+        raise SystemExit(f"pointman vault: {e}") from None
     try:
         payload = vault.unseal(got["sealed"], vault.load_key(key_path), got["secret_id"])
     except vault.SecretError as e:
-        raise SystemExit(f"mb vault: {e}") from None
+        raise SystemExit(f"pointman vault: {e}") from None
     env, folder = dict(os.environ), None
     try:
         if json.loads(payload)["kind"] == "env":
@@ -801,7 +801,7 @@ def cmd_vault(args) -> None:
         try:
             code = subprocess.call(command, env=env)
         except FileNotFoundError:
-            raise SystemExit(f"mb vault: no command {command[0]!r}") from None
+            raise SystemExit(f"pointman vault: no command {command[0]!r}") from None
     finally:
         if folder:
             shutil.rmtree(folder, ignore_errors=True)
@@ -1000,7 +1000,7 @@ def cmd_sync(args) -> None:
             print(f"{s['id']:>3}  {s['path']:<40} → “{s['thread_title']}” (thread {s['thread_id']}) in "
                   f"{s['channel_title']}" + ("  [paused]" if s["paused"] else ""))
         if not rows:
-            print("nothing is auto-synced: mb sync add <path> --channel '#scene' --title 'Renders'")
+            print("nothing is auto-synced: pointman sync add <path> --channel '#scene' --title 'Renders'")
         return
     if args.action == "remove":
         client._call("DELETE", f"/v1/node/syncs/{args.target}")
@@ -1028,7 +1028,7 @@ def cmd_sync(args) -> None:
 
 
 class ProjectsClient:
-    """Projects on /v1 for `mb projects`, as a person or agent: nodes don't read projects, so this
+    """Projects on /v1 for `pointman projects`, as a person or agent: nodes don't read projects, so this
     takes a member's token (--token or $MB_TOKEN), not the machine's."""
 
     def __init__(self, server: str, token: str, http=None):
@@ -1061,12 +1061,12 @@ class ProjectsClient:
 
 # the first line of an exported file: which project (or the workspace) and revision it is, for
 # `mb projects apply`
-_REVISION_LINE = re.compile(r"^# mb: ([A-Z][A-Z0-9]{1,9}|workspace) revision (\d+)\b.*\n?")
+_REVISION_LINE = re.compile(r"^# (?:pointman|mb): ([A-Z][A-Z0-9]{1,9}|workspace) revision (\d+)\b.*\n?")
 WORKSPACE = "workspace"
 
 
 def _with_revision(key: str, revision: int, text: str) -> str:
-    return f"# mb: {key} revision {revision} (mb projects apply sends it back; keep this line)\n{text}"
+    return f"# pointman: {key} revision {revision} (pointman projects apply sends it back; keep this line)\n{text}"
 
 
 def _file_url(client: ProjectsClient, key: str) -> str:
@@ -1112,7 +1112,7 @@ def projects_apply(client: ProjectsClient, text: str, key: str | None = None, fo
         lines = [f"{c.get('ref')} {c.get('field')}: the file has {c.get('file')!r}, the board now has "
                  f"{c.get('current')!r} (was {c.get('base')!r})" for c in out.get("conflicts") or []]
         raise SystemExit("\n".join(lines + [f"Changed on the board since revision {head.group(2) if head else '?'}: "
-                                             f"export it again (mb projects export {key}) and redo your edit, "
+                                             f"export it again (pointman projects export {key}) and redo your edit, "
                                              f"or apply with --force to let the file win."]))
     if status not in (200, 201):
         raise SystemExit(f"server: {out.get('message')}")
@@ -1155,7 +1155,7 @@ def cmd_projects(args) -> None:
 
     token = args.token or env("TOKEN")
     if not token:
-        raise SystemExit("mb projects needs a person's or agent's token: --token or $MB_TOKEN "
+        raise SystemExit("pointman projects needs a person's or agent's token: --token or $MB_TOKEN "
                          "(the machine's own token can't read projects)")
     server = args.server or env("SERVER")
     if not server:
@@ -1171,7 +1171,7 @@ def cmd_projects(args) -> None:
             print(f"{it['ref']:<8} {it['state']:<10} {it['title']}")
     elif args.action == "export":
         if not args.files:
-            raise SystemExit("mb projects export KEY [-o FILE]")
+            raise SystemExit("pointman projects export KEY [-o FILE]")
         key = args.files[0]
         text = projects_export(client, WORKSPACE if key.lower() == WORKSPACE else key.upper())
         if args.output:
@@ -1181,7 +1181,7 @@ def cmd_projects(args) -> None:
             sys.stdout.write(text)
     elif args.action == "apply":
         if not args.files:
-            raise SystemExit("mb projects apply FILE [--force]")
+            raise SystemExit("pointman projects apply FILE [--force]")
         path = Path(args.files[0])
         applied, summary = projects_apply(client, path.read_text(), force=args.force,
                                           key=WORKSPACE if path.name == "projects.toml" else None)
@@ -1225,7 +1225,7 @@ def cmd_backup(args) -> None:
 
 
 def cmd_db(args) -> None:
-    """mb db migrate-to-postgres URL: the board's SQLite file into Postgres (docs/dev/postgres.md).
+    """pointman core db migrate-to-postgres URL: the board's SQLite file into Postgres (docs/dev/postgres.md).
     It reads a snapshot of the file and never writes to it; the server can keep running, but posts
     made after the snapshot aren't copied, so stop it first for the real move."""
     from .server import pgcopy
@@ -1312,8 +1312,8 @@ def cmd_setup_local(args) -> None:
     config.write_template(config.CONFIG_PATH, server=f"http://localhost:{args.port}", token=agent_token, root=root)
     print(f"server data: {data_dir}\nagent config: {config.CONFIG_PATH}\n")
     print("Next:\n  uv tool install --python 3.12 --with boto3 ~/Documents/message-board   # a copy launchd may run")
-    print("  ~/.local/bin/mb launchd install        # server + agent start now and at login")
-    print(f"  mb pair --url {url}   # QR code for the phone\n")
+    print("  ~/.local/bin/pointman launchd install  # server + agent start now and at login")
+    print(f"  pointman pair --url {url}   # QR code for the phone\n")
 
 
 # ---------------------------------------------------------------- launchd
@@ -1364,6 +1364,10 @@ def main(argv: list[str] | None = None) -> None:
         argv = NEW_HOMES[argv[0]][argv[1]][0] + argv[2:]          # the old command, under its new name
     elif argv and argv[0] in OLD_NAMES and sys.stderr.isatty():
         print(f"(`{PROG} {argv[0]}` is now `{OLD_NAMES[argv[0]]}`; the old name keeps working)", file=sys.stderr)
+    elif PROG in ("mb", "dailies") and sys.stderr.isatty():
+        # MB-114 (James, thread 2318 [3217]): `mb` keeps working until MB-232 removes it; people are told
+        print(f"(`{PROG}` is now `pointman`: `pointman {' '.join(argv[:2])}`. `{PROG}` keeps working for now)",
+              file=sys.stderr)
     p = argparse.ArgumentParser(prog="pointman", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="command", required=True)
@@ -1480,13 +1484,13 @@ def main(argv: list[str] | None = None) -> None:
     pj.add_argument("--server", help="core's URL (default $MB_SERVER, else this machine's agent.toml)")
     pj.set_defaults(func=cmd_projects)
 
-    ex = sub.add_parser("ext", help="(old name: mb node add)")
+    ex = sub.add_parser("ext", help="(old name of pointman node add)")
     exsub = ex.add_subparsers(dest="action", required=True)
     ea = exsub.add_parser("add", help="install an extension from a folder you have (a clone) and allow it here")
     ea.add_argument("folder", help="the folder with its extension.toml")
     ex.set_defaults(func=cmd_ext)
 
-    no = sub.add_parser("node", help="this machine's node: its extensions, agents, updates (mb node --help)")
+    no = sub.add_parser("node", help="this machine's node: its extensions, agents, updates (pointman node --help)")
     nosub = no.add_subparsers(dest="action", required=True)
     na = nosub.add_parser("add", help="install an extension or behaviour here, allow it and start it")
     na.add_argument("source", help="a name (core's catalogue, else pointman-ai/mb-<name>), owner/repo, or a folder")
@@ -1502,7 +1506,7 @@ def main(argv: list[str] | None = None) -> None:
         nosub.add_parser(verb, help=f"{what} (mb {' '.join(old)})", add_help=False)
     no.set_defaults(func=cmd_node)
 
-    co = sub.add_parser("core", help="the server, for its admins: serve, tokens, backups (mb core --help)")
+    co = sub.add_parser("core", help="the server, for its admins: serve, tokens, backups (pointman core --help)")
     cosub = co.add_subparsers(dest="action", required=True)
     for verb, (old, what) in NEW_HOMES["core"].items():
         cosub.add_parser(verb, help=f"{what} (mb {' '.join(old)})", add_help=False)
@@ -1519,7 +1523,7 @@ def main(argv: list[str] | None = None) -> None:
 
     va = sub.add_parser("vault", help="use a vault secret without seeing it")
     vsub = va.add_subparsers(dest="action", required=True)
-    vr = vsub.add_parser("run", help="run one command with a secret: mb vault run TICKET -- cmd …")
+    vr = vsub.add_parser("run", help="run one command with a secret: pointman vault run TICKET -- cmd …")
     vr.add_argument("ticket", help="from the use_secret tool (one use, 5 minutes)")
     vr.add_argument("--file-var", default="MB_SECRET_FILE",
                     help="for a whole-file secret: the variable that holds its temporary path")

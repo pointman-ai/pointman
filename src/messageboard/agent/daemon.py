@@ -734,8 +734,8 @@ class Agent:
         if out.get("status") == "approved":
             log.info("secrets: this machine's key %s is approved", fp)
         else:
-            log.warning("secrets: this machine's key %s is waiting for approval: in the app (Settings → Machines) "
-                        "or `mb machine approve \"%s\" --fingerprint %s`", fp, self.cfg.name, fp)
+            log.warning("secrets: this machine's key %s is waiting for approval: on Machines in the apps, or "
+                        "`/machine approve %s %s` in a thread", fp, self.cfg.name, fp)
 
     def handle_secret(self, req: dict) -> None:
         """share_secret / store_secret: read the file and seal it for each machine that may open it.

@@ -69,7 +69,7 @@ def create_token(conn, name: str, role: str, member: str | None = None) -> str:
     if member:
         row = conn.execute("SELECT id FROM members WHERE handle = ?", (member.lstrip("@").lower(),)).fetchone()
         if row is None:
-            raise AdminError(f"no member @{member}; add it first with `mb member add {member}`")
+            raise AdminError(f"no member @{member}; add it first: `/member add {member}` in the apps, or `pointman member add {member}`")
         member_id = row["id"]
     elif role == "daemon":
         member_id = db.ensure_member(conn, "mac", "Mac", "agent",
@@ -102,7 +102,7 @@ def rename_machine(conn, old: str, new: str) -> int:
     from . import sessions
 
     if not conn.execute("SELECT 1 FROM members WHERE machine = ?", (old,)).fetchone():
-        raise AdminError(f"no sessions on a machine called {old!r} (mb machine list)")
+        raise AdminError(f"no sessions on a machine called {old!r} (/machine list shows them)")
     try:
         return sessions.rename_machine(conn, old, new)
     except ValueError as e:

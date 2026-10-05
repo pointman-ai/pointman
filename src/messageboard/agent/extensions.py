@@ -171,7 +171,7 @@ def add_local(folder: Path, cfg: AgentConfig, state_dir: Path) -> str:
     if got.behavior is not None:
         lines.append("wakes add it for the agents it's switched on for: behaviors in wake.toml, or the apps")
     else:
-        lines.append("the node starts it within 10 s (`mb nodes` says when it's running)")
+        lines.append("the node starts it within 10 s (`pointman nodes` says when it's running)")
     return "\n".join(lines)
 
 
@@ -203,7 +203,7 @@ def remove_local(ext_id: str, cfg: AgentConfig, state_dir: Path) -> str:
         return f"{ext_id} isn't on {cfg.name}'s node"
     if ext_id in getattr(cfg, "extensions", []):
         return (f"{ext_id} is off and no longer allowed on {cfg.name}. agent.toml's extensions still names it: "
-                "take it out there too, then `mb node restart`")
+                "take it out there too, then `pointman node restart`")
     return f"{ext_id} is off and no longer allowed on {cfg.name}: the node stops it within 10 s"
 
 

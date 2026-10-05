@@ -217,7 +217,7 @@ def run() -> None:
     s = session(pid, REGISTRY) if pid else None
     board = board_server(s["cwd"] if s else os.getcwd())
     if board is None:
-        sys.exit("mb mcp: no message-board server (a URL and token) to relay to")
+        sys.exit("pointman mcp: no message-board server (a URL and token) to relay to")
     # a woken run: the Mac names its session and machine (MB_SESSION, MB_MACHINE)
     server = LocalMCP(board, node_token(), pid, session=env("SESSION") or None, machine=env("MACHINE") or None,
                       cache=Path(env("CACHE", "~/.cache/message-board")).expanduser())

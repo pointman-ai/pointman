@@ -245,7 +245,7 @@ class Channel:
 
 def run(name: str = NAME) -> None:
     """`mb channel`: what Claude Code starts. Stdout is the protocol, so logs go to stderr."""
-    logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="mb channel: %(message)s")
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="pointman channel: %(message)s")
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     channel = Channel(name)
     threading.Thread(target=channel.start, daemon=True).start()

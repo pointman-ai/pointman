@@ -136,7 +136,7 @@ def _profile(d: dict | None, base: VideoProfile) -> VideoProfile:
 
 def load(path: Path = CONFIG_PATH) -> AgentConfig:
     if not path.exists():
-        raise SystemExit(f"No agent config at {path}. Run `mb agent init` (or `mb setup-local`).")
+        raise SystemExit(f"No agent config at {path}. Run `pointman node setup` (or `pointman core setup-local`).")
     d = tomllib.loads(path.read_text(encoding="utf-8"))
     base = _profile(d.get("video"), VideoProfile())
     cfg = AgentConfig(server=d["server"].rstrip("/"), token=d["token"], root=Path(d["root"]).expanduser())
@@ -171,7 +171,7 @@ stable_seconds = 20
 scan_interval = 300
 
 # Nothing publishes by itself: a folder or file someone syncs from the board posts
-# when it changes, and `mb push <path>` or share_file publishes one now. Video, images,
+# when it changes, and `pointman push <path>` or share_file publishes one now. Video, images,
 # audio, pages and 3D models can be published; of documents, only these extensions.
 auto_documents = ["pdf"]
 

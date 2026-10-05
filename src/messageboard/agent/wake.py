@@ -170,7 +170,7 @@ def save(cfg: WakeConfig, path: Path = WAKE_PATH) -> None:
         return json.dumps(str(v))
     lines = [
         "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,",
-        "# or replied to on Pointman. Managed with `mb wake add|remove|list`.",
+        "# or replied to on Pointman. Managed with `pointman node agents add|remove|list`.",
         f"claude = {q(cfg.claude)}",
         f"permission_mode = {q(cfg.permission_mode)}   # auto: Claude Code's safety checks, no prompts",
         f"max_minutes = {cfg.max_minutes}             # stop a run after this long; 0: no limit",

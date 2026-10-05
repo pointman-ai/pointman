@@ -496,7 +496,7 @@ def test_an_oauth_server_moves_behind_the_node_to_sign_in_from_the_apps(node, tm
 
     msg, result = node.fix(notion, "auth", False, req)
     assert result == {"url": "https://sheep.example/authorize?x"}
-    assert msg.startswith("notion runs through studio's node now") and "`mb node remove mcp_notion`" in msg
+    assert msg.startswith("notion runs through studio's node now") and "`pointman node remove mcp_notion`" in msg
     assert restarted == ["mcp_notion"] and node.integrations.signed == [("mcp_notion", "james", "james")]
     m = load(find(tmp_path / "extensions", "mcp_notion"))        # a manifest with only the URL
     assert (m.extension.id, m.mcp.url, m.run.command) == ("mcp_notion", "https://n.example",

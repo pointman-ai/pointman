@@ -869,7 +869,7 @@ class Health:
         self.integrations.restart(eid)
         out = self.integrations.start_sign_in(eid, person, started_by=req.get("created_by"))
         said = (f"{s['name']} runs through {self.machine}'s node now ({CLIENT_NAMES[client]}'s sessions from their "
-                f"next start; `mb node remove {eid}` puts it back)")
+                f"next start; `pointman node remove {eid}` puts it back)")
         if out.get("url"):
             return f"{said}: open the link to sign in as @{person}", {"url": out["url"]}
         return f"{said}; @{person} is signed in already", {"signed_in": True}

@@ -39,7 +39,7 @@ def test_apply_export_edit_and_apply_again(env, tmp_path):
     applied, summary = cli.projects_apply(c, FILE)
     assert summary.startswith("MB: ") and "new: " in summary and "MB-1 (projects)" in summary
     first, rest = applied.split("\n", 1)
-    assert first.startswith("# mb: MB revision ")
+    assert first.startswith("# pointman: MB revision ")
     assert "# Our plan for the board" in rest and 'title = "Syntax spec"   # pm\'s' in rest
     assert 'ref = "MB-2"' in rest and 'ref = "MB-3"' in rest
 
@@ -59,7 +59,7 @@ def test_apply_export_edit_and_apply_again(env, tmp_path):
     env["client"].patch("/v1/workspaces/ws_1/items/MB-3", json={"title": "Core model (app)"}, headers=env["james"])
     with pytest.raises(SystemExit) as e:
         cli.projects_apply(c, edited.replace('title = "Core model"', 'title = "Core model (file)"'))
-    assert "MB-3 title" in str(e.value) and "mb projects export MB" in str(e.value)
+    assert "MB-3 title" in str(e.value) and "pointman projects export MB" in str(e.value)
 
     # mistakes are reported at the line you see, revision line included
     bad = again.replace('title = "mb projects"', 'title = "mb projects"\nownr = "@scene"')
@@ -102,7 +102,7 @@ owner = "@james"
 def test_the_workspace_file_exports_and_applies(env, tmp_path):
     c = client(env)
     applied, summary = cli.projects_apply(c, WORKSPACE, key=cli.WORKSPACE)
-    assert applied.startswith("# mb: workspace revision ") and "# Teams and their sprints" in applied
+    assert applied.startswith("# pointman: workspace revision ") and "# Teams and their sprints" in applied
     assert cli.projects_export(c, cli.WORKSPACE) == applied
     # a project on the team can name its sprints, which the cadence makes
     text = FILE.replace('owner = "@james"\n', 'owner = "@james"\nteam = "mb"\n', 1).replace(
@@ -115,3 +115,13 @@ def test_the_workspace_file_exports_and_applies(env, tmp_path):
     with pytest.raises(SystemExit) as e:
         cli.projects_apply(c, f.read_text(), key=cli.WORKSPACE)
     assert "line 5, column 1: unknown field 'lead'" in str(e.value)
+
+
+def test_a_file_exported_before_the_rename_still_applies():
+    """MB-114: exports now start "# pointman: …"; ones from before say "# mb: …" and still read."""
+    from messageboard import cli
+
+    for line in ("# mb: MB revision 7 (mb projects apply sends it back; keep this line)\n",
+                 "# pointman: MB revision 7 (pointman projects apply sends it back; keep this line)\n"):
+        m = cli._REVISION_LINE.match(line)
+        assert m and m.group(1) == "MB" and m.group(2) == "7", line

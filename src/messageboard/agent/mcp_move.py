@@ -68,7 +68,7 @@ def make_extension(extensions_dir: str | Path, eid: str, name: str, url: str) ->
     (root / PACKAGE / "__main__.py").write_text("from mb_mcp_remote import main\n\nmain()\n", encoding="utf-8")
     (root / "extension.toml").write_text(
         "# Made by the node (MB-49): a client's own MCP server, signed in from the apps through the node.\n"
-        "# `mb node remove " + eid + "` puts the client's entry back.\n\n"
+        "# `pointman node remove " + eid + "` puts the client's entry back.\n\n"
         "[extension]\n"
         f"id = {json.dumps(eid)}\n"
         f"name = {json.dumps(name[:60])}\n"

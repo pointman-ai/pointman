@@ -69,7 +69,7 @@ def mb_executable() -> Path:
         "launchd can't run mb from inside ~/Documents (macOS privacy rules).\n"
         "Install a copy first, then run this again from it:\n\n"
         "  uv tool install --python 3.12 --with boto3 ~/Documents/message-board\n"
-        "  ~/.local/bin/mb launchd install\n\n"
+        "  ~/.local/bin/pointman launchd install\n\n"
         "After changing the code: uv tool install --reinstall ~/Documents/message-board")
 
 
@@ -143,7 +143,7 @@ def install(*, server: bool, agent: bool, port: int, root: Path | None, moved_to
     if agent:
         print(f"\nThe agent reads ~/Documents, so macOS may ask whether \"Dailies Agent\" can access it: allow it.\n"
               f"If the agent log shows 'Operation not permitted', add {HELPER_APP} under\n"
-              f"System Settings > Privacy & Security > Full Disk Access, then: mb launchd install --agent")
+              f"System Settings > Privacy & Security > Full Disk Access, then: pointman launchd install --agent")
 
 
 def uninstall(*, server: bool, agent: bool) -> None:

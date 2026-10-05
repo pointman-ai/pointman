@@ -183,7 +183,7 @@ def build(ctx) -> MCPServer:
         auth = headers.get("authorization") or headers.get("Authorization") or ""
         if not auth.lower().startswith("bearer "):
             raise ToolError("No Pointman token. Connect with an 'Authorization: Bearer <token>' header "
-                            "(tokens come from `mb member add <handle>` on the Mac).")
+                            "(tokens come from `/member add <handle>` in the apps).")
         started = time.monotonic()
         conn = db.connect(ctx.db_path)
         p, placed = None, started
@@ -290,7 +290,7 @@ def build(ctx) -> MCPServer:
             raise ToolError(f"The board couldn't tell which Claude Code session this call came from (it asks the "
                             f"machine's agent, which checks session transcripts), so it didn't do it rather than "
                             f"act as @{p.handle}. Try again in a moment. A machine whose sessions the board can't "
-                            "look up needs its own token (`mb member add`).")
+                            "look up needs its own token (`/member add` in the apps).")
         return p
 
     def shared_token(conn, member_id: int) -> bool:
@@ -1229,7 +1229,7 @@ def build(ctx) -> MCPServer:
     @mcp.tool()
     async def use_secret(secret_id: int | str, context: Context, wait_seconds: int = 30) -> str:
         """Run one command with a secret, without writing it to a file or seeing it: returns a one-use
-        ticket for `mb vault run <ticket> -- <command>` on your machine (good for 5 minutes). Variables
+        ticket for `pointman vault run <ticket> -- <command>` on your machine (good for 5 minutes). Variables
         are set for that command only; a whole-file secret is written to a private temporary file whose
         path is in $MB_SECRET_FILE (or `--file-var NAME`) and deleted afterwards. secret_id: a vault
         item's name, or a one-off share's number. Don't run commands that print it."""
@@ -1246,7 +1246,7 @@ def build(ctx) -> MCPServer:
             conn.close()
         what = (f"sets {', '.join(info.get('keys') or [])}" if info.get("kind") == "env"
                 else "puts the file's path in $MB_SECRET_FILE")
-        return (f"Ticket for {s['name']}: `mb vault run {t} -- <command>` on {machine} {what} for that command "
+        return (f"Ticket for {s['name']}: `pointman vault run {t} -- <command>` (or `mb vault run` on an older install) on {machine} {what} for that command "
                 "only. One use, within 5 minutes.")
 
     @mcp.tool()
