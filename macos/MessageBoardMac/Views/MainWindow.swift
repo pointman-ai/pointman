@@ -329,7 +329,8 @@ struct Sidebar: View {
                     Button("New Thread") { NotificationCenter.default.post(name: .newThread, object: nil) }
                     Button("New Channel…") { NotificationCenter.default.post(name: .newChannel, object: nil) }
                     Button("New Direct Message…") { NotificationCenter.default.post(name: .newDM, object: nil) }
-                } label: { Label("New", systemImage: "square.and.pencil") }
+                } label: { Label("New", systemImage: "plus") }      // the pen is New Thread's (MB-195)
+                .tint(.primary)                       // as the other toolbar buttons, not the theme's accent
                 .help("New thread, channel or direct message")
             }
         }
