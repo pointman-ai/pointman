@@ -61,6 +61,22 @@ struct SecretDraft: Identifiable {
     /// the post where an agent asked for it (it then gets access, and hears it's in)
     var request: Int? = nil
     var access: [String] = []
+    /// an extension's form (`/rota add`, Support/ExtensionForms.swift): the name comes from its item
+    /// and a label, and the value must fit its pattern
+    var form: ExtensionForm? = nil
+    var label = ""
+
+    init(name: String, value: String = "", request: Int? = nil, access: [String] = []) {
+        self.name = name
+        self.value = value
+        self.request = request
+        self.access = access
+    }
+
+    init(form: ExtensionForm) {
+        self.name = form.form.asksLabel ? "" : form.form.item
+        self.form = form
+    }
 }
 
 /// Storing a secret from the app: core makes the version and says which machines to seal it for,
@@ -127,7 +143,10 @@ struct SecretSheet: View {
     @FocusState private var valueFocused: Bool
 
     private var canStore: Bool {
-        !storing && !draft.value.isEmpty && draft.name.wholeMatch(of: /[A-Za-z_][A-Za-z0-9_.\-]*/) != nil
+        if let form = draft.form?.form {
+            return !storing && form.accepts(draft.value) && (!form.asksLabel || CredentialForm.validLabel(draft.label))
+        }
+        return !storing && !draft.value.isEmpty && draft.name.wholeMatch(of: /[A-Za-z_][A-Za-z0-9_.\-]*/) != nil
     }
 
     var body: some View {
@@ -136,33 +155,9 @@ struct SecretSheet: View {
                 if let problem {
                     Section { Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Tone.needsYou) }
                 }
-                Section {
-                    TextField("Name", text: $draft.name)
-                        .font(.body.monospaced())
-                        .autocorrectionDisabled()
-                        #if os(iOS)
-                        .textInputAutocapitalization(.characters)
-                        #endif
-                        .accessibilityIdentifier("secret-name")
-                    SecureField("Value", text: $draft.value)
-                        .focused($valueFocused)
-                        .accessibilityIdentifier("secret-value")
-                } footer: {
-                    Text("Sealed on this device for the machines that may open it. It's never posted, and nobody gets the value back, you included.")
-                }
-                Section {
-                    TextField("@handles, e.g. @boardsmith", text: $others)
-                        .autocorrectionDisabled()
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        #endif
-                } header: {
-                    Text("Who else may use it")
-                } footer: {
-                    Text("Agents use it by name: save_secret or use_secret.")
-                }
+                if let form = draft.form { formFields(form) } else { secretFields }
             }
-            .navigationTitle(draft.request == nil ? "Add a secret" : "Add the secret asked for")
+            .navigationTitle(draft.form.map { "Add a \($0.form.title)" } ?? (draft.request == nil ? "Add a secret" : "Add the secret asked for"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -170,13 +165,13 @@ struct SecretSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { draft.value = ""; dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     if storing { ProgressView() } else {
-                        Button("Store") { Task { await store() } }.disabled(!canStore).accessibilityIdentifier("secret-store")
+                        Button(draft.form == nil ? "Store" : "Add") { Task { await store() } }.disabled(!canStore).accessibilityIdentifier("secret-store")
                     }
                 }
             }
             .onAppear {
                 others = draft.access.map { "@" + $0 }.joined(separator: " ")
-                if draft.value.isEmpty { valueFocused = true }
+                if draft.value.isEmpty && !(draft.form?.form.asksLabel ?? false) { valueFocused = true }
             }
         }
         #if os(macOS)
@@ -185,12 +180,77 @@ struct SecretSheet: View {
         #endif
     }
 
+    /// An extension's form: how to get the value, a label when its item has one, the value, checked.
+    @ViewBuilder private func formFields(_ f: ExtensionForm) -> some View {
+        if let help = f.form.help, !help.isEmpty {
+            Section {
+                Text((try? AttributedString(markdown: help)) ?? AttributedString(help)).font(.callout)
+            }
+        }
+        Section {
+            if f.form.asksLabel {
+                TextField("Label, like work", text: $draft.label)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .onChange(of: draft.label) { _, now in if now != now.lowercased() { draft.label = now.lowercased() } }
+                    .accessibilityIdentifier("credential-label")
+            }
+            SecureField(f.form.placeholder ?? "Value", text: $draft.value)
+                .focused($valueFocused)
+                .accessibilityIdentifier("secret-value")
+        } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                if !draft.value.isEmpty && !f.form.accepts(draft.value) {
+                    Text("That doesn't look like a \(f.form.title)\(f.form.placeholder.map { " (\($0))" } ?? "").")
+                        .foregroundStyle(Tone.needsYou)
+                }
+                if f.form.asksLabel && !draft.label.isEmpty && !CredentialForm.validLabel(draft.label) {
+                    Text("A label is lowercase letters, digits, - and _.").foregroundStyle(Tone.needsYou)
+                }
+                let item = f.form.asksLabel ? (draft.label.isEmpty ? f.form.item : f.form.name(label: draft.label)) : f.form.item
+                Text("Stored as \(item) for \(f.ext), sealed on this device for the machines that may open it. It's never posted, and nobody gets it back, you included.")
+            }
+        }
+    }
+
+    /// A secret by name, and who else may use it.
+    @ViewBuilder private var secretFields: some View {
+        Section {
+            TextField("Name", text: $draft.name)
+                .font(.body.monospaced())
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.characters)
+                #endif
+                .accessibilityIdentifier("secret-name")
+            SecureField("Value", text: $draft.value)
+                .focused($valueFocused)
+                .accessibilityIdentifier("secret-value")
+        } footer: {
+            Text("Sealed on this device for the machines that may open it. It's never posted, and nobody gets the value back, you included.")
+        }
+        Section {
+            TextField("@handles, e.g. @boardsmith", text: $others)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+        } header: {
+            Text("Who else may use it")
+        } footer: {
+            Text("Agents use it by name: save_secret or use_secret.")
+        }
+    }
+
     private func store() async {
         guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else { return }
         storing = true
         problem = nil
         defer { storing = false }
         var d = draft
+        if let form = d.form?.form { d.name = form.asksLabel ? form.name(label: d.label) : form.item }
         d.access = others.split(whereSeparator: { $0 == " " || $0 == "," }).map { String($0.drop(while: { $0 == "@" })) }.filter { !$0.isEmpty }
         do {
             let made = try await VaultWrite.store(d, api: api, ws: ws)
@@ -204,15 +264,38 @@ struct SecretSheet: View {
 }
 
 extension View {
-    /// The reply box's side of /secrets: once the name's typed, the box empties and the sheet opens
-    /// (a value typed inline goes with it, and never into a post).
+    /// The reply box's side of /secrets and an extension's `/rota add`: once the name's typed, the
+    /// box empties and the sheet opens (a value typed inline goes with it, and never into a post).
     func secretCommands(_ text: Binding<String>, draft: Binding<SecretDraft?>) -> some View {
-        onChange(of: text.wrappedValue) { _, now in
-            if let found = SecretCommand.ready(now) {
-                text.wrappedValue = ""
-                draft.wrappedValue = SecretDraft(name: found.name, value: found.value ?? "")
+        modifier(SecretCommands(text: text, draft: draft))
+    }
+}
+
+private struct SecretCommands: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Binding var text: String
+    @Binding var draft: SecretDraft?
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: text) { _, now in
+                if let found = SecretCommand.ready(now) {
+                    text = ""
+                    draft = SecretDraft(name: found.name, value: found.value ?? "")
+                } else if let form = ExtensionForms.ready(now, forms: model.extensionForms) {
+                    text = ""
+                    draft = SecretDraft(form: form)
+                }
             }
-        }
-        .sheet(item: draft) { d in SecretSheet(draft: d) }
+            .sheet(item: $draft) { d in SecretSheet(draft: d) }
+    }
+}
+
+extension SecretDraft {
+    /// What a reply box holds when it's sent, if it's /secrets or an extension's add: the sheet's draft.
+    @MainActor static func taken(from text: String, model: AppModel) -> SecretDraft? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let found = SecretCommand.parse(t) { return SecretDraft(name: found.name, value: found.value ?? "") }
+        return ExtensionForms.parse(t, forms: model.extensionForms).map(SecretDraft.init(form:))
     }
 }

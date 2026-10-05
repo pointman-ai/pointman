@@ -30,6 +30,10 @@ extension Components {
             internal var machine: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AgentChanges/mcp`.
             internal var mcp: Swift.String?
+            /// MCP servers' names, the whole list; [] or null for none
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentChanges/mcp_servers`.
+            internal var mcpServers: [Swift.String]?
             /// - Remark: Generated from `#/components/schemas/AgentChanges/model`.
             internal var model: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AgentChanges/resident`.
@@ -43,6 +47,7 @@ extension Components {
             ///   - limits:
             ///   - machine:
             ///   - mcp:
+            ///   - mcpServers: MCP servers' names, the whole list; [] or null for none
             ///   - model:
             ///   - resident:
             internal init(
@@ -52,6 +57,7 @@ extension Components {
                 limits: Components.Schemas.AgentLimits? = nil,
                 machine: Swift.String? = nil,
                 mcp: Swift.String? = nil,
+                mcpServers: [Swift.String]? = nil,
                 model: Swift.String? = nil,
                 resident: Swift.Bool? = nil
             ) {
@@ -61,6 +67,7 @@ extension Components {
                 self.limits = limits
                 self.machine = machine
                 self.mcp = mcp
+                self.mcpServers = mcpServers
                 self.model = model
                 self.resident = resident
             }
@@ -71,6 +78,7 @@ extension Components {
                 case limits
                 case machine
                 case mcp
+                case mcpServers = "mcp_servers"
                 case model
                 case resident
             }
@@ -140,6 +148,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AgentOut/mcp`.
             internal var mcp: Swift.String?
+            /// MCP servers from its machine's Claude Code config that its runs get besides the board (granted by a person)
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentOut/mcp_servers`.
+            internal var mcpServers: [Swift.String]?
             /// - Remark: Generated from `#/components/schemas/AgentOut/model`.
             internal var model: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AgentOut/name`.
@@ -174,6 +186,7 @@ extension Components {
             ///   - limits:
             ///   - machine: the machine whose node runs it
             ///   - mcp: board: the board's tools only (faster) | all: every connector
+            ///   - mcpServers: MCP servers from its machine's Claude Code config that its runs get besides the board (granted by a person)
             ///   - model:
             ///   - name:
             ///   - resident: lives in an open session (herdr) instead of a run per wake
@@ -191,6 +204,7 @@ extension Components {
                 limits: Components.Schemas.AgentLimits? = nil,
                 machine: Swift.String? = nil,
                 mcp: Swift.String? = nil,
+                mcpServers: [Swift.String]? = nil,
                 model: Swift.String? = nil,
                 name: Swift.String,
                 resident: Swift.Bool? = nil,
@@ -208,6 +222,7 @@ extension Components {
                 self.limits = limits
                 self.machine = machine
                 self.mcp = mcp
+                self.mcpServers = mcpServers
                 self.model = model
                 self.name = name
                 self.resident = resident
@@ -226,6 +241,7 @@ extension Components {
                 case limits
                 case machine
                 case mcp
+                case mcpServers = "mcp_servers"
                 case model
                 case name
                 case resident
@@ -4706,11 +4722,11 @@ extension Components {
                     try encoder.encodeAdditionalProperties(additionalProperties)
                 }
             }
-            /// the integrations it runs, as it last reported them (on the stream, or the Python node's heartbeat): id, version, state
+            /// the integrations it runs, as it last reported them (on the stream, or the Python node's heartbeat): id, version, state, and `credentials` (forms a person fills in: id, title, help, item, value, placeholder, needed, have) when it has any
             ///
             /// - Remark: Generated from `#/components/schemas/NodeOut/extensions`.
             internal typealias ExtensionsPayload = [Components.Schemas.NodeOut.ExtensionsPayloadPayload]
-            /// the integrations it runs, as it last reported them (on the stream, or the Python node's heartbeat): id, version, state
+            /// the integrations it runs, as it last reported them (on the stream, or the Python node's heartbeat): id, version, state, and `credentials` (forms a person fills in: id, title, help, item, value, placeholder, needed, have) when it has any
             ///
             /// - Remark: Generated from `#/components/schemas/NodeOut/extensions`.
             internal var extensions: Components.Schemas.NodeOut.ExtensionsPayload?
@@ -4754,7 +4770,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - diskFreeGb:
-            ///   - extensions: the integrations it runs, as it last reported them (on the stream, or the Python node's heartbeat): id, version, state
+            ///   - extensions: the integrations it runs, as it last reported them (on the stream, or the Python node's heartbeat): id, version, state, and `credentials` (forms a person fills in: id, title, help, item, value, placeholder, needed, have) when it has any
             ///   - id:
             ///   - kinds: the jobs it has taken over on the stream
             ///   - lastSeenAt:

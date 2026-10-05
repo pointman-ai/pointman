@@ -603,11 +603,11 @@ struct Composer: View {
         .secretCommands($text, draft: $secret)
     }
 
-    /// /secrets add NAME [value]: opens the vault's sheet instead of posting it.
+    /// /secrets add NAME [value], or an extension's `/rota add`: opens the vault's sheet instead of posting it.
     private func takeSecret() -> Bool {
-        guard let found = SecretCommand.parse(text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
+        guard let taken = SecretDraft.taken(from: text, model: model) else { return false }
         text = ""
-        secret = SecretDraft(name: found.name, value: found.value ?? "")
+        secret = taken
         return true
     }
 

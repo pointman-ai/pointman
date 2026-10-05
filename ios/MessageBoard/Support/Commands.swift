@@ -116,7 +116,7 @@ struct CommandSuggestions: View {
 
     private func load() async {
         guard let api = model.api, let got = try? await api.commands() else { return }
-        commands = got + [Self.secrets]          // the app's own: handled here, never posted
+        commands = got + [Self.secrets] + ExtensionForms.commands(model.extensionForms)   // the app's own: never posted
         loadedAt = Date()
     }
 }

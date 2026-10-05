@@ -545,9 +545,9 @@ struct Composer: View {
                     .padding(.bottom, 4)
                     .accessibilityIdentifier("composer")
                 Button {
-                    if let found = SecretCommand.parse(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                    if let taken = SecretDraft.taken(from: text, model: model) {
                         text = ""                         // never posted
-                        secret = SecretDraft(name: found.name, value: found.value ?? "")
+                        secret = taken
                         return
                     }
                     let sent = text

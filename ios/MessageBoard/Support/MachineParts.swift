@@ -58,8 +58,12 @@ struct PartNeed: Identifiable, Hashable {
     var id: String { "\(machine)/\(part.id)" }
     var action: String { ["auth", "update", "restart"].first(where: actions.contains) ?? actions.first ?? "" }
 
+    /// something a person fills in (an extension's [[credentials]], MB-154): Add opens its form
+    var isForm: Bool { part.kind == "credential" }
+
     var verb: String {
-        switch action {
+        if isForm { return "Add" }
+        return switch action {
         case "update": "Update"
         case "auth": "Sign in"
         case "restart": "Restart"
@@ -200,6 +204,7 @@ final class UpkeepModel {
         case "node": "cpu"
         case "client": "terminal"
         case "extension": "puzzlepiece.extension"
+        case "credential": "key"
         case "mcp": "server.rack"
         default: "shippingbox"
         }
@@ -223,8 +228,10 @@ struct UpkeepSection: View {
     @Environment(\.openURL) private var openURL
 
     private var upkeep: UpkeepModel { model.upkeep }
+    /// what Fix all does: not a form, which needs someone to fill it in
     private var mine: [PartNeed] {
-        upkeep.needs.filter { UpkeepModel.canFix($0, me: model.me?.handle, role: model.workspaceRole) && upkeep.progress[$0.id]?.running != true }
+        upkeep.needs.filter { !$0.isForm && UpkeepModel.canFix($0, me: model.me?.handle, role: model.workspaceRole)
+            && upkeep.progress[$0.id]?.running != true }
     }
 
     var body: some View {
@@ -294,6 +301,7 @@ struct UpkeepRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     let need: PartNeed
+    @State private var form: SecretDraft?
 
     var body: some View {
         let progress = model.upkeep.progress[need.id]
@@ -325,9 +333,18 @@ struct UpkeepRow: View {
         }
         .padding(.vertical, Space.xs)
         .accessibilityElement(children: .contain)
+        .sheet(item: $form) { d in SecretSheet(draft: d) }
     }
 
     private func fix() {
+        if need.isForm {
+            if let f = ExtensionForms.form(part: need.part.id, machine: need.machine, in: model.extensionForms) {
+                form = SecretDraft(form: f)
+            } else {
+                model.notice = "\(need.machine) hasn't said what \(need.title) needs yet: try again in a minute"
+            }
+            return
+        }
         Task {
             guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else { return }
             await model.upkeep.fix([need], api: api, ws: ws) { url in openURL(url) }

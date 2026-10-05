@@ -388,6 +388,49 @@ final class MacAppTests: XCTestCase {
         logPNG("history-dark", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
     }
 
+    /// An extension's credential form (MB-154): from a node's extensions to `/rota add`, the sheet's
+    /// name and value check, and the form behind a `credential` row in Machines.
+    func testExtensionForms() throws {
+        let json = #"""
+        [{"id": "node_2", "name": "mac", "machine": "M4 Max", "version": "0.3.1", "online": true, "via": "http",
+          "extensions": [{"id": "rota", "version": "0.2.0", "state": "running",
+            "credentials": [{"id": "account", "title": "Claude account", "help": "Run `claude setup-token` and paste the token.",
+                             "item": "rota.{label}", "value": "sk-ant-oat\\d+-[A-Za-z0-9_-]{20,}",
+                             "placeholder": "sk-ant-oat01-…", "needed": 1, "have": 0}]},
+            {"id": "blender", "version": "1.0", "state": "running"}]}]
+        """#
+        let nodes = try JSONDecoder().decode([BoardV1.Node].self, from: Data(json.utf8)).map(Nodes.node)
+        let forms = ExtensionForms.all(nodes)
+        XCTAssertEqual(forms.map(\.id), ["rota/account"])
+        let f = try XCTUnwrap(forms.first)
+        XCTAssertEqual(f.machine, "M4 Max")
+        XCTAssertTrue(f.form.asksLabel)
+        XCTAssertTrue(f.form.missing)
+        XCTAssertEqual(f.form.name(label: "work"), "rota.work")
+        XCTAssertTrue(f.form.accepts("sk-ant-oat01-" + String(repeating: "a", count: 24)))
+        XCTAssertFalse(f.form.accepts("sk-ant-api03-nope"))
+        XCTAssertFalse(f.form.accepts(" sk-ant-oat01-" + String(repeating: "a", count: 24)))   // the whole of it
+        XCTAssertTrue(CredentialForm.validLabel("work-2"))
+        XCTAssertFalse(CredentialForm.validLabel("Work account"))
+
+        // the reply box: "/rota add" names its only form; "/secrets add" stays the vault's own
+        XCTAssertEqual(ExtensionForms.parse("/rota add", forms: forms)?.id, "rota/account")
+        XCTAssertEqual(ExtensionForms.parse("/rota add account", forms: forms)?.id, "rota/account")
+        XCTAssertNil(ExtensionForms.parse("/rota add nope", forms: forms))
+        XCTAssertNil(ExtensionForms.parse("/blender add", forms: forms))
+        XCTAssertNil(ExtensionForms.parse("/secrets add rota.work", forms: forms))
+        XCTAssertNil(ExtensionForms.ready("/rota add", forms: forms))              // not until a space follows
+        XCTAssertEqual(ExtensionForms.ready("/rota add ", forms: forms)?.id, "rota/account")
+        XCTAssertEqual(ExtensionForms.commands(forms).map(\.usage), ["/rota add"])
+        let draft = SecretDraft(form: f)
+        XCTAssertEqual(draft.name, "")
+        XCTAssertEqual(draft.form?.id, "rota/account")
+
+        // Machines: a credential part's id names its form
+        XCTAssertEqual(ExtensionForms.form(part: "extension/rota/account", machine: "M4 Max", in: forms)?.id, "rota/account")
+        XCTAssertNil(ExtensionForms.form(part: "extension/rota", machine: "M4 Max", in: forms))
+    }
+
     /// The token lives in the Keychain (the macOS file keychain, from a sandboxed app).
     func testKeychainRoundTrip() {
         let key = "test-\(UUID().uuidString)"

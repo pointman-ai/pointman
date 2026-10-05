@@ -1,0 +1,121 @@
+import Foundation
+
+// What an extension needs from a person (MB-154; James, thread 2255 [2737]; patchbay's shape [2738],
+// interface [2807]): its manifest's [[credentials]], which its node reports with how many this
+// machine already holds. The apps draw each as a form: `/rota add` in a reply box, or Add on its row
+// in Machines, opens the vault's sheet (Support/Secrets.swift) asking for a label when the item has
+// one and the value, checked against the form's pattern, then sealed like `/secrets add`. Shared
+// with the Mac.
+
+/// One form, as the node reports it: {id, title, help, item, value, placeholder, needed, have}.
+struct CredentialForm: Codable, Hashable {
+    let id: String
+    let title: String
+    var help: String? = nil
+    /// the vault item it's stored as, "rota.{label}" when it asks for a label
+    let item: String
+    /// the pattern a pasted value must match
+    var value: String? = nil
+    var placeholder: String? = nil
+    var needed: Int? = nil
+    var have: Int? = nil
+
+    var asksLabel: Bool { item.contains("{label}") }
+    var missing: Bool { (have ?? 0) < (needed ?? 0) }
+
+    /// The vault name for this label: "rota.work".
+    func name(label: String) -> String { item.replacingOccurrences(of: "{label}", with: label) }
+
+    /// Whether a pasted value fits the form's pattern (all of it); no pattern takes anything.
+    func accepts(_ v: String) -> Bool {
+        guard let value, !value.isEmpty else { return !v.isEmpty }
+        guard let re = try? NSRegularExpression(pattern: "^(?:" + value + ")$") else { return !v.isEmpty }
+        return re.firstMatch(in: v, range: NSRange(location: 0, length: (v as NSString).length)) != nil
+    }
+
+    /// A label as a vault name's part: lowercase letters, digits, - and _.
+    static func validLabel(_ s: String) -> Bool { s.wholeMatch(of: /[a-z0-9][a-z0-9_\-]{0,31}/) != nil }
+}
+
+/// An extension a node runs, as `NodeOut.extensions` has it.
+struct NodeExtension: Codable, Hashable {
+    let id: String
+    var version: String? = nil
+    var state: String? = nil
+    var credentials: [CredentialForm]? = nil
+}
+
+/// A form with the extension it's for and a machine whose node asks for it.
+struct ExtensionForm: Identifiable, Hashable {
+    let ext: String
+    let machine: String
+    let form: CredentialForm
+    var id: String { "\(ext)/\(form.id)" }
+}
+
+enum ExtensionForms {
+    /// Every extension's forms, once each: the machine that still needs one first.
+    static func all(_ nodes: [NodeInfo]) -> [ExtensionForm] {
+        var out: [ExtensionForm] = []
+        for n in nodes {
+            for e in n.extensions ?? [] {
+                for f in e.credentials ?? [] {
+                    let one = ExtensionForm(ext: e.id, machine: n.machine, form: f)
+                    if let i = out.firstIndex(where: { $0.id == one.id }) {
+                        if f.missing && !out[i].form.missing { out[i] = one }
+                    } else {
+                        out.append(one)
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /// The form for "extension/rota/account" (a health part's id) on a machine.
+    static func form(part: String, machine: String, in forms: [ExtensionForm]) -> ExtensionForm? {
+        let bits = part.split(separator: "/").map(String.init)
+        guard bits.count == 3, bits[0] == "extension" else { return nil }
+        let matching = forms.filter { $0.ext == bits[1] && $0.form.id == bits[2] }
+        return matching.first { $0.machine == machine } ?? matching.first
+    }
+
+    /// "/rota add" or "/rota add account": the form it opens (an extension's only form, or the one
+    /// named; with several and none named, the first still needed).
+    static func parse(_ text: String, forms: [ExtensionForm]) -> ExtensionForm? {
+        guard let m = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .wholeMatch(of: /\/([a-z0-9_\-]+)\s+add(?:\s+([A-Za-z0-9_\-]+))?/) else { return nil }
+        let ext = String(m.1)
+        guard ext != "secrets", ext != "secret" else { return nil }
+        let theirs = forms.filter { $0.ext == ext }
+        if let named = m.2.map(String.init) { return theirs.first { $0.form.id == named } }
+        return theirs.count == 1 ? theirs[0] : theirs.first { $0.form.missing } ?? theirs.first
+    }
+
+    /// The command as you type it: the box hands over once it names a form (an only one counts) and
+    /// a space follows, so nothing after it is posted.
+    static func ready(_ text: String, forms: [ExtensionForm]) -> ExtensionForm? {
+        guard text.hasSuffix(" ") || text.hasSuffix("\n"), let found = parse(text, forms: forms) else { return nil }
+        let named = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ").count == 3
+        return named || forms.filter({ $0.ext == found.ext }).count == 1 ? found : nil
+    }
+
+    /// "/rota add": the app's own command for each extension with forms, never posted.
+    static func commands(_ forms: [ExtensionForm]) -> [BoardCommand] {
+        var exts: [String] = []
+        for f in forms where !exts.contains(f.ext) { exts.append(f.ext) }
+        return exts.map { ext in
+            let theirs = forms.filter { $0.ext == ext }
+            var args: [BoardCommand.Arg] = [.init(name: "add", hint: "add", choices: ["add"], optional: nil, rest: nil,
+                                                  prefixes: nil, choicesBy: nil)]
+            if theirs.count > 1 {
+                args.append(.init(name: "form", hint: "what to add", choices: theirs.map(\.form.id), optional: nil, rest: nil,
+                                  prefixes: nil, choicesBy: nil))
+            }
+            let titles = theirs.map(\.form.title).joined(separator: ", ")
+            return BoardCommand(name: ext, usage: theirs.count > 1 ? "/\(ext) add <form>" : "/\(ext) add",
+                                summary: "Add a \(titles) for \(ext): typed in a hidden field and sealed in the vault, never posted",
+                                args: args)
+        }
+    }
+}

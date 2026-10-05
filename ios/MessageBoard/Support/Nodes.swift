@@ -19,6 +19,8 @@ struct NodeInfo: Codable, Identifiable, Hashable {
     let online: Bool
     var since: Double? = nil
     var lastSeen: Double? = nil
+    /// the extensions it runs, with the forms they need a person to fill in (Support/ExtensionForms.swift)
+    var extensions: [NodeExtension]? = nil
 
     var id: String { node }
     var onStream: Bool { via == "stream" }
@@ -69,7 +71,8 @@ enum Nodes {
     static func node(_ n: BoardV1.Node) -> NodeInfo {
         let stream = n.via == "stream"
         return NodeInfo(node: n.name, machine: n.machine ?? n.name, version: n.version, via: n.via ?? "http",
-                        kinds: stream ? (n.kinds ?? []) : nil, online: n.online, lastSeen: BoardV1.seconds(n.lastSeenAt))
+                        kinds: stream ? (n.kinds ?? []) : nil, online: n.online, lastSeen: BoardV1.seconds(n.lastSeenAt),
+                        extensions: n.extensions?.compactMap { V1Models.decoded($0, as: NodeExtension.self) })
     }
 
     /// The Python node, from its heartbeat.

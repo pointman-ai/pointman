@@ -93,6 +93,8 @@ final class AppModel {
     var machineProblems: [MachineProblem] = []
     /// core's list of nodes (API v1)
     var nodes: [NodeInfo]?
+    /// what the machines' extensions need a person to fill in (`/rota add`, Add in Machines)
+    var extensionForms: [ExtensionForm] { ExtensionForms.all(nodes ?? []) }
     /// what GitHub links in posts are now, for their pills (Support/GitHub.swift)
     let gitHubLinks = GitHubLinkStates()
     /// projects and their boards (Support/Projects.swift)
