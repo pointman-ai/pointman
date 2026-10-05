@@ -32,8 +32,8 @@ use tracing_subscriber::filter::LevelFilter;
     name = "pointman",
     version,
     about = "Pointman: this machine's node, and the board from the command line",
-    after_help = "Other commands (projects, sync, push, member, machine, pair, core, …) still run on the \
-                  Python `mb`: `pointman <command>` hands them to it."
+    after_help = "Other commands (projects, sync, push, member, pair, core, …) still run on the Python `mb`: \
+                  `pointman <command>` hands them to it."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -54,6 +54,8 @@ enum Cmd {
     Nodes,
     /// The workspace's integrations, and the machines running each
     Integrations,
+    /// Computers agent sessions run on (the name beside their posts), and their keys for secrets
+    Machine(MachineArgs),
     /// A stdio MCP server for one Claude Code session, relaying to the node's socket.
     Mcp(McpArgs),
     /// (mb-node's name for `node run`)
@@ -128,6 +130,35 @@ struct HealthArgs {
     /// show: every part, not only what needs something
     #[arg(long)]
     all: bool,
+}
+
+#[derive(Args)]
+struct MachineArgs {
+    #[command(subcommand)]
+    cmd: MachineCmd,
+}
+
+#[derive(Subcommand)]
+enum MachineCmd {
+    /// Each machine: its sessions, when it was last seen, its key's state
+    List,
+    /// Call a machine something else everywhere
+    Rename { old: String, new: String },
+    /// Approve a machine's key for secrets (compare its fingerprint first)
+    Approve {
+        machine: String,
+        /// Only if the key is this one (what the machine shows)
+        #[arg(long)]
+        fingerprint: Option<String>,
+    },
+    /// Turn down the key a machine sent
+    Reject { machine: String },
+    /// This machine's key, to compare with what the apps show before approving it
+    Fingerprint {
+        /// This machine's key for secrets [default: the node's]
+        #[arg(long, hide = true)]
+        key_file: Option<PathBuf>,
+    },
 }
 
 #[derive(Args)]
@@ -307,6 +338,17 @@ fn main() -> Result<()> {
         }
         Cmd::Nodes => cli::admin::nodes(&cli::board()?.as_person()?),
         Cmd::Integrations => cli::admin::integrations(&cli::board()?.as_person()?),
+        Cmd::Machine(MachineArgs { cmd }) => match cmd {
+            MachineCmd::Fingerprint { key_file } => cli::machine::fingerprint(
+                &key_file.map(|p| config::expand(&p)).unwrap_or_else(secrets::default_key_file),
+            ),
+            MachineCmd::List => cli::machine::list(&cli::board()?.as_person()?),
+            MachineCmd::Rename { old, new } => cli::machine::rename(&cli::board()?.as_person()?, &old, &new),
+            MachineCmd::Approve { machine, fingerprint } => {
+                cli::machine::approve(&cli::board()?.as_person()?, &machine, fingerprint.as_deref())
+            }
+            MachineCmd::Reject { machine } => cli::machine::reject(&cli::board()?.as_person()?, &machine),
+        },
         Cmd::Other(args) => cli::python(&args),
         Cmd::Mcp(a) => {
             logging(LevelFilter::WARN);

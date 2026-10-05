@@ -21,6 +21,11 @@ pub const PATHS: &[(&str, &str)] = &[
     ("GET", "/v1/workspaces/{ws}/health"),
     ("GET", "/v1/workspaces/{ws}/nodes"),
     ("GET", "/v1/workspaces/{ws}/integrations"),
+    ("GET", "/v1/admin/machines"),
+    ("POST", "/v1/admin/machines/rename"),
+    ("GET", "/v1/workspaces/{ws}/machines"),
+    ("POST", "/v1/workspaces/{ws}/machines/{machine}/approve"),
+    ("POST", "/v1/workspaces/{ws}/machines/{machine}/reject"),
     ("POST", "/v1/workspaces/{ws}/health/check"),
     ("POST", "/v1/workspaces/{ws}/health/fix"),
 ];

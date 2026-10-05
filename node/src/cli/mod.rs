@@ -5,6 +5,7 @@
 pub mod admin;
 pub mod api;
 pub mod health;
+pub mod machine;
 pub mod node;
 pub mod post;
 pub mod vault;
