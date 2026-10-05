@@ -123,6 +123,8 @@ struct MessageRow: View {
     /// how far the post has been swiped right (to reply), and how far counts
     @State private var swipe: CGFloat = 0
     private static let replyAt: CGFloat = 64
+    /// the post's code blocks, which take sideways drags themselves
+    @State private var codeFrames: [CGRect] = []
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -211,6 +213,8 @@ struct MessageRow: View {
             liked += 1
         })
         .simultaneousGesture(swipeToReply)
+        .onPreferenceChange(CodeFrame.self) { codeFrames = $0 }
+        .coordinateSpace(.named(CodeFrame.space))
         .sensoryFeedback(.impact(weight: .light), trigger: liked)
         .sensoryFeedback(.selection, trigger: swipe >= Self.replyAt)
         .accessibilityAction(named: "Thumbs up") { onReact("👍") }
@@ -247,11 +251,13 @@ struct MessageRow: View {
     }
 
     /// iMessage's swipe right to reply: the post follows your finger, an arrow appears, and past
-    /// the mark it replies (with a tick of haptics). Only sideways drags: scrolling is untouched.
+    /// the mark it replies (with a tick of haptics). Only sideways drags: scrolling is untouched, and
+    /// so is a code block's sideways scroll.
     private var swipeToReply: some Gesture {
-        DragGesture(minimumDistance: 24)
+        DragGesture(minimumDistance: 24, coordinateSpace: .named(CodeFrame.space))
             .onChanged { v in
                 guard inThread, !message.deleted, v.translation.width > 0,
+                      !codeFrames.contains(where: { $0.contains(v.startLocation) }),
                       abs(v.translation.width) > abs(v.translation.height) * 2 else { return }
                 swipe = min(v.translation.width * 0.8, Self.replyAt + 24)
             }

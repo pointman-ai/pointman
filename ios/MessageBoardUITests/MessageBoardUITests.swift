@@ -946,6 +946,41 @@ final class MessageBoardUITests: XCTestCase {
         }
     }
 
+    /// Fenced code in a thread (MB-28): every line kept, in monospace, on the theme's code fill; a
+    /// long line scrolls sideways, and a sideways drag on the code doesn't swipe its post into a
+    /// reply. Dawn and Pulse, and the largest text size. Needs a thread with code blocks
+    /// (DAILIES_CODE_THREAD; /tmp/mb-posts/seed.py makes one).
+    func testCodeBlocksInAThread() throws {
+        guard let thread = env["DAILIES_CODE_THREAD"] else { throw XCTSkip("set TEST_RUNNER_DAILIES_CODE_THREAD") }
+        for (look, size) in [("dawn", "UICTContentSizeCategoryL"), ("pulse", "UICTContentSizeCategoryL"),
+                             ("dawn", "UICTContentSizeCategoryAccessibilityXXXL")] {
+            let app = try launch(["-DailiesThread", thread, "-look", look, "-UIPreferredContentSizeCategoryName", size])
+            let more = app.buttons["fold-post"].firstMatch           // the bash block is past the fold
+            XCTAssertTrue(more.waitForExistence(timeout: 15))
+            for _ in 0..<8 where !more.isHittable { app.swipeDown() }
+            more.tap()
+            let block = app.descendants(matching: .any).matching(NSPredicate(
+                format: "identifier == 'post-code' AND label CONTAINS 'force-reinstall'")).firstMatch
+            XCTAssertTrue(block.waitForExistence(timeout: 15), "the bash block is a code block")
+            for _ in 0..<8 where !(block.exists && block.isHittable) { app.swipeDown() }
+            sleep(1)
+            shot(app, "code-\(look)-\(size)")
+            guard look == "dawn", size.hasSuffix("CategoryL") else { app.terminate(); continue }
+
+            block.swipeLeft()
+            sleep(1)
+            shot(app, "code-scrolled")
+            let start = block.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 170, dy: 0)))
+            sleep(1)
+            let composer = app.descendants(matching: .any)["composer"]
+            XCTAssertFalse(((composer.value as? String) ?? "").hasPrefix("@"),
+                           "a sideways drag on code scrolls it rather than starting a reply")
+            shot(app, "code-scrolled-back")
+            app.terminate()
+        }
+    }
+
     /// /spawn: picking a machine shows its folders straight away; typing part of a path narrows
     /// them; a chip puts in the whole path. Needs a board whose machines have sessions in folders.
     func testSpawnSuggestsFolders() throws {

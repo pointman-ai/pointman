@@ -4,7 +4,8 @@ import SwiftUI
 // columns as wide as their cells. When that's wider than the post, the widest columns wrap first,
 // never narrower than their longest word; if even that doesn't fit (many columns, or the largest
 // text sizes), each row stacks: its first cell in bold, then "Header: value" lines. Shared with
-// the Mac (SwiftUI only).
+// the Mac (SwiftUI only). Fenced code (``` or ~~~) is cut out the same way, and drawn as code
+// (PostCode, in PostBody.swift).
 
 /// A GitHub-style table: `| a | b |`, then `|---|:--:|`, then its rows.
 struct MarkdownTable: Equatable {
@@ -15,20 +16,26 @@ struct MarkdownTable: Equatable {
     var rows: [[String]]
 }
 
-/// A post's text, cut where tables start and end.
+/// A fenced code block: its lines as written, and the language its fence names (```swift).
+struct CodeBlock: Equatable {
+    var language: String? = nil
+    var lines: [String]
+}
+
+/// A post's text, cut where tables and code blocks start and end.
 enum PostSegment: Equatable {
     case text(String)
     case table(MarkdownTable)
+    case code(CodeBlock)
 }
 
 enum PostSegments {
-    /// The post as text and tables, in order. A post with no table is one `.text`, unchanged.
+    /// The post as text, tables and code, in order. A post with neither is one `.text`, unchanged.
     static func split(_ body: String) -> [PostSegment] {
-        guard body.contains("|") else { return [.text(body)] }
+        guard body.contains("|") || body.contains("```") || body.contains("~~~") else { return [.text(body)] }
         let lines = body.components(separatedBy: "\n")
         var out: [PostSegment] = []
         var text: [String] = []
-        var fenced = false
         var found = false
         var i = 0
 
@@ -39,9 +46,23 @@ enum PostSegments {
         }
 
         while i < lines.count {
+            if let open = fence(lines[i]) {
+                // to its closing fence, or (never closed) to the end, as CommonMark does
+                var code: [String] = []
+                var j = i + 1
+                while j < lines.count, !closes(lines[j], open) {
+                    code.append(dedent(lines[j], by: open.indent))
+                    j += 1
+                }
+                while let last = code.last, last.trimmingCharacters(in: .whitespaces).isEmpty { code.removeLast() }
+                flush()
+                if !code.isEmpty { out.append(.code(CodeBlock(language: open.language, lines: code))) }
+                found = true
+                i = j + 1
+                continue
+            }
             let line = lines[i].trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("```") || line.hasPrefix("~~~") { fenced.toggle() }
-            if !fenced, line.contains("|"), i + 1 < lines.count, let align = delimiters(lines[i + 1]),
+            if line.contains("|"), i + 1 < lines.count, let align = delimiters(lines[i + 1]),
                cells(line).count == align.count {
                 flush()
                 let header = cells(line)
@@ -65,6 +86,37 @@ enum PostSegments {
         }
         flush()
         return found ? out : [.text(body)]
+    }
+
+    /// A code fence that opens a block: three or more ` or ~, then maybe a language.
+    struct Fence {
+        let marker: Character
+        let length: Int
+        let indent: Int
+        let language: String?
+    }
+
+    /// The fence a line opens, if it's one. "```x```" on one line is inline code, not a fence.
+    static func fence(_ line: String) -> Fence? {
+        let indent = line.prefix { $0 == " " }.count
+        let rest = line.dropFirst(indent)
+        guard let marker = rest.first, marker == "`" || marker == "~" else { return nil }
+        let length = rest.prefix { $0 == marker }.count
+        let info = rest.dropFirst(length).trimmingCharacters(in: .whitespaces)
+        guard length >= 3, !(marker == "`" && info.contains("`")) else { return nil }
+        return Fence(marker: marker, length: length, indent: indent,
+                     language: info.split(separator: " ").first.map(String.init))
+    }
+
+    /// Whether a line closes the block `open` started: the same mark, at least as long, alone.
+    static func closes(_ line: String, _ open: Fence) -> Bool {
+        let t = line.trimmingCharacters(in: .whitespaces)
+        return t.count >= open.length && t.allSatisfy { $0 == open.marker }
+    }
+
+    /// A code line without the indent its fence had (a fence inside a list item).
+    private static func dedent(_ line: String, by indent: Int) -> String {
+        String(line.dropFirst(min(indent, line.prefix { $0 == " " }.count)))
     }
 
     /// A row's cells: between the pipes, trimmed; `\|` is a pipe inside a cell.
