@@ -312,3 +312,77 @@ def test_mb_nodes_shows_each_node_its_jobs_and_sessions(core):
     text = "\n".join(lines)
     assert "studio-rs" in text and "takes node_ping" in text and "@scene #1229: idle" in text
     assert "https" in text and "takes everything else" in text
+
+
+def test_an_app_wakes_only_for_its_own_workspaces(core, monkeypatch):
+    """MB-164: an event's notification names its workspace, so a change in another workspace doesn't
+    make every app stream look again; one in its own still reaches it at once."""
+    from messageboard.server import db
+    from messageboard.server.v1 import events as v1_events
+
+    looked = []
+    read = v1_events.read
+    monkeypatch.setattr(v1_events, "read", lambda *a, **kw: looked.append(a[3]) or read(*a, **kw))
+    c, james, scene = core["c"], core["james"], core["scene"]
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
+                   if ch["name"] == "general")
+    conn = db.connect(core["data"] / "board.db")
+    try:
+        conn.execute("INSERT INTO workspaces (id, slug, name, created_at) VALUES (2, 'acme', 'Acme', 0)")
+    finally:
+        conn.close()
+    with connect(c, james, APP) as (ws, welcome):
+        assert welcome["t"] == "welcome"
+        deadline, before = time.monotonic() + 10, -1
+        while before != len(looked) and time.monotonic() < deadline:  # its first looks (the welcome, its cursor)
+            before = len(looked)
+            time.sleep(0.5)
+        assert before and looked[-1] == [1]
+        # something happens in Acme, which james isn't in: his stream doesn't look again
+        conn = db.connect(core["data"] / "board.db")
+        try:
+            conn.execute("INSERT INTO events (at, workspace_id, channel_id, kind, subject) VALUES (?, 2, NULL, "
+                         "'thread.created', 1)", (db.now(),))
+        finally:
+            conn.close()
+        time.sleep(1.0)
+        assert len(looked) == before
+        # in his own workspace: it hears it at once
+        c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Loft", "text": "Too blue?"},
+               headers=scene)
+        e = first(ws, "thread.created")
+        assert e["data"]["post"]["text"] == "Too blue?" and len(looked) > before
+
+
+def test_notifications_say_which_workspace_and_whether_jobs_changed(core):
+    """MB-164's source: an event's notification carries its workspace, and the job list has its own."""
+    import asyncio
+
+    from messageboard.server import db, pg
+
+    url = db.postgres_url(core["data"] / "board.db")
+
+    async def after(write) -> dict:
+        feed = pg.feed(url).__aiter__()
+        got = asyncio.ensure_future(feed.__anext__())
+        await asyncio.sleep(0.5)                                  # listening by now
+        await asyncio.to_thread(write)
+        try:
+            return await asyncio.wait_for(got, 10)
+        finally:
+            await feed.aclose()
+
+    def event_in_acme():
+        conn = db.connect(core["data"] / "board.db")
+        try:
+            conn.execute("INSERT INTO workspaces (id, slug, name, created_at) VALUES (2, 'acme', 'Acme', 0)")
+            conn.execute("INSERT INTO events (at, workspace_id, channel_id, kind, subject) VALUES (?, 2, NULL, "
+                         "'thread.created', 1)", (db.now(),))
+        finally:
+            conn.close()
+
+    got = asyncio.run(after(event_in_acme))
+    assert got[pg.EVENTS] == {"2"} and pg.CHANNEL in got and pg.JOBS not in got
+    got = asyncio.run(after(lambda: core["c"].post("/api/requests", headers=core["james"],
+                                                   json={"kind": "node_ping", "params": {}})))
+    assert pg.JOBS in got

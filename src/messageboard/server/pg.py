@@ -29,6 +29,8 @@ log = logging.getLogger("messageboard.pg")
 WRITER_LOCK = 0x6D62      # pg_advisory_xact_lock key: "mb", the board's one-writer lock (db.transaction)
 EVENTS_LOCK = 0x6D6265    # "mbe": the event log's, so its ids are in commit order (SCHEMA: events)
 CHANNEL = "mb_changes"     # what every commit that changed a table NOTIFYs (db.changes)
+EVENTS = "mb_events"       # an event added, with its workspace's id (MB-164: app streams wake for their own)
+JOBS = "mb_jobs"           # the job list (requests) changed: node streams wake for that alone
 BOOKKEEPING = ("events_head", "messages_fts")      # tables of its own, filled by Postgres itself
 
 
@@ -317,24 +319,35 @@ async def changes(url: str) -> AsyncIterator[None]:
     """Yields each time commits changed the board (a statement trigger on every table NOTIFYs
     mb_changes, delivered at commit). A burst of commits yields once, when it's over, so a long
     poll sees a post whole rather than its first statement. Reconnects if the server goes away."""
+    async for _ in feed(url, (CHANNEL,)):
+        yield
+
+
+async def feed(url: str, channels: tuple[str, ...] = (CHANNEL, EVENTS, JOBS)) -> AsyncIterator[dict[str, set[str]]]:
+    """Yields what each burst of commits changed: each channel notified, with its payloads (mb_events
+    carries the workspace an event is in, so streams wake only for their own: MB-164). A burst yields
+    once, when it's over (QUIET, BURST_MAX). Reconnects if the server goes away."""
     import asyncio
 
     loop = asyncio.get_running_loop()
     while True:
         try:
             async with await psycopg.AsyncConnection.connect(url, autocommit=True) as aconn:
-                await aconn.execute(f"LISTEN {CHANNEL}")
+                for channel in channels:
+                    await aconn.execute(f"LISTEN {channel}")
                 while True:
-                    async for _ in aconn.notifies(stop_after=1):
-                        pass
+                    got: dict[str, set[str]] = {}
+                    async for n in aconn.notifies(stop_after=1):
+                        got.setdefault(n.channel, set()).add(n.payload)
                     end = loop.time() + BURST_MAX
                     while (left := end - loop.time()) > 0:
                         more = 0
-                        async for _ in aconn.notifies(timeout=min(QUIET, left), stop_after=1):
+                        async for n in aconn.notifies(timeout=min(QUIET, left), stop_after=1):
+                            got.setdefault(n.channel, set()).add(n.payload)
                             more += 1
                         if not more:
                             break
-                    yield
+                    yield got
         except psycopg.Error as e:
             log.warning("change feed lost its connection (%s); reconnecting in 1 s", e)
             await asyncio.sleep(1)
@@ -1599,6 +1612,23 @@ BEGIN
     PERFORM pg_notify('mb_changes', '');
     RETURN NULL;
 END $$;
+-- streams wake only for their own (MB-164): an event names its workspace (Postgres sends one
+-- notification per workspace per transaction, however many events), and the job list its own channel
+CREATE OR REPLACE FUNCTION mb_event_added() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF new.workspace_id IS NOT NULL THEN
+        PERFORM pg_notify('mb_events', new.workspace_id::text);
+    END IF;
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER mb_event_added AFTER INSERT ON events FOR EACH ROW EXECUTE FUNCTION mb_event_added();
+CREATE OR REPLACE FUNCTION mb_jobs_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM pg_notify('mb_jobs', '');
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER mb_jobs_changed AFTER INSERT OR UPDATE OR DELETE ON requests
+    FOR EACH STATEMENT EXECUTE FUNCTION mb_jobs_changed();
 DO $$
 DECLARE t text;
 BEGIN

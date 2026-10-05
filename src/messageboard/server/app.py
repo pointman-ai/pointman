@@ -392,6 +392,10 @@ class ChangeWatcher:
         self.db_path = db_path
         self.interval = interval
         self.version = 0
+        # what changed, so a stream wakes only for its own (MB-164): events added per workspace, and
+        # the job list
+        self.spaces: dict[int, int] = {}
+        self.jobs = 0
         self._cond: asyncio.Condition | None = None
         self.on_change: list = []     # quick callbacks after each change (e.g. the MCP directory)
         self.closing = False
@@ -403,9 +407,16 @@ class ChangeWatcher:
         return self._cond
 
     async def watch(self) -> None:
-        async for _ in db.changes(self.db_path, self.interval):     # (Postgres: LISTEN, no polling)
+        from . import pg
+
+        async for got in db.feed(self.db_path):     # (Postgres: LISTEN, no polling)
             async with self.cond:
                 self.version += 1
+                for w in got.get(pg.EVENTS, ()):
+                    if w.isdigit():
+                        self.spaces[int(w)] = self.spaces.get(int(w), 0) + 1
+                if pg.JOBS in got:
+                    self.jobs += 1
                 self.cond.notify_all()
             for callback in self.on_change:
                 try:
@@ -416,15 +427,23 @@ class ChangeWatcher:
     async def wait(self, seen: int, timeout: float) -> int:
         """Until the version passes `seen` (or the timeout, or shutdown); returns the version.
         Once closing it returns straight away, so callers must check `closing` and stop."""
+        await self.until(lambda: self.version > seen, timeout)
+        return self.version
+
+    async def until(self, moved, timeout: float) -> None:
+        """Until `moved()` is true after a change (or the timeout, or shutdown)."""
         if self.closing:
             await asyncio.sleep(0)
-            return self.version
+            return
         try:
             async with self.cond:
-                await asyncio.wait_for(self.cond.wait_for(lambda: self.version > seen or self.closing), timeout)
+                await asyncio.wait_for(self.cond.wait_for(lambda: moved() or self.closing), timeout)
         except asyncio.TimeoutError:
             pass
-        return self.version
+
+    def events_since(self, seen: dict[int, int], spaces) -> bool:
+        """Whether events were added in any of these workspaces since `seen` (a copy of `spaces`)."""
+        return any(self.spaces.get(w, 0) > seen.get(w, 0) for w in spaces)
 
     async def close(self) -> None:
         """Shutting down: wake every waiter, and don't wait any more."""

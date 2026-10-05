@@ -167,6 +167,15 @@ is several autocommit statements, so `pg.changes` waits for a burst to go quiet 
 see it. (`board.post` in one transaction would make that wait unnecessary; that's a behaviour change
 for SQLite too, so it isn't made here.)
 
+Streams wake only for their own (MB-164). Two more channels say what changed: each event added
+`NOTIFY`s `mb_events` with its workspace's id (Postgres sends one per workspace per transaction), and
+any change to `requests` `NOTIFY`s `mb_jobs`. `pg.feed` listens to all three on the process's one
+connection and yields each burst's channels and payloads, and `ChangeWatcher` keeps a count per
+workspace and one for the job list. An app stream waits for events in its person's workspaces, so
+a post in another workspace doesn't make it query; a node stream's job watcher waits for `mb_jobs`
+instead of looking at `requests` after every change. Both still wake every 25 s, which also covers
+a workspace its person has just joined.
+
 ### The event log
 
 `/v1` events are followed by id, so ids must be in commit order: a cursor past id n must never meet

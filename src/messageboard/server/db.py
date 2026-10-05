@@ -178,6 +178,15 @@ async def changes(path: Path, interval: float = 0.1) -> AsyncIterator[None]:
         yield
 
 
+async def feed(path: Path) -> AsyncIterator[dict[str, set[str]]]:
+    """As `changes`, with what changed: the channels notified and their payloads (pg.feed: the
+    workspaces events were added in, and whether the job list changed)."""
+    from . import pg
+
+    async for got in pg.feed(postgres_url(path)):
+        yield got
+
+
 # ---------------------------------------------------------------- the schema
 
 

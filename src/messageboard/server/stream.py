@@ -169,14 +169,15 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
         last = None
         try:
             while not changes.closing:
-                seen = changes.version
+                seen = changes.jobs
                 sig = await asyncio.to_thread(jobs_signature)
                 if sig != last:
                     last = sig
                     async with jobs.cond:
                         jobs.version += 1
                         jobs.cond.notify_all()
-                await changes.wait(seen, 30)
+                # the job list's own notifications (MB-164), not every change to the board
+                await changes.until(lambda: changes.jobs > seen, 30)
         finally:
             async with jobs.cond:
                 jobs.version += 1                # let every node's wait end (shutdown)
@@ -452,11 +453,13 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
         app_conn = App(conn_id=conn_id, name=str(hello.get("app") or p.name)[:64], member_id=p.member_id, token_name=p.name,
                        version=str(hello.get("version") or "")[:32])
 
+        spaces: list[int] = []               # its person's workspaces, as of the last batch
+
         def batch(after: int | None) -> tuple[list, int, bool]:
             conn = db.connect(db_path)
             try:
-                spaces = [r[0] for r in conn.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ?",
-                                                     (p.member_id,))]
+                spaces[:] = [r[0] for r in conn.execute("SELECT workspace_id FROM workspace_members WHERE member_id = ?",
+                                                        (p.member_id,))]
                 if not spaces:
                     return [], v1_events.newest(conn), False
                 return v1_events.read(conn, ws.app.state.ctx, p.member_id, spaces, after, EVENT_BATCH)
@@ -477,7 +480,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
         async def push_events() -> None:
             cursor = start if after is None else after
             while True:
-                seen = changes.version
+                seen = dict(changes.spaces)
                 events, last, gap = await asyncio.to_thread(batch, cursor)
                 if gap:
                     await send({"t": "gap", "cursor": f"evt_{last}"})
@@ -488,7 +491,9 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     continue                 # more to come at once
                 if changes.closing:
                     return
-                await changes.wait(seen, 25)
+                # only events in its person's workspaces wake it (MB-164); one it has just joined is
+                # looked at by the 25 s safety wake
+                await changes.until(lambda: changes.events_since(seen, spaces), 25)
 
         pusher = asyncio.create_task(push_events())
         try:
