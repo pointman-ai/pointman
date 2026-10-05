@@ -23,40 +23,49 @@ def _day(t: float, tz: timezone) -> str:
     return datetime.fromtimestamp(t, tz).strftime("%Y-%m-%d")
 
 
-def per_day(conn, workspace_id: int, since: float, tz: timezone) -> list[dict]:
-    """[{day, new, active}] from `since`: agents made that day, and agents that posted or ran."""
+def _hour(t: float, tz: timezone) -> str:
+    """The hour a time falls in, as an ISO time with seconds (the apps read one without them as a date)."""
+    return datetime.fromtimestamp(t, tz).replace(minute=0, second=0, microsecond=0).isoformat(timespec="seconds")
+
+
+def per_day(conn, workspace_id: int, since: float, tz: timezone, *, hourly: bool = False) -> list[dict]:
+    """[{day, new, active}] from `since`: agents made that day, and agents that posted or ran. With
+    `hourly`, by the hour instead (the day view), its key still "day"."""
+    bucket = _hour if hourly else _day
     new: dict[str, int] = {}
     for (t,) in conn.execute("""SELECT m.created_at FROM members m JOIN workspace_members wm ON wm.member_id = m.id
                                 WHERE wm.workspace_id = ? AND m.kind = 'agent' AND m.created_at >= ?""",
                              (workspace_id, since)):
-        new[_day(t, tz)] = new.get(_day(t, tz), 0) + 1
+        new[bucket(t, tz)] = new.get(bucket(t, tz), 0) + 1
     active: dict[str, set[int]] = {}
     for who, t in conn.execute("""SELECT x.author_id, x.created_at FROM messages x JOIN members m ON m.id = x.author_id
                                   JOIN channels c ON c.id = x.channel_id
                                   WHERE c.workspace_id = ? AND m.kind = 'agent' AND x.created_at >= ?""",
                                (workspace_id, since)):
-        active.setdefault(_day(t, tz), set()).add(who)
+        active.setdefault(bucket(t, tz), set()).add(who)
     for who, t in conn.execute("""SELECT r.member_id, r.started_at FROM agent_runs r
                                   JOIN workspace_members wm ON wm.member_id = r.member_id
                                   WHERE wm.workspace_id = ? AND r.started_at >= ?""", (workspace_id, since)):
-        active.setdefault(_day(t, tz), set()).add(who)
+        active.setdefault(bucket(t, tz), set()).add(who)
     days = sorted(set(new) | set(active))
     return [{"day": d, "new": new.get(d, 0), "active": len(active.get(d, ()))} for d in days]
 
 
 def panel(conn, workspace_id: int, since: float, days: int, tz: timezone) -> dict | None:
     """The "agents" telemetry panel, a chart/v1 spec; None with nothing to show."""
-    rows = per_day(conn, workspace_id, since, tz)
+    hourly = days == 1          # the day view: by the hour (a line through one day's point drew nothing)
+    rows = per_day(conn, workspace_id, since, tz, hourly=hourly)
     if not rows:
         return None
-    period = "today" if days == 1 else f"last {days} days"
-    return {"type": "line", "title": "Agents over time",
-            "description": f"New agents and agents at work each day, {period}. Tap a day for who arrived, how and where.",
-            "data": {"columns": ["day", "agents", "count"],
+    unit, every = ("time", "each hour today") if hourly else ("day", f"each day, last {days} days")
+    return {"type": "bar", "title": "Agents over time",
+            "description": f"New agents and agents at work {every}. Tap one for who arrived, how and where.",
+            "data": {"columns": [unit, "agents", "count"],
                      "rows": [[r["day"], k, r[k]] for r in rows for k in ("active", "new")]},
-            "encoding": {"x": {"field": "day", "type": "temporal", "time_unit": "day"},
+            "encoding": {"x": {"field": unit, "type": "temporal", "time_unit": "minute" if hourly else "day"},
                          "y": {"field": "count", "type": "quantitative"},
-                         "series": {"field": "agents", "type": "nominal"}}}
+                         "series": {"field": "agents", "type": "nominal"}},
+            "options": {"stacked": False}}
 
 
 def agent_events(conn, workspace_id: int, start: float, end: float) -> list[dict]:

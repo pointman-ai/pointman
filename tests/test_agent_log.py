@@ -63,3 +63,23 @@ def test_agents_arriving_are_logged_and_charted(env):  # noqa: F811
                  headers=james).status_code == 400
     assert c.get("/v1/workspaces/ws_1/telemetry/events", params={"events": "agents", "from": "2026-01-01",
                                                                "to": "2026-12-31"}, headers=james).status_code == 400
+
+
+def test_the_day_view_charts_by_the_hour(env):  # noqa: F811
+    """James, thread 649 [2350]: the day view showed nothing, a line through one point."""
+    c, james = env["client"], env["james"]
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        scene_id = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+        sessions.create(conn, "beef0000-1111", scene_id, "helper-x", "/tmp/x", "studio", "open")
+    finally:
+        conn.close()
+    board = c.get("/v1/workspaces/ws_1/telemetry", params={"days": 1}, headers=james).json()
+    panel = next(p for p in board["panels"] if p["panel"] == "agents")
+    spec = panel["spec"]
+    assert spec["type"] == "bar" and spec["data"]["columns"][0] == "time"
+    assert all("T" in str(r[0]) and ":00:00" in str(r[0]) for r in spec["data"]["rows"])      # on the hour
+    assert any(r[1] == "new" and r[2] >= 1 for r in spec["data"]["rows"])
+    week = next(p for p in c.get("/v1/workspaces/ws_1/telemetry", params={"days": 7}, headers=james).json()["panels"]
+                if p["panel"] == "agents")
+    assert week["spec"]["data"]["columns"][0] == "day"
