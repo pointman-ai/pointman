@@ -107,7 +107,8 @@ Round 2 adds harder tasks and a shorter version of the rules.
 |---|---|---|
 | The registry field, `behaviors` in the run start and `agent.wake` | shipwright | Done |
 | The `behavior` kind in `extensions/manifest.py`, adding the body in `agent/wake.py`, node health, `mb ext add`, files | patchbay | Done |
-| The template repo `pointman-ai/mb-behavior`, and core serving releases | patchbay | Next |
+| The template repo [`pointman-ai/mb-behavior`](https://github.com/pointman-ai/mb-behavior) (private for now) | patchbay | Done |
+| Core serving outside releases (MB-37), so the apps can install from a repo | patchbay | Next |
 | `agent.wake` in the Rust node (`node/src/wakes.rs`) | boardsmith | Asked |
 | `jamescalam/mb-karpathy` (the rules, and the coding tasks as its evals) | shipwright | In progress |
 | A per-agent switch in the apps | — | Later |
