@@ -809,6 +809,40 @@ final class SidebarFoldTests: XCTestCase {
         XCTAssertEqual(widths().filter { $0 > 0 }.count, 3, "wide again: the sidebar is back")
     }
 
+    /// A project's board fills the window (James, thread 2295 [2298]): sidebar and board, no column
+    /// waiting for a card; picking a card opens it in an inspector on the right, and Esc's button closes it.
+    @MainActor func testABoardFillsTheWindow() throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1300, height: 800),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        let nav = Navigator()
+        nav.sidebar = .project("MB")
+        window.contentViewController = NSHostingController(rootView: BoardSplitView()
+            .environment(AppModel()).environment(nav))
+        func settle() {
+            for _ in 0..<12 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)); window.layoutIfNeeded() }
+        }
+        func splits(_ v: NSView) -> [NSSplitView] { ((v as? NSSplitView).map { [$0] } ?? []) + v.subviews.flatMap(splits) }
+        func panes() -> [[Int]] {
+            splits(window.contentView!).map { s in s.arrangedSubviews.map { s.isSubviewCollapsed($0) || $0.isHidden ? 0 : Int($0.frame.width) } }
+        }
+        window.setContentSize(NSSize(width: 1300, height: 800))
+        settle()
+        let closed = panes()
+        print("board, no card:", closed)
+        XCTAssertEqual(closed.first?.filter { $0 > 0 }.count, 2, "sidebar and board only")
+        XCTAssertGreaterThanOrEqual(closed.first?.last ?? 0, 1000, "the board has the rest of the window")
+        nav.item = "item_1"
+        settle()
+        let open = panes()
+        print("board with a card:", open)
+        XCTAssertGreaterThan(open.flatMap { $0 }.filter { $0 > 0 }.count, closed.flatMap { $0 }.filter { $0 > 0 }.count,
+                             "the card's pane appears")
+        nav.item = nil
+        settle()
+        print("card closed again:", panes())
+        XCTAssertEqual(panes().flatMap { $0 }.filter { $0 > 0 }.count, closed.flatMap { $0 }.filter { $0 > 0 }.count)
+    }
+
     func testWhatYouChoseStays() {
         var fold = SidebarFold()
         XCTAssertNil(fold.resized(to: 1300, showing: false))            // you hid it: never comes back on its own

@@ -60,49 +60,7 @@ struct BoardSplitView: View {
 
     var body: some View {
         @Bindable var nav = nav
-        // the thread is what you're here for: as the window narrows the sidebar folds away first
-        // (SidebarFold), the split view takes the rest from the thread, but never below 400 pt
-        NavigationSplitView(columnVisibility: $columns) {
-            Sidebar()
-                .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 280)
-        } content: {
-            Group {
-                if !nav.search.trimmingCharacters(in: .whitespaces).isEmpty {
-                    SearchResultsView(query: nav.search)
-                } else {
-                    switch nav.sidebar {
-                    case .today: TodayView(open: { nav.open($0) }, go: { nav.sidebar = $0 == .needsYou ? .needsYou : .machines })
-                    case .channel(let id): ThreadListView(channelId: id).id(id)
-                    case .usage: TelemetryView()
-                    case .needsYou: NeedsYouListView()
-                    case .machines: MachinesListView()
-                    case .project(let key): ProjectBoardView(key: key, open: { nav.item = $0 }).id(key)
-                    case .inbox, nil: InboxListView()
-                    }
-                }
-            }
-            .navigationSplitViewColumnWidth(min: onBoard ? 540 : 260, ideal: onBoard ? 900 : 320, max: onBoard ? 2400 : 420)
-        } detail: {
-            NavigationStack(path: $nav.detailPath) {
-                Group {
-                    if onBoard {
-                        if let item = nav.item {
-                            ProjectItemView(id: item).id(item)            // its card, then its thread as the comments
-                        } else {
-                            ContentUnavailableView("No card selected", systemImage: "rectangle.split.3x1",
-                                                   description: Text("Pick a card to see where it stands and how it got there."))
-                        }
-                    } else if let thread = nav.thread {
-                        ThreadView(threadId: thread, focus: nav.focus).id(thread)
-                    } else {
-                        ContentUnavailableView("No thread selected", systemImage: "bubble.left.and.bubble.right",
-                                               description: Text("Pick a thread, or start one with ⌘N."))
-                    }
-                }
-                .navigationDestination(for: Route.self) { route in RouteView(route: route) }
-            }
-            .navigationSplitViewColumnWidth(min: 400, ideal: 640)
-        }
+        split
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             if let show = fold.resized(to: width, showing: columns == .all) {
                 withAnimation(.snappy(duration: 0.25)) { columns = show ? .all : .doubleColumn }
@@ -132,7 +90,92 @@ struct BoardSplitView: View {
         .sheet(isPresented: $keyMap) { KeyMapSheet() }
     }
 
-    /// a project's board is in the middle, so it gets the room
+    /// A project's board fills the window, with no column waiting for a card (James, thread 2295
+    /// [2298]); the card opens in an inspector on the right while one is picked, and Esc or the
+    /// toolbar's button puts it away.
+    @ViewBuilder private var split: some View {
+        if onBoard && nav.search.trimmingCharacters(in: .whitespaces).isEmpty {
+            projectSplit
+        } else {
+            threeColumns
+        }
+    }
+
+    private var projectSplit: some View {
+        @Bindable var nav = nav
+        return NavigationSplitView(columnVisibility: $columns) {
+            Sidebar()
+                .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 280)
+        } detail: {
+            NavigationStack(path: $nav.detailPath) {
+                Group {
+                    if case .project(let key)? = nav.sidebar {
+                        ProjectBoardView(key: key, open: { id in withAnimation(.snappy(duration: 0.25)) { nav.item = id } }).id(key)
+                    }
+                }
+                .inspector(isPresented: Binding(get: { nav.item != nil },
+                                                set: { open in if !open { nav.item = nil } })) {
+                    Group {
+                        if let item = nav.item { ProjectItemView(id: item).id(item) }   // its card, then its thread as the comments
+                    }
+                    .inspectorColumnWidth(min: 380, ideal: 500, max: 800)
+                }
+                .toolbar {
+                    if nav.item != nil {
+                        ToolbarItem(placement: .primaryAction) {
+                            Button { withAnimation(.snappy(duration: 0.25)) { nav.item = nil } } label: {
+                                Label("Hide card", systemImage: "sidebar.trailing")
+                            }
+                            .keyboardShortcut(.escape, modifiers: [])
+                            .help("Hide the card (Esc)")
+                        }
+                    }
+                }
+                .navigationDestination(for: Route.self) { route in RouteView(route: route) }
+            }
+        }
+    }
+
+    // the thread is what you're here for: as the window narrows the sidebar folds away first
+    // (SidebarFold), the split view takes the rest from the thread, but never below 400 pt
+    private var threeColumns: some View {
+        @Bindable var nav = nav
+        return NavigationSplitView(columnVisibility: $columns) {
+            Sidebar()
+                .navigationSplitViewColumnWidth(min: 180, ideal: 220, max: 280)
+        } content: {
+            Group {
+                if !nav.search.trimmingCharacters(in: .whitespaces).isEmpty {
+                    SearchResultsView(query: nav.search)
+                } else {
+                    switch nav.sidebar {
+                    case .today: TodayView(open: { nav.open($0) }, go: { nav.sidebar = $0 == .needsYou ? .needsYou : .machines })
+                    case .channel(let id): ThreadListView(channelId: id).id(id)
+                    case .usage: TelemetryView()
+                    case .needsYou: NeedsYouListView()
+                    case .machines: MachinesListView()
+                    case .project, .inbox, nil: InboxListView()          // a project has its own layout (projectSplit)
+                    }
+                }
+            }
+            .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 420)
+        } detail: {
+            NavigationStack(path: $nav.detailPath) {
+                Group {
+                    if let thread = nav.thread {
+                        ThreadView(threadId: thread, focus: nav.focus).id(thread)
+                    } else {
+                        ContentUnavailableView("No thread selected", systemImage: "bubble.left.and.bubble.right",
+                                               description: Text("Pick a thread, or start one with ⌘N."))
+                    }
+                }
+                .navigationDestination(for: Route.self) { route in RouteView(route: route) }
+            }
+            .navigationSplitViewColumnWidth(min: 400, ideal: 640)
+        }
+    }
+
+    /// a project's board is open, so it gets the window
     private var onBoard: Bool {
         if case .project? = nav.sidebar { return true }
         return false
