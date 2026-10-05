@@ -124,6 +124,8 @@ struct BoardSplitView: View {
                 Group {
                     if case .project(let key)? = nav.sidebar {
                         ProjectBoardView(key: key, open: { id in withAnimation(.snappy(duration: 0.25)) { nav.item = id } }).id(key)
+                    } else if nav.sidebar == .roadmap {
+                        ProjectBoardView(roadmap: { id in withAnimation(.snappy(duration: 0.25)) { nav.item = id } })
                     }
                 }
                 .inspector(isPresented: Binding(get: { nav.item != nil },
@@ -167,7 +169,7 @@ struct BoardSplitView: View {
                     case .usage: TelemetryView()
                     case .needsYou: NeedsYouListView()
                     case .machines: MachinesListView()
-                    case .project, .inbox, nil: InboxListView()          // a project has its own layout (projectSplit)
+                    case .project, .roadmap, .inbox, nil: InboxListView()   // a project has its own layout (projectSplit)
                     }
                 }
             }
@@ -194,7 +196,7 @@ struct BoardSplitView: View {
     /// a project's board is open, so it gets the window
     private var onBoard: Bool {
         if case .project? = nav.sidebar { return true }
-        return false
+        return nav.sidebar == .roadmap
     }
 
     private var currentChannel: Int? {
@@ -242,6 +244,7 @@ struct RouteView: View {
         case .profile(let handle): ProfileView(handle: handle)
         case .doc(let url): DocPageView(url: url)
         case .project(let key): ProjectBoardView(key: key, open: { nav.detailPath.append(.item($0)) })
+        case .roadmap: ProjectBoardView(roadmap: { nav.detailPath.append(.item($0)) })
         case .item(let id): ProjectItemView(id: id)
         case .channel, .folder, .requests, .myWork: EmptyView()
         }
@@ -287,6 +290,8 @@ struct Sidebar: View {
             .tag(SidebarItem.machines)
             if !model.projects.projects.isEmpty {
                 Section("Projects") {
+                    Label("Roadmap", systemImage: "chart.bar.doc.horizontal")     // every project's plan (MB-81)
+                        .tag(SidebarItem.roadmap)
                     ForEach(model.projects.projects, id: \.id) { p in
                         Label { Text(p.title) } icon: { ProjectKey(key: p.ref ?? "?", size: 18) }
                             .tag(SidebarItem.project(p.ref ?? p.id))

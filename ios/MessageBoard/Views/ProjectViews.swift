@@ -16,6 +16,21 @@ struct ProjectsView: View {
                     .listRowBackground(Color.clear)
             }
             Section("Projects") {
+                if UIDevice.current.userInterfaceIdiom == .pad {     // every project's plan; no Roadmap on the iPhone (MB-81)
+                    RouteLink(route: .roadmap) {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Roadmap").font(.body.weight(.semibold))
+                                Text("Every project's epics on one timeline").font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: "chart.bar.doc.horizontal").font(.title2).foregroundStyle(Tone.new)
+                        }
+                        .padding(.vertical, Space.xs)
+                    }
+                    .listRowBackground(Color.clear)
+                    .accessibilityIdentifier("projects-roadmap")
+                }
                 ForEach(projects.projects, id: \.id) { p in
                     RouteLink(route: .project(p.ref ?? p.id)) { ProjectRow(project: p) }
                         .listRowBackground(Color.clear)

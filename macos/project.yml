@@ -117,6 +117,12 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Drafts.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/Gantt.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Support/GanttChart.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Support/GanttSchedule.swift
+        group: Shared
       - path: ../ios/MessageBoard/Viewers/PlayerModel.swift
         group: Shared
       - path: ../ios/MessageBoard/Viewers/TimelineStrip.swift

@@ -4,20 +4,49 @@ import SwiftUI
 // the cards in the manual order. Drop a card on a column, or on its name in the strip, to move it
 // there; drop it on a card to put it just before that one. Every move shows at once, with Undo.
 // On the iPhone you page through the columns (the next one peeks in); on the iPad and the Mac
-// they all show side by side. Shared with the Mac.
+// they all show side by side. Beside it, the Gantt view (MB-81, Gantt*.swift): the Timeline,
+// zooming out into the Roadmap, or the Schedule on an upright iPhone. Shared with the Mac.
+
+/// A project's views. The Timeline is the Schedule on an upright iPhone.
+enum ProjectView: String {
+    case board, timeline
+}
 
 struct ProjectBoardView: View {
     @Environment(AppModel.self) private var model
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.verticalSizeClass) private var heightClass
     #endif
-    let key: String
+    /// the project this opened on (nil: it opened on the Roadmap)
+    let home: String?
     /// opens a card (its item's id)
     var open: (String) -> Void
     @State private var page: ProjectColumn? = .todo
     @State private var failed: String?
+    @AppStorage("projectView") private var view = ProjectView.board
+    /// the Gantt view's zoom: the days across it
+    @AppStorage("ganttDays") private var days = GanttStop.month.days
+    /// what the Gantt view shows: this project, or (zoomed out) the Roadmap
+    @State private var scope: GanttScope
+
+    init(key: String, open: @escaping (String) -> Void) {
+        home = key
+        self.open = open
+        _scope = State(initialValue: .project(key))
+    }
+
+    /// The Roadmap across projects (the Mac's sidebar, the iPad's Projects): B, zoomed out.
+    init(roadmap open: @escaping (String) -> Void) {
+        home = nil
+        self.open = open
+        _scope = State(initialValue: .roadmap)
+    }
 
     private var projects: ProjectsModel { model.projects }
+
+    /// the project on screen: the one zoomed into, else the one this opened on
+    private var key: String { scope.project ?? home ?? projects.projects.first?.ref ?? "" }
 
     /// Triage shows only while something's in it; dropped items never do.
     private var columns: [ProjectColumn] {
@@ -32,6 +61,23 @@ struct ProjectBoardView: View {
         #endif
     }
 
+    /// An iPhone held upright: the Schedule (C) and no Roadmap. Turned sideways: the Timeline (A).
+    private var phone: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .phone
+        #else
+        false
+        #endif
+    }
+
+    private var upright: Bool {
+        #if os(iOS)
+        phone && heightClass != .compact
+        #else
+        false
+        #endif
+    }
+
     var body: some View {
         Group {
             if projects.boards[key] == nil {
@@ -40,6 +86,8 @@ struct ProjectBoardView: View {
                 } else {
                     LoadingView()
                 }
+            } else if view == .timeline {
+                gantt
             } else if wide {
                 sideBySide
             } else {
@@ -47,14 +95,113 @@ struct ProjectBoardView: View {
             }
         }
         .background { SkyBackground() }
+        #if os(iOS)
+        .safeAreaInset(edge: .top, spacing: 0) { pickers.padding(.horizontal, Space.l).padding(.vertical, Space.xs) }
+        .toolbar(phone && !upright && view == .timeline ? .hidden : .automatic, for: .tabBar)   // sideways, the rows need the height
+        #else
+        .toolbar { ToolbarItemGroup(placement: .primaryAction) { pickers } }
+        #endif
         .navigationTitle(title)
         .task { await load() }
+        .task(id: scope == .roadmap && view == .timeline) { if scope == .roadmap && view == .timeline { await loadRoadmap() } }
+        .onAppear(perform: settle)
         .overlay(alignment: .bottom) { toast }
         .animation(.snappy(duration: 0.25), value: projects.lastMove)
+        .animation(.snappy(duration: 0.25), value: projects.lastReplan)
     }
 
     private var title: String {
-        projects.projects.first { $0.ref == key }?.title ?? key
+        if view == .timeline && scope == .roadmap { return "Roadmap" }
+        return projects.projects.first { $0.ref == key }?.title ?? key
+    }
+
+    // MARK: the Gantt view
+
+    /// A on the iPad, the Mac and a sideways iPhone (B past Quarter, but not on the iPhone); C upright.
+    @ViewBuilder private var gantt: some View {
+        if upright {
+            GanttSchedule(key: key, open: open)
+        } else {
+            GanttChart(scope: $scope, days: $days, home: home, names: wide && !phone, allowsRoadmap: !phone,
+                       open: openRow, failed: { failed = $0 })
+        }
+    }
+
+    /// A row opens its card; a project's lane in the Roadmap zooms into that project.
+    private func openRow(_ id: String) {
+        if id.hasPrefix("project:") {
+            withAnimation(.smooth(duration: 0.45)) {
+                scope = .project(String(id.dropFirst("project:".count)))
+                days = GanttStop.quarter.days
+            }
+        } else {
+            open(id)
+        }
+    }
+
+    /// Board, and the Timeline (the Schedule upright); the Timeline's zoom beside it.
+    @ViewBuilder private var pickers: some View {
+        HStack(spacing: Space.m) {
+            Picker("View", selection: viewPick) {
+                Text("Board").tag(ProjectView.board)
+                Text(upright ? "Schedule" : "Timeline").tag(ProjectView.timeline)
+            }
+            .pickerStyle(.segmented)
+            .fixedSize()
+            .accessibilityIdentifier("project-view")
+            #if os(iOS)
+            Spacer(minLength: 0)
+            #endif
+            if view == .timeline && !upright {
+                Picker("Zoom", selection: stop) {
+                    ForEach(phone ? [GanttStop.week, .month, .quarter] : GanttStop.allCases) { s in
+                        Text(s.title).tag(s)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
+                .accessibilityIdentifier("gantt-zoom")
+                #if os(macOS)
+                Button { zoom(by: GanttZoom.step) } label: { Label("Zoom Out", systemImage: "minus.magnifyingglass") }
+                    .keyboardShortcut("-", modifiers: .command)
+                    .help("Zoom out (⌘−): past Quarter, the Roadmap")
+                Button { zoom(by: 1 / GanttZoom.step) } label: { Label("Zoom In", systemImage: "plus.magnifyingglass") }
+                    .keyboardShortcut("=", modifiers: .command)
+                    .help("Zoom in (⌘+)")
+                #endif
+            }
+        }
+    }
+
+    private var viewPick: Binding<ProjectView> {
+        Binding(get: { view }, set: { now in
+            if now == .board, scope == .roadmap { scope = .project(key) }
+            view = now
+        })
+    }
+
+    private var stop: Binding<GanttStop> {
+        Binding(get: { GanttStop.nearest(days, roadmap: !phone && scope == .roadmap) },
+                set: { s in withAnimation(.smooth(duration: 0.45)) { days = s.days } })
+    }
+
+    private func zoom(by factor: Double) {
+        withAnimation(.smooth(duration: 0.3)) { days = GanttZoom.clamp(days * factor, roadmap: !phone) }
+    }
+
+    /// A zoom kept from the Roadmap opens a project at Quarter; the Roadmap opens zoomed out.
+    private func settle() {
+        if home == nil {
+            view = .timeline
+            if days < GanttZoom.roadmapFrom { days = GanttStop.roadmap.days }
+        } else if days >= GanttZoom.roadmapFrom || (phone && days > GanttStop.quarter.days) {
+            days = GanttStop.quarter.days
+        }
+    }
+
+    private func loadRoadmap() async {
+        guard let (api, ws) = await session() else { return }
+        await projects.loadRoadmap(api, ws: ws)
     }
 
     // MARK: layouts
@@ -189,6 +336,15 @@ struct ProjectBoardView: View {
     @ViewBuilder private var toast: some View {
         if let failed {
             MoveToast(text: failed, tone: Tone.needsYou, action: nil) { self.failed = nil }
+        } else if view == .timeline, let shown = projects.lastReplan {
+            MoveToast(text: shown.text, tone: Tone.new, action: ("Undo", {
+                Task {
+                    guard let (api, ws) = await session() else { return }
+                    do { try await projects.replan(shown.item, shown.end, to: shown.from, api: api, ws: ws, undoing: true) }
+                    catch { failed = error.localizedDescription }
+                }
+            })) { if projects.lastReplan == shown { projects.lastReplan = nil } }
+            .id(shown.id)
         } else if let shown = projects.lastMove {
             MoveToast(text: "\(shown.ref ?? "It") moved to \(shown.to)", tone: Tone.new, action: ("Undo", {
                 Task {
@@ -213,6 +369,7 @@ struct ProjectBoardView: View {
         let first = projects.boards[key] == nil
         await projects.loadBoard(key, api: api, ws: ws)
         if first { await openAtWork() }
+        if projects.sprints.isEmpty { await projects.loadPlans(api, ws: ws) }    // the Gantt view's bands and diamonds
     }
 
     /// The first time, open where the work is: In progress, else In review, else Todo. The pager

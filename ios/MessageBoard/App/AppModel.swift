@@ -18,6 +18,7 @@ enum Route: Hashable {
     case project(String)                     // a project's board, by key (MB)
     case item(String)                        // one item of a project, by id
     case myWork                              // what you own, do and review, in every project
+    case roadmap                             // every project's plan: the Gantt view zoomed out (MB-81)
 }
 
 #if os(iOS)
