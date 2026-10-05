@@ -182,6 +182,9 @@ struct MessageRow: View {
                 if let decision = message.decision, decision.options.count >= 2, !message.deleted {
                     DecisionCard(message: message, decision: decision)
                 }
+                if let request = message.secretRequest, !message.deleted {
+                    SecretRequestCard(message: message, request: request)
+                }
                 if !message.attachments.isEmpty {
                     AttachmentsView(message: message)
                 }
@@ -600,12 +603,12 @@ struct Composer: View {
         .onReceive(NotificationCenter.default.publisher(for: .threadCommand)) { note in   // ⌘U
             if note.object as? ThreadCommand == .attach, nav?.thread == mentions.thread { importing = true }
         }
-        .secretCommands($text, draft: $secret)
+        .secretCommands($text, draft: $secret, thread: mentions.thread)
     }
 
     /// /secrets add NAME [value], or an extension's `/rota add`: opens the vault's sheet instead of posting it.
     private func takeSecret() -> Bool {
-        guard let taken = SecretDraft.taken(from: text, model: model) else { return false }
+        guard let taken = SecretDraft.taken(from: text, model: model, thread: mentions.thread) else { return false }
         text = ""
         secret = taken
         return true

@@ -299,7 +299,7 @@
    "AppIn": {
     "properties": {
      "name": {
-      "default": "Message Board",
+      "default": "Pointman",
       "description": "its name on GitHub (unique there)",
       "maxLength": 34,
       "minLength": 3,
@@ -307,8 +307,10 @@
       "type": "string"
      },
      "org": {
-      "default": "pointman-ai",
-      "description": "the organisation that owns the App; null for the owner's own account",
+      "description": "the organisation that owns the App; left out, the owner's own account",
+      "examples": [
+       "pointman-ai"
+      ],
       "title": "Org",
       "type": "string"
      }
@@ -3387,6 +3389,60 @@
     "title": "NewRendition",
     "type": "object"
    },
+   "NewSecret": {
+    "description": "A secret from an app (MB-62): core makes the version and says which machines' keys to seal it to;\nthe app seals it on the device and sends the sealed copies (PUT \u2026/secrets/{id}/seals). Core never\nhas the value.",
+    "properties": {
+     "access": {
+      "default": [],
+      "description": "handles that may use it besides you",
+      "items": {
+       "type": "string"
+      },
+      "title": "Access",
+      "type": "array"
+     },
+     "expires_hours": {
+      "description": "only for something short-lived",
+      "exclusiveMinimum": 0.0,
+      "maximum": 8760.0,
+      "title": "Expires Hours",
+      "type": "number"
+     },
+     "name": {
+      "examples": [
+       "GRAFANA_API_KEY"
+      ],
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+     },
+     "note": {
+      "default": "",
+      "maxLength": 300,
+      "title": "Note",
+      "type": "string"
+     },
+     "request": {
+      "description": "the post of an agent's request_secret, which this answers",
+      "title": "Request",
+      "type": "string"
+     },
+     "thread": {
+      "description": "the thread it was added in: once it's sealed, core says there that it's in the vault (its name, version and who may use it, never the value). A `request` is answered on its own card instead",
+      "examples": [
+       "thr_649"
+      ],
+      "title": "Thread",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "NewSecret",
+    "type": "object"
+   },
    "NewSprint": {
     "properties": {
      "finish": {
@@ -4168,6 +4224,12 @@
       "title": "Reactions",
       "type": "array"
      },
+     "secret_request": {
+      "additionalProperties": true,
+      "description": "an agent asking for a secret (request_secret): {name, why, by, status: open | stored, stored_by}; the apps draw it as a card with Add it",
+      "title": "Secret Request",
+      "type": "object"
+     },
      "text": {
       "title": "Text",
       "type": "string"
@@ -4826,6 +4888,62 @@
     "title": "RunOut",
     "type": "object"
    },
+   "Seal": {
+    "properties": {
+     "machine": {
+      "title": "Machine",
+      "type": "string"
+     },
+     "sealed": {
+      "maxLength": 200000,
+      "title": "Sealed",
+      "type": "string"
+     }
+    },
+    "required": [
+     "machine",
+     "sealed"
+    ],
+    "title": "Seal",
+    "type": "object"
+   },
+   "SealTarget": {
+    "properties": {
+     "key": {
+      "description": "the machine's approved public key, to seal to (the vault's v1 format)",
+      "title": "Key",
+      "type": "string"
+     },
+     "machine": {
+      "title": "Machine",
+      "type": "string"
+     }
+    },
+    "required": [
+     "machine",
+     "key"
+    ],
+    "title": "SealTarget",
+    "type": "object"
+   },
+   "Seals": {
+    "properties": {
+     "seals": {
+      "items": {
+       "$ref": "#/components/schemas/Seal"
+      },
+      "maxItems": 64,
+      "minItems": 1,
+      "title": "Seals",
+      "type": "array"
+     }
+    },
+    "required": [
+     "seals"
+    ],
+    "title": "Seals",
+    "type": "object"
+   },
    "SearchOut": {
     "description": "Posts that match, best first, the threads they're in, in the same order, and files whose\nname or path matches the words.",
     "properties": {
@@ -4894,6 +5012,40 @@
      "at"
     ],
     "title": "SecretLogOut",
+    "type": "object"
+   },
+   "SecretMade": {
+    "properties": {
+     "id": {
+      "description": "the version's id: each seal is bound to its number",
+      "examples": [
+       "sec_412"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "item": {
+      "title": "Item",
+      "type": "string"
+     },
+     "seal_to": {
+      "items": {
+       "$ref": "#/components/schemas/SealTarget"
+      },
+      "title": "Seal To",
+      "type": "array"
+     },
+     "version": {
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "item",
+     "seal_to"
+    ],
+    "title": "SecretMade",
     "type": "object"
    },
    "SecretOut": {
@@ -5919,7 +6071,7 @@
  },
  "info": {
   "description": "Core 0.1.0. Ids are opaque strings; errors are `{\"error\": {\"code\", \"message\"}}`; lists page with `after` and `next`.",
-  "title": "Message Board API",
+  "title": "Pointman API",
   "version": "1.0.0-alpha"
  },
  "openapi": "3.1.0",
@@ -12108,6 +12260,62 @@
     "tags": [
      "secrets"
     ]
+   },
+   "post": {
+    "description": "Store a secret from an app (MB-62; loupe, thread 2333): a new version of the named item (made on\nfirst store), which can't be used until it's sealed. The answer says which machines to seal it to,\nwith their approved keys: every approved machine, since a person has no machine of their own. The\napp seals the value on the device, bound to this version's id, and sends the sealed copies to\nPUT \u2026/secrets/{id}/seals. Core never has the value.",
+    "operationId": "makeSecret",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewSecret"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SecretMade"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Make Secret",
+    "tags": [
+     "secrets"
+    ]
    }
   },
   "/workspaces/{ws}/secrets/{name}": {
@@ -12301,6 +12509,73 @@
      }
     ],
     "summary": "Revoke Secret",
+    "tags": [
+     "secrets"
+    ]
+   }
+  },
+  "/workspaces/{ws}/secrets/{secret}/seals": {
+   "put": {
+    "description": "The sealed copies an app made of a version it stored: kept for the machines it was to be sealed\nto, and the version goes live. Only for whoever stored it, once.",
+    "operationId": "storeSeals",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "secret",
+      "required": true,
+      "schema": {
+       "title": "Secret",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Seals"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SecretOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Store Seals",
     "tags": [
      "secrets"
     ]

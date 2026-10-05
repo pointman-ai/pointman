@@ -292,11 +292,41 @@ final class MessageBoardUITests: XCTestCase {
         value.typeText("glc_not-a-real-key")
         shot(app, "secret-sheet")
         app.buttons["secret-store"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'secrets from the app'")).firstMatch.waitForExistence(timeout: 10))
-        shot(app, "secret-not-yet")
-        app.buttons["Cancel"].firstMatch.tap()
+        // stored (the sheet closes), or core's reason, like no machine approved yet to seal it to
+        let problem = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'machine' OR label CONTAINS[c] 'secrets from the app'")).firstMatch
+        for _ in 0..<20 where value.exists && !problem.exists { Thread.sleep(forTimeInterval: 0.5) }
+        XCTAssertTrue(!value.exists || problem.exists, "the sheet stored it or said why not")
+        shot(app, "secret-stored-or-why-not")
+        if app.buttons["Cancel"].firstMatch.exists { app.buttons["Cancel"].firstMatch.tap() }
         let after = (box.value as? String) ?? ""
         XCTAssertFalse(after.contains("secrets"), "nothing of the command is left to post: \(after)")
+    }
+
+    /// An agent's request_secret is a card with "Add it" (MB-68): it opens the sheet with the name
+    /// filled in, stores it as the answer to that request, and the card then says it's in the vault.
+    /// TEST_RUNNER_DAILIES_SECRET_THREAD: a thread with an open request for a secret the vault doesn't
+    /// have yet (one it has becomes a "may I use it" decision instead); _SECRET_NAME if it isn't
+    /// GRAFANA_API_KEY.
+    func testSecretRequestCard() throws {
+        guard let thread = env["DAILIES_SECRET_THREAD"] else { throw XCTSkip("set TEST_RUNNER_DAILIES_SECRET_THREAD") }
+        let name = env["DAILIES_SECRET_NAME"] ?? "GRAFANA_API_KEY"
+        let app = try launch(["-DailiesThread", thread])
+        let add = app.buttons["secret-request-add"].firstMatch
+        XCTAssertTrue(scroll(app, to: add), "the request's card has Add it")
+        shot(app, "secret-request-1-card")
+        add.tap()
+        let value = app.secureTextFields["secret-value"].firstMatch
+        XCTAssertTrue(value.waitForExistence(timeout: 5), "the sheet opened")
+        XCTAssertEqual(app.textFields["secret-name"].firstMatch.value as? String, name)
+        value.typeText("glc_end-to-end-check")
+        shot(app, "secret-request-2-sheet")
+        app.buttons["secret-store"].firstMatch.tap()
+        XCTAssertTrue(value.waitForNonExistence(timeout: 15), "stored, and the sheet closed")
+        let done = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'In the vault for @'")).firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 10), "the card says it's in")
+        XCTAssertFalse(app.buttons["secret-request-add"].exists)
+        sleep(2)
+        shot(app, "secret-request-3-stored")
     }
 
     /// A part-written reply survives leaving the thread and quitting the app (James, 649 [2420]).

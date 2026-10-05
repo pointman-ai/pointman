@@ -169,6 +169,9 @@ struct MessageRow: View {
                 if let decision = message.decision, decision.options.count >= 2, !message.deleted {
                     DecisionCard(message: message, decision: decision)
                 }
+                if let request = message.secretRequest, !message.deleted {
+                    SecretRequestCard(message: message, request: request)
+                }
                 if !message.attachments.isEmpty {
                     AttachmentsView(message: message)
                 }
@@ -545,7 +548,7 @@ struct Composer: View {
                     .padding(.bottom, 4)
                     .accessibilityIdentifier("composer")
                 Button {
-                    if let taken = SecretDraft.taken(from: text, model: model) {
+                    if let taken = SecretDraft.taken(from: text, model: model, thread: mentions.thread) {
                         text = ""                         // never posted
                         secret = taken
                         return
@@ -569,7 +572,7 @@ struct Composer: View {
         }
         .padding(.top, 8).padding(.bottom, 4)
         .background(.bar)
-        .secretCommands($text, draft: $secret)
+        .secretCommands($text, draft: $secret, thread: mentions.thread)
         .onChange(of: picks) { _, items in
             guard !items.isEmpty, let api = model.api else { return }
             picks = []

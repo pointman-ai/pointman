@@ -417,7 +417,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AppIn/name`.
             internal var name: Swift.String?
-            /// the organisation that owns the App; null for the owner's own account
+            /// the organisation that owns the App; left out, the owner's own account
             ///
             /// - Remark: Generated from `#/components/schemas/AppIn/org`.
             internal var org: Swift.String?
@@ -425,7 +425,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - name: its name on GitHub (unique there)
-            ///   - org: the organisation that owns the App; null for the owner's own account
+            ///   - org: the organisation that owns the App; left out, the owner's own account
             internal init(
                 name: Swift.String? = nil,
                 org: Swift.String? = nil
@@ -4511,6 +4511,65 @@ extension Components {
                 case width
             }
         }
+        /// A secret from an app (MB-62): core makes the version and says which machines' keys to seal it to;
+        /// the app seals it on the device and sends the sealed copies (PUT …/secrets/{id}/seals). Core never
+        /// has the value.
+        ///
+        /// - Remark: Generated from `#/components/schemas/NewSecret`.
+        internal struct NewSecret: Codable, Hashable, Sendable {
+            /// handles that may use it besides you
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewSecret/access`.
+            internal var access: [Swift.String]?
+            /// only for something short-lived
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewSecret/expires_hours`.
+            internal var expiresHours: Swift.Double?
+            /// - Remark: Generated from `#/components/schemas/NewSecret/name`.
+            internal var name: Swift.String
+            /// - Remark: Generated from `#/components/schemas/NewSecret/note`.
+            internal var note: Swift.String?
+            /// the post of an agent's request_secret, which this answers
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewSecret/request`.
+            internal var request: Swift.String?
+            /// the thread it was added in: once it's sealed, core says there that it's in the vault (its name, version and who may use it, never the value). A `request` is answered on its own card instead
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewSecret/thread`.
+            internal var thread: Swift.String?
+            /// Creates a new `NewSecret`.
+            ///
+            /// - Parameters:
+            ///   - access: handles that may use it besides you
+            ///   - expiresHours: only for something short-lived
+            ///   - name:
+            ///   - note:
+            ///   - request: the post of an agent's request_secret, which this answers
+            ///   - thread: the thread it was added in: once it's sealed, core says there that it's in the vault (its name, version and who may use it, never the value). A `request` is answered on its own card instead
+            internal init(
+                access: [Swift.String]? = nil,
+                expiresHours: Swift.Double? = nil,
+                name: Swift.String,
+                note: Swift.String? = nil,
+                request: Swift.String? = nil,
+                thread: Swift.String? = nil
+            ) {
+                self.access = access
+                self.expiresHours = expiresHours
+                self.name = name
+                self.note = note
+                self.request = request
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case access
+                case expiresHours = "expires_hours"
+                case name
+                case note
+                case request
+                case thread
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/NewSprint`.
         internal struct NewSprint: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/NewSprint/finish`.
@@ -5473,6 +5532,30 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/reactions`.
             internal var reactions: [Components.Schemas.ReactionOut]?
+            /// an agent asking for a secret (request_secret): {name, why, by, status: open | stored, stored_by}; the apps draw it as a card with Add it
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostOut/secret_request`.
+            internal struct SecretRequestPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `SecretRequestPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// an agent asking for a secret (request_secret): {name, why, by, status: open | stored, stored_by}; the apps draw it as a card with Add it
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostOut/secret_request`.
+            internal var secretRequest: Components.Schemas.PostOut.SecretRequestPayload?
             /// - Remark: Generated from `#/components/schemas/PostOut/text`.
             internal var text: Swift.String
             /// - Remark: Generated from `#/components/schemas/PostOut/thread`.
@@ -5492,6 +5575,7 @@ extension Components {
             ///   - machine: the computer an agent posted from
             ///   - mentions: who it @mentions (handles)
             ///   - reactions: in the order they were first added
+            ///   - secretRequest: an agent asking for a secret (request_secret): {name, why, by, status: open | stored, stored_by}; the apps draw it as a card with Add it
             ///   - text:
             ///   - thread:
             internal init(
@@ -5507,6 +5591,7 @@ extension Components {
                 machine: Swift.String? = nil,
                 mentions: [Swift.String]? = nil,
                 reactions: [Components.Schemas.ReactionOut]? = nil,
+                secretRequest: Components.Schemas.PostOut.SecretRequestPayload? = nil,
                 text: Swift.String,
                 thread: Swift.String
             ) {
@@ -5522,6 +5607,7 @@ extension Components {
                 self.machine = machine
                 self.mentions = mentions
                 self.reactions = reactions
+                self.secretRequest = secretRequest
                 self.text = text
                 self.thread = thread
             }
@@ -5538,6 +5624,7 @@ extension Components {
                 case machine
                 case mentions
                 case reactions
+                case secretRequest = "secret_request"
                 case text
                 case thread
             }
@@ -6426,6 +6513,69 @@ extension Components {
                 case trigger
             }
         }
+        /// - Remark: Generated from `#/components/schemas/Seal`.
+        internal struct Seal: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/Seal/machine`.
+            internal var machine: Swift.String
+            /// - Remark: Generated from `#/components/schemas/Seal/sealed`.
+            internal var sealed: Swift.String
+            /// Creates a new `Seal`.
+            ///
+            /// - Parameters:
+            ///   - machine:
+            ///   - sealed:
+            internal init(
+                machine: Swift.String,
+                sealed: Swift.String
+            ) {
+                self.machine = machine
+                self.sealed = sealed
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case machine
+                case sealed
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SealTarget`.
+        internal struct SealTarget: Codable, Hashable, Sendable {
+            /// the machine's approved public key, to seal to (the vault's v1 format)
+            ///
+            /// - Remark: Generated from `#/components/schemas/SealTarget/key`.
+            internal var key: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SealTarget/machine`.
+            internal var machine: Swift.String
+            /// Creates a new `SealTarget`.
+            ///
+            /// - Parameters:
+            ///   - key: the machine's approved public key, to seal to (the vault's v1 format)
+            ///   - machine:
+            internal init(
+                key: Swift.String,
+                machine: Swift.String
+            ) {
+                self.key = key
+                self.machine = machine
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case key
+                case machine
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/Seals`.
+        internal struct Seals: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/Seals/seals`.
+            internal var seals: [Components.Schemas.Seal]
+            /// Creates a new `Seals`.
+            ///
+            /// - Parameters:
+            ///   - seals:
+            internal init(seals: [Components.Schemas.Seal]) {
+                self.seals = seals
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case seals
+            }
+        }
         /// Posts that match, best first, the threads they're in, in the same order, and files whose
         /// name or path matches the words.
         ///
@@ -6508,6 +6658,43 @@ extension Components {
                 case by
                 case detail
                 case machine
+                case version
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SecretMade`.
+        internal struct SecretMade: Codable, Hashable, Sendable {
+            /// the version's id: each seal is bound to its number
+            ///
+            /// - Remark: Generated from `#/components/schemas/SecretMade/id`.
+            internal var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SecretMade/item`.
+            internal var item: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SecretMade/seal_to`.
+            internal var sealTo: [Components.Schemas.SealTarget]
+            /// - Remark: Generated from `#/components/schemas/SecretMade/version`.
+            internal var version: Swift.Int?
+            /// Creates a new `SecretMade`.
+            ///
+            /// - Parameters:
+            ///   - id: the version's id: each seal is bound to its number
+            ///   - item:
+            ///   - sealTo:
+            ///   - version:
+            internal init(
+                id: Swift.String,
+                item: Swift.String,
+                sealTo: [Components.Schemas.SealTarget],
+                version: Swift.Int? = nil
+            ) {
+                self.id = id
+                self.item = item
+                self.sealTo = sealTo
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case item
+                case sealTo = "seal_to"
                 case version
             }
         }

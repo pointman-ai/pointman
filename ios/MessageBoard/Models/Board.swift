@@ -352,6 +352,8 @@ struct Message: Codable, Hashable, Identifiable {
     var machine: String? = nil        // the computer an agent posted it from ("Mac", "PC")
     /// an agent's question with options, answered with a tap (Support/DecisionCard.swift)
     var decision: Decision? = nil
+    /// an agent asking for a secret, answered with "Add it" (Support/Secrets.swift)
+    var secretRequest: SecretRequest? = nil
 
     var date: Date { Date(timeIntervalSince1970: createdAt) }
     var isDailies: Bool { kind == "dailies" }
@@ -371,6 +373,20 @@ struct Message: Codable, Hashable, Identifiable {
         m.reactions = list
         return m
     }
+}
+
+/// An agent's request_secret (MB-67): the vault item it needs and why. Open until a person stores
+/// it from the card; then `storedBy` says who.
+struct SecretRequest: Codable, Hashable {
+    let name: String
+    let why: String
+    let by: String
+    let status: String
+    var storedBy: String? = nil
+
+    enum CodingKeys: String, CodingKey { case name, why, by, status, storedBy = "stored_by" }
+
+    var isOpen: Bool { status == "open" }
 }
 
 /// A decision an agent asked for: 2–4 short options numbered from 1, its pick, and who decides

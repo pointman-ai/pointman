@@ -801,6 +801,17 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/secrets`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/get(listSecrets)`.
     func listSecrets(_ input: Operations.ListSecrets.Input) async throws -> Operations.ListSecrets.Output
+    /// Make Secret
+    ///
+    /// Store a secret from an app (MB-62; loupe, thread 2333): a new version of the named item (made on
+    /// first store), which can't be used until it's sealed. The answer says which machines to seal it to,
+    /// with their approved keys: every approved machine, since a person has no machine of their own. The
+    /// app seals the value on the device, bound to this version's id, and sends the sealed copies to
+    /// PUT …/secrets/{id}/seals. Core never has the value.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/secrets`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/post(makeSecret)`.
+    func makeSecret(_ input: Operations.MakeSecret.Input) async throws -> Operations.MakeSecret.Output
     /// Get Secret
     ///
     /// An item, with its log of every use (never a value).
@@ -823,6 +834,14 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/secrets/{name}/revoke`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{name}/revoke/post(revokeSecret)`.
     func revokeSecret(_ input: Operations.RevokeSecret.Input) async throws -> Operations.RevokeSecret.Output
+    /// Store Seals
+    ///
+    /// The sealed copies an app made of a version it stored: kept for the machines it was to be sealed
+    /// to, and the version goes live. Only for whoever stored it, once.
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/secrets/{secret}/seals`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{secret}/seals/put(storeSeals)`.
+    func storeSeals(_ input: Operations.StoreSeals.Input) async throws -> Operations.StoreSeals.Output
     /// List Sprints
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/sprints`.
@@ -2655,6 +2674,27 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Make Secret
+    ///
+    /// Store a secret from an app (MB-62; loupe, thread 2333): a new version of the named item (made on
+    /// first store), which can't be used until it's sealed. The answer says which machines to seal it to,
+    /// with their approved keys: every approved machine, since a person has no machine of their own. The
+    /// app seals the value on the device, bound to this version's id, and sends the sealed copies to
+    /// PUT …/secrets/{id}/seals. Core never has the value.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/secrets`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/post(makeSecret)`.
+    internal func makeSecret(
+        path: Operations.MakeSecret.Input.Path,
+        headers: Operations.MakeSecret.Input.Headers = .init(),
+        body: Operations.MakeSecret.Input.Body
+    ) async throws -> Operations.MakeSecret.Output {
+        try await makeSecret(Operations.MakeSecret.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Get Secret
     ///
     /// An item, with its log of every use (never a value).
@@ -2701,6 +2741,24 @@ extension APIProtocol {
         try await revokeSecret(Operations.RevokeSecret.Input(
             path: path,
             headers: headers
+        ))
+    }
+    /// Store Seals
+    ///
+    /// The sealed copies an app made of a version it stored: kept for the machines it was to be sealed
+    /// to, and the version goes live. Only for whoever stored it, once.
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/secrets/{secret}/seals`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{secret}/seals/put(storeSeals)`.
+    internal func storeSeals(
+        path: Operations.StoreSeals.Input.Path,
+        headers: Operations.StoreSeals.Input.Headers = .init(),
+        body: Operations.StoreSeals.Input.Body
+    ) async throws -> Operations.StoreSeals.Output {
+        try await storeSeals(Operations.StoreSeals.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// List Sprints

@@ -27,8 +27,15 @@ enum V1Models {
                         mentions: p.mentions ?? [])
         m.machine = p.machine
         m.decision = decision(p.decision)
+        m.secretRequest = p.secretRequest.flatMap(secretRequest)
         if first { m.title = t?.title }
         return m
+    }
+
+    /// An agent's request for a secret on its post (core sends it as a plain object).
+    static func secretRequest(_ r: Components.Schemas.PostOut.SecretRequestPayload) -> SecretRequest? {
+        guard let data = try? JSONEncoder().encode(r) else { return nil }
+        return try? JSONDecoder().decode(SecretRequest.self, from: data)
     }
 
     /// The member the app knows (with its picture), else one made from the post's author.

@@ -5,7 +5,8 @@ import SwiftUI
 // Secrets from a reply box, without the value ever being posted (James, thread 2318 [2332]):
 // `/secrets add GRAFANA_API_KEY` opens a sheet with a hidden field, the app seals the value to each
 // machine that may open it, and core keeps only the sealed copies (shape in [2333]). An agent's
-// request for a secret opens the same sheet with its name. Shared with the Mac.
+// request for a secret is a card on its post (SecretRequestCard) whose "Add it" opens the same sheet
+// with its name. Shared with the Mac.
 
 /// "/secrets add NAME" or "/secrets add NAME value": what the reply box hands to the sheet instead of
 /// posting. A value typed inline leaves the box at once.
@@ -60,6 +61,10 @@ struct SecretDraft: Identifiable {
     var value: String = ""
     /// the post where an agent asked for it (it then gets access, and hears it's in)
     var request: Int? = nil
+    /// the agent that asked (request), who gets access once it's in
+    var asker: String? = nil
+    /// the thread whose reply box it came from: core says there that it's in (never the value)
+    var thread: Int? = nil
     var access: [String] = []
     /// an extension's form (`/rota add`, Support/ExtensionForms.swift): the name comes from its item
     /// and a label, and the value must fit its pattern
@@ -95,6 +100,7 @@ enum VaultWrite {
         var body: [String: Any] = ["name": draft.name]
         if !draft.access.isEmpty { body["access"] = draft.access }
         if let request = draft.request { body["request"] = "post_\(request)" }
+        if let thread = draft.thread { body["thread"] = "thr_\(thread)" }
         let made: Made = try await send("POST", "v1/workspaces/\(ws)/secrets", body, api: api)
         guard let number = Int(made.id.split(separator: "_").last ?? "") else { throw Problem("Core's answer had no secret number.") }
         let payload = try VaultSeal.payload(name: draft.name, value: draft.value)
@@ -137,6 +143,8 @@ struct SecretSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State var draft: SecretDraft
+    /// once it's in the vault (a request's card then says so before the thread reloads)
+    var onStored: () -> Void = {}
     @State private var others = ""
     @State private var storing = false
     @State private var problem: String?
@@ -157,7 +165,7 @@ struct SecretSheet: View {
                 }
                 if let form = draft.form { formFields(form) } else { secretFields }
             }
-            .navigationTitle(draft.form.map { "Add a \($0.form.title)" } ?? (draft.request == nil ? "Add a secret" : "Add the secret asked for"))
+            .navigationTitle(draft.form.map { "Add a \($0.form.title)" } ?? (draft.asker.map { "For @\($0)" } ?? "Add a secret"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -224,12 +232,17 @@ struct SecretSheet: View {
                 #if os(iOS)
                 .textInputAutocapitalization(.characters)
                 #endif
+                .disabled(draft.request != nil)          // the name the agent asked for
                 .accessibilityIdentifier("secret-name")
             SecureField("Value", text: $draft.value)
                 .focused($valueFocused)
                 .accessibilityIdentifier("secret-value")
         } footer: {
-            Text("Sealed on this device for the machines that may open it. It's never posted, and nobody gets the value back, you included.")
+            if let asker = draft.asker {
+                Text("Sealed on this device for the machines that may open it. @\(asker) may use it once it's in, and is told. It's never posted, and nobody gets the value back, you included.")
+            } else {
+                Text("Sealed on this device for the machines that may open it. It's never posted, and nobody gets the value back, you included.")
+            }
         }
         Section {
             TextField("@handles, e.g. @boardsmith", text: $others)
@@ -256,6 +269,7 @@ struct SecretSheet: View {
             let made = try await VaultWrite.store(d, api: api, ws: ws)
             draft.value = ""
             model.notice = "Stored \(made.item ?? d.name)\(made.version.map { " v\($0)" } ?? "") in the vault"
+            onStored()
             dismiss()
         } catch {
             problem = LoadFailure(error).message
@@ -263,11 +277,71 @@ struct SecretSheet: View {
     }
 }
 
+/// An agent asking for a secret (request_secret, MB-67/68): the name and why, and "Add it", which
+/// opens the sheet with the name filled in and stores it as the answer to this request. Core then
+/// gives the agent access and replies to wake it. Once stored, the card says who stored it.
+struct SecretRequestCard: View {
+    @Environment(AppModel.self) private var model
+    let message: Message
+    let request: SecretRequest
+    @State private var draft: SecretDraft?
+    /// stored from this card, before the thread reloads
+    @State private var stored = false
+
+    var body: some View {
+        let open = request.isOpen && !stored
+        VStack(alignment: .leading, spacing: 6) {
+            Label {
+                Text(request.name).font(.callout.monospaced().weight(.semibold)).textSelection(.enabled)
+            } icon: {
+                Image(systemName: open ? "key.fill" : "checkmark.seal.fill")
+            }
+            .foregroundStyle(open ? Tone.warm : Tone.done)
+            if !request.why.isEmpty {
+                Text(request.why).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !open {
+                Text("In the vault for @\(request.by)\(storer.map { ", stored by \($0)" } ?? "")")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if model.me?.isAgent == false {           // people store secrets; agents ask
+                Button { draft = Self.draft(for: request, post: message.id, thread: message.threadId ?? message.id) } label: {
+                    Label("Add it", systemImage: "lock.fill").font(.callout.weight(.semibold))
+                }
+                .buttonStyle(.borderedProminent).tint(Tone.warm)
+                .accessibilityIdentifier("secret-request-add")
+                Text("Sealed on this device. @\(request.by) never sees the value.")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text("Waiting for a person to add it").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: 520, alignment: .leading)
+        .statusCard(open ? Tone.warm : Tone.done, quiet: !open)
+        .sheet(item: $draft) { d in SecretSheet(draft: d, onStored: { stored = true }) }
+    }
+
+    /// Who stored it: you, or the handle core says.
+    private var storer: String? {
+        if stored { return "you" }
+        guard let by = request.storedBy else { return nil }
+        return by == model.me?.handle ? "you" : "@" + by
+    }
+
+    static func draft(for request: SecretRequest, post: Int, thread: Int) -> SecretDraft {
+        var d = SecretDraft(name: request.name, request: post)
+        d.asker = request.by
+        d.thread = thread
+        return d
+    }
+}
+
 extension View {
     /// The reply box's side of /secrets and an extension's `/rota add`: once the name's typed, the
     /// box empties and the sheet opens (a value typed inline goes with it, and never into a post).
-    func secretCommands(_ text: Binding<String>, draft: Binding<SecretDraft?>) -> some View {
-        modifier(SecretCommands(text: text, draft: draft))
+    func secretCommands(_ text: Binding<String>, draft: Binding<SecretDraft?>, thread: Int?) -> some View {
+        modifier(SecretCommands(text: text, draft: draft, thread: thread))
     }
 }
 
@@ -275,6 +349,7 @@ private struct SecretCommands: ViewModifier {
     @Environment(AppModel.self) private var model
     @Binding var text: String
     @Binding var draft: SecretDraft?
+    let thread: Int?
 
     func body(content: Content) -> some View {
         content
@@ -282,9 +357,11 @@ private struct SecretCommands: ViewModifier {
                 if let found = SecretCommand.ready(now) {
                     text = ""
                     draft = SecretDraft(name: found.name, value: found.value ?? "")
+                    draft?.thread = thread
                 } else if let form = ExtensionForms.ready(now, forms: model.extensionForms) {
                     text = ""
                     draft = SecretDraft(form: form)
+                    draft?.thread = thread
                 }
             }
             .sheet(item: $draft) { d in SecretSheet(draft: d) }
@@ -293,9 +370,12 @@ private struct SecretCommands: ViewModifier {
 
 extension SecretDraft {
     /// What a reply box holds when it's sent, if it's /secrets or an extension's add: the sheet's draft.
-    @MainActor static func taken(from text: String, model: AppModel) -> SecretDraft? {
+    @MainActor static func taken(from text: String, model: AppModel, thread: Int?) -> SecretDraft? {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let found = SecretCommand.parse(t) { return SecretDraft(name: found.name, value: found.value ?? "") }
-        return ExtensionForms.parse(t, forms: model.extensionForms).map(SecretDraft.init(form:))
+        var d: SecretDraft?
+        if let found = SecretCommand.parse(t) { d = SecretDraft(name: found.name, value: found.value ?? "") }
+        else { d = ExtensionForms.parse(t, forms: model.extensionForms).map(SecretDraft.init(form:)) }
+        d?.thread = thread
+        return d
     }
 }
