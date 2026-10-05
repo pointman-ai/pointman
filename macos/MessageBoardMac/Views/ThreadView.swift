@@ -225,6 +225,7 @@ struct ThreadView: View {
                 break                                   // the composer, the scroll view and the list
             }
         }
+        .modifier(PageAdditions(thread: threadId, text: $text))      // Add to Chat, from the page above
         .task { Perf.start("thread"); showCached(); await load() }
         // only while the window is in front: loading marks it read, which a hidden thread mustn't do
         .onChange(of: thread.map { model.channelRevs[$0.channelId] }) { _, _ in Task { await load() } }
@@ -510,6 +511,27 @@ struct ThreadView: View {
     private func stopSync(_ sync: SyncRef) async {
         await attempt("Couldn't stop the sync") { try await $0.deleteSync(sync.id) }
         await load()
+    }
+}
+
+/// What Add to Chat picked on the page above the thread (PagePane), into the reply, with the reply
+/// box taking the keys and its caret after it.
+private struct PageAdditions: ViewModifier {
+    @Environment(Navigator.self) private var nav: Navigator?
+    let thread: Int
+    @Binding var text: String
+
+    func body(content: Content) -> some View {
+        content.onReceive(NotificationCenter.default.publisher(for: .addToReply)) { note in
+            guard let add = note.object as? PageAddition, add.thread == thread else { return }
+            text = PageRefs.adding(add.pick, on: add.page, to: text)
+            nav?.replyFocus = true
+            Task { @MainActor in                     // the caret at the end, not the whole reply selected
+                try? await Task.sleep(for: .milliseconds(150))
+                guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return }
+                editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
+            }
+        }
     }
 }
 

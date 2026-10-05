@@ -34,6 +34,11 @@ final class Navigator {
     /// a post to scroll to and highlight in the open thread
     var focus: Int?
     var detailPath: [Route] = []
+    /// Pages open above threads, by thread (James, 1018 [2376]): a Spacesheep page or one of our
+    /// docs, with the talk about it below (PageSplit). Each thread keeps its own until it's closed.
+    var pages: [Int: OpenPage] = [:]
+    /// The open thread's page fills the window; its bar brings the thread back.
+    var pageFull = false
     var search = ""
     /// The reply box should take the keys (Return or a click in a list). Opening a thread doesn't
     /// do it by itself, so ↑↓ keep moving through the list.
@@ -69,15 +74,36 @@ final class Navigator {
     }
 
     func show(thread id: Int, focus: Int? = nil) {
-        if thread != id { detailPath = [] }
+        if thread != id { detailPath = []; pageFull = false }
         thread = id
         self.focus = focus
     }
 
+    /// A page from a link: above the open thread, or on its own where there's no thread under it
+    /// (Today, a project's card) or something's open over the thread (a file).
+    func openPage(_ url: URL) {
+        guard let thread, detailPath.isEmpty, !onBoard else { open(.doc(url)); return }
+        if let open = pages[thread] { open.show(url) } else { pages[thread] = OpenPage(url: url) }
+    }
+
+    func closePage(_ thread: Int) {
+        pages[thread] = nil
+        pageFull = false
+    }
+
+    /// The open thread's page is filling the window (BoardSplitView hides the other columns).
+    var pageFills: Bool { pageFull && !onBoard && thread.flatMap { pages[$0] } != nil }
+
+    /// a project's board is in the middle, and the card beside it holds its own thread
+    private var onBoard: Bool {
+        if case .project? = sidebar { return true }
+        return false
+    }
+
     /// messageboard://… links: files, threads and channels open here; anything else isn't ours.
     func handle(_ url: URL) -> Bool {
-        if let page = Docs.page(for: url) {              // our docs, rendered in the app
-            open(.doc(page))
+        if let page = Docs.page(for: url) {              // our docs and Spacesheep's pages, in the app
+            openPage(page)
             return true
         }
         guard var route = AppModel.route(for: url) else { return false }

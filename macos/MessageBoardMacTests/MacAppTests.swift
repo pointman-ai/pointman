@@ -1994,5 +1994,49 @@ final class SettingsScrollTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("settings-scrolled.png")
         try png.write(to: url)
         print("render:", url.path)
+/// A page above the thread it's talked about in, and what Add to Chat writes (James, 1018 [2376]).
+@MainActor
+final class PageAboveThreadTests: XCTestCase {
+    private let plans = URL(string: "https://spacesheep.dev/@james/plans")!
+
+    func testAPageOpensAboveTheOpenThread() {
+        let nav = Navigator()
+        nav.sidebar = .channel(1)
+        nav.show(thread: 40)
+        XCTAssertTrue(nav.handle(plans))
+        XCTAssertEqual(nav.pages[40]?.url, plans)
+        XCTAssertTrue(nav.detailPath.isEmpty)                     // the thread stays on screen, under it
+        nav.pageFull = true
+        XCTAssertTrue(nav.pageFills)
+        nav.show(thread: 41)                                      // another thread: no page, every column back
+        XCTAssertFalse(nav.pageFills)
+        XCTAssertNil(nav.pages[41])
+        nav.show(thread: 40)
+        XCTAssertEqual(nav.pages[40]?.url, plans)                 // still there when you come back
+        nav.closePage(40)
+        XCTAssertNil(nav.pages[40])
+    }
+
+    func testWithNoThreadUnderItAPageOpensOnItsOwn() {
+        let nav = Navigator()
+        nav.sidebar = .today
+        XCTAssertTrue(nav.handle(plans))
+        XCTAssertEqual(nav.detailPath, [.doc(plans)])
+        nav.sidebar = .project("MB")                              // a card's thread isn't one to put it over
+        nav.thread = 40
+        nav.detailPath = []
+        XCTAssertTrue(nav.handle(plans))
+        XCTAssertEqual(nav.detailPath, [.doc(plans)])
+        XCTAssertNil(nav.pages[40])
+    }
+
+    func testAddToChatNamesThePageOnceThenAnElementALine() {
+        let at = URL(string: "https://spacesheep.dev/@james/plans#pricing")!
+        var draft = PageRefs.adding(PagePick(selector: "#pricing > h2", text: "Pricing"), on: at, to: "")
+        draft += "bigger"
+        draft = PageRefs.adding(PagePick(selector: "img", text: "chart.png"), on: plans, to: draft)
+        XCTAssertEqual(draft, "On https://spacesheep.dev/@james/plans:\n- `#pricing > h2` “Pricing” bigger\n- `img` “chart.png” ")
+        XCTAssertEqual(PageRefs.adding(PagePick(selector: "li", text: ""), on: plans, to: "Thoughts:  "),
+                       "Thoughts:\nOn https://spacesheep.dev/@james/plans:\n- `li` ")
     }
 }

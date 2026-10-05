@@ -5,8 +5,9 @@ import WebKit
 // GitHub that has a page, opens in the app as the rendered page instead of in the browser. Which
 // docs have pages, and where, comes from core (GET /v1/workspaces/{ws}/docs, refreshed by
 // AppModel.refreshDocs); before core has said, the pages published by hand are the fallback. The pages are private, so the first one asks for a Spacesheep sign-in, kept from then on:
-// the iPhone shows them in Safari's in-app view (where Google's sign-in works too), the Mac in a web
-// view in the thread's column. A doc with no page yet still opens on GitHub. Shared with the Mac.
+// the iPhone shows them in Safari's in-app view (where Google's sign-in works too), the Mac above the
+// thread, in its column, or filling the window (James, 1018 [2376]). A doc with no page yet still
+// opens on GitHub. Shared with the Mac.
 
 enum Docs {
     /// docs/dev pages published on Spacesheep by hand (docs/dev/tools/spaces.json); README is the index.
@@ -51,19 +52,140 @@ enum Docs {
     }
 }
 
+
 #if os(macOS)
-/// A doc page in the Mac's detail column: the page, with Back, Reload and Open in Browser.
+/// A page open above a thread (James, 1018 [2376]): the page and the talk about it in one column,
+/// each thread keeping its own (Navigator.pages). Its web view lives in `page`, so it keeps its
+/// place while the column changes around it: full window and back, another thread and back.
+@MainActor @Observable final class OpenPage {
+    let page = WebPageModel()
+    private(set) var url: URL
+
+    init(url: URL) { self.url = url }
+
+    /// Another link while it's open: the same pane, the new page.
+    func show(_ url: URL) {
+        self.url = url
+        page.web?.load(URLRequest(url: url))
+    }
+}
+
+/// A page above the open thread: its bar, then the page. Right-click anything on it › Add to Chat
+/// puts that element in the reply below (PageRefs).
+struct PagePane: View {
+    @Environment(Navigator.self) private var nav
+    let thread: Int
+    let open: OpenPage
+
+    var body: some View {
+        let page = open.page
+        VStack(spacing: 0) {
+            HStack(spacing: 4) {
+                Image(systemName: "doc.richtext").foregroundStyle(.secondary)
+                Text(page.title.isEmpty ? (open.url.host ?? "Page") : page.title)
+                    .font(.callout.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                    .help("Right-click anything on the page › Add to Chat puts it in your reply")
+                if page.loading { ProgressView().controlSize(.small).padding(.leading, 4) }
+                Spacer(minLength: 8)
+                if page.canGoBack {
+                    Button { page.web?.goBack() } label: { Image(systemName: "chevron.backward").hoverTarget() }
+                        .help("The page before this one")
+                }
+                Button { page.web?.reload() } label: { Image(systemName: "arrow.clockwise").hoverTarget() }
+                    .help("Reload")
+                Button { NSWorkspace.shared.open(page.web?.url ?? open.url) } label: { Image(systemName: "safari").hoverTarget() }
+                    .help("Open in Browser")
+                Button { withAnimation(.snappy(duration: 0.25)) { nav.pageFull.toggle() } } label: {
+                    Image(systemName: nav.pageFull ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .hoverTarget()
+                }
+                .help(nav.pageFull ? "Show the thread again" : "Fill the window with the page")
+                .accessibilityLabel(nav.pageFull ? "Show the thread" : "Full window")
+                Button { withAnimation(.snappy(duration: 0.25)) { nav.closePage(thread) } } label: {
+                    Image(systemName: "xmark").hoverTarget()
+                }
+                .help("Close the page")
+                .accessibilityLabel("Close the page")
+            }
+            .buttonStyle(.plain).foregroundStyle(.secondary)
+            .padding(.horizontal, 12).padding(.vertical, 5)
+            .background(.bar)
+            .overlay(alignment: .bottom) { Divider() }
+            DocWebView(page: page, url: open.url) { pick, url in
+                NotificationCenter.default.post(name: .addToReply, object: PageAddition(thread: thread, pick: pick, page: url))
+            }
+        }
+    }
+}
+
+/// The open thread with its page above it: the page on top, the thread below, split where you drag
+/// the line between them; or the page alone, filling the window. The thread stays the same view
+/// throughout, so its draft and its place survive the page coming and going.
+struct PageSplit<Thread: View>: View {
+    let thread: Int
+    let open: OpenPage?
+    let full: Bool
+    @ViewBuilder var content: Thread
+    @AppStorage("pageSplit") private var split = 0.55
+    @State private var dragFrom: Double?
+
+    var body: some View {
+        GeometryReader { geo in
+            let height = geo.size.height
+            let filled = full && open != nil
+            VStack(spacing: 0) {
+                if let open {
+                    PagePane(thread: thread, open: open)
+                        .id(ObjectIdentifier(open))             // its own web view and delegate, per page
+                        .frame(height: filled ? height : pageHeight(height))
+                    if !filled { divider(height) }
+                }
+                content
+                    .frame(maxHeight: filled ? 0 : .infinity)
+                    .clipped()
+                    .allowsHitTesting(!filled)
+                    .accessibilityHidden(filled)
+            }
+        }
+    }
+
+    /// the page's share, keeping room for both it and the thread's title, posts and reply box
+    private func pageHeight(_ height: CGFloat) -> CGFloat {
+        max(120, min(height * split, height - 220))
+    }
+
+    private func divider(_ height: CGFloat) -> some View {
+        Color(nsColor: .separatorColor).frame(height: 1)
+            .frame(maxWidth: .infinity).frame(height: 7)
+            .contentShape(Rectangle())
+            .pointerStyle(.rowResize)
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { drag in
+                    let from = dragFrom ?? split
+                    dragFrom = from
+                    split = min(0.85, max(0.15, from + drag.translation.height / max(height, 1)))
+                }
+                .onEnded { _ in dragFrom = nil })
+            .accessibilityHidden(true)
+    }
+}
+
+/// A doc page in the Mac's detail column on its own, where there's no thread to put it above
+/// (Today, a card): the page, with Close, Back, Reload and Open in Browser.
 struct DocPageView: View {
+    @Environment(Navigator.self) private var nav: Navigator?
     let url: URL
     @State private var page = WebPageModel()
 
     var body: some View {
-        DocWebView(url: url, page: page)
+        DocWebView(page: page, url: url)
             .navigationTitle(page.title.isEmpty ? (url.host ?? "Doc") : page.title)
             .toolbar {
                 ToolbarItemGroup {
+                    Button { close() } label: { Image(systemName: "xmark") }
+                        .help("Close the page").accessibilityLabel("Close the page")
                     Button { page.web?.goBack() } label: { Image(systemName: "chevron.backward") }
-                        .disabled(!page.canGoBack).help("Back")
+                        .disabled(!page.canGoBack).help("The page before this one")
                     Button { page.web?.reload() } label: { Image(systemName: "arrow.clockwise") }.help("Reload")
                     Button { NSWorkspace.shared.open(page.web?.url ?? url) } label: { Image(systemName: "safari") }
                         .help("Open in Browser")
@@ -73,46 +195,270 @@ struct DocPageView: View {
                 if page.loading { ProgressView().controlSize(.small).padding(Space.s) }
             }
     }
+
+    /// back to what was under it (a thread, a file), however it was reached
+    private func close() {
+        guard let nav, let at = nav.detailPath.lastIndex(of: .doc(url)) else { return }
+        nav.detailPath.removeSubrange(at...)
+    }
 }
 
-@Observable final class WebPageModel {
+@MainActor @Observable final class WebPageModel {
     var title = ""
     var loading = false
     var canGoBack = false
-    @ObservationIgnored weak var web: WKWebView?
-}
+    /// made once and kept here, not by SwiftUI, so the page keeps its place when its view is rebuilt
+    @ObservationIgnored private(set) var web: PageWebView?
 
-/// WKWebView with the default (persistent) website data, so a sign-in lasts.
-struct DocWebView: NSViewRepresentable {
-    let url: URL
-    let page: WebPageModel
-
-    func makeNSView(context: Context) -> WKWebView {
+    /// The page's web view, made the first time with the default (persistent) website data, so a
+    /// sign-in lasts.
+    func webView(loading url: URL) -> PageWebView {
+        if let web { return web }
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
-        let web = WKWebView(frame: .zero, configuration: config)
-        web.navigationDelegate = context.coordinator
+        let picker = PagePicker.install(in: config.userContentController)
+        let web = PageWebView(frame: .zero, configuration: config)
+        picker.web = web
         web.allowsBackForwardNavigationGestures = true
-        page.web = web
         web.load(URLRequest(url: url))
+        self.web = web
         return web
     }
+}
 
-    func updateNSView(_ web: WKWebView, context: Context) {}
+/// Holds the page's web view (WebPageModel's), so moving the page between views moves that one view.
+final class PageHost: NSView {
+    func show(_ web: WKWebView) {
+        guard web.superview !== self else { return }
+        for view in subviews { view.removeFromSuperview() }
+        web.frame = bounds
+        web.autoresizingMask = [.width, .height]
+        addSubview(web)
+    }
+}
+
+struct DocWebView: NSViewRepresentable {
+    let page: WebPageModel
+    let url: URL
+    /// Right-click › Add to Chat: the element, and the page it's on. Without it, only Copy.
+    var addToChat: ((PagePick, URL) -> Void)? = nil
+
+    func makeNSView(context: Context) -> PageHost {
+        let host = PageHost()
+        updateNSView(host, context: context)
+        return host
+    }
+
+    func updateNSView(_ host: PageHost, context: Context) {
+        let web = page.webView(loading: url)
+        context.coordinator.page = page
+        web.navigationDelegate = context.coordinator
+        web.uiDelegate = context.coordinator
+        web.addToChat = addToChat
+        host.show(web)
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator(page) }
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
-        let page: WebPageModel
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+        var page: WebPageModel
         init(_ page: WebPageModel) { self.page = page }
         func webView(_ web: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { update(web, loading: true) }
         func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) { update(web, loading: false) }
         func webView(_ web: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { update(web, loading: false) }
+        func webView(_ web: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            update(web, loading: false)
+        }
+        /// a link meant for a new tab or window opens here
+        func webView(_ web: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                     for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+            if action.targetFrame == nil { web.load(action.request) }
+            return nil
+        }
         private func update(_ web: WKWebView, loading: Bool) {
             page.loading = loading
             page.title = web.title ?? ""
             page.canGoBack = web.canGoBack
         }
+    }
+}
+
+/// The page's web view: a right-click on anything in it offers to put that element in the reply
+/// (James, 1018 [2376]), by its id where it has one, else a CSS path that finds only it.
+final class PageWebView: WKWebView {
+    /// what the latest right-click was on, as the page's picker script described it
+    var picked: PagePick?
+    var addToChat: ((PagePick, URL) -> Void)?
+
+    override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
+        super.willOpenMenu(menu, with: event)
+        guard let picked, Date().timeIntervalSince(picked.at) < 2 else { return }   // this click's, not an earlier one
+        var items: [NSMenuItem] = []
+        if addToChat != nil { items.append(NSMenuItem(title: "Add to Chat", action: #selector(addPicked), keyEquivalent: "")) }
+        items.append(NSMenuItem(title: "Copy Element Reference", action: #selector(copyPicked), keyEquivalent: ""))
+        for item in items { item.target = self }
+        items.append(.separator())
+        for (i, item) in items.enumerated() { menu.insertItem(item, at: i) }
+    }
+
+    override func didCloseMenu(_ menu: NSMenu, with event: NSEvent?) {
+        super.didCloseMenu(menu, with: event)
+        picker("unmark")
+    }
+
+    @objc private func addPicked() {
+        guard let picked, let url else { return }
+        addToChat?(picked, url)
+        picker("flash")
+    }
+
+    @objc private func copyPicked() {
+        guard let picked, let url else { return }
+        Pasteboard.copy(PageRefs.adding(picked, on: url, to: "").trimmingCharacters(in: .whitespaces))
+        picker("flash")
+    }
+
+    /// The outline round the picked element, in the frame it's in.
+    private func picker(_ call: String) {
+        evaluateJavaScript("window.__mbPick && __mbPick.\(call)()", in: picked?.frame, in: PagePicker.world,
+                           completionHandler: nil)
+    }
+}
+
+/// An element picked on a page: how to find it, and what it says (or the words selected in it).
+struct PagePick {
+    let selector: String
+    let text: String
+    var frame: WKFrameInfo? = nil
+    var at = Date()
+}
+
+/// What the page says when you pick a page's element for the reply.
+struct PageAddition {
+    let thread: Int
+    let pick: PagePick
+    let page: URL
+}
+
+extension Notification.Name {
+    static let addToReply = Notification.Name("mb.addToReply")
+}
+
+/// How picked elements read in a reply: the page once, then a line per element, each by its
+/// selector (an agent finds it with document.querySelector) and its words, then yours.
+enum PageRefs {
+    static func line(_ pick: PagePick) -> String {
+        pick.text.isEmpty ? "`\(pick.selector)`" : "`\(pick.selector)` “\(pick.text)”"
+    }
+
+    static func adding(_ pick: PagePick, on page: URL, to draft: String) -> String {
+        var bare = URLComponents(url: page, resolvingAgainstBaseURL: false)
+        bare?.fragment = nil
+        let address = bare?.url?.absoluteString ?? page.absoluteString
+        var out = draft
+        while out.hasSuffix(" ") { out.removeLast() }
+        if !out.isEmpty && !out.hasSuffix("\n") { out += "\n" }
+        if !draft.contains(address) { out += "On \(address):\n" }
+        return out + "- " + line(pick) + " "
+    }
+}
+
+/// The script that notes what a right-click was on (PageWebView's menu reads it). It runs in a world
+/// of its own, so the page's scripts can't see it or send it picks.
+enum PagePicker {
+    static let world = WKContentWorld.world(name: "messageboard")
+
+    @MainActor static func install(in controller: WKUserContentController) -> Handler {
+        let handler = Handler()
+        controller.add(handler, contentWorld: world, name: "mbPick")
+        controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: false,
+                                              in: world))
+        return handler
+    }
+
+    /// Hands picks to the web view without the page's controller keeping it alive.
+    @MainActor final class Handler: NSObject, WKScriptMessageHandler {
+        weak var web: PageWebView?
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let body = message.body as? [String: Any], let selector = body["selector"] as? String else { return }
+            web?.picked = PagePick(selector: selector, text: body["text"] as? String ?? "", frame: message.frameInfo)
+        }
+    }
+
+    /// Picks the element under a right-click (the selected words' element, if you right-clicked a
+    /// selection; a word in bold counts as its paragraph), outlines it while the menu shows, and
+    /// names it by a selector that matches it alone: its id; a path from an id a few levels up
+    /// (#pricing > p:nth-of-type(2)); or the shortest path that's unique on the page.
+    static let script = #"""
+    (() => {
+      if (window.__mbPick) return;
+      const styling = new Set(['B', 'I', 'EM', 'STRONG', 'SPAN', 'SMALL', 'MARK', 'U', 'S', 'SUB', 'SUP', 'ABBR', 'CITE', 'Q', 'TIME', 'FONT']);
+      const one = sel => { try { return document.querySelectorAll(sel).length === 1 } catch (_) { return false } };
+      const byId = n => n.id && one('#' + CSS.escape(n.id)) ? '#' + CSS.escape(n.id) : null;
+      function selector(el) {
+        const parts = [];
+        let short = null;
+        for (let n = el, depth = 0; n && n.nodeType === 1; n = n.parentElement, depth++) {
+          const id = byId(n);
+          if (id) { parts.unshift(id); return parts.join(' > '); }
+          if (short && depth >= 4) return short;
+          const tag = n.tagName.toLowerCase();
+          if (n === document.body || n === document.documentElement) { parts.unshift(tag); break; }
+          const same = n.parentElement ? Array.from(n.parentElement.children).filter(c => c.tagName === n.tagName) : [];
+          parts.unshift(same.length > 1 ? tag + ':nth-of-type(' + (same.indexOf(n) + 1) + ')' : tag);
+          if (!short && one(parts.join(' > '))) short = parts.join(' > ');
+        }
+        return short || parts.join(' > ');
+      }
+      function words(el, quote) {
+        let t = quote || el.innerText || el.getAttribute('alt') || el.getAttribute('aria-label') || el.getAttribute('title')
+          || (el.currentSrc || el.getAttribute('src') || '').split(/[?#]/)[0].split('/').pop() || '';
+        t = t.replace(/\s+/g, ' ').trim();
+        return t.length > 80 ? t.slice(0, 79).trimEnd() + '…' : t;
+      }
+      function pick(target) {
+        let el = target && target.nodeType === 1 ? target : target && target.parentElement;
+        let quote = '';
+        const s = window.getSelection();
+        if (el && s && !s.isCollapsed && s.rangeCount && s.getRangeAt(0).intersectsNode(el)) {
+          quote = String(s);
+          const c = s.getRangeAt(0).commonAncestorContainer;
+          el = c.nodeType === 1 ? c : c.parentElement;
+        }
+        while (el && !el.id && styling.has(el.tagName) && el.parentElement && el.parentElement !== document.body) el = el.parentElement;
+        return { el, quote };
+      }
+      let last = null, marked = null, saved = null, timer = null;
+      function mark(el) {
+        unmark();
+        marked = el;
+        saved = [el.style.outline, el.style.outlineOffset];
+        el.style.outline = '2px solid ACCENT';
+        el.style.outlineOffset = '2px';
+      }
+      function unmark() {
+        if (!marked) return;
+        [marked.style.outline, marked.style.outlineOffset] = saved;
+        marked = null;
+      }
+      addEventListener('contextmenu', e => {
+        const { el, quote } = pick(e.target);
+        if (!el) return;
+        last = el;
+        mark(el);
+        window.webkit.messageHandlers.mbPick.postMessage({ selector: selector(el), text: words(el, quote) });
+      }, true);
+      window.__mbPick = {
+        selector, unmark,
+        flash() { if (!last) return; mark(last); clearTimeout(timer); timer = setTimeout(unmark, 900); },
+      };
+    })();
+    """#.replacingOccurrences(of: "ACCENT", with: accent)
+
+    /// the system's accent colour, as the page's CSS takes it
+    private static var accent: String {
+        guard let c = NSColor.controlAccentColor.usingColorSpace(.sRGB) else { return "#0a84ff" }
+        return String(format: "#%02x%02x%02x", Int(c.redComponent * 255), Int(c.greenComponent * 255), Int(c.blueComponent * 255))
     }
 }
 #endif

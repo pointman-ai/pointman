@@ -57,6 +57,8 @@ struct BoardSplitView: View {
     @FocusState private var searchFocused: Bool
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var fold = SidebarFold()
+    /// the columns showing before a page filled the window, to go back to
+    @State private var columnsBeforePage: NavigationSplitViewVisibility?
 
     var body: some View {
         @Bindable var nav = nav
@@ -67,6 +69,17 @@ struct BoardSplitView: View {
             }
         }
         .onChange(of: columns) { _, now in if now == .all { fold.folded = false } }   // you opened it yourself
+        .onChange(of: nav.pageFills) { _, fills in                 // a page filling the window, and back
+            withAnimation(.snappy(duration: 0.25)) {
+                if fills {
+                    columnsBeforePage = columns
+                    columns = .detailOnly
+                } else {
+                    columns = columnsBeforePage ?? .all
+                    columnsBeforePage = nil
+                }
+            }
+        }
         .searchable(text: $nav.search, placement: .sidebar, prompt: "Search the board")
         .searchFocused($searchFocused)
         .onReceive(NotificationCenter.default.publisher(for: .focusSearch)) { _ in searchFocused = true }
@@ -163,7 +176,9 @@ struct BoardSplitView: View {
             NavigationStack(path: $nav.detailPath) {
                 Group {
                     if let thread = nav.thread {
-                        ThreadView(threadId: thread, focus: nav.focus).id(thread)
+                        PageSplit(thread: thread, open: nav.pages[thread], full: nav.pageFull) {
+                            ThreadView(threadId: thread, focus: nav.focus).id(thread)
+                        }
                     } else {
                         ContentUnavailableView("No thread selected", systemImage: "bubble.left.and.bubble.right",
                                                description: Text("Pick a thread, or start one with ⌘N."))
