@@ -2,6 +2,7 @@
 //! mb-node"). Each is a thin client of core's /v1 with agent.toml's server and token. A command that
 //! isn't here yet goes to the Python `mb` ([`python`]), so `pointman` answers everything from day one.
 
+pub mod admin;
 pub mod api;
 pub mod health;
 pub mod node;

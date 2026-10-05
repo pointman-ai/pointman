@@ -32,8 +32,8 @@ use tracing_subscriber::filter::LevelFilter;
     name = "pointman",
     version,
     about = "Pointman: this machine's node, and the board from the command line",
-    after_help = "Other commands (projects, sync, push, member, nodes, pair, core, …) still run on the Python \
-                  `mb`: `pointman <command>` hands them to it."
+    after_help = "Other commands (projects, sync, push, member, machine, pair, core, …) still run on the \
+                  Python `mb`: `pointman <command>` hands them to it."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -50,6 +50,10 @@ enum Cmd {
     Health(HealthArgs),
     /// Use a vault secret without seeing it
     Vault(VaultArgs),
+    /// The nodes core knows: how each reaches it, its jobs, its resident sessions
+    Nodes,
+    /// The workspace's integrations, and the machines running each
+    Integrations,
     /// A stdio MCP server for one Claude Code session, relaying to the node's socket.
     Mcp(McpArgs),
     /// (mb-node's name for `node run`)
@@ -301,6 +305,8 @@ fn main() -> Result<()> {
             let code = cli::vault::run(&board.core(None)?, &board.name, &key, &ticket, &file_var, &command)?;
             std::process::exit(code)
         }
+        Cmd::Nodes => cli::admin::nodes(&cli::board()?.as_person()?),
+        Cmd::Integrations => cli::admin::integrations(&cli::board()?.as_person()?),
         Cmd::Other(args) => cli::python(&args),
         Cmd::Mcp(a) => {
             logging(LevelFilter::WARN);
