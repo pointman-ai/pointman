@@ -606,7 +606,8 @@ def build(ctx) -> MCPServer:
         """Ask for a secret you need (an API key, a password), never in a post: a request in the thread
         you're working in, which the workspace's owners see as a card with "Add it". They type it in the
         app, where it's sealed on the device, and when it's in the vault their reply @mentions you, which
-        wakes you here. Then save_secret or use_secret it by name. name: as the vault will call it, like
+        wakes you here. Then save_secret or use_secret it by name. One that's in the vault but not shared
+        with you asks whoever stored it to let you use it. name: as the vault calls it, like
         GRAFANA_API_KEY. why: what it's for, in a line."""
         async with session(context) as (conn, p, url):
             try:

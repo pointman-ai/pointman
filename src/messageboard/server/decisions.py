@@ -111,8 +111,9 @@ def answer(conn, message_id: int, member_id: int, choice: int | None = None, tex
     d.update(status="answered", answer={"member_id": member_id, "handle": board.member(conn, member_id)["handle"],
                                         "choice": choice, "text": answered, "at": db.now(), "message_id": reply})
     conn.execute("UPDATE messages SET meta = ?, updated_at = ? WHERE id = ?", (db.dumps(meta), db.now(), message_id))
-    from . import mcp_access            # an agent's request for an MCP server, allowed (mcp_access.py)
+    from . import mcp_access, secret_requests    # an agent's request for an MCP server or a stored secret
     mcp_access.on_decided(conn, message_id, member_id, choice)
+    secret_requests.on_decided(conn, message_id, member_id, choice)
     return reply
 
 
@@ -147,8 +148,9 @@ def settle(conn, message_id: int, member_id: int, *, choice: int | None = None, 
     d.update(status="settled", answer={"member_id": member_id, "handle": who["handle"], "choice": choice,
                                        "text": settled, "at": db.now(), "message_id": where, "how": how})
     conn.execute("UPDATE messages SET meta = ?, updated_at = ? WHERE id = ?", (db.dumps(meta), db.now(), message_id))
-    from . import mcp_access
+    from . import mcp_access, secret_requests
     mcp_access.on_decided(conn, message_id, member_id, choice)
+    secret_requests.on_decided(conn, message_id, member_id, choice)
 
 
 _NAMED = re.compile(r"^(?:option\s*([1-4])\b|#([1-4])\b|([1-4])[.):](?:\s|$)|([1-4])$)")

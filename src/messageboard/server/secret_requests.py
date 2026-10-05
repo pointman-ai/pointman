@@ -6,11 +6,19 @@ An agent never asks for a key in a post, where it would be pasted into the threa
 you until they reply. "Add it" opens the app's sheet, which stores the secret sealed on the device
 (POST …/secrets with `request`, MB-62). When that version goes live, the agent is given access, the
 card says who stored it, and a reply from them @mentions the agent, which wakes it to carry on.
+
+A secret that's in the vault already, but not shared with the agent (James stored GRAFANA_API_KEY for
+shipwright, thread 2318 [2980]), isn't asked for again: the request is a decision for whoever stored it
+(or the workspace's owners and admins), "Let @agent use it" or "Not now". Allowed, the agent is on the
+item's access list, and the answer @mentions it, which wakes it to use_secret or save_secret it.
 """
 
 from __future__ import annotations
 
-from . import board, db, mcp_access, vault
+from . import audit, board, db, decisions, mcp_access, vault
+
+GIVE = "Let @{handle} use it"
+NOT_NOW = "Not now"
 
 
 def request(conn, agent_id: int, name: str, why: str, thread_id: int) -> int:
@@ -28,6 +36,9 @@ def request(conn, agent_id: int, name: str, why: str, thread_id: int) -> int:
     if not why:
         raise board.BoardError("why: what you need it for, in a line")
     root = board.message(conn, thread_id)
+    stored = vault.item(conn, name)
+    if stored is not None and stored["revoked_at"] is None and vault.current(conn, name) is not None:
+        return _ask_to_use(conn, agent, name, why, root)
     owners = mcp_access.owners(conn, agent_id)
     who = " ".join(f"@{o['handle']}" for o in owners)
     text = (f"{who} I need **{name}**: {why}\n\nAdd it with the card here. It's sealed on your device, and I "
@@ -38,6 +49,42 @@ def request(conn, agent_id: int, name: str, why: str, thread_id: int) -> int:
     meta["needs"] = sorted(o["id"] for o in owners)        # in their Needs you until they reply here
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), mid))
     return mid
+
+
+def _ask_to_use(conn, agent, name: str, why: str, root) -> int:
+    """A decision for whoever stored the item: let the agent use it, or not now."""
+    by = board.member(conn, vault.item(conn, name)["created_by"])
+    deciders = [dict(by)] if by["kind"] == "human" else mcp_access.owners(conn, agent["id"])
+    who = " ".join(f"@{d['handle']}" for d in deciders)
+    text = (f"{who} may I use **{name}**? {why}\n\nIt stays sealed: I'd use it on my machine with use_secret "
+            "and never see it.")
+    mid = board.post(conn, root["channel_id"], agent["id"], text, thread_id=root["thread_id"] or root["id"])
+    decisions.attach(conn, mid, [GIVE.format(handle=agent["handle"]), NOT_NOW], None)
+    meta = db.loads(board.message(conn, mid)["meta"], {}) or {}
+    meta["secret_access"] = {"agent": agent["id"], "name": name}
+    conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), mid))
+    return mid
+
+
+def on_decided(conn, message_id: int, member_id: int, choice: int | None) -> bool:
+    """A decision was answered or settled: if it's an agent asking to use a stored secret, allowed
+    (option 1) by a person who stored it or is an owner or admin of the agent's workspace, the agent
+    goes on its access list. Returns whether it did."""
+    ask = (db.loads(board.message(conn, message_id)["meta"], {}) or {}).get("secret_access")
+    if not ask or choice != 1:
+        return False
+    it = vault.item(conn, ask["name"])
+    who = board.member(conn, member_id)
+    ws = audit.workspace_of(conn, ask["agent"])
+    role = conn.execute("SELECT role FROM workspace_members WHERE workspace_id = ? AND member_id = ?",
+                        (ws, member_id)).fetchone()
+    may = it is not None and it["revoked_at"] is None and who["kind"] == "human" and (
+        it["created_by"] == member_id or (role is not None and role["role"] in ("owner", "admin")))
+    if not may or not vault.give(conn, ask["name"], ask["agent"], member_id):
+        return False
+    audit.record(conn, member_id, "secret.access_given", ask["name"],
+                 {"to": board.member(conn, ask["agent"])["handle"], "how": "decision"}, workspace_id=ws)
+    return True
 
 
 def check(conn, post_id: int, name: str) -> None:

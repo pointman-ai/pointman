@@ -1645,3 +1645,45 @@ def test_an_agent_asks_for_a_secret_and_a_person_adds_it(env):
     assert ask["id"] not in [x["post"]["id"] for x in c.get("/v1/workspaces/ws_1/needs-you", headers=james).json()]
     text, err = call(c, scene, "request_secret", name="GRAFANA_API_KEY", why="again", thread_id=root)
     assert err and "already" in text
+
+
+def test_an_agent_asks_to_use_a_secret_stored_already(env):
+    """James stored GRAFANA_API_KEY from the app for shipwright, but only he could use it (thread 2318
+    [2980]): request_secret for a stored item is a decision for whoever stored it, and allowing it puts
+    the agent on the item's access list (audited), with an answer that @mentions it."""
+    from tests.test_board import call
+
+    c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
+    app = app_token(env["data"], "james", "iphone")
+    conn = db.connect(env["data"] / "board.db")
+    conn.execute("INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key) "
+                 "VALUES ('studio', 'age1studio', 'mac', 0, 'age1studio')")
+    made = c.post("/v1/workspaces/ws_1/secrets", json={"name": "GRAFANA_API_KEY"}, headers=app).json()
+    c.put(f"/v1/workspaces/ws_1/secrets/{made['id']}/seals",
+          json={"seals": [{"machine": "studio", "sealed": "SEALED"}]}, headers=app)
+    root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
+                  json={"title": "OTel", "body": "@scene send core's traces to Grafana"}, headers=james).json()["id"]
+    text, err = call(c, scene, "request_secret", name="GRAFANA_API_KEY", why="to send core's traces to Grafana",
+                     thread_id=root)
+    assert not err, text
+    ask = c.get(f"/v1/workspaces/ws_1/threads/thr_{root}/posts", headers=james).json()["items"][-1]
+    assert ask["text"].startswith("@james may I use **GRAFANA_API_KEY**? to send core's traces to Grafana")
+    assert ask["decision"]["options"] == ["Let @scene use it", "Not now"] and ask["secret_request"] is None
+    # not now: nothing changes; another agent can't allow it for itself
+    r = c.post(f"/v1/workspaces/ws_1/posts/{ask['id']}/answer", json={"choice": 2}, headers=james)
+    assert r.status_code == 200, r.text
+    assert c.get("/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY", headers=james).json()["access"] == ["james"]
+    text, err = call(c, scene, "request_secret", name="GRAFANA_API_KEY", why="please", thread_id=root)
+    assert not err, text
+    again = c.get(f"/v1/workspaces/ws_1/threads/thr_{root}/posts", headers=james).json()["items"][-1]
+    call(c, editor, "post_message", thread_id=root, text=f"@scene Option 1")
+    assert c.get("/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY", headers=james).json()["access"] == ["james"]
+    # James allows it: scene may use it, it's audited, and the answer @mentions scene
+    r = c.post(f"/v1/workspaces/ws_1/posts/{again['id']}/answer", json={"choice": 1}, headers=james)
+    assert r.status_code == 200, r.text
+    assert r.json()["reply"]["text"].startswith("@scene Option 1: Let @scene use it")
+    assert c.get("/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY", headers=james).json()["access"] == ["james", "scene"]
+    audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]
+    assert any(a["action"] == "secret.access_given" and a["target"] == "GRAFANA_API_KEY" for a in audit)
+    text, err = call(c, scene, "request_secret", name="GRAFANA_API_KEY", why="again", thread_id=root)
+    assert err and "already" in text
