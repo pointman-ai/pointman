@@ -27,10 +27,12 @@ stream of its own yet, and a personal account's Projects send no webhooks."""
 from __future__ import annotations
 
 import logging
+import threading
 
 from . import db, github_app, mirrors, project_evidence, projects
 
 log = logging.getLogger(__name__)
+_pass = threading.Lock()                           # one pass at a time: two would both write
 
 TOOL = "github"
 LEVELS = ("epic", "task")
@@ -193,51 +195,52 @@ def _unsent(conn, limit: int = 50) -> list[int]:
 
 def sync_once(db_path) -> int:
     """Send what changed on the board since the last pass. Returns how many issues it wrote."""
-    conn = db.connect(db_path)
-    try:
-        ids, last = mirrors.changed_items(conn, TOOL)
-        before = mirrors.cursor(conn, TOOL)
-        unsent = _unsent(conn) if github_app.app() is not None else []
-        if not ids and not unsent:                 # nothing to do: write nothing, so this wakes nobody
+    with _pass:
+        conn = db.connect(db_path)
+        try:
+            ids, last = mirrors.changed_items(conn, TOOL)
+            before = mirrors.cursor(conn, TOOL)
+            unsent = _unsent(conn) if github_app.app() is not None else []
+            if not ids and not unsent:                 # nothing to do: write nothing, so this wakes nobody
+                if last != before:
+                    with db.transaction(conn):
+                        mirrors.advance(conn, TOOL, last)
+                return 0
+            if github_app.app() is None:
+                with db.transaction(conn):
+                    mirrors.advance(conn, TOOL, last)
+                return 0
+            with db.transaction(conn):
+                seed_identities(conn)
+            sent, cache = 0, {}
+            # parents before children, so a sub-issue's parent has its issue
+            rows = {}
+            for iid in dict.fromkeys(ids + unsent):
+                row = conn.execute("SELECT * FROM items WHERE id = ?", (iid,)).fetchone()
+                if row is not None:
+                    rows[iid] = dict(row)
+            order = {"epic": 0, "task": 1}
+            for it in sorted(rows.values(), key=lambda r: (order.get(r["level"], 2), r["id"])):
+                spec = _mirrored(conn, it)
+                if spec is None:
+                    with db.transaction(conn):
+                        mirrors.done(conn, it["id"], TOOL)
+                    continue
+                try:
+                    push(conn, it, spec, cache)
+                    sent += 1
+                    with db.transaction(conn):
+                        mirrors.done(conn, it["id"], TOOL)
+                except (SyncError, github_app.GitHubError) as e:
+                    log.warning("github mirror: %s: %s", it.get("ref"), e)
+                    with db.transaction(conn):
+                        mirrors.failed(conn, it["id"], TOOL, str(e))
             if last != before:
                 with db.transaction(conn):
                     mirrors.advance(conn, TOOL, last)
-            return 0
-        if github_app.app() is None:
-            with db.transaction(conn):
-                mirrors.advance(conn, TOOL, last)
-            return 0
-        with db.transaction(conn):
-            seed_identities(conn)
-        sent, cache = 0, {}
-        # parents before children, so a sub-issue's parent has its issue
-        rows = {}
-        for iid in dict.fromkeys(ids + unsent):
-            row = conn.execute("SELECT * FROM items WHERE id = ?", (iid,)).fetchone()
-            if row is not None:
-                rows[iid] = dict(row)
-        order = {"epic": 0, "task": 1}
-        for it in sorted(rows.values(), key=lambda r: (order.get(r["level"], 2), r["id"])):
-            spec = _mirrored(conn, it)
-            if spec is None:
-                with db.transaction(conn):
-                    mirrors.done(conn, it["id"], TOOL)
-                continue
-            try:
-                push(conn, it, spec, cache)
-                sent += 1
-                with db.transaction(conn):
-                    mirrors.done(conn, it["id"], TOOL)
-            except (SyncError, github_app.GitHubError) as e:
-                log.warning("github mirror: %s: %s", it.get("ref"), e)
-                with db.transaction(conn):
-                    mirrors.failed(conn, it["id"], TOOL, str(e))
-        if last != before:
-            with db.transaction(conn):
-                mirrors.advance(conn, TOOL, last)
-        return sent
-    finally:
-        conn.close()
+            return sent
+        finally:
+            conn.close()
 
 
 # ---------------------------------------------------------------- in: GitHub → board

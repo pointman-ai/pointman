@@ -23,12 +23,14 @@ are left to the mirror. Everything that writes to GitHub needs the App installed
 from __future__ import annotations
 
 import logging
+import threading
 import re
 
 from . import db, github, github_app, github_evidence, github_mirror, mirrors, project_evidence, projects
 from ..projects import evidence as ev
 
 log = logging.getLogger(__name__)
+_pass = threading.Lock()                           # one pass at a time: two would both write
 
 TOOL = "github_link"                               # its cursor and retries in mirrors.py's tables
 ISSUE_URL = re.compile(r"^https?://github\.com/([A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100})/issues/([0-9]{1,9})"
@@ -115,36 +117,37 @@ def _remember(conn, row: dict, state: str, reason: str | None, task: dict) -> No
 def sync_once(db_path) -> int:
     """Tasks whose state or links changed since the last pass: their linked issues opened or closed to
     match. A new link is only noted (both sides as they are). Returns how many issues it wrote."""
-    conn = db.connect(db_path)
-    try:
-        ids, last = mirrors.changed_items(conn, TOOL)
-        before = mirrors.cursor(conn, TOOL)
-        if not ids:
+    with _pass:
+        conn = db.connect(db_path)
+        try:
+            ids, last = mirrors.changed_items(conn, TOOL)
+            before = mirrors.cursor(conn, TOOL)
+            if not ids:
+                if last != before:
+                    with db.transaction(conn):
+                        mirrors.advance(conn, TOOL, last)
+                return 0
+            written = 0
+            for iid in ids:
+                row = conn.execute("SELECT * FROM items WHERE id = ?", (iid,)).fetchone()
+                if row is None or _copied(conn, dict(row)):
+                    with db.transaction(conn):
+                        mirrors.done(conn, iid, TOOL)
+                    continue
+                try:
+                    written += _sync_item(conn, dict(row))
+                    with db.transaction(conn):
+                        mirrors.done(conn, iid, TOOL)
+                except (github_mirror.SyncError, github_app.GitHubError) as e:
+                    log.warning("github links: %s: %s", row["ref"], e)
+                    with db.transaction(conn):
+                        mirrors.failed(conn, iid, TOOL, str(e))
             if last != before:
                 with db.transaction(conn):
                     mirrors.advance(conn, TOOL, last)
-            return 0
-        written = 0
-        for iid in ids:
-            row = conn.execute("SELECT * FROM items WHERE id = ?", (iid,)).fetchone()
-            if row is None or _copied(conn, dict(row)):
-                with db.transaction(conn):
-                    mirrors.done(conn, iid, TOOL)
-                continue
-            try:
-                written += _sync_item(conn, dict(row))
-                with db.transaction(conn):
-                    mirrors.done(conn, iid, TOOL)
-            except (github_mirror.SyncError, github_app.GitHubError) as e:
-                log.warning("github links: %s: %s", row["ref"], e)
-                with db.transaction(conn):
-                    mirrors.failed(conn, iid, TOOL, str(e))
-        if last != before:
-            with db.transaction(conn):
-                mirrors.advance(conn, TOOL, last)
-        return written
-    finally:
-        conn.close()
+            return written
+        finally:
+            conn.close()
 
 
 def _sync_item(conn, it: dict) -> int:

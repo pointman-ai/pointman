@@ -31,6 +31,7 @@ does the work.
 from __future__ import annotations
 
 import logging
+import threading
 import re
 import tomllib
 from datetime import datetime, timedelta, timezone
@@ -41,6 +42,7 @@ from ..env import env
 from . import db, mirrors, projects, registry
 
 log = logging.getLogger(__name__)
+_pass = threading.Lock()                           # one pass at a time: two would both write
 
 TOOL = "linear"
 API = "https://api.linear.app/graphql"
@@ -517,52 +519,53 @@ def _project_of(projs: list[dict], it: dict) -> dict | None:
 def sync_once(db_path) -> int:
     """One pass for every project Linear leads: pull, then push the board's own changes. Returns how
     many items changed on either side."""
-    if not api_key():
-        return 0
-    conn = db.connect(db_path)
-    try:
-        projs = led_projects(conn)
-        ids, last = mirrors.changed_items(conn, TOOL)
-        before = mirrors.cursor(conn, TOOL)
-        if not projs:
+    with _pass:
+        if not api_key():
+            return 0
+        conn = db.connect(db_path)
+        try:
+            projs = led_projects(conn)
+            ids, last = mirrors.changed_items(conn, TOOL)
+            before = mirrors.cursor(conn, TOOL)
+            if not projs:
+                if last != before:
+                    with db.transaction(conn):
+                        mirrors.advance(conn, TOOL, last)
+                return 0
+            cache: dict = {}
+            n = 0
+            for proj in projs:
+                row = conn.execute("SELECT at FROM mirror_polls WHERE project_id = ? AND tool = ?",
+                                   (proj["project_id"], TOOL)).fetchone()
+                if row and db.now() - row["at"] < POLL_SECONDS:
+                    continue
+                try:
+                    with db.transaction(conn):
+                        _seed_viewer(conn, proj, team_info(proj["team_key"], cache))
+                    n += pull(conn, proj, cache)
+                except SyncError as e:
+                    log.warning("linear mirror: pulling %s: %s", proj["key"], e)
+                    with db.transaction(conn):
+                        _set_cursor(conn, proj["project_id"], None, str(e)[:500])
+            for iid in ids:
+                row = conn.execute("SELECT * FROM items WHERE id = ?", (iid,)).fetchone()
+                if row is None or (proj := _project_of(projs, dict(row))) is None:
+                    continue
+                try:
+                    if push_item(conn, proj, dict(row), cache):
+                        n += 1
+                    with db.transaction(conn):
+                        mirrors.done(conn, iid, TOOL)
+                except SyncError as e:
+                    log.warning("linear mirror: pushing %s: %s", row["ref"], e)
+                    with db.transaction(conn):
+                        mirrors.failed(conn, iid, TOOL, str(e))
             if last != before:
                 with db.transaction(conn):
                     mirrors.advance(conn, TOOL, last)
-            return 0
-        cache: dict = {}
-        n = 0
-        for proj in projs:
-            row = conn.execute("SELECT at FROM mirror_polls WHERE project_id = ? AND tool = ?",
-                               (proj["project_id"], TOOL)).fetchone()
-            if row and db.now() - row["at"] < POLL_SECONDS:
-                continue
-            try:
-                with db.transaction(conn):
-                    _seed_viewer(conn, proj, team_info(proj["team_key"], cache))
-                n += pull(conn, proj, cache)
-            except SyncError as e:
-                log.warning("linear mirror: pulling %s: %s", proj["key"], e)
-                with db.transaction(conn):
-                    _set_cursor(conn, proj["project_id"], None, str(e)[:500])
-        for iid in ids:
-            row = conn.execute("SELECT * FROM items WHERE id = ?", (iid,)).fetchone()
-            if row is None or (proj := _project_of(projs, dict(row))) is None:
-                continue
-            try:
-                if push_item(conn, proj, dict(row), cache):
-                    n += 1
-                with db.transaction(conn):
-                    mirrors.done(conn, iid, TOOL)
-            except SyncError as e:
-                log.warning("linear mirror: pushing %s: %s", row["ref"], e)
-                with db.transaction(conn):
-                    mirrors.failed(conn, iid, TOOL, str(e))
-        if last != before:
-            with db.transaction(conn):
-                mirrors.advance(conn, TOOL, last)
-        return n
-    finally:
-        conn.close()
+            return n
+        finally:
+            conn.close()
 
 
 def _seed_viewer(conn, proj: dict, info: dict) -> None:
