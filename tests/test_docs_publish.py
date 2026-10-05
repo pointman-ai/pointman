@@ -102,6 +102,9 @@ class FakeSpacesheep:
     def __init__(self):
         self.calls: list[tuple[str, dict]] = []
         self.uploads: list[bytes] = []
+        # as Spacesheep keeps them: each space's uuid and slug, the docs' own spaces already there
+        spaces = json.loads((ROOT / "docs" / "dev" / "tools" / "spaces.json").read_text())
+        self.spaces = {v["space"]: v["url"].rsplit("/", 1)[-1] for v in spaces.values()}
 
     def call(self, method, params, timeout=None):
         assert method == "mcp.call_tool" and params["person"] == "james"
@@ -109,8 +112,16 @@ class FakeSpacesheep:
         self.calls.append((name, args))
         if name == "stage_begin":
             out = {"upload_url": "https://mcp.spacesheep.dev/stage/private/tok", "already_staged": []}
-        else:
-            out = {"uuid": f"u-{args['slug']}", "url": f"https://spacesheep.dev/@james/{args['slug']}", "sha": "x"}
+        elif args.get("uuid"):                   # a new version of that space; an update never renames it
+            assert "slug" not in args and args["uuid"] in self.spaces
+            out = {"uuid": args["uuid"], "url": f"https://spacesheep.dev/@james/{self.spaces[args['uuid']]}",
+                   "sha": "x"}
+        else:                                    # a new space: a slug that's taken gets a suffix
+            slug = args["slug"]
+            while slug in self.spaces.values():
+                slug += "-2"
+            self.spaces[f"u-{slug}"] = slug
+            out = {"uuid": f"u-{slug}", "url": f"https://spacesheep.dev/@james/{slug}", "sha": "x"}
         return {"content": [{"type": "text", "text": json.dumps(out)}], "isError": False}
 
     def serve(self, request):
@@ -149,9 +160,13 @@ def test_the_node_publishes_only_the_pages_that_changed(checkout):
     names = [p["name"] for p in result["pages"]]
     assert {"index", "overview", "extensions", "stream", "core"} <= set(names) and "README" not in names
     assert result["changed"] == names and message.startswith(f"Published {len(names)} of {len(names)} doc pages")
-    deploys = {a["slug"]: a for n, a in sheep.calls if n == "deploy"}
+    deploys = {a.get("slug") or a["uuid"]: a for n, a in sheep.calls if n == "deploy"}
     assert deploys["message-board-extensions"]["title"] == "Message Board · Extensions and integrations"
-    assert deploys["message-board-docs"]["emoji"] == "📋" and len(sheep.uploads) == len(names)
+    index = json.loads((ROOT / "docs" / "dev" / "tools" / "spaces.json").read_text())["index"]
+    # a page with a space already (spaces.json's) gets a new version of it, never a second space
+    assert deploys[index["space"]]["emoji"] == "📋" and len(sheep.uploads) == len(names)
+    assert next(p for p in result["pages"] if p["name"] == "index")["url"] == index["url"]
+    assert not any(slug.endswith("-2") for slug in sheep.spaces.values())
     ext = next(p for p in result["pages"] if p["name"] == "extensions")
     assert ext["url"] == "https://spacesheep.dev/@james/message-board-extensions" and ext["source"] == "docs/dev/extensions.md"
     # a page links to the others' published pages, new ones included
@@ -170,10 +185,33 @@ def test_the_node_publishes_only_the_pages_that_changed(checkout):
     git(origin, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "stream")
     message, third = pub.publish({"person": "james", "commit": "main", "pages": known})
     assert set(third["changed"]) == {"stream", "index"}
+    # each into its own space: stream's, made by the first publish, and the index's from spaces.json
+    assert sorted(a["uuid"] for n, a in sheep.calls if n == "deploy") == sorted([known["stream"]["space"], index["space"]])
+    assert not any(slug.endswith("-2") for slug in sheep.spaces.values())
     assert third["commit"] == subprocess.run(["git", "-C", str(origin), "rev-parse", "HEAD"], capture_output=True,
                                              text=True).stdout.strip()
     # the node's own checkout (where people work) is untouched
     assert "One more line" not in (node / "docs" / "dev" / "stream.md").read_text()
+
+
+def test_a_page_core_has_in_the_wrong_space_goes_home(checkout):
+    """2026-10-05: a publish deployed by slug alone, so each page spaces.json names got a second space
+    (message-board-cli-600b). The next publish puts the page back in its own space, though it hasn't
+    changed, and core's record follows."""
+    _, node = checkout
+    sheep = FakeSpacesheep()
+    pub = DocsPublisher(node, lambda: sheep, http=httpx.Client(transport=httpx.MockTransport(sheep.serve)))
+    _, first = pub.publish({"person": "james", "commit": "main", "pages": {}})
+    known = {p["name"]: dict(p) for p in first["pages"]}
+    home = dict(known["cli"])
+    known["cli"].update(url="https://spacesheep.dev/@james/message-board-cli-600b", space="u-message-board-cli-600b")
+    sheep.spaces["u-message-board-cli-600b"] = "message-board-cli-600b"
+    sheep.calls.clear()
+    message, again = pub.publish({"person": "james", "commit": "main", "pages": known})
+    assert again["changed"] == ["cli"] and message.startswith("Published 1 of")
+    assert [a["uuid"] for n, a in sheep.calls if n == "deploy"] == [home["space"]]
+    cli = next(p for p in again["pages"] if p["name"] == "cli")
+    assert (cli["url"], cli["space"]) == (home["url"], home["space"])
 
 
 def test_what_stops_a_publish(checkout, tmp_path):

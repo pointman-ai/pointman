@@ -422,6 +422,11 @@ rather than Markdown on GitHub (James, thread 868 [1922]; the apps' side is loup
   `docs/dev/tools/build.py`, and stages, uploads and deploys only the pages whose HTML changed, as
   the owner, through the extension that holds their sign-in. A page's footer dates it by its
   file's last commit, so an unchanged page is the same bytes.
+- **Each page in its own space:** a page that has a space (in `docs/dev/tools/spaces.json`, its home,
+  or the one core last recorded) gets a new version of that space, by its uuid. Only a page never
+  published gets a new space, at `message-board-<name>`. Deploying by slug alone makes a second space
+  beside the first, with a suffix (`message-board-cli-600b`, 5 October), so a page core has anywhere but
+  its home goes back there at the next publish, changed or not.
 - **Every page:** `build.py` builds every Markdown page in `docs/dev` (not only its first ten), links
   each to the others' published pages (new ones too, by where they'll be), and lists them in
   `pages.json` with the title, emoji and line each space shows.

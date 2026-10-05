@@ -65,7 +65,10 @@ class DocsPublisher:
         try:
             commit = self._checkout(str(params.get("commit") or "main"), work / "src")
             built, urls = self._build(work, known)
-            changed = [b for b in built if (known.get(b["name"]) or {}).get("sha") != b["sha"]]
+            # a page goes up again when it changed, or when core has it somewhere other than its home
+            # (spaces.json's space for it), so its own space gets the newest version
+            changed = [b for b in built if (known.get(b["name"]) or {}).get("sha") != b["sha"]
+                       or ((known.get(b["name"]) or {}).get("url") or b["url"]) != b["url"]]
             if changed:
                 staged = self._stage(person, changed, f"Message Board docs at {commit[:7]}")
                 for b in changed:
@@ -90,10 +93,10 @@ class DocsPublisher:
         src = work / "src"
         spaces_file = src / "docs" / "dev" / "tools" / "spaces.json"
         spaces = json.loads(spaces_file.read_text(encoding="utf-8")) if spaces_file.exists() else {}
-        urls = {n: {"url": v["url"], "space": v.get("space")} for n, v in spaces.items() if isinstance(v, dict)}
-        for n, v in known.items():
-            if (v or {}).get("url"):
-                urls[n] = {"url": v["url"], "space": v.get("space")}
+        # where each page lives: where core last had it published, except that spaces.json, the repo's
+        # own list of the pages' spaces, is the home of the pages it names
+        urls = {n: {"url": v["url"], "space": v.get("space")} for n, v in known.items() if (v or {}).get("url")}
+        urls.update({n: {"url": v["url"], "space": v.get("space")} for n, v in spaces.items() if isinstance(v, dict)})
         (work / "urls.json").write_text(json.dumps(urls), encoding="utf-8")
         prefix = _prefix(urls)
         out = work / "out"
@@ -156,12 +159,16 @@ class DocsPublisher:
         return staged
 
     def _deploy(self, person: str, page: dict, staged_sha: str, commit: str, urls: dict) -> dict:
-        url = page.get("url") or ""
-        slug = url.rstrip("/").rsplit("/", 1)[-1] if url else f"message-board-{page['name']}"
-        return self._tool(person, "deploy", {
-            "title": page["title"], "slug": slug, "emoji": page.get("emoji") or "📄",
-            "description": page.get("description") or "", "files": [{"path": "index.html", "staged_sha": staged_sha}],
-            "version_name": f"{commit[:7]}"})
+        """A new version of the page's own space (its uuid; deploy without one makes another space, with
+        a suffixed slug), or a new space at the slug a page not published yet will have."""
+        args = {"title": page["title"], "emoji": page.get("emoji") or "📄", "description": page.get("description") or "",
+                "files": [{"path": "index.html", "staged_sha": staged_sha}], "version_name": f"{commit[:7]}"}
+        if page.get("space"):
+            args["uuid"] = page["space"]
+        else:
+            url = page.get("url") or ""
+            args["slug"] = url.rstrip("/").rsplit("/", 1)[-1] if url else f"message-board-{page['name']}"
+        return self._tool(person, "deploy", args)
 
 
 def _prefix(urls: dict) -> str:
