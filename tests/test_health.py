@@ -324,3 +324,40 @@ def test_the_node_remembers_whose_sign_ins_it_used(tmp_path):
     mi._seen("sheep", "ana")
     mi._seen("sheep", "james")
     assert mi.people("sheep") == ["ana", "james"] and mi.people("other") == []
+
+
+def test_only_the_node_can_tell_its_behind_core(tmp_path):
+    """MB-98: core knows only its own commit, so it read a newer node as outdated. The node asks its checkout."""
+    import subprocess
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True,
+                              text=True).stdout.strip()
+    git("init", "-q")
+    shas = []
+    for n in range(3):
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", f"c{n}")
+        shas.append(git("rev-parse", "HEAD"))
+    old, mine, newer = shas
+    git("checkout", "-q", "--detach", mine)
+    assert health.behind(old, mine, str(tmp_path)) is False          # core is older: the node is ahead
+    assert health.behind(mine, mine, str(tmp_path)) is False         # level
+    assert health.behind(newer, mine, str(tmp_path)) is True         # core has moved on
+    assert health.behind("f" * 40, mine, str(tmp_path)) is True      # a commit this checkout has never seen
+    assert health.behind(newer, mine, None) is None and health.behind("--help", mine, str(tmp_path)) is None
+
+
+def test_core_says_its_commit_and_the_node_judges_itself_at_once(node, monkeypatch):
+    core = "b" * 40
+    node.board.report_health = lambda machine, parts: node.board.reports.append(parts) or {"commit": core}
+    monkeypatch.setattr(health, "behind", lambda core, mine, checkout: True)
+    node.report()
+    # the first report knew nothing of core's commit; the answer told it, so it reported again straight away
+    first, again = (by_id(r)["node"] for r in node.board.reports)
+    assert first["needs"] == [] and first["latest"] is None
+    assert again["latest"] == core and again["needs"] == ["update"] and "doesn't have" in again["why"]
+    node.report()                                  # the same commit: one report, already judged
+    assert len(node.board.reports) == 3 and by_id(node.board.reports[2])["node"]["needs"] == ["update"]
+    monkeypatch.setattr(health, "behind", lambda core, mine, checkout: False)
+    node.report()
+    assert by_id(node.board.reports[3])["node"]["needs"] == [] and by_id(node.board.reports[3])["node"]["latest"] is None

@@ -59,10 +59,10 @@ def part(pid: str, kind: str, *, name: str | None = None, parent: str | None = N
 
 
 def node_commit() -> str | None:
-    """The commit this node was installed from, which core compares with the commit it runs. Until
-    builds are stamped with it (MB-53), it's the HEAD of the checkout `uv tool install` was given
-    (its direct_url.json), read once when the node starts."""
-    global _COMMIT
+    """The commit this node was installed from. Until builds are stamped with it (MB-53), it's the
+    HEAD of the checkout `uv tool install` was given (its direct_url.json), read once when the node
+    starts."""
+    global _COMMIT, _CHECKOUT
     if _COMMIT is None:
         _COMMIT = ""
         try:
@@ -70,14 +70,32 @@ def node_commit() -> str | None:
             url = json.loads(distribution("message-board").read_text("direct_url.json") or "{}").get("url", "")
             if url.startswith("file://"):
                 r = _run(["git", "-C", url[7:], "rev-parse", "HEAD"], timeout=10)
-                if r.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", r.stdout.strip()):
-                    _COMMIT = r.stdout.strip()
+                if r.returncode == 0 and COMMIT.fullmatch(r.stdout.strip()):
+                    _COMMIT, _CHECKOUT = r.stdout.strip(), url[7:]
         except Exception:  # noqa: BLE001 - not installed from a checkout: no commit to say
             pass
     return _COMMIT or None
 
 
+def behind(core: str, mine: str, checkout: str | None) -> bool | None:
+    """Whether this node is behind the commit core runs (MB-98). Only the node can tell, in its
+    checkout: core knows just its own commit, so it read every other commit as older, even a newer
+    one. Level or ahead when core's commit is in this node's history; behind when it isn't, or when
+    the checkout doesn't know it (the node is older than it). None: no checkout to ask."""
+    if not checkout or not COMMIT.fullmatch(core) or not COMMIT.fullmatch(mine):
+        return None
+    if core == mine:
+        return False
+    try:
+        r = _run(["git", "-C", checkout, "merge-base", "--is-ancestor", core, mine], timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.returncode != 0
+
+
+COMMIT = re.compile(r"[0-9a-f]{40}")
 _COMMIT: str | None = None
+_CHECKOUT: str | None = None
 
 
 def newer(a: str | None, b: str | None) -> bool:
@@ -216,14 +234,13 @@ class Health:
         self.now = threading.Event()             # "check now" (a health.check job, or after a fix)
         self._lock = threading.Lock()            # one check at a time
         self._unheard = False                    # core said it doesn't take reports (yet)
+        self.core_commit: str | None = None      # what core runs, from its answer to the last report
 
     # ------------------------------------------------------------ checking
 
     def check(self) -> list[dict]:
         with self._lock:
-            commit = node_commit()
-            parts = [part("node", "node", name="node", version=commit,
-                          why=None if commit else f"can't tell which commit it runs ({__version__})")]
+            parts = [self.node_part()]
             for name in CLIENTS:
                 try:
                     parts += self.client_parts(name)
@@ -234,11 +251,27 @@ class Health:
             parts += self.mcp_parts()
             return parts
 
+    def node_part(self) -> dict:
+        commit = node_commit()
+        if not commit:
+            return part("node", "node", name="node", why=f"can't tell which commit it runs ({__version__})")
+        core = self.core_commit
+        if core and behind(core, commit, _CHECKOUT):
+            return part("node", "node", name="node", version=commit, latest=core, needs=["update"],
+                        why=f"core runs {core[:7]}, which this node's {commit[:7]} doesn't have")
+        return part("node", "node", name="node", version=commit)
+
     def report(self) -> list[dict]:
         parts = self.check()
         try:
-            self.client.report_health(self.machine, parts)
+            got = self.client.report_health(self.machine, parts)
             self._unheard = False
+            core = got.get("commit") if isinstance(got, dict) else None
+            if isinstance(core, str) and COMMIT.fullmatch(core) and core != self.core_commit:
+                # learnt only from the answer: say again at once, with the node judged against it
+                self.core_commit = core
+                parts = [self.node_part(), *parts[1:]]
+                self.client.report_health(self.machine, parts)
         except ServerError as e:
             if "404" in str(e) or "405" in str(e):
                 if not self._unheard:
