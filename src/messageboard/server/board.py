@@ -53,6 +53,20 @@ def members(conn) -> list[sqlite3.Row]:
 
 
 LIVE_SECONDS = 600       # seen this recently: a session is using the board now
+SHORT_ACTIVITY = 60
+
+
+def short_activity(text: str | None, limit: int = SHORT_ACTIVITY) -> str | None:
+    """What a run is doing, as a face or a status line shows it: its first line, at most `limit`
+    characters, cut at a word. The node reports a run's latest text as its activity, and that can be the
+    agent's own reasoning (James, thread 1018 [2848]); run history keeps it whole."""
+    if not text:
+        return text
+    line = " ".join(text.strip().splitlines()[0].split()) if text.strip() else ""
+    if len(line) <= limit:
+        return line
+    cut = line[:limit - 1].rsplit(" ", 1)[0] if " " in line[:limit - 1] else line[:limit - 1]
+    return cut.rstrip(" ,;:(") + "…"
 
 
 UNUSED_DAYS = 1         # an agent added by hand gets this long to first use the board before it's unlisted
@@ -180,14 +194,14 @@ def present(conn, thread_id: int) -> list[dict]:
     for r in conn.execute("""SELECT r.member_id, r.activity, m.handle, m.name FROM agent_runs r
                              JOIN members m ON m.id = r.member_id
                              WHERE r.thread_id = ? AND r.status IN ('running', 'cancelling')""", (thread_id,)):
-        out[r["member_id"]] = row(r, "active", r["activity"] or "working", now, working=True)
+        out[r["member_id"]] = row(r, "active", short_activity(r["activity"]) or "working", now, working=True)
     recent = conn.execute("""SELECT p.member_id, p.seen_at, p.doing, m.handle, m.name, m.kind FROM thread_presence p
                              JOIN members m ON m.id = p.member_id
                              WHERE p.thread_id = ? AND p.seen_at > ? ORDER BY p.seen_at DESC""",
                           (thread_id, now - 3600)).fetchall()
     for r in recent:
         if r["member_id"] not in out and r["kind"] == "agent" and r["seen_at"] > now - PRESENCE_SECONDS:
-            out[r["member_id"]] = row(r, "active", r["doing"], r["seen_at"])
+            out[r["member_id"]] = row(r, "active", short_activity(r["doing"]), r["seen_at"])
     # watching: in the thread, session still open, nothing done here lately
     inside = {r["member_id"] for r in recent} | {r[0] for r in conn.execute(
         "SELECT DISTINCT author_id FROM messages WHERE (id = ? OR thread_id = ?) AND deleted = 0", (thread_id, thread_id))}

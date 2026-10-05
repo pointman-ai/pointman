@@ -197,3 +197,18 @@ def test_a_stuck_or_offline_run_is_in_its_wakers_needs_you(env):
     assert needs() == [("offline", f"post_{root}")]
     conn.execute("UPDATE agent_runs SET status = 'done', finished_at = ? WHERE id = ?", (db.now(), rid))
     assert needs() == []
+
+
+def test_a_line_shows_a_short_activity_not_an_agents_reasoning(env):
+    """James, thread 1018 [2848]: the node reports a run's latest text as its activity, which can be the
+    agent's reasoning. Faces and status lines show its first line, at most 60 characters."""
+    c, james, conn, ids, root = setup(env)
+    long = ("James's post ([2848], \"weird ui here\") is addressed to loupe and is about the Mac app's UI, "
+            "which is loupe's area.\nThere's nothing for me in it.")
+    run(conn, ids["scene"], root, activity=long)
+    line = thread(c, james, root)[0]
+    assert line["doing"].endswith("…") and len(line["doing"]) <= 60 and "\n" not in line["doing"]
+    face = c.get(f"/v1/workspaces/ws_1/threads/thr_{root}", headers=james).json()["present"][0]
+    assert face["doing"] == line["doing"]
+    assert board.short_activity("Running xcodebuild test") == "Running xcodebuild test"
+

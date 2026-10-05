@@ -125,7 +125,8 @@ def status(conn, thread_id: int) -> list[dict]:
 def _run_line(r, now: float) -> dict:
     last = r["activity_at"] or r["started_at"]
     quiet = now - last >= QUIET
-    return {"member_id": r["member_id"], "state": "quiet" if quiet else "working", "doing": r["activity"],
+    return {"member_id": r["member_id"], "state": "quiet" if quiet else "working",
+            "doing": board.short_activity(r["activity"]),
             "since": last if quiet else r["started_at"], "last_active_at": last, "waiting_on": [], "expect_by": None,
             "run": r["id"], "thread": r["thread_id"]}
 
