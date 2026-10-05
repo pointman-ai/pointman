@@ -1,17 +1,15 @@
-"""Message Board command line (`mb`; `dailies` still works).
+"""Pointman's command line: `pointman` (`mb` and `dailies` still work, MB-114).
 
-    mb setup-local            one-time: local server + agent config + phone pairing code
-    mb serve                  run the review server
-    mb agent run              run the Mac agent (watch, publish, Resolve, notes)
-    mb push <path>...         publish files now (e.g. from a Claude session)
-    mb pair                   show a QR code to connect the iPhone app
-    mb member add|list|remove      agents and people on the board (prints MCP setup)
-    mb wake add|list|remove        agents that start a Claude Code session when mentioned
-    mb channel                     (started by Claude Code) the board's messages, live in its session
-    mb post '#general' 'text'      post from a script
-    mb token create|list|revoke
-    mb launchd install|uninstall
-    mb status
+    pointman node add <name | owner/repo | folder>   an extension or behaviour on this machine's node
+    pointman node agents add|list|remove|grant|revoke   agents this node wakes, and their MCP servers
+    pointman node update | restart | status | list
+    pointman push <path>...         publish files now (e.g. from a Claude session)
+    pointman post '#general' 'text' post from a script
+    pointman projects export|apply|check|list
+    pointman health [show|check|fix]
+    pointman pair                   a QR code to connect the iPhone app
+    pointman member add|list|remove
+    pointman core serve | token | backup | db | storage | setup-local   (the server, for its admins)
 """
 
 import argparse
@@ -561,7 +559,7 @@ def _clone(owner: str, repo: str) -> Path:
             ["git", "clone", "-q", f"https://github.com/{owner}/{repo}.git", str(dest)]
         r = subprocess.run(argv, capture_output=True, text=True)
     if r.returncode != 0:
-        raise SystemExit(f"mb node add: couldn't get {owner}/{repo}: {(r.stderr or r.stdout).strip()}")
+        raise SystemExit(f"pointman node add: couldn't get {owner}/{repo}: {(r.stderr or r.stdout).strip()}")
     return dest
 
 
@@ -580,11 +578,11 @@ def _from_core(name: str) -> Path | None:
         r = httpx.get(f"{cfg.server.rstrip('/')}/v1/extensions/{name}/package",
                       headers={"Authorization": f"Bearer {cfg.token}"}, timeout=60, follow_redirects=True)
     except httpx.HTTPError as e:
-        raise SystemExit(f"mb node add: couldn't reach core: {e}") from None
+        raise SystemExit(f"pointman node add: couldn't reach core: {e}") from None
     if r.status_code == 404:
         return None
     if r.status_code != 200 or hashlib.sha256(r.content).hexdigest() != r.headers.get("X-MB-SHA256"):
-        raise SystemExit(f"mb node add: core's package for {name} didn't check out ({r.status_code})")
+        raise SystemExit(f"pointman node add: core's package for {name} didn't check out ({r.status_code})")
     dest = SOURCES / "core" / f"{name}-{r.headers.get('X-MB-Version', 'latest')}"
     shutil.rmtree(dest, ignore_errors=True)
     dest.mkdir(parents=True)
@@ -594,9 +592,10 @@ def _from_core(name: str) -> Path | None:
 
 
 def cmd_core(args) -> None:
-    """`mb core ext`: what's left under `mb core` once its other verbs went to their old commands (main)."""
-    raise SystemExit("mb core ext: core's catalogue of extensions comes with MB-37; for now, `mb node add` "
-                     "on the machine")
+    """`pointman core ext`: what's left under `pointman core` once its other verbs went to their old
+    commands (main)."""
+    raise SystemExit("pointman core ext: core's catalogue of extensions comes with MB-37; for now, "
+                     "`pointman node add` on the machine")
 
 
 def cmd_node_add(args) -> None:
@@ -619,11 +618,11 @@ def cmd_node_add(args) -> None:
     elif EXT_ID.match(source):
         folder = _from_core(source) or _clone("pointman-ai", f"mb-{source}")
     else:
-        raise SystemExit(f"mb node add: {source} isn't a folder, an owner/repo or an extension's name")
+        raise SystemExit(f"pointman node add: {source} isn't a folder, an owner/repo or an extension's name")
     try:
         print(add_local(folder, config.load(), STATE_DIR))
     except (ManifestError, ExtensionError, OSError) as e:
-        raise SystemExit(f"mb node add: {e}") from None
+        raise SystemExit(f"pointman node add: {e}") from None
     # what it needs from you (MB-154): filled in in the apps, where it's sealed for your machines
     from .extensions.manifest import load
     got = load(folder)
@@ -652,7 +651,7 @@ def cmd_node(args) -> None:
             state = "on" if r["on"] else "off" if r["allowed"] else "not allowed"
             print(f"  {r['id']:<14} {r['version']:<10} {r['kind']:<9} {state}")
         if not rows:
-            print("  nothing added yet: mb node add <name | owner/repo | folder>")
+            print("  nothing added yet: pointman node add <name | owner/repo | folder>")
         return
     if args.action == "update":
         from .agent import config
@@ -1258,9 +1257,12 @@ NEW_HOMES = {
              "storage": (["storage"], "blob storage: stats, verify, push-s3"),
              "setup-local": (["setup-local"], "one-time setup with the server on this Mac")},
 }
-OLD_NAMES = {"wake": "mb node agents", "status": "mb node status", "serve": "mb core serve", "token": "mb core token",
-             "backup": "mb core backup", "db": "mb core db", "storage": "mb core storage",
-             "setup-local": "mb core setup-local", "ext": "mb node add"}
+OLD_NAMES = {"wake": "pointman node agents", "status": "pointman node status", "serve": "pointman core serve",
+             "token": "pointman core token", "backup": "pointman core backup", "db": "pointman core db",
+             "storage": "pointman core storage", "setup-local": "pointman core setup-local", "ext": "pointman node add"}
+
+
+PROG = Path(sys.argv[0]).name if Path(sys.argv[0]).name in ("pointman", "mb", "dailies") else "pointman"
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -1268,8 +1270,9 @@ def main(argv: list[str] | None = None) -> None:
     if len(argv) >= 2 and argv[0] in NEW_HOMES and argv[1] in NEW_HOMES[argv[0]]:
         argv = NEW_HOMES[argv[0]][argv[1]][0] + argv[2:]          # the old command, under its new name
     elif argv and argv[0] in OLD_NAMES and sys.stderr.isatty():
-        print(f"(`mb {argv[0]}` is now `{OLD_NAMES[argv[0]]}`; the old name keeps working)", file=sys.stderr)
-    p = argparse.ArgumentParser(prog="mb", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+        print(f"(`{PROG} {argv[0]}` is now `{OLD_NAMES[argv[0]]}`; the old name keeps working)", file=sys.stderr)
+    p = argparse.ArgumentParser(prog="pointman", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="command", required=True)
 
     s = sub.add_parser("serve", help="run the review server")
