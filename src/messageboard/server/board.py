@@ -55,6 +55,27 @@ def members(conn) -> list[sqlite3.Row]:
 LIVE_SECONDS = 600       # seen this recently: a session is using the board now
 
 
+UNUSED_DAYS = 1         # an agent added by hand gets this long to first use the board before it's unlisted
+
+
+def unlisted(conn) -> set[int]:
+    """Agents the lists leave out (MB-82, James in thread 2484 [2585]): ones that have never posted
+    and that nothing would answer for, with no run going. That's a session that isn't open (benches and
+    tests leave many), or an agent added more than a day ago that the Mac doesn't wake and that has never
+    used the board. Agents spawned with /spawn are always listed until /despawn. Their rows stay (a
+    mention or a profile still finds them), and one is listed again once it posts or its session opens."""
+    open_ = ",".join("?" * len(sessions.OPEN))
+    return {r[0] for r in conn.execute(f"""
+        SELECT m.id FROM members m
+        WHERE m.kind = 'agent' AND m.despawned_at IS NULL AND m.spawned_by IS NULL
+          AND NOT EXISTS (SELECT 1 FROM messages x WHERE x.author_id = m.id)
+          AND NOT EXISTS (SELECT 1 FROM agent_runs r WHERE r.member_id = m.id
+                          AND r.status IN ('running', 'cancelling'))
+          AND CASE WHEN m.session_id IS NOT NULL THEN COALESCE(m.session_status, '') NOT IN ({open_})
+                   ELSE m.wake = 0 AND m.last_seen IS NULL AND m.created_at < ? END""",
+        (*sessions.OPEN, db.now() - UNUSED_DAYS * 86400))}
+
+
 def available_members(conn, viewer_id: int, thread_id: int | None = None,
                       channel_id: int | None = None) -> list[dict]:
     """Everyone but you and the Mac daemon, for choosing whom to @mention. Whoever posted in
@@ -85,9 +106,10 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
     in_thread = last_posts("(id = ? OR thread_id = ?)", (thread_id, thread_id)) if thread_id else {}
     in_channel = last_posts("channel_id = ?", (channel_id,)) if channel_id else {}
     anywhere = last_posts("1 = 1", ())
+    hidden = unlisted(conn)
     out = []
     for m in members(conn):
-        if m["id"] == viewer_id or m["id"] in daemons:
+        if m["id"] == viewer_id or m["id"] in daemons or m["id"] in hidden:
             continue
         if m["id"] in working:
             status = "working"

@@ -765,6 +765,38 @@ def test_behaviours_in_the_registry_reach_the_node_with_each_run(env):
         assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_request", bad
 
 
+def test_agents_that_never_posted_and_are_gone_arent_listed(env):
+    """MB-82 (James, thread 2484 [2585]): sessions that never posted and have ended (benches and tests
+    leave many), and agents nothing wakes that never did anything, drop out of who's available and the
+    member lists. A profile still finds them, and one is listed again once it posts or its session opens."""
+    from messageboard.server import admin, board, sessions
+
+    c, james = env["client"], env["james"]
+    conn = db.connect(env["data"] / "board.db")
+    jid = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    gone = sessions.create(conn, "s-gone", jid, "agent-00", "/private/var/folders/x/agent", "studio", "closed")
+    sessions.create(conn, "s-live", jid, "notes-eb", "/Users/j/notes", "studio", "idle")
+    talked = sessions.create(conn, "s-talked", jid, "agent-07", "/tmp/agent", "studio", "closed")
+    board.post(conn, channel_id(c, james, "general"), talked, "hello from a bench")
+    admin.upsert_member(conn, "ka-49")                     # added two days ago, never used the board
+    conn.execute("UPDATE members SET created_at = created_at - 2 * 86400 WHERE handle = 'ka-49'")
+    admin.upsert_member(conn, "fresh")                     # added just now: it gets a day to connect
+    admin.upsert_member(conn, "woken")
+    conn.execute("UPDATE members SET wake = 1, created_at = created_at - 2 * 86400 WHERE handle = 'woken'")
+
+    def listed():
+        available = {a["member"]["handle"] for a in c.get("/v1/workspaces/ws_1/available", headers=james).json()}
+        members = {m["handle"] for m in c.get("/api/members", headers=james).json()}
+        assert available - {"james"} <= members
+        return members
+
+    shown = listed()
+    assert {"notes-eb", "agent-07", "fresh", "woken"} <= shown and not {"agent-00", "ka-49"} & shown
+    assert c.get("/api/members/agent-00/profile", headers=james).status_code == 200
+    conn.execute("UPDATE members SET session_status = 'busy' WHERE id = ?", (gone,))   # its session opens again
+    assert "agent-00" in listed()
+
+
 def test_channels_dms_renaming_pins_and_commands(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     ch = c.post("/v1/workspaces/ws_1/channels", json={"name": "lookdev", "topic": "how things look"}, headers=james)

@@ -961,12 +961,13 @@ def test_every_open_session_with_board_access_can_be_mentioned(env):
     # ...but another token can't claim it
     out = mcp(c, {**env["editor"], "X-MB-Session": "F1"}, "tools/call", {"name": "whoami", "arguments": {}})
     assert "@editor" in out["result"]["content"][0]["text"]
-    # closed and set not to wake (like a test session): no longer offered
+    # closed and set not to wake (like a test session): no longer offered, and since it never posted,
+    # not listed at all (MB-82)
     c.patch(f"/api/runs/{run['id']}", headers=mac, json={"status": "done"})
     conn.execute("UPDATE members SET wake = 0 WHERE handle = 'message-board-56'")
     c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": []})
     got = {m["handle"]: m for m in c.get("/api/mention-candidates", headers=james).json()["members"]}
-    assert not got["message-board-56"]["active"]
+    assert "message-board-56" not in got
 
 
 def test_agents_show_in_a_thread_for_a_while_after_reading_or_working_in_it(env, monkeypatch):

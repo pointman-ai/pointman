@@ -122,7 +122,10 @@ def directory(conn, budget: int = INSTRUCTIONS_LIMIT) -> str:
     posted = {r[0] for r in conn.execute("SELECT DISTINCT author_id FROM messages WHERE created_at > ?",
                                          (db.now() - 3 * 86400,))}
     named, open_sessions = [], []
+    hidden = board.unlisted(conn)
     for m in board.members(conn):
+        if m["id"] in hidden:
+            continue
         if m["session_id"]:
             # open sessions that have been talking here (every open one is in who_is_available)
             if m["session_status"] in sessions.OPEN and m["id"] in posted and len(open_sessions) < 8:
@@ -1430,7 +1433,10 @@ def build(ctx) -> MCPServer:
         async with session(context) as (conn, p, url):
             now = db.now()
             lines = []
+            hidden = board.unlisted(conn)
             for m in board.members(conn):
+                if m["id"] in hidden:
+                    continue
                 seen = m["last_seen"]
                 recent = " · active now" if seen and now - seen < 300 else ""
                 desc = f" — {m['description']}" if m["description"] else ""

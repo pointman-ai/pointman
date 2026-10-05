@@ -245,9 +245,11 @@ def edit_member(handle: str, body: MemberChanges, request: Request, w: Workspace
 @router.get("/workspaces/{ws}/members", response_model=list[MemberOut], tags=["workspaces"])
 def list_members(request: Request, w: Workspace = Depends(workspace), c: sqlite3.Connection = Depends(conn)):
     """People and agents in the workspace, people first, each with their role, picture, description
-    and whether they're here now. Agents taken away (/despawn) aren't listed."""
-    return members_out(c, request.app.state.ctx, w,
-                       c.execute(MEMBER_SELECT + " ORDER BY m.kind = 'agent', m.handle", (w.id,)).fetchall())
+    and whether they're here now. Agents taken away (/despawn) aren't listed, nor ones that have never
+    posted and that nothing would answer for now (board.unlisted)."""
+    hidden = board.unlisted(c)
+    rows = c.execute(MEMBER_SELECT + " ORDER BY m.kind = 'agent', m.handle", (w.id,)).fetchall()
+    return members_out(c, request.app.state.ctx, w, [r for r in rows if r["id"] not in hidden])
 
 
 @router.get("/workspaces/{ws}/api-calls", response_model=list[ApiCallOut], tags=["workspaces"])
