@@ -719,6 +719,32 @@ class Seals(BaseModel):
     seals: list[Seal] = Field(min_length=1, max_length=64)
 
 
+class ExtensionSignInStart(BaseModel):
+    """Sign an extension's account in from the app (MB-216): its node starts the sign-in and gives a link."""
+    machine: str = Field(min_length=1, max_length=64, description="a machine whose node runs the extension")
+    form: str = Field(min_length=1, max_length=64, description="the credential form's id (the node's `credentials`)")
+    label: str = Field("", max_length=32, description="for a form whose item has {label}: which account")
+
+
+class ExtensionSignInOut(BaseModel):
+    id: str = Field(examples=["sgn_12"])
+    state: str = Field(description="starting | code (open `url`, then send the code) | storing | done | failed")
+    url: str | None = Field(None, description="the sign-in page, once the node has it")
+    prompt: str | None = Field(None, description="what to tell the person about the code")
+    item: str | None = Field(None, description="the vault item it stores, like rota.work")
+    version: int | None = Field(None, description="the version stored, once done")
+    error: str | None = None
+
+
+class ExtensionSignInCode(BaseModel):
+    code: str = Field(min_length=1, max_length=4096, description="what the sign-in page showed")
+
+
+class NodeSecret(BaseModel):
+    sign_in: str = Field(examples=["sgn_12"])
+    name: str = Field(min_length=1, max_length=128, description="the item the sign-in's start named")
+
+
 class SecretOut(BaseModel):
     """An item in the vault: its versions, who may use it, the machines that hold it, and every use.
     Never its value: that's sealed to machines' keys, and only a node opens it."""

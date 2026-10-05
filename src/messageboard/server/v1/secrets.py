@@ -20,12 +20,13 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query
 
-from .. import audit, board, node_binding, secret_requests, sessions, vault
+from .. import audit, board, node_binding, secret_requests, sessions, sign_ins, vault
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, thread_row
 from .health import node
-from .models import NewSecret, SealTarget, Seals, SecretLogOut, SecretMade, SecretOut, SecretVersionOut
+from .models import (NewSecret, NodeSecret, SealTarget, Seals, SecretLogOut, SecretMade, SecretOut,
+                     SecretVersionOut, ExtensionSignInCode, ExtensionSignInOut, ExtensionSignInStart)
 
 router = APIRouter()
 
@@ -234,3 +235,125 @@ def node_vault_seal(name: str, machine: str, p=Depends(node), c: sqlite3.Connect
     with core_db.transaction(c):
         vault.log(c, "run", secret=cur, member_id=p.member_id, machine=machine, detail=f"{m.group(1)}, by its node")
     return {"name": name, "secret": cur["id"], "version": cur["version"], "sealed": sealed}
+
+
+# ---------------------------------------------------------------- an extension's account, signed in (MB-216)
+
+def _sign_in_out(c: sqlite3.Connection, s) -> ExtensionSignInOut:
+    return ExtensionSignInOut(id=encode("sign_in", s["id"]), **sign_ins.state(c, s))
+
+
+def _my_sign_in(c: sqlite3.Connection, w: Workspace, p, sign_in: str):
+    s = sign_ins.row(c, decode("sign_in", sign_in))
+    if s is None or s["workspace_id"] != w.id or s["member_id"] != p.member_id:
+        raise not_found("sign-in")
+    return s
+
+
+def _sign_in_error(e: sign_ins.SignInError) -> ApiError:
+    return ApiError(e.status, {400: "invalid_request", 403: "forbidden", 409: "conflict"}[e.status], str(e))
+
+
+@router.post("/workspaces/{ws}/extensions/{ext}/sign-in", response_model=ExtensionSignInOut, status_code=201,
+             tags=["secrets"])
+def start_sign_in(ext: str, body: ExtensionSignInStart, w: Workspace = Depends(workspace), p=Depends(actor),
+                  c: sqlite3.Connection = Depends(conn)):
+    """Sign an extension's account in (MB-216): the machine's node starts the extension's sign-in. Ask
+    GET …/sign-ins/{id} until it's `code`, open `url` (on any device), then send what the page shows to
+    …/sign-ins/{id}/code. The value goes into the vault as the form's item, sealed, never shown."""
+    person_in_app(p)
+    if not c.execute("SELECT 1 FROM machine_keys WHERE approved_key IS NOT NULL").fetchone():
+        raise ApiError(409, "conflict", "no machine's key is approved yet: approve one (Machines) so the value "
+                                        "has somewhere to be sealed")
+    try:
+        with core_db.transaction(c):
+            sid = sign_ins.start(c, w.id, p.member_id, ext, body.form, body.label, sessions.clean_machine(body.machine))
+    except sign_ins.SignInError as e:
+        raise _sign_in_error(e) from None
+    return _sign_in_out(c, sign_ins.row(c, sid))
+
+
+@router.get("/workspaces/{ws}/sign-ins/{sign_in}", response_model=ExtensionSignInOut, tags=["secrets"])
+def get_sign_in(sign_in: str, w: Workspace = Depends(workspace), p=Depends(actor),
+                c: sqlite3.Connection = Depends(conn)):
+    """Where a sign-in you started is: starting, code (open `url`), storing, done or failed."""
+    return _sign_in_out(c, _my_sign_in(c, w, p, sign_in))
+
+
+@router.post("/workspaces/{ws}/sign-ins/{sign_in}/code", response_model=ExtensionSignInOut, tags=["secrets"])
+def sign_in_code(sign_in: str, body: ExtensionSignInCode, w: Workspace = Depends(workspace), p=Depends(actor),
+                 c: sqlite3.Connection = Depends(conn)):
+    """The code the sign-in page showed. Core keeps it in memory for 5 minutes, for that machine's node
+    only, which turns it into the value and stores it."""
+    person_in_app(p)
+    s = _my_sign_in(c, w, p, sign_in)
+    try:
+        with core_db.transaction(c):
+            sign_ins.give_code(c, s, body.code)
+    except sign_ins.SignInError as e:
+        raise _sign_in_error(e) from None
+    return _sign_in_out(c, sign_ins.row(c, s["id"]))
+
+
+def _node_sign_in(c: sqlite3.Connection, p, sign_in: str, machine: str | None = None):
+    """A sign-in on the machine this node's token speaks for."""
+    s = sign_ins.row(c, decode("sign_in", sign_in))
+    if s is None:
+        raise not_found("sign-in")
+    try:
+        node_binding.check(c, p, s["machine"])
+    except node_binding.Mismatch as e:
+        raise ApiError(403, "forbidden", str(e)) from None
+    if machine is not None and sessions.clean_machine(machine) != s["machine"]:
+        raise ApiError(403, "forbidden", f"that sign-in is {s['machine']}'s")
+    return s
+
+
+@router.get("/node/sign-ins/{sign_in}/code", include_in_schema=False)
+def node_sign_in_code(sign_in: str, machine: str, p=Depends(node), c: sqlite3.Connection = Depends(conn)) -> dict:
+    """The pasted code, once, to the sign-in's own node, within 5 minutes of the person sending it."""
+    s = _node_sign_in(c, p, sign_in, machine)
+    code = sign_ins.take_code(s)
+    if code is None:
+        raise not_found("code")
+    return {"code": code}
+
+
+@router.post("/node/secrets", response_model=SecretMade, status_code=201, include_in_schema=False)
+def node_store_secret(body: NodeSecret, p=Depends(node), c: sqlite3.Connection = Depends(conn)):
+    """The sign-in's one new version of its item (MB-216), made by its node while it stores the value:
+    the person's, sealed to every approved machine; the node seals it and sends the copies to PUT
+    …/node/secrets/{id}/seals."""
+    s = _node_sign_in(c, p, body.sign_in)
+    try:
+        with core_db.transaction(c):
+            sid = sign_ins.store(c, s, body.name, s["machine"])
+    except sign_ins.SignInError as e:
+        raise _sign_in_error(e) from None
+    except board.BoardError as e:
+        raise ApiError(403, "forbidden", str(e)) from None
+    v = vault.get(c, sid)
+    keys = vault.machine_keys(c, vault.machines(c, v))
+    return SecretMade(id=encode("secret", sid), item=v["item"], version=v["version"],
+                      seal_to=[SealTarget(machine=m, key=k) for m, k in sorted(keys.items())])
+
+
+@router.put("/node/secrets/{secret}/seals", include_in_schema=False)
+def node_store_seals(secret: str, body: Seals, p=Depends(node), c: sqlite3.Connection = Depends(conn)) -> dict:
+    """The sealed copies of a sign-in's version, from its node: kept, and the version goes live. Once."""
+    sid = decode("secret", secret)
+    s = sign_ins.made_by(c, sid)
+    v = vault.get(c, sid)
+    if s is None or v is None:
+        raise not_found("secret")
+    _node_sign_in(c, p, encode("sign_in", s["id"]))
+    if v["status"] != "reading":
+        raise ApiError(409, "conflict", "it's sealed already")
+    try:
+        with core_db.transaction(c):
+            vault.ready(c, sid, {x.machine: x.sealed for x in body.seals}, {"kind": "value", "name": v["item"]})
+            vault.log(c, "stored", secret=vault.get(c, sid), member_id=s["member_id"], machine=s["machine"],
+                      detail=f"sealed by {s['machine']}'s node, signed in (sgn_{s['id']})")
+    except board.BoardError as e:
+        raise ApiError(400, "invalid_request", str(e)) from None
+    return {"item": v["item"], "version": v["version"]}
