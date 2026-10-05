@@ -146,8 +146,8 @@ def node_vault(machine: str, prefix: str, p=Depends(node), c: sqlite3.Connection
 
 @router.get("/node/vault/{name}", include_in_schema=False)
 def node_vault_seal(name: str, machine: str, p=Depends(node), c: sqlite3.Connection = Depends(conn)) -> dict:
-    """This machine's seal of an extension's item, newest version: only the node's key opens it. Each
-    open is in the item's log."""
+    """This machine's seal of an extension's item, newest version: only the node's key opens it, with the
+    version's `secret` id (the seal is bound to it). Each open is in the item's log."""
     m = EXTENSION_ITEM.match(name)
     if m is None:
         raise ApiError(400, "invalid_request", "name: an extension's item, <extension>.<label> (like rota.work)")
@@ -160,4 +160,4 @@ def node_vault_seal(name: str, machine: str, p=Depends(node), c: sqlite3.Connect
         raise not_found("secret")
     with core_db.transaction(c):
         vault.log(c, "run", secret=cur, member_id=p.member_id, machine=machine, detail=f"{m.group(1)}, by its node")
-    return {"name": name, "version": cur["version"], "sealed": sealed}
+    return {"name": name, "secret": cur["id"], "version": cur["version"], "sealed": sealed}
