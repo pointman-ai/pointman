@@ -228,6 +228,12 @@ final class MacAppTests: XCTestCase {
         XCTAssertFalse(nav.handle(URL(string: "https://example.com")!))
         XCTAssertTrue(nav.handle(URL(string: "messageboard://member/Shipwright")!))     // a profile, beside the thread
         XCTAssertEqual(nav.detailPath.last, .profile("shipwright"))
+        // pointman:// as core will write them (MB-119); the old schemes keep working
+        XCTAssertTrue(nav.handle(URL(string: "pointman://thread/41")!))
+        XCTAssertEqual(nav.thread, 41)
+        XCTAssertTrue(nav.handle(URL(string: "dailies://thread/42")!))
+        XCTAssertEqual(nav.thread, 42)
+        XCTAssertNotNil(AppModel.parsePairing("pointman://pair?url=https://board.aurelio.ai&code=abc"))
     }
 
     func testMentionPickerKeys() {

@@ -249,7 +249,7 @@ final class AppModel {
     /// dailies://pair?url=…&code=… (Settings › Pair a device) or …&token=… (`mb pair`), else nil.
     static func parsePairing(_ link: String) -> PairingLink? {
         guard let comps = URLComponents(string: link.trimmingCharacters(in: .whitespacesAndNewlines)),
-              comps.scheme == "dailies" || comps.scheme == "messageboard", comps.host == "pair" else { return nil }
+              Self.schemes.contains(comps.scheme ?? ""), comps.host == "pair" else { return nil }
         let q = Dictionary((comps.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
         guard let s = q["url"], let url = URL(string: s) else { return nil }
         let token = q["token"].flatMap { $0.isEmpty ? nil : $0 }, code = q["code"].flatMap { $0.isEmpty ? nil : $0 }
@@ -500,9 +500,13 @@ final class AppModel {
         }
     }
 
+    /// The board's own links: pointman:// as core will write them (MB-119), and messageboard:// and
+    /// dailies:// as older posts have them.
+    static let schemes: Set<String> = ["pointman", "messageboard", "dailies"]
+
     /// messageboard://asset/12?v=34&t=81.5, messageboard://channel/3, messageboard://thread/40
     static func route(for url: URL) -> Route? {
-        guard url.scheme == "messageboard" || url.scheme == "dailies" else { return nil }
+        guard Self.schemes.contains(url.scheme ?? "") else { return nil }
         if url.host == "member", !url.lastPathComponent.isEmpty, url.lastPathComponent != "/" {
             return .profile(url.lastPathComponent.lowercased())      // messageboard://member/shipwright
         }

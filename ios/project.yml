@@ -65,7 +65,7 @@ targets:
         NSCameraUsageDescription: Scan the pairing QR code that `mb pair` shows on your Mac.
         CFBundleURLTypes:
           - CFBundleURLName: ai.aurelio.dailies
-            CFBundleURLSchemes: [messageboard, dailies]
+            CFBundleURLSchemes: [pointman, messageboard, dailies]
         UIBackgroundModes: [fetch, audio]
         BGTaskSchedulerPermittedIdentifiers: [ai.aurelio.dailies.refresh]
         ITSAppUsesNonExemptEncryption: false

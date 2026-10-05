@@ -25,6 +25,7 @@
 			<string>ai.aurelio.messageboard.mac</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
+				<string>pointman</string>
 				<string>messageboard</string>
 				<string>dailies</string>
 			</array>

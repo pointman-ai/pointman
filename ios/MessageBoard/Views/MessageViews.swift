@@ -74,7 +74,7 @@ struct MessageText: View {
         return out
     }
 
-    private static let assetLink = try! NSRegularExpression(pattern: #"(?<![(<])messageboard://asset/(\d+)(\?[^\s)\]]*)?"#)
+    private static let assetLink = try! NSRegularExpression(pattern: #"(?<![(<])(?:messageboard|pointman)://asset/(\d+)(\?[^\s)\]]*)?"#)
 
     /// Bare file links become short tappable ones: "↗ city_full.png at 1:21" (the file itself is attached below).
     static func linkify(_ text: String, titles: [Int: String]) -> String {
