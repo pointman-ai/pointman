@@ -24,13 +24,19 @@ struct PaneBackdrop: View {
         case .sky:
             SkyBackground()
         case .scene:
-            ZStack {
-                SkyBackground()
-                BackdropScene(theme: look.resolved(scheme))
-                    .blur(radius: 26, opaque: true)
-                    .opacity(scheme == .dark ? 0.55 : 0.45)
-                // a veil, so rows read as well as on the plain sky
-                (scheme == .dark ? Color.black.opacity(0.22) : Color.white.opacity(0.35))
+            // the sky, with the scene's horizon (its ridges, sun or lights) along the bottom of the
+            // pane, softly blurred and fading up into the sky, so the rows above stay on the plain sky
+            GeometryReader { geo in
+                ZStack(alignment: .bottom) {
+                    SkyBackground()
+                    BackdropScene(theme: look.resolved(scheme))
+                        .frame(width: geo.size.width, height: max(geo.size.height * 0.55, 260))
+                        .blur(radius: 6)
+                        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.7), location: 0.45),
+                                                     .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom))
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
+                .clipped()
             }
             .accessibilityHidden(true)
         }
