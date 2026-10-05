@@ -95,6 +95,8 @@ struct NewThreadSheet: View {
             titleFocused = true
             if channelId == nil { channelId = model.channels.first { !$0.isDM }?.id }
         }
+        .keepsDraft($title, place: "new-thread-title")
+        .keepsDraft($text, place: "new-thread-text")
     }
 
     private func post() async {
@@ -106,6 +108,8 @@ struct NewThreadSheet: View {
             let atts = pending.compactMap { $0.result }.map { ($0.id, Optional($0.versionId)) }
             let t = try await api.startThread(in: channelId, title: title.trimmingCharacters(in: .whitespacesAndNewlines),
                                               body: text.trimmingCharacters(in: .whitespacesAndNewlines), attachments: atts)
+            title = ""                                        // posted: its drafts go
+            text = ""
             await model.refreshBoard()
             dismiss()
             nav.sidebar = .channel(channelId)

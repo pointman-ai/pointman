@@ -52,6 +52,7 @@ struct ProjectItemView: View {
             }
         }
         .refreshable { await load() }
+        .keepsDraft($text, place: "item-\(id)")             // the first comment, before its thread exists
     }
 
     // MARK: the card

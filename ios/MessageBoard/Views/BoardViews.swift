@@ -643,6 +643,7 @@ struct ThreadView: View {
             Text("It can't be undone.")
         }
         .task { Perf.start("thread"); showCached(); await load() }
+        .keepsDraft($text, place: "thread-\(threadId)")      // what you were writing, back when you return (649 [2420])
         // only while on screen: loading marks it read, which a covered thread mustn't do
         .onChange(of: thread.map { model.channelRevs[$0.channelId] }) { _, _ in if onScreen { Task { await load() } } }
         .onChange(of: model.arrived[threadId]) { _, arrived in      // shown at once; the reload fills in the rest
@@ -978,6 +979,8 @@ struct NewThreadSheet: View {
                 for item in items { Uploader.start(item, api: api, into: $pending) }
             }
             .onAppear { titleFocused = true }
+            .keepsDraft($title, place: "new-thread-title")
+            .keepsDraft($text, place: "new-thread-text")
             .onChange(of: title) { _, _ in error = nil }
             .onChange(of: text) { _, _ in error = nil }
         }
@@ -992,6 +995,8 @@ struct NewThreadSheet: View {
             let atts = pending.compactMap { $0.result }.map { ($0.id, Optional($0.versionId)) }
             let t = try await api.startThread(in: channelId, title: title.trimmingCharacters(in: .whitespacesAndNewlines),
                                               body: text.trimmingCharacters(in: .whitespacesAndNewlines), attachments: atts)
+            title = ""                                        // posted: its drafts go
+            text = ""
             await model.refreshBoard()
             dismiss()
             model.open(.thread(t.id), in: .board)
