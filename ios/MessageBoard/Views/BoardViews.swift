@@ -424,9 +424,9 @@ struct ThreadRow: View {
     private var line: String {
         if let last = thread.lastPost {
             let who = last.author == model.me?.handle ? "You" : last.authorName
-            return "\(who): \(GitHubLinks.shorten(last.body))"
+            return "\(who): \(PostLinks.shorten(last.body))"
         }
-        return GitHubLinks.shorten(thread.preview)
+        return PostLinks.shorten(thread.preview)
     }
 
     /// The face beside that line is whoever wrote it: the last poster, else who started the thread.

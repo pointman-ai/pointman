@@ -167,14 +167,16 @@ def workspace_extensions(request: Request, c: sqlite3.Connection, w: Workspace, 
         else:
             state = "available" if not running else \
                 "needs_sign_in" if sign_in and not running & set(sign_in.machines) else "ready"
+        detail = {"server": m.mcp.url} if m.mcp else {}
+        if m.links:                         # its links in posts, drawn as pills where it runs (649 [3299])
+            detail["links"] = [x.model_dump() for x in m.links]
         out.append(WorkspaceExtensionOut(
             **extension_out(m, source).model_dump(), runs_in=runs_in(m), adds=adds(m), state=state, sign_in=sign_in,
             nodes=nodes,
             could_add=sorted({h for h, ids in detected.items() if i in ids} - running - {None}),
             agents=agents.get(i, []) if m.behavior is not None else [],
             outputs=sorted({str(o) for cmd in m.commands for o in cmd.outputs}),
-            files=[ExtensionFilesOut(**f.model_dump()) for f in m.files],
-            detail={"server": m.mcp.url} if m.mcp else {}))
+            files=[ExtensionFilesOut(**f.model_dump()) for f in m.files], detail=detail))
     services = registry.services if registry is not None else {}
     for i, m in services.items():
         if i != "github":

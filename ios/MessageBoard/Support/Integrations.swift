@@ -179,19 +179,24 @@ enum Integrations {
 
     /// A symbol for a known integration, else one for its kind.
     static func icon(_ i: BoardV1.Integration) -> String {
-        switch i.id {
+        if let known = icon(id: i.id) { return known }
+        switch i.kind {
+        case "service": return "link"
+        case "login": return "person.badge.key"
+        case "mcp": return "server.rack"
+        default: return "puzzlepiece.extension"
+        }
+    }
+
+    /// A symbol for an integration the apps know (also its links' pills: ExtensionLinks).
+    static func icon(id: String) -> String? {
+        switch id {
         case "blender": return "cube"
         case "resolve": return "film"
         case "github": return "chevron.left.forwardslash.chevron.right"
         case "spacesheep": return "doc.richtext"
         case "claude-design", "claude_design", "design": return "paintpalette"
-        default:
-            switch i.kind {
-            case "service": return "link"
-            case "login": return "person.badge.key"
-            case "mcp": return "server.rack"
-            default: return "puzzlepiece.extension"
-            }
+        default: return nil
         }
     }
 }

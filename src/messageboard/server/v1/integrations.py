@@ -124,6 +124,8 @@ def _old(e, ws: str) -> IntegrationOut:
                   "commands": [c.kind for c in e.commands]}
         if e.source is not None:
             detail["source"] = e.source
+        if "links" in e.detail:
+            detail["links"] = e.detail["links"]
         if kind == "mcp":
             detail.update(server=e.detail["server"], sign_in=f"/v1/workspaces/{ws}/integrations/{e.id}/sign-in")
     return IntegrationOut(id=e.id, kind=kind, name=e.name, summary=e.summary or "", state=state, nodes=nodes,

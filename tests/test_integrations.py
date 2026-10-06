@@ -27,8 +27,12 @@ def test_the_list(env, monkeypatch):  # noqa: F811
     assert gh["runs_in"] == "core" and gh["state"] == "needs_sign_in"
     assert gh["sign_in"] == {"per": "workspace", "signed_in": False, "machines": []} and gh["adds"] == ["links"]
     sheep = first["spacesheep"]
-    assert sheep["runs_in"] == "node" and sheep["detail"] == {"server": "https://mcp.spacesheep.dev/mcp"}
-    assert sheep["sign_in"] == {"per": "person", "signed_in": False, "machines": []} and sheep["adds"] == ["mcp"]
+    # its page links, for the apps' pills (649 [3299])
+    assert sheep["runs_in"] == "node" and sheep["detail"] == {
+        "server": "https://mcp.spacesheep.dev/mcp",
+        "links": [{"kind": "page", "match": "https://spacesheep.dev/@{owner}/{space}", "show": ["title"]}]}
+    assert sheep["sign_in"] == {"per": "person", "signed_in": False, "machines": []} and sheep["adds"] == ["mcp", "links"]
+    assert "links" not in blender["detail"]
 
     # a Python node: Blender, Spacesheep with nobody signed in, and Resolve through its built-in bridge
     info = {"hostname": "studio", "resolve": {"connected": True, "project": "Loft Video"},
@@ -98,6 +102,7 @@ def test_the_old_list_answers_as_before(env, monkeypatch):  # noqa: F811
     sheep = first["spacesheep"]
     assert sheep["kind"] == "mcp" and sheep["detail"]["server"] == "https://mcp.spacesheep.dev/mcp"
     assert sheep["detail"]["sign_in"] == "/v1/workspaces/ws_1/integrations/spacesheep/sign-in"
+    assert sheep["detail"]["links"][0]["match"] == "https://spacesheep.dev/@{owner}/{space}"     # today's apps' pills
 
     info = {"hostname": "studio", "extensions": [{"id": "blender", "version": "0.1.0", "state": "running"},
                                                  {"id": "spacesheep", "version": "0.1.0", "state": "running"}]}

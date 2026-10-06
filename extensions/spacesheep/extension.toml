@@ -18,6 +18,13 @@ runtime = "python3.12"
 [permissions]
 network = true
 
+# A page's link in a post is a pill in the apps while the workspace runs Spacesheep (James, thread
+# 649 [3299]). Core doesn't look pages up, so its title is the page's name in the link.
+[[links]]
+kind = "page"
+match = "https://spacesheep.dev/@{owner}/{space}"
+show = ["title"]
+
 [mcp]
 url = "https://mcp.spacesheep.dev/mcp"
 scopes = ["spacesheep:read", "spacesheep:write", "offline_access"]

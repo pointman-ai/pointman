@@ -192,7 +192,7 @@ enum BoardSearch {
 
     /// A post as one line of plain text: no markdown marks, links as their words.
     static func flatten(_ body: String) -> String {
-        var s = GitHubLinks.shorten(body)
+        var s = PostLinks.shorten(body)
         let rules: [(String, String)] = [
             (#"\[([^\]\n]*)\]\([^)\s]*\)"#, "$1"),                      // [words](link) -> words
             (#"(?m)^\s*\|?\s*:?-{2,}[-:| ]*$"#, ""),                    // a table's --- row

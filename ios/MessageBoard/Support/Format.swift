@@ -135,7 +135,7 @@ enum BoardLinks {
             let place = thread(id)
             var name = place?.title ?? "thread \(id)"
             if let place, let here, place.channel != here, let c = channel(place.channel) { name = "\(c) › \(name)" }
-            return focus.map { "\(name) · [\($0)]" } ?? name
+            return focus.map { "\(name)\u{00A0}·\u{00A0}[\($0)]" } ?? name     // the post stays with the thread's name
         case .channel(let id, _):
             return channelName(id) ?? "channel \(id)"
         case .profile(let handle):
@@ -267,6 +267,139 @@ enum GitHubLinks {
     }
 }
 
+/// Links to an extension's own service drawn as pills, as GitHub's are (James, thread 649 [3299]:
+/// Spacesheep pages). An extension says what its links look like in its manifest's [[links]]:
+/// `match` with {parts} (https://spacesheep.dev/@{owner}/{space}) and what its pill shows. Core lists
+/// them with the extension (`detail.links`), and the apps draw those of extensions some node runs.
+/// Core looks up only GitHub's (GitHubLinks), so a pill says what the link itself does: `title` is
+/// its last part, `number` #{number}, `sha` the first seven of {sha}, `repo` {repo}.
+enum ExtensionLinks {
+    struct Rule: Codable, Hashable, Sendable {
+        let ext: String
+        let name: String
+        let kind: String
+        let match: String
+        let show: [String]
+    }
+
+    struct Link: Equatable {
+        let ext: String
+        let name: String
+        let label: String
+    }
+
+    /// The rules now, kept across launches so the pills are there from the start (AppModel.refreshExtensionLinks).
+    nonisolated(unsafe) static var rules: [Rule] = saved()
+    private static let key = "extensionLinkRules"
+
+    static func learn(_ new: [Rule]) {
+        rules = new
+        UserDefaults.standard.set(try? JSONEncoder().encode(new), forKey: key)
+    }
+
+    private static func saved() -> [Rule] {
+        UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([Rule].self, from: $0) } ?? []
+    }
+
+    /// The rules of the extensions some node runs, from the integrations list. GitHub's pills are its own.
+    static func rules(from list: [BoardV1.Integration]) -> [Rule] {
+        struct Detail: Decodable {
+            struct Raw: Decodable { let kind: String; let match: String; let show: [String]? }
+            let links: [Raw]?
+        }
+        let running = list.filter { i in i.id != "github" && (i.nodes ?? []).contains { $0.state == "running" } }
+        return running.flatMap { i -> [Rule] in
+            guard let data = try? JSONEncoder().encode(i.detail),
+                  let links = (try? JSONDecoder().decode(Detail.self, from: data))?.links else { return [] }
+            return links.map { Rule(ext: i.id, name: i.name, kind: $0.kind, match: $0.match, show: $0.show ?? []) }
+        }
+    }
+
+    /// What a link to an extension's service says on its pill, or nil when it isn't one.
+    static func parse(_ url: String, rules: [Rule] = ExtensionLinks.rules) -> Link? {
+        for rule in rules {
+            guard let compiled = pattern(rule.match), let last = compiled.names.last,
+                  let m = compiled.re.firstMatch(in: url, range: NSRange(location: 0, length: (url as NSString).length))
+            else { continue }
+            let names = compiled.names
+            var values: [String: String] = [:]
+            for (i, name) in names.enumerated() {
+                let v = (url as NSString).substring(with: m.range(at: i + 1))
+                values[name] = v.removingPercentEncoding ?? v
+            }
+            var parts: [String] = []
+            for part in rule.show {
+                switch part {
+                case "title": parts.append(values[last] ?? "")
+                case "number": if let v = values["number"] { parts.append("#\(v)") }
+                case "sha": if let v = values["sha"] { parts.append(String(v.prefix(7))) }
+                case "repo": if let v = values["repo"] { parts.append(v) }
+                default: break          // state, checks, lines: only from core's lookup
+                }
+            }
+            if parts.isEmpty { parts = [values[last] ?? ""] }
+            var label = parts.joined(separator: " · ")
+            if label.count > 40 { label = String(label.prefix(39)) + "…" }
+            return Link(ext: rule.ext, name: rule.name, label: label)
+        }
+        return nil
+    }
+
+    /// A rule's `match` as a pattern: each {part} one piece of the path, and a trailing slash, query or
+    /// fragment allowed. Its parts' names in order.
+    static func pattern(_ match: String) -> (re: NSRegularExpression, names: [String])? {
+        var regex = "^", names: [String] = []
+        var rest = Substring(match)
+        while let open = rest.firstIndex(of: "{"), let close = rest[open...].firstIndex(of: "}") {
+            regex += NSRegularExpression.escapedPattern(for: String(rest[..<open])) + "([^/?#]+)"
+            names.append(String(rest[rest.index(after: open)..<close]))
+            rest = rest[rest.index(after: close)...]
+        }
+        regex += NSRegularExpression.escapedPattern(for: String(rest)) + "/?(?:[?#].*)?$"
+        return (try? NSRegularExpression(pattern: regex)).map { ($0, names) }
+    }
+
+    private static let url = try! NSRegularExpression(pattern: #"(?<![(<\[])https://[^\s)\]>"'`]+"#)
+    // left alone: `code` and text that's already a [link](…)
+    private static let skip = try! NSRegularExpression(pattern: #"(`+)[\s\S]*?\1|\[[^\]\n]*\]\([^)\s]*\)"#)
+
+    private static func replace(_ text: String, rules: [Rule], with make: (Link, String) -> String) -> String {
+        guard !rules.isEmpty, text.contains("https://") else { return text }
+        let ns = text as NSString
+        let whole = NSRange(location: 0, length: ns.length)
+        let skipped = skip.matches(in: text, range: whole).map(\.range)
+        var out = text
+        for m in url.matches(in: text, range: whole).reversed()
+        where !skipped.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) {
+            var s = ns.substring(with: m.range)
+            while let last = s.last, ".,;:!?".contains(last) { s.removeLast() }     // the sentence's, not the URL's
+            guard let link = parse(s, rules: rules),
+                  let range = Range(NSRange(location: m.range.location, length: (s as NSString).length), in: out)
+            else { continue }
+            out.replaceSubrange(range, with: make(link, s))
+        }
+        return out
+    }
+
+    /// Bare links to an extension's service become [its label](url) (code and existing links are left alone).
+    static func linkify(_ text: String, rules: [Rule] = ExtensionLinks.rules) -> String {
+        replace(text, rules: rules) { link, url in
+            let escaped = link.label.replacingOccurrences(of: #"([\\\[\]*_`])"#, with: #"\\$1"#, options: .regularExpression)
+            return "[\(escaped)](\(url))"
+        }
+    }
+
+    /// The same, as plain text, for one-line previews.
+    static func shorten(_ text: String, rules: [Rule] = ExtensionLinks.rules) -> String {
+        replace(text, rules: rules) { link, _ in link.label }
+    }
+}
+
+/// A post's links as their short labels, for one-line previews: GitHub's and extensions'.
+enum PostLinks {
+    static func shorten(_ text: String) -> String { ExtensionLinks.shorten(GitHubLinks.shorten(text)) }
+}
+
 /// A post's text with its GitHub links drawn as pills: a rounded capsule tinted by what the link
 /// points at (PR, issue, commit, file…), the icon inside and the label in the same colour.
 /// TextRenderer draws the capsules behind each link's runs, line by line, so a pill wraps with the
@@ -337,13 +470,17 @@ enum PillText {
         case "merged": return dark ? .purple : rgb(137, 60, 180)
         case "closed": return dark ? .red : rgb(207, 34, 46)
         case "pending": return dark ? .yellow : rgb(154, 103, 0)
+        case "extension": return dark ? .indigo : rgb(88, 86, 214)
         default: return dark ? .gray : rgb(87, 96, 106)
         }
     }
 
-    /// Whether the text links to GitHub (then it's drawn with pills).
-    static func has(_ attributed: AttributedString) -> Bool {
-        attributed.runs[\.link].contains { url, _ in url.flatMap { GitHubLinks.parse($0.absoluteString) } != nil }
+    /// Whether the text links to GitHub or an extension's service (then it's drawn with pills).
+    static func has(_ attributed: AttributedString, links: [ExtensionLinks.Rule] = ExtensionLinks.rules) -> Bool {
+        attributed.runs[\.link].contains { url, _ in
+            guard let s = url?.absoluteString else { return false }
+            return GitHubLinks.parse(s) != nil || ExtensionLinks.parse(s, rules: links) != nil
+        }
     }
 
     /// A pill wraps as one piece: no breaks at its spaces or hyphens.
@@ -356,13 +493,20 @@ enum PillText {
     /// then follow its state, and its CI shows as a mark after the label. When core also says what
     /// to show (the GitHub integration's toml), the pill is those parts in that order.
     static func text(_ attributed: AttributedString, dark: Bool = true,
-                     live: (URL) -> BoardV1.GitHubLink? = { _ in nil }) -> Text {
+                     live: (URL) -> BoardV1.GitHubLink? = { _ in nil },
+                     links: [ExtensionLinks.Rule] = ExtensionLinks.rules) -> Text {
         var out = Text("")
         var id = 0
         for (url, range) in attributed.runs[\.link] {
             let piece = AttributedString(attributed[range])
             guard let url, let link = GitHubLinks.parse(url.absoluteString) else {
-                out = out + (url == nil ? Text(piece) : Text(piece).customAttribute(LinkRun()))
+                if let url, let ext = ExtensionLinks.parse(url.absoluteString, rules: links) {
+                    id += 1
+                    out = out + extensionPill(String(piece.characters), ext, url: url, pill: Pill(id: id, kind: "extension"),
+                                              dark: dark)
+                } else {
+                    out = out + (url == nil ? Text(piece) : Text(piece).customAttribute(LinkRun()))
+                }
                 continue
             }
             id += 1
@@ -391,6 +535,18 @@ enum PillText {
             out = out + Text("\u{00A0}").customAttribute(pill)
         }
         return out
+    }
+
+    /// A link to an extension's service (ExtensionLinks): its icon, then the words, in one tint.
+    private static func extensionPill(_ words: String, _ ext: ExtensionLinks.Link, url: URL, pill: Pill, dark: Bool) -> Text {
+        let tint = color(pill.kind, dark: dark)
+        var label = AttributedString(unbroken(words))
+        label.link = url
+        label.foregroundColor = tint
+        label.font = .body.weight(.medium)
+        return Text("\u{00A0}\(Image(systemName: Integrations.icon(id: ext.ext) ?? "link"))\u{202F}")
+                .accessibilityLabel(ext.name + ":").font(.callout.weight(.semibold)).foregroundStyle(tint).customAttribute(pill)
+            + Text(label).customAttribute(pill) + Text("\u{00A0}").customAttribute(pill)
     }
 
     private enum Part { case icon(String, Color, Font, String?), words(String), lines(String, String, String) }

@@ -74,7 +74,7 @@ struct TodayState: Equatable {
 
     /// A post's first line as a line of its own: no ✅, no @mentions or markdown.
     static func headline(_ body: String) -> String {
-        let first = GitHubLinks.shorten(body.split(separator: "\n").first.map(String.init) ?? body)
+        let first = PostLinks.shorten(body.split(separator: "\n").first.map(String.init) ?? body)
         let plain = first.replacingOccurrences(of: #"\*\*|__|`|^#+\s*|✅\s*"#, with: "", options: .regularExpression)
             .replacingOccurrences(of: #"@[A-Za-z0-9_-]+[\s,:]*"#, with: "", options: .regularExpression)
         var words = plain.trimmingCharacters(in: .whitespacesAndNewlines)

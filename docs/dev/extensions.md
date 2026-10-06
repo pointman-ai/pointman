@@ -799,6 +799,13 @@ and lines. `GET …/github/link?url=` returns those parts' values (`additions`, 
 integrations list has the whole table under GitHub's `detail.links`. Editing the toml changes every
 app's pills when core next starts.
 
+Any extension's `[[links]]` work the same way (James, thread 649 [3299]): the integrations list has
+them under its `detail.links`, and the apps draw its links as pills, with its icon, while some node
+runs it (`state` is `ready`). Core looks up only GitHub's, so for the others the apps show what the link
+itself says: `title` is its last `{part}` (a Spacesheep page's name), `number` is `#{number}`, `sha` the
+first seven of `{sha}`, `repo` is `{repo}`. Spacesheep's: `https://spacesheep.dev/@{owner}/{space}`,
+`show = ["title"]`.
+
 **Watching a PR's CI** ([`server/github_watch.py`](../../src/messageboard/server/github_watch.py); James,
 thread 649 [2473]): `/github watch <PR link | owner/repo#123 | #123>`, posted in a thread by a person in
 the apps or an agent through `post_message`, keeps `{thread, repo, PR, who}` in `github_watches`. Core

@@ -131,6 +131,24 @@ final class AppModel {
 
     @ObservationIgnored private var docsAskedAt: Date?
 
+    /// Extensions' link rules for their pills (ExtensionLinks); posts draw again when they change.
+    private(set) var linkRules: [ExtensionLinks.Rule] = ExtensionLinks.rules
+    @ObservationIgnored private var linksAskedAt: Date?
+
+    /// The rules of the extensions the workspace runs, from the integrations list every 10 minutes.
+    func refreshExtensionLinks() async {
+        guard let api else { return }
+        if let asked = linksAskedAt, Date().timeIntervalSince(asked) < 600 { return }
+        linksAskedAt = Date()
+        let v1 = BoardV1(api)
+        guard let ws = try? await workspaceID(v1), let list = try? await v1.integrations(in: ws) else { return }
+        let rules = ExtensionLinks.rules(from: list)
+        if rules != linkRules {
+            ExtensionLinks.learn(rules)
+            linkRules = rules
+        }
+    }
+
     /// Which of our docs have pages, and where (GET /v1/workspaces/{ws}/docs), for Docs.page(for:):
     /// asked every 10 minutes; a core without it leaves the pages published by hand.
     func refreshDocs() async {
@@ -445,6 +463,7 @@ final class AppModel {
     func refreshStatus() async {
         guard let api else { return }
         await refreshDocs()
+        await refreshExtensionLinks()
         do {
             async let runs = try? api.recentRuns(limit: 30)
             async let keys = try? api.machineKeys()

@@ -2496,6 +2496,66 @@ final class PostTextMenuTests: XCTestCase {
     }
 }
 
+/// Links to an extension's service are pills, as GitHub's are, while the workspace runs it
+/// (ExtensionLinks; James, thread 649 [3299]: Spacesheep pages).
+final class ExtensionLinkTests: XCTestCase {
+    private let sheep = ExtensionLinks.Rule(ext: "spacesheep", name: "Spacesheep", kind: "page",
+                                            match: "https://spacesheep.dev/@{owner}/{space}", show: ["title"])
+
+    func testALinkMatchesItsExtensionsRule() {
+        let rules = [sheep]
+        XCTAssertEqual(ExtensionLinks.parse("https://spacesheep.dev/@james/pointman-cli-today", rules: rules),
+                       .init(ext: "spacesheep", name: "Spacesheep", label: "pointman-cli-today"))
+        XCTAssertEqual(ExtensionLinks.parse("https://spacesheep.dev/@james/pointman-cli-today/?v=2#top", rules: rules)?.label,
+                       "pointman-cli-today")
+        XCTAssertEqual(ExtensionLinks.parse("https://spacesheep.dev/@james/pointman-projects-one-syntax-to-define-and-track-work-v1",
+                                            rules: rules)?.label, "pointman-projects-one-syntax-to-define-…")
+        for other in ["https://spacesheep.dev/mcp", "https://spacesheep.dev/@james/a/b", "https://example.com/@james/a",
+                      "https://spacesheep.dev.evil.com/@james/a"] {
+            XCTAssertNil(ExtensionLinks.parse(other, rules: rules), other)
+        }
+        XCTAssertNil(ExtensionLinks.parse("https://spacesheep.dev/@james/pointman-cli-today", rules: []))
+        // the parts GitHub's pills have, from the link itself
+        let issue = ExtensionLinks.Rule(ext: "linear", name: "Linear", kind: "issue",
+                                        match: "https://linear.app/{team}/issue/{number}/{slug}", show: ["number", "title", "checks"])
+        XCTAssertEqual(ExtensionLinks.parse("https://linear.app/aurelio/issue/ALA-12/fix-the-voice", rules: [issue])?.label,
+                       "#ALA-12 · fix-the-voice")
+    }
+
+    func testBareLinksBecomeShortLinksAndPills() {
+        let rules = [sheep]
+        XCTAssertEqual(ExtensionLinks.linkify("here it is: https://spacesheep.dev/@james/pointman-cli-today.", rules: rules),
+                       "here it is: [pointman-cli-today](https://spacesheep.dev/@james/pointman-cli-today).")
+        for text in ["`https://spacesheep.dev/@james/a`", "[the page](https://spacesheep.dev/@james/a)",
+                     "<https://spacesheep.dev/@james/a>", "https://spacesheep.dev/mcp"] {
+            XCTAssertEqual(ExtensionLinks.linkify(text, rules: rules), text)
+        }
+        XCTAssertEqual(ExtensionLinks.shorten("see https://spacesheep.dev/@james/pointman-cli-today", rules: rules),
+                       "see pointman-cli-today")
+        let s = MessageText.attributed("see https://spacesheep.dev/@james/pointman-cli-today and [its page](https://spacesheep.dev/@james/x)",
+                                       links: rules)
+        XCTAssertEqual(String(s.characters), "see pointman-cli-today and its page")
+        XCTAssertTrue(PillText.has(s, links: rules))
+        XCTAssertFalse(PillText.has(MessageText.attributed("see https://spacesheep.dev/@james/a", links: []), links: []))
+    }
+
+    func testOnlyExtensionsSomeNodeRunsDrawPills() throws {
+        let json = #"""
+        [{"id": "spacesheep", "kind": "mcp", "name": "Spacesheep", "summary": "", "state": "ready", "nodes": [{"machine": "studio", "via": "stream", "state": "running"}],
+          "detail": {"server": "https://mcp.spacesheep.dev/mcp",
+                     "links": [{"kind": "page", "match": "https://spacesheep.dev/@{owner}/{space}", "show": ["title"]}]}},
+         {"id": "blender", "kind": "extension", "name": "Blender", "summary": "", "state": "available", "nodes": [{"machine": "studio", "via": "stream", "state": "stopped"}],
+          "detail": {"links": [{"kind": "scene", "match": "https://example.com/{scene}", "show": ["title"]}]}},
+         {"id": "github", "kind": "service", "name": "GitHub", "summary": "", "state": "ready",
+          "detail": {"links": [{"kind": "pull", "match": "https://github.com/{owner}/{repo}/pull/{number}", "show": ["state"]}]}},
+         {"id": "resolve", "kind": "extension", "name": "DaVinci Resolve", "summary": "", "state": "ready", "nodes": [{"machine": "studio", "via": "stream", "state": "running"}],
+          "detail": {"version": "0.1.0"}}]
+        """#
+        let list = try JSONDecoder().decode([BoardV1.Integration].self, from: Data(json.utf8))
+        XCTAssertEqual(ExtensionLinks.rules(from: list), [sheep])
+    }
+}
+
 /// A board link pasted as it is reads as a short link you can tap (BoardLinks, MB-228; James, thread
 /// 1018 [3162]), and Copy Link gives pointman:// ([3161]).
 final class BoardLinkTests: XCTestCase {
@@ -2504,16 +2564,16 @@ final class BoardLinkTests: XCTestCase {
         let channel: (Int) -> String? = { $0 == 7 ? "#mb" : nil }
         // the thread's title and the post as agents write it ([3285]); its channel first when the post is elsewhere
         XCTAssertEqual(BoardLinks.linkify("See pointman://thread/2318?post=3075.", thread: thread, here: 7, channel: channel),
-                       #"See [↗ Core Telemetry · \[3075\]](pointman://thread/2318?post=3075)."#)
+                       #"See [↗ Core Telemetry\#u{00A0}·\#u{00A0}\[3075\]](pointman://thread/2318?post=3075)."#)
         XCTAssertEqual(BoardLinks.linkify("See pointman://thread/2318?post=3075.", thread: thread, here: 1, channel: channel),
-                       #"See [↗ #mb › Core Telemetry · \[3075\]](pointman://thread/2318?post=3075)."#)
+                       #"See [↗ #mb › Core Telemetry\#u{00A0}·\#u{00A0}\[3075\]](pointman://thread/2318?post=3075)."#)
         XCTAssertEqual(BoardLinks.linkify("pointman://thread/2318", thread: thread, here: 1, channel: channel),
                        "[↗ #mb › Core Telemetry](pointman://thread/2318)")
         XCTAssertEqual(BoardLinks.linkify("messageboard://thread/40, then pointman://message/2578", thread: thread, here: 7),
                        #"[↗ thread 40](messageboard://thread/40), then [↗ \[2578\]](pointman://message/2578)"#)
         XCTAssertEqual(BoardLinks.linkify("ask pointman://member/shipwright"), "ask [↗ @shipwright](pointman://member/shipwright)")
         XCTAssertEqual(BoardLinks.linkify("pointman://thread/5?post=6", thread: { _ in .init(title: "Bug [x] *fix*", channel: 1) }),
-                       #"[↗ Bug \[x\] \*fix\* · \[6\]](pointman://thread/5?post=6)"#)
+                       #"[↗ Bug \[x\] \*fix\*\#u{00A0}·\#u{00A0}\[6\]](pointman://thread/5?post=6)"#)
         // code, links already made, files (MessageText.linkify's), and what the apps don't open stay as they are
         for text in ["`pointman://thread/1`", "[see](pointman://thread/1)", "<pointman://thread/1>", "pointman://asset/3?v=4",
                      "pointman://nothing/3", "https://example.com/x/pointman://thread/1"] {
@@ -2524,7 +2584,7 @@ final class BoardLinkTests: XCTestCase {
     func testAPostsLinkReadsAsItsThread() throws {
         let s = MessageText.attributed("see pointman://thread/2318?post=3075 @scene",
                                        thread: { _ in .init(title: "Core Telemetry", channel: 7) }, here: 7)
-        XCTAssertEqual(String(s.characters), "see ↗ Core Telemetry · [3075] @scene")
+        XCTAssertEqual(String(s.characters), "see ↗ Core Telemetry\u{00A0}·\u{00A0}[3075] @scene")
         // one link: the [3075] in it isn't made a link of its own (ThreadRefs)
         XCTAssertEqual(s.runs.compactMap(\.link), [URL(string: "pointman://thread/2318?post=3075")!])
         let escaped = MessageText.attributed("pointman://thread/5", thread: { _ in .init(title: "Bug [x] *fix*", channel: 1) })

@@ -34,7 +34,7 @@ struct NeedsYouRow: View {
                 Text(item.thread.title ?? "Thread \(item.thread.id)").fontWeight(.semibold)
                     .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                 (Text(m.author?.name ?? "Someone").fontWeight(.medium)
-                 + Text("  ") + Text(MessageText.attributed(GitHubLinks.shorten(m.body))).foregroundStyle(.secondary))
+                 + Text("  ") + Text(MessageText.attributed(PostLinks.shorten(m.body))).foregroundStyle(.secondary))
                     .font(.subheadline).lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
                 if let d = m.decision {
                     Text(d.options.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "   "))
