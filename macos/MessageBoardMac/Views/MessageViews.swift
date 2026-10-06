@@ -514,6 +514,8 @@ struct Composer: View {
     var mentions = MentionContext()
     /// ↑ in an empty box: edit your last post here (Slack)
     var onEditLast: (() -> Void)? = nil
+    /// Send while files are still uploading: the caller's outbox waits for them (Outbox.swift)
+    var sendsWhileUploading = false
     var onSend: () -> Void
     @State private var importing = false
     /// /secrets add NAME: the sheet that stores it instead of a post (Support/Secrets.swift)
@@ -525,9 +527,11 @@ struct Composer: View {
 
     private var uploading: Bool { pending.contains { $0.result == nil && $0.error == nil } }
     private var failed: Int { pending.filter { $0.error != nil }.count }
+    /// A thread's reply goes while its files upload (the outbox sends it once they're in: MB-242).
     private var canSend: Bool {
-        !sending && !uploading && failed == 0 && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                                  || pending.contains { $0.result != nil })
+        !sending && (sendsWhileUploading || !uploading) && failed == 0
+            && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || pending.contains { $0.result != nil || sendsWhileUploading })
     }
 
     var body: some View {
@@ -583,7 +587,7 @@ struct Composer: View {
                     .modifier(PasteAttachments(active: focused, pending: $pending))
                     .padding(.vertical, 5)
                 Button(action: { if !takeSecret(), !takePrivate() { onSend() } }) {
-                    if sending || uploading { ProgressView().controlSize(.small).frame(width: 26, height: 26) } else {
+                    if sending || (uploading && !sendsWhileUploading) { ProgressView().controlSize(.small).frame(width: 26, height: 26) } else {
                         Image(systemName: "arrow.up.circle.fill").font(.system(size: 22))
                             .foregroundStyle(canSend ? Color.accentColor : Color.secondary.opacity(0.5))
                     }

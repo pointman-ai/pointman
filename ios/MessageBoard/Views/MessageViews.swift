@@ -511,6 +511,8 @@ struct Composer: View {
     var focusTrigger = 0
     /// you've put the cursor in the box (the thread closes the agents' rows above it)
     var onFocus: () -> Void = {}
+    /// Send while files are still uploading: the caller's outbox waits for them (Outbox.swift)
+    var sendsWhileUploading = false
     var onSend: () -> Void
     @State private var picks: [PhotosPickerItem] = []
     @State private var clipboardImage = false
@@ -522,9 +524,11 @@ struct Composer: View {
 
     private var uploading: Bool { pending.contains { $0.result == nil && $0.error == nil } }
     private var failed: Int { pending.filter { $0.error != nil }.count }
+    /// A thread's reply goes while its files upload (the outbox sends it once they're in: MB-242).
     private var canSend: Bool {
-        !sending && !uploading && failed == 0 && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                                  || pending.contains { $0.result != nil })
+        !sending && (sendsWhileUploading || !uploading) && failed == 0
+            && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || pending.contains { $0.result != nil || sendsWhileUploading })
     }
 
     var body: some View {
@@ -578,7 +582,7 @@ struct Composer: View {
                     if text.isEmpty && focused { KeyboardLeftovers.clear(sent: sent) { text.isEmpty } }
                 } label: {
                     Group {
-                        if sending || uploading { ProgressView() } else {
+                        if sending || (uploading && !sendsWhileUploading) { ProgressView() } else {
                             Image(systemName: "arrow.up.circle.fill").font(.system(size: 28))
                         }
                     }

@@ -182,7 +182,7 @@ struct ThreadView: View {
                              sending: false, mentions: MentionContext(thread: threadId, channel: thread?.channelId),
                              onEditLast: {
                                  editing = posts.last { $0.author?.id == model.me?.id && !$0.deleted && !$0.isDailies }
-                             }) {
+                             }, sendsWhileUploading: true) {
                         guard let id = send() else { return }
                         Task {
                             try? await Task.sleep(for: .milliseconds(50))
@@ -613,10 +613,11 @@ struct ThreadView: View {
         let files = pending.compactMap { p in
             p.result.map { OutgoingFile(name: p.name, kind: p.kind, assetId: $0.id, versionId: $0.versionId) }
         }
-        guard !body.isEmpty || !files.isEmpty else { return nil }
+        let uploads = pending.filter { $0.result == nil }       // still uploading: it goes once they're in (MB-242)
+        guard !body.isEmpty || !files.isEmpty || !uploads.isEmpty else { return nil }
         text = ""
         pending = []
-        return model.queue(body, files: files, in: threadId)
+        return model.queue(body, files: files, uploads: uploads, in: threadId)
     }
 
     private func deliver(_ id: UUID) async {
@@ -637,7 +638,7 @@ struct ThreadView: View {
             p.progress = 1
             p.result = CreatedAttachment(id: f.assetId, versionId: f.versionId)
             return p
-        }
+        } + post.uploads
     }
 
     /// Runs one of your actions on the board; if it fails, says so (nothing you do fails quietly).

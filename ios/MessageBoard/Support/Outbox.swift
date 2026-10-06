@@ -2,7 +2,8 @@ import SwiftUI
 
 // Never lose a post quietly: a reply shows in the thread the moment you send it, greyed until the
 // board has it. If it can't be sent it stays there as "Not sent", with Retry, until you retry,
-// edit or delete it, even if you leave the thread. Shared with the Mac (SwiftUI only).
+// edit or delete it, even if you leave the thread. Its files can still be uploading: it goes once
+// they're in (MB-242; James, thread 649 [3319]). Shared with the Mac (SwiftUI only).
 
 /// A file already uploaded for a post that hasn't been sent yet.
 struct OutgoingFile: Equatable {
@@ -17,27 +18,53 @@ struct OutgoingPost: Identifiable, Equatable {
     let id = UUID()
     let body: String
     let files: [OutgoingFile]
+    /// its files that were still uploading when you sent it
+    var uploads: [PendingUpload] = []
     /// why it wasn't sent; nil while it's sending
     var failed: String?
+
+    /// still uploading some of its files
+    @MainActor var uploading: Bool { uploads.contains { $0.result == nil && $0.error == nil } }
+
+    static func == (a: OutgoingPost, b: OutgoingPost) -> Bool {
+        a.id == b.id && a.body == b.body && a.files == b.files && a.uploads.map(\.id) == b.uploads.map(\.id)
+            && a.failed == b.failed
+    }
 }
 
 extension AppModel {
-    /// Puts a reply in the thread's outbox and returns its id; `deliver` sends it.
-    func queue(_ body: String, files: [OutgoingFile], in thread: Int) -> UUID {
-        let post = OutgoingPost(body: body, files: files)
+    /// Puts a reply in the thread's outbox and returns its id; `deliver` sends it. `uploads`: its
+    /// files still on their way up.
+    func queue(_ body: String, files: [OutgoingFile], uploads: [PendingUpload] = [], in thread: Int) -> UUID {
+        let post = OutgoingPost(body: body, files: files, uploads: uploads)
         outbox[thread, default: []].append(post)
         return post.id
     }
 
-    /// Sends a queued reply (again, for Retry). The board's copy comes back; the caller takes the
-    /// post out of the outbox as it shows that copy (one animated swap). On failure it stays,
-    /// marked "Not sent".
+    /// Sends a queued reply (again, for Retry), once its files are uploaded. The board's copy comes
+    /// back; the caller takes the post out of the outbox as it shows that copy (one animated swap).
+    /// On failure it stays, marked "Not sent".
     func deliver(_ id: UUID, in thread: Int) async -> Message? {
         guard let api, let post = outbox[thread]?.first(where: { $0.id == id }) else { return nil }
         setFailed(nil, id, in: thread)
+        for upload in post.uploads where upload.error != nil { upload.retry() }
+        while post.uploading {
+            do { try await Task.sleep(for: .milliseconds(250)) } catch {
+                setFailed("Stopped before its files were uploaded", id, in: thread)
+                return nil
+            }
+            guard outbox[thread]?.contains(where: { $0.id == id }) == true else { return nil }    // deleted meanwhile
+        }
+        if let bad = post.uploads.first(where: { $0.error != nil }) {
+            setFailed("\(bad.name) didn't upload: \(bad.error ?? "")", id, in: thread)
+            return nil
+        }
+        let files = post.files + post.uploads.compactMap { u in
+            u.result.map { OutgoingFile(name: u.name, kind: u.kind, assetId: $0.id, versionId: $0.versionId) }
+        }
         do {
             let m = try await api.reply(in: thread, body: post.body,
-                                        attachments: post.files.map { ($0.assetId, Optional($0.versionId)) })
+                                        attachments: files.map { ($0.assetId, Optional($0.versionId)) })
             return m
         } catch {
             setFailed(error.localizedDescription, id, in: thread)
@@ -79,15 +106,16 @@ struct OutgoingRow: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(me?.name ?? "You").font(name)
                     if post.failed == nil {
-                        Text("Sending…").font(.caption).foregroundStyle(.secondary)
+                        Text(post.uploading ? uploadingLabel : "Sending…").font(.caption).foregroundStyle(.secondary)
+                            .monospacedDigit()
                     } else {
                         Label("Not sent", systemImage: "exclamationmark.circle.fill")
                             .font(.caption.weight(.semibold)).foregroundStyle(Tone.needsYou)
                     }
                 }
                 if !post.body.isEmpty { MessageText(text: post.body) }
-                if !post.files.isEmpty {
-                    Label(post.files.map(\.name).joined(separator: ", "), systemImage: "paperclip")
+                if !post.files.isEmpty || !post.uploads.isEmpty {
+                    Label((post.files.map(\.name) + post.uploads.map(\.name)).joined(separator: ", "), systemImage: "paperclip")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 if let failed = post.failed {
@@ -112,6 +140,13 @@ struct OutgoingRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(post.failed == nil ? Color.clear : Tone.needsYou.opacity(Fill.card))
         .accessibilityIdentifier(post.failed == nil ? "sending-post" : "unsent-post")
+    }
+
+    /// "Uploading… 40%": how far its files still uploading have got.
+    private var uploadingLabel: String {
+        let going = post.uploads.filter { $0.result == nil }
+        let done = going.map(\.progress).reduce(0, +) / Double(max(1, going.count))
+        return "Uploading… \(Int((done * 100).rounded()))%"
     }
 }
 

@@ -2496,6 +2496,48 @@ final class PostTextMenuTests: XCTestCase {
     }
 }
 
+/// A reply goes while its files are still uploading (MB-242; James, thread 649 [3319]): the outbox
+/// holds it, "Uploading…", and sends it once they're in.
+@MainActor
+final class OutboxUploadTests: XCTestCase {
+    private func model() -> AppModel { AppModel(api: API(baseURL: URL(string: "https://outbox.invalid")!, token: "t")) }
+
+    func testItWaitsForItsFilesAndSaysWhichDidntUpload() async throws {
+        let model = model()
+        let photo = PendingUpload(name: "photo.jpg", kind: "image")
+        let id = model.queue("the render", files: [], uploads: [photo], in: 5)
+        let delivered = Task { await model.deliver(id, in: 5) }
+        try await Task.sleep(for: .milliseconds(600))
+        let waiting = try XCTUnwrap(model.outbox[5]?.first)
+        XCTAssertTrue(waiting.uploading)
+        XCTAssertNil(waiting.failed, "still sending, not failed")
+
+        photo.error = "The Internet connection appears to be offline."
+        let sent = await delivered.value
+        XCTAssertNil(sent)
+        XCTAssertEqual(model.outbox[5]?.first?.failed, "photo.jpg didn't upload: The Internet connection appears to be offline.")
+
+        // Retry uploads it again first, then sends (here core can't be reached, so that's what it says)
+        photo.restart = { photo.result = CreatedAttachment(id: 9, versionId: 10) }
+        let again = await model.deliver(id, in: 5)
+        XCTAssertNil(again)
+        let failed = try XCTUnwrap(model.outbox[5]?.first?.failed)
+        XCTAssertFalse(failed.contains("didn't upload"), failed)
+        XCTAssertFalse(try XCTUnwrap(model.outbox[5]?.first).uploading)
+    }
+
+    func testDeletingItWhileItsFilesUploadStopsIt() async throws {
+        let model = model()
+        let id = model.queue("", files: [], uploads: [PendingUpload(name: "clip.mov", kind: "video")], in: 7)
+        let delivered = Task { await model.deliver(id, in: 7) }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNotNil(model.unqueue(id, in: 7))
+        let sent = await delivered.value
+        XCTAssertNil(sent)
+        XCTAssertEqual(model.outbox[7] ?? [], [])
+    }
+}
+
 /// Links to an extension's service are pills, as GitHub's are, while the workspace runs it
 /// (ExtensionLinks; James, thread 649 [3299]: Spacesheep pages).
 final class ExtensionLinkTests: XCTestCase {
