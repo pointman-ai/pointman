@@ -1045,6 +1045,37 @@
     "title": "ExtensionCommandOut",
     "type": "object"
    },
+   "ExtensionFilesOut": {
+    "properties": {
+     "extensions": {
+      "examples": [
+       [
+        ".blend"
+       ]
+      ],
+      "items": {
+       "type": "string"
+      },
+      "title": "Extensions",
+      "type": "array"
+     },
+     "open_with": {
+      "description": "the app a Mac opens them in, when it has it",
+      "title": "Open With",
+      "type": "string"
+     },
+     "preview": {
+      "description": "the command that makes something every app can show",
+      "title": "Preview",
+      "type": "string"
+     }
+    },
+    "required": [
+     "extensions"
+    ],
+    "title": "ExtensionFilesOut",
+    "type": "object"
+   },
    "ExtensionOnNodeOut": {
     "properties": {
      "machine": {
@@ -1056,12 +1087,25 @@
       "type": "string"
      },
      "state": {
-      "description": "e.g. ready | starting | failed | needs_signin",
+      "description": "running | starting | failed | off",
       "title": "State",
       "type": "string"
      },
+     "status": {
+      "additionalProperties": true,
+      "default": {},
+      "description": "its latest status event, e.g. resolve.status or blender.status",
+      "title": "Status",
+      "type": "object"
+     },
      "version": {
       "title": "Version",
+      "type": "string"
+     },
+     "via": {
+      "default": "stream",
+      "description": "stream (the Rust node) | heartbeat (the Python node)",
+      "title": "Via",
       "type": "string"
      }
     },
@@ -1104,6 +1148,12 @@
       "additionalProperties": true,
       "description": "JSON Schema (type object), drawn as a form per machine",
       "title": "Settings",
+      "type": "object"
+     },
+     "source": {
+      "additionalProperties": true,
+      "description": "from its own repo (MB-37): repo, tag, commit, sha256 and added_at; none for one core ships",
+      "title": "Source",
       "type": "object"
      },
      "summary": {
@@ -1156,6 +1206,7 @@
       "type": "string"
      },
      "id": {
+      "description": "an account's sign-in, to follow and send the code to; none for an extension's own",
       "examples": [
        "sgn_12"
       ],
@@ -1167,13 +1218,21 @@
       "title": "Item",
       "type": "string"
      },
+     "job": {
+      "description": "the node's job that starts it",
+      "examples": [
+       "job_12"
+      ],
+      "title": "Job",
+      "type": "string"
+     },
      "prompt": {
       "description": "what to tell the person about the code",
       "title": "Prompt",
       "type": "string"
      },
      "state": {
-      "description": "starting | code (open `url`, then send the code) | storing | done | failed",
+      "description": "starting | code (open `url`, then send the code) | open (open `url`; nothing to send) | storing | done | failed",
       "title": "State",
       "type": "string"
      },
@@ -1189,14 +1248,13 @@
      }
     },
     "required": [
-     "id",
      "state"
     ],
     "title": "ExtensionSignInOut",
     "type": "object"
    },
    "ExtensionSignInStart": {
-    "description": "Sign an extension's account in from the app (MB-216): its node starts the sign-in and gives a link.",
+    "description": "Sign in from the app: with `form`, one of an extension's accounts (MB-216), which its node signs in;\nwithout, the extension's own sign-in (MB-237): GitHub's App, or an MCP server's OAuth on a node.",
     "properties": {
      "form": {
       "description": "the credential form's id (the node's `credentials`)",
@@ -1213,18 +1271,43 @@
       "type": "string"
      },
      "machine": {
-      "description": "a machine whose node runs the extension",
+      "description": "a machine whose node runs the extension; none for one in core (GitHub)",
       "maxLength": 64,
       "minLength": 1,
       "title": "Machine",
       "type": "string"
      }
     },
-    "required": [
-     "machine",
-     "form"
-    ],
     "title": "ExtensionSignInStart",
+    "type": "object"
+   },
+   "ExtensionSignInStateOut": {
+    "properties": {
+     "machines": {
+      "default": [],
+      "description": "person: the machines your sign-in works on. An MCP server's tokens are sealed to the machine that signed in, so each machine that runs it needs its own",
+      "items": {
+       "type": "string"
+      },
+      "title": "Machines",
+      "type": "array"
+     },
+     "per": {
+      "description": "workspace (GitHub: its App, installed once for everyone) | person (an MCP server like Spacesheep: each person's own)",
+      "title": "Per",
+      "type": "string"
+     },
+     "signed_in": {
+      "description": "the workspace, or you (an agent: its person), signed in already",
+      "title": "Signed In",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "per",
+     "signed_in"
+    ],
+    "title": "ExtensionSignInStateOut",
     "type": "object"
    },
    "FileOut": {
@@ -1649,6 +1732,14 @@
       "title": "Version",
       "type": "string"
      },
+     "want": {
+      "description": "an extension: the versions its node keeps it to (`pointman add rota==0.3.0`); `latest` is the newest of those",
+      "examples": [
+       "==0.3.0"
+      ],
+      "title": "Want",
+      "type": "string"
+     },
      "why": {
       "description": "in a line",
       "title": "Why",
@@ -1741,6 +1832,31 @@
      "through"
     ],
     "title": "InboxSeen",
+    "type": "object"
+   },
+   "InstallIn": {
+    "properties": {
+     "machine": {
+      "examples": [
+       "M4 Max MacBook Pro 128GB RAM"
+      ],
+      "title": "Machine",
+      "type": "string"
+     },
+     "want": {
+      "description": "install: the versions that machine keeps to (`pointman add rota==0.3.0 --node mac`), as uv's; empty: any, the newest. Left out: what it kept to before",
+      "examples": [
+       ">=0.4,<1"
+      ],
+      "maxLength": 64,
+      "title": "Want",
+      "type": "string"
+     }
+    },
+    "required": [
+     "machine"
+    ],
+    "title": "InstallIn",
     "type": "object"
    },
    "InstallLinks": {
@@ -4800,6 +4916,32 @@
     "title": "ReadThrough",
     "type": "object"
    },
+   "ReleaseIn": {
+    "properties": {
+     "repo": {
+      "description": "<owner>/pointman-<id> (or the old mb-<id>), on an account the workspace installed the GitHub App on; or only the id, for its repo on any of them",
+      "examples": [
+       "pointman-ai/pointman-rota",
+       "rota"
+      ],
+      "title": "Repo",
+      "type": "string"
+     },
+     "tag": {
+      "description": "a release's tag; left out, its newest release",
+      "examples": [
+       "v0.6.0"
+      ],
+      "title": "Tag",
+      "type": "string"
+     }
+    },
+    "required": [
+     "repo"
+    ],
+    "title": "ReleaseIn",
+    "type": "object"
+   },
    "RenditionOut": {
     "description": "One of a version's files: the original, or what goes with it (a poster, a page's files).",
     "properties": {
@@ -6090,13 +6232,57 @@
     "type": "object"
    },
    "WorkspaceExtensionOut": {
+    "description": "One of the workspace's extensions (MB-237; James, thread 2650 [3287]): anything added to Pointman,\nwhether it runs in core (GitHub) or on nodes (Resolve, Rota, Spacesheep, and behaviours, whose text\nthe node adds to its runs' prompts).",
     "properties": {
+     "adds": {
+      "default": [],
+      "description": "what it adds, in this order: commands | tools (for agents) | events | mcp (an MCP server for sessions) | guidance (a behaviour) | links (link pills) | accounts (forms for its accounts)",
+      "items": {
+       "type": "string"
+      },
+      "title": "Adds",
+      "type": "array"
+     },
+     "agents": {
+      "default": [],
+      "description": "a behaviour: the agents it's on for (handles), whose runs get its text",
+      "items": {
+       "type": "string"
+      },
+      "title": "Agents",
+      "type": "array"
+     },
      "commands": {
       "default": [],
       "items": {
        "$ref": "#/components/schemas/ExtensionCommandOut"
       },
       "title": "Commands",
+      "type": "array"
+     },
+     "could_add": {
+      "default": [],
+      "description": "machines that have the app it drives (from its manifest's detect) but don't run it: \"Blender is installed here: add it?\"",
+      "items": {
+       "type": "string"
+      },
+      "title": "Could Add",
+      "type": "array"
+     },
+     "detail": {
+      "additionalProperties": true,
+      "default": {},
+      "description": "its own: GitHub's follows, installations, app, links and hook_url; an MCP server's `server`",
+      "title": "Detail",
+      "type": "object"
+     },
+     "files": {
+      "default": [],
+      "description": "file types it understands",
+      "items": {
+       "$ref": "#/components/schemas/ExtensionFilesOut"
+      },
+      "title": "Files",
       "type": "array"
      },
      "id": {
@@ -6119,6 +6305,15 @@
       "title": "Nodes",
       "type": "array"
      },
+     "outputs": {
+      "default": [],
+      "description": "the kinds of output it makes, which every app already draws",
+      "items": {
+       "type": "string"
+      },
+      "title": "Outputs",
+      "type": "array"
+     },
      "platforms": {
       "default": [],
       "items": {
@@ -6127,11 +6322,33 @@
       "title": "Platforms",
       "type": "array"
      },
+     "runs_in": {
+      "default": "node",
+      "description": "core | node",
+      "title": "Runs In",
+      "type": "string"
+     },
      "settings": {
       "additionalProperties": true,
       "description": "JSON Schema (type object), drawn as a form per machine",
       "title": "Settings",
       "type": "object"
+     },
+     "sign_in": {
+      "$ref": "#/components/schemas/ExtensionSignInStateOut",
+      "description": "when it has a sign-in of its own: POST \u2026/extensions/{id}/sign-in with no form"
+     },
+     "source": {
+      "additionalProperties": true,
+      "description": "from its own repo (MB-37): repo, tag, commit, sha256 and added_at; none for one core ships",
+      "title": "Source",
+      "type": "object"
+     },
+     "state": {
+      "default": "available",
+      "description": "ready (on a node, connected, or on for an agent) | available (nothing has it yet) | needs_sign_in",
+      "title": "State",
+      "type": "string"
      },
      "summary": {
       "title": "Summary",
@@ -6282,7 +6499,7 @@
   },
   "/extensions": {
    "get": {
-    "description": "Every extension core knows: what it adds (commands, tools for agents) and its settings, as a\nJSON Schema the apps draw as a form.",
+    "description": "Every extension the caller can install: what it adds (commands, tools for agents) and its\nsettings, as a JSON Schema the apps draw as a form. Core's own, then those from their own repos\nin the caller's workspaces (MB-37), each with its `source`. `version` is the latest.",
     "operationId": "listExtensions",
     "responses": {
      "200": {
@@ -6336,13 +6553,13 @@
     ],
     "summary": "Extensions Detect",
     "tags": [
-     "integrations"
+     "extensions"
     ]
    }
   },
   "/extensions/{ext}/package": {
    "get": {
-    "description": "An extension's package as core ships it: its folder as a .tar.gz, its SHA-256 in `X-MB-SHA256`\nand version in `X-MB-Version`. A node installs from it, after checking the hash.",
+    "description": "An extension's package: one core ships, its folder as a .tar.gz, else the newest release core\nkeeps from its own repo for one of the caller's workspaces (MB-37), or the release `version` names\n(`pointman add rota==0.3.0`). Its SHA-256 is in `X-MB-SHA256` and its version in `X-MB-Version`. A\nnode installs from it, after checking the hash.",
     "operationId": "extensionPackage",
     "parameters": [
      {
@@ -6351,6 +6568,15 @@
       "required": true,
       "schema": {
        "title": "Ext",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "version",
+      "required": false,
+      "schema": {
+       "title": "Version",
        "type": "string"
       }
      }
@@ -6380,7 +6606,57 @@
     ],
     "summary": "Extension Package",
     "tags": [
-     "integrations"
+     "extensions"
+    ]
+   }
+  },
+  "/extensions/{ext}/versions": {
+   "get": {
+    "description": "Every version of an extension the caller can install, newest first: core keeps each release from\nits own repo, and ships one of its own. What `pointman add rota>=0.4,<1` picks from, as uv does.",
+    "operationId": "extensionVersions",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ext",
+      "required": true,
+      "schema": {
+       "title": "Ext",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Extensionversions",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Extension Versions",
+    "tags": [
+     "extensions"
     ]
    }
   },
@@ -7582,7 +7858,7 @@
   },
   "/workspaces/{ws}/commands/run": {
    "post": {
-    "description": "A private command (`private` in the \"/\" menu: /member, /token, /machine, /pair), run as you and\nnever posted (MB-224). Owners and admins, from an app; each change is in the audit. The reply can\nhold a new token or a pairing link: show it to you, once.",
+    "description": "A private command (`private` in the \"/\" menu: /member, /token, /machine, /pair), run as you and\nnever posted (MB-224). Owners and admins, from an app; each change is in the audit. The reply can\nhold a new token or a pairing link: show it to you, once. `/agent` runs here too, unposted, for\n`pointman agent` (agent_extensions.py).",
     "operationId": "runCommand",
     "parameters": [
      {
@@ -7881,7 +8157,7 @@
   },
   "/workspaces/{ws}/extensions": {
    "get": {
-    "description": "Each extension and the workspace's nodes that have it, with its state on each. An app shows\nan extension's results if any node has it (Settings \u203a Integrations).",
+    "description": "Every extension the workspace can use, what Settings \u203a Extensions shows: where each runs (core\nor nodes), whether it's ready, the nodes that have it, its sign-in and GitHub's\nfollows. An app shows an extension's results whenever any node has it; `files` says which file\ntypes each understands and what opens them.",
     "operationId": "listWorkspaceExtensions",
     "parameters": [
      {
@@ -7929,11 +8205,195 @@
     "tags": [
      "extensions"
     ]
+   },
+   "post": {
+    "description": "Add an extension from its own repo to the workspace's catalogue (owners and admins): core fetches\nthe release through the GitHub App, checks its extension.toml (the repo's id, the tag's version),\npacks it and keeps it. Later releases come in by themselves, from GitHub's release events. Nodes\ninstall it with `pointman add <id>`, or from the apps.",
+    "operationId": "addToCatalogue",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ReleaseIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ExtensionOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Add To Catalogue",
+    "tags": [
+     "extensions"
+    ]
+   }
+  },
+  "/workspaces/{ws}/extensions/{ext}": {
+   "delete": {
+    "description": "Take an extension from its own repo out of the workspace's catalogue, every version (owners and\nadmins). Nodes that have it keep it until it's removed there; GitHub's next release adds it again.",
+    "operationId": "removeFromCatalogue",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ext",
+      "required": true,
+      "schema": {
+       "title": "Ext",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Removefromcatalogue",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Remove From Catalogue",
+    "tags": [
+     "extensions"
+    ]
+   }
+  },
+  "/workspaces/{ws}/extensions/{ext}/install": {
+   "post": {
+    "description": "Add an extension to a machine (owners and admins): its node fetches the package from core (the\nnewest within `want`, which it keeps to from then on), checks it, installs it in its own folder and\nstarts it. Follow the returned request.",
+    "operationId": "installExtension",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ext",
+      "required": true,
+      "schema": {
+       "title": "Ext",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/InstallIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "202": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Installextension",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Install Extension",
+    "tags": [
+     "extensions"
+    ]
    }
   },
   "/workspaces/{ws}/extensions/{ext}/sign-in": {
    "post": {
-    "description": "Sign an extension's account in (MB-216): the machine's node starts the extension's sign-in. Ask\nGET \u2026/sign-ins/{id} until it's `code`, open `url` (on any device), then send what the page shows to\n\u2026/sign-ins/{id}/code. The value goes into the vault as the form's item, sealed, never shown.",
+    "description": "Sign in, for you (from an app). With `form`, one of an extension's accounts (MB-216): the machine's\nnode starts it; ask GET \u2026/sign-ins/{id} until it's `code`, open `url` (on any device), then send\nwhat the page shows to \u2026/sign-ins/{id}/code, and the value goes into the vault, sealed, never shown.\nWithout `form`, the extension's own sign-in (MB-237), `open` with its `url`: GitHub's App install,\nfor the whole workspace, or an MCP server's (Spacesheep), yours, whose link the machine's node makes\n(within 20 seconds; else follow `job`). With no machine, core picks the one running it (of several,\nthe one you haven't signed in on), since the tokens work only on the machine that signed in. Once\nit's done, the list's `sign_in` has that machine.",
     "operationId": "startSignIn",
     "parameters": [
      {
@@ -7994,7 +8454,76 @@
     ],
     "summary": "Start Sign In",
     "tags": [
-     "secrets"
+     "extensions"
+    ]
+   }
+  },
+  "/workspaces/{ws}/extensions/{ext}/uninstall": {
+   "post": {
+    "description": "Stop an extension on a machine and turn it off there (owners and admins). It stays in the\nworkspace's catalogue.",
+    "operationId": "uninstallExtension",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ext",
+      "required": true,
+      "schema": {
+       "title": "Ext",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MachineIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "202": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "title": "Response Uninstallextension",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Uninstall Extension",
+    "tags": [
+     "extensions"
     ]
    }
   },
@@ -9386,7 +9915,8 @@
   },
   "/workspaces/{ws}/integrations": {
    "get": {
-    "description": "Every integration the workspace can use, and its state: extensions with the nodes that run\nthem, GitHub and Spacesheep. An app shows an extension's results whenever any\nnode has it; `files` says which file types each understands and what opens them.",
+    "deprecated": true,
+    "description": "The workspace's extensions as the old list said them: now GET \u2026/extensions.",
     "operationId": "listIntegrations",
     "parameters": [
      {
@@ -9438,7 +9968,8 @@
   },
   "/workspaces/{ws}/integrations/{extension}/sign-in": {
    "post": {
-    "description": "Sign in to an integration (Spacesheep) on a machine: its node makes the link, which comes back\nas `url` within `wait` seconds (or follow the request). Your own sign-in, for you alone.",
+    "deprecated": true,
+    "description": "Sign in to an integration (Spacesheep) on a machine: its node makes the link, which comes back\nas `url` within `wait` seconds (or follow the request). Your own sign-in, for you alone. Now\nPOST \u2026/extensions/{id}/sign-in with no form.",
     "operationId": "signIn",
     "parameters": [
      {
@@ -9505,8 +10036,9 @@
   },
   "/workspaces/{ws}/integrations/{ext}/install": {
    "post": {
-    "description": "Add an extension to a machine (owners and admins): its node fetches the package from core,\nchecks it, installs it in its own folder and starts it. Follow the returned request.",
-    "operationId": "installExtension",
+    "deprecated": true,
+    "description": "Now POST \u2026/extensions/{id}/install.",
+    "operationId": "installIntegration",
     "parameters": [
      {
       "in": "path",
@@ -9543,7 +10075,7 @@
        "application/json": {
         "schema": {
          "additionalProperties": true,
-         "title": "Response Installextension",
+         "title": "Response Installintegration",
          "type": "object"
         }
        }
@@ -9566,7 +10098,7 @@
       "HTTPBearer": []
      }
     ],
-    "summary": "Install Extension",
+    "summary": "Install Integration",
     "tags": [
      "integrations"
     ]
@@ -9574,7 +10106,8 @@
   },
   "/workspaces/{ws}/integrations/{ext}/remove": {
    "post": {
-    "description": "Stop an extension on a machine and turn it off there (owners and admins).",
+    "deprecated": true,
+    "description": "Now POST \u2026/extensions/{id}/uninstall.",
     "operationId": "removeExtension",
     "parameters": [
      {
@@ -12705,6 +13238,70 @@
      }
     ],
     "summary": "Remove Access",
+    "tags": [
+     "secrets"
+    ]
+   },
+   "put": {
+    "description": "Put someone on an item's list: they can use it from now on (MB-243; `/secrets allow` in a\nthread does this with a post that @mentions them).",
+    "operationId": "giveAccess",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "name",
+      "required": true,
+      "schema": {
+       "title": "Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "handle",
+      "required": true,
+      "schema": {
+       "title": "Handle",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SecretOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Give Access",
     "tags": [
      "secrets"
     ]

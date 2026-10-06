@@ -27,8 +27,9 @@ internal protocol APIProtocol: Sendable {
     func signOutApp(_ input: Operations.SignOutApp.Input) async throws -> Operations.SignOutApp.Output
     /// List Extensions
     ///
-    /// Every extension core knows: what it adds (commands, tools for agents) and its settings, as a
-    /// JSON Schema the apps draw as a form.
+    /// Every extension the caller can install: what it adds (commands, tools for agents) and its
+    /// settings, as a JSON Schema the apps draw as a form. Core's own, then those from their own repos
+    /// in the caller's workspaces (MB-37), each with its `source`. `version` is the latest.
     ///
     /// - Remark: HTTP `GET /extensions`.
     /// - Remark: Generated from `#/paths//extensions/get(listExtensions)`.
@@ -42,12 +43,22 @@ internal protocol APIProtocol: Sendable {
     func extensionsDetect(_ input: Operations.ExtensionsDetect.Input) async throws -> Operations.ExtensionsDetect.Output
     /// Extension Package
     ///
-    /// An extension's package as core ships it: its folder as a .tar.gz, its SHA-256 in `X-MB-SHA256`
-    /// and version in `X-MB-Version`. A node installs from it, after checking the hash.
+    /// An extension's package: one core ships, its folder as a .tar.gz, else the newest release core
+    /// keeps from its own repo for one of the caller's workspaces (MB-37), or the release `version` names
+    /// (`pointman add rota==0.3.0`). Its SHA-256 is in `X-MB-SHA256` and its version in `X-MB-Version`. A
+    /// node installs from it, after checking the hash.
     ///
     /// - Remark: HTTP `GET /extensions/{ext}/package`.
     /// - Remark: Generated from `#/paths//extensions/{ext}/package/get(extensionPackage)`.
     func extensionPackage(_ input: Operations.ExtensionPackage.Input) async throws -> Operations.ExtensionPackage.Output
+    /// Extension Versions
+    ///
+    /// Every version of an extension the caller can install, newest first: core keeps each release from
+    /// its own repo, and ships one of its own. What `pointman add rota>=0.4,<1` picks from, as uv does.
+    ///
+    /// - Remark: HTTP `GET /extensions/{ext}/versions`.
+    /// - Remark: Generated from `#/paths//extensions/{ext}/versions/get(extensionVersions)`.
+    func extensionVersions(_ input: Operations.ExtensionVersions.Input) async throws -> Operations.ExtensionVersions.Output
     /// Github Status
     ///
     /// Whether GitHub is connected, and what to give GitHub to connect a repo.
@@ -228,7 +239,8 @@ internal protocol APIProtocol: Sendable {
     ///
     /// A private command (`private` in the "/" menu: /member, /token, /machine, /pair), run as you and
     /// never posted (MB-224). Owners and admins, from an app; each change is in the audit. The reply can
-    /// hold a new token or a pairing link: show it to you, once.
+    /// hold a new token or a pairing link: show it to you, once. `/agent` runs here too, unposted, for
+    /// `pointman agent` (agent_extensions.py).
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/commands/run`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/commands/run/post(runCommand)`.
@@ -268,21 +280,63 @@ internal protocol APIProtocol: Sendable {
     func listEvents(_ input: Operations.ListEvents.Input) async throws -> Operations.ListEvents.Output
     /// List Workspace Extensions
     ///
-    /// Each extension and the workspace's nodes that have it, with its state on each. An app shows
-    /// an extension's results if any node has it (Settings › Integrations).
+    /// Every extension the workspace can use, what Settings › Extensions shows: where each runs (core
+    /// or nodes), whether it's ready, the nodes that have it, its sign-in and GitHub's
+    /// follows. An app shows an extension's results whenever any node has it; `files` says which file
+    /// types each understands and what opens them.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/extensions`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/get(listWorkspaceExtensions)`.
     func listWorkspaceExtensions(_ input: Operations.ListWorkspaceExtensions.Input) async throws -> Operations.ListWorkspaceExtensions.Output
+    /// Add To Catalogue
+    ///
+    /// Add an extension from its own repo to the workspace's catalogue (owners and admins): core fetches
+    /// the release through the GitHub App, checks its extension.toml (the repo's id, the tag's version),
+    /// packs it and keeps it. Later releases come in by themselves, from GitHub's release events. Nodes
+    /// install it with `pointman add <id>`, or from the apps.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/extensions`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/post(addToCatalogue)`.
+    func addToCatalogue(_ input: Operations.AddToCatalogue.Input) async throws -> Operations.AddToCatalogue.Output
+    /// Remove From Catalogue
+    ///
+    /// Take an extension from its own repo out of the workspace's catalogue, every version (owners and
+    /// admins). Nodes that have it keep it until it's removed there; GitHub's next release adds it again.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/extensions/{ext}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/delete(removeFromCatalogue)`.
+    func removeFromCatalogue(_ input: Operations.RemoveFromCatalogue.Input) async throws -> Operations.RemoveFromCatalogue.Output
+    /// Install Extension
+    ///
+    /// Add an extension to a machine (owners and admins): its node fetches the package from core (the
+    /// newest within `want`, which it keeps to from then on), checks it, installs it in its own folder and
+    /// starts it. Follow the returned request.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/install`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/install/post(installExtension)`.
+    func installExtension(_ input: Operations.InstallExtension.Input) async throws -> Operations.InstallExtension.Output
     /// Start Sign In
     ///
-    /// Sign an extension's account in (MB-216): the machine's node starts the extension's sign-in. Ask
-    /// GET …/sign-ins/{id} until it's `code`, open `url` (on any device), then send what the page shows to
-    /// …/sign-ins/{id}/code. The value goes into the vault as the form's item, sealed, never shown.
+    /// Sign in, for you (from an app). With `form`, one of an extension's accounts (MB-216): the machine's
+    /// node starts it; ask GET …/sign-ins/{id} until it's `code`, open `url` (on any device), then send
+    /// what the page shows to …/sign-ins/{id}/code, and the value goes into the vault, sealed, never shown.
+    /// Without `form`, the extension's own sign-in (MB-237), `open` with its `url`: GitHub's App install,
+    /// for the whole workspace, or an MCP server's (Spacesheep), yours, whose link the machine's node makes
+    /// (within 20 seconds; else follow `job`). With no machine, core picks the one running it (of several,
+    /// the one you haven't signed in on), since the tokens work only on the machine that signed in. Once
+    /// it's done, the list's `sign_in` has that machine.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/sign-in`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/sign-in/post(startSignIn)`.
     func startSignIn(_ input: Operations.StartSignIn.Input) async throws -> Operations.StartSignIn.Output
+    /// Uninstall Extension
+    ///
+    /// Stop an extension on a machine and turn it off there (owners and admins). It stays in the
+    /// workspace's catalogue.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/uninstall`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/uninstall/post(uninstallExtension)`.
+    func uninstallExtension(_ input: Operations.UninstallExtension.Input) async throws -> Operations.UninstallExtension.Output
     /// List Files
     ///
     /// Files you can see in the workspace, the most recently changed first, each with its latest
@@ -458,35 +512,37 @@ internal protocol APIProtocol: Sendable {
     func inboxSeen(_ input: Operations.InboxSeen.Input) async throws -> Operations.InboxSeen.Output
     /// List Integrations
     ///
-    /// Every integration the workspace can use, and its state: extensions with the nodes that run
-    /// them, GitHub and Spacesheep. An app shows an extension's results whenever any
-    /// node has it; `files` says which file types each understands and what opens them.
+    /// The workspace's extensions as the old list said them: now GET …/extensions.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/integrations`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/get(listIntegrations)`.
+    @available(*, deprecated)
     func listIntegrations(_ input: Operations.ListIntegrations.Input) async throws -> Operations.ListIntegrations.Output
     /// Sign In
     ///
     /// Sign in to an integration (Spacesheep) on a machine: its node makes the link, which comes back
-    /// as `url` within `wait` seconds (or follow the request). Your own sign-in, for you alone.
+    /// as `url` within `wait` seconds (or follow the request). Your own sign-in, for you alone. Now
+    /// POST …/extensions/{id}/sign-in with no form.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{extension}/sign-in`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{extension}/sign-in/post(signIn)`.
+    @available(*, deprecated)
     func signIn(_ input: Operations.SignIn.Input) async throws -> Operations.SignIn.Output
-    /// Install Extension
+    /// Install Integration
     ///
-    /// Add an extension to a machine (owners and admins): its node fetches the package from core,
-    /// checks it, installs it in its own folder and starts it. Follow the returned request.
+    /// Now POST …/extensions/{id}/install.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{ext}/install`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/install/post(installExtension)`.
-    func installExtension(_ input: Operations.InstallExtension.Input) async throws -> Operations.InstallExtension.Output
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/install/post(installIntegration)`.
+    @available(*, deprecated)
+    func installIntegration(_ input: Operations.InstallIntegration.Input) async throws -> Operations.InstallIntegration.Output
     /// Remove Extension
     ///
-    /// Stop an extension on a machine and turn it off there (owners and admins).
+    /// Now POST …/extensions/{id}/uninstall.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{ext}/remove`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/remove/post(removeExtension)`.
+    @available(*, deprecated)
     func removeExtension(_ input: Operations.RemoveExtension.Input) async throws -> Operations.RemoveExtension.Output
     /// List Items
     ///
@@ -837,6 +893,14 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/secrets/{name}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{name}/get(getSecret)`.
     func getSecret(_ input: Operations.GetSecret.Input) async throws -> Operations.GetSecret.Output
+    /// Give Access
+    ///
+    /// Put someone on an item's list: they can use it from now on (MB-243; `/secrets allow` in a
+    /// thread does this with a post that @mentions them).
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/secrets/{name}/access/{handle}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{name}/access/{handle}/put(giveAccess)`.
+    func giveAccess(_ input: Operations.GiveAccess.Input) async throws -> Operations.GiveAccess.Output
     /// Remove Access
     ///
     /// Take someone off an item's list: they can't use it from now on.
@@ -1049,8 +1113,9 @@ extension APIProtocol {
     }
     /// List Extensions
     ///
-    /// Every extension core knows: what it adds (commands, tools for agents) and its settings, as a
-    /// JSON Schema the apps draw as a form.
+    /// Every extension the caller can install: what it adds (commands, tools for agents) and its
+    /// settings, as a JSON Schema the apps draw as a form. Core's own, then those from their own repos
+    /// in the caller's workspaces (MB-37), each with its `source`. `version` is the latest.
     ///
     /// - Remark: HTTP `GET /extensions`.
     /// - Remark: Generated from `#/paths//extensions/get(listExtensions)`.
@@ -1068,16 +1133,36 @@ extension APIProtocol {
     }
     /// Extension Package
     ///
-    /// An extension's package as core ships it: its folder as a .tar.gz, its SHA-256 in `X-MB-SHA256`
-    /// and version in `X-MB-Version`. A node installs from it, after checking the hash.
+    /// An extension's package: one core ships, its folder as a .tar.gz, else the newest release core
+    /// keeps from its own repo for one of the caller's workspaces (MB-37), or the release `version` names
+    /// (`pointman add rota==0.3.0`). Its SHA-256 is in `X-MB-SHA256` and its version in `X-MB-Version`. A
+    /// node installs from it, after checking the hash.
     ///
     /// - Remark: HTTP `GET /extensions/{ext}/package`.
     /// - Remark: Generated from `#/paths//extensions/{ext}/package/get(extensionPackage)`.
     internal func extensionPackage(
         path: Operations.ExtensionPackage.Input.Path,
+        query: Operations.ExtensionPackage.Input.Query = .init(),
         headers: Operations.ExtensionPackage.Input.Headers = .init()
     ) async throws -> Operations.ExtensionPackage.Output {
         try await extensionPackage(Operations.ExtensionPackage.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Extension Versions
+    ///
+    /// Every version of an extension the caller can install, newest first: core keeps each release from
+    /// its own repo, and ships one of its own. What `pointman add rota>=0.4,<1` picks from, as uv does.
+    ///
+    /// - Remark: HTTP `GET /extensions/{ext}/versions`.
+    /// - Remark: Generated from `#/paths//extensions/{ext}/versions/get(extensionVersions)`.
+    internal func extensionVersions(
+        path: Operations.ExtensionVersions.Input.Path,
+        headers: Operations.ExtensionVersions.Input.Headers = .init()
+    ) async throws -> Operations.ExtensionVersions.Output {
+        try await extensionVersions(Operations.ExtensionVersions.Input(
             path: path,
             headers: headers
         ))
@@ -1440,7 +1525,8 @@ extension APIProtocol {
     ///
     /// A private command (`private` in the "/" menu: /member, /token, /machine, /pair), run as you and
     /// never posted (MB-224). Owners and admins, from an app; each change is in the audit. The reply can
-    /// hold a new token or a pairing link: show it to you, once.
+    /// hold a new token or a pairing link: show it to you, once. `/agent` runs here too, unposted, for
+    /// `pointman agent` (agent_extensions.py).
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/commands/run`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/commands/run/post(runCommand)`.
@@ -1526,8 +1612,10 @@ extension APIProtocol {
     }
     /// List Workspace Extensions
     ///
-    /// Each extension and the workspace's nodes that have it, with its state on each. An app shows
-    /// an extension's results if any node has it (Settings › Integrations).
+    /// Every extension the workspace can use, what Settings › Extensions shows: where each runs (core
+    /// or nodes), whether it's ready, the nodes that have it, its sign-in and GitHub's
+    /// follows. An app shows an extension's results whenever any node has it; `files` says which file
+    /// types each understands and what opens them.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/extensions`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/get(listWorkspaceExtensions)`.
@@ -1540,11 +1628,71 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Add To Catalogue
+    ///
+    /// Add an extension from its own repo to the workspace's catalogue (owners and admins): core fetches
+    /// the release through the GitHub App, checks its extension.toml (the repo's id, the tag's version),
+    /// packs it and keeps it. Later releases come in by themselves, from GitHub's release events. Nodes
+    /// install it with `pointman add <id>`, or from the apps.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/extensions`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/post(addToCatalogue)`.
+    internal func addToCatalogue(
+        path: Operations.AddToCatalogue.Input.Path,
+        headers: Operations.AddToCatalogue.Input.Headers = .init(),
+        body: Operations.AddToCatalogue.Input.Body
+    ) async throws -> Operations.AddToCatalogue.Output {
+        try await addToCatalogue(Operations.AddToCatalogue.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Remove From Catalogue
+    ///
+    /// Take an extension from its own repo out of the workspace's catalogue, every version (owners and
+    /// admins). Nodes that have it keep it until it's removed there; GitHub's next release adds it again.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/extensions/{ext}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/delete(removeFromCatalogue)`.
+    internal func removeFromCatalogue(
+        path: Operations.RemoveFromCatalogue.Input.Path,
+        headers: Operations.RemoveFromCatalogue.Input.Headers = .init()
+    ) async throws -> Operations.RemoveFromCatalogue.Output {
+        try await removeFromCatalogue(Operations.RemoveFromCatalogue.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Install Extension
+    ///
+    /// Add an extension to a machine (owners and admins): its node fetches the package from core (the
+    /// newest within `want`, which it keeps to from then on), checks it, installs it in its own folder and
+    /// starts it. Follow the returned request.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/install`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/install/post(installExtension)`.
+    internal func installExtension(
+        path: Operations.InstallExtension.Input.Path,
+        headers: Operations.InstallExtension.Input.Headers = .init(),
+        body: Operations.InstallExtension.Input.Body
+    ) async throws -> Operations.InstallExtension.Output {
+        try await installExtension(Operations.InstallExtension.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Start Sign In
     ///
-    /// Sign an extension's account in (MB-216): the machine's node starts the extension's sign-in. Ask
-    /// GET …/sign-ins/{id} until it's `code`, open `url` (on any device), then send what the page shows to
-    /// …/sign-ins/{id}/code. The value goes into the vault as the form's item, sealed, never shown.
+    /// Sign in, for you (from an app). With `form`, one of an extension's accounts (MB-216): the machine's
+    /// node starts it; ask GET …/sign-ins/{id} until it's `code`, open `url` (on any device), then send
+    /// what the page shows to …/sign-ins/{id}/code, and the value goes into the vault, sealed, never shown.
+    /// Without `form`, the extension's own sign-in (MB-237), `open` with its `url`: GitHub's App install,
+    /// for the whole workspace, or an MCP server's (Spacesheep), yours, whose link the machine's node makes
+    /// (within 20 seconds; else follow `job`). With no machine, core picks the one running it (of several,
+    /// the one you haven't signed in on), since the tokens work only on the machine that signed in. Once
+    /// it's done, the list's `sign_in` has that machine.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/sign-in`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/sign-in/post(startSignIn)`.
@@ -1554,6 +1702,24 @@ extension APIProtocol {
         body: Operations.StartSignIn.Input.Body
     ) async throws -> Operations.StartSignIn.Output {
         try await startSignIn(Operations.StartSignIn.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Uninstall Extension
+    ///
+    /// Stop an extension on a machine and turn it off there (owners and admins). It stays in the
+    /// workspace's catalogue.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/uninstall`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/uninstall/post(uninstallExtension)`.
+    internal func uninstallExtension(
+        path: Operations.UninstallExtension.Input.Path,
+        headers: Operations.UninstallExtension.Input.Headers = .init(),
+        body: Operations.UninstallExtension.Input.Body
+    ) async throws -> Operations.UninstallExtension.Output {
+        try await uninstallExtension(Operations.UninstallExtension.Input(
             path: path,
             headers: headers,
             body: body
@@ -1944,12 +2110,11 @@ extension APIProtocol {
     }
     /// List Integrations
     ///
-    /// Every integration the workspace can use, and its state: extensions with the nodes that run
-    /// them, GitHub and Spacesheep. An app shows an extension's results whenever any
-    /// node has it; `files` says which file types each understands and what opens them.
+    /// The workspace's extensions as the old list said them: now GET …/extensions.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/integrations`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/get(listIntegrations)`.
+    @available(*, deprecated)
     internal func listIntegrations(
         path: Operations.ListIntegrations.Input.Path,
         headers: Operations.ListIntegrations.Input.Headers = .init()
@@ -1962,10 +2127,12 @@ extension APIProtocol {
     /// Sign In
     ///
     /// Sign in to an integration (Spacesheep) on a machine: its node makes the link, which comes back
-    /// as `url` within `wait` seconds (or follow the request). Your own sign-in, for you alone.
+    /// as `url` within `wait` seconds (or follow the request). Your own sign-in, for you alone. Now
+    /// POST …/extensions/{id}/sign-in with no form.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{extension}/sign-in`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{extension}/sign-in/post(signIn)`.
+    @available(*, deprecated)
     internal func signIn(
         path: Operations.SignIn.Input.Path,
         headers: Operations.SignIn.Input.Headers = .init(),
@@ -1977,19 +2144,19 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Install Extension
+    /// Install Integration
     ///
-    /// Add an extension to a machine (owners and admins): its node fetches the package from core,
-    /// checks it, installs it in its own folder and starts it. Follow the returned request.
+    /// Now POST …/extensions/{id}/install.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{ext}/install`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/install/post(installExtension)`.
-    internal func installExtension(
-        path: Operations.InstallExtension.Input.Path,
-        headers: Operations.InstallExtension.Input.Headers = .init(),
-        body: Operations.InstallExtension.Input.Body
-    ) async throws -> Operations.InstallExtension.Output {
-        try await installExtension(Operations.InstallExtension.Input(
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/install/post(installIntegration)`.
+    @available(*, deprecated)
+    internal func installIntegration(
+        path: Operations.InstallIntegration.Input.Path,
+        headers: Operations.InstallIntegration.Input.Headers = .init(),
+        body: Operations.InstallIntegration.Input.Body
+    ) async throws -> Operations.InstallIntegration.Output {
+        try await installIntegration(Operations.InstallIntegration.Input(
             path: path,
             headers: headers,
             body: body
@@ -1997,10 +2164,11 @@ extension APIProtocol {
     }
     /// Remove Extension
     ///
-    /// Stop an extension on a machine and turn it off there (owners and admins).
+    /// Now POST …/extensions/{id}/uninstall.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{ext}/remove`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/remove/post(removeExtension)`.
+    @available(*, deprecated)
     internal func removeExtension(
         path: Operations.RemoveExtension.Input.Path,
         headers: Operations.RemoveExtension.Input.Headers = .init(),
@@ -2780,6 +2948,22 @@ extension APIProtocol {
         try await getSecret(Operations.GetSecret.Input(
             path: path,
             query: query,
+            headers: headers
+        ))
+    }
+    /// Give Access
+    ///
+    /// Put someone on an item's list: they can use it from now on (MB-243; `/secrets allow` in a
+    /// thread does this with a post that @mentions them).
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/secrets/{name}/access/{handle}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{name}/access/{handle}/put(giveAccess)`.
+    internal func giveAccess(
+        path: Operations.GiveAccess.Input.Path,
+        headers: Operations.GiveAccess.Input.Headers = .init()
+    ) async throws -> Operations.GiveAccess.Output {
+        try await giveAccess(Operations.GiveAccess.Input(
+            path: path,
             headers: headers
         ))
     }

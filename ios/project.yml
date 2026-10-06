@@ -62,7 +62,7 @@ targets:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
         NSLocalNetworkUsageDescription: Pointman connects to the review server running on your Mac while you're on the same Wi-Fi.
-        NSCameraUsageDescription: Scan the pairing QR code that `mb pair` shows on your Mac.
+        NSCameraUsageDescription: Scan the pairing QR code that `pointman pair` shows on your Mac.
         CFBundleURLTypes:
           - CFBundleURLName: ai.aurelio.dailies
             CFBundleURLSchemes: [pointman, messageboard, dailies]

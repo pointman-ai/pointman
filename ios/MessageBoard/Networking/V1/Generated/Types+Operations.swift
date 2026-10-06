@@ -290,8 +290,9 @@ internal enum Operations {
     }
     /// List Extensions
     ///
-    /// Every extension core knows: what it adds (commands, tools for agents) and its settings, as a
-    /// JSON Schema the apps draw as a form.
+    /// Every extension the caller can install: what it adds (commands, tools for agents) and its
+    /// settings, as a JSON Schema the apps draw as a form. Core's own, then those from their own repos
+    /// in the caller's workspaces (MB-37), each with its `source`. `version` is the latest.
     ///
     /// - Remark: HTTP `GET /extensions`.
     /// - Remark: Generated from `#/paths//extensions/get(listExtensions)`.
@@ -533,8 +534,10 @@ internal enum Operations {
     }
     /// Extension Package
     ///
-    /// An extension's package as core ships it: its folder as a .tar.gz, its SHA-256 in `X-MB-SHA256`
-    /// and version in `X-MB-Version`. A node installs from it, after checking the hash.
+    /// An extension's package: one core ships, its folder as a .tar.gz, else the newest release core
+    /// keeps from its own repo for one of the caller's workspaces (MB-37), or the release `version` names
+    /// (`pointman add rota==0.3.0`). Its SHA-256 is in `X-MB-SHA256` and its version in `X-MB-Version`. A
+    /// node installs from it, after checking the hash.
     ///
     /// - Remark: HTTP `GET /extensions/{ext}/package`.
     /// - Remark: Generated from `#/paths//extensions/{ext}/package/get(extensionPackage)`.
@@ -554,6 +557,19 @@ internal enum Operations {
                 }
             }
             internal var path: Operations.ExtensionPackage.Input.Path
+            /// - Remark: Generated from `#/paths/extensions/{ext}/package/GET/query`.
+            internal struct Query: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/extensions/{ext}/package/GET/query/version`.
+                internal var version: Swift.String?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - version:
+                internal init(version: Swift.String? = nil) {
+                    self.version = version
+                }
+            }
+            internal var query: Operations.ExtensionPackage.Input.Query
             /// - Remark: Generated from `#/paths/extensions/{ext}/package/GET/header`.
             internal struct Headers: Sendable, Hashable {
                 internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ExtensionPackage.AcceptableContentType>]
@@ -570,12 +586,15 @@ internal enum Operations {
             ///
             /// - Parameters:
             ///   - path:
+            ///   - query:
             ///   - headers:
             internal init(
                 path: Operations.ExtensionPackage.Input.Path,
+                query: Operations.ExtensionPackage.Input.Query = .init(),
                 headers: Operations.ExtensionPackage.Input.Headers = .init()
             ) {
                 self.path = path
+                self.query = query
                 self.headers = headers
             }
         }
@@ -714,6 +733,206 @@ internal enum Operations {
             internal static var allCases: [Self] {
                 [
                     .applicationGzip,
+                    .json
+                ]
+            }
+        }
+    }
+    /// Extension Versions
+    ///
+    /// Every version of an extension the caller can install, newest first: core keeps each release from
+    /// its own repo, and ships one of its own. What `pointman add rota>=0.4,<1` picks from, as uv does.
+    ///
+    /// - Remark: HTTP `GET /extensions/{ext}/versions`.
+    /// - Remark: Generated from `#/paths//extensions/{ext}/versions/get(extensionVersions)`.
+    internal enum ExtensionVersions {
+        internal static let id: Swift.String = "extensionVersions"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/extensions/{ext}/versions/GET/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/extensions/{ext}/versions/GET/path/ext`.
+                internal var ext: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - ext:
+                internal init(ext: Swift.String) {
+                    self.ext = ext
+                }
+            }
+            internal var path: Operations.ExtensionVersions.Input.Path
+            /// - Remark: Generated from `#/paths/extensions/{ext}/versions/GET/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ExtensionVersions.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ExtensionVersions.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.ExtensionVersions.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            internal init(
+                path: Operations.ExtensionVersions.Input.Path,
+                headers: Operations.ExtensionVersions.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/extensions/{ext}/versions/GET/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/extensions/{ext}/versions/GET/responses/200/content/json`.
+                    internal struct JsonPayload: Codable, Hashable, Sendable {
+                        /// A container of undocumented properties.
+                        internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                        /// Creates a new `JsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - additionalProperties: A container of undocumented properties.
+                        internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                            self.additionalProperties = additionalProperties
+                        }
+                        internal init(from decoder: any Swift.Decoder) throws {
+                            additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                        }
+                        internal func encode(to encoder: any Swift.Encoder) throws {
+                            try encoder.encodeAdditionalProperties(additionalProperties)
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/extensions/{ext}/versions/GET/responses/200/content/application\/json`.
+                    case json(Operations.ExtensionVersions.Output.Ok.Body.JsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Operations.ExtensionVersions.Output.Ok.Body.JsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ExtensionVersions.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ExtensionVersions.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//extensions/{ext}/versions/get(extensionVersions)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.ExtensionVersions.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.ExtensionVersions.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            internal struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/extensions/{ext}/versions/GET/responses/422/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/extensions/{ext}/versions/GET/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ExtensionVersions.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ExtensionVersions.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//extensions/{ext}/versions/get(extensionVersions)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.ExtensionVersions.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Operations.ExtensionVersions.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
                     .json
                 ]
             }
@@ -4793,7 +5012,8 @@ internal enum Operations {
     ///
     /// A private command (`private` in the "/" menu: /member, /token, /machine, /pair), run as you and
     /// never posted (MB-224). Owners and admins, from an app; each change is in the audit. The reply can
-    /// hold a new token or a pairing link: show it to you, once.
+    /// hold a new token or a pairing link: show it to you, once. `/agent` runs here too, unposted, for
+    /// `pointman agent` (agent_extensions.py).
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/commands/run`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/commands/run/post(runCommand)`.
@@ -5751,8 +5971,10 @@ internal enum Operations {
     }
     /// List Workspace Extensions
     ///
-    /// Each extension and the workspace's nodes that have it, with its state on each. An app shows
-    /// an extension's results if any node has it (Settings › Integrations).
+    /// Every extension the workspace can use, what Settings › Extensions shows: where each runs (core
+    /// or nodes), whether it's ready, the nodes that have it, its sign-in and GitHub's
+    /// follows. An app shows an extension's results whenever any node has it; `files` says which file
+    /// types each understands and what opens them.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/extensions`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/get(listWorkspaceExtensions)`.
@@ -5931,11 +6153,633 @@ internal enum Operations {
             }
         }
     }
+    /// Add To Catalogue
+    ///
+    /// Add an extension from its own repo to the workspace's catalogue (owners and admins): core fetches
+    /// the release through the GitHub App, checks its extension.toml (the repo's id, the tag's version),
+    /// packs it and keeps it. Later releases come in by themselves, from GitHub's release events. Nodes
+    /// install it with `pointman add <id>`, or from the apps.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/extensions`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/post(addToCatalogue)`.
+    internal enum AddToCatalogue {
+        internal static let id: Swift.String = "addToCatalogue"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/POST/path/ws`.
+                internal var ws: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - ws:
+                internal init(ws: Swift.String) {
+                    self.ws = ws
+                }
+            }
+            internal var path: Operations.AddToCatalogue.Input.Path
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.AddToCatalogue.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.AddToCatalogue.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.AddToCatalogue.Input.Headers
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.ReleaseIn)
+            }
+            internal var body: Operations.AddToCatalogue.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.AddToCatalogue.Input.Path,
+                headers: Operations.AddToCatalogue.Input.Headers = .init(),
+                body: Operations.AddToCatalogue.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Created: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/POST/responses/201/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/POST/responses/201/content/application\/json`.
+                    case json(Components.Schemas.ExtensionOut)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.ExtensionOut {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.AddToCatalogue.Output.Created.Body
+                /// Creates a new `Created`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.AddToCatalogue.Output.Created.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/post(addToCatalogue)/responses/201`.
+            ///
+            /// HTTP response code: `201 created`.
+            case created(Operations.AddToCatalogue.Output.Created)
+            /// The associated value of the enum case if `self` is `.created`.
+            ///
+            /// - Throws: An error if `self` is not `.created`.
+            /// - SeeAlso: `.created`.
+            internal var created: Operations.AddToCatalogue.Output.Created {
+                get throws {
+                    switch self {
+                    case let .created(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "created",
+                            response: self
+                        )
+                    }
+                }
+            }
+            internal struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/POST/responses/422/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.AddToCatalogue.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.AddToCatalogue.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/post(addToCatalogue)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.AddToCatalogue.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Operations.AddToCatalogue.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Remove From Catalogue
+    ///
+    /// Take an extension from its own repo out of the workspace's catalogue, every version (owners and
+    /// admins). Nodes that have it keep it until it's removed there; GitHub's next release adds it again.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/extensions/{ext}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/delete(removeFromCatalogue)`.
+    internal enum RemoveFromCatalogue {
+        internal static let id: Swift.String = "removeFromCatalogue"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/DELETE/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/DELETE/path/ext`.
+                internal var ext: Swift.String
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/DELETE/path/ws`.
+                internal var ws: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - ext:
+                ///   - ws:
+                internal init(
+                    ext: Swift.String,
+                    ws: Swift.String
+                ) {
+                    self.ext = ext
+                    self.ws = ws
+                }
+            }
+            internal var path: Operations.RemoveFromCatalogue.Input.Path
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/DELETE/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.RemoveFromCatalogue.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.RemoveFromCatalogue.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.RemoveFromCatalogue.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            internal init(
+                path: Operations.RemoveFromCatalogue.Input.Path,
+                headers: Operations.RemoveFromCatalogue.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/DELETE/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/DELETE/responses/200/content/json`.
+                    internal struct JsonPayload: Codable, Hashable, Sendable {
+                        /// A container of undocumented properties.
+                        internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                        /// Creates a new `JsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - additionalProperties: A container of undocumented properties.
+                        internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                            self.additionalProperties = additionalProperties
+                        }
+                        internal init(from decoder: any Swift.Decoder) throws {
+                            additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                        }
+                        internal func encode(to encoder: any Swift.Encoder) throws {
+                            try encoder.encodeAdditionalProperties(additionalProperties)
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/DELETE/responses/200/content/application\/json`.
+                    case json(Operations.RemoveFromCatalogue.Output.Ok.Body.JsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Operations.RemoveFromCatalogue.Output.Ok.Body.JsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.RemoveFromCatalogue.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.RemoveFromCatalogue.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/delete(removeFromCatalogue)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.RemoveFromCatalogue.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.RemoveFromCatalogue.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            internal struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/DELETE/responses/422/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/DELETE/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.RemoveFromCatalogue.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.RemoveFromCatalogue.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/delete(removeFromCatalogue)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.RemoveFromCatalogue.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Operations.RemoveFromCatalogue.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Install Extension
+    ///
+    /// Add an extension to a machine (owners and admins): its node fetches the package from core (the
+    /// newest within `want`, which it keeps to from then on), checks it, installs it in its own folder and
+    /// starts it. Follow the returned request.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/install`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/install/post(installExtension)`.
+    internal enum InstallExtension {
+        internal static let id: Swift.String = "installExtension"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/install/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/install/POST/path/ext`.
+                internal var ext: Swift.String
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/install/POST/path/ws`.
+                internal var ws: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - ext:
+                ///   - ws:
+                internal init(
+                    ext: Swift.String,
+                    ws: Swift.String
+                ) {
+                    self.ext = ext
+                    self.ws = ws
+                }
+            }
+            internal var path: Operations.InstallExtension.Input.Path
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/install/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.InstallExtension.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.InstallExtension.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.InstallExtension.Input.Headers
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/install/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/install/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.InstallIn)
+            }
+            internal var body: Operations.InstallExtension.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.InstallExtension.Input.Path,
+                headers: Operations.InstallExtension.Input.Headers = .init(),
+                body: Operations.InstallExtension.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Accepted: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/install/POST/responses/202/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/install/POST/responses/202/content/json`.
+                    internal struct JsonPayload: Codable, Hashable, Sendable {
+                        /// A container of undocumented properties.
+                        internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                        /// Creates a new `JsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - additionalProperties: A container of undocumented properties.
+                        internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                            self.additionalProperties = additionalProperties
+                        }
+                        internal init(from decoder: any Swift.Decoder) throws {
+                            additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                        }
+                        internal func encode(to encoder: any Swift.Encoder) throws {
+                            try encoder.encodeAdditionalProperties(additionalProperties)
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/install/POST/responses/202/content/application\/json`.
+                    case json(Operations.InstallExtension.Output.Accepted.Body.JsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Operations.InstallExtension.Output.Accepted.Body.JsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.InstallExtension.Output.Accepted.Body
+                /// Creates a new `Accepted`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.InstallExtension.Output.Accepted.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/install/post(installExtension)/responses/202`.
+            ///
+            /// HTTP response code: `202 accepted`.
+            case accepted(Operations.InstallExtension.Output.Accepted)
+            /// The associated value of the enum case if `self` is `.accepted`.
+            ///
+            /// - Throws: An error if `self` is not `.accepted`.
+            /// - SeeAlso: `.accepted`.
+            internal var accepted: Operations.InstallExtension.Output.Accepted {
+                get throws {
+                    switch self {
+                    case let .accepted(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "accepted",
+                            response: self
+                        )
+                    }
+                }
+            }
+            internal struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/install/POST/responses/422/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/install/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.InstallExtension.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.InstallExtension.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/install/post(installExtension)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.InstallExtension.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Operations.InstallExtension.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Start Sign In
     ///
-    /// Sign an extension's account in (MB-216): the machine's node starts the extension's sign-in. Ask
-    /// GET …/sign-ins/{id} until it's `code`, open `url` (on any device), then send what the page shows to
-    /// …/sign-ins/{id}/code. The value goes into the vault as the form's item, sealed, never shown.
+    /// Sign in, for you (from an app). With `form`, one of an extension's accounts (MB-216): the machine's
+    /// node starts it; ask GET …/sign-ins/{id} until it's `code`, open `url` (on any device), then send
+    /// what the page shows to …/sign-ins/{id}/code, and the value goes into the vault, sealed, never shown.
+    /// Without `form`, the extension's own sign-in (MB-237), `open` with its `url`: GitHub's App install,
+    /// for the whole workspace, or an MCP server's (Spacesheep), yours, whose link the machine's node makes
+    /// (within 20 seconds; else follow `job`). With no machine, core picks the one running it (of several,
+    /// the one you haven't signed in on), since the tokens work only on the machine that signed in. Once
+    /// it's done, the list's `sign_in` has that machine.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/sign-in`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/sign-in/post(startSignIn)`.
@@ -6087,6 +6931,222 @@ internal enum Operations {
             /// - Throws: An error if `self` is not `.unprocessableContent`.
             /// - SeeAlso: `.unprocessableContent`.
             internal var unprocessableContent: Operations.StartSignIn.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Uninstall Extension
+    ///
+    /// Stop an extension on a machine and turn it off there (owners and admins). It stays in the
+    /// workspace's catalogue.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/uninstall`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/uninstall/post(uninstallExtension)`.
+    internal enum UninstallExtension {
+        internal static let id: Swift.String = "uninstallExtension"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/uninstall/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/uninstall/POST/path/ext`.
+                internal var ext: Swift.String
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/uninstall/POST/path/ws`.
+                internal var ws: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - ext:
+                ///   - ws:
+                internal init(
+                    ext: Swift.String,
+                    ws: Swift.String
+                ) {
+                    self.ext = ext
+                    self.ws = ws
+                }
+            }
+            internal var path: Operations.UninstallExtension.Input.Path
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/uninstall/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.UninstallExtension.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.UninstallExtension.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.UninstallExtension.Input.Headers
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/uninstall/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/uninstall/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.MachineIn)
+            }
+            internal var body: Operations.UninstallExtension.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.UninstallExtension.Input.Path,
+                headers: Operations.UninstallExtension.Input.Headers = .init(),
+                body: Operations.UninstallExtension.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Accepted: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/uninstall/POST/responses/202/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/uninstall/POST/responses/202/content/json`.
+                    internal struct JsonPayload: Codable, Hashable, Sendable {
+                        /// A container of undocumented properties.
+                        internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                        /// Creates a new `JsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - additionalProperties: A container of undocumented properties.
+                        internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                            self.additionalProperties = additionalProperties
+                        }
+                        internal init(from decoder: any Swift.Decoder) throws {
+                            additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                        }
+                        internal func encode(to encoder: any Swift.Encoder) throws {
+                            try encoder.encodeAdditionalProperties(additionalProperties)
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/uninstall/POST/responses/202/content/application\/json`.
+                    case json(Operations.UninstallExtension.Output.Accepted.Body.JsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Operations.UninstallExtension.Output.Accepted.Body.JsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.UninstallExtension.Output.Accepted.Body
+                /// Creates a new `Accepted`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.UninstallExtension.Output.Accepted.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/uninstall/post(uninstallExtension)/responses/202`.
+            ///
+            /// HTTP response code: `202 accepted`.
+            case accepted(Operations.UninstallExtension.Output.Accepted)
+            /// The associated value of the enum case if `self` is `.accepted`.
+            ///
+            /// - Throws: An error if `self` is not `.accepted`.
+            /// - SeeAlso: `.accepted`.
+            internal var accepted: Operations.UninstallExtension.Output.Accepted {
+                get throws {
+                    switch self {
+                    case let .accepted(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "accepted",
+                            response: self
+                        )
+                    }
+                }
+            }
+            internal struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/uninstall/POST/responses/422/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/extensions/{ext}/uninstall/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.UninstallExtension.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.UninstallExtension.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/uninstall/post(uninstallExtension)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.UninstallExtension.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Operations.UninstallExtension.Output.UnprocessableContent {
                 get throws {
                     switch self {
                     case let .unprocessableContent(response):
@@ -10517,9 +11577,7 @@ internal enum Operations {
     }
     /// List Integrations
     ///
-    /// Every integration the workspace can use, and its state: extensions with the nodes that run
-    /// them, GitHub and Spacesheep. An app shows an extension's results whenever any
-    /// node has it; `files` says which file types each understands and what opens them.
+    /// The workspace's extensions as the old list said them: now GET …/extensions.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/integrations`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/get(listIntegrations)`.
@@ -10701,7 +11759,8 @@ internal enum Operations {
     /// Sign In
     ///
     /// Sign in to an integration (Spacesheep) on a machine: its node makes the link, which comes back
-    /// as `url` within `wait` seconds (or follow the request). Your own sign-in, for you alone.
+    /// as `url` within `wait` seconds (or follow the request). Your own sign-in, for you alone. Now
+    /// POST …/extensions/{id}/sign-in with no form.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{extension}/sign-in`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{extension}/sign-in/post(signIn)`.
@@ -10896,15 +11955,14 @@ internal enum Operations {
             }
         }
     }
-    /// Install Extension
+    /// Install Integration
     ///
-    /// Add an extension to a machine (owners and admins): its node fetches the package from core,
-    /// checks it, installs it in its own folder and starts it. Follow the returned request.
+    /// Now POST …/extensions/{id}/install.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{ext}/install`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/install/post(installExtension)`.
-    internal enum InstallExtension {
-        internal static let id: Swift.String = "installExtension"
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/install/post(installIntegration)`.
+    internal enum InstallIntegration {
+        internal static let id: Swift.String = "installIntegration"
         internal struct Input: Sendable, Hashable {
             /// - Remark: Generated from `#/paths/workspaces/{ws}/integrations/{ext}/install/POST/path`.
             internal struct Path: Sendable, Hashable {
@@ -10925,25 +11983,25 @@ internal enum Operations {
                     self.ws = ws
                 }
             }
-            internal var path: Operations.InstallExtension.Input.Path
+            internal var path: Operations.InstallIntegration.Input.Path
             /// - Remark: Generated from `#/paths/workspaces/{ws}/integrations/{ext}/install/POST/header`.
             internal struct Headers: Sendable, Hashable {
-                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.InstallExtension.AcceptableContentType>]
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.InstallIntegration.AcceptableContentType>]
                 /// Creates a new `Headers`.
                 ///
                 /// - Parameters:
                 ///   - accept:
-                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.InstallExtension.AcceptableContentType>] = .defaultValues()) {
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.InstallIntegration.AcceptableContentType>] = .defaultValues()) {
                     self.accept = accept
                 }
             }
-            internal var headers: Operations.InstallExtension.Input.Headers
+            internal var headers: Operations.InstallIntegration.Input.Headers
             /// - Remark: Generated from `#/paths/workspaces/{ws}/integrations/{ext}/install/POST/requestBody`.
             internal enum Body: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/workspaces/{ws}/integrations/{ext}/install/POST/requestBody/content/application\/json`.
                 case json(Components.Schemas.MachineIn)
             }
-            internal var body: Operations.InstallExtension.Input.Body
+            internal var body: Operations.InstallIntegration.Input.Body
             /// Creates a new `Input`.
             ///
             /// - Parameters:
@@ -10951,9 +12009,9 @@ internal enum Operations {
             ///   - headers:
             ///   - body:
             internal init(
-                path: Operations.InstallExtension.Input.Path,
-                headers: Operations.InstallExtension.Input.Headers = .init(),
-                body: Operations.InstallExtension.Input.Body
+                path: Operations.InstallIntegration.Input.Path,
+                headers: Operations.InstallIntegration.Input.Headers = .init(),
+                body: Operations.InstallIntegration.Input.Body
             ) {
                 self.path = path
                 self.headers = headers
@@ -10983,12 +12041,12 @@ internal enum Operations {
                         }
                     }
                     /// - Remark: Generated from `#/paths/workspaces/{ws}/integrations/{ext}/install/POST/responses/202/content/application\/json`.
-                    case json(Operations.InstallExtension.Output.Accepted.Body.JsonPayload)
+                    case json(Operations.InstallIntegration.Output.Accepted.Body.JsonPayload)
                     /// The associated value of the enum case if `self` is `.json`.
                     ///
                     /// - Throws: An error if `self` is not `.json`.
                     /// - SeeAlso: `.json`.
-                    internal var json: Operations.InstallExtension.Output.Accepted.Body.JsonPayload {
+                    internal var json: Operations.InstallIntegration.Output.Accepted.Body.JsonPayload {
                         get throws {
                             switch self {
                             case let .json(body):
@@ -10998,26 +12056,26 @@ internal enum Operations {
                     }
                 }
                 /// Received HTTP response body
-                internal var body: Operations.InstallExtension.Output.Accepted.Body
+                internal var body: Operations.InstallIntegration.Output.Accepted.Body
                 /// Creates a new `Accepted`.
                 ///
                 /// - Parameters:
                 ///   - body: Received HTTP response body
-                internal init(body: Operations.InstallExtension.Output.Accepted.Body) {
+                internal init(body: Operations.InstallIntegration.Output.Accepted.Body) {
                     self.body = body
                 }
             }
             /// Successful Response
             ///
-            /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/install/post(installExtension)/responses/202`.
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/install/post(installIntegration)/responses/202`.
             ///
             /// HTTP response code: `202 accepted`.
-            case accepted(Operations.InstallExtension.Output.Accepted)
+            case accepted(Operations.InstallIntegration.Output.Accepted)
             /// The associated value of the enum case if `self` is `.accepted`.
             ///
             /// - Throws: An error if `self` is not `.accepted`.
             /// - SeeAlso: `.accepted`.
-            internal var accepted: Operations.InstallExtension.Output.Accepted {
+            internal var accepted: Operations.InstallIntegration.Output.Accepted {
                 get throws {
                     switch self {
                     case let .accepted(response):
@@ -11049,26 +12107,26 @@ internal enum Operations {
                     }
                 }
                 /// Received HTTP response body
-                internal var body: Operations.InstallExtension.Output.UnprocessableContent.Body
+                internal var body: Operations.InstallIntegration.Output.UnprocessableContent.Body
                 /// Creates a new `UnprocessableContent`.
                 ///
                 /// - Parameters:
                 ///   - body: Received HTTP response body
-                internal init(body: Operations.InstallExtension.Output.UnprocessableContent.Body) {
+                internal init(body: Operations.InstallIntegration.Output.UnprocessableContent.Body) {
                     self.body = body
                 }
             }
             /// Validation Error
             ///
-            /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/install/post(installExtension)/responses/422`.
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/install/post(installIntegration)/responses/422`.
             ///
             /// HTTP response code: `422 unprocessableContent`.
-            case unprocessableContent(Operations.InstallExtension.Output.UnprocessableContent)
+            case unprocessableContent(Operations.InstallIntegration.Output.UnprocessableContent)
             /// The associated value of the enum case if `self` is `.unprocessableContent`.
             ///
             /// - Throws: An error if `self` is not `.unprocessableContent`.
             /// - SeeAlso: `.unprocessableContent`.
-            internal var unprocessableContent: Operations.InstallExtension.Output.UnprocessableContent {
+            internal var unprocessableContent: Operations.InstallIntegration.Output.UnprocessableContent {
                 get throws {
                     switch self {
                     case let .unprocessableContent(response):
@@ -11114,7 +12172,7 @@ internal enum Operations {
     }
     /// Remove Extension
     ///
-    /// Stop an extension on a machine and turn it off there (owners and admins).
+    /// Now POST …/extensions/{id}/uninstall.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{ext}/remove`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/remove/post(removeExtension)`.
@@ -20349,6 +21407,200 @@ internal enum Operations {
             /// - Throws: An error if `self` is not `.unprocessableContent`.
             /// - SeeAlso: `.unprocessableContent`.
             internal var unprocessableContent: Operations.GetSecret.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Give Access
+    ///
+    /// Put someone on an item's list: they can use it from now on (MB-243; `/secrets allow` in a
+    /// thread does this with a post that @mentions them).
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/secrets/{name}/access/{handle}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{name}/access/{handle}/put(giveAccess)`.
+    internal enum GiveAccess {
+        internal static let id: Swift.String = "giveAccess"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/secrets/{name}/access/{handle}/PUT/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/secrets/{name}/access/{handle}/PUT/path/name`.
+                internal var name: Swift.String
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/secrets/{name}/access/{handle}/PUT/path/handle`.
+                internal var handle: Swift.String
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/secrets/{name}/access/{handle}/PUT/path/ws`.
+                internal var ws: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - name:
+                ///   - handle:
+                ///   - ws:
+                internal init(
+                    name: Swift.String,
+                    handle: Swift.String,
+                    ws: Swift.String
+                ) {
+                    self.name = name
+                    self.handle = handle
+                    self.ws = ws
+                }
+            }
+            internal var path: Operations.GiveAccess.Input.Path
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/secrets/{name}/access/{handle}/PUT/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.GiveAccess.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.GiveAccess.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.GiveAccess.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            internal init(
+                path: Operations.GiveAccess.Input.Path,
+                headers: Operations.GiveAccess.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/secrets/{name}/access/{handle}/PUT/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/secrets/{name}/access/{handle}/PUT/responses/200/content/application\/json`.
+                    case json(Components.Schemas.SecretOut)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.SecretOut {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.GiveAccess.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.GiveAccess.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{name}/access/{handle}/put(giveAccess)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.GiveAccess.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.GiveAccess.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            internal struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/secrets/{name}/access/{handle}/PUT/responses/422/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/secrets/{name}/access/{handle}/PUT/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.GiveAccess.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.GiveAccess.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{name}/access/{handle}/put(giveAccess)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.GiveAccess.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Operations.GiveAccess.Output.UnprocessableContent {
                 get throws {
                     switch self {
                     case let .unprocessableContent(response):

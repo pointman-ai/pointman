@@ -168,8 +168,9 @@ internal struct Client: APIProtocol {
     }
     /// List Extensions
     ///
-    /// Every extension core knows: what it adds (commands, tools for agents) and its settings, as a
-    /// JSON Schema the apps draw as a form.
+    /// Every extension the caller can install: what it adds (commands, tools for agents) and its
+    /// settings, as a JSON Schema the apps draw as a form. Core's own, then those from their own repos
+    /// in the caller's workspaces (MB-37), each with its `source`. `version` is the latest.
     ///
     /// - Remark: HTTP `GET /extensions`.
     /// - Remark: Generated from `#/paths//extensions/get(listExtensions)`.
@@ -293,8 +294,10 @@ internal struct Client: APIProtocol {
     }
     /// Extension Package
     ///
-    /// An extension's package as core ships it: its folder as a .tar.gz, its SHA-256 in `X-MB-SHA256`
-    /// and version in `X-MB-Version`. A node installs from it, after checking the hash.
+    /// An extension's package: one core ships, its folder as a .tar.gz, else the newest release core
+    /// keeps from its own repo for one of the caller's workspaces (MB-37), or the release `version` names
+    /// (`pointman add rota==0.3.0`). Its SHA-256 is in `X-MB-SHA256` and its version in `X-MB-Version`. A
+    /// node installs from it, after checking the hash.
     ///
     /// - Remark: HTTP `GET /extensions/{ext}/package`.
     /// - Remark: Generated from `#/paths//extensions/{ext}/package/get(extensionPackage)`.
@@ -314,6 +317,13 @@ internal struct Client: APIProtocol {
                     method: .get
                 )
                 suppressMutabilityWarning(&request)
+                try converter.setQueryItemAsURI(
+                    in: &request,
+                    style: .form,
+                    explode: true,
+                    name: "version",
+                    value: input.query.version
+                )
                 converter.setAcceptHeader(
                     in: &request.headerFields,
                     contentTypes: input.headers.accept
@@ -347,6 +357,93 @@ internal struct Client: APIProtocol {
                 case 422:
                     let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
                     let body: Operations.ExtensionPackage.Output.UnprocessableContent.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.HTTPValidationError.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .unprocessableContent(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Extension Versions
+    ///
+    /// Every version of an extension the caller can install, newest first: core keeps each release from
+    /// its own repo, and ships one of its own. What `pointman add rota>=0.4,<1` picks from, as uv does.
+    ///
+    /// - Remark: HTTP `GET /extensions/{ext}/versions`.
+    /// - Remark: Generated from `#/paths//extensions/{ext}/versions/get(extensionVersions)`.
+    internal func extensionVersions(_ input: Operations.ExtensionVersions.Input) async throws -> Operations.ExtensionVersions.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.ExtensionVersions.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/extensions/{}/versions",
+                    parameters: [
+                        input.path.ext
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .get
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.ExtensionVersions.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Operations.ExtensionVersions.Output.Ok.Body.JsonPayload.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                case 422:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.ExtensionVersions.Output.UnprocessableContent.Body
                     let chosenContentType = try converter.bestContentType(
                         received: contentType,
                         options: [
@@ -2429,7 +2526,8 @@ internal struct Client: APIProtocol {
     ///
     /// A private command (`private` in the "/" menu: /member, /token, /machine, /pair), run as you and
     /// never posted (MB-224). Owners and admins, from an app; each change is in the audit. The reply can
-    /// hold a new token or a pairing link: show it to you, once.
+    /// hold a new token or a pairing link: show it to you, once. `/agent` runs here too, unposted, for
+    /// `pointman agent` (agent_extensions.py).
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/commands/run`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/commands/run/post(runCommand)`.
@@ -2903,8 +3001,10 @@ internal struct Client: APIProtocol {
     }
     /// List Workspace Extensions
     ///
-    /// Each extension and the workspace's nodes that have it, with its state on each. An app shows
-    /// an extension's results if any node has it (Settings › Integrations).
+    /// Every extension the workspace can use, what Settings › Extensions shows: where each runs (core
+    /// or nodes), whether it's ready, the nodes that have it, its sign-in and GitHub's
+    /// follows. An app shows an extension's results whenever any node has it; `files` says which file
+    /// types each understands and what opens them.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/extensions`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/get(listWorkspaceExtensions)`.
@@ -2988,11 +3088,300 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// Add To Catalogue
+    ///
+    /// Add an extension from its own repo to the workspace's catalogue (owners and admins): core fetches
+    /// the release through the GitHub App, checks its extension.toml (the repo's id, the tag's version),
+    /// packs it and keeps it. Later releases come in by themselves, from GitHub's release events. Nodes
+    /// install it with `pointman add <id>`, or from the apps.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/extensions`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/post(addToCatalogue)`.
+    internal func addToCatalogue(_ input: Operations.AddToCatalogue.Input) async throws -> Operations.AddToCatalogue.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.AddToCatalogue.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/workspaces/{}/extensions",
+                    parameters: [
+                        input.path.ws
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 201:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.AddToCatalogue.Output.Created.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.ExtensionOut.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .created(.init(body: body))
+                case 422:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.AddToCatalogue.Output.UnprocessableContent.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.HTTPValidationError.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .unprocessableContent(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Remove From Catalogue
+    ///
+    /// Take an extension from its own repo out of the workspace's catalogue, every version (owners and
+    /// admins). Nodes that have it keep it until it's removed there; GitHub's next release adds it again.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/extensions/{ext}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/delete(removeFromCatalogue)`.
+    internal func removeFromCatalogue(_ input: Operations.RemoveFromCatalogue.Input) async throws -> Operations.RemoveFromCatalogue.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.RemoveFromCatalogue.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/workspaces/{}/extensions/{}",
+                    parameters: [
+                        input.path.ws,
+                        input.path.ext
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .delete
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.RemoveFromCatalogue.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Operations.RemoveFromCatalogue.Output.Ok.Body.JsonPayload.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                case 422:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.RemoveFromCatalogue.Output.UnprocessableContent.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.HTTPValidationError.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .unprocessableContent(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Install Extension
+    ///
+    /// Add an extension to a machine (owners and admins): its node fetches the package from core (the
+    /// newest within `want`, which it keeps to from then on), checks it, installs it in its own folder and
+    /// starts it. Follow the returned request.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/install`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/install/post(installExtension)`.
+    internal func installExtension(_ input: Operations.InstallExtension.Input) async throws -> Operations.InstallExtension.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.InstallExtension.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/workspaces/{}/extensions/{}/install",
+                    parameters: [
+                        input.path.ws,
+                        input.path.ext
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 202:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.InstallExtension.Output.Accepted.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Operations.InstallExtension.Output.Accepted.Body.JsonPayload.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .accepted(.init(body: body))
+                case 422:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.InstallExtension.Output.UnprocessableContent.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.HTTPValidationError.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .unprocessableContent(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// Start Sign In
     ///
-    /// Sign an extension's account in (MB-216): the machine's node starts the extension's sign-in. Ask
-    /// GET …/sign-ins/{id} until it's `code`, open `url` (on any device), then send what the page shows to
-    /// …/sign-ins/{id}/code. The value goes into the vault as the form's item, sealed, never shown.
+    /// Sign in, for you (from an app). With `form`, one of an extension's accounts (MB-216): the machine's
+    /// node starts it; ask GET …/sign-ins/{id} until it's `code`, open `url` (on any device), then send
+    /// what the page shows to …/sign-ins/{id}/code, and the value goes into the vault, sealed, never shown.
+    /// Without `form`, the extension's own sign-in (MB-237), `open` with its `url`: GitHub's App install,
+    /// for the whole workspace, or an MCP server's (Spacesheep), yours, whose link the machine's node makes
+    /// (within 20 seconds; else follow `job`). With no machine, core picks the one running it (of several,
+    /// the one you haven't signed in on), since the tokens work only on the machine that signed in. Once
+    /// it's done, the list's `sign_in` has that machine.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/sign-in`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/sign-in/post(startSignIn)`.
@@ -3055,6 +3444,103 @@ internal struct Client: APIProtocol {
                 case 422:
                     let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
                     let body: Operations.StartSignIn.Output.UnprocessableContent.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.HTTPValidationError.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .unprocessableContent(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Uninstall Extension
+    ///
+    /// Stop an extension on a machine and turn it off there (owners and admins). It stays in the
+    /// workspace's catalogue.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/uninstall`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/uninstall/post(uninstallExtension)`.
+    internal func uninstallExtension(_ input: Operations.UninstallExtension.Input) async throws -> Operations.UninstallExtension.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.UninstallExtension.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/workspaces/{}/extensions/{}/uninstall",
+                    parameters: [
+                        input.path.ws,
+                        input.path.ext
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 202:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.UninstallExtension.Output.Accepted.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Operations.UninstallExtension.Output.Accepted.Body.JsonPayload.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .accepted(.init(body: body))
+                case 422:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.UninstallExtension.Output.UnprocessableContent.Body
                     let chosenContentType = try converter.bestContentType(
                         received: contentType,
                         options: [
@@ -5187,12 +5673,11 @@ internal struct Client: APIProtocol {
     }
     /// List Integrations
     ///
-    /// Every integration the workspace can use, and its state: extensions with the nodes that run
-    /// them, GitHub and Spacesheep. An app shows an extension's results whenever any
-    /// node has it; `files` says which file types each understands and what opens them.
+    /// The workspace's extensions as the old list said them: now GET …/extensions.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/integrations`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/get(listIntegrations)`.
+    @available(*, deprecated)
     internal func listIntegrations(_ input: Operations.ListIntegrations.Input) async throws -> Operations.ListIntegrations.Output {
         try await client.send(
             input: input,
@@ -5276,10 +5761,12 @@ internal struct Client: APIProtocol {
     /// Sign In
     ///
     /// Sign in to an integration (Spacesheep) on a machine: its node makes the link, which comes back
-    /// as `url` within `wait` seconds (or follow the request). Your own sign-in, for you alone.
+    /// as `url` within `wait` seconds (or follow the request). Your own sign-in, for you alone. Now
+    /// POST …/extensions/{id}/sign-in with no form.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{extension}/sign-in`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{extension}/sign-in/post(signIn)`.
+    @available(*, deprecated)
     internal func signIn(_ input: Operations.SignIn.Input) async throws -> Operations.SignIn.Output {
         try await client.send(
             input: input,
@@ -5370,17 +5857,17 @@ internal struct Client: APIProtocol {
             }
         )
     }
-    /// Install Extension
+    /// Install Integration
     ///
-    /// Add an extension to a machine (owners and admins): its node fetches the package from core,
-    /// checks it, installs it in its own folder and starts it. Follow the returned request.
+    /// Now POST …/extensions/{id}/install.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{ext}/install`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/install/post(installExtension)`.
-    internal func installExtension(_ input: Operations.InstallExtension.Input) async throws -> Operations.InstallExtension.Output {
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/install/post(installIntegration)`.
+    @available(*, deprecated)
+    internal func installIntegration(_ input: Operations.InstallIntegration.Input) async throws -> Operations.InstallIntegration.Output {
         try await client.send(
             input: input,
-            forOperation: Operations.InstallExtension.id,
+            forOperation: Operations.InstallIntegration.id,
             serializer: { input in
                 let path = try converter.renderedPath(
                     template: "/workspaces/{}/integrations/{}/install",
@@ -5413,7 +5900,7 @@ internal struct Client: APIProtocol {
                 switch response.status.code {
                 case 202:
                     let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
-                    let body: Operations.InstallExtension.Output.Accepted.Body
+                    let body: Operations.InstallIntegration.Output.Accepted.Body
                     let chosenContentType = try converter.bestContentType(
                         received: contentType,
                         options: [
@@ -5423,7 +5910,7 @@ internal struct Client: APIProtocol {
                     switch chosenContentType {
                     case "application/json":
                         body = try await converter.getResponseBodyAsJSON(
-                            Operations.InstallExtension.Output.Accepted.Body.JsonPayload.self,
+                            Operations.InstallIntegration.Output.Accepted.Body.JsonPayload.self,
                             from: responseBody,
                             transforming: { value in
                                 .json(value)
@@ -5435,7 +5922,7 @@ internal struct Client: APIProtocol {
                     return .accepted(.init(body: body))
                 case 422:
                     let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
-                    let body: Operations.InstallExtension.Output.UnprocessableContent.Body
+                    let body: Operations.InstallIntegration.Output.UnprocessableContent.Body
                     let chosenContentType = try converter.bestContentType(
                         received: contentType,
                         options: [
@@ -5469,10 +5956,11 @@ internal struct Client: APIProtocol {
     }
     /// Remove Extension
     ///
-    /// Stop an extension on a machine and turn it off there (owners and admins).
+    /// Now POST …/extensions/{id}/uninstall.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{ext}/remove`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/remove/post(removeExtension)`.
+    @available(*, deprecated)
     internal func removeExtension(_ input: Operations.RemoveExtension.Input) async throws -> Operations.RemoveExtension.Output {
         try await client.send(
             input: input,
@@ -9857,6 +10345,95 @@ internal struct Client: APIProtocol {
                 case 422:
                     let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
                     let body: Operations.GetSecret.Output.UnprocessableContent.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.HTTPValidationError.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .unprocessableContent(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Give Access
+    ///
+    /// Put someone on an item's list: they can use it from now on (MB-243; `/secrets allow` in a
+    /// thread does this with a post that @mentions them).
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/secrets/{name}/access/{handle}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/secrets/{name}/access/{handle}/put(giveAccess)`.
+    internal func giveAccess(_ input: Operations.GiveAccess.Input) async throws -> Operations.GiveAccess.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.GiveAccess.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/workspaces/{}/secrets/{}/access/{}",
+                    parameters: [
+                        input.path.ws,
+                        input.path.name,
+                        input.path.handle
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .put
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.GiveAccess.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.SecretOut.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                case 422:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.GiveAccess.Output.UnprocessableContent.Body
                     let chosenContentType = try converter.bestContentType(
                         received: contentType,
                         options: [

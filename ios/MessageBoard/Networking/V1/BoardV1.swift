@@ -15,7 +15,7 @@ struct BoardV1 {
     typealias App = Components.Schemas.AppOut
     typealias Workspace = Components.Schemas.WorkspaceOut
     typealias Node = Components.Schemas.NodeOut
-    typealias Integration = Components.Schemas.IntegrationOut
+    typealias Extension = Components.Schemas.WorkspaceExtensionOut
     typealias Agent = Components.Schemas.AgentOut
     typealias AgentChanges = Components.Schemas.AgentChanges
     typealias Event = Components.Schemas.EventOut
@@ -203,10 +203,10 @@ struct BoardV1 {
         }
     }
 
-    /// Every integration the workspace can use (extensions, services like GitHub, login features
-    /// like Claude Design, MCP servers like Spacesheep), its state, and the nodes running it.
-    func integrations(in ws: String) async throws -> [Integration] {
-        switch try await client.listIntegrations(path: .init(ws: ws)) {
+    /// Everything added to the workspace (MB-237): extensions on its nodes, in core (GitHub), MCP
+    /// servers and behaviours, each with what it adds, its state and the nodes that have it.
+    func extensions(in ws: String) async throws -> [Extension] {
+        switch try await client.listWorkspaceExtensions(path: .init(ws: ws)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "That isn't a workspace's id.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -236,7 +236,7 @@ struct BoardV1 {
     }
 
     /// Adds an extension to a machine (owners and admins): its node fetches it from core, checks it,
-    /// installs and starts it. Core answers at once; the integrations list shows it once it runs.
+    /// installs and starts it. Core answers at once; the extensions list shows it once it runs.
     func install(_ ext: String, on machine: String, in ws: String) async throws {
         switch try await client.installExtension(path: .init(ext: ext, ws: ws), body: .json(.init(machine: machine))) {
         case .accepted: return
@@ -247,7 +247,7 @@ struct BoardV1 {
 
     /// Stops an extension on a machine and turns it off there (owners and admins).
     func remove(_ ext: String, from machine: String, in ws: String) async throws {
-        switch try await client.removeExtension(path: .init(ext: ext, ws: ws), body: .json(.init(machine: machine))) {
+        switch try await client.uninstallExtension(path: .init(ext: ext, ws: ws), body: .json(.init(machine: machine))) {
         case .accepted: return
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't take that machine.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)

@@ -2013,8 +2013,8 @@ final class BoardV1Tests: XCTestCase {
         let apps = try await v1.apps()
         XCTAssertEqual(apps.filter(\.current).count, 1, "this token is one app, and it's current")
         _ = try await v1.nodes(in: ws)
-        let integrations = try await v1.integrations(in: ws)
-        XCTAssertFalse(integrations.isEmpty, "core ships Blender and Resolve")
+        let extensions = try await v1.extensions(in: ws)
+        XCTAssertFalse(extensions.isEmpty, "core ships Blender and Resolve")
         do {
             _ = try await v1.nodes(in: "ws_999999")
             XCTFail("another workspace's nodes")
@@ -2066,70 +2066,86 @@ private final class Seen: @unchecked Sendable {
     var all: [String] { lock.lock(); defer { lock.unlock() }; return calls }
 }
 
-/// Settings › Integrations (Support/Integrations.swift, shared with iOS; 868 [1760], [1763]).
-final class IntegrationsTests: XCTestCase {
-    private func list() throws -> [BoardV1.Integration] {
+/// Settings › Extensions (Support/Extensions.swift, shared with iOS; MB-239, core's MB-237).
+final class ExtensionsSettingsTests: XCTestCase {
+    private func list() throws -> [BoardV1.Extension] {
         let json = #"""
-        [{"id": "resolve", "kind": "extension", "name": "DaVinci Resolve", "summary": "Timeline previews, stills and markers.",
-          "state": "ready", "nodes": [{"machine": "studio", "node": "mac", "via": "heartbeat", "state": "running"}]},
-         {"id": "blender", "kind": "extension", "name": "Blender", "summary": "Previews and background renders.", "state": "ready",
+        [{"id": "resolve", "name": "DaVinci Resolve", "version": "0.1.0", "summary": "Timeline previews, stills and markers.",
+          "settings": {}, "runs_in": "node", "adds": ["commands", "events"], "state": "ready",
+          "nodes": [{"machine": "studio", "node": "mac", "via": "heartbeat", "state": "running"}]},
+         {"id": "blender", "name": "Blender", "version": "0.2.0", "summary": "Previews and background renders.", "settings": {},
+          "runs_in": "node", "adds": ["commands", "tools", "events"], "state": "ready",
           "nodes": [{"machine": "studio", "node": "mac", "via": "heartbeat", "state": "running"},
                     {"machine": "nixos", "node": "nixos", "via": "heartbeat", "state": "failed"}]},
-         {"id": "github", "kind": "service", "name": "GitHub", "summary": "PRs, CI and issues in their threads.", "state": "not_connected"},
-         {"id": "claude-design", "kind": "login", "name": "Claude Design", "summary": "Designs from agents.", "state": "ready"},
-         {"id": "spacesheep", "kind": "mcp", "name": "Spacesheep", "summary": "Pages agents publish.", "state": "unknown",
-          "detail": {"server": "https://spacesheep.dev/mcp", "sign_in": "/v1/workspaces/ws_1/integrations/spacesheep/sign-in"},
+         {"id": "github", "name": "GitHub", "version": "1", "summary": "PRs, CI and issues in their threads.", "settings": {},
+          "runs_in": "core", "adds": ["links"], "state": "needs_sign_in", "sign_in": {"per": "workspace", "signed_in": false}},
+         {"id": "karpathy", "name": "Karpathy", "version": "0.2.0", "summary": "Rules for careful coding.", "settings": {},
+          "runs_in": "node", "adds": ["guidance"], "state": "ready", "agents": ["loupe", "cairn"]},
+         {"id": "spacesheep", "name": "Spacesheep", "version": "0.1.0", "summary": "Pages agents publish.", "settings": {},
+          "runs_in": "node", "adds": ["mcp", "links"], "state": "ready",
+          "sign_in": {"per": "person", "signed_in": true, "machines": ["studio"]},
           "nodes": [{"machine": "studio", "node": "mac", "via": "heartbeat", "state": "running"},
                     {"machine": "studio", "node": "mac-rust", "via": "stream", "state": "running"},
-                    {"machine": "nixos", "node": "nixos", "via": "heartbeat", "state": "off"}]},
-         {"id": "comfy", "kind": "extension", "name": "ComfyUI", "summary": "Image pipelines.", "state": "available",
-          "could_add": ["studio"]}]
+                    {"machine": "nixos", "node": "nixos", "via": "heartbeat", "state": "running"}]},
+         {"id": "comfy", "name": "ComfyUI", "version": "0.1.0", "summary": "Image pipelines.", "settings": {}, "runs_in": "node",
+          "adds": ["tools"], "state": "available", "could_add": ["studio"]},
+         {"id": "rota", "name": "Rota", "version": "0.6.0", "summary": "Claude accounts, swapped by their limits.", "settings": {},
+          "runs_in": "node", "adds": ["accounts"], "state": "available"}]
         """#
-        return try JSONDecoder().decode([BoardV1.Integration].self, from: Data(json.utf8))
+        return try JSONDecoder().decode([BoardV1.Extension].self, from: Data(json.utf8))
     }
 
-    func testWhatNeedsYouComesFirstAndSaysWhere() throws {
-        let ordered = Integrations.ordered(try list())
-        XCTAssertEqual(ordered.map(\.id), ["blender", "github", "claude-design", "resolve", "comfy", "spacesheep"])
-        XCTAssertEqual(ordered.map(Integrations.problem), ["Not working on nixos", "Not connected", nil, nil, nil, nil])
-        XCTAssertEqual(ordered.map(Integrations.place), ["On studio and nixos", "Not connected", "Comes with your claude.ai login",
-                                                         "On studio", "Not on a machine yet", "On studio and nixos"])
+    func testWhatNeedsYouComesFirstAndSaysWhereItRuns() throws {
+        let ordered = ExtensionList.ordered(try list())
+        XCTAssertEqual(ordered.map(\.id), ["blender", "github", "resolve", "karpathy", "spacesheep", "comfy", "rota"])
+        XCTAssertEqual(ordered.map(ExtensionList.problem), ["Not working on nixos", "Not connected", nil, nil, nil, nil, nil])
+        XCTAssertEqual(ordered.map(ExtensionList.place), ["On studio and nixos", "In core, so it works with every machine off",
+                                                          "On studio", "On for @loupe and @cairn", "On studio and nixos",
+                                                          "Not on a machine yet", "Not on a machine yet"])
+        XCTAssertEqual(ordered.map(ExtensionList.adds), ["Commands · Tools for agents · Events", "Link pills", "Commands · Events",
+                                                         "Guidance for agents", "An MCP server · Link pills", "Tools for agents",
+                                                         "Accounts"])
     }
 
     func testAddingAndRemovingByMachine() throws {
         let all = try list()
         let comfy = try XCTUnwrap(all.first { $0.id == "comfy" })
         let blender = try XCTUnwrap(all.first { $0.id == "blender" })
-        XCTAssertEqual(Integrations.couldAdd(comfy), ["studio"])
-        XCTAssertEqual(Integrations.installedOn(blender), ["studio", "nixos"])
-        XCTAssertFalse(Integrations.done(.add("studio"), comfy))         // not running there yet
-        XCTAssertTrue(Integrations.done(.add("studio"), blender))
-        XCTAssertTrue(Integrations.done(.remove("nixos"), blender))      // failed there: not running
-        XCTAssertFalse(Integrations.done(.remove("studio"), blender))
+        let github = try XCTUnwrap(all.first { $0.id == "github" })
+        XCTAssertEqual(ExtensionList.couldAdd(comfy), ["studio"])
+        XCTAssertEqual(ExtensionList.installedOn(blender), ["studio", "nixos"])
+        XCTAssertEqual(ExtensionList.addable(comfy, machines: ["nixos", "studio"]), ["nixos", "studio"])
+        XCTAssertEqual(ExtensionList.addable(blender, machines: ["nixos", "studio"]), [])
+        XCTAssertEqual(ExtensionList.addable(github, machines: ["nixos", "studio"]), [])      // it runs in core
+        XCTAssertFalse(ExtensionList.done(.add("studio"), comfy))         // not running there yet
+        XCTAssertTrue(ExtensionList.done(.add("studio"), blender))
+        XCTAssertTrue(ExtensionList.done(.remove("nixos"), blender))      // failed there: not running
+        XCTAssertFalse(ExtensionList.done(.remove("studio"), blender))
     }
 
-    func testSigningInIsOfferedWhereANodeRunsIt() throws {
+    func testSigningInIsOfferedWhereYoursDoesntReach() throws {
         let all = try list()
         let spacesheep = try XCTUnwrap(all.first { $0.id == "spacesheep" })
-        XCTAssertEqual(Integrations.signInPath(spacesheep), "/v1/workspaces/ws_1/integrations/spacesheep/sign-in")
-        XCTAssertEqual(Integrations.signInMachines(spacesheep), ["studio"])     // running, each machine once
-        XCTAssertNil(Integrations.signInPath(try XCTUnwrap(all.first { $0.id == "blender" })))
+        XCTAssertEqual(ExtensionList.signedIn(spacesheep), "You're signed in on studio")
+        XCTAssertTrue(ExtensionList.offersSignIn(spacesheep))             // nixos runs it too, and yours is studio's
+        XCTAssertFalse(ExtensionList.offersSignIn(try XCTUnwrap(all.first { $0.id == "resolve" })))
+        XCTAssertFalse(ExtensionList.offersSignIn(try XCTUnwrap(all.first { $0.id == "github" })))
     }
 
     /// The section's rows, light and dark (the PNGs go to the log).
-    @MainActor func testRenderIntegrations() throws {
-        let rows = Integrations.ordered(try list())
+    @MainActor func testRenderExtensions() throws {
+        let rows = ExtensionList.ordered(try list())
         for scheme in [ColorScheme.light, .dark] {
             let view = VStack(alignment: .leading, spacing: 10) {
-                Text("INTEGRATIONS").font(.caption).foregroundStyle(.secondary)
-                ForEach(rows, id: \.id) { IntegrationRow(integration: $0); Divider() }
+                Text("EXTENSIONS").font(.caption).foregroundStyle(.secondary)
+                ForEach(rows, id: \.id) { ExtensionRow(ext: $0, canEdit: true, machines: ["studio", "nixos"]); Divider() }
             }
-            .padding(16).frame(width: 440, alignment: .leading).environment(AppModel())
+            .padding(16).frame(width: 460, alignment: .leading).environment(AppModel())
             .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
             let renderer = ImageRenderer(content: view)
             renderer.scale = 2
             let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
-            logPNG("integrations-\(scheme)", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
+            logPNG("extensions-\(scheme)", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
         }
     }
 }
@@ -2609,17 +2625,17 @@ final class ExtensionLinkTests: XCTestCase {
 
     func testOnlyExtensionsSomeNodeRunsDrawPills() throws {
         let json = #"""
-        [{"id": "spacesheep", "kind": "mcp", "name": "Spacesheep", "summary": "", "state": "ready", "nodes": [{"machine": "studio", "via": "stream", "state": "running"}],
+        [{"id": "spacesheep", "name": "Spacesheep", "version": "0.1.0", "settings": {}, "summary": "", "state": "ready", "nodes": [{"node": "mac", "machine": "studio", "via": "stream", "state": "running"}],
           "detail": {"server": "https://mcp.spacesheep.dev/mcp",
                      "links": [{"kind": "page", "match": "https://spacesheep.dev/@{owner}/{space}", "show": ["title"]}]}},
-         {"id": "blender", "kind": "extension", "name": "Blender", "summary": "", "state": "available", "nodes": [{"machine": "studio", "via": "stream", "state": "stopped"}],
+         {"id": "blender", "name": "Blender", "version": "0.1.0", "settings": {}, "summary": "", "state": "available", "nodes": [{"node": "mac", "machine": "studio", "via": "stream", "state": "stopped"}],
           "detail": {"links": [{"kind": "scene", "match": "https://example.com/{scene}", "show": ["title"]}]}},
-         {"id": "github", "kind": "service", "name": "GitHub", "summary": "", "state": "ready",
+         {"id": "github", "name": "GitHub", "version": "1", "settings": {}, "summary": "", "state": "ready", "runs_in": "core",
           "detail": {"links": [{"kind": "pull", "match": "https://github.com/{owner}/{repo}/pull/{number}", "show": ["state"]}]}},
-         {"id": "resolve", "kind": "extension", "name": "DaVinci Resolve", "summary": "", "state": "ready", "nodes": [{"machine": "studio", "via": "stream", "state": "running"}],
+         {"id": "resolve", "name": "DaVinci Resolve", "version": "0.1.0", "settings": {}, "summary": "", "state": "ready", "nodes": [{"node": "mac", "machine": "studio", "via": "stream", "state": "running"}],
           "detail": {"version": "0.1.0"}}]
         """#
-        let list = try JSONDecoder().decode([BoardV1.Integration].self, from: Data(json.utf8))
+        let list = try JSONDecoder().decode([BoardV1.Extension].self, from: Data(json.utf8))
         XCTAssertEqual(ExtensionLinks.rules(from: list), [sheep])
     }
 }

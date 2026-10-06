@@ -101,7 +101,7 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/SignedInApps.swift
         group: Shared
-      - path: ../ios/MessageBoard/Support/Integrations.swift
+      - path: ../ios/MessageBoard/Support/Extensions.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/Docs.swift
         group: Shared

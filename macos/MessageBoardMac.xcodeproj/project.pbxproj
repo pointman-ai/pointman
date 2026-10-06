@@ -49,6 +49,7 @@
 		62DAABD7A1647FFEF6790B4C /* BoardV1+Board.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4601F56F9F192B12589797E /* BoardV1+Board.swift */; };
 		63998BA0911D1536C47640B9 /* Syntax.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9A5BB5EA4451E04AB0D42B9 /* Syntax.swift */; };
 		64FCC23C687060F172E7A7CF /* ThreadPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A6CBE6BB8D108FBAECE1FBB /* ThreadPages.swift */; };
+		653A33CF61CE664E3B3A996E /* Extensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 327391CDACEE5E116FE730AF /* Extensions.swift */; };
 		6AE9B0427860DBA7321A73C8 /* Backdrops.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFB84C68601C5846A2D4D22B /* Backdrops.swift */; };
 		6AFC8E757AD099DD30762C38 /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B88628D1B7870E1EC79C137 /* Keychain.swift */; };
 		6F62E5772F9C090E12B537E2 /* Looks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DAC36C7CD4AF2D6F42B04F7 /* Looks.swift */; };
@@ -64,7 +65,6 @@
 		8A74A5D46C938A2A31B8C749 /* MessageViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58C888252E89623C4685B517 /* MessageViews.swift */; };
 		8C8290044533D5CA92D04911 /* JumpToLatest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DDC374EB112072F42430DCE /* JumpToLatest.swift */; };
 		9CC927943AAB52346BA3989A /* ProjectItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CE30A0543AC783A94F513DA /* ProjectItem.swift */; };
-		9D6C9EA728C3BF208C3AF3A1 /* Integrations.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4411F721C9FC02D8301CE205 /* Integrations.swift */; };
 		A2742168DFC0C370AF0063C3 /* PostEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 330772625CDC48E78041A2E5 /* PostEntry.swift */; };
 		A709B9449053B6323CA894A4 /* NeedsYou.swift in Sources */ = {isa = PBXBuildFile; fileRef = 440423F34A982FF77B3CCAAA /* NeedsYou.swift */; };
 		A95BE9A17DA886304B28D92E /* Drafts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AD1B33B8E23E9501194760A /* Drafts.swift */; };
@@ -140,6 +140,7 @@
 		2EE394A172E2A0C68B7FE56A /* Client.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Client.swift; sourceTree = "<group>"; };
 		302B008306C4CC35B48A9957 /* V1Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = V1Models.swift; sourceTree = "<group>"; };
 		3190B629E0D484E80561299A /* PostActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PostActions.swift; path = ../ios/MessageBoard/Support/PostActions.swift; sourceTree = "<group>"; };
+		327391CDACEE5E116FE730AF /* Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Extensions.swift; path = ../ios/MessageBoard/Support/Extensions.swift; sourceTree = "<group>"; };
 		330772625CDC48E78041A2E5 /* PostEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostEntry.swift; sourceTree = "<group>"; };
 		338377E10D8BC0FFF0D44A71 /* Projects.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Projects.swift; path = ../ios/MessageBoard/Support/Projects.swift; sourceTree = "<group>"; };
 		3434A0D3F7DD23C24FF9A15F /* Uploader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Uploader.swift; sourceTree = "<group>"; };
@@ -147,7 +148,6 @@
 		3B0E80514F987B9878CF5B03 /* Presence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Presence.swift; path = ../ios/MessageBoard/Support/Presence.swift; sourceTree = "<group>"; };
 		40AA7A12F7CC8B32321B9F2D /* Gantt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Gantt.swift; path = ../ios/MessageBoard/Support/Gantt.swift; sourceTree = "<group>"; };
 		440423F34A982FF77B3CCAAA /* NeedsYou.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NeedsYou.swift; path = ../ios/MessageBoard/Support/NeedsYou.swift; sourceTree = "<group>"; };
-		4411F721C9FC02D8301CE205 /* Integrations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Integrations.swift; path = ../ios/MessageBoard/Support/Integrations.swift; sourceTree = "<group>"; };
 		446B8C3253883F52F101C6D6 /* API.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = API.swift; path = ../ios/MessageBoard/Networking/API.swift; sourceTree = "<group>"; };
 		460EF87E8309B8E84B96FA6A /* Types+Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Types+Components.swift"; sourceTree = "<group>"; };
 		48DCA8CE5905BD9EBBEFCEF7 /* BoardV1+Projects.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BoardV1+Projects.swift"; sourceTree = "<group>"; };
@@ -302,12 +302,12 @@
 				5AD1B33B8E23E9501194760A /* Drafts.swift */,
 				D0621CF9DBE7A8E230D2E758 /* Estimate.swift */,
 				23CD3777AEA85EAAB3285429 /* ExtensionForms.swift */,
+				327391CDACEE5E116FE730AF /* Extensions.swift */,
 				A9D4F865F324E00A7CE12EBD /* Format.swift */,
 				40AA7A12F7CC8B32321B9F2D /* Gantt.swift */,
 				AF948FBFD52C56058E1381FE /* GanttChart.swift */,
 				B2B4E225B7F8032F743F6EC0 /* GanttSchedule.swift */,
 				78A8E1546FAF4294FB3202DE /* GitHub.swift */,
-				4411F721C9FC02D8301CE205 /* Integrations.swift */,
 				5DDC374EB112072F42430DCE /* JumpToLatest.swift */,
 				6B88628D1B7870E1EC79C137 /* Keychain.swift */,
 				BBEEB3605ED55C528DB78097 /* LivePosts.swift */,
@@ -601,12 +601,12 @@
 				A95BE9A17DA886304B28D92E /* Drafts.swift in Sources */,
 				221CFF3AB52F3E15F7C87CF8 /* Estimate.swift in Sources */,
 				E5DE3E2E0F957BFD02505847 /* ExtensionForms.swift in Sources */,
+				653A33CF61CE664E3B3A996E /* Extensions.swift in Sources */,
 				D188882827CF7BB38928CD2D /* Format.swift in Sources */,
 				18D4A84906FECA33E05839A5 /* Gantt.swift in Sources */,
 				2CE9FB5175BFAA1AC95B1897 /* GanttChart.swift in Sources */,
 				AA2FEFC99818F5EE3FCD31F5 /* GanttSchedule.swift in Sources */,
 				0C880C2F7D2DB6F5E081C67B /* GitHub.swift in Sources */,
-				9D6C9EA728C3BF208C3AF3A1 /* Integrations.swift in Sources */,
 				0070DA04585EA63BF5EF2D89 /* JumpSheet.swift in Sources */,
 				8C8290044533D5CA92D04911 /* JumpToLatest.swift in Sources */,
 				6AFC8E757AD099DD30762C38 /* Keychain.swift in Sources */,

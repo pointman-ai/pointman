@@ -1,0 +1,459 @@
+import SwiftUI
+
+// Settings › Extensions (MB-239; James, thread 2650 [3287]: no separate integrations): everything
+// added to Pointman, from one list (GET /v1/workspaces/{ws}/extensions, patchbay's MB-237). Each says
+// what it adds (commands, tools for agents, link pills, an MCP server, guidance, accounts), where it
+// runs (on your machines' nodes, or in core, like GitHub, whose webhooks arrive with every machine
+// off) and whether it needs you: a sign-in, or a node where it's failing, in red and first. Viewing
+// what an extension makes needs nothing on this device: its results are kinds the apps already
+// draw. Shared with the Mac.
+
+struct ExtensionsSection: View {
+    @Environment(AppModel.self) private var model
+    @State private var extensions: [BoardV1.Extension] = []
+    @State private var failure: String?
+    @State private var missing = false
+    @State private var canEdit = false
+    @State private var gitHubOpen = false
+
+    var body: some View {
+        if !missing {
+            Section {
+                ForEach(ExtensionList.ordered(extensions), id: \.id) { e in
+                    if e.id == "github" {
+                        gitHub(e)
+                    } else {
+                        ExtensionRow(ext: e, canEdit: canEdit, machines: machines) { change in
+                            try await apply(change, to: e)
+                        } reload: {
+                            await follow(e) { ExtensionList.signedIn($0) != nil }
+                        }
+                    }
+                }
+                if extensions.isEmpty && failure == nil {
+                    Text("None yet.").foregroundStyle(.secondary)
+                }
+                if let failure {
+                    Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.needsYou)
+                    Button("Try Again") { Task { await load() } }
+                }
+            } header: {
+                Text("Extensions")
+            } footer: {
+                Text("Anything added to Pointman. Some run on your machines' nodes, some in core. What they make shows here with nothing to install.")
+            }
+            .task { await load() }
+            #if os(macOS)
+            .sheet(isPresented: $gitHubOpen, onDismiss: { Task { await load() } }) {
+                NavigationStack {
+                    GitHubSettingsView()
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { gitHubOpen = false } } }
+                }
+                .frame(minWidth: 460, minHeight: 520)
+            }
+            #endif
+        }
+    }
+
+    /// The machines whose nodes are online: where an extension can be added.
+    private var machines: [String] {
+        var seen = Set<String>()
+        return (model.nodes ?? []).filter(\.online).map(\.machine).filter { seen.insert($0).inserted }.sorted()
+    }
+
+    /// GitHub opens its own screen: accounts to connect, and which channel follows which repo.
+    @ViewBuilder private func gitHub(_ e: BoardV1.Extension) -> some View {
+        #if os(iOS)
+        NavigationLink {
+            GitHubSettingsView().onDisappear { Task { await load() } }
+        } label: {
+            ExtensionRow(ext: e).accessibilityElement(children: .combine)
+        }
+        #else
+        ExtensionRow(ext: e, manage: { gitHubOpen = true })
+        #endif
+    }
+
+    private func load() async {
+        guard let api = model.api else { return }
+        let v1 = BoardV1(api)
+        do {
+            guard let ws = try await model.workspaceID(v1) else { return }
+            extensions = try await v1.extensions(in: ws)
+            canEdit = model.canEditAgents
+            failure = nil
+        } catch let e as BoardV1.Failure where e.status == 404 {
+            missing = true                              // a core from before API v1
+        } catch {
+            failure = "Can't load them: \(error.localizedDescription)"
+        }
+    }
+}
+
+extension ExtensionsSection {
+    /// Adds or removes it on a machine, then follows the list until the node says so.
+    func apply(_ change: ExtensionList.Change, to e: BoardV1.Extension) async throws {
+        guard let api = model.api else { return }
+        let v1 = BoardV1(api)
+        guard let ws = try await model.workspaceID(v1) else { return }
+        switch change {
+        case .add(let machine): try await v1.install(e.id, on: machine, in: ws)
+        case .remove(let machine): try await v1.remove(e.id, from: machine, in: ws)
+        }
+        await follow(e) { ExtensionList.done(change, $0) }
+    }
+
+    /// Reads the list again every 3 s for a minute (nodes report every 10 s), until `until` says
+    /// it's there: after an Add or Remove, or a sign-in page opening.
+    func follow(_ e: BoardV1.Extension, until: (BoardV1.Extension) -> Bool) async {
+        guard let api = model.api else { return }
+        let v1 = BoardV1(api)
+        guard let ws = try? await model.workspaceID(v1) else { return }
+        for _ in 0..<20 {
+            try? await Task.sleep(for: .seconds(3))
+            guard let fresh = try? await v1.extensions(in: ws) else { continue }
+            extensions = fresh
+            if let now = fresh.first(where: { $0.id == e.id }), until(now) { return }
+        }
+    }
+}
+
+enum ExtensionList {
+    /// What an owner can do to an extension on a machine.
+    enum Change: Equatable {
+        case add(String)
+        case remove(String)
+    }
+
+    /// Whether the list shows a change through: running there, or gone from there.
+    static func done(_ change: Change, _ e: BoardV1.Extension) -> Bool {
+        let running = Set(runningOn(e))
+        switch change {
+        case .add(let m): return running.contains(m)
+        case .remove(let m): return !running.contains(m)
+        }
+    }
+
+    static func runsInCore(_ e: BoardV1.Extension) -> Bool { e.runsIn == "core" }
+    static func isBehaviour(_ e: BoardV1.Extension) -> Bool { (e.adds ?? []).contains("guidance") }
+
+    /// Machines with the app it drives but not the extension: "Blender is installed on studio".
+    static func couldAdd(_ e: BoardV1.Extension) -> [String] { e.couldAdd ?? [] }
+
+    /// Machines it's on (once each: a machine can have two nodes), to remove it from.
+    static func installedOn(_ e: BoardV1.Extension) -> [String] {
+        var seen = Set<String>()
+        return (e.nodes ?? []).compactMap { $0.machine ?? $0.node }.filter { seen.insert($0).inserted }
+    }
+
+    /// Machines where it's running.
+    static func runningOn(_ e: BoardV1.Extension) -> [String] {
+        var seen = Set<String>()
+        return (e.nodes ?? []).filter { $0.state == "running" }.compactMap(\.machine).filter { seen.insert($0).inserted }
+    }
+
+    /// Online machines it could be added to: not there yet. Not for one in core.
+    static func addable(_ e: BoardV1.Extension, machines: [String]) -> [String] {
+        guard !runsInCore(e) else { return [] }
+        let on = Set(installedOn(e))
+        return machines.filter { !on.contains($0) }
+    }
+
+    /// Ones that need you first, then ready ones, then the rest, each by name.
+    static func ordered(_ list: [BoardV1.Extension]) -> [BoardV1.Extension] {
+        func rank(_ e: BoardV1.Extension) -> Int {
+            if problem(e) != nil { return 0 }
+            switch e.state { case "ready": return 1; case "available": return 2; default: return 3 }
+        }
+        return list.sorted { (rank($0), $0.name) < (rank($1), $1.name) }
+    }
+
+    /// What it adds, in words: "Commands · Tools for agents · Link pills".
+    static func adds(_ e: BoardV1.Extension) -> String? {
+        let words = (e.adds ?? []).compactMap { a -> String? in
+            switch a {
+            case "commands": "Commands"
+            case "tools": "Tools for agents"
+            case "events": "Events"
+            case "mcp": "An MCP server"
+            case "guidance": "Guidance for agents"
+            case "links": "Link pills"
+            case "accounts": "Accounts"
+            default: nil
+            }
+        }
+        return words.isEmpty ? nil : words.joined(separator: " · ")
+    }
+
+    /// Where it is: "In core, so it works with every machine off", "On studio and nixos",
+    /// "On for @loupe and @cairn", "Not on a machine yet".
+    static func place(_ e: BoardV1.Extension) -> String {
+        if let gitHub = GitHub.place(e) { return gitHub }
+        if runsInCore(e) { return "In core, so it works with every machine off" }
+        if isBehaviour(e) {
+            let agents = (e.agents ?? []).map { "@" + $0 }
+            return agents.isEmpty ? "Not on for any agent yet" : "On for " + list(agents)
+        }
+        let at = installedOn(e)
+        return at.isEmpty ? "Not on a machine yet" : "On " + list(at)
+    }
+
+    /// What needs you, if anything: "Needs you to sign in", "Not working on studio".
+    static func problem(_ e: BoardV1.Extension) -> String? {
+        let failing = (e.nodes ?? []).filter { $0.state == "failed" }.compactMap { $0.machine ?? $0.node }
+        if !failing.isEmpty { return "Not working on " + list(failing) }
+        if e.state == "needs_sign_in" { return e.signIn?.per == "workspace" ? "Not connected" : "Needs you to sign in" }
+        return nil
+    }
+
+    /// For one you sign in to yourself (an MCP server like Spacesheep): where yours works.
+    static func signedIn(_ e: BoardV1.Extension) -> String? {
+        guard let s = e.signIn, s.per == "person", s.signedIn else { return nil }
+        let on = s.machines ?? []
+        return on.isEmpty ? "You're signed in" : "You're signed in on " + list(on)
+    }
+
+    /// Whether it has a sign-in to offer you: yours isn't done, or a machine runs it that yours
+    /// doesn't cover (an MCP server's tokens are sealed to the machine that signed in). Not GitHub,
+    /// which has its own screen.
+    static func offersSignIn(_ e: BoardV1.Extension) -> Bool {
+        guard let s = e.signIn, e.id != "github" else { return false }
+        if !s.signedIn { return true }
+        guard s.per == "person" else { return false }
+        return !Set(runningOn(e)).subtracting(s.machines ?? []).isEmpty
+    }
+
+    private static func list(_ items: [String]) -> String {
+        items.count < 2 ? items.joined() : items.dropLast().joined(separator: ", ") + " and " + items.last!
+    }
+
+    /// A symbol for a known extension, else one for what it adds.
+    static func icon(_ e: BoardV1.Extension) -> String {
+        if let known = icon(id: e.id) { return known }
+        let adds = e.adds ?? []
+        if adds.contains("guidance") { return "text.book.closed" }
+        if adds.contains("mcp") { return "server.rack" }
+        if adds.contains("accounts") { return "person.2.badge.key" }
+        if adds.contains("links") { return "link" }
+        return "puzzlepiece.extension"
+    }
+
+    /// A symbol for an extension the apps know (also its links' pills: ExtensionLinks).
+    static func icon(id: String) -> String? {
+        switch id {
+        case "blender": return "cube"
+        case "resolve": return "film"
+        case "github": return "chevron.left.forwardslash.chevron.right"
+        case "spacesheep": return "doc.richtext"
+        case "rota": return "arrow.triangle.2.circlepath"
+        default: return nil
+        }
+    }
+}
+
+/// Under a design's card, and on its page: "Open in Claude" (or Figma), where the design itself
+/// lives. It opens in the browser, which has your claude.ai login (Claude Design, 868 [1827]).
+struct WorkLink: View {
+    let url: URL
+    let label: String
+
+    var body: some View {
+        Link(destination: url) {
+            Label(label, systemImage: "arrow.up.right.square").font(.subheadline.weight(.medium))
+        }
+        .buttonStyle(.borderless)
+        .accessibilityIdentifier("work-link")
+        #if os(macOS)
+        .clickable()
+        .help(url.absoluteString)
+        #endif
+    }
+}
+
+/// One extension: what it is and adds, where it runs, what needs you, and what you can do here.
+struct ExtensionRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
+    let ext: BoardV1.Extension
+    var canEdit = false
+    /// online machines (an Add's choices)
+    var machines: [String] = []
+    var change: (ExtensionList.Change) async throws -> Void = { _ in }
+    /// reads the list again for a while (after a sign-in page opens)
+    var reload: () async -> Void = {}
+    /// on the Mac, where Settings has no pushes: opens its own screen in a sheet (GitHub)
+    var manage: (() -> Void)? = nil
+    @State private var signingIn = false
+    @State private var problem: String?
+    @State private var working: String?
+    @State private var removing: String?
+    @State private var account: SecretDraft?
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Space.m) {
+            Image(systemName: ExtensionList.icon(ext)).foregroundStyle(.secondary).frame(width: 24)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(ext.name)
+                    if ext.version.contains(".") {          // a release ("0.6.0"), not core's own "1"
+                        Text(ext.version).font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
+                    }
+                }
+                if let summary = ext.summary, !summary.isEmpty {
+                    Text(summary).font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(typeSize.isAccessibilitySize ? 6 : 2)
+                }
+                if let adds = ExtensionList.adds(ext) {
+                    Text(adds).font(.caption).foregroundStyle(.secondary)
+                }
+                if let trouble = ExtensionList.problem(ext) {
+                    Text(trouble).font(.caption.weight(.medium)).foregroundStyle(Tone.needsYou)
+                }
+                Text(ExtensionList.place(ext)).font(.caption).foregroundStyle(.secondary)
+                if let yours = ExtensionList.signedIn(ext) {
+                    Text(yours).font(.caption).foregroundStyle(.secondary)
+                }
+                if let problem {
+                    Text(problem).font(.caption).foregroundStyle(Tone.needsYou)
+                }
+                if let working {
+                    Text(working).font(.caption).foregroundStyle(.secondary)
+                } else if canEdit, !ExtensionList.couldAdd(ext).isEmpty {
+                    addSuggestion
+                }
+            }
+            Spacer(minLength: Space.s)
+            actions
+        }
+        .accessibilityElement(children: .contain)
+        .contextMenu {
+            if canEdit {
+                ForEach(ExtensionList.addable(ext, machines: machines), id: \.self) { m in
+                    Button("Add on \(m)") { Task { await run(.add(m), "Adding on \(m)…") } }
+                }
+                ForEach(ExtensionList.installedOn(ext), id: \.self) { m in
+                    Button("Remove from \(m)", role: .destructive) { removing = m }
+                }
+            }
+        }
+        .confirmationDialog("Remove \(ext.name) from \(removing ?? "")?", isPresented: Binding(
+            get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
+            if let m = removing {
+                Button("Remove", role: .destructive) { Task { await run(.remove(m), "Removing from \(m)…") } }
+            }
+        } message: {
+            Text("Its node stops it and turns it off there. Agents on that machine lose what it adds; it can be added again.")
+        }
+        .sheet(item: $account) { d in SecretSheet(draft: d) }
+    }
+
+    /// The buttons on the right: GitHub's screen, Sign In, Add Account, or Add on a machine.
+    private var actions: some View {
+        VStack(alignment: .trailing, spacing: Space.xs) {
+            if let manage {
+                Button(ext.state == "needs_sign_in" ? "Connect…" : "Repos…", action: manage)
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Set up \(ext.name)")
+            }
+            if ExtensionList.offersSignIn(ext) {
+                if signingIn {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button("Sign In") { Task { await signIn() } }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Sign in to \(ext.name)")
+                }
+            }
+            if let form = model.extensionForms.first(where: { $0.ext == ext.id }) {
+                Button("Add Account") { account = SecretDraft(form: form) }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Add an account to \(ext.name)")
+            }
+            if canEdit, working == nil, offersAdd {
+                addButton
+            }
+        }
+    }
+
+    /// On no machine, not one a machine already has the app for (the suggestion says so), not in
+    /// core and not a behaviour (that's turned on per agent).
+    private var offersAdd: Bool {
+        ExtensionList.installedOn(ext).isEmpty && ExtensionList.couldAdd(ext).isEmpty
+            && !ExtensionList.runsInCore(ext) && !ExtensionList.isBehaviour(ext)
+            && !ExtensionList.addable(ext, machines: machines).isEmpty
+    }
+
+    @ViewBuilder private var addButton: some View {
+        let addable = ExtensionList.addable(ext, machines: machines)
+        if addable.count == 1 {
+            Button("Add") { Task { await run(.add(addable[0]), "Adding on \(addable[0])…") } }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Add \(ext.name) on \(addable[0])")
+        } else {
+            Menu("Add") {
+                ForEach(addable, id: \.self) { m in
+                    Button("On \(m)") { Task { await run(.add(m), "Adding on \(m)…") } }
+                }
+            }
+            .menuStyle(.button).buttonStyle(.borderless).fixedSize()
+            .accessibilityLabel("Add \(ext.name) on a machine")
+        }
+    }
+
+    /// "Blender is installed on studio: Add". Viewing its results needs nothing; this lets agents there use it.
+    private var addSuggestion: some View {
+        let machines = ExtensionList.couldAdd(ext)
+        return HStack(spacing: Space.s) {
+            Text("Installed on \(machines.joined(separator: ", ")); add it for the agents there?")
+                .font(.caption).foregroundStyle(.secondary)
+            if machines.count == 1 {
+                Button("Add") { Task { await run(.add(machines[0]), "Adding on \(machines[0])…") } }
+                    .buttonStyle(.borderless).font(.caption.weight(.semibold))
+                    .accessibilityLabel("Add \(ext.name) on \(machines[0])")
+            } else {
+                Menu("Add") {
+                    ForEach(machines, id: \.self) { m in
+                        Button("On \(m)") { Task { await run(.add(m), "Adding on \(m)…") } }
+                    }
+                }
+                .menuStyle(.button).buttonStyle(.borderless).font(.caption.weight(.semibold)).fixedSize()
+            }
+        }
+    }
+
+    private func run(_ what: ExtensionList.Change, _ label: String) async {
+        working = label
+        defer { working = nil }
+        do {
+            try await change(what)
+            problem = nil
+        } catch {
+            problem = "Didn't go through: \(LoadFailure(error).message)"
+        }
+    }
+
+    /// Sign In: core picks the machine (the one running it that yours doesn't cover yet), its node
+    /// makes the link, which opens in the browser; the page it ends on says how it went, and the
+    /// list is read again for a minute to show it.
+    private func signIn() async {
+        guard let api = model.api else { return }
+        signingIn = true
+        defer { signingIn = false }
+        do {
+            let started = try await api.startSignIn(ext.id)
+            if let link = started.url.flatMap(URL.init(string:)) {
+                problem = nil
+                openURL(link)
+                Task { await reload() }
+            } else if started.state == "failed" {
+                problem = started.error ?? "The machine didn't make a sign-in link. Is its node running?"
+            } else {
+                problem = "Still waiting for the machine's sign-in link: try again in a moment."
+            }
+        } catch {
+            problem = "Couldn't start signing in: \(LoadFailure(error).message)"
+        }
+    }
+}

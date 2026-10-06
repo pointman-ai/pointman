@@ -301,8 +301,8 @@ enum ExtensionLinks {
         UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([Rule].self, from: $0) } ?? []
     }
 
-    /// The rules of the extensions some node runs, from the integrations list. GitHub's pills are its own.
-    static func rules(from list: [BoardV1.Integration]) -> [Rule] {
+    /// The rules of the extensions some node runs, from the extensions list. GitHub's pills are its own.
+    static func rules(from list: [BoardV1.Extension]) -> [Rule] {
         struct Detail: Decodable {
             struct Raw: Decodable { let kind: String; let match: String; let show: [String]? }
             let links: [Raw]?
@@ -544,7 +544,7 @@ enum PillText {
         label.link = url
         label.foregroundColor = tint
         label.font = .body.weight(.medium)
-        return Text("\u{00A0}\(Image(systemName: Integrations.icon(id: ext.ext) ?? "link"))\u{202F}")
+        return Text("\u{00A0}\(Image(systemName: ExtensionList.icon(id: ext.ext) ?? "link"))\u{202F}")
                 .accessibilityLabel(ext.name + ":").font(.callout.weight(.semibold)).foregroundStyle(tint).customAttribute(pill)
             + Text(label).customAttribute(pill) + Text("\u{00A0}").customAttribute(pill)
     }

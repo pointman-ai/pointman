@@ -6,7 +6,7 @@ import AppKit
 #endif
 
 // GitHub through the board's GitHub App (patchbay, thread 1832 [1914]; docs/dev/extensions.md, "The
-// GitHub App"): Settings › Integrations › GitHub connects GitHub accounts to the workspace (Connect
+// GitHub App"): Settings › Extensions › GitHub connects GitHub accounts to the workspace (Connect
 // installs the App in the browser) and picks which channel follows which repo; GitHub link pills in
 // posts show what a PR or issue is now (open, draft, merged, closed) and its CI. Shared with the Mac,
 // where the screen opens in a sheet.
@@ -92,8 +92,8 @@ enum GitHub {
         i.repos == "all" ? "All repos" : "Repos picked on GitHub"
     }
 
-    /// For the Integrations row: "Connected to pointman-ai · 2 repos followed".
-    static func place(_ i: BoardV1.Integration) -> String? {
+    /// For its row in Settings › Extensions: "Connected to pointman-ai · 2 repos followed".
+    static func place(_ i: BoardV1.Extension) -> String? {
         guard i.id == "github", let detail = i.detail?.additionalProperties.value else { return nil }
         let accounts = (detail["installations"] as? [[String: Any]] ?? []).compactMap { $0["account"] as? String }
         let followed = Set((detail["follows"] as? [[String: Any]] ?? []).compactMap { $0["repo"] as? String }).count
@@ -190,7 +190,7 @@ struct LivePillText: View {
     }
 }
 
-// MARK: - Settings › Integrations › GitHub
+// MARK: - Settings › Extensions › GitHub
 
 struct GitHubSettingsView: View {
     @Environment(AppModel.self) private var model

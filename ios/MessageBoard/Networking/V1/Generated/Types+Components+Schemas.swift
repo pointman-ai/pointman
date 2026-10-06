@@ -1402,41 +1402,110 @@ extension Components {
                 case title
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ExtensionFilesOut`.
+        internal struct ExtensionFilesOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ExtensionFilesOut/extensions`.
+            internal var extensions: [Swift.String]
+            /// the app a Mac opens them in, when it has it
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionFilesOut/open_with`.
+            internal var openWith: Swift.String?
+            /// the command that makes something every app can show
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionFilesOut/preview`.
+            internal var preview: Swift.String?
+            /// Creates a new `ExtensionFilesOut`.
+            ///
+            /// - Parameters:
+            ///   - extensions:
+            ///   - openWith: the app a Mac opens them in, when it has it
+            ///   - preview: the command that makes something every app can show
+            internal init(
+                extensions: [Swift.String],
+                openWith: Swift.String? = nil,
+                preview: Swift.String? = nil
+            ) {
+                self.extensions = extensions
+                self.openWith = openWith
+                self.preview = preview
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case extensions
+                case openWith = "open_with"
+                case preview
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/ExtensionOnNodeOut`.
         internal struct ExtensionOnNodeOut: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ExtensionOnNodeOut/machine`.
             internal var machine: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ExtensionOnNodeOut/node`.
             internal var node: Swift.String
-            /// e.g. ready | starting | failed | needs_signin
+            /// running | starting | failed | off
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionOnNodeOut/state`.
             internal var state: Swift.String?
+            /// its latest status event, e.g. resolve.status or blender.status
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionOnNodeOut/status`.
+            internal struct StatusPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `StatusPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// its latest status event, e.g. resolve.status or blender.status
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionOnNodeOut/status`.
+            internal var status: Components.Schemas.ExtensionOnNodeOut.StatusPayload?
             /// - Remark: Generated from `#/components/schemas/ExtensionOnNodeOut/version`.
             internal var version: Swift.String?
+            /// stream (the Rust node) | heartbeat (the Python node)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionOnNodeOut/via`.
+            internal var via: Swift.String?
             /// Creates a new `ExtensionOnNodeOut`.
             ///
             /// - Parameters:
             ///   - machine:
             ///   - node:
-            ///   - state: e.g. ready | starting | failed | needs_signin
+            ///   - state: running | starting | failed | off
+            ///   - status: its latest status event, e.g. resolve.status or blender.status
             ///   - version:
+            ///   - via: stream (the Rust node) | heartbeat (the Python node)
             internal init(
                 machine: Swift.String? = nil,
                 node: Swift.String,
                 state: Swift.String? = nil,
-                version: Swift.String? = nil
+                status: Components.Schemas.ExtensionOnNodeOut.StatusPayload? = nil,
+                version: Swift.String? = nil,
+                via: Swift.String? = nil
             ) {
                 self.machine = machine
                 self.node = node
                 self.state = state
+                self.status = status
                 self.version = version
+                self.via = via
             }
             internal enum CodingKeys: String, CodingKey {
                 case machine
                 case node
                 case state
+                case status
                 case version
+                case via
             }
         }
         /// - Remark: Generated from `#/components/schemas/ExtensionOut`.
@@ -1473,6 +1542,30 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionOut/settings`.
             internal var settings: Components.Schemas.ExtensionOut.SettingsPayload
+            /// from its own repo (MB-37): repo, tag, commit, sha256 and added_at; none for one core ships
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionOut/source`.
+            internal struct SourcePayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `SourcePayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// from its own repo (MB-37): repo, tag, commit, sha256 and added_at; none for one core ships
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionOut/source`.
+            internal var source: Components.Schemas.ExtensionOut.SourcePayload?
             /// - Remark: Generated from `#/components/schemas/ExtensionOut/summary`.
             internal var summary: Swift.String?
             /// tools it gives agents
@@ -1489,6 +1582,7 @@ extension Components {
             ///   - name:
             ///   - platforms:
             ///   - settings: JSON Schema (type object), drawn as a form per machine
+            ///   - source: from its own repo (MB-37): repo, tag, commit, sha256 and added_at; none for one core ships
             ///   - summary:
             ///   - tools: tools it gives agents
             ///   - version:
@@ -1498,6 +1592,7 @@ extension Components {
                 name: Swift.String,
                 platforms: [Swift.String]? = nil,
                 settings: Components.Schemas.ExtensionOut.SettingsPayload,
+                source: Components.Schemas.ExtensionOut.SourcePayload? = nil,
                 summary: Swift.String? = nil,
                 tools: [Swift.String]? = nil,
                 version: Swift.String
@@ -1507,6 +1602,7 @@ extension Components {
                 self.name = name
                 self.platforms = platforms
                 self.settings = settings
+                self.source = source
                 self.summary = summary
                 self.tools = tools
                 self.version = version
@@ -1517,6 +1613,7 @@ extension Components {
                 case name
                 case platforms
                 case settings
+                case source
                 case summary
                 case tools
                 case version
@@ -1543,17 +1640,23 @@ extension Components {
         internal struct ExtensionSignInOut: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ExtensionSignInOut/error`.
             internal var error: Swift.String?
+            /// an account's sign-in, to follow and send the code to; none for an extension's own
+            ///
             /// - Remark: Generated from `#/components/schemas/ExtensionSignInOut/id`.
-            internal var id: Swift.String
+            internal var id: Swift.String?
             /// the vault item it stores, like rota.work
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionSignInOut/item`.
             internal var item: Swift.String?
+            /// the node's job that starts it
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionSignInOut/job`.
+            internal var job: Swift.String?
             /// what to tell the person about the code
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionSignInOut/prompt`.
             internal var prompt: Swift.String?
-            /// starting | code (open `url`, then send the code) | storing | done | failed
+            /// starting | code (open `url`, then send the code) | open (open `url`; nothing to send) | storing | done | failed
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionSignInOut/state`.
             internal var state: Swift.String
@@ -1569,16 +1672,18 @@ extension Components {
             ///
             /// - Parameters:
             ///   - error:
-            ///   - id:
+            ///   - id: an account's sign-in, to follow and send the code to; none for an extension's own
             ///   - item: the vault item it stores, like rota.work
+            ///   - job: the node's job that starts it
             ///   - prompt: what to tell the person about the code
-            ///   - state: starting | code (open `url`, then send the code) | storing | done | failed
+            ///   - state: starting | code (open `url`, then send the code) | open (open `url`; nothing to send) | storing | done | failed
             ///   - url: the sign-in page, once the node has it
             ///   - version: the version stored, once done
             internal init(
                 error: Swift.String? = nil,
-                id: Swift.String,
+                id: Swift.String? = nil,
                 item: Swift.String? = nil,
+                job: Swift.String? = nil,
                 prompt: Swift.String? = nil,
                 state: Swift.String,
                 url: Swift.String? = nil,
@@ -1587,6 +1692,7 @@ extension Components {
                 self.error = error
                 self.id = id
                 self.item = item
+                self.job = job
                 self.prompt = prompt
                 self.state = state
                 self.url = url
@@ -1596,38 +1702,40 @@ extension Components {
                 case error
                 case id
                 case item
+                case job
                 case prompt
                 case state
                 case url
                 case version
             }
         }
-        /// Sign an extension's account in from the app (MB-216): its node starts the sign-in and gives a link.
+        /// Sign in from the app: with `form`, one of an extension's accounts (MB-216), which its node signs in;
+        /// without, the extension's own sign-in (MB-237): GitHub's App, or an MCP server's OAuth on a node.
         ///
         /// - Remark: Generated from `#/components/schemas/ExtensionSignInStart`.
         internal struct ExtensionSignInStart: Codable, Hashable, Sendable {
             /// the credential form's id (the node's `credentials`)
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionSignInStart/form`.
-            internal var form: Swift.String
+            internal var form: Swift.String?
             /// for a form whose item has {label}: which account
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionSignInStart/label`.
             internal var label: Swift.String?
-            /// a machine whose node runs the extension
+            /// a machine whose node runs the extension; none for one in core (GitHub)
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionSignInStart/machine`.
-            internal var machine: Swift.String
+            internal var machine: Swift.String?
             /// Creates a new `ExtensionSignInStart`.
             ///
             /// - Parameters:
             ///   - form: the credential form's id (the node's `credentials`)
             ///   - label: for a form whose item has {label}: which account
-            ///   - machine: a machine whose node runs the extension
+            ///   - machine: a machine whose node runs the extension; none for one in core (GitHub)
             internal init(
-                form: Swift.String,
+                form: Swift.String? = nil,
                 label: Swift.String? = nil,
-                machine: Swift.String
+                machine: Swift.String? = nil
             ) {
                 self.form = form
                 self.label = label
@@ -1637,6 +1745,41 @@ extension Components {
                 case form
                 case label
                 case machine
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ExtensionSignInStateOut`.
+        internal struct ExtensionSignInStateOut: Codable, Hashable, Sendable {
+            /// person: the machines your sign-in works on. An MCP server's tokens are sealed to the machine that signed in, so each machine that runs it needs its own
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionSignInStateOut/machines`.
+            internal var machines: [Swift.String]?
+            /// workspace (GitHub: its App, installed once for everyone) | person (an MCP server like Spacesheep: each person's own)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionSignInStateOut/per`.
+            internal var per: Swift.String
+            /// the workspace, or you (an agent: its person), signed in already
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionSignInStateOut/signed_in`.
+            internal var signedIn: Swift.Bool
+            /// Creates a new `ExtensionSignInStateOut`.
+            ///
+            /// - Parameters:
+            ///   - machines: person: the machines your sign-in works on. An MCP server's tokens are sealed to the machine that signed in, so each machine that runs it needs its own
+            ///   - per: workspace (GitHub: its App, installed once for everyone) | person (an MCP server like Spacesheep: each person's own)
+            ///   - signedIn: the workspace, or you (an agent: its person), signed in already
+            internal init(
+                machines: [Swift.String]? = nil,
+                per: Swift.String,
+                signedIn: Swift.Bool
+            ) {
+                self.machines = machines
+                self.per = per
+                self.signedIn = signedIn
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case machines
+                case per
+                case signedIn = "signed_in"
             }
         }
         /// - Remark: Generated from `#/components/schemas/FileOut`.
@@ -2114,6 +2257,10 @@ extension Components {
             internal var state: Swift.String?
             /// - Remark: Generated from `#/components/schemas/HealthPartOut/version`.
             internal var version: Swift.String?
+            /// an extension: the versions its node keeps it to (`pointman add rota==0.3.0`); `latest` is the newest of those
+            ///
+            /// - Remark: Generated from `#/components/schemas/HealthPartOut/want`.
+            internal var want: Swift.String?
             /// in a line
             ///
             /// - Remark: Generated from `#/components/schemas/HealthPartOut/why`.
@@ -2130,6 +2277,7 @@ extension Components {
             ///   - parent:
             ///   - state: ok | failing | stopped | unknown
             ///   - version:
+            ///   - want: an extension: the versions its node keeps it to (`pointman add rota==0.3.0`); `latest` is the newest of those
             ///   - why: in a line
             internal init(
                 _for: Swift.String? = nil,
@@ -2141,6 +2289,7 @@ extension Components {
                 parent: Swift.String? = nil,
                 state: Swift.String? = nil,
                 version: Swift.String? = nil,
+                want: Swift.String? = nil,
                 why: Swift.String? = nil
             ) {
                 self._for = _for
@@ -2152,6 +2301,7 @@ extension Components {
                 self.parent = parent
                 self.state = state
                 self.version = version
+                self.want = want
                 self.why = why
             }
             internal enum CodingKeys: String, CodingKey {
@@ -2164,6 +2314,7 @@ extension Components {
                 case parent
                 case state
                 case version
+                case want
                 case why
             }
         }
@@ -2267,6 +2418,31 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case through
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/InstallIn`.
+        internal struct InstallIn: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/InstallIn/machine`.
+            internal var machine: Swift.String
+            /// install: the versions that machine keeps to (`pointman add rota==0.3.0 --node mac`), as uv's; empty: any, the newest. Left out: what it kept to before
+            ///
+            /// - Remark: Generated from `#/components/schemas/InstallIn/want`.
+            internal var want: Swift.String?
+            /// Creates a new `InstallIn`.
+            ///
+            /// - Parameters:
+            ///   - machine:
+            ///   - want: install: the versions that machine keeps to (`pointman add rota==0.3.0 --node mac`), as uv's; empty: any, the newest. Left out: what it kept to before
+            internal init(
+                machine: Swift.String,
+                want: Swift.String? = nil
+            ) {
+                self.machine = machine
+                self.want = want
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case machine
+                case want
             }
         }
         /// - Remark: Generated from `#/components/schemas/InstallLinks`.
@@ -6387,6 +6563,33 @@ extension Components {
                 case through
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ReleaseIn`.
+        internal struct ReleaseIn: Codable, Hashable, Sendable {
+            /// <owner>/pointman-<id> (or the old mb-<id>), on an account the workspace installed the GitHub App on; or only the id, for its repo on any of them
+            ///
+            /// - Remark: Generated from `#/components/schemas/ReleaseIn/repo`.
+            internal var repo: Swift.String
+            /// a release's tag; left out, its newest release
+            ///
+            /// - Remark: Generated from `#/components/schemas/ReleaseIn/tag`.
+            internal var tag: Swift.String?
+            /// Creates a new `ReleaseIn`.
+            ///
+            /// - Parameters:
+            ///   - repo: <owner>/pointman-<id> (or the old mb-<id>), on an account the workspace installed the GitHub App on; or only the id, for its repo on any of them
+            ///   - tag: a release's tag; left out, its newest release
+            internal init(
+                repo: Swift.String,
+                tag: Swift.String? = nil
+            ) {
+                self.repo = repo
+                self.tag = tag
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case repo
+                case tag
+            }
+        }
         /// One of a version's files: the original, or what goes with it (a poster, a page's files).
         ///
         /// - Remark: Generated from `#/components/schemas/RenditionOut`.
@@ -8156,10 +8359,54 @@ extension Components {
                 case timeline
             }
         }
+        /// One of the workspace's extensions (MB-237; James, thread 2650 [3287]): anything added to Pointman,
+        /// whether it runs in core (GitHub) or on nodes (Resolve, Rota, Spacesheep, and behaviours, whose text
+        /// the node adds to its runs' prompts).
+        ///
         /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut`.
         internal struct WorkspaceExtensionOut: Codable, Hashable, Sendable {
+            /// what it adds, in this order: commands | tools (for agents) | events | mcp (an MCP server for sessions) | guidance (a behaviour) | links (link pills) | accounts (forms for its accounts)
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/adds`.
+            internal var adds: [Swift.String]?
+            /// a behaviour: the agents it's on for (handles), whose runs get its text
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/agents`.
+            internal var agents: [Swift.String]?
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/commands`.
             internal var commands: [Components.Schemas.ExtensionCommandOut]?
+            /// machines that have the app it drives (from its manifest's detect) but don't run it: "Blender is installed here: add it?"
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/could_add`.
+            internal var couldAdd: [Swift.String]?
+            /// its own: GitHub's follows, installations, app, links and hook_url; an MCP server's `server`
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/detail`.
+            internal struct DetailPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `DetailPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// its own: GitHub's follows, installations, app, links and hook_url; an MCP server's `server`
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/detail`.
+            internal var detail: Components.Schemas.WorkspaceExtensionOut.DetailPayload?
+            /// file types it understands
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/files`.
+            internal var files: [Components.Schemas.ExtensionFilesOut]?
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/id`.
             internal var id: Swift.String
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/name`.
@@ -8168,8 +8415,16 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/nodes`.
             internal var nodes: [Components.Schemas.ExtensionOnNodeOut]?
+            /// the kinds of output it makes, which every app already draws
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/outputs`.
+            internal var outputs: [Swift.String]?
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/platforms`.
             internal var platforms: [Swift.String]?
+            /// core | node
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/runs_in`.
+            internal var runsIn: Swift.String?
             /// JSON Schema (type object), drawn as a form per machine
             ///
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/settings`.
@@ -8194,6 +8449,38 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/settings`.
             internal var settings: Components.Schemas.WorkspaceExtensionOut.SettingsPayload
+            /// when it has a sign-in of its own: POST …/extensions/{id}/sign-in with no form
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/sign_in`.
+            internal var signIn: Components.Schemas.ExtensionSignInStateOut?
+            /// from its own repo (MB-37): repo, tag, commit, sha256 and added_at; none for one core ships
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/source`.
+            internal struct SourcePayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `SourcePayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// from its own repo (MB-37): repo, tag, commit, sha256 and added_at; none for one core ships
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/source`.
+            internal var source: Components.Schemas.WorkspaceExtensionOut.SourcePayload?
+            /// ready (on a node, connected, or on for an agent) | available (nothing has it yet) | needs_sign_in
+            ///
+            /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/state`.
+            internal var state: Swift.String?
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/summary`.
             internal var summary: Swift.String?
             /// tools it gives agents
@@ -8205,43 +8492,83 @@ extension Components {
             /// Creates a new `WorkspaceExtensionOut`.
             ///
             /// - Parameters:
+            ///   - adds: what it adds, in this order: commands | tools (for agents) | events | mcp (an MCP server for sessions) | guidance (a behaviour) | links (link pills) | accounts (forms for its accounts)
+            ///   - agents: a behaviour: the agents it's on for (handles), whose runs get its text
             ///   - commands:
+            ///   - couldAdd: machines that have the app it drives (from its manifest's detect) but don't run it: "Blender is installed here: add it?"
+            ///   - detail: its own: GitHub's follows, installations, app, links and hook_url; an MCP server's `server`
+            ///   - files: file types it understands
             ///   - id:
             ///   - name:
             ///   - nodes: the workspace's nodes that have it
+            ///   - outputs: the kinds of output it makes, which every app already draws
             ///   - platforms:
+            ///   - runsIn: core | node
             ///   - settings: JSON Schema (type object), drawn as a form per machine
+            ///   - signIn: when it has a sign-in of its own: POST …/extensions/{id}/sign-in with no form
+            ///   - source: from its own repo (MB-37): repo, tag, commit, sha256 and added_at; none for one core ships
+            ///   - state: ready (on a node, connected, or on for an agent) | available (nothing has it yet) | needs_sign_in
             ///   - summary:
             ///   - tools: tools it gives agents
             ///   - version:
             internal init(
+                adds: [Swift.String]? = nil,
+                agents: [Swift.String]? = nil,
                 commands: [Components.Schemas.ExtensionCommandOut]? = nil,
+                couldAdd: [Swift.String]? = nil,
+                detail: Components.Schemas.WorkspaceExtensionOut.DetailPayload? = nil,
+                files: [Components.Schemas.ExtensionFilesOut]? = nil,
                 id: Swift.String,
                 name: Swift.String,
                 nodes: [Components.Schemas.ExtensionOnNodeOut]? = nil,
+                outputs: [Swift.String]? = nil,
                 platforms: [Swift.String]? = nil,
+                runsIn: Swift.String? = nil,
                 settings: Components.Schemas.WorkspaceExtensionOut.SettingsPayload,
+                signIn: Components.Schemas.ExtensionSignInStateOut? = nil,
+                source: Components.Schemas.WorkspaceExtensionOut.SourcePayload? = nil,
+                state: Swift.String? = nil,
                 summary: Swift.String? = nil,
                 tools: [Swift.String]? = nil,
                 version: Swift.String
             ) {
+                self.adds = adds
+                self.agents = agents
                 self.commands = commands
+                self.couldAdd = couldAdd
+                self.detail = detail
+                self.files = files
                 self.id = id
                 self.name = name
                 self.nodes = nodes
+                self.outputs = outputs
                 self.platforms = platforms
+                self.runsIn = runsIn
                 self.settings = settings
+                self.signIn = signIn
+                self.source = source
+                self.state = state
                 self.summary = summary
                 self.tools = tools
                 self.version = version
             }
             internal enum CodingKeys: String, CodingKey {
+                case adds
+                case agents
                 case commands
+                case couldAdd = "could_add"
+                case detail
+                case files
                 case id
                 case name
                 case nodes
+                case outputs
                 case platforms
+                case runsIn = "runs_in"
                 case settings
+                case signIn = "sign_in"
+                case source
+                case state
                 case summary
                 case tools
                 case version

@@ -524,11 +524,12 @@ extension BoardV1 {
         }
     }
 
-    /// Signs you in to an integration (Spacesheep) on a machine: its node makes the link, which
-    /// comes back as `url` within `wait` seconds. Call it on `BoardV1.following(_:)`, as core waits.
-    func signIn(to integration: String, on machine: String, wait: Double, in ws: String) async throws -> Components.Schemas.SignInOut {
-        switch try await client.signIn(path: .init(_extension: integration, ws: ws), body: .json(.init(machine: machine, wait: wait))) {
-        case .ok(let ok): return try ok.body.json
+    /// Starts an extension's own sign-in (MB-237): GitHub's App, or an MCP server's on a node, which
+    /// core picks when `machine` is nil (the one running it that yours doesn't cover yet). Core
+    /// waits up to 20 s for the node's link, so call it on `BoardV1.following(_:)`.
+    func signIn(_ ext: String, machine: String? = nil, in ws: String) async throws -> Components.Schemas.ExtensionSignInOut {
+        switch try await client.startSignIn(path: .init(ext: ext, ws: ws), body: .json(.init(machine: machine))) {
+        case .created(let made): return try made.body.json
         case .unprocessableContent: throw Failure.invalid("Core couldn't take that machine.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }

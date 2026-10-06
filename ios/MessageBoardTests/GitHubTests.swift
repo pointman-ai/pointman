@@ -85,9 +85,10 @@ final class GitHubTests: XCTestCase {
         XCTAssertEqual(GitHub.channels(["ch_2", "ch_3", "ch_9"], names: names), "#board-eng, #loft and #ch_9")
     }
 
-    func testTheIntegrationsRowSaysWhatsConnected() throws {
+    func testTheExtensionsRowSaysWhatsConnected() throws {
         let json = #"""
-        [{"id": "github", "kind": "service", "name": "GitHub", "summary": "PRs.", "state": "ready",
+        [{"id": "github", "name": "GitHub", "version": "1", "summary": "PRs.", "settings": {}, "runs_in": "core",
+          "adds": ["links"], "state": "ready", "sign_in": {"per": "workspace", "signed_in": true},
           "detail": {"connected": true, "hook_url": "https://core/v1/hooks/github",
                      "installations": [{"id": "ghi_77", "account": "pointman-ai", "repos": "selected", "suspended": false},
                                        {"id": "ghi_78", "account": "jamescalam", "repos": "all", "suspended": false}],
@@ -95,12 +96,15 @@ final class GitHubTests: XCTestCase {
                                  {"repo": "jamescalam/message-board", "channel": "ch_3"},
                                  {"repo": "pointman-ai/loft", "channel": "ch_3"}],
                      "app": {"slug": "message-board", "owner": "pointman-ai"}}},
-         {"id": "github", "kind": "service", "name": "GitHub", "summary": "PRs.", "state": "not_connected",
+         {"id": "github", "name": "GitHub", "version": "1", "summary": "PRs.", "settings": {}, "runs_in": "core",
+          "state": "needs_sign_in", "sign_in": {"per": "workspace", "signed_in": false},
           "detail": {"connected": false, "follows": [], "installations": [], "app": null}}]
         """#
-        let rows = try JSONDecoder().decode([BoardV1.Integration].self, from: Data(json.utf8))
-        XCTAssertEqual(Integrations.place(rows[0]), "Connected to pointman-ai, jamescalam · 2 repos followed")
+        let rows = try JSONDecoder().decode([BoardV1.Extension].self, from: Data(json.utf8))
+        XCTAssertEqual(ExtensionList.place(rows[0]), "Connected to pointman-ai, jamescalam · 2 repos followed")
         XCTAssertNil(GitHub.place(rows[1]))
-        XCTAssertEqual(Integrations.problem(rows[1]), "Not connected")
+        XCTAssertEqual(ExtensionList.problem(rows[1]), "Not connected")
+        XCTAssertEqual(ExtensionList.place(rows[1]), "In core, so it works with every machine off")
+        XCTAssertFalse(ExtensionList.offersSignIn(rows[1]))            // GitHub connects on its own screen
     }
 }

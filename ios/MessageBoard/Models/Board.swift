@@ -564,15 +564,6 @@ struct InboxPage: Codable {
     let unread: Int
 }
 
-/// Signing in to an integration on a machine (API.startSignIn): the node's request, and the link to
-/// open once it's made.
-struct SignInStart: Codable {
-    let requestId: Int
-    let status: String
-    let message: String?
-    let url: String?
-}
-
 struct ReactionResult: Codable {
     let on: Bool
     let message: Message

@@ -135,13 +135,13 @@ final class AppModel {
     private(set) var linkRules: [ExtensionLinks.Rule] = ExtensionLinks.rules
     @ObservationIgnored private var linksAskedAt: Date?
 
-    /// The rules of the extensions the workspace runs, from the integrations list every 10 minutes.
+    /// The rules of the extensions the workspace runs, from the extensions list every 10 minutes.
     func refreshExtensionLinks() async {
         guard let api else { return }
         if let asked = linksAskedAt, Date().timeIntervalSince(asked) < 600 { return }
         linksAskedAt = Date()
         let v1 = BoardV1(api)
-        guard let ws = try? await workspaceID(v1), let list = try? await v1.integrations(in: ws) else { return }
+        guard let ws = try? await workspaceID(v1), let list = try? await v1.extensions(in: ws) else { return }
         let rules = ExtensionLinks.rules(from: list)
         if rules != linkRules {
             ExtensionLinks.learn(rules)

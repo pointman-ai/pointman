@@ -510,9 +510,9 @@ struct API {
         return try await V1Models.status(core, nodes: nodes)
     }
 
-    /// What Resolve is doing on a machine: the latest status its node sent (the integrations list).
+    /// What Resolve is doing on a machine: the latest status its node sent (the extensions list).
     func resolve(on machine: String) async throws -> ResolveStatus? {
-        let resolve = try await v1.integrations(in: try await ws()).first { $0.id == "resolve" }
+        let resolve = try await v1.extensions(in: try await ws()).first { $0.id == "resolve" }
         let here = (resolve?.nodes ?? []).filter { $0.machine == machine }
         guard let status = (here.first { $0.state == "running" } ?? here.first)?.status else { return nil }
         return V1Models.decoded(status, as: ResolveStatus.self, by: API.decoder)
@@ -556,12 +556,10 @@ struct API {
         return try JSONDecoder().decode([TelemetryEvent].self, from: data)
     }
 
-    /// Starts signing in to an integration on a machine (Spacesheep, whose `detail.sign_in` says it
-    /// signs in per person). Its node makes the link, which comes back as `url` to open; core waits
-    /// up to 20 s for it, so this asks on the long-poll session.
-    func startSignIn(_ integration: String, machine: String) async throws -> SignInStart {
-        let started = try await BoardV1.following(self).signIn(to: integration, on: machine, wait: 20, in: try await ws())
-        return SignInStart(requestId: started.requestId, status: started.status, message: started.message, url: started.url)
+    /// Starts signing in to an extension (Settings › Extensions' Sign In): core picks the machine
+    /// unless one is given; `url` is the page to open once the node has made it.
+    func startSignIn(_ ext: String, machine: String? = nil) async throws -> Components.Schemas.ExtensionSignInOut {
+        try await BoardV1.following(self).signIn(ext, machine: machine, in: try await ws())
     }
 
     // MARK: requests
