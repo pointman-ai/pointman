@@ -1448,6 +1448,18 @@ CREATE TABLE IF NOT EXISTS item_runs (
     PRIMARY KEY (item_id, run_id)
 );
 CREATE INDEX IF NOT EXISTS item_runs_run ON item_runs(run_id);
+-- a run that first changes an item is working on it (MB-212): its run.updated says so, as RunOut.item
+CREATE OR REPLACE FUNCTION events_item_run() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO events (at, workspace_id, channel_id, kind, subject)
+    SELECT mb_now(), c.workspace_id, r.channel_id, 'run.updated', r.id
+    FROM agent_runs r JOIN channels c ON c.id = r.channel_id WHERE r.id = new.run_id;
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT ON item_runs
+    FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
+CREATE OR REPLACE TRIGGER events_item_run AFTER INSERT ON item_runs
+    FOR EACH ROW EXECUTE FUNCTION events_item_run();
 CREATE TABLE IF NOT EXISTS node_health (
     workspace_id bigint NOT NULL,
     machine text NOT NULL,

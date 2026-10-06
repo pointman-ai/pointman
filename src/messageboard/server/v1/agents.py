@@ -8,6 +8,7 @@ the apps' "working" views follow it live.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 
 from fastapi import APIRouter, Depends, Query
@@ -17,11 +18,13 @@ from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, thread_row, visible
 from .models import (AgentChanges, AgentLimits, AgentOut, AuthorOut, AvailableOut, LastSeenOut, Page, RunActivityOut,
+                     RunItemEpicOut, RunItemOut,
                      RunOut)
 
 router = APIRouter()
-RUN_SELECT = """SELECT r.*, m.handle, m.name, m.kind AS member_kind FROM agent_runs r
+RUN_SELECT = """SELECT r.*, m.handle, m.name, m.kind AS member_kind, c.workspace_id AS run_workspace FROM agent_runs r
                 JOIN members m ON m.id = r.member_id JOIN channels c ON c.id = r.channel_id"""
+REF = re.compile(r"\b([A-Z][A-Z0-9]{0,9}-\d{1,6})\b")       # an item's ref in a post: MB-123
 
 
 def runs_seen(w: Workspace, p) -> tuple[str, tuple]:
@@ -29,20 +32,78 @@ def runs_seen(w: Workspace, p) -> tuple[str, tuple]:
                OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))""", (w.id, p.member_id))
 
 
-def run_out(r: sqlite3.Row) -> RunOut:
+def run_items(c: sqlite3.Connection, rows) -> dict[int, RunItemOut]:
+    """The project item each run is working on (MB-212): the item whose own thread it's in, else the one
+    it last changed (item_runs), else the first the post that woke it names (MB-123)."""
+    found: dict[int, tuple[int, str]] = {}
+    by_thread: dict[int, list[int]] = {}
+    for r in rows:
+        if r["thread_id"]:
+            by_thread.setdefault(r["thread_id"], []).append(r["id"])
+    if by_thread:
+        for iid, tid in c.execute(f"SELECT id, thread_id FROM items WHERE thread_id IN ({marks(by_thread)})",
+                                  list(by_thread)):
+            for rid in by_thread[tid]:
+                found.setdefault(rid, (iid, "thread"))
+    left = [r["id"] for r in rows if r["id"] not in found]
+    if left:
+        for rid, iid in c.execute(f"SELECT run_id, item_id FROM item_runs WHERE run_id IN ({marks(left)}) ORDER BY at",
+                                  left):
+            found[rid] = (iid, "changed")                  # the last it changed wins
+    woke = {r["id"]: r for r in rows if r["id"] not in found and r["trigger_message_id"]}
+    if woke:
+        posts = [r["trigger_message_id"] for r in woke.values()]
+        bodies = dict(c.execute(f"SELECT id, body FROM messages WHERE id IN ({marks(posts)})", posts).fetchall())
+        for rid, r in woke.items():
+            for ref in REF.findall(bodies.get(r["trigger_message_id"]) or ""):
+                row = c.execute("SELECT id FROM items WHERE workspace_id = ? AND ref = ?",
+                                (r["run_workspace"], ref)).fetchone()
+                if row:
+                    found[rid] = (row[0], "mentioned")
+                    break
+    if not found:
+        return {}
+    ids = list({iid for iid, _ in found.values()})
+    items = {i["id"]: i for i in c.execute(f"SELECT id, ref, title, state, parent_id FROM items WHERE id IN ({marks(ids)})",
+                                           ids)}
+    parents = list({i["parent_id"] for i in items.values() if i["parent_id"]})
+    epics = {e["id"]: e for e in c.execute(f"SELECT id, ref, title FROM items WHERE level = 'epic' AND id IN "
+                                           f"({marks(parents)})", parents)} if parents else {}
+    out = {}
+    for rid, (iid, how) in found.items():
+        i = items.get(iid)
+        if i is None:
+            continue
+        e = epics.get(i["parent_id"])
+        out[rid] = RunItemOut(id=encode("item", i["id"]), ref=i["ref"], title=i["title"], state=i["state"], how=how,
+                              epic=RunItemEpicOut(id=encode("item", e["id"]), ref=e["ref"], title=e["title"]) if e else None)
+    return out
+
+
+def marks(xs) -> str:
+    return ",".join("?" * len(xs))
+
+
+def runs_out(c: sqlite3.Connection, rows) -> list[RunOut]:
+    items = run_items(c, rows)
+    return [run_out(r, items.get(r["id"])) for r in rows]
+
+
+def run_out(r: sqlite3.Row, item: RunItemOut | None = None) -> RunOut:
     return RunOut(id=encode("run", r["id"]),
                   agent=AuthorOut(id=encode("member", r["member_id"]), handle=r["handle"], name=r["name"],
                                   kind=r["member_kind"]),
                   status=r["status"], channel=encode("channel", r["channel_id"]), thread=encode("thread", r["thread_id"]),
                   trigger=encode("post", r["trigger_message_id"]), started_at=iso(r["started_at"]),
                   finished_at=iso(r["finished_at"]), activity=r["activity"], steps=r["steps"], summary=r["summary"],
-                  error=r["error"], cost_usd=r["cost_usd"])
+                  error=r["error"], cost_usd=r["cost_usd"], item=item)
 
 
 def runs_by_id(c: sqlite3.Connection, ids: list[int]) -> dict[int, RunOut]:
     if not ids:
         return {}
-    return {r["id"]: run_out(r) for r in c.execute(RUN_SELECT + f" WHERE r.id IN ({','.join('?' * len(ids))})", ids)}
+    rows = c.execute(RUN_SELECT + f" WHERE r.id IN ({marks(ids)})", ids).fetchall()
+    return {r["id"]: o for r, o in zip(rows, runs_out(c, rows))}
 
 
 def run_row(c: sqlite3.Connection, w: Workspace, p, run: str) -> sqlite3.Row:
@@ -101,12 +162,12 @@ def list_runs(active: bool = Query(False, description="only those running (or st
                      (*params, limit + 1)).fetchall()
     more = len(rows) > limit
     rows = rows[:limit]
-    return Page[RunOut](items=[run_out(r) for r in rows], next=encode("run", rows[-1]["id"]) if more else None)
+    return Page[RunOut](items=runs_out(c, rows), next=encode("run", rows[-1]["id"]) if more else None)
 
 
 @router.get("/workspaces/{ws}/runs/{run}", response_model=RunOut, tags=["agents"])
 def get_run(run: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
-    return run_out(run_row(c, w, p, run))
+    return runs_out(c, [run_row(c, w, p, run)])[0]
 
 
 @router.get("/workspaces/{ws}/runs/{run}/activity", response_model=list[RunActivityOut], tags=["agents"])
@@ -129,7 +190,7 @@ def stop_run(run: str, w: Workspace = Depends(workspace), p=Depends(actor), c: s
     if c.execute("UPDATE agent_runs SET status = 'cancelling' WHERE id = ? AND status = 'running'",
                  (row["id"],)).rowcount:
         audit.by(c, p, "run.stop", encode("run", row["id"]), workspace_id=w.id)
-    return run_out(run_row(c, w, p, run))
+    return runs_out(c, [run_row(c, w, p, run)])[0]
 
 
 # ---------------------------------------------------------------- the registry (agent_registry.py)

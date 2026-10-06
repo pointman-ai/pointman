@@ -572,6 +572,23 @@ class RunActivityOut(BaseModel):
     steps: int | None = Field(None, description="its tool calls so far, then")
 
 
+class RunItemEpicOut(BaseModel):
+    id: str = Field(examples=["item_123"])
+    ref: str | None = Field(None, examples=["MB-123"])
+    title: str
+
+
+class RunItemOut(BaseModel):
+    """The project item a run is working on (MB-212), and how that's known."""
+    id: str = Field(examples=["item_201"])
+    ref: str | None = Field(None, examples=["MB-201"])
+    title: str
+    state: str
+    epic: RunItemEpicOut | None = None
+    how: str = Field(description="thread (the run is in the item's own thread) | changed (it changed the item) | "
+                                 "mentioned (the post that woke it names it)")
+
+
 class RunOut(BaseModel):
     """An agent's run: a session woken for a post, from start to finish."""
     id: str = Field(examples=["run_412"])
@@ -587,6 +604,7 @@ class RunOut(BaseModel):
     summary: str | None = None
     error: str | None = None
     cost_usd: float | None = None
+    item: RunItemOut | None = Field(None, description="the project item it's working on, when there's one")
 
 
 class LastSeenOut(BaseModel):
