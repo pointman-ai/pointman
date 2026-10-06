@@ -232,7 +232,7 @@ def test_the_cli_is_allowed_whatever_wake_toml_says():
         assert f"Bash(pointman {cmd}:*)" in tools and f"Bash(mb {cmd}:*)" in tools
     # those that act with the admin token, and core's own, still ask ([3151]): adding a secret is a person's
     for cmd in ("member", "nodes", "integrations", "health", "machine", "token", "pair", "core", "serve", "launchd",
-                "secrets", "vault", "secrets add", "vault add", "secrets remove"):
+                "secrets", "vault", "secrets add", "vault add", "secrets remove", "agent"):
         assert not any(t in (f"Bash(pointman {cmd}:*)", f"Bash(mb {cmd}:*)") for t in tools)
     assert not any(t in ("Bash(pointman:*)", "Bash(mb:*)") for t in tools)
     assert wake.session_tools(["Read", "Bash(mb post:*)"])[:3] == ["Read", "Bash(mb post:*)", "Bash(pointman post:*)"]

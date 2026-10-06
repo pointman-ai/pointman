@@ -94,8 +94,8 @@ def read_token(handle: str) -> str | None:
 # launchd). Those still ask, as any command does.
 CLI_COMMANDS = ("post", "push", "sync", "projects", "secrets run", "vault run", "mcp", "channel", "node",
                 "machine fingerprint",
-                # their old names
-                "status", "wake", "agent", "ext")
+                # their old names (`agent` only for these: `agent <name> add` acts as the person)
+                "status", "wake", "agent run", "agent init", "agent retry", "ext")
 CLI_TOOLS = tuple(f"Bash({cli} {c}:*)" for cli in ("pointman", "mb") for c in CLI_COMMANDS)
 
 

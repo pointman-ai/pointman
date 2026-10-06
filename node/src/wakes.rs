@@ -457,7 +457,7 @@ pub fn write_mcp_config(dir: &Path, handle: &str, thread: u64, config: &Value) -
 /// name `mb`, every command but those that act with agent.toml's admin token (`secrets` but its `run`
 /// among them) and core's own server commands, which still ask. Checked with Claude Code: one `--allowedTools=` argument takes these
 /// rules, spaces and all.
-pub const CLI_COMMANDS: [&str; 14] = [
+pub const CLI_COMMANDS: [&str; 16] = [
     "post",
     "push",
     "sync",
@@ -471,7 +471,10 @@ pub const CLI_COMMANDS: [&str; 14] = [
     // their old names
     "status",
     "wake",
-    "agent",
+    // only these: `agent <name> add|remove` acts with the admin token
+    "agent run",
+    "agent init",
+    "agent retry",
     "ext",
 ];
 
@@ -1011,7 +1014,7 @@ mod tests {
             assert!(t.contains(&format!("Bash(pointman {c}:*)")) && t.contains(&format!("Bash(mb {c}:*)")));
         }
         for c in ["member", "nodes", "integrations", "health", "machine", "token", "pair", "core", "serve", "launchd",
-                  "secrets", "vault", "secrets add", "vault add", "secrets remove"] {
+                  "secrets", "vault", "secrets add", "vault add", "secrets remove", "agent"] {
             assert!(!t.contains(&format!("Bash(pointman {c}:*)")) && !t.contains(&format!("Bash(mb {c}:*)")));
         }
         assert!(!t.iter().any(|x| x == "Bash(pointman:*)" || x == "Bash(mb:*)"));

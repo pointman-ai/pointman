@@ -196,6 +196,10 @@ class RemoteAdmin:
     def secrets(self):
         return self._do("GET", f"/v1/workspaces/{self._ws()}/secrets")
 
+    def run_command(self, text):
+        """A command as the apps' composer runs it, unposted (/agent, /member…): its reply."""
+        return self._do("POST", f"/v1/workspaces/{self._ws()}/commands/run", json={"text": text})["reply"]
+
     def new_secret(self, name, access=(), note=None):
         """A new version of `name`, to seal: its id and the machines' keys to seal it to."""
         return self._do("POST", f"/v1/workspaces/{self._ws()}/secrets",
@@ -1793,6 +1797,16 @@ def cmd_list(args) -> None:
     print("\n".join(rows) or f"  nothing core knows of on {args.node}")
 
 
+def cmd_agent_extensions(words: list[str]) -> None:
+    """`pointman agent <name> [add|remove <extension>]` (James, thread 2484 [3458]): an agent's own
+    extensions, the same as `/agent` in a thread, as you and unposted (agent_extensions.py)."""
+    from .agent import config
+
+    if len(words) not in (1, 3) or (len(words) == 3 and words[1] not in ("add", "remove")):
+        raise SystemExit("pointman agent <name> [add|remove <extension>]")
+    print(person_admin(config.load()).run_command("/agent " + " ".join(words)).replace("**", ""))
+
+
 def person_admin(cfg) -> "RemoteAdmin":
     if not cfg.admin_token:
         raise SystemExit("this acts as you: add admin_token = \"...\" to agent.toml")
@@ -1834,6 +1848,9 @@ def main(argv: list[str] | None = None) -> None:
         if action not in ("install", "remove"):
             raise SystemExit("pointman node service install | remove")
         argv = ["launchd", "install" if action == "install" else "uninstall", "--agent", *argv[3:]]
+    if argv[:1] == ["agent"] and len(argv) > 1 and argv[1] not in ("init", "run", "retry") \
+            and not argv[1].startswith("-"):
+        return cmd_agent_extensions(argv[1:])                  # `agent <name> add|remove <ext>`
     if tuple(argv[:2]) in MOVED:
         if sys.stderr.isatty():
             print(f"(`{PROG} {' '.join(argv[:2])}` is now `pointman {MOVED[tuple(argv[:2])].split()[0]}`; the old "
@@ -1901,7 +1918,8 @@ def main(argv: list[str] | None = None) -> None:
     ls.add_argument("--node", help="another node's, as core last heard them")
     ls.set_defaults(func=cmd_list)
 
-    a = sub.add_parser("agent", help="(old names of pointman init and run; agent retry)")
+    a = sub.add_parser("agent", help="agent <name> [add|remove <extension>]: an agent's own extensions "
+                                     "(behaviours, MCP servers); agent init|run are old names of init and run")
     a.add_argument("action", choices=["init", "run", "retry"])
     a.add_argument("--server")
     a.add_argument("--token")
