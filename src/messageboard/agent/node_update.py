@@ -100,7 +100,28 @@ def install(client, *, run=subprocess.run, uv: str | None = None, receipt_path: 
         install_binary(client, bin_dir or tool_bin_dir())
     except (UpdateError, OSError) as e:          # the node itself is updated: the binary can wait
         log.warning("node update: pointman's binary wasn't installed: %s", e)
+    try:
+        if note := install_pm(bin_dir or tool_bin_dir()):
+            log.info("node update: %s", note)
+    except OSError as e:
+        log.warning("node update: pm wasn't linked: %s", e)
     return commit
+
+
+def install_pm(bin_dir: Path, which=shutil.which) -> str | None:
+    """`pm` as a quiet shortcut for `pointman` (MB-233; James, thread 2650 [3273]), only where the name is
+    free: a link beside `pointman`, unless something on the PATH is already called `pm` (the powerman
+    package's on Debian and Ubuntu, a Django alias). Returns the one line to say when it's left alone."""
+    link, target = bin_dir / "pm", bin_dir / "pointman"
+    if link.is_symlink() and os.readlink(link) in ("pointman", str(target)):
+        return None                                  # ours already
+    found = which("pm") or (str(link) if link.exists() or link.is_symlink() else None)
+    if found:
+        return f"`pm` is already {found} here, so it's left as it is: use `pointman`"
+    if not target.exists():
+        return None
+    link.symlink_to("pointman")
+    return None
 
 
 def platform_name() -> str | None:

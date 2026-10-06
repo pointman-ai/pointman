@@ -995,6 +995,12 @@ def cmd_node(args) -> None:
         except UpdateError as e:
             raise SystemExit(f"pointman node update: {e}") from None
         print(f"Installed the node core runs{' (' + commit[:7] + ')' if commit else ''}.")
+        from .agent.node_update import install_pm, tool_bin_dir
+        try:
+            if note := install_pm(tool_bin_dir()):
+                print(note)
+        except OSError:
+            pass
     if sys.platform == "darwin":
         argv = ["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/ai.aurelio.messageboard.agent"]
     else:       # the unit `pointman init` describes, else nixos's hand-made one from before

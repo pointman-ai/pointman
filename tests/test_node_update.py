@@ -3,6 +3,7 @@ its own token, checks the hash, installs it with uv over itself, keeping what it
 restarts. Node health's update fix does the same, and a node installed this way knows its commit."""
 
 import hashlib
+import os
 import subprocess
 import types
 
@@ -127,3 +128,21 @@ def test_a_node_from_cores_package_is_behind_when_core_moves_on(node, monkeypatc
     node.core_commit = "d" * 40
     got = node.node_part()
     assert got["needs"] == ["update"] and got["latest"] == "d" * 40
+
+
+def test_pm_is_a_quiet_shortcut_only_where_the_name_is_free(tmp_path):
+    """MB-233 (James, thread 2650 [3273]): `pm` beside `pointman`, unless something on the PATH already has
+    that name; then one line says so and it's left alone."""
+    from messageboard.agent.node_update import install_pm
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    assert install_pm(bin_dir, which=lambda name: None) is None and not (bin_dir / "pm").exists()   # no pointman
+    (bin_dir / "pointman").write_text("#!/bin/sh\n")
+    assert install_pm(bin_dir, which=lambda name: None) is None
+    assert (bin_dir / "pm").is_symlink() and os.readlink(bin_dir / "pm") == "pointman"
+    assert install_pm(bin_dir, which=lambda name: str(bin_dir / "pm")) is None              # ours: nothing to say
+    (bin_dir / "pm").unlink()
+    said = install_pm(bin_dir, which=lambda name: "/usr/bin/pm")                            # powerman's
+    assert said == "`pm` is already /usr/bin/pm here, so it's left as it is: use `pointman`"
+    assert not (bin_dir / "pm").exists()
