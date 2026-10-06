@@ -476,6 +476,33 @@ def create_moved_app(new_url: str) -> FastAPI:
     return app
 
 
+class ReadOnlyTokens:
+    """A reader token (admin.READER, `mbr_…`) reads and nothing else, wherever it's sent: GET and HEAD
+    only. Never the stream (an app's stream makes calls that write) and never MCP (every call a POST).
+    Refused here, before any route runs, so no route can forget to check."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            from .admin import READER
+
+            auth = next((v for k, v in scope.get("headers") or [] if k == b"authorization"), b"")
+            if auth[:7].lower() == b"bearer " and auth[7:].strip().startswith(READER.encode()):
+                if scope["type"] == "websocket":
+                    await send({"type": "websocket.close", "code": 4403})
+                    return
+                if scope["method"] not in ("GET", "HEAD"):
+                    body = b'{"error":{"code":"forbidden","message":"a read-only token: GET and HEAD only"}}'
+                    await send({"type": "http.response.start", "status": 403,
+                                "headers": [(b"content-type", b"application/json"),
+                                            (b"content-length", str(len(body)).encode())]})
+                    await send({"type": "http.response.body", "body": body})
+                    return
+        return await self.app(scope, receive, send)
+
+
 class TimeMCP:
     """Logs how long each request to /mcp takes in this process, from its first byte in to its
     last byte out: with mcp_tools' per-tool line, where a tool call's time goes (PRD: Speed)."""
@@ -689,6 +716,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     app = FastAPI(title="Pointman", version=__version__, lifespan=lifespan)
     app.state.ctx = ctx          # (the stream serves apps /v1's events, which draw posts with it)
     app.add_middleware(TimeMCP)
+    app.add_middleware(ReadOnlyTokens)
     app.state.data_dir = data_dir
     changes = ChangeWatcher(db_path)
     app.state.changes = changes

@@ -1998,7 +1998,8 @@ def main(argv: list[str] | None = None) -> None:
     t = sub.add_parser("token", help="manage access tokens (run where the server's data is)")
     t.add_argument("action", choices=["create", "list", "revoke"])
     t.add_argument("name", nargs="?", default="iphone")
-    t.add_argument("--role", choices=["member", "daemon", "admin", "viewer", "agent"], default="member")
+    t.add_argument("--role", choices=["member", "reader", "daemon", "admin", "viewer", "agent"], default="member",
+                   help="reader: a member's token that only reads (GET and HEAD)")
     t.add_argument("--member", help="whose token it is (a handle; default: you, or the Mac for daemon tokens)")
     t.add_argument("--url", help="server URL, to print a pairing QR code for viewer tokens")
     t.add_argument("--data")
