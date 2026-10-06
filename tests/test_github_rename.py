@@ -13,6 +13,10 @@ OLD, NEW = "jamescalam/message-board", "pointman-ai/pointman"
 def test_everything_named_by_the_repo_moves_with_it(env):  # noqa: F811
     c, james = env["client"], env["james"]
     general = channel_id(c, james, "general")
+    base = "/v1/workspaces/ws_1"
+    project = c.post(f"{base}/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
+    assert project.status_code == 201, project.text
+    iid = int(project.json()["id"][5:])
     root = int(c.post(f"/v1/workspaces/ws_1/channels/ch_{general}/threads", json={"title": "PR 7", "text": "watching"},
                       headers=james).json()["id"][4:])
     conn = db.connect(env["data"] / "board.db")
@@ -23,17 +27,17 @@ def test_everything_named_by_the_repo_moves_with_it(env):  # noqa: F811
                      (general, t))
         conn.execute("INSERT INTO github_watches (repo, number, thread_id, member_id, created_at) VALUES (?, 7, ?, 1, ?)",
                      (OLD, root, t))
-        conn.execute("INSERT INTO github_issue_links (item_id, workspace_id, repo, number, url) VALUES (1, 1, ?, 4, ?)",
-                     (OLD, f"https://github.com/{OLD}/issues/4"))
+        # an item's link to an issue, as github_links.refresh keeps it: in its links, and in github_issue_links
+        conn.execute("INSERT INTO item_links (item_id, kind, url, created_at) VALUES (?, 'link', ?, ?)",
+                     (iid, f"https://github.com/{OLD}/issues/4", t))
+        conn.execute("INSERT INTO github_issue_links (item_id, workspace_id, repo, number, url) VALUES (?, 1, ?, 4, ?)",
+                     (iid, OLD, f"https://github.com/{OLD}/issues/4"))
         conn.execute("INSERT INTO github_deploys (repo, track, sha, at) VALUES (?, 'main', 'abc', ?)", (OLD, t))
         conn.execute("INSERT INTO github_ci (key, conclusion, at) VALUES (?, 'success', ?)", (f"{OLD}:42:main", t))
-        conn.execute("INSERT INTO item_links (item_id, kind, url, created_at) VALUES (1, 'pr', ?, ?)",
-                     (f"https://github.com/{OLD}/pull/9", t))
+        conn.execute("INSERT INTO item_links (item_id, kind, url, created_at) VALUES (?, 'pr', ?, ?)",
+                     (iid, f"https://github.com/{OLD}/pull/9", t))
     finally:
         conn.close()
-    base = "/v1/workspaces/ws_1"
-    project = c.post(f"{base}/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
-    assert project.status_code == 201, project.text
     conn = db.connect(env["data"] / "board.db")
     try:
         conn.execute("UPDATE items SET extra = ? WHERE ref = 'MB'", (f'{{"github": {{"repo": "{OLD}", "mode": "copy"}}}}',))
@@ -45,14 +49,15 @@ def test_everything_named_by_the_repo_moves_with_it(env):  # noqa: F811
     assert c.post(f"{base}/github/rename", json={"from": OLD, "to": "not a repo"}, headers=james).status_code == 400
     moved = c.post(f"{base}/github/rename", json={"from": OLD, "to": NEW}, headers=james).json()
     assert moved == {"github_follows.repo": 1, "github_watches.repo": 1, "github_issue_links.repo": 1,
-                     "github_deploys.repo": 1, "github_issue_links.url": 1, "item_links.url": 1, "github_ci.key": 1,
+                     "github_deploys.repo": 1, "github_issue_links.url": 1, "item_links.url": 2, "github_ci.key": 1,
                      "items.extra": 1}
     conn = db.connect(env["data"] / "board.db")
     try:
         assert sorted(r[0] for r in conn.execute("SELECT repo FROM github_follows")) == [NEW, "someone/else"]
         assert conn.execute("SELECT url FROM github_issue_links").fetchone()[0] == f"https://github.com/{NEW}/issues/4"
         assert conn.execute("SELECT key FROM github_ci").fetchone()[0] == f"{NEW}:42:main"
-        assert conn.execute("SELECT url FROM item_links").fetchone()[0] == f"https://github.com/{NEW}/pull/9"
+        assert sorted(r[0] for r in conn.execute("SELECT url FROM item_links")) == [
+            f"https://github.com/{NEW}/issues/4", f"https://github.com/{NEW}/pull/9"]
         assert f'"{NEW}"' in conn.execute("SELECT extra FROM items WHERE ref = 'MB'").fetchone()[0]
     finally:
         conn.close()
