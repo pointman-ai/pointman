@@ -102,9 +102,16 @@ CLI_COMMANDS = ("post", "push", "sync", "projects", "secrets run", "vault run", 
 CLI_TOOLS = tuple(f"Bash({cli} {c}:*)" for cli in ("pointman", "mb") for c in CLI_COMMANDS)
 
 
+# The board's own tools, under the MCP server's new name and its old one (MB-115; James, thread 2650 [2703]):
+# woken runs name it `pointman` in the config the node writes, and a person's own entry is still
+# `message-board` until the node moves it.
+BOARD_TOOLS = ("mcp__pointman", "mcp__message-board")
+
+
 def session_tools(configured: list[str]) -> list[str]:
-    """--allowedTools for a session the node starts: wake.toml's, then Pointman's CLI."""
-    return list(dict.fromkeys([*configured, *CLI_TOOLS]))
+    """--allowedTools for a session the node starts: wake.toml's, the board's under either name, then
+    Pointman's CLI."""
+    return list(dict.fromkeys([*configured, *BOARD_TOOLS, *CLI_TOOLS]))
 
 
 @dataclass
@@ -330,14 +337,15 @@ def gemini_command(gemini: str, agent: WakeAgent, text: str, session_id: str, ma
         d = json.loads(settings.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         d = {}
-    d.setdefault("mcpServers", {})["message-board"] = {
+    d.setdefault("mcpServers", {}).pop("message-board", None)          # its old name (MB-115)
+    d["mcpServers"]["pointman"] = {
         "httpUrl": f"{BOARD_URL}/mcp",
         "headers": {"Authorization": f"Bearer {read_token(agent.handle) or ''}", **run_headers(session_id, machine)}}
     settings.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(settings, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         json.dump(d, f, indent=2)
-    return [gemini, "-p", text, "--approval-mode", "yolo", "--allowed-mcp-server-names", "message-board",
+    return [gemini, "-p", text, "--approval-mode", "yolo", "--allowed-mcp-server-names", "pointman",
             *(["--include-directories", ",".join(map(str, read))] if read else []),
             *(["-m", model] if model else [])]
 
@@ -482,7 +490,8 @@ def board_mcp_config(agent: WakeAgent, claude_json: Path | None = None, session_
     found = board_of(board)
     remote = {"type": "http", "url": f"{found[0]}/mcp", "headers": {"Authorization": f"Bearer {found[1]}", **extra}} \
         if found and found[0] else board
-    servers["message-board"] = (local and local_board(board, session_id, machine, via)) or remote
+    # `pointman` (MB-115): this config is the session's only one (--strict-mcp-config), so its name is ours
+    servers["pointman"] = (local and local_board(board, session_id, machine, via)) or remote
     MCP_DIR.mkdir(parents=True, exist_ok=True)
     path = MCP_DIR / f"{agent.handle}.json"
     write_private(path, json.dumps({"mcpServers": servers}))    # it holds the agent's token
@@ -685,7 +694,7 @@ def step_text(block: dict) -> str:
         return f"Reading {file}"
     if name in ("Grep", "Glob"):
         return "Searching the code"
-    if name.startswith("mcp__message-board__"):
+    if name.startswith(("mcp__pointman__", "mcp__message-board__")):
         return BOARD_STEPS.get(name.rsplit("__", 1)[1], "Using the board")
     if name == "ToolSearch":
         return "Loading tools"

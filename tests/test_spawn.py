@@ -123,9 +123,9 @@ def test_spawn_over_mcp_and_the_launch_commands(world, monkeypatch):
     agent = wake.load(world["wake"]).agent("gem")
     monkeypatch.setattr(wake, "BOARD_URL", "https://board.test")
     cmd = wake.gemini_command("gemini", agent, "hi", "S9", "studio", None)
-    assert cmd == ["gemini", "-p", "hi", "--approval-mode", "yolo", "--allowed-mcp-server-names", "message-board"]
+    assert cmd == ["gemini", "-p", "hi", "--approval-mode", "yolo", "--allowed-mcp-server-names", "pointman"]
     settings = agent.dir / ".gemini" / "settings.json"
-    board = json.loads(settings.read_text())["mcpServers"]["message-board"]
+    board = json.loads(settings.read_text())["mcpServers"]["pointman"]
     assert board["httpUrl"] == "https://board.test/mcp" and board["headers"]["X-MB-Session"] == "S9"
     assert board["headers"]["Authorization"].startswith("Bearer mb_")
     assert stat.S_IMODE(settings.stat().st_mode) == 0o600
@@ -142,7 +142,7 @@ def test_spawn_over_mcp_and_the_launch_commands(world, monkeypatch):
     (world["tmp"] / "claude.json").write_text("{}")
     path = wake.board_mcp_config(wake.load(world["wake"]).agent("cc"), claude_json=world["tmp"] / "claude.json",
                                  session_id="S1")
-    board = json.loads(path.read_text())["mcpServers"]["message-board"]
+    board = json.loads(path.read_text())["mcpServers"]["pointman"]
     assert board["url"] == "http://test/mcp" and board["headers"]["X-MB-Session"] == "S1"   # the Mac's server
     assert board["headers"]["Authorization"] == f"Bearer {wake.read_token('cc')}"
 

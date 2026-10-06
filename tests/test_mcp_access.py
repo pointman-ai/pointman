@@ -72,7 +72,7 @@ def test_the_node_adds_granted_servers_to_a_runs_config(tmp_path, monkeypatch):
     path = wake.board_mcp_config(agent, claude_json, granted=["spacesheep", "missing"])
     servers = json.loads(path.read_text())["mcpServers"]
     assert servers["spacesheep"] == spacesheep and "grafana" not in servers and "missing" not in servers
-    assert "message-board" in servers
+    assert "pointman" in servers                                # the board, under its new name (MB-115)
 
 
 def test_wake_toml_keeps_an_agents_granted_servers(tmp_path):
@@ -99,4 +99,4 @@ def test_the_board_is_found_under_its_new_name_too(tmp_path, monkeypatch):
     user, local = sessions.board_tokens(claude_json)
     assert user and local[str(tmp_path)] == user
     servers = json.loads(wake.board_mcp_config(wake.WakeAgent("scene", tmp_path), claude_json).read_text())["mcpServers"]
-    assert set(servers) == {"message-board", "own"}            # the board once, under the name runs use today
+    assert set(servers) == {"pointman", "own"}                 # the board once, under the name runs use (MB-115)

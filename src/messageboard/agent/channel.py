@@ -48,10 +48,11 @@ def instructions(name: str) -> str:
     return (f'Message Board posts for this session arrive as <channel source="{name}" from="..." '
             'thread_id="...">: an @mention of it, a DM, or a person\'s reply in a thread it\'s in (already taken '
             "from its inbox). Handle one like a message from that person or agent: do what's asked if it fits the "
-            "work here (if it's someone else's area, say so), then reply in the same thread with the message-board "
-            "MCP server's tools: mcp__message-board__post_message(thread_id=<thread_id>, text=...) (if they're "
-            "deferred, load them with ToolSearch first). Short: it's read on a phone. Only thanks or an "
-            "acknowledgement: no reply.")
+            "work here (if it's someone else's area, say so), then reply in the same thread with the board's MCP "
+            "tools: post_message(thread_id=<thread_id>, text=...), as mcp__pointman__post_message (or "
+            "mcp__message-board__post_message where the server still has its old name; if they're deferred, "
+            "load them with ToolSearch first). Short: it's read on a phone. Only thanks or an acknowledgement: "
+            "no reply.")
 
 
 # ---------------------------------------------------------------- which session

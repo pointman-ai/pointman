@@ -388,9 +388,10 @@ impl Board {
             .ok()
             .map(|t| t.trim().to_string())
             .filter(|t| !t.is_empty());
+        // the board's entry under its new name or its old one (MB-115)
         let token = from_file
-            .or_else(|| local.get("message-board").and_then(token_of))
-            .or_else(|| d.pointer("/mcpServers/message-board").and_then(token_of));
+            .or_else(|| local.get("pointman").or_else(|| local.get("message-board")).and_then(token_of))
+            .or_else(|| d.pointer("/mcpServers/pointman").or_else(|| d.pointer("/mcpServers/message-board")).and_then(token_of));
         (token, local)
     }
 }
@@ -417,9 +418,10 @@ pub fn mcp_config(
     match wake.mcp {
         Mcp::All => (json!({"mcpServers": {"message-board": board}}), false),
         Mcp::Board => {
+            // `pointman` (MB-115): strict, so this is the session's only config and the name is ours
             let mut servers = dot_mcp;
-            servers.extend(local);
-            servers.insert("message-board".into(), board);
+            servers.extend(local.into_iter().filter(|(k, _)| !BOARD_NAMES.contains(&k.as_str())));
+            servers.insert("pointman".into(), board);
             (json!({"mcpServers": servers}), true)
         }
     }
@@ -484,6 +486,14 @@ pub const CLI_COMMANDS: [&str; 20] = [
     "ext",
 ];
 
+/// The board's MCP server, by its new name and its old one (MB-115; James, thread 2650 [2703]).
+pub const BOARD_NAMES: [&str; 2] = ["pointman", "message-board"];
+
+/// The board's own tools under either name: woken runs call it `pointman`, a person's entry may not yet.
+pub fn board_tools() -> Vec<String> {
+    BOARD_NAMES.iter().map(|n| format!("mcp__{n}")).collect()
+}
+
 pub fn cli_tools() -> Vec<String> {
     ["pointman", "mb"].iter().flat_map(|cli| CLI_COMMANDS.iter().map(move |c| format!("Bash({cli} {c}:*)"))).collect()
 }
@@ -502,7 +512,11 @@ pub fn argv(claude: &Path, wake: &Wake, mcp_file: &Path, strict: bool) -> Vec<St
     // one argument, so Claude Code's variadic option can't take in (or misread) what follows. Pointman's
     // own CLI is always allowed: the node adds it here, never core (James, thread 2318 [3138])
     let mut tools = wake.allowed_tools.clone();
-    tools.extend(cli_tools().into_iter().filter(|t| !wake.allowed_tools.contains(t)));
+    for t in board_tools().into_iter().chain(cli_tools()) {
+        if !tools.contains(&t) {
+            tools.push(t);
+        }
+    }
     a.push(format!("--allowedTools={}", tools.join(",")));
     if strict {
         a.push("--strict-mcp-config".into());
@@ -1041,7 +1055,7 @@ mod tests {
                 "auto",
                 "--name",
                 "board @scene thread 1229",
-                format!("--allowedTools=mcp__message-board,{}", cli_tools().join(",")).as_str(),
+                format!("--allowedTools=mcp__message-board,mcp__pointman,{}", cli_tools().join(",")).as_str(),
                 "--strict-mcp-config",
                 "--mcp-config",
                 "/s/mcp/scene-1229.json",
@@ -1056,13 +1070,15 @@ mod tests {
         w.allowed_tools.clear();
         let a = argv(Path::new("claude"), &w, Path::new("/m.json"), false);
         assert_eq!(a[1], " --dangerously-skip-permissions", "a prompt never reads as a flag");
-        // with none configured, Pointman's CLI is still allowed; and only once when it's configured too
-        assert!(a.contains(&format!("--allowedTools={}", cli_tools().join(","))));
+        // with none configured, the board (under either name, MB-115) and Pointman's CLI are still allowed;
+        // and only once when they're configured too
+        assert!(a.contains(&format!("--allowedTools=mcp__pointman,mcp__message-board,{}", cli_tools().join(","))));
         assert!(!a.contains(&"--strict-mcp-config".to_string()));
         w.allowed_tools = vec!["mcp__message-board".into(), "Read".into(), "Bash(mb post:*)".into()];
         let a = argv(Path::new("claude"), &w, Path::new("/m.json"), false);
         let tools = a.iter().find_map(|x| x.strip_prefix("--allowedTools=")).unwrap();
-        assert!(tools.starts_with("mcp__message-board,Read,Bash(mb post:*),Bash(pointman post:*),"));
+        assert!(tools.starts_with("mcp__message-board,Read,Bash(mb post:*),mcp__pointman,Bash(pointman post:*),"));
+        assert_eq!(tools.matches("mcp__message-board,").count(), 1);
         assert_eq!(tools.matches("Bash(mb post:*)").count(), 1);
         assert!(a.windows(2).any(|p| p[0] == "--resume" && p[1] == w.session_id));
         // a behaviour's files: one argument each, so --add-dir can't take in the flags after it
@@ -1180,9 +1196,9 @@ mod tests {
         let servers = cfg["mcpServers"].as_object().unwrap();
         let mut names: Vec<&String> = servers.keys().collect();
         names.sort();
-        assert_eq!(names, ["local-one", "message-board", "proj"]);
+        assert_eq!(names, ["local-one", "pointman", "proj"]);         // the project's own board entry gives way
         assert_eq!(
-            servers["message-board"],
+            servers["pointman"],
             json!({"type": "stdio", "command": "/bin/mb-node", "args": ["mcp", "--socket", "/s/node.sock"],
                    "env": {"MB_TOKEN": "file-token", "MB_SESSION": w.session_id, "MB_MACHINE": "studio"}})
         );

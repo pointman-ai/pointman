@@ -209,5 +209,5 @@ def test_the_board_is_found_in_either_form_of_its_mcp_entry(tmp_path, monkeypatc
     (tmp_path / "scene").mkdir()
     monkeypatch.setattr(wake, "MCP_DIR", tmp_path / "mcp")
     servers = json.loads(wake.board_mcp_config(agent, claude_json, session_id="S1").read_text())["mcpServers"]
-    assert servers["message-board"] == {"type": "http", "url": "https://b.test/mcp",
+    assert servers["pointman"] == {"type": "http", "url": "https://b.test/mcp",
                                         "headers": {"Authorization": "Bearer tok-local", "X-MB-Session": "S1"}}

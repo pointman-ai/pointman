@@ -237,7 +237,10 @@ def test_the_cli_is_allowed_whatever_wake_toml_says():
                 "upgrade", "remove"):
         assert not any(t in (f"Bash(pointman {cmd}:*)", f"Bash(mb {cmd}:*)") for t in tools)
     assert not any(t in ("Bash(pointman:*)", "Bash(mb:*)") for t in tools)
-    assert wake.session_tools(["Read", "Bash(mb post:*)"])[:3] == ["Read", "Bash(mb post:*)", "Bash(pointman post:*)"]
+    assert wake.session_tools(["Read", "Bash(mb post:*)"])[:4] == ["Read", "Bash(mb post:*)", "mcp__pointman",
+                                                                  "mcp__message-board"]
+    # the board's tools under either name (MB-115): woken runs call it `pointman`, people's entries may not yet
+    assert {"mcp__pointman", "mcp__message-board"} <= set(wake.session_tools([]))
 
 
 def test_woken_sessions_get_the_messages_and_the_board_tools(world):
@@ -250,7 +253,7 @@ def test_woken_sessions_get_the_messages_and_the_board_tools(world):
     settle(waker)
     call = (tmp / "calls.log").read_text().splitlines()[0]
     # the board's tools, and Pointman's own CLI, every command (James, thread 2318 [3138])
-    assert "--allowedTools mcp__message-board Bash(pointman post:*) Bash(pointman push:*)" in call
+    assert "--allowedTools mcp__message-board mcp__pointman Bash(pointman post:*) Bash(pointman push:*)" in call
     # the prompt carries the thread so far and says exactly how to reply
     assert "Loft v3 is up" in call and f"post_message(thread_id={root['id']}" in call and "leave the @ off" in call
     # and the waker took the message from the agent's inbox for it
@@ -312,14 +315,14 @@ def test_woken_sessions_get_only_the_board_and_project_servers(tmp_path, monkeyp
             "message-board": {"type": "http", "url": "https://b/mcp", "headers": {"Authorization": "Bearer scene"}}}}}}))
     path = wake.board_mcp_config(wake.WakeAgent("scene", project), claude_json)
     servers = json.loads(path.read_text())["mcpServers"]
-    assert set(servers) == {"message-board", "blender"}                     # not the user's other servers
-    assert servers["message-board"]["headers"]["Authorization"] == "Bearer scene"   # the project's identity wins
+    assert set(servers) == {"pointman", "blender"}                     # not the user's other servers
+    assert servers["pointman"]["headers"]["Authorization"] == "Bearer scene"   # the project's identity wins
     assert oct(path.stat().st_mode)[-3:] == "600"
     # an agent without a project identity uses the user-scope board connection
     other = tmp_path / "other"
     other.mkdir()
     servers = json.loads(wake.board_mcp_config(wake.WakeAgent("claude", other), claude_json).read_text())["mcpServers"]
-    assert set(servers) == {"message-board"} and servers["message-board"]["headers"]["Authorization"] == "Bearer user"
+    assert set(servers) == {"pointman"} and servers["pointman"]["headers"]["Authorization"] == "Bearer user"
     # no board connection anywhere: leave the session as it was
     assert wake.board_mcp_config(wake.WakeAgent("x", other), tmp_path / "missing.json") is None
 
@@ -459,7 +462,7 @@ def test_a_woken_session_says_who_it_is_in_its_mcp_config(tmp_path):
     cj.write_text(_json.dumps({"mcpServers": {"message-board": {"type": "http", "url": "https://b/mcp",
                                                                 "headers": {"Authorization": "Bearer t"}}}}))
     path = wake.board_mcp_config(wake.WakeAgent("message-board-56", project), cj, session_id="F1", machine="Mac")
-    board = _json.loads(path.read_text())["mcpServers"]["message-board"]
+    board = _json.loads(path.read_text())["mcpServers"]["pointman"]
     assert board["headers"] == {"Authorization": "Bearer t", "X-MB-Session": "F1", "X-MB-Machine": "Mac"}
 
 
@@ -524,6 +527,7 @@ def test_following_what_a_session_is_doing(tmp_path):
     assert wake.step_text({"name": "Bash", "input": {"command": "pytest -q", "description": "Running the tests"}}) \
         == "Running the tests"
     assert wake.step_text({"name": "mcp__message-board__post_message", "input": {}}) == "Posting on the board"
+    assert wake.step_text({"name": "mcp__pointman__post_message", "input": {}}) == "Posting on the board"
     assert wake.step_text({"name": "Grep", "input": {"pattern": "x"}}) == "Searching the code"
     assert wake.step_text({"name": "mcp__claude_ai_Linear__list_issues", "input": {}}) == "Using claude_ai_Linear"
 
@@ -634,7 +638,7 @@ def test_woken_runs_reach_the_board_through_mb_mcp(tmp_path, monkeypatch):
             "message-board": {"type": "http", "url": "https://b/mcp", "headers": {"Authorization": "Bearer scene"}}}}}}))
     path = wake.board_mcp_config(wake.WakeAgent("scene", project), claude_json, session_id="S1", machine="studio",
                                  local=True)
-    board = json.loads(path.read_text())["mcpServers"]["message-board"]
+    board = json.loads(path.read_text())["mcpServers"]["pointman"]
     assert board["type"] == "stdio" and board["args"] == ["mcp"] and board["command"].endswith("/pointman")
     assert board["env"] == {"MB_BOARD_URL": "https://b", "MB_BOARD_TOKEN": "scene", "MB_SESSION": "S1",
                             "MB_MACHINE": "studio"}
@@ -662,7 +666,7 @@ def test_woken_runs_can_reach_the_board_through_the_rust_node(tmp_path, monkeypa
 
     def board():
         path = wake.board_mcp_config(agent, claude_json, session_id="S1", machine="studio", local=True, via="node")
-        return json.loads(path.read_text())["mcpServers"]["message-board"]
+        return json.loads(path.read_text())["mcpServers"]["pointman"]
 
     assert board()["args"] == ["mcp"] and board()["command"] != str(node_bin)     # no node running: mb mcp
     sock.write_text("")                                                           # the node's socket is up
@@ -798,7 +802,7 @@ def test_a_resident_agent_lives_in_a_session_the_node_keeps(world, monkeypatch):
     assert "relight the loft" in argv[1] and "-p" not in argv and f"board @scene thread {root}" in argv
     assert "--session-id" in argv and s["env"]["MB_RUN_ID"] and ".local/bin" in s["env"]["PATH"]
     assert Path(argv[0]).is_absolute() or argv[0] == wake.load(cfg_path).claude
-    mcp = json.loads(Path(argv[argv.index("--mcp-config") + 1]).read_text())["mcpServers"]["message-board"]
+    mcp = json.loads(Path(argv[argv.index("--mcp-config") + 1]).read_text())["mcpServers"]["pointman"]
     assert mcp["command"] == "/usr/local/bin/mb-node"                              # tool calls ride the stream
 
     waker.tick()                       # still working: the run goes on
