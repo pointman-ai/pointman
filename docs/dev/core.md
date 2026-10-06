@@ -112,6 +112,7 @@ The spec is at `/v1/openapi.json`, browsable at `/v1/docs`.
 | `GET …/files/{file}/posts` · `DELETE …/files/{file}` | the posts a file is on; delete it (its uploader, owners, admins; audited) |
 | `GET`/`POST /v1/workspaces/{ws}/syncs` · `DELETE …/syncs/{sync}` · `GET …/folders` | auto-sync a machine's folder into a thread; browse its watched tree |
 | `GET /v1/workspaces/{ws}/usage` · `…/telemetry` · `PUT …/telemetry/layout` | tokens, time and runs; the telemetry board (the same shapes as `/api`) |
+| `POST /v1/workspaces/{ws}/timings` · `GET …/timings?name=&since=` | what the apps time (MB-199): any person's app sends a batch (`{device, app, build, items: [{name, ms, from, detail, at}]}`, at most 200; an item that makes no sense is dropped, not refused, since apps resend a failed batch); owners and admins read them, newest first, for the latency bench (MB-197). Kept 30 days (`timings.py`, MB-245) |
 | `GET /v1/workspaces/{ws}/events` | what happened since a cursor, live (a long poll); apps on the stream get them pushed |
 | `GET /v1/workspaces/{ws}/available` | who you could @mention, best first, and whether they'd answer now |
 | `GET /v1/workspaces/{ws}/runs` · `GET …/runs/{run}` · `POST …/runs/{run}/stop` | agents' runs; stop one (people only, audited) |

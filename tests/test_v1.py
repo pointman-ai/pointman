@@ -1795,3 +1795,66 @@ def test_a_shared_identity_is_never_given_a_secret(env):
     assert c.get("/v1/workspaces/ws_1/secrets/GRAFANA_API_KEY", headers=james).json()["access"] == ["james"]
     text, err = call(c, scene, "request_secret", name="OTHER_KEY", why="for traces", thread_id=root)
     assert err and "other sessions share" in text
+
+
+def test_the_apps_timings_are_kept_for_the_bench(env):
+    """MB-245: the apps send what they timed (MB-199) and the workspace's owners and admins read it back."""
+    c, james = env["client"], env["james"]
+    phone = app_token(env["data"], "james", "iPhone")
+    batch = {"device": "James's iPhone", "app": "ios", "build": "1.4 (212)", "items": [
+        {"name": "thread", "ms": 72, "from": "cache", "detail": "50 posts", "at": "2026-10-06T14:00:00.250Z"},
+        {"name": "launch", "ms": 640.4, "detail": "inbox", "at": "2026-10-06T14:00:01Z"},
+        {"name": "send", "ms": 310, "from": "Not a word!", "detail": "", "at": "2026-10-06T14:00:02+00:00"},
+        # dropped, not refused: an app sends a failed batch again, so one bad item mustn't block the rest
+        {"name": "Thread!", "ms": 5, "detail": "", "at": "2026-10-06T14:00:03Z"},
+        {"name": "inbox", "ms": -1, "detail": "", "at": "2026-10-06T14:00:03Z"},
+        {"name": "inbox", "ms": 9, "detail": "", "at": "yesterday"},
+        {"name": "inbox", "ms": 9, "detail": "", "at": "2026-10-06T14:00:03"},      # no time zone
+        {"name": "inbox", "ms": True, "detail": "", "at": "2026-10-06T14:00:03Z"},
+        "not an item",
+    ]}
+    r = c.post("/v1/workspaces/ws_1/timings", json=batch, headers=phone)
+    assert r.status_code == 204 and r.content == b""
+    got = c.get("/v1/workspaces/ws_1/timings", headers=james).json()
+    assert [(t["name"], t["ms"], t["from"], t["detail"]) for t in got["items"]] == [
+        ("send", 310, None, ""), ("launch", 640, None, "inbox"), ("thread", 72, "cache", "50 posts")]
+    first = got["items"][-1]
+    assert first["device"] == "James's iPhone" and first["app"] == "ios" and first["build"] == "1.4 (212)"
+    assert first["member"] == "james" and first["at"].startswith("2026-10-06T14:00:00") and first["id"].startswith("tim_")
+    assert got["next"] is None
+    # one name, since a time, and a page at a time
+    assert [t["name"] for t in c.get("/v1/workspaces/ws_1/timings", params={"name": "thread"},
+                                     headers=james).json()["items"]] == ["thread"]
+    assert [t["name"] for t in c.get("/v1/workspaces/ws_1/timings", params={"since": "2026-10-06T14:00:01Z"},
+                                     headers=james).json()["items"]] == ["send", "launch"]
+    page = c.get("/v1/workspaces/ws_1/timings", params={"limit": 2}, headers=james).json()
+    assert len(page["items"]) == 2 and page["next"]
+    rest = c.get("/v1/workspaces/ws_1/timings", params={"limit": 2, "after": page["next"]}, headers=james).json()
+    assert [t["name"] for t in rest["items"]] == ["thread"] and rest["next"] is None
+    assert c.get("/v1/workspaces/ws_1/timings", params={"since": "soon"}, headers=james).status_code == 400
+    # a batch is at most 200, and an app is an iPhone, iPad or Mac
+    assert c.post("/v1/workspaces/ws_1/timings", json={**batch, "items": [batch["items"][0]] * 201},
+                  headers=phone).status_code == 422
+    assert c.post("/v1/workspaces/ws_1/timings", json={**batch, "app": "web"}, headers=phone).status_code == 422
+
+
+def test_the_apps_timings_are_a_persons_and_owners_read_them(env):
+    c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
+    batch = {"device": "Olive's Mac", "app": "mac", "build": "1.4 (212)",
+             "items": [{"name": "inbox", "ms": 12, "detail": "8 items", "at": "2026-10-06T14:00:00Z"}]}
+    olive = make_token(env["data"], "olive", "member", "human")
+    # any person's app in the workspace sends them; agents and nodes don't
+    assert c.post("/v1/workspaces/ws_1/timings", json=batch, headers=olive).status_code == 204
+    assert c.post("/v1/workspaces/ws_1/timings", json=batch, headers=scene).status_code == 403
+    assert c.post("/v1/workspaces/ws_1/timings", json=batch, headers=mac).status_code == 403
+    # owners and admins read them
+    r = c.get("/v1/workspaces/ws_1/timings", headers=olive)
+    assert r.status_code == 403 and r.json()["error"]["code"] == "forbidden"
+    assert c.get("/v1/workspaces/ws_1/timings", headers=scene).status_code == 403
+    assert [t["member"] for t in c.get("/v1/workspaces/ws_1/timings", headers=james).json()["items"]] == ["olive"]
+    # kept 30 days, pruned with the event log
+    conn = db.connect(env["data"] / "board.db")
+    conn.execute("UPDATE app_timings SET received_at = received_at - 31 * 86400")
+    db.prune_events(conn)
+    assert conn.execute("SELECT count(*) FROM app_timings").fetchone()[0] == 0
+    conn.close()

@@ -280,11 +280,14 @@ EVENT_DAYS = 7      # how long the event log keeps what happened (an app away lo
 
 
 RUN_ACTIVITY_DAYS = 30
+TIMING_DAYS = 30    # the apps' timings (timings.py), for the latency bench
 
 
 def prune_events(conn, days: float = EVENT_DAYS) -> int:
-    """The event log past `days`, and runs' activity history past RUN_ACTIVITY_DAYS."""
+    """The event log past `days`, runs' activity history past RUN_ACTIVITY_DAYS, and the apps'
+    timings past TIMING_DAYS."""
     conn.execute("DELETE FROM run_activity WHERE at < ?", (now() - RUN_ACTIVITY_DAYS * 86400,))
+    conn.execute("DELETE FROM app_timings WHERE received_at < ?", (now() - TIMING_DAYS * 86400,))
     return conn.execute("DELETE FROM events WHERE at < ?", (now() - days * 86400,)).rowcount
 
 
