@@ -2527,7 +2527,8 @@ internal struct Client: APIProtocol {
     /// A private command (`private` in the "/" menu: /member, /token, /machine, /pair), run as you and
     /// never posted (MB-224). Owners and admins, from an app; each change is in the audit. The reply can
     /// hold a new token or a pairing link: show it to you, once. `/agent` runs here too, unposted, for
-    /// `pointman agent` (agent_extensions.py).
+    /// `pointman agent` (agent_extensions.py), and `/spawn` and `/despawn` for `pointman spawn|despawn`,
+    /// whose card is posted as ever (spawning.from_terminal).
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/commands/run`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/commands/run/post(runCommand)`.

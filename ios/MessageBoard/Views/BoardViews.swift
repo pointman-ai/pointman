@@ -486,6 +486,8 @@ struct ThreadView: View {
     @State private var present: [Presence] = []
     /// what's going on here, from core (Support/ThreadStatus.swift)
     @State private var status: [StatusLine] = []
+    /// where its posts came from as it opened: cache, prefetched or cold (Perf, MB-199)
+    @State private var opening: String?
     @State private var renaming = false
     @State private var newTitle = ""
     @State private var editing: Message?
@@ -644,7 +646,7 @@ struct ThreadView: View {
         } message: { _ in
             Text("It can't be undone.")
         }
-        .task { Perf.start("thread"); showCached(); await load() }
+        .task { Perf.start("thread"); opening = model.openingFrom(threadId); showCached(); await load() }
         .keepsDraft($text, place: "thread-\(threadId)")      // what you were writing, back when you return (649 [2420])
         .keepsDraftFiles($pending, place: "thread-\(threadId)")
         .onChange(of: model.arrived[threadId]) { _, arrived in      // shown at once; the reload fills in the rest
@@ -763,7 +765,7 @@ struct ThreadView: View {
                        onDelete: { deleting = m })
         }
         .id(m.id)
-        .onAppear { if m.id == posts.last?.id { Perf.end("thread", "\(posts.count) posts") } }
+        .onAppear { if m.id == posts.last?.id { Perf.end("thread", "\(posts.count) posts", from: opening) } }
         .transition(.opacity)
     }
 

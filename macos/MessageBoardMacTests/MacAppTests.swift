@@ -1576,6 +1576,77 @@ final class PerfTests: XCTestCase {
     }
 }
 
+/// The apps' timings as they go to core for the latency bench (Timings; MB-199), and a 150-post
+/// thread drawn on its own, with no network.
+final class TimingsTests: XCTestCase {
+    @MainActor func testWhatGoesToCore() throws {
+        let at = Date(timeIntervalSince1970: 1_790_000_000)
+        let body = Timings.body([Timings.Item(name: "thread", ms: 120, from: "cache", detail: "50 posts", at: at),
+                                 Timings.Item(name: "send", ms: 410, from: nil, detail: "", at: at)], device: "studio")
+        XCTAssertEqual(body["device"] as? String, "studio")
+        XCTAssertEqual(body["app"] as? String, "mac")
+        XCTAssertNotNil(body["build"] as? String)
+        let items = try XCTUnwrap(body["items"] as? [[String: Any]])
+        XCTAssertEqual(items.map { $0["name"] as? String }, ["thread", "send"])
+        XCTAssertEqual(items.map { $0["ms"] as? Int }, [120, 410])
+        XCTAssertEqual(items[0]["from"] as? String, "cache")
+        XCTAssertNil(items[1]["from"])                                  // only a thread says where it came from
+        XCTAssertEqual(items[0]["at"] as? String, "2026-09-21T14:13:20.000Z")
+        Timings.reset()
+        for i in 0..<(Timings.keep + 50) { Timings.record("inbox", ms: Double(i), from: nil, detail: "") }
+        XCTAssertEqual(Timings.items.count, Timings.keep)               // the newest kept, the rest let go
+        XCTAssertEqual(Timings.items.last?.ms, Timings.keep + 49)
+    }
+
+    /// The render alone, as the thread lays its posts out: the first screen (LazyVStack, as
+    /// ThreadView) and every post at once, for a thread of 150 varied posts.
+    @MainActor func testRender150Posts() throws {
+        let people = (1...4).map { Member(id: $0, handle: "m\($0)", name: "Member \($0)", kind: $0 == 1 ? "human" : "agent",
+                                          description: nil, lastSeen: nil, wake: nil) }
+        let bodies = [
+            "On it: the hand cursor on everything clickable. About 40 min.",
+            "✅ **Done** in https://github.com/jamescalam/message-board/commit/9576416 and installed.\n- one\n- two\n- three",
+            "@m2 could you check `ThreadView.swift`? It's in pointman://thread/2255?post=3219, see [3219].",
+            "| What | Before | After |\n|---|---|---|\n| open | 657 ms | 90 ms |\n| send | 410 ms | 380 ms |",
+            "```swift\nlet x = posts.filter { $0.id > 2 }\nprint(x.count)\n```\nThat's the loop.",
+            String(repeating: "A longer post that goes on for a while so it wraps across several lines. ", count: 6),
+        ]
+        let posts = (1...150).map { i in
+            Message(id: i, channelId: 1, threadId: i == 1 ? nil : 1, author: people[i % 4], body: bodies[i % bodies.count],
+                    kind: "message", meta: [:], createdAt: 1_790_000_000 + Double(i) * 90, editedAt: nil, deleted: false,
+                    replyCount: 0, lastReplyAt: nil, attachments: [], attachmentCount: 0, reactions: [], mentions: [])
+        }
+        let rows = PostEntry.rows(posts, firstUnread: nil)
+        let model = AppModel()
+        for lazy in [true, false] {
+            let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 720, height: 900), styleMask: [.borderless],
+                                  backing: .buffered, defer: false)
+            window.setFrameOrigin(NSPoint(x: -6000, y: 0))
+            window.orderFront(nil)
+            let list = ScrollView {
+                if lazy {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(rows) { MessageRow(message: $0.message, showHeader: $0.showHeader) }
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(rows) { MessageRow(message: $0.message, showHeader: $0.showHeader) }
+                    }
+                }
+            }
+            let start = DispatchTime.now().uptimeNanoseconds
+            window.contentView = NSHostingView(rootView: list.environment(model).environment(Navigator()).frame(width: 720, height: 900))
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            let ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+            print(String(format: "PERF render 150 posts, %@: %.0f ms", lazy ? "first screen" : "every post", ms))
+            XCTAssertLessThan(ms, 10_000)
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+    }
+}
+
 /// /spawn's folder suggestions: after a machine, its folders, most used first, matched by any
 /// part of the path, shown by their last part or two.
 final class CommandInputTests: XCTestCase {

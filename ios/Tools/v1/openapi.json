@@ -7858,7 +7858,7 @@
   },
   "/workspaces/{ws}/commands/run": {
    "post": {
-    "description": "A private command (`private` in the \"/\" menu: /member, /token, /machine, /pair), run as you and\nnever posted (MB-224). Owners and admins, from an app; each change is in the audit. The reply can\nhold a new token or a pairing link: show it to you, once. `/agent` runs here too, unposted, for\n`pointman agent` (agent_extensions.py).",
+    "description": "A private command (`private` in the \"/\" menu: /member, /token, /machine, /pair), run as you and\nnever posted (MB-224). Owners and admins, from an app; each change is in the audit. The reply can\nhold a new token or a pairing link: show it to you, once. `/agent` runs here too, unposted, for\n`pointman agent` (agent_extensions.py), and `/spawn` and `/despawn` for `pointman spawn|despawn`,\nwhose card is posted as ever (spawning.from_terminal).",
     "operationId": "runCommand",
     "parameters": [
      {

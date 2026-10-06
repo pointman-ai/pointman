@@ -8,6 +8,13 @@ import Foundation
 extension AppModel {
     static let threadCacheLimit = 30
 
+    /// Where an opening thread's posts come from, for its timing (MB-199): fetched ahead and not
+    /// opened yet, kept from an earlier visit, or nothing yet.
+    func openingFrom(_ id: Int) -> String {
+        guard threadCache[id] != nil else { return "cold" }
+        return prefetchedThreads.remove(id) != nil ? "prefetched" : "cache"
+    }
+
     /// Keep a thread as it was last loaded (the oldest go past the limit).
     func remember(_ detail: ThreadDetail) {
         let id = detail.thread.id
@@ -30,7 +37,10 @@ extension AppModel {
             prefetching.insert(t.id)
             Task(priority: .utility) {
                 defer { prefetching.remove(t.id) }
-                if let detail = try? await api.forumThread(t.id) { remember(detail) }
+                if let detail = try? await api.forumThread(t.id) {
+                    remember(detail)
+                    prefetchedThreads.insert(t.id)      // its first open counts as "prefetched" (Perf)
+                }
             }
         }
     }

@@ -201,6 +201,7 @@ struct TodayView: View {
 
     private func load() async {
         guard let api = model.api else { return }
+        if !loaded { Perf.start("today") }
         if !loaded, let cached = model.needsYouCache { state.needs = cached }
         async let needs = try? api.needsYou()
         let midnight = Calendar.current.startOfDay(for: .now).timeIntervalSince1970
@@ -217,6 +218,7 @@ struct TodayView: View {
         next.machines = model.machines.count
         next.machinesOnline = model.machines.filter(\.online).count
         if next != state { withAnimation(loaded ? .default : nil) { state = next } }
+        if !loaded { Perf.end("today", "\(next.needs.count) need you") }
         loaded = true
     }
 

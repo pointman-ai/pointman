@@ -9,6 +9,8 @@ struct MessageBoardApp: App {
     @State private var model = AppModel()
     @Environment(\.scenePhase) private var phase
 
+    init() { Perf.start("launch") }                   // until the first screen has content (MB-199)
+
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -16,7 +18,10 @@ struct MessageBoardApp: App {
                 .onAppear { delegate.model = model }
         }
         .onChange(of: phase) { _, new in
-            if new == .background { BackgroundRefresh.schedule() }
+            if new == .background {
+                BackgroundRefresh.schedule()
+                Task { await model.flushTimings(now: true) }
+            }
         }
         .backgroundTask(.appRefresh(BackgroundRefresh.identifier)) {
             await BackgroundRefresh.run()

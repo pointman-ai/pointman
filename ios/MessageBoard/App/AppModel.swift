@@ -75,6 +75,8 @@ final class AppModel {
     // and refreshes underneath. Not observed: a refresh mustn't redraw every screen.
     @ObservationIgnored var threadCache: [Int: ThreadDetail] = [:]
     @ObservationIgnored var threadCacheOrder: [Int] = []
+    /// threads in the cache because they were fetched ahead, not yet opened (openingFrom)
+    @ObservationIgnored var prefetchedThreads: Set<Int> = []
     /// core's commands as the "/" menu last had them: which are private (PrivateCommands)
     @ObservationIgnored var boardCommands: [BoardCommand] = []
     @ObservationIgnored var channelCache: [Int: [ForumThread]] = [:]
@@ -291,8 +293,16 @@ final class AppModel {
     }
 
     /// Channels, who's here, the inbox count and what's waiting on you; the badges come from this.
+    /// The apps' timings to core for the latency bench (Timings; MB-199): due ones with each refresh,
+    /// all of them as the app goes to the background.
+    func flushTimings(now: Bool = false) async {
+        guard !Timings.items.isEmpty, let api, let ws = try? await workspaceID(BoardV1(api)) else { return }
+        await Timings.flush(api: api, ws: ws, device: deviceName, now: now)
+    }
+
     func refreshBoard() async {
         guard let api else { return }
+        await flushTimings()
         do {
             // all at once: from far away each request is a round trip (~0.2 s)
             // members again every minute: agents rename themselves and get pictures, and the faces

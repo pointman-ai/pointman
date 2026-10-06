@@ -38,6 +38,7 @@ extension AppModel {
     func queue(_ body: String, files: [OutgoingFile], uploads: [PendingUpload] = [], in thread: Int) -> UUID {
         let post = OutgoingPost(body: body, files: files, uploads: uploads)
         outbox[thread, default: []].append(post)
+        Perf.start("send-\(post.id)")                // until core's copy is back (MB-199)
         return post.id
     }
 
@@ -65,6 +66,7 @@ extension AppModel {
         do {
             let m = try await api.reply(in: thread, body: post.body,
                                         attachments: files.map { ($0.assetId, Optional($0.versionId)) })
+            Perf.end("send-\(id)", files.isEmpty ? "" : "\(files.count) file\(files.count == 1 ? "" : "s")", as: "send")
             return m
         } catch {
             setFailed(error.localizedDescription, id, in: thread)

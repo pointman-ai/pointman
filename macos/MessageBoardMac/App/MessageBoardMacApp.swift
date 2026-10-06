@@ -8,6 +8,8 @@ struct MessageBoardMacApp: App {
     @State private var model = AppModel()
     @State private var nav = Navigator()
 
+    init() { Perf.start("launch") }                   // until the first screen has content (MB-199)
+
     var body: some Scene {
         Window("Pointman", id: "main") {
             MainWindow()
