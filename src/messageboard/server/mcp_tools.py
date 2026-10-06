@@ -715,6 +715,10 @@ def build(ctx) -> MCPServer:
                             "in this thread with an @mention of you, which wakes you. End your turn rather than "
                             "polling.")
                 return f"[{mid}] {note}"
+            if (text or "").strip().split(maxsplit=1)[:1] == ["/secrets"]:     # a person's (MB-243), never posted
+                raise ToolError("/secrets is for people: whoever stored a secret changes who may use it. To use one "
+                                "that's stored already, ask with request_secret(name, why, thread_id), which they "
+                                "allow in one tap.")
             if spawning.parse_quietly(text) is not None:          # /spawn or /despawn, as in the apps
                 with db.transaction(conn):
                     mid = spawning.run(conn, p.member_id, text, thread_id=thread_id, channel_id=ch["id"])

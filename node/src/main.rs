@@ -48,7 +48,7 @@ enum Cmd {
     Post(PostArgs),
     /// What each node runs that's outdated, needs signing in or a restart; check again; fix it
     Health(HealthArgs),
-    /// The vault: add, list or remove a secret (as you); agents run one without seeing it
+    /// The vault: add, list or remove a secret, allow or disallow who uses one (as you); agents run one without seeing it
     #[command(name = "secrets", alias = "vault")]
     Vault(VaultArgs),
     /// The nodes core knows: how each reaches it, its jobs, its resident sessions
@@ -221,7 +221,7 @@ enum VaultCmd {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
         command: Vec<String>,
     },
-    /// add, list, remove: the Python `pointman` does these for now
+    /// add, list, remove, allow, disallow: the Python `pointman` does these for now
     #[command(external_subcommand)]
     Other(Vec<String>),
 }

@@ -88,3 +88,16 @@ def test_an_agents_token_cant(vault_cli, monkeypatch):
                         lambda server, token: REAL(server, "", http=TestClient(vault_cli["app"], headers=vault_cli["scene"])))
     with pytest.raises(SystemExit, match="server: "):
         cli.main(["secrets", "add", "SNEAKY", "x"])
+
+
+def test_allow_and_disallow_someone_on_a_stored_secret(vault_cli, capsys):
+    """MB-243 (James, thread 649 [3401]): who may use a secret that's stored already, from the terminal."""
+    cli.main(["secrets", "add", "DEER_API_KEY", "x"])
+    capsys.readouterr()
+    cli.main(["secrets", "allow", "DEER_API_KEY", "@scene", "editor"])
+    out = capsys.readouterr().out
+    assert out.startswith("@scene, @editor may use DEER_API_KEY. It's for @james, @scene, @editor now.")
+    cli.main(["secrets", "disallow", "DEER_API_KEY", "@editor"])
+    assert "@editor can no longer use DEER_API_KEY. It's for @james, @scene now." in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="server: "):
+        cli.main(["secrets", "allow", "DEER_API_KEY", "@nobody-here"])

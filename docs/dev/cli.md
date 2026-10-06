@@ -20,7 +20,7 @@ subcommand, wired up in `main()` with argparse.
 | [`mb machine …`](#mb-machine) | admin / each machine | Names, secret-key approval, fingerprints |
 | [`mb wake add\|list\|remove`](#mb-wake) | each machine | Agents this machine starts a session for when mentioned |
 | [`mb channel`](#mb-channel) | started by Claude Code | Board messages live in an open session |
-| [`pointman secrets add\|list\|remove`](#pointman-secrets-addlistremove) | anywhere with `agent.toml` | The vault as you: a value sealed here |
+| [`pointman secrets add\|list\|remove\|allow\|disallow`](#pointman-secrets-addlistremoveallowdisallow) | anywhere with `agent.toml` | The vault as you: a value sealed here; who may use one |
 | [`mb vault run`](#mb-vault-run-also-pointman-secrets-run) | each machine | Runs one command with a vault secret |
 | [`pointman add\|upgrade\|remove`](#pointman-add-upgrade-remove) | each machine | Adds an extension where it runs (this node, `--node`'s, or core), with versions as uv's, and upgrades within them |
 | [`mb node update\|restart`](#mb-node-restart) | each machine | Installs the node core runs over this one, or only restarts it; woken runs carry on |
@@ -496,7 +496,7 @@ no build for a machine's platform (it serves the image's Linux build and the Mac
 then `pointman` stays the Python one. A binary that doesn't install leaves the update done and is
 logged.
 
-### `pointman secrets add|list|remove`
+### `pointman secrets add|list|remove|allow|disallow`
 
 The vault as you (James, thread 2255 [3329]–[3333]), the same as `/secrets add` in the apps, with agent.toml's
 `admin_token`. `add` asks core for a new version and the approved machines' keys (`POST …/secrets`), seals the value
@@ -510,7 +510,14 @@ pointman secrets add DEPLOY_TOKEN "$(< token.txt)"
 pointman secrets add KEY                     # asks, hidden
 pointman secrets list                        # names, versions, who may use each; never a value
 pointman secrets remove KEY                  # nothing can use it any more
+pointman secrets allow KEY @spark-triage     # may use one that's stored already
+pointman secrets disallow KEY @spark-triage  # off its list
 ```
+
+`allow` and `disallow` (MB-243; James, thread 649 [3401]) change who may use a secret that's stored already
+(`PUT`/`DELETE …/secrets/{name}/access/{handle}`), for whoever stored it or an owner or admin. They post nothing, so tell the
+agent, or post `/secrets allow KEY @agent` in its thread instead: that does the same and leaves a note that
+@mentions it, which wakes it to use the secret.
 
 Agents can't run these with no prompt (wake.py's `CLI_COMMANDS` allows only `secrets run`): adding or removing a
 secret is a person's. An agent asks with `request_secret`, or stores what it has with `store_secret`.

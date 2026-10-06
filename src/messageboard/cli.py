@@ -207,6 +207,11 @@ class RemoteAdmin:
     def revoke_secret(self, name):
         return self._do("POST", f"/v1/workspaces/{self._ws()}/secrets/{quote(name)}/revoke")
 
+    def secret_access(self, name, handle, allow: bool):
+        """Put @handle on a secret's list, or take them off (MB-243): the item after."""
+        return self._do("PUT" if allow else "DELETE",
+                        f"/v1/workspaces/{self._ws()}/secrets/{quote(name)}/access/{quote(handle.lstrip('@'))}")
+
     def health(self, machine=None, everything=False):
         params = {**({"machine": machine} if machine else {}), **({"all": "true"} if everything else {})}
         return self._do("GET", f"/v1/workspaces/{self._ws()}/health", params=params)
@@ -1121,8 +1126,8 @@ def secret_lines(items: list[dict]) -> list[str]:
 
 
 def cmd_secrets(args) -> None:
-    """`pointman secrets add | list | remove` (James, thread 2255 [3329]–[3333]): the vault as you,
-    the same as `/secrets add` in the apps. The value is sealed here, to each approved machine's key,
+    """`pointman secrets add | list | remove | allow | disallow` (James, thread 2255 [3329]–[3333]; allow
+    and disallow MB-243, thread 649 [3401]): the vault as you, the same as `/secrets` in the apps. The value is sealed here, to each approved machine's key,
     so core only ever holds sealed copies. `run` is how an agent uses one (cmd_vault)."""
     import json
 
@@ -1140,6 +1145,15 @@ def cmd_secrets(args) -> None:
         saved = adm.revoke_secret(args.name)
         print(f"Removed {args.name}: nothing can use it any more."
               + (f" Copies were saved as files at: {', '.join(saved)}" if saved else ""))
+    elif args.action in ("allow", "disallow"):
+        item = None
+        for h in args.who:
+            item = adm.secret_access(args.name, h, args.action == "allow")
+        who = ", ".join("@" + h.lstrip("@") for h in args.who)
+        print(f"{who} {'may use' if args.action == 'allow' else 'can no longer use'} {args.name}. "
+              f"It's for {', '.join('@' + a for a in item['access'])} now."
+              + (" Tell an agent in its thread (or post `/secrets allow` there, which @mentions it) so it knows."
+                 if args.action == "allow" else ""))
     else:
         value = secret_value(args.value)
         if not value:
@@ -1904,7 +1918,8 @@ def main(argv: list[str] | None = None) -> None:
     cer.add_argument("id")
     co.set_defaults(func=cmd_core)
 
-    va = sub.add_parser("secrets", aliases=["vault"], help="the vault: add, list or remove a secret; agents run one")
+    va = sub.add_parser("secrets", aliases=["vault"],
+                        help="the vault: add, list or remove a secret, allow or disallow who uses one; agents run one")
     vsub = va.add_subparsers(dest="action", required=True)
     vadd = vsub.add_parser("add", help="store a secret, sealed here: pointman secrets add NAME \"$VALUE\" "
                                        "(no value: it asks, or reads a pipe)")
@@ -1916,6 +1931,11 @@ def main(argv: list[str] | None = None) -> None:
     vsub.add_parser("list", help="names, versions, who may use each (never a value)")
     vrm = vsub.add_parser("remove", help="nothing can use it any more")
     vrm.add_argument("name")
+    for action, what in (("allow", "let them use a secret that's stored already"),
+                         ("disallow", "take them off a secret's list")):
+        vac = vsub.add_parser(action, help=f"{what}: pointman secrets {action} NAME @handle …")
+        vac.add_argument("name")
+        vac.add_argument("who", nargs="+", metavar="@HANDLE")
     vr = vsub.add_parser("run", help="for agents: run one command with a secret: pointman secrets run TICKET -- cmd …")
     vr.add_argument("ticket", help="from the use_secret tool (one use, 5 minutes)")
     vr.add_argument("--file-var", default="MB_SECRET_FILE",

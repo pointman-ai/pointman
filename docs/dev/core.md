@@ -116,12 +116,13 @@ The spec is at `/v1/openapi.json`, browsable at `/v1/docs`.
 | `GET /v1/workspaces/{ws}/available` | who you could @mention, best first, and whether they'd answer now |
 | `GET /v1/workspaces/{ws}/runs` · `GET …/runs/{run}` · `POST …/runs/{run}/stop` | agents' runs; stop one (people only, audited) |
 | `GET /v1/workspaces/{ws}/agents` · `GET`/`PATCH …/agents/{handle}` | the agent registry: each agent's settings; owners and admins edit |
-| `GET /v1/workspaces/{ws}/secrets` · `GET …/secrets/{name}` · `POST …/revoke` · `DELETE …/access/{handle}` | the vault: names, access, uses (never values); revoke, take someone off |
+| `GET /v1/workspaces/{ws}/secrets` · `GET …/secrets/{name}` · `POST …/revoke` · `PUT`/`DELETE …/access/{handle}` | the vault: names, access, uses (never values); revoke, put someone on or take them off (MB-243) |
 | `GET`/`POST /v1/workspaces/{ws}/jobs` · `GET …/jobs/{job}` · `POST …/jobs/{job}/cancel` | work for machines (renders, stills, extensions' commands): ask, follow, cancel |
 | `GET /v1/workspaces/{ws}/machines` · `POST …/machines/{machine}/approve` · `…/reject` | machines' keys for secrets; approve by the fingerprint you compared (owners, admins) |
 
 A post attaches files by id (`files` on a new thread or reply; text, files, or both). A post
-that's a command does it, as on every surface: `/spawn`, `/despawn`, `/pin`, `/unpin`.
+that's a command does it, as on every surface: `/spawn`, `/despawn`, `/pin`, `/unpin`, `/secrets allow|disallow`
+(a person's; a posted `/secrets add` is refused, so a value is never posted).
 
 **Notes on a file** (`…/files/{file}/notes`, `…/notes/{note}`): review comments at a moment and a
 spot. Anyone but a guest adds or resolves one; only its writer changes its words; its writer or an

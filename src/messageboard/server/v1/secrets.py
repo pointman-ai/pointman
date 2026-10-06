@@ -3,8 +3,8 @@ that hold it, and every use. Never a value: values are sealed to approved machin
 node opens one (vault.py, docs/dev/vault.md).
 
 People see every item in the workspace; an agent, only those it may use. Revoking an item, or
-taking someone off its list, is for whoever stored it or the workspace's owners and admins, through
-an app (a person), and both are audited.
+putting someone on its list or taking them off, is for whoever stored it or the workspace's owners
+and admins, through an app (a person), and all are audited.
 
 A node opens an extension's own items for it (`/v1/node/vault`; MB-106, thread 2255 [2689]): items
 named `<extension>.<label>` (like `rota.work`), only for an extension the node reports installed, and
@@ -20,7 +20,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query
 
-from .. import audit, board, node_binding, secret_requests, sessions, sign_ins, vault
+from .. import audit, board, node_binding, secret_access, secret_requests, sessions, sign_ins, vault
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, thread_row
@@ -158,6 +158,23 @@ def revoke_secret(name: str, w: Workspace = Depends(workspace), p=Depends(actor)
         saved = vault.revoke(c, name, p.member_id, "@" + p.handle)
         audit.by(c, p, "secret.revoke", name, None, w.id)
     return saved
+
+
+@router.put("/workspaces/{ws}/secrets/{name}/access/{handle}", response_model=SecretOut, tags=["secrets"])
+def give_access(name: str, handle: str, w: Workspace = Depends(workspace), p=Depends(actor),
+                c: sqlite3.Connection = Depends(conn)):
+    """Put someone on an item's list: they can use it from now on (MB-243; `/secrets allow` in a
+    thread does this with a post that @mentions them)."""
+    row = item_row(c, w, p, name)
+    may_manage(c, w, p, row)
+    if board.member_by_handle(c, handle.lstrip("@").lower()) is None:
+        raise not_found("member")
+    try:
+        with core_db.transaction(c):
+            secret_access.allow(c, name, handle, p, "api")
+    except board.BoardError as e:
+        raise ApiError(400, "invalid_request", str(e)) from None
+    return secret_out(vault.item_out(c, name))
 
 
 @router.delete("/workspaces/{ws}/secrets/{name}/access/{handle}", response_model=SecretOut, tags=["secrets"])

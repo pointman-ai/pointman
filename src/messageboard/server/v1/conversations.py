@@ -13,7 +13,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
-from .. import audit, board, db as core_db, decisions, github_watch, pins, search as core_search, secret_requests, spawning, thread_status
+from .. import audit, board, db as core_db, decisions, github_watch, pins, search as core_search, secret_access, secret_requests, spawning, thread_status
 from ..renditions import RESIZABLE
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, workspace
 from .models import (Answer, AnswerOut, CommandResult, CommandRun, AnswerResult, AttachedFileOut, AuthorOut, ChannelOut, ChannelRead,
@@ -239,7 +239,8 @@ def attachable(c: sqlite3.Connection, request: Request, w: Workspace, p, files: 
 def command(c: sqlite3.Connection, p, text: str, thread_id: int | None, channel_id: int,
             asked: dict | None = None) -> int | None:
     """A post that's a command does that instead, as on every surface: `/spawn` and `/despawn`
-    (spawning.py), `/pin` and `/unpin` (pins.py), `/github watch` (github_watch.py). Returns the post it makes, or None for an ordinary
+    (spawning.py), `/pin` and `/unpin` (pins.py), `/github watch` (github_watch.py), `/secrets allow|disallow`
+    (secret_access.py). Returns the post it makes, or None for an ordinary
     post. Inside the caller's transaction."""
     if spawning.parse_quietly(text) is not None:
         return spawning.run(c, p.member_id, text, thread_id=thread_id, channel_id=channel_id)
@@ -249,6 +250,8 @@ def command(c: sqlite3.Connection, p, text: str, thread_id: int | None, channel_
         return pins.run(c, p.member_id, text, thread_id=thread_id)
     if github_watch.parse(text) is not None:          # GitHub was asked before the transaction (asked)
         return github_watch.run(c, p.member_id, text, thread_id=thread_id, asked=asked)
+    if secret_access.parse(text) is not None:         # /secrets allow|disallow (a posted /secrets add is refused)
+        return secret_access.run(c, p, text, thread_id=thread_id)
     return None
 
 
