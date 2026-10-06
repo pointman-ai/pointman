@@ -736,7 +736,8 @@ def run_command(body: CommandRun, request: Request, w: Workspace = Depends(works
     """A private command (`private` in the "/" menu: /member, /token, /machine, /pair), run as you and
     never posted (MB-224). Owners and admins, from an app; each change is in the audit. The reply can
     hold a new token or a pairing link: show it to you, once. `/agent` runs here too, unposted, for
-    `pointman agent` (agent_extensions.py)."""
+    `pointman agent` (agent_extensions.py), and `/spawn` and `/despawn` for `pointman spawn|despawn`,
+    whose card is posted as ever (spawning.from_terminal)."""
     from .. import admin_commands
 
     if p.token_kind != "app" or not admin_commands.may(w.role, p.kind):
@@ -746,6 +747,9 @@ def run_command(body: CommandRun, request: Request, w: Workspace = Depends(works
             with core_db.transaction(c):
                 return CommandResult(reply=agent_extensions.change(c, _registry(request), p, w.id,
                                                                    *agent_extensions.parse(body.text)))
+        if spawning.parse_quietly(body.text) is not None:          # `pointman spawn|despawn`
+            with core_db.transaction(c):
+                return CommandResult(reply=spawning.from_terminal(c, p.member_id, body.text))
     except board.BoardError as e:
         raise ApiError(400, "invalid_request", str(e)) from None
     try:

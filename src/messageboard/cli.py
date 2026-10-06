@@ -1807,6 +1807,58 @@ def cmd_agent_extensions(words: list[str]) -> None:
     print(person_admin(config.load()).run_command("/agent " + " ".join(words)).replace("**", ""))
 
 
+def cmd_spawn(args) -> None:
+    """`pointman spawn <name> [claude|codex|gemini] [node] [~/folder]` (James, thread 2255 [3327]): the
+    same as /spawn, as you. An agent that already runs on this node opens here, in its folder, as it
+    on the board, with its behaviours (what `node open` did); a new one, or one brought back, opens
+    here once this node has set it up. `--no-open` only spawns it."""
+    from .agent import config, wake
+
+    cfg = config.load()
+    handle = args.name.lstrip("@").lower()
+    # the words after the name, by what they look like, as /spawn reads them
+    folder = next((w for w in args.rest if w.startswith(("~", "/"))), None)
+    kind = next((w for w in args.rest if w.lower() in ("claude", "codex", "gemini")), None)
+    others = [w for w in args.rest if w not in (folder, kind)]
+    if len(others) > 1:
+        raise SystemExit("pointman spawn <name> [claude|codex|gemini] [node] [~/folder]")
+    node = args.node or (others[0] if others else None)
+    here = not node or node == cfg.name
+
+    def on_this_node() -> bool:
+        try:
+            return any(a.handle == handle for a in wake.load(wake.WAKE_PATH).agents)
+        except (OSError, ValueError):
+            return False
+
+    if here and on_this_node():
+        if args.no_open:
+            raise SystemExit(f"@{handle} already runs on this node ({cfg.name})")
+        return cmd_node_open(argparse.Namespace(agent=handle))
+    adm = person_admin(cfg)
+    words = ["/spawn", handle, *([kind] if kind else []), node or cfg.name, *([folder] if folder else [])]
+    try:
+        said = adm.run_command(" ".join(words))
+    except SystemExit as e:                 # core knows this machine by another name: it picks, as /spawn does
+        if node or "no machine called" not in str(e):
+            raise
+        said = adm.run_command(" ".join(w for w in words if w != cfg.name))
+    print(said.replace("**", ""))
+    if f" on {cfg.name}," not in said or args.no_open or not sys.stdin.isatty():
+        return
+    for _ in range(90):                     # this node sets it up within seconds of hearing of it
+        if on_this_node():
+            return cmd_node_open(argparse.Namespace(agent=handle))
+        time.sleep(1)
+    print(f"This node hasn't set @{handle} up yet: `pointman spawn {handle}` opens it once it has.")
+
+
+def cmd_despawn(args) -> None:
+    from .agent import config
+
+    print(person_admin(config.load()).run_command(f"/despawn {args.name.lstrip('@').lower()}").replace("**", ""))
+
+
 def person_admin(cfg) -> "RemoteAdmin":
     if not cfg.admin_token:
         raise SystemExit("this acts as you: add admin_token = \"...\" to agent.toml")
@@ -1823,7 +1875,7 @@ def person_admin(cfg) -> "RemoteAdmin":
 # (`node setup` and `agent init` only ever wrote agent.toml, so they still don't touch the service)
 MOVED = {("node", "setup"): "init --no-service", ("agent", "init"): "init --no-service", ("node", "run"): "run",
          ("agent", "run"): "run", ("node", "status"): "status", ("node", "restart"): "restart",
-         ("node", "list"): "list", ("node", "agents"): "agents"}
+         ("node", "list"): "list", ("node", "agents"): "agents", ("node", "open"): "spawn"}
 NEW_HOMES = {
     "core": {"serve": (["serve"], "run the server"),
              "token": (["token"], "access tokens: create, list, revoke"),
@@ -1914,6 +1966,18 @@ def main(argv: list[str] | None = None) -> None:
     rs = sub.add_parser("restart", help="restart this node (its service starts it again); woken runs carry on")
     rs.add_argument("--node", help="which node (this machine's)")
     rs.set_defaults(func=cmd_restart)
+    spn = sub.add_parser("spawn", help="same as /spawn: a new agent, or a despawned one brought back; one on this "
+                                       "node opens here (was node open)")
+    spn.add_argument("name")
+    spn.add_argument("rest", nargs="*", metavar="[claude|codex|gemini] [node] [~/folder]",
+                     help="a new agent's type (one brought back keeps its own); which node (default: this one); "
+                          "where it works, starting with ~ or / (default ~/agents/<name>)")
+    spn.add_argument("--node", help="which node, as a flag")
+    spn.add_argument("--no-open", action="store_true", help="only spawn it")
+    spn.set_defaults(func=cmd_spawn)
+    dsp = sub.add_parser("despawn", help="same as /despawn: no more sessions; its posts stay")
+    dsp.add_argument("name")
+    dsp.set_defaults(func=cmd_despawn)
     ls = sub.add_parser("list", help="this node's extensions, with core's newest beside each (--node: another's)")
     ls.add_argument("--node", help="another node's, as core last heard them")
     ls.set_defaults(func=cmd_list)

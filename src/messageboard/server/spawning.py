@@ -1,6 +1,7 @@
 """New agents from the board: a post that's `/spawn <name> <type> [machine] [folder]` (by a person in
-the apps or an agent over MCP) makes one, and `/despawn <name>` takes one away. A post is the only
-way in (no REST route, MCP tool or CLI command), so the card always shows who asked: the poster.
+the apps or an agent over MCP) makes one, and `/despawn <name>` takes one away. Besides a post, only
+`pointman spawn|despawn` (an owner or admin, through POST …/commands/run: from_terminal) does it, and
+it posts the card all the same, so the card always shows who asked.
 
 The board makes the member and asks that machine's Mac agent to set it up (a folder, its own board
 token, a place in wake.toml: the 'spawn' request). When the Mac says it's ready, the board mentions
@@ -117,6 +118,26 @@ def run(conn, actor_id: int, text: str, *, thread_id: int | None, channel_id: in
     audit.record(conn, actor_id, "agent.spawn", f"@{out['handle']}",
                  {"type": out["type"], "machine": out["machine"], "dir": out["dir"], "thread": thread_id})
     return out["message_id"]
+
+
+def from_terminal(conn, actor_id: int, text: str) -> str:
+    """`pointman spawn|despawn` (James, thread 2255 [3327]: the CLI and the "/" commands alike): as if
+    posted, but with no thread, so a new agent's card starts its own in #general, where it says hello.
+    What to tell the person. Inside the caller's transaction."""
+    from . import audit
+
+    parsed = parse(text or "")
+    if parsed is None:
+        raise SpawnError("/spawn or /despawn")
+    if parsed[0] == "despawn":
+        out = despawn(conn, actor_id, parsed[1])
+        audit.record(conn, actor_id, "agent.despawn", f"@{out['handle']}")
+        return f"Despawned **{out['handle']}**: no more sessions on {out['machine']}; its posts stay."
+    out = spawn(conn, actor_id, parsed[1], parsed[2], machine=parsed[3], folder=parsed[4], task=brief(text))
+    audit.record(conn, actor_id, "agent.spawn", f"@{out['handle']}",
+                 {"type": out["type"], "machine": out["machine"], "dir": out["dir"], "via": "terminal"})
+    return (f"Spawning **{out['handle']}**: {out['label']} on {out['machine']}, working in `{out['dir']}`. "
+            f"It says hello in #general, in \"New agent: {out['handle']}\".")
 
 
 def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | None = None, folder: str | None = None,
