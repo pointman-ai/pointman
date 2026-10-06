@@ -85,7 +85,7 @@ def _installation(conn, workspace_id: int, repo: str):
     inst = github_app.installation_for(conn, workspace_id, owner) if github_app.app() is not None else None
     if inst is None:
         raise board.BoardError(f"the GitHub App isn't installed on {owner} for this workspace, so its CI can't be "
-                               "watched: Settings › Integrations › GitHub › Connect")
+                               "watched: Settings › Extensions › GitHub › Connect")
     return inst
 
 

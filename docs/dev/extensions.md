@@ -628,7 +628,7 @@ Everything is built and core is deployed. These steps need James, or a restart h
    link the extensions, `for e in resolve blender spacesheep; do ln -s <worktree>/extensions/$e
    ~/.local/share/message-board/extensions/$e; done`. Add `extensions = ["resolve", "blender",
    "spacesheep"]` to `agent.toml`, and restart with `mb launchd install --agent`. Instead of
-   linking, an owner can tap **Add** in Settings › Integrations once the new node is running, for
+   linking, an owner can tap **Add** in Settings › Extensions once the new node is running, for
    the ones the Mac's own `~/.config/message-board/node-allow.toml` lists
    (`extensions = ["resolve", "blender", "spacesheep"]`); with no list, the node refuses every install.
    **Check:** `GET /v1/workspaces/ws_1/integrations` shows Blender and Spacesheep `ready` on the Mac.
@@ -639,7 +639,7 @@ Everything is built and core is deployed. These steps need James, or a restart h
    .blend in the dailies folder or an agent's folder. Progress shows on the request, and the frames
    post in the thread. With the RTX box's node on main too, `split=True` on a .blend shared as it is
    shares the frames between both machines.
-4. **Spacesheep** (James, once, from the phone): Settings › Integrations › Spacesheep › Sign in.
+4. **Spacesheep** (James, once, from the phone): Settings › Extensions › Spacesheep › Sign in.
    Then give sessions the node's server instead of Claude Code's own:
    `claude mcp add --scope user spacesheep -- ~/.local/bin/mb mcp --server spacesheep`.
    To have the Mac publish the docs on each push to main that changes them (once the GitHub App is

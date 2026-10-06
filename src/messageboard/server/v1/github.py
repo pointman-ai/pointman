@@ -320,14 +320,14 @@ def installed(code: str = "", state: str = "", installation_id: int | None = Non
                                      "then start again from the board."))
     if not state:
         return _page(github_app.page("Installed on GitHub", "To connect it to the board, open Settings › "
-                                     "Integrations › GitHub there and tap Connect.", ok=False), 400)
+                                     "Extensions › GitHub there and tap Connect.", ok=False), 400)
     try:
         linked = github_app.finish_install(c, state=state, code=code, installation_id=installation_id)
     except github_app.GitHubError as e:
         return _page(github_app.page("GitHub isn't connected", str(e), ok=False), e.status)
     accounts = ", ".join(x["account"] for x in linked)
     return _page(github_app.page(f"Connected {accounts}", "Its repos can be followed from any channel now "
-                                 "(Settings › Integrations › GitHub). You can close this."))
+                                 "(Settings › Extensions › GitHub). You can close this."))
 
 
 def installation_out(r) -> InstallationOut:
