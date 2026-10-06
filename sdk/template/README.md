@@ -1,8 +1,8 @@
 # hello: a Pointman extension template
 
 The Python template, for an extension that wraps a Python app's own API (as Resolve and Blender do).
-New extensions are compiled: start those from https://github.com/pointman-ai/pointman-template, the
-Rust one. One command, `hello.greet`, that writes a greeting to a file and reports it. Copy this into a
+New extensions are compiled: start those from
+https://github.com/pointman-ai/pointman-extension-template, the Rust one. One command, `hello.greet`, that writes a greeting to a file and reports it. Copy this into a
 repo named `pointman-<id>`, with the topic `pointman-extension`. Rename `hello` everywhere (the id in
 extension.toml, the folder, and the command, tool and event names), and write your own commands in
 `hello/__main__.py`. It's MIT, as every extension repo is by default.

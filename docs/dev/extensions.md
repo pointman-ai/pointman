@@ -227,9 +227,10 @@ refuses names not in `permissions.secrets`, and logs each use) are the rest.
 
 **Compiled first** (James, thread 2255 [3563]): a new extension is a Rust binary on the
 [pointman-extension](https://github.com/pointman-ai/pointman-extension) crate (public, MIT), started
-from [pointman-ai/pointman-template](https://github.com/pointman-ai/pointman-template): a `hello` command,
-its tests against the crate's stand-in node (`testing::StandIn`), CI, and a release workflow that
-attaches one build per platform ("Compiled extensions" below). Rota is one since 0.7.0. Python stays for
+from [pointman-ai/pointman-extension-template](https://github.com/pointman-ai/pointman-extension-template)
+(public, a GitHub template; renamed from pointman-template, James, thread 2850 [3713]): a `hello`
+command, its tests against the crate's stand-in node (`testing::StandIn`), CI, and a release workflow
+that attaches one build per platform ("Compiled extensions" below). Rota is one since 0.7.0. Python stays for
 an extension that wraps a Python app's own API, as Resolve and Blender do; the rest of this section is
 that SDK.
 
