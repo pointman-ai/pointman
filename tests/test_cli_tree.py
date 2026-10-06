@@ -1,6 +1,8 @@
 """The `mb` command tree (MB-113; James, thread 2255 [2789]): `mb node …` for this machine's node,
 `mb core …` for the server, the old names still working."""
 
+import types
+
 import httpx
 import pytest
 
@@ -45,7 +47,7 @@ def test_node_service_installs_the_nodes_background_service(monkeypatch, capsys)
         cli.main(["node", "service", "start"])
     monkeypatch.undo()
     monkeypatch.setattr(cli.sys, "platform", "linux")            # no launchd there: the systemd unit instead
-    with pytest.raises(SystemExit, match=r"(?s)systemd user unit.*ExecStart=\S*pointman node run --takeover"):
+    with pytest.raises(SystemExit, match=r"(?s)systemd user unit.*ExecStart=\S*pointman run --takeover"):
         cli.main(["node", "service", "install"])
 
 
@@ -151,3 +153,39 @@ def test_integrations_lists_the_workspaces_extensions():
         f"{'':<20} could add on nixos", f"{'GitHub':<20} {'core':<10} ready", f"{'karpathy':<20} {'node':<10} ready",
         f"{'':<20} on for @cairn, @loupe", f"{'Resolve':<20} {'node':<10} ready",
         f"{'Spacesheep':<20} {'node':<10} needs_sign_in"]
+
+
+def test_the_node_commands_are_at_the_top(calls, monkeypatch, tmp_path, capsys):
+    """James's comments on the CLI page (thread 2255 [3372]): no `node` group, since a machine generally
+    has one node: `init`, `run`, `status`, `restart`, `list`, `agents`, and `--node` names another."""
+    from messageboard import launchd
+
+    monkeypatch.setattr(config, "CONFIG_PATH", tmp_path / "agent.toml")
+    installed = []
+    monkeypatch.setattr(launchd, "install", lambda **k: installed.append(k))
+    monkeypatch.setattr(cli.sys, "platform", "darwin")
+    cli.main(["init", "--node", "render-2", "--server", "https://core.example", "--token", "t", "--root", str(tmp_path)])
+    assert calls[-1][0] == "cmd_agent" and calls[-1][1].action == "init"          # agent.toml, as before
+    assert installed and installed[0]["agent"] and not installed[0]["server"]       # and its background service
+    with pytest.raises(SystemExit, match="letters, digits, - and _"):
+        cli.main(["init", "--node", "M4 Max", "--no-service"])
+    cli.main(["run", "--once", "--takeover"])
+    assert calls[-1][0] == "cmd_agent" and calls[-1][1].action == "run" and calls[-1][1].once
+    cli.main(["agents", "list"])
+    assert calls[-1][0] == "cmd_wake" and calls[-1][1].action == "list"
+    cli.main(["status", "--node", "nixos"])
+    assert calls[-1][0] == "cmd_status" and calls[-1][1].node == "nixos"
+    # the old names still work, and `node setup` still only writes agent.toml
+    installed.clear()
+    cli.main(["node", "setup", "--force"])
+    cli.main(["agent", "init", "--force"])
+    assert [c[1].action for c in calls[-2:]] == ["init", "init"] and not installed
+    cli.main(["node", "run", "--once"])
+    assert calls[-1][1].action == "run" and calls[-1][1].once
+
+
+def test_run_and_restart_refuse_another_node_for_now(monkeypatch):
+    monkeypatch.setattr(config, "load", lambda *a, **k: types.SimpleNamespace(name="mac"))
+    for argv in (["run", "--node", "nixos"], ["restart", "--node", "nixos"]):
+        with pytest.raises(SystemExit, match="this machine's node is mac"):
+            cli.main(argv)

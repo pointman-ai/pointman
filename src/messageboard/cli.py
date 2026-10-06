@@ -993,8 +993,9 @@ def cmd_node(args) -> None:
         print(f"Installed the node core runs{' (' + commit[:7] + ')' if commit else ''}.")
     if sys.platform == "darwin":
         argv = ["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/ai.aurelio.messageboard.agent"]
-    else:
-        argv = ["systemctl", "--user", "restart", "mb-agent"]
+    else:       # the unit `pointman init` describes, else nixos's hand-made one from before
+        unit = "pointman-node" if (Path.home() / ".config/systemd/user/pointman-node.service").exists() else "mb-agent"
+        argv = ["systemctl", "--user", "restart", unit]
     try:
         r = subprocess.run(argv, capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -1557,11 +1558,17 @@ def cmd_status(args) -> None:
 
     cfg = config.load()
     s = Client(cfg.server, cfg.token).status()
+    # this machine's node unless --node names another (James, CLI page): `--node all` for every one
+    want = getattr(args, "node", None) or cfg.name
+    agents = s["agents"] if want == "all" else [a for a in s["agents"] if a["name"] == want]
+    if not agents and getattr(args, "node", None):
+        raise SystemExit(f"core has no node called {want} (it knows {', '.join(a['name'] for a in s['agents']) or 'none'})")
+    agents = agents or s["agents"]          # this one hasn't reported under its name: every one, as before
     c = s["counts"]
     print(f"server {cfg.server}  v{s['server']['version']}  storage={s['server']['storage']}")
     print(f"  {c['assets']} assets, {c['versions']} versions, {c['stored_bytes'] / 1e9:.2f} GB, "
           f"{c['open_notes']} open notes, {c['open_requests']} open requests")
-    for a in s["agents"]:
+    for a in agents:
         ago = time.time() - a["last_seen"]
         info = a["info"]
         q = info.get("queue", {})
@@ -1684,12 +1691,7 @@ def cmd_launchd(args) -> None:
     from . import launchd
 
     if sys.platform != "darwin" and args.agent and not args.server:
-        from .agent.cli_path import pointman
-        raise SystemExit(
-            "launchd is the Mac's. On Linux the node runs as a systemd user unit, e.g. "
-            "~/.config/systemd/user/pointman-node.service:\n\n[Unit]\nDescription=Pointman node\n\n[Service]\n"
-            f"ExecStart={pointman()} node run --takeover\nRestart=always\n\n[Install]\nWantedBy=default.target\n\n"
-            "then: systemctl --user daemon-reload && systemctl --user enable --now pointman-node")
+        raise SystemExit("launchd is the Mac's. " + systemd_unit())
     if args.action == "install":
         root = None
         if args.agent:
@@ -1701,16 +1703,114 @@ def cmd_launchd(args) -> None:
         launchd.uninstall(server=args.server, agent=args.agent)
 
 
+def systemd_unit() -> str:
+    """On Linux, how the node runs in the background: a systemd user unit, written by hand for now."""
+    from .agent.cli_path import pointman
+
+    return ("On Linux the node runs as a systemd user unit, ~/.config/systemd/user/pointman-node.service:\n\n"
+            "[Unit]\nDescription=Pointman node\n\n[Service]\n"
+            f"ExecStart={pointman()} run --takeover\nRestart=always\n\n[Install]\nWantedBy=default.target\n\n"
+            "then: systemctl --user daemon-reload && systemctl --user enable --now pointman-node")
+
+
+# The tree without a `node` group (James's comments on the CLI page, thread 2255 [3372]): a machine
+# generally has one node, so these act on it, and `--node <name>` names another.
+NODE_NAME = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def node_name(name: str) -> str:
+    """A node's name: letters, digits, - and _ (James, thread 2255 [3306]), so `--node` never needs quotes."""
+    if not NODE_NAME.fullmatch(name or ""):
+        raise SystemExit(f"a node's name is letters, digits, - and _ only, like mac or render-2: not {name!r}")
+    return name
+
+
+def here_only(cfg, node: str | None, what: str) -> None:
+    """`--node` on a command that can only act on this machine's node so far."""
+    if node and node != cfg.name:
+        raise SystemExit(f"pointman {what} --node {node}: this machine's node is {cfg.name}, and {what} can't reach "
+                         "another node from here yet")
+
+
+def cmd_init(args) -> None:
+    """`pointman init [--node NAME]`: a new node here. Writes agent.toml (with its name), then sets up
+    its background service so it starts at login and again if it stops (launchd on a Mac; on Linux, the
+    systemd unit to use). One node per machine for now: a second one's own folders come later."""
+    from .agent import config
+
+    name = node_name(args.node) if args.node else None
+    if name and config.CONFIG_PATH.exists() and not args.force:
+        have = config.load().name
+        if have != name:
+            raise SystemExit(f"this machine already runs the node {have} ({config.CONFIG_PATH}). One node per "
+                             "machine for now; --force replaces it")
+    cmd_agent(argparse.Namespace(action="init", server=args.server, token=args.token, root=args.root,
+                                 force=args.force))
+    if name:
+        with config.CONFIG_PATH.open("a", encoding="utf-8") as f:
+            f.write(f'\n# this node, as `--node` names it\nname = "{name}"\n')
+    if args.no_service:
+        return
+    if sys.platform == "darwin":
+        from . import launchd
+
+        launchd.install(server=False, agent=True, port=DEFAULT_PORT, root=config.load().root)
+    else:
+        print(systemd_unit())
+
+
+def cmd_run(args) -> None:
+    """`pointman run`: the node, in the foreground (its background service runs this)."""
+    from .agent import config
+
+    if args.node:
+        here_only(config.load(), args.node, "run")
+    cmd_agent(argparse.Namespace(action="run", once=args.once, no_dailies=args.no_dailies, takeover=args.takeover,
+                                 since=args.since, verbose=args.verbose))
+
+
+def cmd_restart(args) -> None:
+    from .agent import config
+
+    if args.node:
+        here_only(config.load(), args.node, "restart")
+    cmd_node(argparse.Namespace(action="restart"))
+
+
+def cmd_list(args) -> None:
+    """`pointman list`: this node's extensions, with core's newest beside each; `--node X`: X's, as core
+    last heard them."""
+    from .agent import config
+
+    cfg = config.load()
+    if not args.node or args.node == cfg.name:
+        return cmd_node(argparse.Namespace(action="list"))
+    rows = []
+    for e in person_admin(cfg).integrations():
+        for n in e.get("nodes") or []:
+            if args.node in (n.get("machine"), n.get("node")):
+                rows.append(f"  {e['id']:<14} {n.get('version') or '?':<10} {n.get('state') or '?'}")
+    print("\n".join(rows) or f"  nothing core knows of on {args.node}")
+
+
+def person_admin(cfg) -> "RemoteAdmin":
+    if not cfg.admin_token:
+        raise SystemExit("this acts as you: add admin_token = \"...\" to agent.toml")
+    return RemoteAdmin(cfg.server, cfg.admin_token)
+
+
 # ---------------------------------------------------------------- main
 
 
 # MB-113 (James, thread 2255 [2789]): nouns first. `mb node …` is this machine's node, `mb core …` the
 # server; these verbs are the old commands under their new home, and the old names keep working.
+# old names that moved to the top (James's comments on the CLI page, thread 2255 [3372]): they keep
+# working, and say their new name in a terminal, for one release ([3395])
+# (`node setup` and `agent init` only ever wrote agent.toml, so they still don't touch the service)
+MOVED = {("node", "setup"): "init --no-service", ("agent", "init"): "init --no-service", ("node", "run"): "run",
+         ("agent", "run"): "run", ("node", "status"): "status", ("node", "restart"): "restart",
+         ("node", "list"): "list", ("node", "agents"): "agents"}
 NEW_HOMES = {
-    "node": {"agents": (["wake"], "agents this node wakes when mentioned: add, list, remove, grant, revoke"),
-             "status": (["status"], "connected?, its agents and runs, the queue"),
-             "setup": (["agent", "init"], "first run: write agent.toml"),
-             "run": (["agent", "run"], "the node itself, in the foreground (launchd and systemd run this)")},
     "core": {"serve": (["serve"], "run the server"),
              "token": (["token"], "access tokens: create, list, revoke"),
              "backup": (["backup"], "snapshot the database into the bucket"),
@@ -1718,9 +1818,9 @@ NEW_HOMES = {
              "storage": (["storage"], "blob storage: stats, verify, push-s3"),
              "setup-local": (["setup-local"], "one-time setup with the server on this Mac")},
 }
-OLD_NAMES = {"wake": "pointman node agents", "status": "pointman node status", "serve": "pointman core serve",
+OLD_NAMES = {"wake": "pointman agents", "vault": "pointman secrets", "serve": "pointman core serve",
              "token": "pointman core token", "backup": "pointman core backup", "db": "pointman core db",
-             "storage": "pointman core storage", "setup-local": "pointman core setup-local", "ext": "pointman node add"}
+             "storage": "pointman core storage", "setup-local": "pointman core setup-local", "ext": "pointman add"}
 
 
 PROG = Path(sys.argv[0]).name if Path(sys.argv[0]).name in ("pointman", "mb", "dailies") else "pointman"
@@ -1734,7 +1834,12 @@ def main(argv: list[str] | None = None) -> None:
         if action not in ("install", "remove"):
             raise SystemExit("pointman node service install | remove")
         argv = ["launchd", "install" if action == "install" else "uninstall", "--agent", *argv[3:]]
-    if len(argv) >= 2 and argv[0] in NEW_HOMES and argv[1] in NEW_HOMES[argv[0]]:
+    if tuple(argv[:2]) in MOVED:
+        if sys.stderr.isatty():
+            print(f"(`{PROG} {' '.join(argv[:2])}` is now `pointman {MOVED[tuple(argv[:2])].split()[0]}`; the old "
+                  "name keeps working for now)", file=sys.stderr)
+        argv = [*MOVED[tuple(argv[:2])].split(), *argv[2:]]
+    elif len(argv) >= 2 and argv[0] in NEW_HOMES and argv[1] in NEW_HOMES[argv[0]]:
         argv = NEW_HOMES[argv[0]][argv[1]][0] + argv[2:]          # the old command, under its new name
     elif argv and argv[0] in OLD_NAMES and sys.stderr.isatty():
         print(f"(`{PROG} {argv[0]}` is now `{OLD_NAMES[argv[0]]}`; the old name keeps working)", file=sys.stderr)
@@ -1771,7 +1876,32 @@ def main(argv: list[str] | None = None) -> None:
     pr.add_argument("--data")
     pr.set_defaults(func=cmd_pair)
 
-    a = sub.add_parser("agent", help="the Mac agent")
+    it = sub.add_parser("init", help="a new node on this machine: writes agent.toml and starts its background "
+                                      "service (at login, and again if it stops)")
+    it.add_argument("--node", help="its name: letters, digits, - and _ (default: this machine's hostname)")
+    it.add_argument("--server")
+    it.add_argument("--token")
+    it.add_argument("--root", help="the folder whose new work this machine publishes (asked for if left out)")
+    it.add_argument("--force", action="store_true", help="replace this machine's agent.toml")
+    it.add_argument("--no-service", action="store_true", help="only write agent.toml")
+    it.set_defaults(func=cmd_init)
+    rn = sub.add_parser("run", help="the node, in the foreground (its background service runs this)")
+    rn.add_argument("--node", help="which node (this machine's)")
+    rn.add_argument("--once", action="store_true", help="scan, publish what's pending, then exit")
+    rn.add_argument("--no-dailies", action="store_true",
+                    help="sessions, waking, spawning and secrets only: no watching or publishing (dailies = false)")
+    rn.add_argument("--takeover", action="store_true", help="stop another running node instead of waiting for it")
+    rn.add_argument("--since", help="first run only: also publish files changed in this window (e.g. 2d)")
+    rn.add_argument("-v", "--verbose", action="store_true")
+    rn.set_defaults(func=cmd_run)
+    rs = sub.add_parser("restart", help="restart this node (its service starts it again); woken runs carry on")
+    rs.add_argument("--node", help="which node (this machine's)")
+    rs.set_defaults(func=cmd_restart)
+    ls = sub.add_parser("list", help="this node's extensions, with core's newest beside each (--node: another's)")
+    ls.add_argument("--node", help="another node's, as core last heard them")
+    ls.set_defaults(func=cmd_list)
+
+    a = sub.add_parser("agent", help="(old names of pointman init and run; agent retry)")
     a.add_argument("action", choices=["init", "run", "retry"])
     a.add_argument("--server")
     a.add_argument("--token")
@@ -1820,7 +1950,8 @@ def main(argv: list[str] | None = None) -> None:
     mc.add_argument("--data")
     mc.set_defaults(func=cmd_machine)
 
-    wk = sub.add_parser("wake", help="agents the Mac starts a Claude Code session for when mentioned")
+    wk = sub.add_parser("agents", aliases=["wake"], help="agents this node wakes when mentioned: add, list, "
+                                                            "remove, grant, revoke")
     wk.add_argument("action", choices=["add", "list", "remove", "grant", "revoke"],
                     help="grant|revoke HANDLE SERVER: an MCP server from your Claude Code config for its runs too")
     wk.add_argument("handle", nargs="?")
@@ -1899,8 +2030,9 @@ def main(argv: list[str] | None = None) -> None:
     nop.add_argument("agent", help="its handle, as in this machine's wake.toml")
     nosub.add_parser("service", help="install | remove: this node's background service, which starts it at "
                                       "login and again if it stops (launchd on a Mac)", add_help=False)
-    for verb, (old, what) in NEW_HOMES["node"].items():
-        nosub.add_parser(verb, help=f"{what} (mb {' '.join(old)})", add_help=False)
+    for (group, verb), new in MOVED.items():
+        if group == "node" and verb not in nosub.choices:
+            nosub.add_parser(verb, help=f"now `pointman {new.split()[0]}`", add_help=False)
     no.set_defaults(func=cmd_node)
 
     co = sub.add_parser("core", help="the server, for its admins: serve, tokens, backups (pointman core --help)")
@@ -1962,7 +2094,8 @@ def main(argv: list[str] | None = None) -> None:
     sy.add_argument("--existing", action="store_true", help="also post what's there now")
     sy.set_defaults(func=cmd_sync)
 
-    st = sub.add_parser("status", help="server and agent status")
+    st = sub.add_parser("status", help="this node: connected?, its agents and runs, the queue (--node: another's)")
+    st.add_argument("--node", help="another node, or all")
     st.set_defaults(func=cmd_status)
 
     bk = sub.add_parser("backup", help="snapshot the database into the bucket (run nightly on the server)")
