@@ -99,7 +99,7 @@ def test_a_deploy_covers_the_commits_since_the_last_one(applied, monkeypatch):
     deploy("1" * 40, "Fixes MB-1", "d-deploy-1")         # the first: the deployed commit alone
     assert calls[-1][1:] == ("deploy.succeeded", calls[-1][2], {"MB-1": True})
     deploy("2" * 40, "whatever", "d-deploy-2")           # then everything since the last
-    assert asked[-1] == ("jamescalam/message-board", "1" * 40, "2" * 40)
+    assert asked[-1] == ("jamescalam/message-board", "1" * 40, "2" * 40)      # the webhook's repo (test_github.REPO)
     assert calls[-1][3] == {"MB-5": True, "MB-6": False, "MB-7": True}
     assert calls[-1][2]["sha"] == "2" * 40
 
@@ -114,7 +114,7 @@ def test_core_records_its_own_deploy_once_per_commit(applied, tmp_path, monkeypa
     try:
         with db.transaction(conn):
             conn.execute("""INSERT INTO github_installations (id, workspace_id, account, created_at)
-                            VALUES (77, 1, 'jamescalam', 0)""")
+                            VALUES (77, 1, 'pointman-ai', 0)""")          # core's own repo's owner
     finally:
         conn.close()
     monkeypatch.setattr(github_evidence, "commit_messages",

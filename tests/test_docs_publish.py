@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SHA = "c" * 40
 
 
-def push(ref="refs/heads/main", repo="jamescalam/message-board", paths=("docs/dev/extensions.md",), after=SHA):
+def push(ref="refs/heads/main", repo="pointman-ai/pointman", paths=("docs/dev/extensions.md",), after=SHA):
     return {"ref": ref, "after": after, "repository": {"full_name": repo, "default_branch": "main"},
             "commits": [{"id": after, "modified": list(paths)}]}
 
@@ -36,7 +36,7 @@ def test_a_push_to_main_that_changes_the_docs_queues_one_publish(env):  # noqa: 
         req = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
         params = db.loads(req["params"])
         assert req["kind"] == "docs.publish" and req["created_by"] == "github"
-        assert params == {"repo": "jamescalam/message-board", "commit": SHA, "person": "james", "pages": {}}
+        assert params == {"repo": "pointman-ai/pointman", "commit": SHA, "person": "james", "pages": {}}
         # a newer push while it waits moves it on, rather than queueing another
         assert docs.on_push(conn, push(after="d" * 40)) == rid
         assert db.loads(conn.execute("SELECT params FROM requests WHERE id = ?", (rid,)).fetchone()[0])["commit"] == "d" * 40
@@ -74,7 +74,7 @@ def test_core_keeps_each_page_and_lists_them(env):  # noqa: F811
     got = c.get("/v1/workspaces/ws_1/docs", headers=james).json()
     assert [d["name"] for d in got] == ["index", "extensions"]
     ext = got[1]
-    assert ext["github_url"] == "https://github.com/jamescalam/message-board/blob/main/docs/dev/extensions.md"
+    assert ext["github_url"] == "https://github.com/pointman-ai/pointman/blob/main/docs/dev/extensions.md"
     assert ext["page_url"] == "https://spacesheep.dev/@james/message-board-extensions" and ext["commit"] == SHA
     # the next publish knows what's there, so the node redeploys only what changed
     r = c.post("/v1/workspaces/ws_1/docs/publish", headers=james)

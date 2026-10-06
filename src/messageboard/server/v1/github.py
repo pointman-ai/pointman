@@ -90,7 +90,7 @@ class LinkState(BaseModel):
 
 
 class FollowIn(BaseModel):
-    repo: str = Field(examples=["jamescalam/message-board"], description="owner/name")
+    repo: str = Field(examples=["pointman-ai/pointman"], description="owner/name")
     channel: str = Field(examples=["ch_3"])
 
 
@@ -199,6 +199,30 @@ def list_follows(w: Workspace = Depends(workspace), c: sqlite3.Connection = Depe
     """The repos this workspace's channels follow."""
     return [follow_out(r) for r in c.execute("SELECT * FROM github_follows WHERE workspace_id = ? ORDER BY id",
                                              (w.id,))]
+
+
+class RepoRenameIn(BaseModel):
+    from_: str = Field(alias="from", examples=["jamescalam/message-board"])
+    to: str = Field(examples=["pointman-ai/pointman"])
+
+
+@router.post("/workspaces/{ws}/github/rename", response_model=dict[str, int], tags=["github"])
+def rename_repo(body: RepoRenameIn, w: Workspace = Depends(workspace), p=Depends(caller),
+                c: sqlite3.Connection = Depends(conn)):
+    """A repo was renamed or moved on GitHub: everything core keeps under its old name moves to the new
+    one, so its webhooks keep matching (github_rename.py). Owners and admins; audited. Returns how many
+    rows moved, by table."""
+    from .. import audit, github_rename
+
+    if w.role not in ("owner", "admin") or p.kind != "human":
+        raise ApiError(403, "forbidden", "a workspace's owners and admins")
+    old, new = body.from_.strip(), body.to.strip()
+    if not (github.REPO.match(old) and github.REPO.match(new)):
+        raise ApiError(400, "invalid_request", "repos look like owner/name")
+    with core_db.transaction(c):
+        moved = github_rename.rename(c, old, new)
+        audit.by(c, p, "github.repo_renamed", new, {"from": old, "moved": moved}, w.id)
+    return moved
 
 
 @router.post("/workspaces/{ws}/github/follows", response_model=FollowOut, status_code=201, tags=["github"])

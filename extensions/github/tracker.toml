@@ -37,7 +37,7 @@ issue_type = "Epic"
 label = "epic"
 
 # Task kinds are the organization's issue types (Task, Bug and Feature come with every org). Issue
-# types and issue fields are organization features: a person's repos (jamescalam/message-board) use
+# types and issue fields are organization features: a person's repos (jamescalam/…) use
 # GitHub's default labels instead.
 [kinds]
 task = { issue_type = "Task" }

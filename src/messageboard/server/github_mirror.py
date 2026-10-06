@@ -3,7 +3,7 @@
 A project whose file says
 
     [project.github]
-    repo = "jamescalam/message-board"
+    repo = "pointman-ai/pointman"
     mode = "copy"                    # the board leads, GitHub mirrors it (the only mode in v1)
     outside_issues = "triage"        # issues opened on GitHub land in triage
 

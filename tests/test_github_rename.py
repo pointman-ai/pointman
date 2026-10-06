@@ -1,0 +1,61 @@
+"""A repo moved on GitHub (James, thread 2318 [3596]: jamescalam/message-board → pointman-ai/pointman):
+everything core keeps under the old name moves, so the webhooks, which name it as it is now, still match."""
+
+import time
+
+from messageboard.server import db
+from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
+from tests.test_server import make_token
+
+OLD, NEW = "jamescalam/message-board", "pointman-ai/pointman"
+
+
+def test_everything_named_by_the_repo_moves_with_it(env):  # noqa: F811
+    c, james = env["client"], env["james"]
+    general = channel_id(c, james, "general")
+    root = int(c.post(f"/v1/workspaces/ws_1/channels/ch_{general}/threads", json={"title": "PR 7", "text": "watching"},
+                      headers=james).json()["id"][4:])
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        t = time.time()
+        conn.execute("INSERT INTO github_follows (repo, channel_id, created_at) VALUES (?, ?, ?)", (OLD, general, t))
+        conn.execute("INSERT INTO github_follows (repo, channel_id, created_at) VALUES ('someone/else', ?, ?)",
+                     (general, t))
+        conn.execute("INSERT INTO github_watches (repo, number, thread_id, member_id, created_at) VALUES (?, 7, ?, 1, ?)",
+                     (OLD, root, t))
+        conn.execute("INSERT INTO github_issue_links (item_id, workspace_id, repo, number, url) VALUES (1, 1, ?, 4, ?)",
+                     (OLD, f"https://github.com/{OLD}/issues/4"))
+        conn.execute("INSERT INTO github_deploys (repo, track, sha, at) VALUES (?, 'main', 'abc', ?)", (OLD, t))
+        conn.execute("INSERT INTO github_ci (key, conclusion, at) VALUES (?, 'success', ?)", (f"{OLD}:42:main", t))
+        conn.execute("INSERT INTO item_links (item_id, kind, url, created_at) VALUES (1, 'pr', ?, ?)",
+                     (f"https://github.com/{OLD}/pull/9", t))
+    finally:
+        conn.close()
+    base = "/v1/workspaces/ws_1"
+    project = c.post(f"{base}/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
+    assert project.status_code == 201, project.text
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        conn.execute("UPDATE items SET extra = ? WHERE ref = 'MB'", (f'{{"github": {{"repo": "{OLD}", "mode": "copy"}}}}',))
+    finally:
+        conn.close()
+
+    scene = make_token(env["data"], "olive", "member", "human")
+    assert c.post(f"{base}/github/rename", json={"from": OLD, "to": NEW}, headers=scene).status_code == 403
+    assert c.post(f"{base}/github/rename", json={"from": OLD, "to": "not a repo"}, headers=james).status_code == 400
+    moved = c.post(f"{base}/github/rename", json={"from": OLD, "to": NEW}, headers=james).json()
+    assert moved == {"github_follows.repo": 1, "github_watches.repo": 1, "github_issue_links.repo": 1,
+                     "github_deploys.repo": 1, "github_issue_links.url": 1, "item_links.url": 1, "github_ci.key": 1,
+                     "items.extra": 1}
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        assert sorted(r[0] for r in conn.execute("SELECT repo FROM github_follows")) == [NEW, "someone/else"]
+        assert conn.execute("SELECT url FROM github_issue_links").fetchone()[0] == f"https://github.com/{NEW}/issues/4"
+        assert conn.execute("SELECT key FROM github_ci").fetchone()[0] == f"{NEW}:42:main"
+        assert conn.execute("SELECT url FROM item_links").fetchone()[0] == f"https://github.com/{NEW}/pull/9"
+        assert f'"{NEW}"' in conn.execute("SELECT extra FROM items WHERE ref = 'MB'").fetchone()[0]
+    finally:
+        conn.close()
+    assert c.post(f"{base}/github/rename", json={"from": OLD, "to": NEW}, headers=james).json() == {}   # once is enough
+    audit = c.get(f"{base}/audit", headers=james).json()["items"]
+    assert any(a["action"] == "github.repo_renamed" and a["target"] == NEW for a in audit)

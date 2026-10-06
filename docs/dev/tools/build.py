@@ -24,7 +24,7 @@ import markdown
 
 DEV = Path(__file__).resolve().parent.parent
 REPO = DEV.parent.parent
-GITHUB = "https://github.com/jamescalam/message-board/blob/main/"
+GITHUB = "https://github.com/pointman-ai/pointman/blob/main/"
 
 # name, title, emoji, one line, who it's for
 PAGES = [

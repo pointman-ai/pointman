@@ -26,7 +26,7 @@ NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 
 def repo() -> str:
     """The repo whose docs are published: this one, unless MB_DOCS_REPO names another."""
-    return env("DOCS_REPO") or "jamescalam/message-board"
+    return env("DOCS_REPO") or "pointman-ai/pointman"       # was jamescalam/message-board (thread 2318 [3596])
 
 
 def pages(conn, workspace_id: int = 1) -> list:
