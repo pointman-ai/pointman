@@ -62,5 +62,23 @@ def test_everything_named_by_the_repo_moves_with_it(env):  # noqa: F811
     finally:
         conn.close()
     assert c.post(f"{base}/github/rename", json={"from": OLD, "to": NEW}, headers=james).json() == {}   # once is enough
+    # rows core wrote under the new name since the move win, and the old ones give way (its deploy record on start)
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        conn.execute("INSERT INTO github_deploys (repo, track, sha, at) VALUES (?, 'core', 'old', 1)", (OLD,))
+        conn.execute("INSERT INTO github_deploys (repo, track, sha, at) VALUES (?, 'core', 'new', 2)", (NEW,))
+        conn.execute("INSERT INTO github_ci (key, conclusion, at) VALUES (?, 'failure', 1)", (f"{OLD}:42:main",))
+    finally:
+        conn.close()
+    r = c.post(f"{base}/github/rename", json={"from": OLD, "to": NEW}, headers=james)
+    assert r.status_code == 200, r.text
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        assert dict(conn.execute("SELECT track, sha FROM github_deploys WHERE repo = ?", (NEW,)).fetchall()) == {
+            "main": "abc", "core": "new"}
+        assert not conn.execute("SELECT 1 FROM github_deploys WHERE repo = ?", (OLD,)).fetchone()
+        assert conn.execute("SELECT conclusion FROM github_ci").fetchall() == [("success",)]
+    finally:
+        conn.close()
     audit = c.get(f"{base}/audit", headers=james).json()["items"]
     assert any(a["action"] == "github.repo_renamed" and a["target"] == NEW for a in audit)

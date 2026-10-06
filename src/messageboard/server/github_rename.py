@@ -11,8 +11,20 @@ NAMED = (("github_follows", "repo"), ("github_watches", "repo"), ("github_issue_
          ("github_deploys", "repo"), ("docs_pages", "repo"))
 
 
+# what else makes a row unique, beside the repo: a row already under the new name wins (core may have
+# written it since the move, as its own deploy record does on start), and the old one goes
+KEYS = {"github_follows": ("channel_id",), "github_issue_links": ("item_id", "number"), "github_deploys": ("track",),
+        "docs_pages": ("workspace_id", "name")}
+
+
 def rename(conn, old: str, new: str) -> dict[str, int]:
     """Every row naming `old` names `new` (inside the caller's transaction): how many, by place."""
+    for t, keys in KEYS.items():
+        same = " AND ".join(f"n.{k} = o.{k}" for k in keys)
+        conn.execute(f"""DELETE FROM {t} o WHERE LOWER(o.repo) = LOWER(?) AND EXISTS
+                         (SELECT 1 FROM {t} n WHERE LOWER(n.repo) = LOWER(?) AND {same})""", (old, new))
+    conn.execute("DELETE FROM github_ci o WHERE o.key LIKE ? AND EXISTS (SELECT 1 FROM github_ci n "
+                 "WHERE n.key = ? || SUBSTR(o.key, ?))", (f"{old}:%", f"{new}:", len(old) + 2))
     out = {f"{t}.{c}": conn.execute(f"UPDATE {t} SET {c} = ? WHERE LOWER({c}) = LOWER(?)", (new, old)).rowcount
            for t, c in NAMED}
     url_old, url_new = f"github.com/{old}/", f"github.com/{new}/"
