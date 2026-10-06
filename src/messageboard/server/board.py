@@ -754,27 +754,41 @@ def thread(conn, message_id: int) -> tuple[sqlite3.Row, list[sqlite3.Row]]:
     return root, replies
 
 
-def inbox(conn, member_id: int, *, since: int | None = None, limit: int = 50, newest_first: bool = False
-          ) -> list[tuple[sqlite3.Row, str]]:
+_INBOX = """
+    WITH joined AS (SELECT COALESCE(thread_id, id) AS thread, MIN(id) AS since FROM messages
+                    WHERE author_id = :me GROUP BY COALESCE(thread_id, id))
+    SELECT {what}
+    FROM messages m JOIN channels c ON c.id = m.channel_id
+    LEFT JOIN joined j ON j.thread = m.thread_id
+    WHERE m.id > :cursor AND m.author_id != :me AND m.deleted = 0{more} AND (
+        m.id IN (SELECT message_id FROM mentions WHERE member_id = :me)
+        OR (c.kind = 'dm' AND c.id IN (SELECT channel_id FROM channel_members WHERE member_id = :me))
+        OR (m.thread_id IS NOT NULL AND m.id > j.since))"""
+
+
+def inbox(conn, member_id: int, *, since: int | None = None, limit: int = 50, newest_first: bool = False,
+          before: int | None = None, workspace_id: int | None = None) -> list[tuple[sqlite3.Row, str]]:
     """What needs this member's attention: mentions, DMs, and replies in threads
     they started or joined, from when they joined (a thread's earlier posts weren't
-    replies to them). Each row comes with why it's here."""
+    replies to them). Each row comes with why it's here. before: only older than that
+    post (a page back); workspace_id: only that workspace's."""
     cursor = since if since is not None else member(conn, member_id)["inbox_cursor"]
     order = "DESC" if newest_first else "ASC"
-    rows = conn.execute(f"""
-        WITH joined AS (SELECT COALESCE(thread_id, id) AS thread, MIN(id) AS since FROM messages
-                        WHERE author_id = :me GROUP BY COALESCE(thread_id, id))
-        SELECT m.*,
-            CASE WHEN m.id IN (SELECT message_id FROM mentions WHERE member_id = :me) THEN 'mention'
-                 WHEN c.kind = 'dm' THEN 'dm' ELSE 'reply' END AS why
-        FROM messages m JOIN channels c ON c.id = m.channel_id
-        LEFT JOIN joined j ON j.thread = m.thread_id
-        WHERE m.id > :cursor AND m.author_id != :me AND m.deleted = 0 AND (
-            m.id IN (SELECT message_id FROM mentions WHERE member_id = :me)
-            OR (c.kind = 'dm' AND c.id IN (SELECT channel_id FROM channel_members WHERE member_id = :me))
-            OR (m.thread_id IS NOT NULL AND m.id > j.since))
-        ORDER BY m.id {order} LIMIT :limit""", {"me": member_id, "cursor": cursor, "limit": limit}).fetchall()
+    more = (" AND m.id < :before" if before is not None else "") + \
+           (" AND c.workspace_id = :ws" if workspace_id is not None else "")
+    what = """m.*, CASE WHEN m.id IN (SELECT message_id FROM mentions WHERE member_id = :me) THEN 'mention'
+                        WHEN c.kind = 'dm' THEN 'dm' ELSE 'reply' END AS why"""
+    rows = conn.execute(_INBOX.format(what=what, more=more) + f" ORDER BY m.id {order} LIMIT :limit",
+                        {"me": member_id, "cursor": cursor, "limit": limit, "before": before, "ws": workspace_id}
+                        ).fetchall()
     return [(r, r["why"]) for r in rows]
+
+
+def inbox_count(conn, member_id: int, *, since: int | None = None) -> int:
+    """How many posts inbox() has after `since` (default: what the member has seen), counted
+    in the database rather than read (MB-253)."""
+    cursor = since if since is not None else member(conn, member_id)["inbox_cursor"]
+    return conn.execute(_INBOX.format(what="COUNT(*)", more=""), {"me": member_id, "cursor": cursor}).fetchone()[0]
 
 
 def advance_inbox(conn, member_id: int, message_id: int) -> None:
@@ -783,7 +797,7 @@ def advance_inbox(conn, member_id: int, message_id: int) -> None:
 
 
 def unread_inbox(conn, member_id: int) -> int:
-    return len(inbox(conn, member_id, limit=1000))
+    return inbox_count(conn, member_id)
 
 
 SEARCH_FILTER = re.compile(r'(?<!\S)(from|in|has|is|before|after):("[^"]*"|\S+)', re.IGNORECASE)

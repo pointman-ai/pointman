@@ -217,6 +217,28 @@ def test_decisions_inbox_needs_you_and_read(env):
     assert c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/read", json={}, headers=james).status_code == 204
 
 
+def test_the_inbox_pages_newest_first_and_counts_unread(env):
+    """MB-253: the inbox reads one page at a time (newest first, `next` going back) and counts unread
+    in the database, so every post is counted, not only those it read."""
+    c, james, scene = env["client"], env["james"], env["scene"]
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
+                   if ch["name"] == "general")
+    t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Paging", "text": "go"},
+               headers=james).json()
+    ids = [c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": f"reply {i}"}, headers=scene).json()["id"]
+           for i in range(5)]
+    got, after = [], None
+    while True:
+        page = c.get("/v1/workspaces/ws_1/inbox", params={"limit": 2, **({"after": after} if after else {})},
+                     headers=james).json()
+        assert page["unread"] == 5 and len(page["items"]) <= 2
+        got += [i["post"]["id"] for i in page["items"]]
+        after = page["next"]
+        if not after:
+            break
+    assert got == ids[::-1]
+
+
 def test_the_audit_keeps_what_was_edited_and_deleted(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()

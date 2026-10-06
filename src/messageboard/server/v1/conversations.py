@@ -606,11 +606,11 @@ def list_inbox(after: str | None = None, limit: int = Query(50, ge=1, le=200), w
     """What's for you, newest first: mentions, DMs, and replies in threads you're in, each saying
     whether it's newer than what you've seen, with its thread's title; and how many are unread."""
     before = decode("post", after) if after else None
-    everything = board.inbox(c, p.member_id, since=0, limit=1000, newest_first=True)
+    # only the page, read in the workspace: reading every inbox post to keep 50 cost ~0.5 s (MB-253)
+    items = board.inbox(c, p.member_id, since=0, limit=limit + 1, newest_first=True, before=before,
+                        workspace_id=w.id)
     seen = board.member(c, p.member_id)["inbox_cursor"]
-    unread = sum(1 for r, _ in everything if r["id"] > seen)
-    chans = {r["id"] for r in c.execute("SELECT id FROM channels WHERE workspace_id = ?", (w.id,))}
-    items = [(r, why) for r, why in everything if r["channel_id"] in chans and (before is None or r["id"] < before)]
+    unread = board.inbox_count(c, p.member_id, since=seen)      # (every workspace's, as before)
     more = len(items) > limit
     items = items[:limit]
     roots = list({r["thread_id"] or r["id"] for r, _ in items})
