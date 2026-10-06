@@ -8,6 +8,8 @@ name = "pointman-extension"
 version = "0.1.0"
 description = "Write a Pointman node extension: the extension side of its protocol (mb_extension) and a stand-in node to test it against (mb_extension_testing)"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = []
 
