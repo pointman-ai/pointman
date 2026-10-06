@@ -32,6 +32,20 @@ def pytest_report_header(config):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_services(monkeypatch):
+    """No test installs, removes or restarts this machine's real background jobs: on 2026-10-06 a test
+    of `pointman init` ran launchd.install for real and moved the Mac's running node onto a worktree.
+    A test that wants one patches it with its own fake."""
+    from messageboard import launchd
+
+    def refuse(*a, **k):
+        raise AssertionError("a test tried to change this machine's launchd jobs: patch launchd in the test")
+
+    monkeypatch.setattr(launchd, "install", refuse)
+    monkeypatch.setattr(launchd, "uninstall", refuse)
+
+
+@pytest.fixture(autouse=True)
 def _drop_test_databases():
     """A test's boards' databases go when it ends (they'd fill the disk: ~8 MB each)."""
     yield
