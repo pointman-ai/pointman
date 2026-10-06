@@ -92,8 +92,11 @@ def read_token(handle: str) -> str | None:
 # integrations, health, machine but its fingerprint, token, pair, and secrets but `run`: adding or removing
 # one is a person's) and core's own server commands (core, serve, backup, db, storage, setup-local,
 # launchd). Those still ask, as any command does.
+# The top level's `run`, `restart` and `agents` too (gtm, 2850 [3480]); not `init` (it installs a service),
+# nor `add`, `upgrade`, `remove` and `list`, which with `--node` (or a repo new to the catalogue) act as
+# the owner: their `node …` forms only ever use the node's own token.
 CLI_COMMANDS = ("post", "push", "sync", "projects", "secrets run", "vault run", "mcp", "channel", "node",
-                "machine fingerprint",
+                "machine fingerprint", "run", "restart", "agents",
                 # their old names (`agent` only for these: `agent <name> add` acts as the person)
                 "status", "wake", "agent run", "agent init", "agent retry", "ext")
 CLI_TOOLS = tuple(f"Bash({cli} {c}:*)" for cli in ("pointman", "mb") for c in CLI_COMMANDS)
