@@ -423,9 +423,11 @@ struct ThreadView: View {
     private func load() async {
         guard let api = model.api else { return }
         do {
+            let knownBefore = posts.last?.id   // what came after it while core answered stays (your post, say)
             let t = try await api.forumThread(threadId)
             let opening = readUpTo == 0        // before this load marks it read
-            var page = ThreadPages.merged(.init(posts: posts, earlier: earlier), newest: .init(posts: t.posts, earlier: t.earlier))
+            var page = ThreadPages.merged(.init(posts: posts, earlier: earlier), newest: .init(posts: t.posts, earlier: t.earlier),
+                                          knownBefore: knownBefore)
             page = try await api.reachBack(in: t.thread, page, focus: focus, unread: opening ? t.thread.unread : 0,
                                            me: model.me?.id, whole: lead != nil)
             if opening {

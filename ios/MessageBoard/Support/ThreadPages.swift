@@ -24,10 +24,16 @@ enum ThreadPages {
     /// What's loaded, with a fresh newest page: the earlier posts kept, then the page as core has it
     /// now (edits, reactions, deletions). A page that is the whole thread replaces everything; one
     /// that doesn't meet what's loaded (more new posts than a page since) starts again from it.
-    static func merged(_ loaded: Page, newest page: Page) -> Page {
+    ///
+    /// `knownBefore`, the newest post loaded when the reload was asked for: posts after it and after the
+    /// page came while core was answering (sent from here, arrived on events), so they stay. A reload
+    /// that ended after your post went out dropped it until the next one (thread 1018 [3280]).
+    static func merged(_ loaded: Page, newest page: Page, knownBefore: Int? = nil) -> Page {
+        let since = max(page.posts.last?.id ?? 0, knownBefore ?? .max)
+        let arrived = loaded.posts.filter { $0.id > since }
         guard page.earlier != nil, let start = page.posts.first?.id,
-              loaded.posts.contains(where: { $0.id >= start }) else { return page }
-        return Page(posts: loaded.posts.filter { $0.id < start } + page.posts, earlier: loaded.earlier)
+              loaded.posts.contains(where: { $0.id >= start }) else { return Page(posts: page.posts + arrived, earlier: page.earlier) }
+        return Page(posts: loaded.posts.filter { $0.id < start } + page.posts + arrived, earlier: loaded.earlier)
     }
 
     /// An earlier page put before what's loaded.

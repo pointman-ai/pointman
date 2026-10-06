@@ -17,6 +17,21 @@ final class ThreadPagesTests: XCTestCase {
         ThreadPages.Page(posts: posts(ids), earlier: earlier ? "post_\(ids.lowerBound)" : nil)
     }
 
+    func testAPostSentWhileAReloadWasOutStays() {
+        // 322 was sent and shown while a reload asked when 321 was newest; core answered before it went out
+        let loaded = ThreadPages.Page(posts: posts(271...322), earlier: "post_271")
+        let merged = ThreadPages.merged(loaded, newest: page(272...321), knownBefore: 321)
+        XCTAssertEqual(merged.posts.map(\.id), Array(271...322))
+        // a short thread too
+        let short = ThreadPages.merged(.init(posts: posts(1...13), earlier: nil), newest: page(1...12, earlier: false),
+                                       knownBefore: 12)
+        XCTAssertEqual(short.posts.map(\.id), Array(1...13))
+        // but a post deleted before the reload (in what was loaded then) goes
+        let deleted = ThreadPages.merged(.init(posts: posts(1...13), earlier: nil), newest: page(1...12, earlier: false),
+                                         knownBefore: 13)
+        XCTAssertEqual(deleted.posts.map(\.id), Array(1...12))
+    }
+
     func testAShortThreadIsWholeFromTheStart() {
         let opened = ThreadPages.merged(.init(posts: [], earlier: nil), newest: page(1...12, earlier: false))
         XCTAssertEqual(opened.posts.map(\.id), Array(1...12))
