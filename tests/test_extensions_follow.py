@@ -17,7 +17,7 @@ from .test_extensions import MINIMAL
 
 
 GOOD = """
-    from mb_extension import Extension
+    from pointman_extension import Extension
     ext = Extension()
     ext.run()
     """

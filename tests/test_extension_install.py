@@ -58,7 +58,7 @@ def test_install_and_remove_from_the_apps(env, tmp_path, monkeypatch):  # noqa: 
     assert r.status_code == 200 and r.headers["x-mb-version"] == "0.1.0"
     assert hashlib.sha256(r.content).hexdigest() == r.headers["x-mb-sha256"]
     names = tarfile.open(fileobj=io.BytesIO(r.content)).getnames()
-    assert "extension.toml" in names and "mb_blender/__main__.py" in names
+    assert "extension.toml" in names and "pointman_blender/__main__.py" in names
     assert not any("__pycache__" in n for n in names)
     assert c.get("/v1/extensions/blender/package", headers=mac).headers["x-mb-sha256"] == r.headers["x-mb-sha256"]
 
@@ -270,7 +270,7 @@ def test_node_add_and_upgrade_from_cores_package(cli_node, tmp_path, capsys):
     out = capsys.readouterr().out
     assert f"Blender 0.1.0 added on studio, in {tmp_path / 'installed' / 'blender' / '0.1.0'}" in out
     assert "blender is now in extensions in" in out and "the node starts it within 10 s" in out
-    assert (tmp_path / "installed" / "blender" / "0.1.0" / "mb_blender" / "__main__.py").exists()
+    assert (tmp_path / "installed" / "blender" / "0.1.0" / "pointman_blender" / "__main__.py").exists()
     assert not (tmp_path / "sources").exists()                    # unpacked where it runs, no copy
     assert wanted(cli_node_cfg(), tmp_path / "state") == ["blender"]
 

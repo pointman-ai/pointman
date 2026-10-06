@@ -1,4 +1,4 @@
-"""An `mcp` extension (mb_mcp_remote, Spacesheep's shape) against a stand-in OAuth MCP server: signing
+"""An `mcp` extension (pointman_mcp_remote, Spacesheep's shape) against a stand-in OAuth MCP server: signing
 in with PKCE through a callback, tokens kept by the node, calls for one person, and refreshing."""
 
 import textwrap
@@ -20,7 +20,7 @@ CALLBACK = "https://board.example/oauth/callback"
 def make_extension(tmp_path: Path, url: str) -> Path:
     root = tmp_path / "pkg"
     (root / "mb_remote_test").mkdir(parents=True)
-    (root / "mb_remote_test" / "__main__.py").write_text("from mb_mcp_remote import main\nmain()\n")
+    (root / "mb_remote_test" / "__main__.py").write_text("from pointman_mcp_remote import main\nmain()\n")
     (root / "extension.toml").write_text(textwrap.dedent(f"""
         [extension]
         id = "sheep"

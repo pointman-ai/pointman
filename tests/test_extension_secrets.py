@@ -58,7 +58,7 @@ def node(tmp_path):
     (pkg / "accounts").mkdir(parents=True)
     (pkg / "extension.toml").write_text(MINIMAL.replace("demo", "accounts") + SECRETS)
     (pkg / "accounts" / "__main__.py").write_text(textwrap.dedent("""
-        from mb_extension import Extension
+        from pointman_extension import Extension
         ext = Extension()
 
         @ext.command("accounts.go")

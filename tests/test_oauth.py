@@ -30,7 +30,7 @@ from .test_v1 import app_token
 def extension(root: Path, url: str) -> Path:
     pkg = root / "sheep"
     (pkg / "mb_sheep").mkdir(parents=True)
-    (pkg / "mb_sheep" / "__main__.py").write_text("from mb_mcp_remote import main\nmain()\n")
+    (pkg / "mb_sheep" / "__main__.py").write_text("from pointman_mcp_remote import main\nmain()\n")
     (pkg / "extension.toml").write_text(textwrap.dedent(f"""
         [extension]
         id = "sheep"

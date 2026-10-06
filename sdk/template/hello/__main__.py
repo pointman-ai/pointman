@@ -1,7 +1,7 @@
 """The extension's process: the node starts it with `python -m hello` and talks to it over stdin and
-stdout (mb_extension handles that). Log with ext.log(...): stdout is the node's."""
+stdout (pointman_extension handles that). Log with ext.log(...): stdout is the node's."""
 
-from mb_extension import Extension
+from pointman_extension import Extension
 
 ext = Extension()
 

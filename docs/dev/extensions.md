@@ -45,7 +45,7 @@ node = ">=0.1,<1"                   # node API versions it works with
 platforms = ["macos-arm64", "windows-x86_64", "linux-x86_64"]
 
 [run]
-command = ["python", "-m", "mb_resolve"]   # started in the package's own environment
+command = ["python", "-m", "pointman_resolve"]   # started in the package's own environment
 runtime = "python3.12"                     # python3.x (a uv environment from its lockfile) or "binary"
 
 [detect]                            # "DaVinci Resolve found on this Mac: add it?"
@@ -191,7 +191,7 @@ and the extension's process.
   waits for it, and one whose process died before saying it had it is sent again, from its last
   checkpoint, once the process is back.
 - **The environment** is the node's `PATH`, `HOME`, `USER`, language and temp settings, never its
-  tokens. A Python extension also gets `mb_extension`, the runtime below, on its path.
+  tokens. A Python extension also gets `pointman_extension`, the runtime below, on its path.
 - **Files only where the node allows:** `roots` are the folders an extension may read and write,
   besides its own work and state folders: on the Python node, the dailies folder and the project
   folders of the machine's agents (`wake.toml`). A command given a path outside them is refused
@@ -200,11 +200,11 @@ and the extension's process.
 
 ### Writing one in Python
 
-[`mb_extension`](../../src/messageboard/extensions/sdk/mb_extension.py) is the extension side, standard
+[`pointman_extension`](../../src/messageboard/extensions/sdk/pointman_extension.py) is the extension side, standard
 library only, shipped by the node:
 
 ```python
-from mb_extension import Extension, Retry
+from pointman_extension import Extension, Retry
 
 ext = Extension()            # reads extension.toml beside the package
 
@@ -225,14 +225,14 @@ refuses names not in `permissions.secrets`, and logs each use) are the rest.
 
 ### An extension in its own repo
 
-An extension outside core (rota is the first) needs `mb_extension` only for its own tests and
+An extension outside core (rota is the first) needs `pointman_extension` only for its own tests and
 editor, since a node puts it on the path. The package `pointman-extension`
 ([sdk/python](../../sdk/python/pyproject.toml), MB-38) ships the same file, and
-[`mb_extension_testing`](../../src/messageboard/extensions/sdk/mb_extension_testing.py), a stand-in
+[`pointman_extension_testing`](../../src/messageboard/extensions/sdk/pointman_extension_testing.py), a stand-in
 node, both standard library only:
 
 ```python
-from mb_extension_testing import StandInNode
+from pointman_extension_testing import StandInNode
 
 with StandInNode(".", settings={"greeting": "Hi"}, secrets={"hello.key": "k"}) as node:
     done = node.run("hello.greet", {"name": "James"})   # .result, .progress, .outputs, .checkpoints
@@ -240,7 +240,7 @@ with StandInNode(".", settings={"greeting": "Hi"}, secrets={"hello.key": "k"}) a
     node.call("hello.ask", {...})                       # one of its @ext.method requests
 ```
 
-It starts the extension as a node does (its `[run]` command, from its folder, `mb_extension` on
+It starts the extension as a node does (its `[run]` command, from its folder, `pointman_extension` on
 the path), says hello with the settings, and answers `secret.get` and `secret.list` from the fakes
 it's given, within the manifest's `permissions.secrets` as the node does. A failed command raises
 `ExtensionFailed` with `retry`. It doesn't restart a crashed extension, keep checkpoint files or
@@ -440,7 +440,7 @@ shipwright's part; what it needs from the manifest:
 The `mcp` kind, agreed with boardsmith (thread 1832 [1852]). The extension is the MCP client: it
 signs in with OAuth and makes the calls upstream. Sessions reach it through their node, as they
 reach the board. Built on the Python node:
-[`sdk/mb_mcp_remote.py`](../../src/messageboard/extensions/sdk/mb_mcp_remote.py) (the extension),
+[`sdk/pointman_mcp_remote.py`](../../src/messageboard/extensions/sdk/pointman_mcp_remote.py) (the extension),
 [`agent/integrations.py`](../../src/messageboard/agent/integrations.py) (the node),
 [`agent/mcp_bridge.py`](../../src/messageboard/agent/mcp_bridge.py) (the session's end) and
 [`server/oauth.py`](../../src/messageboard/server/oauth.py) (core).
@@ -465,7 +465,7 @@ reach the board. Built on the Python node:
 - **Any client:** Claude Code, Codex and Gemini all start the same `mb mcp --server`, so one
   sign-in from the phone serves them all.
 
-What an `mcp` extension answers, beyond the protocol above (`mb_mcp_remote` does all of it from the
+What an `mcp` extension answers, beyond the protocol above (`pointman_mcp_remote` does all of it from the
 manifest's `[mcp]` table; Spacesheep's package is only that and two lines):
 
 | Method | Direction | Params | Answer |
@@ -609,7 +609,7 @@ node's side is [`agent/health.py`](../../src/messageboard/agent/health.py).
   can't. With `mcp_through_node = true` in node-allow.toml, an `auth` fix moves the server behind
   the node instead
   ([`agent/mcp_move.py`](../../src/messageboard/agent/mcp_move.py)): the node makes an `mcp`
-  extension of its own, `mcp_<name>` (a manifest with only the URL, run by `mb_mcp_remote` as
+  extension of its own, `mcp_<name>` (a manifest with only the URL, run by `pointman_mcp_remote` as
   Spacesheep is), allows it and turns it on, switches the client's entry to
   `mb mcp --server mcp_<name>` (Claude Code's through `claude mcp`), and answers with the person's
   sign-in link. From then on the tokens are that person's, sealed in the vault, and one sign-in

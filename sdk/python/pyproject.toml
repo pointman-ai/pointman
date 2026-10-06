@@ -6,7 +6,7 @@
 [project]
 name = "pointman-extension"
 version = "0.1.0"
-description = "Write a Pointman node extension: the extension side of its protocol (mb_extension) and a stand-in node to test it against (mb_extension_testing)"
+description = "Write a Pointman node extension: the extension side of its protocol (pointman_extension) and a stand-in node to test it against (pointman_extension_testing)"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -21,5 +21,8 @@ build-backend = "hatchling.build"
 bypass-selection = true
 
 [tool.hatch.build.targets.wheel.force-include]
+"../../src/messageboard/extensions/sdk/pointman_extension.py" = "pointman_extension.py"
+"../../src/messageboard/extensions/sdk/pointman_extension_testing.py" = "pointman_extension_testing.py"
+# the old names (thread 2255 [3561]), for one release
 "../../src/messageboard/extensions/sdk/mb_extension.py" = "mb_extension.py"
 "../../src/messageboard/extensions/sdk/mb_extension_testing.py" = "mb_extension_testing.py"

@@ -2,7 +2,7 @@
 
 Claude Code, Codex and Gemini sign their remote servers in on the machine: the provider sends the
 browser back to that machine's localhost, so a phone can't. Moved, the server becomes an `mcp`
-extension of its own (`mcp_<name>`: a manifest with only its URL, run by `mb_mcp_remote`, as
+extension of its own (`mcp_<name>`: a manifest with only its URL, run by `pointman_mcp_remote`, as
 Spacesheep is), and the client's entry says `mb mcp --server mcp_<name>`. Its tokens are then the
 person's, sealed in the vault, and one sign-in from the apps serves every client on the machine.
 
@@ -26,7 +26,7 @@ from .health import FixError, _tilde, _write
 from .health import _run as run_cli
 
 VERSION = "0.1.0"
-PACKAGE = "mb_moved_mcp"
+PACKAGE = "pointman_moved_mcp"
 
 
 def through_node() -> bool:
@@ -62,11 +62,11 @@ def moved(state_dir: Path) -> dict:
 
 
 def make_extension(extensions_dir: str | Path, eid: str, name: str, url: str) -> Path:
-    """The extension for one server: a manifest with its URL, and a package that runs mb_mcp_remote."""
+    """The extension for one server: a manifest with its URL, and a package that runs pointman_mcp_remote."""
     root = Path(extensions_dir).expanduser() / eid / VERSION
     (root / PACKAGE).mkdir(parents=True, exist_ok=True)
     (root / PACKAGE / "__init__.py").write_text("", encoding="utf-8")
-    (root / PACKAGE / "__main__.py").write_text("from mb_mcp_remote import main\n\nmain()\n", encoding="utf-8")
+    (root / PACKAGE / "__main__.py").write_text("from pointman_mcp_remote import main\n\nmain()\n", encoding="utf-8")
     (root / "extension.toml").write_text(
         "# Made by the node (MB-49): a client's own MCP server, signed in from the apps through the node.\n"
         "# `pointman node remove " + eid + "` puts the client's entry back.\n\n"
@@ -93,7 +93,7 @@ def make_extension(extensions_dir: str | Path, eid: str, name: str, url: str) ->
 
 
 def movable(server: dict | None) -> bool:
-    """A remote server over Streamable HTTP (mb_mcp_remote's transport; not the older SSE)."""
+    """A remote server over Streamable HTTP (pointman_mcp_remote's transport; not the older SSE)."""
     url = str((server or {}).get("url") or (server or {}).get("httpUrl") or "")
     return url.startswith(("https://", "http://")) and (server or {}).get("type") != "sse"
 

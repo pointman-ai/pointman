@@ -1,5 +1,5 @@
 """The extension SDK as a package of its own (MB-38): the stand-in node an extension in its own repo
-tests against (mb_extension_testing), driving a small extension the way a node does, and the wheel
+tests against (pointman_extension_testing), driving a small extension the way a node does, and the wheel
 shipping the very files a node puts on an extension's path."""
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import pytest
 SDK = Path(__file__).resolve().parents[1] / "src" / "messageboard" / "extensions" / "sdk"
 sys.path.insert(0, str(SDK))
 
-from mb_extension_testing import ExtensionFailed, StandInNode  # noqa: E402
+from pointman_extension_testing import ExtensionFailed, StandInNode  # noqa: E402
 
 MANIFEST = """
 [extension]
@@ -45,7 +45,7 @@ params = {type = "object"}
 """
 
 MAIN = """
-from mb_extension import Extension, Retry
+from pointman_extension import Extension, Retry
 
 ext = Extension()
 
@@ -136,7 +136,7 @@ def test_the_wheel_ships_the_files_a_node_uses(tmp_path):
                    check=True, capture_output=True)
     wheel = next(tmp_path.glob("pointman_extension-*.whl"))
     with zipfile.ZipFile(wheel) as z:
-        for name in ("mb_extension.py", "mb_extension_testing.py"):
+        for name in ("pointman_extension.py", "pointman_extension_testing.py"):
             assert z.read(name) == (SDK / name).read_bytes()
 
 

@@ -40,7 +40,7 @@ def make_extension(root: Path) -> Path:
     (pkg / "extension.toml").write_text(MINIMAL.replace("demo", "accounts") + SESSIONS)
     (pkg / "accounts" / "__main__.py").write_text(textwrap.dedent("""
         import json, os
-        from mb_extension import Extension
+        from pointman_extension import Extension
 
         ext = Extension()
 

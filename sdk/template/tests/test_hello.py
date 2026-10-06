@@ -1,10 +1,10 @@
-"""The extension against a stand-in node (pointman-extension's mb_extension_testing), started the way a
+"""The extension against a stand-in node (pointman-extension's pointman_extension_testing), started the way a
 node starts it."""
 
 from pathlib import Path
 
 import pytest
-from mb_extension_testing import ExtensionFailed, StandInNode
+from pointman_extension_testing import ExtensionFailed, StandInNode
 
 ROOT = Path(__file__).resolve().parents[1]
 

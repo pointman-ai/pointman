@@ -63,7 +63,7 @@ def jobs(tmp_path):
     pkg = tmp_path / "installed" / "accounts"
     (pkg / "accounts").mkdir(parents=True)
     (pkg / "extension.toml").write_text(MINIMAL.replace("demo", "accounts") + FORM)
-    (pkg / "accounts" / "__main__.py").write_text("from mb_extension import Extension\nExtension().run()\n")
+    (pkg / "accounts" / "__main__.py").write_text("from pointman_extension import Extension\nExtension().run()\n")
     core = Core([])
     cfg = AgentConfig(server="http://x", token="t", root=tmp_path, name="studio", extensions=["accounts"],
                       extensions_dir=str(tmp_path / "installed"))

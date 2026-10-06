@@ -191,7 +191,7 @@ description = "Counts."
 
 DEMO_MAIN = '''
 import os, threading
-from mb_extension import Extension
+from pointman_extension import Extension
 ext = Extension()
 ticks = [0]
 

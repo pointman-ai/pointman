@@ -11,7 +11,7 @@ node = ">=0.1,<1"
 platforms = ["macos-arm64", "macos-x86_64"]
 
 [run]
-command = ["python", "-m", "mb_resolve"]
+command = ["python", "-m", "pointman_resolve"]
 runtime = "python3.12"
 
 [detect]

@@ -1,4 +1,4 @@
-"""The Blender extension's process: `python -m mb_blender`, started and spoken to by the node.
+"""The Blender extension's process: `python -m pointman_blender`, started and spoken to by the node.
 
 - blender.render: a .blend's frames in the background, keeping frames already rendered, with
   progress (frames, seconds a frame, ETA, device) and checkpoints, so it resumes after a stop.
@@ -19,7 +19,10 @@ import time
 from collections import deque
 from pathlib import Path
 
-from mb_extension import Cancelled, Extension, Retry
+try:
+    from pointman_extension import Cancelled, Extension, Retry
+except ImportError:                 # a node from before the rename (thread 2255 [3561])
+    from mb_extension import Cancelled, Extension, Retry  # type: ignore[no-redef]
 
 ext = Extension()
 HERE = Path(__file__).resolve().parent

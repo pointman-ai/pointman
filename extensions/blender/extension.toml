@@ -11,7 +11,7 @@ node = ">=0.1,<1"
 platforms = ["macos-arm64", "linux-x86_64", "windows-x86_64"]
 
 [run]
-command = ["python", "-m", "mb_blender"]
+command = ["python", "-m", "pointman_blender"]
 runtime = "python3.12"
 
 [detect]
