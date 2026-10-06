@@ -63,6 +63,10 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
                 continue
             handle, thread, state = str(s["handle"])[:64], int(s["thread"]), str(s.get("state") or "missing")[:16]
             was = before.get((handle, thread))
+            if was and was[0] == "stopping" and state == "idle":
+                # core has asked the node to stop it: an idle report from before the node got there doesn't
+                # undo that, or the next sweep stops it again (MB-244, found by binpack's run)
+                state = "stopping"
             since = s.get("state_since") if isinstance(s.get("state_since"), (int, float)) else \
                 (was[1] if was and was[0] == state and was[1] else t)
             conn.execute("""INSERT INTO resident_sessions (machine, handle, thread, state, session_id, since,

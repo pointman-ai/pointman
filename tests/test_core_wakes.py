@@ -127,7 +127,8 @@ def test_core_wakes_a_resident_agent_through_its_node(core):
         core["agents"][0]["idle_minutes"] = 30
         c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene one more", "thread_id": post["id"]})
         cmd = command(ws)
-        assert cmd["kind"] == "agent.wake" and cmd["params"]["session"] == {"id": p["session"]["id"], "how": "resume"}
+        assert cmd["kind"] == "agent.wake" and cmd["params"]["session"] == {"id": p["session"]["id"], "how": "resume"}, \
+            queue(core, cmd)
 
 
 def test_without_a_node_taking_wakes_the_python_waker_keeps_them(core):
@@ -202,3 +203,27 @@ def test_a_reseal_never_replaces_a_seal_already_there(tmp_path, monkeypatch):
     assert vault.add_seals(conn, sid, {"studio": "forged", "laptop": "new"}) == ["laptop", "studio"]
     assert dict(conn.execute("SELECT machine, sealed FROM secret_seals").fetchall()) == \
         {"studio": "the real one", "laptop": "new"}
+
+
+def test_an_idle_report_doesnt_undo_a_stop(tmp_path, monkeypatch):
+    """MB-244 (binpack's run, thread 2255 [3647]): core put an idle session away (state 'stopping'), then
+    the node's next report, sent before it got the stop, still said 'idle'. That mustn't make it idle again,
+    or the next sweep stops it a second time."""
+    from messageboard.server import db
+
+    monkeypatch.setenv("MB_STORAGE", "local")
+    create_app(tmp_path)
+    conn = db.connect(tmp_path / "board.db")
+    try:
+        session = {"handle": "scene", "thread": 7, "state": "idle", "session_id": "S1", "state_since": 0}
+        waking.report(conn, "studio", [session])
+        agents = {"scene": {**AGENT, "idle_minutes": 0}}
+        assert [h for h, _ in waking.put_away(conn, agents)] == ["scene"]
+        waking.report(conn, "studio", [session])                     # sent before the node got the stop
+        assert conn.execute("SELECT state FROM resident_sessions").fetchone()[0] == "stopping"
+        assert waking.put_away(conn, agents) == []                    # not stopped twice
+        waking.report(conn, "studio", [{**session, "state": "working"}])      # it's working again: that counts
+        assert conn.execute("SELECT state FROM resident_sessions").fetchone()[0] == "working"
+        assert [r[0] for r in conn.execute("SELECT kind FROM requests")] == ["agent.stop"]
+    finally:
+        conn.close()
