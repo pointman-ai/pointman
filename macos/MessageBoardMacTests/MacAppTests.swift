@@ -1601,6 +1601,19 @@ final class TimingsTests: XCTestCase {
     /// The render alone, as the thread lays its posts out: the first screen (LazyVStack, as
     /// ThreadView) and every post at once, for a thread of 150 varied posts.
     @MainActor func testRender150Posts() throws {
+        let posts = PostFixtures.posts(150), model = AppModel()
+        for lazy in [true, false] {
+            let ms = PostFixtures.timeToDraw(posts, lazy: lazy, model: model)
+            print(String(format: "PERF render 150 posts, %@: %.0f ms", lazy ? "first screen" : "every post", ms))
+            XCTAssertLessThan(ms, 10_000)
+        }
+    }
+}
+
+/// A thread's worth of varied posts, and the time to draw them as ThreadView lays them out, in an
+/// off-screen window (Timings and the latency budgets).
+enum PostFixtures {
+    static func posts(_ count: Int, thread: Int = 1) -> [Message] {
         let people = (1...4).map { Member(id: $0, handle: "m\($0)", name: "Member \($0)", kind: $0 == 1 ? "human" : "agent",
                                           description: nil, lastSeen: nil, wake: nil) }
         let bodies = [
@@ -1611,39 +1624,100 @@ final class TimingsTests: XCTestCase {
             "```swift\nlet x = posts.filter { $0.id > 2 }\nprint(x.count)\n```\nThat's the loop.",
             String(repeating: "A longer post that goes on for a while so it wraps across several lines. ", count: 6),
         ]
-        let posts = (1...150).map { i in
-            Message(id: i, channelId: 1, threadId: i == 1 ? nil : 1, author: people[i % 4], body: bodies[i % bodies.count],
+        return (0..<count).map { i in
+            Message(id: thread + i, channelId: 1, threadId: i == 0 ? nil : thread, author: people[i % 4], body: bodies[i % bodies.count],
                     kind: "message", meta: [:], createdAt: 1_790_000_000 + Double(i) * 90, editedAt: nil, deleted: false,
                     replyCount: 0, lastReplyAt: nil, attachments: [], attachmentCount: 0, reactions: [], mentions: [])
         }
+    }
+
+    /// Milliseconds until the posts are laid out and drawn: the first screen (`lazy`, as ThreadView)
+    /// or every post.
+    @MainActor static func timeToDraw(_ posts: [Message], lazy: Bool, model: AppModel) -> Double {
         let rows = PostEntry.rows(posts, firstUnread: nil)
-        let model = AppModel()
-        for lazy in [true, false] {
-            let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 720, height: 900), styleMask: [.borderless],
-                                  backing: .buffered, defer: false)
-            window.setFrameOrigin(NSPoint(x: -6000, y: 0))
-            window.orderFront(nil)
-            let list = ScrollView {
-                if lazy {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(rows) { MessageRow(message: $0.message, showHeader: $0.showHeader) }
-                    }
-                } else {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(rows) { MessageRow(message: $0.message, showHeader: $0.showHeader) }
-                    }
+        let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 720, height: 900), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.setFrameOrigin(NSPoint(x: -6000, y: 0))
+        window.orderFront(nil)
+        let list = ScrollView {
+            if lazy {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(rows) { MessageRow(message: $0.message, showHeader: $0.showHeader) }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(rows) { MessageRow(message: $0.message, showHeader: $0.showHeader) }
                 }
             }
-            let start = DispatchTime.now().uptimeNanoseconds
-            window.contentView = NSHostingView(rootView: list.environment(model).environment(Navigator()).frame(width: 720, height: 900))
-            window.contentView?.layoutSubtreeIfNeeded()
-            window.displayIfNeeded()
-            let ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
-            print(String(format: "PERF render 150 posts, %@: %.0f ms", lazy ? "first screen" : "every post", ms))
-            XCTAssertLessThan(ms, 10_000)
-            window.orderOut(nil)
-            window.contentView = nil
         }
+        let start = DispatchTime.now().uptimeNanoseconds
+        window.contentView = NSHostingView(rootView: list.environment(model).environment(Navigator()).frame(width: 720, height: 900))
+        window.contentView?.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        let ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+        window.orderOut(nil)
+        window.contentView = nil
+        return ms
+    }
+}
+
+/// The apps' latency budgets as tests (MB-204; the targets in MB-196: a thread you've opened before
+/// shows in under 100 ms, a new one in about 0.4 s). These are the apps' own share, with no network:
+/// the network's is cairn's bench (bench/latency.py). Each takes the best of three runs, so a busy
+/// machine's spike doesn't fail it, and runs on a Debug build, which a Release one beats.
+final class LatencyBudgetTests: XCTestCase {
+    /// a thread opened before, after a relaunch: read back from disk and its first screen drawn
+    static let threadOpenedBefore = 100.0
+    /// a new thread's first screen once its posts are in (the rest of the 0.4 s is the network's)
+    static let firstScreen = 100.0
+    /// Send: the post is in the thread, greyed, at once
+    static let sendShows = 5.0
+
+    private func best(_ runs: Int = 3, _ measure: () throws -> Double) rethrows -> Double {
+        var out = Double.infinity
+        for _ in 0..<runs { out = min(out, try measure()) }
+        return out
+    }
+
+    @MainActor func testAThreadOpenedBeforeShowsInUnder100ms() throws {
+        let board = API(baseURL: URL(string: "https://budget-\(UUID().uuidString).example")!, token: "mb_test")
+        let posts = PostFixtures.posts(150, thread: 2255)
+        let thread = ForumThread(id: 2255, channelId: 1, title: "Node Session Management", author: posts[0].author,
+                                 createdAt: 1_790_000_000, kind: "message", lastPostId: nil, lastPostAt: 1_790_013_500, replyCount: 149,
+                                 unread: 0, mentions: 0, preview: "", lastPost: nil, attachments: [], attachmentCount: 0, sync: nil)
+        let disk = try XCTUnwrap(DiskCache(api: board))
+        defer { disk.clear() }
+        disk.save(ThreadDetail(thread: thread, posts: posts))
+        for _ in 0..<40 where disk.thread(2255) == nil { usleep(50_000) }
+        let ms = best {
+            let relaunched = AppModel(api: board)                          // nothing in memory
+            let start = DispatchTime.now().uptimeNanoseconds
+            guard relaunched.openingFrom(2255) == "disk", let kept = relaunched.threadCache[2255] else { return .infinity }
+            let read = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+            return read + PostFixtures.timeToDraw(Array(kept.posts.suffix(50)), lazy: true, model: relaunched)
+        }
+        print(String(format: "BUDGET thread opened before, after a relaunch: %.0f ms of %.0f", ms, Self.threadOpenedBefore))
+        XCTAssertLessThan(ms, Self.threadOpenedBefore)
+    }
+
+    @MainActor func testANewThreadsFirstScreenDrawsInUnder100ms() {
+        let model = AppModel(), posts = PostFixtures.posts(50)
+        let ms = best { PostFixtures.timeToDraw(posts, lazy: true, model: model) }
+        print(String(format: "BUDGET first screen of a new thread's newest 50: %.0f ms of %.0f", ms, Self.firstScreen))
+        XCTAssertLessThan(ms, Self.firstScreen)
+    }
+
+    @MainActor func testASentPostShowsAtOnce() {
+        let model = AppModel(api: API(baseURL: URL(string: "https://budget.example")!, token: "mb_test"))
+        let ms = best {
+            let start = DispatchTime.now().uptimeNanoseconds
+            let id = model.queue("A reply", files: [], in: 2255)
+            let there = model.outbox[2255]?.contains { $0.id == id } == true
+            _ = model.unqueue(id, in: 2255)
+            return there ? Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000 : .infinity
+        }
+        print(String(format: "BUDGET a sent post in the thread: %.2f ms of %.0f", ms, Self.sendShows))
+        XCTAssertLessThan(ms, Self.sendShows)
     }
 }
 
