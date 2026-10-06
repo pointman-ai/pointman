@@ -18,7 +18,9 @@ from __future__ import annotations
 import logging
 import re
 import threading
+import time
 from collections.abc import AsyncIterator
+from contextvars import ContextVar
 
 import psycopg
 from psycopg import adapt, pq
@@ -32,6 +34,9 @@ CHANNEL = "mb_changes"     # what every commit that changed a table NOTIFYs (db.
 EVENTS = "mb_events"       # an event added, with its workspace's id (MB-164: app streams wake for their own)
 JOBS = "mb_jobs"           # the job list (requests) changed: node streams wake for that alone
 BOOKKEEPING = ("events_head", "messages_fts")      # tables of its own, filled by Postgres itself
+# seconds a /v1 request spent in the database, for its Server-Timing header (app.py, MB-198): a
+# one-item list, so statements in worker threads (which get a copy of the context) add to it
+DB_TIME: ContextVar[list[float] | None] = ContextVar("db_time", default=None)
 
 
 # ---------------------------------------------------------------- rows
@@ -229,10 +234,10 @@ class Connection:
             params = None
         raw = self._tx
         if raw is not None:
-            return raw.execute(sql, params)
+            return _timed(raw.execute, sql, params)
         raw = self._pool.get()
         try:
-            return raw.execute(sql, params)
+            return _timed(raw.execute, sql, params)
         finally:
             self._pool.put(raw)
 
@@ -241,7 +246,7 @@ class Connection:
         raw = self._tx or self._pool.get()
         try:
             with raw.cursor() as cur:
-                cur.executemany(sql, list(seq))
+                _timed(cur.executemany, sql, list(seq))
         finally:
             if raw is not self._tx:
                 self._pool.put(raw)
@@ -258,10 +263,10 @@ class Connection:
         raw = self._pool.get()
         try:
             if write:
-                raw.execute("BEGIN")
-                raw.execute(f"SELECT pg_advisory_xact_lock({WRITER_LOCK})")
+                _timed(raw.execute, "BEGIN")
+                _timed(raw.execute, f"SELECT pg_advisory_xact_lock({WRITER_LOCK})")
             else:
-                raw.execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                _timed(raw.execute, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
         except BaseException:
             self._pool.put(raw)
             raise
@@ -271,7 +276,7 @@ class Connection:
         raw, self._tx = self._tx, None
         if raw is not None:
             try:
-                raw.execute("COMMIT")
+                _timed(raw.execute, "COMMIT")
             finally:
                 self._pool.put(raw)
 
@@ -302,6 +307,17 @@ class Connection:
 
     def __exit__(self, *exc) -> None:
         pass
+
+
+def _timed(call, *args):
+    spent = DB_TIME.get()
+    if spent is None:
+        return call(*args)
+    started = time.perf_counter()
+    try:
+        return call(*args)
+    finally:
+        spent[0] += time.perf_counter() - started
 
 
 def connect(url: str) -> Connection:

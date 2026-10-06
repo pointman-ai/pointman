@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_registry, api_usage, audit, avatars, board, commands, db, decisions, design, docs, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, node_binding, oauth, otel, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, thread_status, usage, v1, vault, waking
+from . import admin, agent_registry, api_usage, audit, avatars, board, commands, db, decisions, design, docs, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, node_binding, oauth, otel, pg, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, thread_status, usage, v1, vault, waking
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -529,6 +529,34 @@ class TimeMCP:
                      (time.monotonic() - started) * 1000)
 
 
+class ServerTiming:
+    """Each /v1 response says core's own time in a Server-Timing header (MB-198): `db`, its time in
+    the database, and `total`, from the request's arrival to its response starting (the handler and
+    the encoding), so a client can tell core's time from the network's on each request. For a
+    stream, `total` is the time to its first byte."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not scope["path"].startswith("/v1/"):
+            return await self.app(scope, receive, send)
+        started, spent = time.perf_counter(), [0.0]
+        token = pg.DB_TIME.set(spent)
+
+        async def timed(message):
+            if message["type"] == "http.response.start":
+                total = (time.perf_counter() - started) * 1000
+                header = f"db;dur={spent[0] * 1000:.1f}, total;dur={total:.1f}".encode()
+                message = {**message, "headers": [*message.get("headers", []), (b"server-timing", header)]}
+            await send(message)
+
+        try:
+            await self.app(scope, receive, timed)
+        finally:
+            pg.DB_TIME.reset(token)
+
+
 def create_app(data_dir: Path | None = None) -> FastAPI:
     data_dir = (data_dir or default_data_dir()).expanduser()
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -717,6 +745,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     app.state.ctx = ctx          # (the stream serves apps /v1's events, which draw posts with it)
     app.add_middleware(TimeMCP)
     app.add_middleware(ReadOnlyTokens)
+    app.add_middleware(ServerTiming)
     app.state.data_dir = data_dir
     changes = ChangeWatcher(db_path)
     app.state.changes = changes
