@@ -48,7 +48,8 @@ enum Cmd {
     Post(PostArgs),
     /// What each node runs that's outdated, needs signing in or a restart; check again; fix it
     Health(HealthArgs),
-    /// Use a vault secret without seeing it
+    /// The vault: add, list or remove a secret (as you); agents run one without seeing it
+    #[command(name = "secrets", alias = "vault")]
     Vault(VaultArgs),
     /// The nodes core knows: how each reaches it, its jobs, its resident sessions
     Nodes,
@@ -206,7 +207,7 @@ struct VaultArgs {
 
 #[derive(Subcommand)]
 enum VaultCmd {
-    /// Run one command with a secret: pointman vault run TICKET -- cmd …
+    /// For agents: run one command with a secret: pointman secrets run TICKET -- cmd …
     Run {
         /// From the use_secret tool (one use, 5 minutes)
         ticket: String,
@@ -220,6 +221,9 @@ enum VaultCmd {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
         command: Vec<String>,
     },
+    /// add, list, remove: the Python `pointman` does these for now
+    #[command(external_subcommand)]
+    Other(Vec<String>),
 }
 
 #[derive(Args)]
@@ -373,6 +377,7 @@ fn main() -> Result<()> {
             let code = cli::vault::run(&board.core(None)?, &board.name, &key, &ticket, &file_var, &command)?;
             std::process::exit(code)
         }
+        Cmd::Vault(VaultArgs { cmd: VaultCmd::Other(rest) }) => cli::python(&[vec!["secrets".to_string()], rest].concat()),
         Cmd::Nodes => cli::admin::nodes(&cli::board()?.as_person()?),
         Cmd::Integrations => cli::admin::integrations(&cli::board()?.as_person()?),
         Cmd::Machine(MachineArgs { cmd }) => match cmd {

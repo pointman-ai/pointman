@@ -89,9 +89,11 @@ def read_token(handle: str) -> str | None:
 # Pointman's own command line, which every Claude Code session the node starts may run with no
 # prompt, whatever wake.toml's allowed_tools says (James, thread 2318 [3138], [3151]): `pointman` and
 # its old name `mb`, every command but those that act with agent.toml's admin token (member, nodes,
-# integrations, health, machine but its fingerprint, token, pair) and core's own server commands
-# (core, serve, backup, db, storage, setup-local, launchd). Those still ask, as any command does.
-CLI_COMMANDS = ("post", "push", "sync", "projects", "vault", "mcp", "channel", "node", "machine fingerprint",
+# integrations, health, machine but its fingerprint, token, pair, and secrets but `run`: adding or removing
+# one is a person's) and core's own server commands (core, serve, backup, db, storage, setup-local,
+# launchd). Those still ask, as any command does.
+CLI_COMMANDS = ("post", "push", "sync", "projects", "secrets run", "vault run", "mcp", "channel", "node",
+                "machine fingerprint",
                 # their old names
                 "status", "wake", "agent", "ext")
 CLI_TOOLS = tuple(f"Bash({cli} {c}:*)" for cli in ("pointman", "mb") for c in CLI_COMMANDS)

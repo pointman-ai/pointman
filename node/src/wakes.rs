@@ -454,15 +454,16 @@ pub fn write_mcp_config(dir: &Path, handle: &str, thread: u64, config: &Value) -
 /// then only flags built here.
 /// Pointman's command line, which every Claude Code session the node starts may run with no prompt
 /// (James, thread 2318 [3138], [3151]; as the Python node's wake.CLI_TOOLS): `pointman` and its old
-/// name `mb`, every command but those that act with agent.toml's admin token and core's own server
-/// commands, which still ask. Checked with Claude Code: one `--allowedTools=` argument takes these
+/// name `mb`, every command but those that act with agent.toml's admin token (`secrets` but its `run`
+/// among them) and core's own server commands, which still ask. Checked with Claude Code: one `--allowedTools=` argument takes these
 /// rules, spaces and all.
-pub const CLI_COMMANDS: [&str; 13] = [
+pub const CLI_COMMANDS: [&str; 14] = [
     "post",
     "push",
     "sync",
     "projects",
-    "vault",
+    "secrets run",
+    "vault run",
     "mcp",
     "channel",
     "node",
@@ -1006,10 +1007,11 @@ mod tests {
     #[test]
     fn the_cli_but_its_admin_commands() {
         let t = cli_tools();
-        for c in ["post", "vault", "node", "projects", "machine fingerprint", "wake"] {
+        for c in ["post", "secrets run", "vault run", "node", "projects", "machine fingerprint", "wake"] {
             assert!(t.contains(&format!("Bash(pointman {c}:*)")) && t.contains(&format!("Bash(mb {c}:*)")));
         }
-        for c in ["member", "nodes", "integrations", "health", "machine", "token", "pair", "core", "serve", "launchd"] {
+        for c in ["member", "nodes", "integrations", "health", "machine", "token", "pair", "core", "serve", "launchd",
+                  "secrets", "vault", "secrets add", "vault add", "secrets remove"] {
             assert!(!t.contains(&format!("Bash(pointman {c}:*)")) && !t.contains(&format!("Bash(mb {c}:*)")));
         }
         assert!(!t.iter().any(|x| x == "Bash(pointman:*)" || x == "Bash(mb:*)"));

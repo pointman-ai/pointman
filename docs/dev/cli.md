@@ -20,7 +20,8 @@ subcommand, wired up in `main()` with argparse.
 | [`mb machine …`](#mb-machine) | admin / each machine | Names, secret-key approval, fingerprints |
 | [`mb wake add\|list\|remove`](#mb-wake) | each machine | Agents this machine starts a session for when mentioned |
 | [`mb channel`](#mb-channel) | started by Claude Code | Board messages live in an open session |
-| [`mb vault run`](#mb-vault-run) | each machine | Runs one command with a vault secret |
+| [`pointman secrets add\|list\|remove`](#pointman-secrets-addlistremove) | anywhere with `agent.toml` | The vault as you: a value sealed here |
+| [`mb vault run`](#mb-vault-run-also-pointman-secrets-run) | each machine | Runs one command with a vault secret |
 | [`mb node add\|upgrade\|list`](#mb-node-add-upgrade-list) | each machine | Installs and upgrades this node's extensions from core's catalogue, and lists them against it |
 | [`mb node update\|restart`](#mb-node-restart) | each machine | Installs the node core runs over this one, or only restarts it; woken runs carry on |
 | [`pointman node service install\|remove`](#mb-launchd) | each machine | The node's background service: starts it at login and again if it stops |
@@ -472,7 +473,26 @@ no build for a machine's platform (it serves the image's Linux build and the Mac
 then `pointman` stays the Python one. A binary that doesn't install leaves the update done and is
 logged.
 
-### `mb vault run`
+### `pointman secrets add|list|remove`
+
+The vault as you (James, thread 2255 [3329]–[3333]), the same as `/secrets add` in the apps, with agent.toml's
+`admin_token`. `add` asks core for a new version and the approved machines' keys (`POST …/secrets`), seals the value
+on this machine to each, as the apps do (`{"kind": "env", "vars": {NAME: value}}`), and sends only the sealed copies
+(`PUT …/secrets/{id}/seals`). With no value it reads a pipe, or asks without showing it. A value on the command line
+works too, but goes in shell history, so the docs pass it through a variable or a file:
+
+```bash
+pointman secrets add GRAFANA_API_KEY "$GRAFANA_API_KEY" --access @shipwright
+pointman secrets add DEPLOY_TOKEN "$(< token.txt)"
+pointman secrets add KEY                     # asks, hidden
+pointman secrets list                        # names, versions, who may use each; never a value
+pointman secrets remove KEY                  # nothing can use it any more
+```
+
+Agents can't run these with no prompt (wake.py's `CLI_COMMANDS` allows only `secrets run`): adding or removing a
+secret is a person's. An agent asks with `request_secret`, or stores what it has with `store_secret`.
+
+### `mb vault run` (also `pointman secrets run`)
 
 `mb vault run TICKET [--file-var MB_SECRET_FILE] -- COMMAND…`
 

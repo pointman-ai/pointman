@@ -192,6 +192,20 @@ class RemoteAdmin:
     def integrations(self):
         return self._do("GET", f"/v1/workspaces/{self._ws()}/extensions")   # MB-237: integrations are extensions
 
+    def secrets(self):
+        return self._do("GET", f"/v1/workspaces/{self._ws()}/secrets")
+
+    def new_secret(self, name, access=(), note=None):
+        """A new version of `name`, to seal: its id and the machines' keys to seal it to."""
+        return self._do("POST", f"/v1/workspaces/{self._ws()}/secrets",
+                        json={"name": name, "access": list(access), **({"note": note} if note else {})})
+
+    def seal_secret(self, secret_id, seals):
+        return self._do("PUT", f"/v1/workspaces/{self._ws()}/secrets/{secret_id}/seals", json={"seals": seals})
+
+    def revoke_secret(self, name):
+        return self._do("POST", f"/v1/workspaces/{self._ws()}/secrets/{quote(name)}/revoke")
+
     def health(self, machine=None, everything=False):
         params = {**({"machine": machine} if machine else {}), **({"all": "true"} if everything else {})}
         return self._do("GET", f"/v1/workspaces/{self._ws()}/health", params=params)
@@ -896,6 +910,61 @@ def cmd_vault(args) -> None:
         if folder:
             shutil.rmtree(folder, ignore_errors=True)
     raise SystemExit(code)
+
+
+def secret_value(given: str | None) -> str:
+    """What `pointman secrets add` stores: the value given, else what's piped in (less the newline
+    `echo` adds), else asked for without showing it."""
+    if given is not None:
+        return given
+    if not sys.stdin.isatty():
+        value = sys.stdin.read()
+        return value[:-1] if value.endswith("\n") else value
+    import getpass
+
+    return getpass.getpass("value (not shown): ")
+
+
+def secret_lines(items: list[dict]) -> list[str]:
+    """`pointman secrets list`: each item, its version, who may use it and where it can be opened."""
+    return [f"{i['name']:<28} v{i.get('version') or '?'}  for {', '.join('@' + a for a in i.get('access') or []) or 'nobody'}"
+            + (f"  on {', '.join(i['machines'])}" if i.get("machines") else "  (not sealed yet)")
+            for i in items]
+
+
+def cmd_secrets(args) -> None:
+    """`pointman secrets add | list | remove` (James, thread 2255 [3329]–[3333]): the vault as you,
+    the same as `/secrets add` in the apps. The value is sealed here, to each approved machine's key,
+    so core only ever holds sealed copies. `run` is how an agent uses one (cmd_vault)."""
+    import json
+
+    from .agent import config, vault
+
+    if args.action == "run":
+        return cmd_vault(args)
+    cfg = config.load()
+    if not cfg.admin_token:
+        raise SystemExit("pointman secrets acts as you: add admin_token = \"...\" to agent.toml")
+    adm = RemoteAdmin(cfg.server, cfg.admin_token)
+    if args.action == "list":
+        print("\n".join(secret_lines(adm.secrets())) or "no secrets yet")
+    elif args.action == "remove":
+        saved = adm.revoke_secret(args.name)
+        print(f"Removed {args.name}: nothing can use it any more."
+              + (f" Copies were saved as files at: {', '.join(saved)}" if saved else ""))
+    else:
+        value = secret_value(args.value)
+        if not value:
+            raise SystemExit("pointman secrets add: no value, so nothing stored")
+        made = adm.new_secret(args.name, [h.lstrip("@") for h in args.access], args.note)
+        number = int(made["id"].rsplit("_", 1)[-1])
+        # the apps' payload and seal (Support/Secrets.swift): one variable, as a .env line holds it
+        payload = json.dumps({"kind": "env", "vars": {args.name: value}}, sort_keys=True, separators=(",", ":")).encode()
+        del value
+        adm.seal_secret(made["id"], [{"machine": t["machine"], "sealed": vault.seal(payload, t["key"], number)}
+                                     for t in made["seal_to"]])
+        print(f"Stored {made['item']} (version {made['version']}), sealed to "
+              f"{', '.join(t['machine'] for t in made['seal_to'])}. Core never had the value.")
 
 
 def local_url(port: int) -> str:
@@ -1629,14 +1698,24 @@ def main(argv: list[str] | None = None) -> None:
     cer.add_argument("id")
     co.set_defaults(func=cmd_core)
 
-    va = sub.add_parser("vault", help="use a vault secret without seeing it")
+    va = sub.add_parser("secrets", aliases=["vault"], help="the vault: add, list or remove a secret; agents run one")
     vsub = va.add_subparsers(dest="action", required=True)
-    vr = vsub.add_parser("run", help="run one command with a secret: pointman vault run TICKET -- cmd …")
+    vadd = vsub.add_parser("add", help="store a secret, sealed here: pointman secrets add NAME \"$VALUE\" "
+                                       "(no value: it asks, or reads a pipe)")
+    vadd.add_argument("name", help="like GRAFANA_API_KEY: the variable a command gets it as")
+    vadd.add_argument("value", nargs="?", help="left out, it's asked for (not shown) or read from a pipe")
+    vadd.add_argument("--access", action="append", default=[], metavar="@HANDLE",
+                      help="an agent that may use it (again for more)")
+    vadd.add_argument("--note", help="what it's for")
+    vsub.add_parser("list", help="names, versions, who may use each (never a value)")
+    vrm = vsub.add_parser("remove", help="nothing can use it any more")
+    vrm.add_argument("name")
+    vr = vsub.add_parser("run", help="for agents: run one command with a secret: pointman secrets run TICKET -- cmd …")
     vr.add_argument("ticket", help="from the use_secret tool (one use, 5 minutes)")
     vr.add_argument("--file-var", default="MB_SECRET_FILE",
                     help="for a whole-file secret: the variable that holds its temporary path")
     vr.add_argument("command", nargs=argparse.REMAINDER, help="-- then the command and its arguments")
-    va.set_defaults(func=cmd_vault)
+    va.set_defaults(func=cmd_secrets)
 
 
     pu = sub.add_parser("push", help="publish files or folders now")
