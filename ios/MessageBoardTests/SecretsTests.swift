@@ -19,7 +19,7 @@ final class SecretsTests: XCTestCase {
 
     /// Typing past a command's last argument doesn't crash the suggestions (it did for /secrets).
     func testTypingPastTheArguments() {
-        XCTAssertNil(CommandInput.typing("/secrets add KEY value more", commands: [CommandSuggestions.secrets]))
+        XCTAssertNil(CommandInput.typing("/secrets add KEY value more", commands: [CommandSuggestions.secrets()]))
         let bare = BoardCommand(name: "pin", usage: "/pin", summary: "", args: [])
         XCTAssertNil(CommandInput.typing("/pin a b", commands: [bare]))
     }

@@ -1647,6 +1647,32 @@ final class CommandInputTests: XCTestCase {
         XCTAssertEqual(CommandInput.label("M4 Max MacBook Pro"), "M4 Max MacBook Pro")
     }
 
+    /// /secrets (MB-243): add, allow or disallow; then the vault's names; then who, by the action and the name.
+    func testSecretsOffersTheVaultAndWho() throws {
+        func item(_ name: String, access: [String], revoked: Double? = nil) -> VaultItem {
+            VaultItem(name: name, note: nil, kind: "env", keys: nil, createdBy: "james", createdAt: 0, revokedAt: revoked,
+                      revokedBy: nil, version: 1, expiresAt: nil, expired: false, access: access, machines: [], versions: [], log: [])
+        }
+        func member(_ handle: String, seen: Double) -> Member {
+            Member(id: 0, handle: handle, name: handle, kind: "agent", description: nil, lastSeen: seen, wake: nil)
+        }
+        let cmd = CommandSuggestions.secrets(vault: [item("DEER_API_KEY", access: ["james", "boardsmith"]),
+                                                     item("OLD_KEY", access: [], revoked: 5)],
+                                             members: [member("boardsmith", seen: 3), member("spark-triage", seen: 9), member("james", seen: 1)])
+        func offered(_ text: String) -> [String] {
+            guard case .arg(_, let i, let p, let e) = CommandInput.typing(text, commands: [cmd]) else { return [] }
+            return CommandInput.choices(for: cmd.args[i], partial: p, earlier: e)
+        }
+        XCTAssertEqual(offered("/secrets "), ["add", "allow", "disallow"])
+        XCTAssertEqual(offered("/secrets allow "), ["DEER_API_KEY"], "the vault's names, not revoked ones")
+        XCTAssertEqual(offered("/secrets add "), [], "add takes a new name: the hint, no choices")
+        XCTAssertEqual(offered("/secrets allow DEER_API_KEY "), ["@spark-triage"], "who doesn't have it yet")
+        XCTAssertEqual(offered("/secrets disallow DEER_API_KEY "), ["@james", "@boardsmith"], "who has it")
+        XCTAssertEqual(offered("/secrets disallow DEER_API_KEY board"), ["@boardsmith"], "matched without the @")
+        XCTAssertEqual(CommandInput.picking("@spark-triage", in: "/secrets allow DEER_API_KEY sp", cmd: cmd, index: 2),
+                       "/secrets allow DEER_API_KEY @spark-triage")
+    }
+
     func testAtMostFive() {
         let many = BoardCommand.Arg(name: "folder", hint: nil, choices: (1...9).map { "~/f\($0)" }, optional: true,
                                     rest: nil, prefixes: ["~"], choicesBy: nil)

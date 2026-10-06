@@ -40,12 +40,30 @@ struct CommandSuggestions: View {
         }
     }
 
-    /// /secrets add NAME: the vault's sheet (Support/Secrets.swift), so a value is never posted.
-    static let secrets = BoardCommand(
-        name: "secrets", usage: "/secrets add <name>",
-        summary: "Put a secret in the vault: you type its value in a hidden field, and it's never posted",
-        args: [.init(name: "add", hint: "add", choices: ["add"], optional: nil, rest: nil, prefixes: nil, choicesBy: nil),
-               .init(name: "name", hint: "its name, like GRAFANA_API_KEY", choices: nil, optional: nil, rest: nil, prefixes: nil, choicesBy: nil)])
+    /// /secrets. `add NAME` is the vault's sheet (Support/Secrets.swift), so a value is never posted;
+    /// `allow|disallow NAME @who` is posted, and core gives or takes the access (MB-243, 74f5986). The
+    /// names come from the vault; who, for allow, the people and agents who don't have it yet (most
+    /// recently seen first), and for disallow, those who do.
+    static func secrets(vault: [VaultItem] = [], members: [Member] = []) -> BoardCommand {
+        let live = vault.filter { $0.revokedAt == nil }
+        let names = live.map(\.name)
+        let recent = members.sorted { ($0.lastSeen ?? 0) > ($1.lastSeen ?? 0) }.map(\.handle)
+        var who: [String: [String]] = [:]
+        for item in live {
+            let has = item.access.map { $0.hasPrefix("@") ? String($0.dropFirst()) : $0 }
+            let lowered = Set(has.map { $0.lowercased() })
+            who["allow \(item.name)"] = recent.filter { !lowered.contains($0.lowercased()) }.map { "@\($0)" }
+            who["disallow \(item.name)"] = has.map { "@\($0)" }
+        }
+        return BoardCommand(
+            name: "secrets", usage: "/secrets add|allow|disallow <name> @who",
+            summary: "Add a secret to the vault (its value is never posted), or give or take someone's access to one",
+            args: [.init(name: "action", hint: nil, choices: ["add", "allow", "disallow"], optional: nil, rest: nil, prefixes: nil, choicesBy: nil),
+                   .init(name: "name", hint: "its name, like GRAFANA_API_KEY", choices: nil, optional: nil, rest: nil, prefixes: nil,
+                         choicesBy: .init(arg: "action", values: ["allow": names, "disallow": names])),
+                   .init(name: "who", hint: "@ an agent or a person", choices: nil, optional: nil, rest: nil, prefixes: nil,
+                         choicesBy: .init(arg: "action name", values: who))])
+    }
 
     private func commandRow(_ cmd: BoardCommand) -> some View {
         Button { text = "/\(cmd.name) " } label: {
@@ -116,7 +134,9 @@ struct CommandSuggestions: View {
 
     private func load() async {
         guard let api = model.api, let got = try? await api.commands() else { return }
-        commands = got + [Self.secrets] + ExtensionForms.commands(model.extensionForms)   // the app's own: never posted
+        let vault = (try? await api.vault()) ?? []                     // its names, for /secrets allow|disallow
+        commands = got + [Self.secrets(vault: vault, members: model.members)]
+            + ExtensionForms.commands(model.extensionForms)            // the app's own: add is never posted
         model.boardCommands = got
         loadedAt = Date()
     }
@@ -276,9 +296,14 @@ enum CommandInput {
     /// it), matched by the start of the whole value or of any part of it, the first five.
     static func choices(for arg: BoardCommand.Arg, partial: String, earlier: [String: String] = [:]) -> [String] {
         var all = arg.choices ?? []
-        if let by = arg.choicesBy, let picked = earlier[by.arg],
-           let own = by.values.first(where: { $0.key.lowercased() == picked.lowercased() })?.value {
-            all = own
+        if let by = arg.choicesBy {
+            // one earlier argument, or several whose values together are the key ("allow DEER_API_KEY")
+            let names = by.arg.split(separator: " ").map(String.init)
+            let picked = names.compactMap { earlier[$0] }
+            if picked.count == names.count,
+               let own = by.values.first(where: { $0.key.lowercased() == picked.joined(separator: " ").lowercased() })?.value {
+                all = own
+            }
         }
         var seen = Set<String>()
         return Array(all.filter { matches($0, partial) && seen.insert($0).inserted }.prefix(shown))
@@ -289,6 +314,7 @@ enum CommandInput {
     static func matches(_ choice: String, _ partial: String) -> Bool {
         let c = choice.lowercased(), p = partial.lowercased().trimmingCharacters(in: .whitespaces)
         if p.isEmpty || c.hasPrefix(p) { return true }
+        if c.hasPrefix("@") && c.dropFirst().hasPrefix(p) { return true }      // "spark" finds @spark-triage
         if p.hasPrefix("~") || p.hasPrefix("/") { return false }
         return c.split(whereSeparator: { $0 == "/" || $0 == " " }).contains { $0.hasPrefix(p) } || c.contains("/" + p)
     }
