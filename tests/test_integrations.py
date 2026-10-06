@@ -136,3 +136,37 @@ def test_an_extension_without_a_sign_in_of_its_own(env):  # noqa: F811
     # agents don't sign in for a person
     assert c.post("/v1/workspaces/ws_1/extensions/spacesheep/sign-in", json={"machine": "studio"},
                   headers=env["scene"]).status_code == 403
+
+
+def test_pointman_list_all_is_the_one_list(env, monkeypatch, capsys):  # noqa: F811
+    """MB-238 (gtm, thread 2650 [3288]): `pointman integrations` folds into `pointman list --all`: every
+    extension, where it runs and whether it's ready, read with the node's own token (no admin token).
+    `list --node` reads another node's the same way."""
+    import types
+
+    from fastapi.testclient import TestClient
+
+    from messageboard import cli
+    from messageboard.agent import config
+
+    c, mac = env["client"], env["mac"]
+    info = {"hostname": "studio", "extensions": [{"id": "blender", "version": "0.1.0", "state": "running"}]}
+    c.post("/api/agent/heartbeat", json={"info": info}, headers=mac)
+
+    class Core:
+        def __enter__(self):
+            return TestClient(env["app"], headers=mac)
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(config, "load", lambda *a, **k: types.SimpleNamespace(name="laptop", server="x", token="t"))
+    monkeypatch.setattr(cli, "_core", lambda cfg: Core())
+    cli.main(["list", "--all"])
+    every = capsys.readouterr().out
+    assert f"{'Blender':<20} {'node':<10} ready" in every and "on studio: running (0.1.0)" in every
+    assert f"{'github':<20} {'core':<10}" in every.lower()
+    cli.main(["integrations"])                                   # the old name
+    assert capsys.readouterr().out == every
+    cli.main(["list", "--node", "studio"])
+    assert capsys.readouterr().out.split() == ["blender", "0.1.0", "running"]

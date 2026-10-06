@@ -53,7 +53,8 @@ enum Cmd {
     Vault(VaultArgs),
     /// The nodes core knows: how each reaches it, its jobs, its resident sessions
     Nodes,
-    /// The workspace's integrations, and the machines running each
+    /// Every extension in the workspace (old name of `pointman list --all`)
+    #[command(hide = true)]
     Integrations,
     /// Computers agent sessions run on (the name beside their posts), and their keys for secrets
     Machine(MachineArgs),
@@ -379,7 +380,8 @@ fn main() -> Result<()> {
         }
         Cmd::Vault(VaultArgs { cmd: VaultCmd::Other(rest) }) => cli::python(&[vec!["secrets".to_string()], rest].concat()),
         Cmd::Nodes => cli::admin::nodes(&cli::board()?.as_person()?),
-        Cmd::Integrations => cli::admin::integrations(&cli::board()?.as_person()?),
+        // MB-238: what `pointman list --all` shows, read with the node's own token
+        Cmd::Integrations => cli::admin::integrations(&cli::board()?.core(None)?),
         Cmd::Machine(MachineArgs { cmd }) => match cmd {
             MachineCmd::Fingerprint { key_file } => cli::machine::fingerprint(
                 &key_file.map(|p| config::expand(&p)).unwrap_or_else(secrets::default_key_file),

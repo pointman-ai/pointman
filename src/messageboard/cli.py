@@ -1797,14 +1797,22 @@ def cmd_restart(args) -> None:
 
 def cmd_list(args) -> None:
     """`pointman list`: this node's extensions, with core's newest beside each; `--node X`: X's, as core
-    last heard them."""
+    last heard them; `--all`: every extension in the workspace, where it runs, whether it's ready or
+    needs signing in, and the nodes running it (MB-238: what `pointman integrations` was). Read with
+    the node's own token, so it needs no admin token."""
     from .agent import config
 
     cfg = config.load()
-    if not args.node or args.node == cfg.name:
+    if not args.all and (not args.node or args.node == cfg.name):
         return cmd_node(argparse.Namespace(action="list"))
+    with _core(cfg) as http:
+        ws = http.get("/v1/me").raise_for_status().json()["workspaces"][0]["id"]
+        every = http.get(f"/v1/workspaces/{ws}/extensions").raise_for_status().json()
+    if args.all:
+        print("\n".join(integration_lines(every)) or "no extensions yet")
+        return
     rows = []
-    for e in person_admin(cfg).integrations():
+    for e in every:
         for n in e.get("nodes") or []:
             if args.node in (n.get("machine"), n.get("node")):
                 rows.append(f"  {e['id']:<14} {n.get('version') or '?':<10} {n.get('state') or '?'}")
@@ -1917,6 +1925,11 @@ def main(argv: list[str] | None = None) -> None:
     if argv[:1] == ["agent"] and len(argv) > 1 and argv[1] not in ("init", "run", "retry") \
             and not argv[1].startswith("-"):
         return cmd_agent_extensions(argv[1:])                  # `agent <name> add|remove <ext>`
+    if argv[:1] == ["integrations"]:          # MB-238: one list of extensions
+        if sys.stderr.isatty():
+            print(f"(`{PROG} integrations` is now `pointman list --all`; the old name keeps working for now)",
+                  file=sys.stderr)
+        argv = ["list", "--all", *argv[1:]]
     if argv[:1] == ["sync"] and argv[1:2] and argv[1] in ("add", "list", "remove"):
         # folder syncs moved to `push --watch` (2255 [3395]), so `sync` can mean "match core"
         target, rest = (argv[2:3], argv[3:]) if argv[1] != "list" else ([], argv[2:])
@@ -2003,6 +2016,8 @@ def main(argv: list[str] | None = None) -> None:
     dsp.set_defaults(func=cmd_despawn)
     ls = sub.add_parser("list", help="this node's extensions, with core's newest beside each (--node: another's)")
     ls.add_argument("--node", help="another node's, as core last heard them")
+    ls.add_argument("--all", action="store_true", help="every extension in the workspace: where it runs, whether "
+                                                        "it's ready or needs signing in, the nodes running it")
     ls.set_defaults(func=cmd_list)
 
     a = sub.add_parser("agent", help="agent <name> [add|remove <extension>]: an agent's own extensions "

@@ -457,7 +457,7 @@ pub fn write_mcp_config(dir: &Path, handle: &str, thread: u64, config: &Value) -
 /// name `mb`, every command but those that act with agent.toml's admin token (`secrets` but its `run`
 /// among them) and core's own server commands, which still ask. Checked with Claude Code: one `--allowedTools=` argument takes these
 /// rules, spaces and all.
-pub const CLI_COMMANDS: [&str; 19] = [
+pub const CLI_COMMANDS: [&str; 20] = [
     "post",
     "push",
     "sync",
@@ -468,10 +468,12 @@ pub const CLI_COMMANDS: [&str; 19] = [
     "channel",
     "node",
     "machine fingerprint",
-    // the top level's, but not init, list, add, upgrade or remove (with --node they act as the owner)
+    // the top level's (list reads with the node's token), but not init, add, upgrade or remove (with
+    // --node they act as the owner)
     "run",
     "restart",
     "agents",
+    "list",
     // their old names
     "status",
     "wake",
@@ -1015,11 +1017,11 @@ mod tests {
     fn the_cli_but_its_admin_commands() {
         let t = cli_tools();
         for c in ["post", "secrets run", "vault run", "node", "projects", "machine fingerprint", "wake", "run", "restart",
-                  "agents"] {
+                  "agents", "list"] {
             assert!(t.contains(&format!("Bash(pointman {c}:*)")) && t.contains(&format!("Bash(mb {c}:*)")));
         }
         for c in ["member", "nodes", "integrations", "health", "machine", "token", "pair", "core", "serve", "launchd",
-                  "secrets", "vault", "secrets add", "vault add", "secrets remove", "agent", "init", "list", "add",
+                  "secrets", "vault", "secrets add", "vault add", "secrets remove", "agent", "init", "add",
                   "upgrade", "remove"] {
             assert!(!t.contains(&format!("Bash(pointman {c}:*)")) && !t.contains(&format!("Bash(mb {c}:*)")));
         }
