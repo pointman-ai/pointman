@@ -150,14 +150,19 @@ def tokens_seal(conn, *, extension: str, person_id: int, machine: str) -> tuple[
     return cur["id"], sealed
 
 
-def signed_in(conn, extension: str, person_id: int) -> bool:
-    """Whether the person has signed in to the extension: its tokens are in the vault, not revoked."""
+def signed_in_on(conn, extension: str, person_id: int) -> list[str]:
+    """The machines the person's sign-in to the extension works on: those its newest tokens are sealed
+    to (only the machine that signed in seals them), while the item isn't revoked."""
     person = board.member(conn, person_id)
     if person is None or not EXTENSION.match(extension or ""):
-        return False
+        return []
     name = item_name(extension, person["handle"])
     it = vault.item(conn, name)
-    return it is not None and it["revoked_at"] is None and vault.current(conn, name) is not None
+    cur = vault.current(conn, name) if it is not None and it["revoked_at"] is None else None
+    if cur is None:
+        return []
+    return [r["machine"] for r in conn.execute("SELECT machine FROM secret_seals WHERE secret_id = ? ORDER BY machine",
+                                               (cur["id"],))]
 
 
 def forget_old_versions(conn, extension: str, person_id: int, keep: int = 2) -> None:

@@ -349,8 +349,11 @@ shipwright's part; what it needs from the manifest:
 - **For the apps** (loupe): `GET /v1/workspaces/{ws}/extensions`
   ([`v1/extensions.py`](../../src/messageboard/server/v1/extensions.py)) lists every extension
   the workspace can use, for Settings › Extensions. Each entry has what `GET /v1/extensions` says
-  (commands, tools, the settings schema, `source`), plus `runs_in`, a `state` (`ready`,
-  `available`, `needs_sign_in`), its `sign_in` (`{per: workspace | person, signed_in}`, or null),
+  (commands, tools, the settings schema, `source`), plus `runs_in`, `adds` (what it adds:
+  `commands`, `tools`, `events`, `mcp`, `guidance` for a behaviour, `links`, `accounts`), a `state`
+  (`ready`, `available`, `needs_sign_in`), its `sign_in` (`{per: workspace | person, signed_in,
+  machines}`, or null: an MCP server's tokens are sealed to the machine that signed in, so
+  `machines` says where yours work),
   and the `nodes` that have it: from the stream, and from the Python nodes' heartbeats with each
   one's latest status event (Blender's GPU users, Resolve's open project). It also has
   `could_add` (machines that have its app), `agents` (a behaviour's), `outputs` (the kinds it
@@ -401,7 +404,8 @@ shipwright's part; what it needs from the manifest:
   folder: an extension must cope with that (no exclusive locks or fixed ports held across it).
 - **Adding one from the apps** (owners and admins): `POST /v1/workspaces/{ws}/extensions/{id}/install`
   with `{machine}` queues `extension.install` for that machine's node, which fetches, checks,
-  installs and starts it, and says so on the request ("Blender 0.1.0 is running on studio").
+  installs and starts it, and says so on the request ("Blender 0.1.0 is running on studio"). The
+  answer's `job` has `job.updated` events, so an app knows when it's done without asking.
   `…/uninstall` stops it and turns it off. (The old `…/integrations/{id}/install` and `/remove`
   still answer.) What's on is kept in the node's state
   (`extensions/enabled.json`), on top of `agent.toml`'s `extensions`, so it survives a restart.
@@ -448,7 +452,8 @@ reach the board. Built on the Python node:
   their seals.
 - **Signing in,** from the apps (`POST /v1/workspaces/{ws}/extensions/{id}/sign-in` with the machine
   and no form, which answers `open` with the link within 20 seconds, else `starting` with the `job`
-  to follow; GitHub's answers with its App's install link, and needs no machine) or from a session: until its person has signed in, its only tool is
+  to follow; with no machine, core picks the one running it, or of several the one you haven't
+  signed in on; GitHub's answers with its App's install link) or from a session: until its person has signed in, its only tool is
   `spacesheep_sign_in`, which gives a link to post to them. The extension makes the link with PKCE,
   and the verifier never leaves it. The provider sends the browser back to core's
   `/oauth/callback`. Core keeps the code in memory for five minutes, never in the database or a

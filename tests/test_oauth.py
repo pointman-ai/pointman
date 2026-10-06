@@ -24,6 +24,7 @@ from messageboard.server import db, oauth
 from .oauth_upstream import Upstream
 from .test_secrets import board  # noqa: F401 - the fixture
 from .test_server import make_token
+from .test_v1 import app_token
 
 
 def extension(root: Path, url: str) -> Path:
@@ -169,9 +170,7 @@ def test_the_app_starts_a_sign_in_for_a_person(node):
 
 def test_the_app_signs_in_through_the_extensions_route(node):
     """The same sign-in from the one route (MB-237): no form, so the extension's own; the list says
-    whether you've signed in."""
-    from tests.test_v1 import app_token
-
+    which machines you've signed in on."""
     c, up = node["c"], node["up"]
     app = app_token(node["data"], "james", "iPhone")
     r = c.post("/v1/workspaces/ws_1/extensions/sheep/sign-in", headers=app, json={"machine": "studio"})
@@ -184,9 +183,21 @@ def test_the_app_signs_in_through_the_extensions_route(node):
     conn = db.connect(node["data"] / "board.db")
     try:
         james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
-        assert oauth.signed_in(conn, "sheep", james) and not oauth.signed_in(conn, "other", james)
+        assert oauth.signed_in_on(conn, "sheep", james) == ["studio"] and oauth.signed_in_on(conn, "other", james) == []
     finally:
         conn.close()
+
+
+def test_with_no_machine_core_picks_the_one_running_it(node):
+    c, up, mac = node["c"], node["up"], node["mac"]
+    app = app_token(node["data"], "james", "iPhone")
+    r = c.post("/v1/workspaces/ws_1/extensions/sheep/sign-in", headers=app, json={})
+    assert r.status_code == 409 and "no machine runs sheep" in r.text
+    c.post("/api/agent/heartbeat", json={"info": {"hostname": "studio", "extensions": [
+        {"id": "sheep", "version": "0.1.0", "state": "running"}]}}, headers=mac)
+    r = c.post("/v1/workspaces/ws_1/extensions/sheep/sign-in", headers=app, json={})
+    assert r.status_code == 201, r.text
+    assert r.json()["state"] == "open" and "Signed in to Sheep" in follow_sign_in(up, c, r.json()["url"])
 
 
 def test_codes_go_once_to_the_machine_that_asked(node, monkeypatch):

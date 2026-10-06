@@ -199,7 +199,8 @@ def test_signing_in_to_github_is_installing_the_app(env, fake):  # noqa: F811
     def github() -> dict:
         return next(i for i in c.get("/v1/workspaces/ws_1/extensions", headers=james).json() if i["id"] == "github")
 
-    assert github()["sign_in"] == {"per": "workspace", "signed_in": False} and github()["state"] == "needs_sign_in"
+    assert github()["sign_in"] == {"per": "workspace", "signed_in": False, "machines": []}
+    assert github()["state"] == "needs_sign_in"
     r = c.get("/v1/github/installed", params={"code": "good-code", "installation_id": 77, "setup_action": "install",
                                               "state": state_of(got["url"])})
     assert r.status_code == 200, r.text

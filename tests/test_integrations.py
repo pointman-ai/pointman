@@ -2,6 +2,7 @@
 and the old integrations list (v1/integrations.py), which answers as it did until the apps move."""
 
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
+from tests.test_server import make_token
 from tests.test_v1 import app_token
 
 
@@ -19,14 +20,15 @@ def test_the_list(env, monkeypatch):  # noqa: F811
     assert "claude_design" not in first          # dropped for Open Design (James, 649 [2034])
     blender = first["blender"]
     assert blender["runs_in"] == "node" and blender["state"] == "available" and blender["sign_in"] is None
+    assert blender["adds"] == ["commands", "tools", "events"]
     assert {"extensions": [".blend"], "open_with": "Blender", "preview": "blender.preview"} in blender["files"]
     assert "sequence" in blender["outputs"] and "blender.render" in [x["kind"] for x in blender["commands"]]
     gh = first["github"]
     assert gh["runs_in"] == "core" and gh["state"] == "needs_sign_in"
-    assert gh["sign_in"] == {"per": "workspace", "signed_in": False}
+    assert gh["sign_in"] == {"per": "workspace", "signed_in": False, "machines": []} and gh["adds"] == ["links"]
     sheep = first["spacesheep"]
     assert sheep["runs_in"] == "node" and sheep["detail"] == {"server": "https://mcp.spacesheep.dev/mcp"}
-    assert sheep["sign_in"] == {"per": "person", "signed_in": False}
+    assert sheep["sign_in"] == {"per": "person", "signed_in": False, "machines": []} and sheep["adds"] == ["mcp"]
 
     # a Python node: Blender, Spacesheep with nobody signed in, and Resolve through its built-in bridge
     info = {"hostname": "studio", "resolve": {"connected": True, "project": "Loft Video"},
@@ -71,6 +73,7 @@ def test_behaviours_run_on_nodes_for_the_agents_they_are_on_for(env, tmp_path): 
         return next(i for i in c.get("/v1/workspaces/ws_1/extensions", headers=james).json() if i["id"] == "terse")
 
     assert terse()["runs_in"] == "node" and terse()["state"] == "available" and terse()["agents"] == []
+    assert terse()["adds"] == ["guidance"]
     c.put("/api/wake/agents", json={"handles": ["scene"], "machine": "studio", "agents": [
         {"handle": "scene", "dir": "/Users/j/scene", "type": "claude", "behaviors": ["terse"]}]}, headers=mac)
     assert terse()["state"] == "ready" and terse()["agents"] == ["scene"]
@@ -117,7 +120,14 @@ def test_an_extension_without_a_sign_in_of_its_own(env):  # noqa: F811
     r = c.post("/v1/workspaces/ws_1/extensions/blender/sign-in", json={"machine": "studio"}, headers=james)
     assert r.status_code == 400 and "no sign-in of its own" in r.text
     r = c.post("/v1/workspaces/ws_1/extensions/spacesheep/sign-in", json={}, headers=james)
-    assert r.status_code == 400 and "machine" in r.text
+    assert r.status_code == 409 and "no machine runs spacesheep" in r.text
+    # two machines run it and you've signed in on neither: say which
+    laptop = make_token(env["data"], "laptop", "daemon", "agent")
+    for name, node in (("studio", env["mac"]), ("laptop", laptop)):
+        c.post("/api/agent/heartbeat", json={"info": {"hostname": name, "extensions": [
+            {"id": "spacesheep", "version": "0.1.0", "state": "running"}]}}, headers=node)
+    r = c.post("/v1/workspaces/ws_1/extensions/spacesheep/sign-in", json={}, headers=james)
+    assert r.status_code == 400 and "runs on laptop, studio; say which" in r.text
     # agents don't sign in for a person
     assert c.post("/v1/workspaces/ws_1/extensions/spacesheep/sign-in", json={"machine": "studio"},
                   headers=env["scene"]).status_code == 403

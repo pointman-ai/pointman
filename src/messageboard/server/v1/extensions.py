@@ -63,6 +63,13 @@ def runs_in(m) -> str:
     return "core" if m.service else "node"
 
 
+def adds(m) -> list[str]:
+    """What an extension adds, from its manifest (in WorkspaceExtensionOut.adds' order)."""
+    has = {"commands": m.commands, "tools": m.tools, "events": m.events, "mcp": m.mcp, "guidance": m.behavior,
+           "links": m.links, "accounts": m.credentials}
+    return [k for k, v in has.items() if v]
+
+
 def python_nodes(c: sqlite3.Connection, w: Workspace) -> list[dict]:
     """Python nodes heard from lately whose token belongs to the workspace, with their heartbeat."""
     out = []
@@ -130,7 +137,8 @@ def _github(request: Request, c: sqlite3.Connection, w: Workspace, m) -> Workspa
         id="github", name="GitHub", version="0.1.0", settings={"type": "object", "properties": {}},
         summary="PRs, reviews, CI, issues and releases from the repos a channel follows, a thread per PR.")
     return WorkspaceExtensionOut(
-        **base, runs_in="core", state="ready" if connected else "needs_sign_in",
+        **base, runs_in="core", adds=adds(m) if m is not None else ["links"],
+        state="ready" if connected else "needs_sign_in",
         sign_in=ExtensionSignInStateOut(per="workspace", signed_in=connected),
         detail={"connected": connected, "hook_url": f"{str(request.base_url).rstrip('/')}/v1/hooks/github",
                 "follows": follows, "installations": installs,
@@ -150,13 +158,18 @@ def workspace_extensions(request: Request, c: sqlite3.Connection, w: Workspace, 
     for i, (m, source) in extension_releases.manifests(registry, c, workspace_id=w.id).items():
         nodes = on.get(i, [])
         running = {n.machine for n in nodes if n.state == "running"}
-        sign_in = ExtensionSignInStateOut(per="person", signed_in=oauth.signed_in(c, i, you)) if m.mcp else None
+        sign_in = None
+        if m.mcp:                           # yours, on each machine that signed in
+            on_machines = oauth.signed_in_on(c, i, you)
+            sign_in = ExtensionSignInStateOut(per="person", signed_in=bool(on_machines), machines=on_machines)
         if m.behavior is not None:          # on once it's on for an agent; its node adds it to their runs
             state = "ready" if agents.get(i) else "available"
         else:
-            state = "available" if not running else "needs_sign_in" if sign_in and not sign_in.signed_in else "ready"
+            state = "available" if not running else \
+                "needs_sign_in" if sign_in and not running & set(sign_in.machines) else "ready"
         out.append(WorkspaceExtensionOut(
-            **extension_out(m, source).model_dump(), runs_in=runs_in(m), state=state, sign_in=sign_in, nodes=nodes,
+            **extension_out(m, source).model_dump(), runs_in=runs_in(m), adds=adds(m), state=state, sign_in=sign_in,
+            nodes=nodes,
             could_add=sorted({h for h, ids in detected.items() if i in ids} - running - {None}),
             agents=agents.get(i, []) if m.behavior is not None else [],
             outputs=sorted({str(o) for cmd in m.commands for o in cmd.outputs}),
@@ -165,7 +178,8 @@ def workspace_extensions(request: Request, c: sqlite3.Connection, w: Workspace, 
     services = registry.services if registry is not None else {}
     for i, m in services.items():
         if i != "github":
-            out.append(WorkspaceExtensionOut(**extension_out(m).model_dump(), runs_in="core", state="ready"))
+            out.append(WorkspaceExtensionOut(**extension_out(m).model_dump(), runs_in="core", adds=adds(m),
+                                             state="ready"))
     out.append(_github(request, c, w, services.get("github")))
     return out
 
@@ -250,12 +264,14 @@ def machine_request(request: Request, c: sqlite3.Connection, w: Workspace, p, ex
         raise ApiError(404, "not_found", f"no machine called {machine!r} is online")
     with core_db.transaction(c):
         t = core_db.now()
-        rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at, updated_at)
-                           VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+        rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+                                                 created_at, updated_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                         (kind, core_db.dumps({"id": ext, "version": m.extension.version}), p.handle, p.member_id,
-                         machine, t, t)).fetchone()[0]
+                         machine, w.id, t, t)).fetchone()[0]
         audit.by(c, p, kind, ext, {"machine": machine, "request": rid}, w.id)
-    return {"request": rid, "kind": kind, "extension": ext, "machine": machine}
+    # `job`: its job.updated events say when the node is done (the list has it by the node's next heartbeat)
+    return {"request": rid, "job": encode("job", rid), "kind": kind, "extension": ext, "machine": machine}
 
 
 @router.post("/workspaces/{ws}/extensions/{ext}/install", status_code=202, tags=["extensions"])
@@ -311,12 +327,26 @@ def _github_sign_in(c, w: Workspace, p) -> ExtensionSignInOut:
         raise github_error(e) from None
 
 
-def _queue_oauth(registry, c, w: Workspace, p, ext: str, machine: str | None) -> int:
-    known = extension_releases.manifests(registry, c, workspace_id=w.id).get(ext)
+def _pick_machine(request: Request, c, w: Workspace, p, ext: str) -> str:
+    """No machine named: the one running the extension, else the one of those you haven't signed in on."""
+    running = sorted({n.machine for n in nodes_running(request, c, w).get(ext, []) if n.state == "running"} - {None})
+    if not running:
+        raise ApiError(409, "conflict", f"no machine runs {ext}: add it to one first")
+    if len(running) > 1:
+        left = [m for m in running if m not in oauth.signed_in_on(c, ext, oauth.person_of(c, p.member_id))]
+        if len(left) != 1:
+            raise ApiError(400, "invalid_request", f"machine: {ext} runs on {', '.join(running)}; say which")
+        return left[0]
+    return running[0]
+
+
+def _queue_oauth(request: Request, c, w: Workspace, p, ext: str, machine: str | None) -> int:
+    known = extension_releases.manifests(getattr(request.app.state.ctx, "registry", None), c,
+                                         workspace_id=w.id).get(ext)
     if known is not None and known[0].mcp is None:
         raise ApiError(400, "invalid_request", f"{ext} has no sign-in of its own: pass `form` for one of its accounts")
     if not machine:
-        raise ApiError(400, "invalid_request", "machine: a machine whose node runs the extension")
+        machine = _pick_machine(request, c, w, p, ext)
     try:
         oauth.check_extension(ext)
     except oauth.OAuthError as e:
@@ -339,15 +369,16 @@ async def start_sign_in(ext: str, body: ExtensionSignInStart, request: Request, 
     what the page shows to …/sign-ins/{id}/code, and the value goes into the vault, sealed, never shown.
     Without `form`, the extension's own sign-in (MB-237), `open` with its `url`: GitHub's App install,
     for the whole workspace, or an MCP server's (Spacesheep), yours, whose link the machine's node makes
-    (within 20 seconds; else follow `job`). Once it's done, the list's `sign_in.signed_in` is true."""
+    (within 20 seconds; else follow `job`). With no machine, core picks the one running it (of several,
+    the one you haven't signed in on), since the tokens work only on the machine that signed in. Once
+    it's done, the list's `sign_in` has that machine."""
     person_in_app(p)
     ctx = request.app.state.ctx
     if body.form is not None:
         return await _in_own_conn(ctx.db_path, lambda c: _account_sign_in(c, w, p, ext, body))
     if ext == "github":
         return await _in_own_conn(ctx.db_path, lambda c: _github_sign_in(c, w, p))
-    rid = await _in_own_conn(ctx.db_path, lambda c: _queue_oauth(getattr(ctx, "registry", None), c, w, p, ext,
-                                                                 (body.machine or "").strip()))
+    rid = await _in_own_conn(ctx.db_path, lambda c: _queue_oauth(request, c, w, p, ext, (body.machine or "").strip()))
     get = lambda c: c.execute("SELECT status, message, result FROM requests WHERE id = ?", (rid,)).fetchone()  # noqa: E731
     deadline = time.monotonic() + SIGN_IN_WAIT
     while True:

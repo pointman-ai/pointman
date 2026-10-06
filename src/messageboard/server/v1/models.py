@@ -407,7 +407,10 @@ class ExtensionFilesOut(BaseModel):
 class ExtensionSignInStateOut(BaseModel):
     per: str = Field(description="workspace (GitHub: its App, installed once for everyone) | person (an MCP "
                                  "server like Spacesheep: each person's own)")
-    signed_in: bool = Field(description="the workspace, or you, signed in already")
+    signed_in: bool = Field(description="the workspace, or you (an agent: its person), signed in already")
+    machines: list[str] = Field([], description="person: the machines your sign-in works on. An MCP server's "
+                                                "tokens are sealed to the machine that signed in, so each "
+                                                "machine that runs it needs its own")
 
 
 class WorkspaceExtensionOut(ExtensionOut):
@@ -415,6 +418,9 @@ class WorkspaceExtensionOut(ExtensionOut):
     whether it runs in core (GitHub) or on nodes (Resolve, Rota, Spacesheep, and behaviours, whose text
     the node adds to its runs' prompts)."""
     runs_in: str = Field("node", description="core | node")
+    adds: list[str] = Field([], description="what it adds, in this order: commands | tools (for agents) | events | "
+                                            "mcp (an MCP server for sessions) | guidance (a behaviour) | links "
+                                            "(link pills) | accounts (forms for its accounts)")
     state: str = Field("available", description="ready (on a node, connected, or on for an agent) | available "
                                                 "(nothing has it yet) | needs_sign_in")
     sign_in: ExtensionSignInStateOut | None = Field(

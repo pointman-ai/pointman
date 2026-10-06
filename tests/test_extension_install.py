@@ -73,6 +73,9 @@ def test_install_and_remove_from_the_apps(env, tmp_path, monkeypatch):  # noqa: 
     r = c.post("/v1/workspaces/ws_1/extensions/blender/install", json=ask, headers=james)
     assert r.status_code == 202
     rid = r.json()["request"]
+    assert r.json()["job"] == f"job_{rid}"
+    job = c.get(f"/v1/workspaces/ws_1/jobs/job_{rid}", headers=james)       # in this workspace's jobs
+    assert job.status_code == 200 and job.json()["kind"] == "extension.install"
     # the old paths ask the same of the node until the apps move (MB-237)
     for path, kind in (("install", "extension.install"), ("remove", "extension.remove")):
         old = c.post(f"/v1/workspaces/ws_1/integrations/blender/{path}", json=ask, headers=james)
