@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
 import tomllib
 from pathlib import Path
 
@@ -45,8 +44,10 @@ def ext_id(name: str) -> str:
 
 
 def mb_command() -> str:
-    found = Path.home() / ".local/bin/mb"
-    return str(found) if found.exists() else shutil.which("mb") or "mb"
+    """This install's `pointman` (`mb` is dropped; cli_path.py)."""
+    from .cli_path import pointman
+
+    return pointman()
 
 
 def moved_file(state_dir: Path) -> Path:

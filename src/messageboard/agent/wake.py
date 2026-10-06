@@ -338,9 +338,10 @@ def gemini_command(gemini: str, agent: WakeAgent, text: str, session_id: str, ma
 
 
 def mb_command() -> str:
-    """This install's `mb` (beside the Python running the agent), else the one on PATH."""
-    here = Path(sys.executable).with_name("mb")
-    return str(here) if here.exists() else (shutil.which("mb") or str(Path.home() / ".local/bin/mb"))
+    """This install's `pointman` (`mb` is dropped; cli_path.py), for the MCP config woken runs get."""
+    from .cli_path import pointman
+
+    return pointman()
 
 
 NODE_SOCKET = Path.home() / ".local/state/message-board/node.sock"

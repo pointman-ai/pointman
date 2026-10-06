@@ -632,7 +632,7 @@ def test_woken_runs_reach_the_board_through_mb_mcp(tmp_path, monkeypatch):
     path = wake.board_mcp_config(wake.WakeAgent("scene", project), claude_json, session_id="S1", machine="studio",
                                  local=True)
     board = json.loads(path.read_text())["mcpServers"]["message-board"]
-    assert board["type"] == "stdio" and board["args"] == ["mcp"] and board["command"].endswith("mb")
+    assert board["type"] == "stdio" and board["args"] == ["mcp"] and board["command"].endswith("/pointman")
     assert board["env"] == {"MB_BOARD_URL": "https://b", "MB_BOARD_TOKEN": "scene", "MB_SESSION": "S1",
                             "MB_MACHINE": "studio"}
     over = wake.board_override(wake.WakeAgent("claude", tmp_path / "elsewhere", mcp="all"), claude_json,

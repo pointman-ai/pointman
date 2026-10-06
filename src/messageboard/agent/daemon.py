@@ -1169,6 +1169,11 @@ class Agent:
         self.requeue_stale()
         self.setup_secrets()
         otel.setup(self.client, self.cfg.name)      # woken runs traced through core, when it passes it on (MB-71)
+        try:                                         # `mb` is dropped: MCP entries that run it move to pointman
+            from .wake import find_claude
+            drop_mb.migrate(run=subprocess.run, claude=find_claude())
+        except Exception as e:  # noqa: BLE001 - never stops the node: they're moved next start
+            log.warning("dropping mb: %s", e)
         threads = [threading.Thread(target=self.heartbeat_loop, daemon=True)]
         if self.cfg.dailies:
             threads += [threading.Thread(target=self.worker, args=("heavy", self.heavy), daemon=True),

@@ -1,7 +1,7 @@
 //! pointman: Pointman on a machine (MB-114; James, thread 2255 [2919]). It's the node, grown from
 //! mb-node: one stream to core (docs/dev/stream.md), the jobs core sends it, and a local socket that
 //! carries the machine's sessions' MCP calls up that stream. And it's the command line: commands
-//! that act on the board call core's /v1 (`cli`). One it doesn't do yet goes to the Python `mb`.
+//! that act on the board call core's /v1 (`cli`). One it doesn't do yet goes to the Python `pointman`.
 //! mb-node's own names (`mb-node run`, `mb-node mcp`, …) still work, so installs needn't change.
 
 mod behaviors;
@@ -32,8 +32,8 @@ use tracing_subscriber::filter::LevelFilter;
     name = "pointman",
     version,
     about = "Pointman: this machine's node, and the board from the command line",
-    after_help = "Other commands (projects, sync, push, pair, core, …) still run on the Python `mb`: \
-                  `pointman <command>` hands them to it."
+    after_help = "Other commands (projects, sync, push, pair, core, …) still run on the Python `pointman`, \
+                  which this hands them to."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -86,8 +86,8 @@ struct NodeArgs {
 }
 
 #[derive(Subcommand)]
-#[command(after_help = "add, remove, list, update, open, agents and setup still run on the Python `mb` \
-                        (`mb node …`).")]
+#[command(after_help = "add, remove, list, update, upgrade, open, agents and setup still run on the Python \
+                        `pointman` (`pointman node …`).")]
 enum NodeCmd {
     /// Connect to core and stay connected: take jobs, and carry sessions' MCP calls from the socket.
     Run(Box<RunArgs>),

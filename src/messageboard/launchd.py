@@ -57,10 +57,10 @@ dispatchMain()
 
 
 def mb_executable() -> Path:
-    """The installed `mb` command. Refuses copies inside ~/Documents,
-    which launchd jobs can't read."""
-    candidates = [Path.home() / ".local" / "bin" / "mb", Path(sys.argv[0]).resolve(),
-                  Path(sys.executable).with_name("mb")]
+    """The installed `pointman` command (the Python one; `mb` is dropped). Refuses copies inside
+    ~/Documents, which launchd jobs can't read."""
+    candidates = [Path(sys.executable).with_name("pointman"), Path.home() / ".local" / "bin" / "pointman",
+                  Path(sys.argv[0]).resolve()]
     documents = (Path.home() / "Documents").resolve()
     for c in candidates:
         if c.exists() and not c.resolve().is_relative_to(documents):
@@ -126,7 +126,7 @@ def install(*, server: bool, agent: bool, port: int, root: Path | None, moved_to
     if agent:
         helper = build_helper()
         env = {"DAILIES_ROOT": str(root)} if root else None
-        jobs.append(("ai.aurelio.messageboard.agent", [str(helper), str(exe), "agent", "run", "--takeover"], True, env))
+        jobs.append(("ai.aurelio.messageboard.agent", [str(helper), str(exe), "node", "run", "--takeover"], True, env))
     for label, argv, background, env in jobs:
         path = LAUNCH_AGENTS / f"{label}.plist"
         _bootout(label)

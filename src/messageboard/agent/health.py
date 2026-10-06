@@ -195,11 +195,12 @@ def read_codex(text: str) -> list[dict]:
 
 
 def ours(server: dict) -> bool:
-    """The board's own servers (`mb mcp`, `mb channel`) and an extension's (`mb mcp --server x`):
+    """The board's own servers (`pointman mcp`, `pointman channel`, or `mb …` before it's moved) and an
+    extension's (`pointman mcp --server x`):
     the node reports those itself, as itself and its extensions."""
     cmd = os.path.basename(str(server.get("command") or ""))
     args = [str(a) for a in server.get("args") or []]
-    return cmd in ("mb", "mb-node") and args[:1] in (["mcp"], ["channel"])
+    return cmd in ("pointman", "pointman-node", "mb", "mb-node") and args[:1] in (["mcp"], ["channel"])
 
 
 def read_status(text: str) -> tuple[str, list[str], str | None]:

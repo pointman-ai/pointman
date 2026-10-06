@@ -7,9 +7,8 @@ Core's side (shipwright): `GET /v1/node/package` answers with the wheel, `X-MB-S
 commit it runs.
 
 Then `pointman` in Rust (MB-191; James, thread 2255 [2919]): core's build for this machine's platform
-(`GET /v1/node/binary/<arch>-<os>`), checked the same way, goes where uv put the Python `pointman`, so
-`pointman` is the binary (it hands what it doesn't do yet to `mb`). Core may have none for a platform;
-then `pointman` stays the Python one.
+(`GET /v1/node/binary/<arch>-<os>`), checked the same way, goes beside it as `pointman-node`; `pointman`
+stays the Python CLI while the Python node runs the machine. Core may have none for a platform.
 """
 
 from __future__ import annotations
@@ -118,8 +117,9 @@ def tool_bin_dir() -> Path:
 
 
 def install_binary(client, bin_dir: Path) -> str | None:
-    """Core's `pointman` for this platform, checked against its hash, as bin_dir/pointman (over the
-    Python one uv linked there; a rename, so a running one keeps its file). Returns the platform, or
+    """Core's Rust `pointman` for this platform, checked against its hash, as bin_dir/pointman-node (a
+    rename, so a running one keeps its file). Not over `pointman`: that's the Python CLI while the
+    Python node runs the machine, and the two's `node run` and `mcp` differ. Returns the platform, or
     None when core has no build for it."""
     name = platform_name()
     if name is None:
@@ -135,10 +135,10 @@ def install_binary(client, bin_dir: Path) -> str | None:
     if hashlib.sha256(r.content).hexdigest() != r.headers.get("x-mb-sha256"):
         raise UpdateError("pointman doesn't match its hash; not installed")
     bin_dir.mkdir(parents=True, exist_ok=True)
-    new = bin_dir / ".pointman.new"
+    new = bin_dir / ".pointman-node.new"
     new.write_bytes(r.content)
     new.chmod(0o755)
-    os.replace(new, bin_dir / "pointman")
+    os.replace(new, bin_dir / "pointman-node")
     return name
 
 

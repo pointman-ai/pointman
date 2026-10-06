@@ -75,7 +75,7 @@ requirements = [
 
 
 def test_it_installs_pointman_for_its_platform(tmp_path, monkeypatch):
-    """MB-191: core's Rust `pointman` for this platform, checked, goes over the Python one uv linked."""
+    """MB-191: core's Rust `pointman` for this platform, checked, goes in as `pointman-node`."""
     binary = b"\x7fELF pointman"
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -84,9 +84,10 @@ def test_it_installs_pointman_for_its_platform(tmp_path, monkeypatch):
     c = core(Response(content=binary, name="pointman"))
     assert node_update.install_binary(c, bin_dir) == "aarch64-macos"
     assert c.asked == ["/v1/node/binary/aarch64-macos"]
-    got = bin_dir / "pointman"
-    assert not got.is_symlink() and got.read_bytes() == binary and got.stat().st_mode & 0o777 == 0o755
-    assert [p.name for p in bin_dir.iterdir()] == ["pointman"]
+    got = bin_dir / "pointman-node"           # beside the Python `pointman`, never over it ([3240])
+    assert got.read_bytes() == binary and got.stat().st_mode & 0o777 == 0o755
+    assert (bin_dir / "pointman").is_symlink()
+    assert sorted(p.name for p in bin_dir.iterdir()) == ["pointman", "pointman-node"]
 
     assert node_update.install_binary(core(Response(status=404)), bin_dir) is None       # none for it
     with pytest.raises(UpdateError, match="doesn't match its hash"):

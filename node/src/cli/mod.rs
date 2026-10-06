@@ -1,6 +1,6 @@
 //! `pointman`'s commands that act on the board (MB-114; James, thread 2255 [2919]: "Rust, grown from
 //! mb-node"). Each is a thin client of core's /v1 with agent.toml's server and token. A command that
-//! isn't here yet goes to the Python `mb` ([`python`]), so `pointman` answers everything from day one.
+//! isn't here yet goes to the Python `pointman` ([`python`]), so `pointman` answers everything from day one.
 
 pub mod admin;
 pub mod api;
@@ -69,26 +69,36 @@ impl Board {
     }
 }
 
-/// A command `pointman` doesn't do itself yet: the Python `mb` does it, with the same arguments.
-/// Never returns: this process becomes `mb`.
+/// A command this binary doesn't do itself yet: the Python `pointman` does it, with the same
+/// arguments. Never returns: this process becomes it.
 pub fn python(args: &[String]) -> Result<()> {
     use std::os::unix::process::CommandExt;
-    let Some(mb) = find_mb() else {
+    let Some(cli) = find_python_cli() else {
         bail!(
-            "`pointman {}` still runs on the Python `mb`, and it isn't on this machine's PATH",
+            "`{}` still runs on the Python `pointman`, and it isn't on this machine's PATH",
             args.first().map(String::as_str).unwrap_or("")
         )
     };
-    let err = std::process::Command::new(&mb).args(args).exec();
-    bail!("running {}: {err}", mb.display())
+    let err = std::process::Command::new(&cli).args(args).exec();
+    bail!("running {}: {err}", cli.display())
 }
 
-/// `$POINTMAN_PYTHON_CLI`, else `mb` on PATH.
-fn find_mb() -> Option<PathBuf> {
+/// `$POINTMAN_PYTHON_CLI`, else the first `pointman` on PATH that isn't this binary (installed as
+/// `pointman-node` beside it), else `mb` from before it was dropped.
+fn find_python_cli() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("POINTMAN_PYTHON_CLI") {
         return Some(PathBuf::from(p));
     }
-    std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join("mb")).find(|p| p.is_file())
+    let me = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok());
+    let path = std::env::var_os("PATH")?;
+    for name in ["pointman", "mb"] {
+        let found =
+            std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.is_file() && p.canonicalize().ok() != me);
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
 }
 
 #[cfg(test)]
