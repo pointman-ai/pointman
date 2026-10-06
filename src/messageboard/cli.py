@@ -190,7 +190,7 @@ class RemoteAdmin:
         return self._do("GET", "/v1/admin/machines")
 
     def integrations(self):
-        return self._do("GET", f"/v1/workspaces/{self._ws()}/integrations")
+        return self._do("GET", f"/v1/workspaces/{self._ws()}/extensions")   # MB-237: integrations are extensions
 
     def health(self, machine=None, everything=False):
         params = {**({"machine": machine} if machine else {}), **({"all": "true"} if everything else {})}
@@ -335,16 +335,19 @@ def cmd_nodes(args) -> None:
 
 
 def integration_lines(items: list[dict]) -> list[str]:
-    """`pointman integrations`: each integration, its kind and state, and the machines running it."""
+    """`pointman integrations`: each of the workspace's extensions (MB-237), where it runs (core or node) and
+    its state, the machines running it, and the agents a behaviour is on for."""
     out = []
     for i in sorted(items, key=lambda i: (i["state"] != "ready", i["name"].lower())):
-        out.append(f"{i['name']:<20} {i['kind']:<10} {i['state']}")
+        out.append(f"{i['name']:<20} {i.get('runs_in') or '?':<10} {i['state']}")
         for n in i.get("nodes") or []:
             where = n.get("machine") or n.get("node") or "?"
             out.append(f"{'':<20} on {where}: {n.get('state') or '?'}"
                        + (f" ({n['version']})" if n.get("version") else "") + (f", via {n['via']}" if n.get("via") else ""))
         if i.get("could_add"):
             out.append(f"{'':<20} could add on {', '.join(i['could_add'])}")
+        if i.get("agents"):
+            out.append(f"{'':<20} on for {', '.join('@' + a for a in i['agents'])}")
     return out
 
 

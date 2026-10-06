@@ -17,7 +17,7 @@ pub fn nodes(core: &Core) -> Result<()> {
 
 pub fn integrations(core: &Core) -> Result<()> {
     let ws = api::workspace(core)?;
-    let got = core.get(&format!("/v1/workspaces/{ws}/integrations"))?;
+    let got = core.get(&format!("/v1/workspaces/{ws}/extensions"))?; // MB-237: integrations are extensions
     let lines = integration_lines(got.as_array().map(Vec::as_slice).unwrap_or(&[]));
     println!("{}", if lines.is_empty() { "no integrations".to_string() } else { lines.join("\n") });
     Ok(())
@@ -76,14 +76,15 @@ fn node_lines(nodes: &[Value], when: &dyn Fn(Option<&str>) -> String) -> Vec<Str
     out
 }
 
-/// Each integration, its kind and state, and the machines running it (`mb integrations`): ready
-/// ones first, then by name.
+/// Each of the workspace's extensions (MB-237), where it runs (core or node) and its state, the
+/// machines running it and the agents a behaviour is on for (`pointman integrations`): ready ones
+/// first, then by name.
 fn integration_lines(items: &[Value]) -> Vec<String> {
     let mut sorted: Vec<&Value> = items.iter().collect();
     sorted.sort_by_key(|i| (i["state"] != "ready", s(&i["name"]).to_lowercase()));
     let mut out = vec![];
     for i in sorted {
-        out.push(format!("{:<20} {:<10} {}", s(&i["name"]), s(&i["kind"]), s(&i["state"])));
+        out.push(format!("{:<20} {:<10} {}", s(&i["name"]), or_q(&i["runs_in"]), s(&i["state"])));
         for n in list(&i["nodes"]) {
             let where_ = n["machine"].as_str().or(n["node"].as_str()).unwrap_or("?");
             let mut line = format!("{:<20} on {where_}: {}", "", or_q(&n["state"]));
@@ -98,6 +99,10 @@ fn integration_lines(items: &[Value]) -> Vec<String> {
         let could: Vec<&str> = list(&i["could_add"]).iter().filter_map(Value::as_str).collect();
         if !could.is_empty() {
             out.push(format!("{:<20} could add on {}", "", could.join(", ")));
+        }
+        let agents: Vec<String> = list(&i["agents"]).iter().filter_map(Value::as_str).map(|a| format!("@{a}")).collect();
+        if !agents.is_empty() {
+            out.push(format!("{:<20} on for {}", "", agents.join(", ")));
         }
     }
     out
@@ -206,22 +211,27 @@ mod tests {
     #[test]
     fn integrations_read_as_mb_prints_them() {
         let items = json!([
-            {"name": "Spacesheep", "kind": "service", "state": "off"},
-            {"name": "blender", "kind": "extension", "state": "ready",
+            {"name": "Spacesheep", "runs_in": "node", "state": "needs_sign_in"},
+            {"name": "blender", "runs_in": "node", "state": "ready",
              "nodes": [{"machine": "studio", "state": "on", "version": "0.3.0", "via": "python"}, {"node": "x"}],
              "could_add": ["nixos"]},
-            {"name": "Resolve", "kind": "extension", "state": "ready", "nodes": []}
+            {"name": "Resolve", "runs_in": "node", "state": "ready", "nodes": []},
+            {"name": "karpathy", "runs_in": "node", "state": "ready", "agents": ["cairn", "loupe"]},
+            {"name": "GitHub", "runs_in": "core", "state": "ready"}
         ]);
         let got = integration_lines(items.as_array().unwrap());
         assert_eq!(
             got,
             [
-                format!("{:<20} {:<10} ready", "blender", "extension"),
+                format!("{:<20} {:<10} ready", "blender", "node"),
                 format!("{:<20} on studio: on (0.3.0), via python", ""),
                 format!("{:<20} on x: ?", ""),
                 format!("{:<20} could add on nixos", ""),
-                format!("{:<20} {:<10} ready", "Resolve", "extension"),
-                format!("{:<20} {:<10} off", "Spacesheep", "service"),
+                format!("{:<20} {:<10} ready", "GitHub", "core"),
+                format!("{:<20} {:<10} ready", "karpathy", "node"),
+                format!("{:<20} on for @cairn, @loupe", ""),
+                format!("{:<20} {:<10} ready", "Resolve", "node"),
+                format!("{:<20} {:<10} needs_sign_in", "Spacesheep", "node"),
             ]
         );
     }

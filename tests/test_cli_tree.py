@@ -136,3 +136,18 @@ def test_core_ext_goes_to_cores_catalogue(monkeypatch, capsys):
     monkeypatch.setattr(config, "load", lambda: type("C", (), {"server": "https://core", "admin_token": None})())
     with pytest.raises(SystemExit, match="admin_token"):
         cli.main(["core", "ext", "list"])
+
+
+def test_integrations_lists_the_workspaces_extensions():
+    # MB-237: integrations are extensions; each says where it runs, and a behaviour the agents it's on for
+    items = [{"name": "Spacesheep", "runs_in": "node", "state": "needs_sign_in"},
+             {"name": "blender", "runs_in": "node", "state": "ready", "could_add": ["nixos"],
+              "nodes": [{"machine": "studio", "state": "on", "version": "0.3.0", "via": "python"}, {"node": "x"}]},
+             {"name": "Resolve", "runs_in": "node", "state": "ready", "nodes": []},
+             {"name": "karpathy", "runs_in": "node", "state": "ready", "agents": ["cairn", "loupe"]},
+             {"name": "GitHub", "runs_in": "core", "state": "ready"}]
+    assert cli.integration_lines(items) == [   # as the Rust `pointman integrations` prints them (node/src/cli/admin.rs)
+        f"{'blender':<20} {'node':<10} ready", f"{'':<20} on studio: on (0.3.0), via python", f"{'':<20} on x: ?",
+        f"{'':<20} could add on nixos", f"{'GitHub':<20} {'core':<10} ready", f"{'karpathy':<20} {'node':<10} ready",
+        f"{'':<20} on for @cairn, @loupe", f"{'Resolve':<20} {'node':<10} ready",
+        f"{'Spacesheep':<20} {'node':<10} needs_sign_in"]
