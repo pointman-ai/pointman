@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		014A6D2F319450759BBCDDFC /* ScreenCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35765EBF765E722B695DF7C6 /* ScreenCache.swift */; };
+		076CB18116673E9DBBA833E3 /* RotaAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75D4B1D8D13573488DE9C000 /* RotaAccounts.swift */; };
 		0CC879D8DE3A735402A2377B /* Gantt.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3F1BB581DDBA01AB67F156A /* Gantt.swift */; };
 		0CC94F7325DF24B21D6BA37C /* Format.swift in Sources */ = {isa = PBXBuildFile; fileRef = D41A2A41E766F3AB66127BFC /* Format.swift */; };
 		0E233E80BAA81E73AD040398 /* Docs.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF210EDF3E0F439BC7795B94 /* Docs.swift */; };
@@ -175,6 +176,7 @@
 		73DB7DEEF4C5853F1279B0E2 /* SecretsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretsTests.swift; sourceTree = "<group>"; };
 		74341A11F8FD74F598C5EB0F /* Timings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Timings.swift; sourceTree = "<group>"; };
 		7507A14BE6659E2398F8A6AC /* ThreadStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadStatus.swift; sourceTree = "<group>"; };
+		75D4B1D8D13573488DE9C000 /* RotaAccounts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RotaAccounts.swift; sourceTree = "<group>"; };
 		76F887E1511EDD8A0AC0F969 /* Extensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Extensions.swift; sourceTree = "<group>"; };
 		78376CE72D7CDD87742D148A /* MessageBoardUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MessageBoardUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		798F5C46BCDEBC0ABB5D50E8 /* PlayerModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerModel.swift; sourceTree = "<group>"; };
@@ -404,6 +406,7 @@
 				DE064E7983C3CAB13B05E6E1 /* ProjectItem.swift */,
 				5113E8A8EC8F7840A74F4A27 /* Projects.swift */,
 				D7BC06362004C4328EDC9C49 /* ReadPlace.swift */,
+				75D4B1D8D13573488DE9C000 /* RotaAccounts.swift */,
 				35765EBF765E722B695DF7C6 /* ScreenCache.swift */,
 				10498315AE526192180592B5 /* Search.swift */,
 				2CE8236477D5327DA9A46468 /* Secrets.swift */,
@@ -677,6 +680,7 @@
 				F6FBD7F38C56E3E93C8C29BB /* Projects.swift in Sources */,
 				9213E9F5419B53BDC6990C49 /* ReadPlace.swift in Sources */,
 				A4B904B85BB0BCE801B97CE3 /* RootView.swift in Sources */,
+				076CB18116673E9DBBA833E3 /* RotaAccounts.swift in Sources */,
 				014A6D2F319450759BBCDDFC /* ScreenCache.swift in Sources */,
 				AEF5316E1730169F65116AED /* Search.swift in Sources */,
 				BDAD3B3AE1C135D5C7EFCC51 /* Secrets.swift in Sources */,

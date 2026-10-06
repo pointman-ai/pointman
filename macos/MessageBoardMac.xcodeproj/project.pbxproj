@@ -104,6 +104,7 @@
 		E5DE3E2E0F957BFD02505847 /* ExtensionForms.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23CD3777AEA85EAAB3285429 /* ExtensionForms.swift */; };
 		E8819BF7404355F4AC10AA6A /* MachineHealth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75957F8D1B253E7FB6744337 /* MachineHealth.swift */; };
 		E97181A46D6C84537CA2481F /* BoardV1.swift in Sources */ = {isa = PBXBuildFile; fileRef = E67C20857FD817C042F1419D /* BoardV1.swift */; };
+		F18EAC79A3F5793C66289709 /* RotaAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6851E6409A8A69949FBAE8FA /* RotaAccounts.swift */; };
 		F7D6620C47C1E090EA0F8256 /* PostKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73D9AEE9B629BF3AA83DD8C0 /* PostKeys.swift */; };
 /* End PBXBuildFile section */
 
@@ -165,6 +166,7 @@
 		5E73331F4116C7A2A1151B18 /* Nodes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Nodes.swift; path = ../ios/MessageBoard/Support/Nodes.swift; sourceTree = "<group>"; };
 		61F6BB20086F68CA150667F3 /* Secrets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Secrets.swift; path = ../ios/MessageBoard/Support/Secrets.swift; sourceTree = "<group>"; };
 		6843BD3CDD7A18110BB7AEE2 /* PostTables.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PostTables.swift; path = ../ios/MessageBoard/Support/PostTables.swift; sourceTree = "<group>"; };
+		6851E6409A8A69949FBAE8FA /* RotaAccounts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RotaAccounts.swift; path = ../ios/MessageBoard/Support/RotaAccounts.swift; sourceTree = "<group>"; };
 		6948F922580A8233BF53D60F /* DecisionCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DecisionCard.swift; path = ../ios/MessageBoard/Support/DecisionCard.swift; sourceTree = "<group>"; };
 		6B88628D1B7870E1EC79C137 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Keychain.swift; path = ../ios/MessageBoard/Support/Keychain.swift; sourceTree = "<group>"; };
 		6E1E1C3A27559AA9038163CA /* PairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingView.swift; sourceTree = "<group>"; };
@@ -334,6 +336,7 @@
 				7CE30A0543AC783A94F513DA /* ProjectItem.swift */,
 				338377E10D8BC0FFF0D44A71 /* Projects.swift */,
 				38DBC6733F036726B55284F6 /* ReadPlace.swift */,
+				6851E6409A8A69949FBAE8FA /* RotaAccounts.swift */,
 				0C296BD7F11495389ED1D100 /* ScreenCache.swift */,
 				2A9CC6FFF039A6FA93520510 /* Search.swift */,
 				61F6BB20086F68CA150667F3 /* Secrets.swift */,
@@ -648,6 +651,7 @@
 				9CC927943AAB52346BA3989A /* ProjectItem.swift in Sources */,
 				AA945A56C1AA4E9850750891 /* Projects.swift in Sources */,
 				80FFE89EDD692414A7B25B60 /* ReadPlace.swift in Sources */,
+				F18EAC79A3F5793C66289709 /* RotaAccounts.swift in Sources */,
 				5E47D5F5745FC7C12A567961 /* ScreenCache.swift in Sources */,
 				E53E6BF7264F5AE6B94C86BF /* Search.swift in Sources */,
 				836230D68CB27653D9246E7D /* Secrets.swift in Sources */,

@@ -1647,6 +1647,63 @@ final class TimingsTests: XCTestCase {
     }
 }
 
+/// A machine's Claude accounts from rota's summary (RotaAccounts.swift; MB-44, patchbay's shape in
+/// thread 2255 [3477]).
+final class RotaAccountsTests: XCTestCase {
+    private func summary() throws -> RotaSummary {
+        let now = Date().timeIntervalSince1970
+        let json = """
+        {"current": "work", "threshold": 90, "folders": {}, "agents": {"scene": "work"},
+         "moves": [{"at": \(now - 600), "from": "default", "to": "work", "why": "default was at 92%"}],
+         "accounts": [
+          {"label": "default", "own_login": true, "used": 92, "five_hour": {"used": 92, "resets": \(now + 3600)},
+           "seven_day": {"used": 40, "resets": \(now + 4 * 86400)}, "status": "allowed", "needs_auth": false,
+           "checked_at": \(now - 60), "line": "5h 92% · week 40%"},
+          {"label": "work", "own_login": false, "used": 14, "five_hour": {"used": 8, "resets": \(now + 7200)},
+           "seven_day": {"used": 14, "resets": \(now + 2 * 86400)}, "needs_auth": false, "line": "5h 8% · week 14% · runs start here"},
+          {"label": "spare", "own_login": false, "used": null, "needs_auth": true, "line": "its token was refused"}],
+         "codex": {"current": null, "accounts": []}}
+        """
+        return try JSONDecoder().decode(RotaSummary.self, from: Data(json.utf8))
+    }
+
+    func testTheSummaryReads() throws {
+        let s = try summary()
+        XCTAssertEqual(s.ordered.map(\.label), ["work", "default", "spare"])      // runs start on work: first
+        XCTAssertEqual(s.accounts[0].ownLogin, true)
+        XCTAssertEqual(s.accounts[0].fiveHour?.used, 92)
+        XCTAssertEqual(s.accounts[2].needsAuth, true)
+        XCTAssertNil(s.accounts[2].fiveHour)
+        XCTAssertTrue(s.lastMove?.hasPrefix("Moved to work at ") == true)
+        XCTAssertTrue(s.lastMove?.hasSuffix(": default was at 92%") == true)
+        XCTAssertEqual(Rota.tone(92, threshold: 90), Tone.needsYou)
+        XCTAssertEqual(Rota.tone(82, threshold: 90), Tone.warm)
+        XCTAssertEqual(Rota.tone(40, threshold: 90), Tone.working)
+        XCTAssertTrue(Rota.resets(Date().timeIntervalSince1970 + 4 * 86400)?.hasPrefix("resets ") == true)
+    }
+
+    /// The rows as a machine's page shows them, light and dark (the PNGs go to the log).
+    @MainActor func testRenderAccounts() throws {
+        let s = try summary()
+        for scheme in [ColorScheme.light, .dark] {
+            let view = VStack(alignment: .leading, spacing: 10) {
+                Text("CLAUDE ACCOUNTS").font(.caption).foregroundStyle(.secondary)
+                ForEach(s.ordered) { a in
+                    RotaAccountRow(account: a, current: a.label == s.current, threshold: s.threshold)
+                    Divider()
+                }
+                Text(s.lastMove ?? "").font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(16).frame(width: 460, alignment: .leading).environment(AppModel())
+            .background(scheme == .dark ? Color(white: 0.12) : .white).environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(renderer.nsImage?.tiffRepresentation)))
+            logPNG("rota-\(scheme)", try XCTUnwrap(rep.representation(using: .png, properties: [:])))
+        }
+    }
+}
+
 /// /spawn's folder suggestions: after a machine, its folders, most used first, matched by any
 /// part of the path, shown by their last part or two.
 final class CommandInputTests: XCTestCase {

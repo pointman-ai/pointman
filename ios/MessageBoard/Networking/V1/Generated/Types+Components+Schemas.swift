@@ -1437,6 +1437,48 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/ExtensionOnNodeOut`.
         internal struct ExtensionOnNodeOut: Codable, Hashable, Sendable {
+            /// each event kind's latest, as the node last sent it, e.g. rota.accounts (Python nodes' heartbeats; loupe, thread 2255 [3517])
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionOnNodeOut/events`.
+            internal struct EventsPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/ExtensionOnNodeOut/events/additionalProperties`.
+                internal struct AdditionalPropertiesPayload: Codable, Hashable, Sendable {
+                    /// A container of undocumented properties.
+                    internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                    /// Creates a new `AdditionalPropertiesPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - additionalProperties: A container of undocumented properties.
+                    internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                        self.additionalProperties = additionalProperties
+                    }
+                    internal init(from decoder: any Swift.Decoder) throws {
+                        additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                    }
+                    internal func encode(to encoder: any Swift.Encoder) throws {
+                        try encoder.encodeAdditionalProperties(additionalProperties)
+                    }
+                }
+                /// A container of undocumented properties.
+                internal var additionalProperties: [String: Components.Schemas.ExtensionOnNodeOut.EventsPayload.AdditionalPropertiesPayload]
+                /// Creates a new `EventsPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: [String: Components.Schemas.ExtensionOnNodeOut.EventsPayload.AdditionalPropertiesPayload] = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// each event kind's latest, as the node last sent it, e.g. rota.accounts (Python nodes' heartbeats; loupe, thread 2255 [3517])
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionOnNodeOut/events`.
+            internal var events: Components.Schemas.ExtensionOnNodeOut.EventsPayload?
             /// - Remark: Generated from `#/components/schemas/ExtensionOnNodeOut/machine`.
             internal var machine: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ExtensionOnNodeOut/node`.
@@ -1478,6 +1520,7 @@ extension Components {
             /// Creates a new `ExtensionOnNodeOut`.
             ///
             /// - Parameters:
+            ///   - events: each event kind's latest, as the node last sent it, e.g. rota.accounts (Python nodes' heartbeats; loupe, thread 2255 [3517])
             ///   - machine:
             ///   - node:
             ///   - state: running | starting | failed | off
@@ -1485,6 +1528,7 @@ extension Components {
             ///   - version:
             ///   - via: stream (the Rust node) | heartbeat (the Python node)
             internal init(
+                events: Components.Schemas.ExtensionOnNodeOut.EventsPayload? = nil,
                 machine: Swift.String? = nil,
                 node: Swift.String,
                 state: Swift.String? = nil,
@@ -1492,6 +1536,7 @@ extension Components {
                 version: Swift.String? = nil,
                 via: Swift.String? = nil
             ) {
+                self.events = events
                 self.machine = machine
                 self.node = node
                 self.state = state
@@ -1500,6 +1545,7 @@ extension Components {
                 self.via = via
             }
             internal enum CodingKeys: String, CodingKey {
+                case events
                 case machine
                 case node
                 case state

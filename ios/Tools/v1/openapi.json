@@ -1078,6 +1078,16 @@
    },
    "ExtensionOnNodeOut": {
     "properties": {
+     "events": {
+      "additionalProperties": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "default": {},
+      "description": "each event kind's latest, as the node last sent it, e.g. rota.accounts (Python nodes' heartbeats; loupe, thread 2255 [3517])",
+      "title": "Events",
+      "type": "object"
+     },
      "machine": {
       "title": "Machine",
       "type": "string"

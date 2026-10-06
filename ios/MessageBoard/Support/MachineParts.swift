@@ -377,6 +377,9 @@ struct MachinePartsList: View {
                 }
             }
         }
+        if parts.contains(where: { $0.id == "extension/rota" && $0.state != "stopped" }) {
+            RotaAccountsSection(machine: machine)          // its Claude accounts and their limits (MB-44)
+        }
     }
 }
 
