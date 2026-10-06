@@ -189,3 +189,24 @@ def test_run_and_restart_refuse_another_node_for_now(monkeypatch):
     for argv in (["run", "--node", "nixos"], ["restart", "--node", "nixos"]):
         with pytest.raises(SystemExit, match="this machine's node is mac"):
             cli.main(argv)
+
+
+def test_folders_are_watched_with_push_so_sync_can_match_core(monkeypatch):
+    """James, thread 2255 [3395]: `pointman sync add|list|remove` became `push --watch`, `--watching` and
+    `--unwatch`, so `sync` can mean "make this node match core". The old names keep working."""
+    got = []
+    monkeypatch.setattr(cli, "cmd_sync", got.append)
+    cli.main(["push", "renders", "--watch", "--channel", "#scene", "--title", "Renders", "--existing"])
+    cli.main(["push", "--watching"])
+    cli.main(["push", "--unwatch", "3"])
+    cli.main(["sync", "add", "renders", "--thread", "5"])
+    cli.main(["sync", "list"])
+    cli.main(["sync", "remove", "3"])
+    a = got[0]
+    assert (a.action, a.target, a.channel, a.title, a.existing) == ("add", "renders", "#scene", "Renders", True)
+    assert [g.action for g in got[1:]] == ["list", "remove", "add", "list", "remove"]
+    assert got[2].target == "3" and (got[3].target, got[3].thread) == ("renders", 5) and got[5].target == "3"
+    with pytest.raises(SystemExit, match="one at a time"):
+        cli.main(["push", "a", "b", "--watch"])
+    with pytest.raises(SystemExit, match="being built"):
+        cli.main(["sync"])

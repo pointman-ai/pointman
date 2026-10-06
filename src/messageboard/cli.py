@@ -1294,6 +1294,19 @@ def cmd_agent(args) -> None:
 
 
 def cmd_push(args) -> None:
+    # a folder kept published into a thread (James, thread 2255 [3395]: was `pointman sync add|list|remove`,
+    # so `sync` can mean "match core")
+    if args.watching:
+        return cmd_sync(argparse.Namespace(action="list"))
+    if args.unwatch:
+        return cmd_sync(argparse.Namespace(action="remove", target=args.unwatch))
+    if args.watch:
+        if len(args.paths) != 1:
+            raise SystemExit("pointman push <folder or file> --watch: one at a time")
+        return cmd_sync(argparse.Namespace(action="add", target=args.paths[0], thread=args.thread,
+                                           channel=args.channel, title=args.title, existing=args.existing))
+    if not args.paths:
+        raise SystemExit("what to publish: pointman push <path>…")
     from .agent import config
     from .agent.client import Client
     from .agent.config import kind_of
@@ -1366,11 +1379,11 @@ def cmd_sync(args) -> None:
             print(f"{s['id']:>3}  {s['path']:<40} → “{s['thread_title']}” (thread {s['thread_id']}) in "
                   f"{s['channel_title']}" + ("  [paused]" if s["paused"] else ""))
         if not rows:
-            print("nothing is auto-synced: pointman sync add <path> --channel '#scene' --title 'Renders'")
+            print("nothing is watched: pointman push <folder> --watch --channel '#scene' --title 'Renders'")
         return
     if args.action == "remove":
         client._call("DELETE", f"/v1/node/syncs/{args.target}")
-        print(f"stopped sync {args.target}")
+        print(f"stopped watching {args.target}")
         return
     path = Path(args.target).expanduser()
     if path.is_absolute():
@@ -1390,7 +1403,8 @@ def cmd_sync(args) -> None:
         s = client._call("POST", "/v1/node/syncs", json=body)
     except ServerError as e:
         raise SystemExit(str(e))
-    print(f"sync {s['id']}: {s['path']} → “{s['thread_title']}” (thread {s['thread_id']}) in {s['channel_title']}")
+    print(f"watching {s['id']}: {s['path']} → “{s['thread_title']}” (thread {s['thread_id']}) in {s['channel_title']}"
+          f" (pointman push --unwatch {s['id']} stops it)")
 
 
 class ProjectsClient:
@@ -1903,6 +1917,15 @@ def main(argv: list[str] | None = None) -> None:
     if argv[:1] == ["agent"] and len(argv) > 1 and argv[1] not in ("init", "run", "retry") \
             and not argv[1].startswith("-"):
         return cmd_agent_extensions(argv[1:])                  # `agent <name> add|remove <ext>`
+    if argv[:1] == ["sync"] and argv[1:2] and argv[1] in ("add", "list", "remove"):
+        # folder syncs moved to `push --watch` (2255 [3395]), so `sync` can mean "match core"
+        target, rest = (argv[2:3], argv[3:]) if argv[1] != "list" else ([], argv[2:])
+        new = {"add": ["push", *target, "--watch"], "list": ["push", "--watching"],
+               "remove": ["push", "--unwatch", *target]}[argv[1]]
+        if sys.stderr.isatty():
+            print(f"(`{PROG} sync {argv[1]}` is now `pointman {' '.join(new)}`; the old name keeps working for now)",
+                  file=sys.stderr)
+        argv = [*new, *rest]
     if tuple(argv[:2]) in MOVED:
         if sys.stderr.isatty():
             print(f"(`{PROG} {' '.join(argv[:2])}` is now `pointman {MOVED[tuple(argv[:2])].split()[0]}`; the old "
@@ -2158,23 +2181,23 @@ def main(argv: list[str] | None = None) -> None:
     va.set_defaults(func=cmd_secrets)
 
 
-    pu = sub.add_parser("push", help="publish files or folders now")
-    pu.add_argument("paths", nargs="+")
+    pu = sub.add_parser("push", help="publish files or folders now; --watch keeps one published into a thread")
+    pu.add_argument("paths", nargs="*")
     pu.add_argument("--caption", "-m", help="what to look at, shown with the item in the app")
     pu.add_argument("--by", help="who published it (e.g. claude)")
     pu.add_argument("--thread", type=int, help="post it in this thread")
     pu.add_argument("--channel", help="start a new thread here ('#scene', '@james') ...")
     pu.add_argument("--title", help="... with this title")
+    pu.add_argument("--watch", action="store_true", help="keep publishing it into the thread whenever it changes")
+    pu.add_argument("--existing", action="store_true", help="with --watch: also post what's there now")
+    pu.add_argument("--watching", action="store_true", help="what's watched, and into which thread")
+    pu.add_argument("--unwatch", metavar="ID", help="stop watching one (its id from --watching)")
     pu.set_defaults(func=cmd_push)
 
-    sy = sub.add_parser("sync", help="folders or files published into a thread whenever they change")
-    sy.add_argument("action", choices=["add", "list", "remove"])
-    sy.add_argument("target", nargs="?", help="add: a path under the Mac's folder; remove: a sync id")
-    sy.add_argument("--thread", type=int, help="post into this thread")
-    sy.add_argument("--channel", help="or start a new thread here ('#scene')")
-    sy.add_argument("--title", help="the new thread's title")
-    sy.add_argument("--existing", action="store_true", help="also post what's there now")
-    sy.set_defaults(func=cmd_sync)
+    sy = sub.add_parser("sync", help="make this node match core: Pointman itself, then every extension (being "
+                                     "built; folder syncs are now push --watch)")
+    sy.set_defaults(func=lambda args: sys.exit("pointman sync is being built (patchbay): for now `pointman node "
+                                               "update`, then `pointman upgrade`"))
 
     st = sub.add_parser("status", help="this node: connected?, its agents and runs, the queue (--node: another's)")
     st.add_argument("--node", help="another node, or all")
