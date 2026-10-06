@@ -8,6 +8,7 @@ in `results/*.jsonl`, and agent transcripts in `results/transcripts/`.
 |---|---|
 | `upload.py` | Upload throughput: the old path through the server vs direct parallel parts to the bucket |
 | `media.py` | A cold screenful of thumbnails and posters, fetched the way the app does |
+| `latency.py` | What the apps wait for: read routes and opening threads, each split into core's time and the network's (MB-197) |
 | `agents/harness.py` | Woken agents: real `claude -p` sessions on a throwaway board, 8 tasks with automatic checks |
 | `agents/sessions.py` | Ordinary sessions using the skill: 5 tasks, with skill variants |
 | `agents/report.py` | Summarises `results/agents.jsonl` by round and variant (`--tasks` for per task) |
