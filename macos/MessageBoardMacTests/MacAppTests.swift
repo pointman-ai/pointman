@@ -2982,6 +2982,80 @@ final class ExtensionLinkTests: XCTestCase {
 }
 
 /// A board link pasted as it is reads as a short link you can tap (BoardLinks, MB-228; James, thread
+/// The reply box past its tenth line scrolls (James, thread 1018 [3679]): the trackpad scrolls its
+/// text, and the cursor's line stays in sight as it moves (WrappingFields).
+@MainActor
+final class ReplyBoxScrollTests: XCTestCase {
+    private final class KeyWindow: NSWindow {
+        override var canBecomeKey: Bool { true }
+        override var isKeyWindow: Bool { true }
+    }
+
+    private struct Box: View {
+        @State var text: String
+        var body: some View {
+            TextField("Reply", text: $text, axis: .vertical)
+                .textFieldStyle(.plain).lineLimit(1...10).frame(width: 360).padding(20)
+        }
+    }
+
+    private func editing(_ text: String) async throws -> (NSWindow, NSTextField, NSTextView, NSClipView) {
+        let window = KeyWindow(contentRect: NSRect(x: -6000, y: 0, width: 400, height: 400), styleMask: .borderless,
+                               backing: .buffered, defer: false)
+        window.contentView = NSHostingView(rootView: Box(text: text))
+        window.orderFrontRegardless()
+        addTeardownBlock { window.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(500))
+        func find(_ v: NSView) -> NSTextField? { (v as? NSTextField) ?? v.subviews.lazy.compactMap(find).first }
+        let field = try XCTUnwrap(window.contentView.flatMap(find))
+        XCTAssertTrue(window.makeFirstResponder(field))
+        try await Task.sleep(for: .milliseconds(200))
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        let clip = try XCTUnwrap(editor.superview as? NSClipView)
+        return (window, field, editor, clip)
+    }
+
+    /// The cursor's line, and what of the text shows, in the clip view.
+    private func caretShows(_ field: NSTextField, _ editor: NSTextView, _ clip: NSClipView) throws -> Bool {
+        let caret = try XCTUnwrap(WrappingFields.caret(editor, in: clip))
+        let shown = clip.convert(field.bounds, from: field).intersection(clip.bounds)
+        return caret.minY >= shown.minY - 1 && caret.maxY <= shown.maxY + 1
+    }
+
+    func testTheCursorsLineStaysInSight() async throws {
+        let text = (1...30).map { "line \($0)" }.joined(separator: "\n")
+        let (_, field, editor, clip) = try await editing(text)
+        XCTAssertEqual(field.frame.height, 160, accuracy: 1, "ten lines, then it scrolls")
+        // a jump to the end with nothing else scrolling (as when the box grows under the cursor)
+        editor.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(try caretShows(field, editor, clip), "the last line shows")
+        XCTAssertGreaterThan(clip.bounds.minY, 200)
+        editor.setSelectedRange(NSRange(location: 0, length: 0))
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(try caretShows(field, editor, clip), "and the first, back at the top")
+    }
+
+    func testTheTrackpadScrollsItsText() async throws {
+        let (window, field, editor, clip) = try await editing((1...30).map { "line \($0)" }.joined(separator: "\n"))
+        editor.setSelectedRange(NSRange(location: 0, length: 0))
+        try await Task.sleep(for: .milliseconds(200))
+        let point = field.convert(NSPoint(x: 20, y: 20), to: nil)
+        let top = clip.bounds.minY
+        XCTAssertTrue(WrappingFields.scroll(by: -60, at: point, in: window))      // fingers up: further down the text
+        XCTAssertEqual(clip.bounds.minY, top + 60, accuracy: 0.5)
+        XCTAssertTrue(WrappingFields.scroll(by: -10_000, at: point, in: window))
+        XCTAssertEqual(clip.bounds.maxY, editor.frame.maxY + 4, accuracy: 0.5, "no further than the text goes")
+        XCTAssertTrue(WrappingFields.scroll(by: 10_000, at: point, in: window))
+        XCTAssertEqual(clip.bounds.minY, editor.frame.minY - 2, accuracy: 0.5)
+    }
+
+    func testAShortBoxLeavesTheTrackpadToTheThread() async throws {
+        let (window, field, _, _) = try await editing("one line")
+        XCTAssertFalse(WrappingFields.scroll(by: -60, at: field.convert(NSPoint(x: 20, y: 8), to: nil), in: window))
+    }
+}
+
 /// 1018 [3162]), and Copy Link gives pointman:// ([3161]).
 final class BoardLinkTests: XCTestCase {
     func testBareBoardLinksBecomeShortLinks() {

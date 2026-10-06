@@ -722,6 +722,10 @@ enum PostTextMenus {
 /// width it had when you started typing in it. If it got narrower after that, the text ran on past
 /// its right edge while the box grew empty lines: a pasted link showed as "htt" (thread 1018).
 /// While one is being edited, its editor's text keeps to the field's width.
+///
+/// Past its last line (the reply box stops growing at 10) the text scrolls (James, thread 1018
+/// [3679]): its editor sits in a bare clip view, with no scroll view to take the trackpad, so the
+/// trackpad scrolls it here, and the cursor's line is kept in sight as it moves.
 enum WrappingFields {
     static func install() {
         let center = NotificationCenter.default
@@ -731,6 +735,86 @@ enum WrappingFields {
         center.addObserver(forName: NSControl.textDidEndEditingNotification, object: nil, queue: .main) { note in
             MainActor.assumeIsolated { track(note, false) }
         }
+        center.addObserver(forName: NSTextView.didChangeSelectionNotification, object: nil, queue: .main) { note in
+            // after the layout this change brings (the box growing a line), so the box is its new size
+            MainActor.assumeIsolated {
+                guard let editor = note.object as? NSTextView, editing(editor) != nil else { return }
+                DispatchQueue.main.async { follow(editor) }
+            }
+        }
+        NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+            MainActor.assumeIsolated { scroll(event) ? nil : event }
+        }
+    }
+
+    /// The wrapping field a field editor is editing, and the clip view it scrolls in.
+    @MainActor static func editing(_ editor: NSTextView) -> (field: NSTextField, clip: NSClipView)? {
+        guard editor.isFieldEditor, let clip = editor.superview as? NSClipView,
+              let field = editor.delegate as? NSTextField, field.cell?.wraps == true, clip.isDescendant(of: field)
+        else { return nil }
+        return (field, clip)
+    }
+
+    /// What of the editor's text shows: the field's own bounds, in the clip view.
+    @MainActor private static func viewport(_ field: NSTextField, _ clip: NSClipView) -> NSRect {
+        clip.convert(field.bounds, from: field).intersection(clip.bounds)
+    }
+
+    /// Scrolls the field's text so the cursor's line shows: AppKit's own scroll, then within the field
+    /// itself, should its clip view have been left bigger than the field as it grew.
+    @MainActor static func follow(_ editor: NSTextView) {
+        guard case let (field, clip)? = editing(editor) else { return }
+        let range = editor.selectedRange(), at = range.location + range.length
+        editor.scrollRangeToVisible(NSRange(location: at, length: 0))
+        let shown = viewport(field, clip)
+        guard let caret = caret(editor, in: clip), shown.height > 0 else { return }
+        var dy: CGFloat = 0
+        if caret.minY < shown.minY { dy = caret.minY - shown.minY } else if caret.maxY > shown.maxY { dy = caret.maxY - shown.maxY }
+        if dy != 0 { move(clip, by: dy) }
+    }
+
+    /// The cursor's line, in the clip view.
+    @MainActor static func caret(_ editor: NSTextView, in clip: NSClipView) -> NSRect? {
+        guard let window = editor.window else { return nil }
+        // TextKit 2 lays out only what's near the view: the rest first, or the cursor measures on line 1
+        if let layout = editor.textLayoutManager, let all = layout.textContentManager?.documentRange,
+           (editor.textStorage?.length ?? 0) < 20_000 {                   // a reply, not a pasted book
+            layout.ensureLayout(for: all)
+        }
+        let range = editor.selectedRange(), at = range.location + range.length
+        var r = editor.firstRect(forCharacterRange: NSRange(location: at, length: 0), actualRange: nil)
+        if r == .zero, at > 0 {            // after the last character AppKit gives nothing: measure that one
+            r = editor.firstRect(forCharacterRange: NSRange(location: at - 1, length: 1), actualRange: nil)
+            if (editor.string as NSString).character(at: at - 1) == 10 { r.origin.y -= r.height }   // a new line below
+            r.size.width = 0
+        }
+        return r == .zero ? nil : clip.convert(window.convertFromScreen(r), from: nil)
+    }
+
+    /// The trackpad over a wrapping field you're typing in whose text runs past it: scrolls the text.
+    @MainActor static func scroll(_ event: NSEvent) -> Bool {
+        guard let window = event.window else { return false }
+        let dy = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 16
+        return scroll(by: dy, at: event.locationInWindow, in: window)
+    }
+
+    /// `dy` as the trackpad gives it: positive moves the text down, to show what's above.
+    @MainActor static func scroll(by dy: CGFloat, at point: NSPoint, in window: NSWindow) -> Bool {
+        guard let hit = window.contentView?.superview?.hitTest(point) else { return false }
+        var view: NSView? = hit
+        while let v = view, !(v is NSTextField) { view = v.superview }
+        guard let field = view as? NSTextField, let editor = field.currentEditor() as? NSTextView,
+              case let (_, clip)? = editing(editor), editor.frame.height > viewport(field, clip).height + 1 else { return false }
+        if dy != 0 { move(clip, by: clip.isFlipped ? -dy : dy) }
+        return true
+    }
+
+    /// Scrolls the clip view, no further than the text goes.
+    @MainActor private static func move(_ clip: NSClipView, by dy: CGFloat) {
+        guard let editor = clip.subviews.first(where: { $0 is NSTextView }) else { return }
+        // AppKit's own limits: 2 pt above the text, 4 below its end
+        let top = editor.frame.minY - 2, bottom = max(top, editor.frame.maxY - clip.bounds.height + 4)
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: min(max(clip.bounds.minY + dy, top), bottom)))
     }
 
     /// The field editor is shared by the window's fields, so it goes back as it was afterwards.
