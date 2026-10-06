@@ -392,12 +392,42 @@ class ExtensionOut(BaseModel):
 class ExtensionOnNodeOut(BaseModel):
     node: str
     machine: str | None = None
+    via: str = Field("stream", description="stream (the Rust node) | heartbeat (the Python node)")
     version: str | None = None
-    state: str | None = Field(None, description="e.g. ready | starting | failed | needs_signin")
+    state: str | None = Field(None, description="running | starting | failed | off")
+    status: dict = Field({}, description="its latest status event, e.g. resolve.status or blender.status")
+
+
+class ExtensionFilesOut(BaseModel):
+    extensions: list[str] = Field(examples=[[".blend"]])
+    open_with: str | None = Field(None, description="the app a Mac opens them in, when it has it")
+    preview: str | None = Field(None, description="the command that makes something every app can show")
+
+
+class ExtensionSignInStateOut(BaseModel):
+    per: str = Field(description="workspace (GitHub: its App, installed once for everyone) | person (an MCP "
+                                 "server like Spacesheep: each person's own)")
+    signed_in: bool = Field(description="the workspace, or you, signed in already")
 
 
 class WorkspaceExtensionOut(ExtensionOut):
+    """One of the workspace's extensions (MB-237; James, thread 2650 [3287]): anything added to Pointman,
+    whether it runs in core (GitHub) or on nodes (Resolve, Rota, Spacesheep, and behaviours, whose text
+    the node adds to its runs' prompts)."""
+    runs_in: str = Field("node", description="core | node")
+    state: str = Field("available", description="ready (on a node, connected, or on for an agent) | available "
+                                                "(nothing has it yet) | needs_sign_in")
+    sign_in: ExtensionSignInStateOut | None = Field(
+        None, description="when it has a sign-in of its own: POST …/extensions/{id}/sign-in with no form")
     nodes: list[ExtensionOnNodeOut] = Field([], description="the workspace's nodes that have it")
+    could_add: list[str] = Field([], description="machines that have the app it drives (from its manifest's "
+                                                  "detect) but don't run it: \"Blender is installed here: add it?\"")
+    agents: list[str] = Field([], description="a behaviour: the agents it's on for (handles), whose runs get "
+                                              "its text")
+    outputs: list[str] = Field([], description="the kinds of output it makes, which every app already draws")
+    files: list[ExtensionFilesOut] = Field([], description="file types it understands")
+    detail: dict = Field({}, description="its own: GitHub's follows, installations, app, links and hook_url; "
+                                         "an MCP server's `server`")
 
 
 class RenditionOut(BaseModel):
@@ -722,15 +752,21 @@ class Seals(BaseModel):
 
 
 class ExtensionSignInStart(BaseModel):
-    """Sign an extension's account in from the app (MB-216): its node starts the sign-in and gives a link."""
-    machine: str = Field(min_length=1, max_length=64, description="a machine whose node runs the extension")
-    form: str = Field(min_length=1, max_length=64, description="the credential form's id (the node's `credentials`)")
+    """Sign in from the app: with `form`, one of an extension's accounts (MB-216), which its node signs in;
+    without, the extension's own sign-in (MB-237): GitHub's App, or an MCP server's OAuth on a node."""
+    machine: str | None = Field(None, min_length=1, max_length=64,
+                                description="a machine whose node runs the extension; none for one in core (GitHub)")
+    form: str | None = Field(None, min_length=1, max_length=64,
+                             description="the credential form's id (the node's `credentials`)")
     label: str = Field("", max_length=32, description="for a form whose item has {label}: which account")
 
 
 class ExtensionSignInOut(BaseModel):
-    id: str = Field(examples=["sgn_12"])
-    state: str = Field(description="starting | code (open `url`, then send the code) | storing | done | failed")
+    id: str | None = Field(None, examples=["sgn_12"], description="an account's sign-in, to follow and send "
+                                                                  "the code to; none for an extension's own")
+    state: str = Field(description="starting | code (open `url`, then send the code) | open (open `url`; "
+                                   "nothing to send) | storing | done | failed")
+    job: str | None = Field(None, examples=["job_12"], description="the node's job that starts it")
     url: str | None = Field(None, description="the sign-in page, once the node has it")
     prompt: str | None = Field(None, description="what to tell the person about the code")
     item: str | None = Field(None, description="the vault item it stores, like rota.work")

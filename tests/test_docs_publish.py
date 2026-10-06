@@ -164,14 +164,14 @@ def test_the_node_publishes_only_the_pages_that_changed(checkout):
     homes = json.loads((ROOT / "docs" / "dev" / "tools" / "spaces.json").read_text())
     index = homes["index"]
     # every page has its space already (spaces.json, MB-168): each gets a new version of it, never a second
-    assert deploys[homes["extensions"]["space"]]["title"] == "Pointman · Extensions and integrations"
+    assert deploys[homes["extensions"]["space"]]["title"] == "Pointman · Extensions"
     assert deploys[index["space"]]["emoji"] == "📋" and len(sheep.uploads) == len(names)
     assert next(p for p in result["pages"] if p["name"] == "index")["url"] == index["url"]
     assert not any(slug.endswith("-2") for slug in sheep.spaces.values())
     ext = next(p for p in result["pages"] if p["name"] == "extensions")
     assert ext["url"] == homes["extensions"]["url"] and ext["source"] == "docs/dev/extensions.md"
     # a page links to the others' published pages
-    html = next(u for u in sheep.uploads if b"<title>Extensions and integrations" in u)
+    html = next(u for u in sheep.uploads if "<title>Extensions · Pointman docs</title>".encode() in u)
     assert f'href="{homes["stream"]["url"]}"'.encode() in html
 
     # the same commit again: nothing to deploy

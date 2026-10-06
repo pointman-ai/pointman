@@ -167,6 +167,28 @@ def test_the_app_starts_a_sign_in_for_a_person(node):
                   json={"machine": "studio"}).status_code == 403
 
 
+def test_the_app_signs_in_through_the_extensions_route(node):
+    """The same sign-in from the one route (MB-237): no form, so the extension's own; the list says
+    whether you've signed in."""
+    from tests.test_v1 import app_token
+
+    c, up = node["c"], node["up"]
+    app = app_token(node["data"], "james", "iPhone")
+    r = c.post("/v1/workspaces/ws_1/extensions/sheep/sign-in", headers=app, json={"machine": "studio"})
+    assert r.status_code == 201, r.text
+    got = r.json()
+    assert got["state"] == "open" and got["id"] is None and got["job"].startswith("job_")
+    assert got["url"].startswith(f"{up.base}/oauth/authorize?")
+    assert "Signed in to Sheep" in follow_sign_in(up, c, got["url"])
+    assert c.get("/api/vault/oauth.sheep.james", headers=node["james"]).json()["access"] == ["james"]
+    conn = db.connect(node["data"] / "board.db")
+    try:
+        james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+        assert oauth.signed_in(conn, "sheep", james) and not oauth.signed_in(conn, "other", james)
+    finally:
+        conn.close()
+
+
 def test_codes_go_once_to_the_machine_that_asked(node, monkeypatch):
     conn = db.connect(node["data"] / "board.db")
     james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]

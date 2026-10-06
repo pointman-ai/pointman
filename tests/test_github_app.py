@@ -184,6 +184,29 @@ def connect(made) -> None:
     assert r.status_code == 200, r.text
 
 
+def test_signing_in_to_github_is_installing_the_app(env, fake):  # noqa: F811
+    """GitHub as an extension (MB-237): its sign-in is the workspace's App install, from the one route."""
+    c, james = env["client"], app_token(env["data"], "james", "iPhone")
+    r = c.post("/v1/workspaces/ws_1/extensions/github/sign-in", json={}, headers=james)
+    assert r.status_code == 503 and "no GitHub App" in r.text
+    github_app.save(CONVERSION)
+    r = c.post("/v1/workspaces/ws_1/extensions/github/sign-in", json={}, headers=james)
+    assert r.status_code == 201, r.text
+    got = r.json()
+    assert got["state"] == "open" and got["id"] is None and got["job"] is None
+    assert got["url"].startswith("https://github.com/apps/message-board/installations/new?state=")
+
+    def github() -> dict:
+        return next(i for i in c.get("/v1/workspaces/ws_1/extensions", headers=james).json() if i["id"] == "github")
+
+    assert github()["sign_in"] == {"per": "workspace", "signed_in": False} and github()["state"] == "needs_sign_in"
+    r = c.get("/v1/github/installed", params={"code": "good-code", "installation_id": 77, "setup_action": "install",
+                                              "state": state_of(got["url"])})
+    assert r.status_code == 200, r.text
+    assert github()["sign_in"]["signed_in"] and github()["state"] == "ready"
+    assert github()["detail"]["installations"][0]["account"]
+
+
 def test_installing_connects_only_what_the_person_can_see(made):
     c, fake = made["client"], made["fake"]
     links = c.post("/v1/workspaces/ws_1/github/installations", headers=made["james"]).json()

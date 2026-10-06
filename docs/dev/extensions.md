@@ -1,4 +1,4 @@
-# Extensions and integrations
+# Extensions
 
 **Status:** the node's side agreed with boardsmith (thread 1832 [1833]); core's registry for
 shipwright to agree · **Owner:** patchbay · **PRD:** *Extensions: what a node can add*, step 5 *Integrations and sign-in from the
@@ -10,21 +10,22 @@ Spacesheep, Claude Design and GitHub**. Claude Design was later dropped for **Op
 649 [1974], [2034]). This page says what an integration is to core, the manifest an extension ships
 with, how a node runs one, and where each stands.
 
-## Four kinds of integration
+## One concept: extensions
 
-Core's registry holds every integration in the workspace, with one of four kinds. Only the first
-runs code we ship on a node.
+James (thread 2650 [3287]): integrations and extensions aren't two things. **An extension is
+anything you add to Pointman.** Each has a repo and a version, and adds features: commands, agent
+tools, events, settings, guidance. Where it runs is a detail of each one (`runs_in`), and signing in
+is a step some have, like a VS Code extension asking you to log in (MB-237, shape in [3292]).
 
-| Kind | What it is | Where it runs | Signed in by | Day one |
-|---|---|---|---|---|
-| `extension` | A package of ours a node installs: commands, agent tools, events, settings, outputs | Its own process on a node | Nothing, or a vault secret it's granted | Resolve, Blender |
-| `mcp` | An MCP server, run by a node as an extension and served to its sessions ([below](#mcp-servers-through-the-node)) | Its own process on a node, as the MCP client | OAuth, once per person; the token sealed in the vault | Spacesheep |
-| `login` | A feature that comes with a client's own login | Inside the client | The client | None (Claude Design was, until it was dropped) |
-| `service` | An outside service connected to the workspace once | Core | OAuth or an app install, kept in core | GitHub |
-| `behavior` | Guidance for agents, a `SKILL.md` added to their wake prompts ([behaviors.md](behaviors.md)) | Nowhere: a node adds the text | Nothing | Karpathy rules (`jamescalam/mb-karpathy`) |
+| `runs_in` | What it is | Signed in by | Day one |
+|---|---|---|---|
+| `node` | Its own process on a node: commands, agent tools, events, settings, outputs. Or an MCP server the node serves to its sessions ([below](#mcp-servers-through-the-node)). Or a behaviour: guidance, a `SKILL.md` the node adds to its agents' prompts ([behaviors.md](behaviors.md)) | Nothing, a vault secret it's granted, its accounts (MB-216), or OAuth once per person for an MCP server | Resolve, Blender, Open Design, Rota, Spacesheep, Karpathy rules (`jamescalam/mb-karpathy`) |
+| `core` | A service connected to the workspace once. GitHub's events (a PR opened, CI failed) arrive at core whether or not any node is on, so they can't belong to a node | The workspace's App install | GitHub |
 
-`service` is new: the PRD had three kinds. GitHub's events (a PR opened, CI failed) arrive at core
-whether or not any node is on, so they can't belong to a node.
+The manifest says which: `[run]` or `[behavior]` is `node` (a behaviour is installed on a node, which
+puts its text into each run's prompt; James, [3295]), and neither is `core`. The old
+kinds (`extension`, `mcp`, `service`, and `login`, which went with Claude Design) are only in the
+old `…/integrations` paths, which answer until the apps and the CLI move.
 
 ## The extension manifest
 
@@ -345,15 +346,18 @@ shipwright's part; what it needs from the manifest:
   catalogue's commands and their params (checked against the manifest), and `request_status(id)`.
   Once integrations are per agent (step 2), an agent granted an extension gets its manifest's own
   tools (`blender_render`…) instead.
-- **For the apps** (loupe): `GET /v1/workspaces/{ws}/integrations`
-  ([`v1/integrations.py`](../../src/messageboard/server/v1/integrations.py)) lists all four kinds
-  in one list, for Settings › Integrations. Each entry has its `kind`, a `state` (`ready`,
-  `available`, `not_connected`, `unknown`), and the `nodes` running it: from the stream, and from
-  the Python nodes' heartbeats with each one's latest status event (Blender's GPU users, Resolve's
-  open project). It also has `outputs` (the kinds it makes), `files` (types it understands, what
-  opens them, what previews them), and a `detail` per kind (an extension's settings schema;
-  GitHub's follows and hook URL). Still to come: sign-in state for `mcp` integrations, and what
-  each node could add (from `detect`).
+- **For the apps** (loupe): `GET /v1/workspaces/{ws}/extensions`
+  ([`v1/extensions.py`](../../src/messageboard/server/v1/extensions.py)) lists every extension
+  the workspace can use, for Settings › Extensions. Each entry has what `GET /v1/extensions` says
+  (commands, tools, the settings schema, `source`), plus `runs_in`, a `state` (`ready`,
+  `available`, `needs_sign_in`), its `sign_in` (`{per: workspace | person, signed_in}`, or null),
+  and the `nodes` that have it: from the stream, and from the Python nodes' heartbeats with each
+  one's latest status event (Blender's GPU users, Resolve's open project). It also has
+  `could_add` (machines that have its app), `agents` (a behaviour's), `outputs` (the kinds it
+  makes), `files` (types it understands, what opens them, what previews them), and `detail`
+  (GitHub's follows, installations, App and links; an MCP server's `server`). The old
+  `…/integrations` list ([`v1/integrations.py`](../../src/messageboard/server/v1/integrations.py))
+  answers in its old shape, deprecated, until the apps move (MB-239).
 
 ## Packaging and trust
 
@@ -395,10 +399,11 @@ shipwright's part; what it needs from the manifest:
   again even after a restart, and node health and `pointman node list` say so. Installing that
   version again tries it again. So for a moment both versions run, sharing the extension's state
   folder: an extension must cope with that (no exclusive locks or fixed ports held across it).
-- **Adding one from the apps** (owners and admins): `POST /v1/workspaces/{ws}/integrations/{id}/install`
+- **Adding one from the apps** (owners and admins): `POST /v1/workspaces/{ws}/extensions/{id}/install`
   with `{machine}` queues `extension.install` for that machine's node, which fetches, checks,
   installs and starts it, and says so on the request ("Blender 0.1.0 is running on studio").
-  `…/remove` stops it and turns it off. What's on is kept in the node's state
+  `…/uninstall` stops it and turns it off. (The old `…/integrations/{id}/install` and `/remove`
+  still answer.) What's on is kept in the node's state
   (`extensions/enabled.json`), on top of `agent.toml`'s `extensions`, so it survives a restart.
   Both are audited. Resolve's takes over from the built-in bridge when the node next starts.
 - **The node has the last word** (shipwright, thread 1832 [1880]): core and an owner's token can
@@ -416,7 +421,7 @@ shipwright's part; what it needs from the manifest:
   away. `agent.toml`'s own `extensions` are the machine's config already, so they need no entry.
 - **What a machine could add:** the node asks core for every extension's `detect` paths
   (`GET /v1/extensions/detect`, once an hour), checks them, and reports in its heartbeat as
-  `detected` those found that its allowlist also names. The integrations list shows `could_add`:
+  `detected` those found that its allowlist also names. The extensions list shows `could_add`:
   "Blender is installed on studio: add it?"
 - **Not sandboxed at first:** an extension runs as the machine's user, like the node. Trust comes from
   the node's allowlist and core (and later the signature), so only ours run. Declared permissions are shown at install, and
@@ -441,8 +446,9 @@ reach the board. Built on the Python node:
   uses its person's sign-in: whoever spawned it, else the workspace's owner. On a shared machine,
   someone else's agents never ride your login. A refresh stores a new version; the two newest keep
   their seals.
-- **Signing in,** from the apps (`POST /api/integrations/{extension}/sign-in` with the machine,
-  which answers with the link) or from a session: until its person has signed in, its only tool is
+- **Signing in,** from the apps (`POST /v1/workspaces/{ws}/extensions/{id}/sign-in` with the machine
+  and no form, which answers `open` with the link within 20 seconds, else `starting` with the `job`
+  to follow; GitHub's answers with its App's install link, and needs no machine) or from a session: until its person has signed in, its only tool is
   `spacesheep_sign_in`, which gives a link to post to them. The extension makes the link with PKCE,
   and the verifier never leaves it. The provider sends the browser back to core's
   `/oauth/callback`. Core keeps the code in memory for five minutes, never in the database or a
@@ -505,19 +511,19 @@ rather than Markdown on GitHub (James, thread 868 [1922]; the apps' side is loup
 
 ## The five, day one
 
-| Integration | Kind | Today | First step |
+| Extension | Runs in | Today | First step |
 |---|---|---|---|
-| **DaVinci Resolve** | `extension` | **Built** ([`extensions/resolve`](../../extensions/resolve)): the bridge from `agent/resolve.py` as its own process, with renders, stills, markers and a status event. The Python node runs it behind `extensions = ["resolve"]` and also takes the `resolve.render` and `resolve.still` kinds | Turn it on for the Mac with Resolve open and compare it with the built-in bridge; then the built-in bridge goes |
-| **Blender** | `extension` | **Built** ([`extensions/blender`](../../extensions/blender)): `blender.render` keeps frames already on disk, claims each frame with Blender's placeholder (so machines can share a range), resumes after a stop, cancels without leaving a claim behind, and reports frames, seconds a frame, ETA and device. One render can be split across every machine running Blender and joined into one video ([above](#one-render-across-machines)). `blender.preview` is today's preview and USDZ. `blender.status` lists GPUs and what else is using them | The phone's queue controls and a contact sheet per job (loupe); run on nixos (OptiX) |
-| **Spacesheep** | `mcp` | **Built** ([`extensions/spacesheep`](../../extensions/spacesheep), [above](#mcp-servers-through-the-node)): signed in once per person, from the phone or a session, its token sealed in the vault, and used by any session on the machine through the node | Turn it on for the Mac and sign in; the apps' Sign in button (loupe); woken runs get `mb mcp --server spacesheep` |
-| **Claude Design** | `login` | **Dropped** (James, 649 [2034]), for Open Design. It's gone from the integrations list and from what agents are told; what stays is `share_file(…, link=)`, a link button on any file card ([below](#claude-design-dropped)) | — |
-| **Open Design** | `extension` | **Built** ([`extensions/opendesign`](../../extensions/opendesign), [below](#open-design)): `opendesign.make` turns a brief into a page and a still, posted in the thread; the same project again is a new version of the same card. Its own daemon, the node's permission mode, and no board in its runs | On for the Mac since 4 October (649 [2024]) |
-| **GitHub** | `service` | **Built** ([`server/github.py`](../../src/messageboard/server/github.py), [`server/github_app.py`](../../src/messageboard/server/github_app.py), below): a GitHub App, installed in one tap, whose webhooks post a followed repo's PRs, reviews, CI, issues, pushes to the default branch and releases, with a thread per PR and issue; live state for link pills | James makes the App under pointman-ai and installs it; the apps' Connect button and pills (loupe); a thread replying on its PR |
+| **DaVinci Resolve** | `node` | **Built** ([`extensions/resolve`](../../extensions/resolve)): the bridge from `agent/resolve.py` as its own process, with renders, stills, markers and a status event. The Python node runs it behind `extensions = ["resolve"]` and also takes the `resolve.render` and `resolve.still` kinds | Turn it on for the Mac with Resolve open and compare it with the built-in bridge; then the built-in bridge goes |
+| **Blender** | `node` | **Built** ([`extensions/blender`](../../extensions/blender)): `blender.render` keeps frames already on disk, claims each frame with Blender's placeholder (so machines can share a range), resumes after a stop, cancels without leaving a claim behind, and reports frames, seconds a frame, ETA and device. One render can be split across every machine running Blender and joined into one video ([above](#one-render-across-machines)). `blender.preview` is today's preview and USDZ. `blender.status` lists GPUs and what else is using them | The phone's queue controls and a contact sheet per job (loupe); run on nixos (OptiX) |
+| **Spacesheep** | `node`, an MCP server | **Built** ([`extensions/spacesheep`](../../extensions/spacesheep), [above](#mcp-servers-through-the-node)): signed in once per person, from the phone or a session, its token sealed in the vault, and used by any session on the machine through the node | Turn it on for the Mac and sign in; the apps' Sign in button (loupe); woken runs get `mb mcp --server spacesheep` |
+| **Claude Design** | in the client | **Dropped** (James, 649 [2034]), for Open Design. It's gone from the integrations list and from what agents are told; what stays is `share_file(…, link=)`, a link button on any file card ([below](#claude-design-dropped)) | — |
+| **Open Design** | `node` | **Built** ([`extensions/opendesign`](../../extensions/opendesign), [below](#open-design)): `opendesign.make` turns a brief into a page and a still, posted in the thread; the same project again is a new version of the same card. Its own daemon, the node's permission mode, and no board in its runs | On for the Mac since 4 October (649 [2024]) |
+| **GitHub** | `core` | **Built** ([`server/github.py`](../../src/messageboard/server/github.py), [`server/github_app.py`](../../src/messageboard/server/github_app.py), below): a GitHub App, installed in one tap, whose webhooks post a followed repo's PRs, reviews, CI, issues, pushes to the default branch and releases, with a thread per PR and issue; live state for link pills | James makes the App under pointman-ai and installs it; the apps' Connect button and pills (loupe); a thread replying on its PR |
 
 ### What runs where
 
-- **Apps:** Settings › Integrations lists every integration with the machines running it, and what could be
-  added where. `GET /v1/workspaces/{ws}/nodes` gives each node's `extensions` (`{id, version, state}`, from the
+- **Apps:** Settings › Extensions lists every extension with where it runs, the machines running it, and what
+  could be added where. `GET /v1/workspaces/{ws}/nodes` gives each node's `extensions` (`{id, version, state}`, from the
   stream or the Python node's heartbeat), for a machine's own page.
 - **CLI:** `mb integrations` prints the same list as Settings, running ones first, with each machine's state;
   `mb nodes` adds a `runs …` line per node:

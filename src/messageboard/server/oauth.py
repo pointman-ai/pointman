@@ -150,6 +150,16 @@ def tokens_seal(conn, *, extension: str, person_id: int, machine: str) -> tuple[
     return cur["id"], sealed
 
 
+def signed_in(conn, extension: str, person_id: int) -> bool:
+    """Whether the person has signed in to the extension: its tokens are in the vault, not revoked."""
+    person = board.member(conn, person_id)
+    if person is None or not EXTENSION.match(extension or ""):
+        return False
+    name = item_name(extension, person["handle"])
+    it = vault.item(conn, name)
+    return it is not None and it["revoked_at"] is None and vault.current(conn, name) is not None
+
+
 def forget_old_versions(conn, extension: str, person_id: int, keep: int = 2) -> None:
     """A refresh makes a new version each time: only the newest few keep their seals."""
     name = item_name(extension, board.member(conn, person_id)["handle"])

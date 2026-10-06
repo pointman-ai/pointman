@@ -64,15 +64,21 @@ def test_install_and_remove_from_the_apps(env, tmp_path, monkeypatch):  # noqa: 
 
     # only owners, through an app, and only for a machine that's online
     ask = {"machine": "studio"}
-    assert c.post("/v1/workspaces/ws_1/integrations/blender/install", json=ask, headers=scene).status_code == 403
-    r = c.post("/v1/workspaces/ws_1/integrations/blender/install", json=ask, headers=james)
+    assert c.post("/v1/workspaces/ws_1/extensions/blender/install", json=ask, headers=scene).status_code == 403
+    r = c.post("/v1/workspaces/ws_1/extensions/blender/install", json=ask, headers=james)
     assert r.status_code == 404 and "no machine called 'studio'" in r.text
     c.post("/api/agent/heartbeat", json={"info": {"hostname": "studio", "detected": ["blender"]}}, headers=mac)
-    blender = next(i for i in c.get("/v1/workspaces/ws_1/integrations", headers=james).json() if i["id"] == "blender")
+    blender = next(i for i in c.get("/v1/workspaces/ws_1/extensions", headers=james).json() if i["id"] == "blender")
     assert blender["could_add"] == ["studio"]
-    r = c.post("/v1/workspaces/ws_1/integrations/blender/install", json=ask, headers=james)
+    r = c.post("/v1/workspaces/ws_1/extensions/blender/install", json=ask, headers=james)
     assert r.status_code == 202
     rid = r.json()["request"]
+    # the old paths ask the same of the node until the apps move (MB-237)
+    for path, kind in (("install", "extension.install"), ("remove", "extension.remove")):
+        old = c.post(f"/v1/workspaces/ws_1/integrations/blender/{path}", json=ask, headers=james)
+        assert old.status_code == 202 and old.json()["kind"] == kind
+    off = c.post("/v1/workspaces/ws_1/extensions/blender/uninstall", json=ask, headers=james)
+    assert off.status_code == 202 and off.json()["kind"] == "extension.remove"
 
     # the node on studio takes it, installs and starts it
     req = c.post("/api/requests/claim", json={"kinds": ["extension.install"], "machine": "studio"}, headers=mac).json()

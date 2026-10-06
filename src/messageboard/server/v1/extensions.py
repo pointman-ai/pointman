@@ -1,19 +1,43 @@
-"""Extensions: the catalogue core knows (registry.py, and a workspace's from their own repos,
-extension_releases.py), and which of a workspace's nodes have each."""
+"""Extensions: anything added to Pointman (MB-237; James, thread 2650 [3287], shape in [3292]). Each runs
+in core (GitHub, whose webhooks arrive with every machine off) or on nodes (Resolve, Blender, Rota,
+Spacesheep, and behaviours, whose text a node adds to its runs' prompts; James, [3295]), and some
+have a sign-in of their own. Here:
+
+- **The workspace's list,** what Settings › Extensions shows: core's catalogue (registry.py, and the
+  workspace's from their own repos, extension_releases.py), the nodes that run each, from the stream
+  and from the Python nodes' heartbeats, whether it's signed in, and what tells an app how to show a
+  file (loupe, thread 868 [1763]).
+- **Installing one on a machine,** and the package a node installs from.
+- **Signing in:** an extension's own (GitHub's App, an MCP server's OAuth) or one of its accounts (MB-216).
+
+The old `…/integrations` paths answer until the apps and the CLI move (integrations.py).
+"""
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
+import time
+from functools import lru_cache
+from pathlib import Path
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
 
-from .. import audit, extension_releases, github_app
+from ...extensions import manifest
+from .. import audit, extension_releases, github, github_app, oauth, sessions, sign_ins
 from .. import db as core_db
-from .common import CODES, ApiError, Workspace, caller, conn, encode, not_found, person, workspace
-from .models import ExtensionCommandOut, ExtensionOut, ExtensionOnNodeOut, WorkspaceExtensionOut
+from .common import CODES, ApiError, Workspace, caller, conn, encode, iso, not_found, person, workspace
+from .conversations import actor
+from .github import _error as github_error
+from .models import (ExtensionCommandOut, ExtensionFilesOut, ExtensionOnNodeOut, ExtensionOut, ExtensionSignInOut,
+                     ExtensionSignInStart, ExtensionSignInStateOut, WorkspaceExtensionOut)
+from .secrets import person_in_app, sign_in_error, sign_in_out
 
 router = APIRouter()
+
+ONLINE = 120          # seconds since a Python node's last heartbeat for it to count
+SIGN_IN_WAIT = 20     # seconds to wait for a node to make an OAuth link
 
 
 def extension_out(m, source: dict | None = None) -> ExtensionOut:
@@ -33,29 +57,312 @@ def list_extensions(request: Request, p=Depends(caller), c: sqlite3.Connection =
     return [extension_out(m, source) for m, source in got.values()]
 
 
-@router.get("/workspaces/{ws}/extensions", response_model=list[WorkspaceExtensionOut], tags=["extensions"])
-def list_workspace_extensions(request: Request, w: Workspace = Depends(workspace),
-                              c: sqlite3.Connection = Depends(conn)):
-    """Each extension and the workspace's nodes that have it, with its state on each. An app shows
-    an extension's results if any node has it (Settings › Integrations)."""
-    ctx = request.app.state.ctx
+# ---------------------------------------------------------------- the workspace's list
+
+def runs_in(m) -> str:
+    return "core" if m.service else "node"
+
+
+def python_nodes(c: sqlite3.Connection, w: Workspace) -> list[dict]:
+    """Python nodes heard from lately whose token belongs to the workspace, with their heartbeat."""
+    out = []
+    for r in c.execute("""SELECT a.name, a.info, t.id FROM agents a JOIN tokens t ON t.name = a.name
+                          JOIN workspace_members m ON m.member_id = t.member_id AND m.workspace_id = ?
+                          WHERE a.last_seen > ?""", (w.id, core_db.now() - ONLINE)):
+        out.append({"token": r["name"], "node": encode("node", r["id"]), "info": core_db.loads(r["info"], {}) or {}})
+    return out
+
+
+def nodes_running(request: Request, c: sqlite3.Connection, w: Workspace) -> dict[str, list[ExtensionOnNodeOut]]:
+    """Each extension id, and the workspace's nodes that have it: from the stream (the Rust node) and
+    the Python nodes' heartbeats, with each one's latest status."""
     tokens = {r["name"]: r["id"] for r in c.execute(
         """SELECT t.id, t.name FROM tokens t JOIN workspace_members m ON m.member_id = t.member_id
            AND m.workspace_id = ? WHERE t.kind = 'node'""", (w.id,))}
     on: dict[str, list[ExtensionOnNodeOut]] = {}
-    streams = getattr(ctx, "streams", None)
+    streams = getattr(request.app.state.ctx, "streams", None)
     for n in (streams.nodes.values() if streams is not None else []):
         if n.token_name not in tokens:
             continue
         for e in n.extensions:
             on.setdefault(e["id"], []).append(ExtensionOnNodeOut(node=encode("node", tokens[n.token_name]),
-                                                                 machine=n.machine, version=e.get("version"),
-                                                                 state=e.get("state")))
-    return [WorkspaceExtensionOut(**extension_out(m, source).model_dump(), nodes=on.get(i, []))
-            for i, (m, source) in extension_releases.manifests(ctx.registry, c, workspace_id=w.id).items()]
+                                                                 machine=n.machine, via="stream",
+                                                                 version=e.get("version"), state=e.get("state")))
+    for pn in python_nodes(c, w):
+        info = pn["info"]
+        machine = info.get("hostname")
+        for e in info.get("extensions") or []:
+            if isinstance(e, dict) and e.get("id"):      # a heartbeat's odd entry is skipped
+                on.setdefault(e["id"], []).append(ExtensionOnNodeOut(
+                    node=pn["node"], machine=machine, via="heartbeat", version=e.get("version"), state=e.get("state"),
+                    status=(e.get("events") or {}).get(f"{e['id']}.status") or {}))
+        resolve = info.get("resolve") or {}
+        if resolve.get("connected") is not None and resolve.get("reason") != "off" \
+                and not any(n.machine == machine and n.via == "heartbeat" for n in on.get("resolve", [])):
+            # the Python node's built-in bridge, until the extension takes over
+            on.setdefault("resolve", []).append(ExtensionOnNodeOut(node=pn["node"], machine=machine, via="heartbeat",
+                                                                   state="running", status=resolve))
+    return on
 
 
-# ---------------------------------------------------------------- from their own repos (MB-37)
+def _agents_with(c: sqlite3.Connection, w: Workspace) -> dict[str, list[str]]:
+    """Each behaviour, and the workspace's agents it's on for."""
+    out: dict[str, list[str]] = {}
+    for r in c.execute("""SELECT m.handle, s.behaviors FROM agent_settings s JOIN members m ON m.id = s.member_id
+                          WHERE s.workspace_id = ? AND s.behaviors IS NOT NULL AND m.despawned_at IS NULL
+                          ORDER BY m.handle""", (w.id,)):
+        for b in core_db.loads(r["behaviors"], []) or []:
+            out.setdefault(b, []).append(r["handle"])
+    return out
+
+
+def _github(request: Request, c: sqlite3.Connection, w: Workspace, m) -> WorkspaceExtensionOut:
+    """GitHub: connected to core or not, which repos the workspace's channels follow, and the App."""
+    gh_app = github_app.app()
+    installs = [{"id": f"ghi_{r['id']}", "account": r["account"], "repos": r["repos"],
+                 "suspended": r["suspended_at"] is not None} for r in github_app.installations(c, w.id)]
+    # connected: core takes deliveries (a repo webhook's secret, or the App's) and, with the App, this
+    # workspace has installed it somewhere
+    connected = bool(github_app.webhook_secrets()) and (gh_app is None or bool(installs) or bool(github.webhook_secret()))
+    follows = [{"repo": r["repo"], "channel": encode("channel", r["channel_id"]), "since": iso(r["created_at"])}
+               for r in c.execute("SELECT * FROM github_follows WHERE workspace_id = ? ORDER BY id", (w.id,))]
+    base = extension_out(m).model_dump() if m is not None else dict(
+        id="github", name="GitHub", version="0.1.0", settings={"type": "object", "properties": {}},
+        summary="PRs, reviews, CI, issues and releases from the repos a channel follows, a thread per PR.")
+    return WorkspaceExtensionOut(
+        **base, runs_in="core", state="ready" if connected else "needs_sign_in",
+        sign_in=ExtensionSignInStateOut(per="workspace", signed_in=connected),
+        detail={"connected": connected, "hook_url": f"{str(request.base_url).rstrip('/')}/v1/hooks/github",
+                "follows": follows, "installations": installs,
+                # what each kind of GitHub link shows as its pill, in order (extensions/github/extension.toml)
+                "links": [x.model_dump() for x in (m.links if m is not None else [])],
+                # the App: install links from POST …/github/installations, repos to follow from …/github/repos
+                "app": {"slug": gh_app.slug, "owner": gh_app.owner, "url": gh_app.html_url} if gh_app else None})
+
+
+def workspace_extensions(request: Request, c: sqlite3.Connection, w: Workspace, p) -> list[WorkspaceExtensionOut]:
+    registry = getattr(request.app.state.ctx, "registry", None)
+    on = nodes_running(request, c, w)
+    agents = _agents_with(c, w)
+    you = oauth.person_of(c, p.member_id)
+    detected = {pn["info"].get("hostname"): pn["info"].get("detected") or [] for pn in python_nodes(c, w)}
+    out = []
+    for i, (m, source) in extension_releases.manifests(registry, c, workspace_id=w.id).items():
+        nodes = on.get(i, [])
+        running = {n.machine for n in nodes if n.state == "running"}
+        sign_in = ExtensionSignInStateOut(per="person", signed_in=oauth.signed_in(c, i, you)) if m.mcp else None
+        if m.behavior is not None:          # on once it's on for an agent; its node adds it to their runs
+            state = "ready" if agents.get(i) else "available"
+        else:
+            state = "available" if not running else "needs_sign_in" if sign_in and not sign_in.signed_in else "ready"
+        out.append(WorkspaceExtensionOut(
+            **extension_out(m, source).model_dump(), runs_in=runs_in(m), state=state, sign_in=sign_in, nodes=nodes,
+            could_add=sorted({h for h, ids in detected.items() if i in ids} - running - {None}),
+            agents=agents.get(i, []) if m.behavior is not None else [],
+            outputs=sorted({str(o) for cmd in m.commands for o in cmd.outputs}),
+            files=[ExtensionFilesOut(**f.model_dump()) for f in m.files],
+            detail={"server": m.mcp.url} if m.mcp else {}))
+    services = registry.services if registry is not None else {}
+    for i, m in services.items():
+        if i != "github":
+            out.append(WorkspaceExtensionOut(**extension_out(m).model_dump(), runs_in="core", state="ready"))
+    out.append(_github(request, c, w, services.get("github")))
+    return out
+
+
+@router.get("/workspaces/{ws}/extensions", response_model=list[WorkspaceExtensionOut], tags=["extensions"])
+def list_workspace_extensions(request: Request, w: Workspace = Depends(workspace), p=Depends(caller),
+                              c: sqlite3.Connection = Depends(conn)):
+    """Every extension the workspace can use, what Settings › Extensions shows: where each runs (core
+    or nodes), whether it's ready, the nodes that have it, its sign-in and GitHub's
+    follows. An app shows an extension's results whenever any node has it; `files` says which file
+    types each understands and what opens them."""
+    return workspace_extensions(request, c, w, p)
+
+
+# ---------------------------------------------------------------- installing one on a machine
+
+def _folder(request: Request, ext: str) -> tuple[object, Path]:
+    registry = getattr(request.app.state.ctx, "registry", None)
+    m = registry.manifests.get(ext) if registry else None
+    if m is None or registry.path is None:
+        raise not_found("extension")
+    for f in sorted(Path(registry.path).glob("*/extension.toml")):
+        try:
+            if manifest.load(f).extension.id == ext:
+                return m, f.parent
+        except (manifest.ManifestError, OSError):
+            continue
+    raise not_found("extension")
+
+
+@lru_cache(maxsize=16)
+def _pack(folder: str, version: str) -> tuple[bytes, str]:
+    """The extension's folder as a .tar.gz, the same bytes every time for the same files (sorted, no
+    times or owners), so its SHA-256 names it. Caches and environments are left out."""
+    return extension_releases.pack(extension_releases.folder_files(Path(folder)))
+
+
+@router.get("/extensions/{ext}/package", tags=["extensions"], response_class=Response,
+            responses={200: {"content": {"application/gzip": {}}}})
+def extension_package(ext: str, request: Request, p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
+    """An extension's package: one core ships, its folder as a .tar.gz, else the newest release core
+    keeps from its own repo for one of the caller's workspaces (MB-37). Its SHA-256 is in `X-MB-SHA256`
+    and its version in `X-MB-Version`. A node installs from it, after checking the hash."""
+    registry = getattr(request.app.state.ctx, "registry", None)
+    if registry is not None and ext in registry.manifests:
+        m, folder = _folder(request, ext)
+        version = m.extension.version
+        data, sha = _pack(str(folder), version)
+    else:
+        got = extension_releases.catalogue(c, member_id=p.member_id).get(ext)
+        if got is None or ext in extension_releases.taken(registry):
+            raise not_found("extension")
+        version, sha = got.manifest.extension.version, got.source["sha256"]
+        data = extension_releases.package(c, got)
+    return Response(data, media_type="application/gzip", headers={
+        "X-MB-SHA256": sha, "X-MB-Version": version,
+        "Content-Disposition": f'attachment; filename="{ext}-{version}.tar.gz"'})
+
+
+@router.get("/extensions/detect", tags=["extensions"])
+def extensions_detect(request: Request, p=Depends(caller), c: sqlite3.Connection = Depends(conn)) -> dict:
+    """For nodes: each extension's detect paths by platform, so a node can say what it could add."""
+    registry = getattr(request.app.state.ctx, "registry", None)
+    return {i: m.detect.model_dump()
+            for i, (m, _) in extension_releases.manifests(registry, c, member_id=p.member_id).items()}
+
+
+class MachineIn(BaseModel):
+    machine: str = Field(examples=["M4 Max MacBook Pro 128GB RAM"])
+
+
+def machine_request(request: Request, c: sqlite3.Connection, w: Workspace, p, ext: str, machine: str,
+                    kind: str) -> dict:
+    if w.role not in ("owner", "admin"):
+        raise ApiError(403, "forbidden", "only the workspace's owners and admins add or remove extensions")
+    got = extension_releases.manifests(getattr(request.app.state.ctx, "registry", None), c, workspace_id=w.id).get(ext)
+    if got is None:
+        raise not_found("extension")
+    m = got[0]
+    machines = {pn["info"].get("hostname") for pn in python_nodes(c, w)}
+    if machine not in machines:
+        raise ApiError(404, "not_found", f"no machine called {machine!r} is online")
+    with core_db.transaction(c):
+        t = core_db.now()
+        rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at, updated_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                        (kind, core_db.dumps({"id": ext, "version": m.extension.version}), p.handle, p.member_id,
+                         machine, t, t)).fetchone()[0]
+        audit.by(c, p, kind, ext, {"machine": machine, "request": rid}, w.id)
+    return {"request": rid, "kind": kind, "extension": ext, "machine": machine}
+
+
+@router.post("/workspaces/{ws}/extensions/{ext}/install", status_code=202, tags=["extensions"])
+def install_extension(ext: str, body: MachineIn, request: Request, w: Workspace = Depends(workspace),
+                      p=Depends(person), c: sqlite3.Connection = Depends(conn)) -> dict:
+    """Add an extension to a machine (owners and admins): its node fetches the package from core,
+    checks it, installs it in its own folder and starts it. Follow the returned request."""
+    return machine_request(request, c, w, p, ext, body.machine, "extension.install")
+
+
+@router.post("/workspaces/{ws}/extensions/{ext}/uninstall", status_code=202, tags=["extensions"])
+def uninstall_extension(ext: str, body: MachineIn, request: Request, w: Workspace = Depends(workspace),
+                        p=Depends(person), c: sqlite3.Connection = Depends(conn)) -> dict:
+    """Stop an extension on a machine and turn it off there (owners and admins). It stays in the
+    workspace's catalogue."""
+    return machine_request(request, c, w, p, ext, body.machine, "extension.remove")
+
+
+# ---------------------------------------------------------------- signing in
+
+def _in_own_conn(db_path, fn):
+    """fn(conn) on a connection of its own, off the event loop (a sign-in waits for its node)."""
+    def run():
+        c = core_db.connect(db_path)
+        try:
+            return fn(c)
+        finally:
+            c.close()
+    return asyncio.to_thread(run)
+
+
+def _account_sign_in(c, w: Workspace, p, ext: str, body: ExtensionSignInStart) -> ExtensionSignInOut:
+    if not body.machine:
+        raise ApiError(400, "invalid_request", "machine: where the extension runs")
+    if not c.execute("SELECT 1 FROM machine_keys WHERE approved_key IS NOT NULL").fetchone():
+        raise ApiError(409, "conflict", "no machine's key is approved yet: approve one (Machines) so the value "
+                                        "has somewhere to be sealed")
+    try:
+        with core_db.transaction(c):
+            sid = sign_ins.start(c, w.id, p.member_id, ext, body.form, body.label, sessions.clean_machine(body.machine))
+    except sign_ins.SignInError as e:
+        raise sign_in_error(e) from None
+    return sign_in_out(c, sign_ins.row(c, sid))
+
+
+def _github_sign_in(c, w: Workspace, p) -> ExtensionSignInOut:
+    if w.role == "guest":
+        raise ApiError(403, "forbidden", "guests can't connect GitHub")
+    try:
+        with core_db.transaction(c):
+            return ExtensionSignInOut(state="open", url=github_app.install_url(c, w.id, p.member_id))
+    except github_app.GitHubError as e:
+        raise github_error(e) from None
+
+
+def _queue_oauth(registry, c, w: Workspace, p, ext: str, machine: str | None) -> int:
+    known = extension_releases.manifests(registry, c, workspace_id=w.id).get(ext)
+    if known is not None and known[0].mcp is None:
+        raise ApiError(400, "invalid_request", f"{ext} has no sign-in of its own: pass `form` for one of its accounts")
+    if not machine:
+        raise ApiError(400, "invalid_request", "machine: a machine whose node runs the extension")
+    try:
+        oauth.check_extension(ext)
+    except oauth.OAuthError as e:
+        raise ApiError(400, "invalid_request", str(e)) from None
+    t = core_db.now()
+    with core_db.transaction(c):
+        return c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+                                                  created_at, updated_at)
+                            VALUES ('oauth_start', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                         (core_db.dumps({"extension": ext, "person": p.handle, "started_by": p.handle}),
+                          p.handle, p.member_id, machine, w.id, t, t)).fetchone()[0]
+
+
+@router.post("/workspaces/{ws}/extensions/{ext}/sign-in", response_model=ExtensionSignInOut, status_code=201,
+             tags=["extensions"])
+async def start_sign_in(ext: str, body: ExtensionSignInStart, request: Request, w: Workspace = Depends(workspace),
+                        p=Depends(actor)):
+    """Sign in, for you (from an app). With `form`, one of an extension's accounts (MB-216): the machine's
+    node starts it; ask GET …/sign-ins/{id} until it's `code`, open `url` (on any device), then send
+    what the page shows to …/sign-ins/{id}/code, and the value goes into the vault, sealed, never shown.
+    Without `form`, the extension's own sign-in (MB-237), `open` with its `url`: GitHub's App install,
+    for the whole workspace, or an MCP server's (Spacesheep), yours, whose link the machine's node makes
+    (within 20 seconds; else follow `job`). Once it's done, the list's `sign_in.signed_in` is true."""
+    person_in_app(p)
+    ctx = request.app.state.ctx
+    if body.form is not None:
+        return await _in_own_conn(ctx.db_path, lambda c: _account_sign_in(c, w, p, ext, body))
+    if ext == "github":
+        return await _in_own_conn(ctx.db_path, lambda c: _github_sign_in(c, w, p))
+    rid = await _in_own_conn(ctx.db_path, lambda c: _queue_oauth(getattr(ctx, "registry", None), c, w, p, ext,
+                                                                 (body.machine or "").strip()))
+    get = lambda c: c.execute("SELECT status, message, result FROM requests WHERE id = ?", (rid,)).fetchone()  # noqa: E731
+    deadline = time.monotonic() + SIGN_IN_WAIT
+    while True:
+        req = await _in_own_conn(ctx.db_path, get)
+        if req["status"] in ("done", "failed", "cancelled") or time.monotonic() >= deadline:
+            break
+        await asyncio.sleep(0.25)
+    url = (core_db.loads(req["result"], {}) or {}).get("url")
+    state = "open" if req["status"] == "done" and url else \
+        "failed" if req["status"] in ("done", "failed", "cancelled") else "starting"
+    return ExtensionSignInOut(state=state, job=encode("job", rid), url=url,
+                              error=(req["message"] or "the node gave no link") if state == "failed" else None)
+
+
+# ---------------------------------------------------------------- the catalogue: from their own repos (MB-37)
 
 class ReleaseIn(BaseModel):
     repo: str = Field(examples=["pointman-ai/mb-rota"], description="<owner>/mb-<id>, on an account the "

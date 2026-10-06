@@ -42,6 +42,7 @@ def test_signed_in_from_the_app_stored_by_the_node(env):  # noqa: F811
     # the node starts it: its job says which sign-in, form and label; its result is the link
     start = claim(c, mac, "credential.sign_in")
     assert start["params"] == {"ext": "rota", "form": "claude", "label": "work", "person": "james", "sign_in": s["id"]}
+    assert s["job"] in (start["id"], f"job_{start['id']}")
     finish(c, mac, start, {"url": "https://claude.ai/oauth?x=1", "prompt": "Paste the code", "item": "rota.work"})
     got = c.get(f"{BASE}/sign-ins/{s['id']}", headers=app).json()
     assert (got["state"], got["url"], got["item"]) == ("code", "https://claude.ai/oauth?x=1", "rota.work")

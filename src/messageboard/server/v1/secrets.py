@@ -26,7 +26,7 @@ from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, w
 from .conversations import actor, thread_row
 from .health import node
 from .models import (NewSecret, NodeSecret, SealTarget, Seals, SecretLogOut, SecretMade, SecretOut,
-                     SecretVersionOut, ExtensionSignInCode, ExtensionSignInOut, ExtensionSignInStart)
+                     SecretVersionOut, ExtensionSignInCode, ExtensionSignInOut)
 
 router = APIRouter()
 
@@ -239,8 +239,11 @@ def node_vault_seal(name: str, machine: str, p=Depends(node), c: sqlite3.Connect
 
 # ---------------------------------------------------------------- an extension's account, signed in (MB-216)
 
-def _sign_in_out(c: sqlite3.Connection, s) -> ExtensionSignInOut:
-    return ExtensionSignInOut(id=encode("sign_in", s["id"]), **sign_ins.state(c, s))
+def sign_in_out(c: sqlite3.Connection, s) -> ExtensionSignInOut:
+    """An account's sign-in (MB-216), as POST …/extensions/{ext}/sign-in (extensions.py) and the routes
+    below answer."""
+    return ExtensionSignInOut(id=encode("sign_in", s["id"]), job=encode("job", s["start_request"]),
+                              **sign_ins.state(c, s))
 
 
 def _my_sign_in(c: sqlite3.Connection, w: Workspace, p, sign_in: str):
@@ -250,34 +253,15 @@ def _my_sign_in(c: sqlite3.Connection, w: Workspace, p, sign_in: str):
     return s
 
 
-def _sign_in_error(e: sign_ins.SignInError) -> ApiError:
+def sign_in_error(e: sign_ins.SignInError) -> ApiError:
     return ApiError(e.status, {400: "invalid_request", 403: "forbidden", 409: "conflict"}[e.status], str(e))
-
-
-@router.post("/workspaces/{ws}/extensions/{ext}/sign-in", response_model=ExtensionSignInOut, status_code=201,
-             tags=["secrets"])
-def start_sign_in(ext: str, body: ExtensionSignInStart, w: Workspace = Depends(workspace), p=Depends(actor),
-                  c: sqlite3.Connection = Depends(conn)):
-    """Sign an extension's account in (MB-216): the machine's node starts the extension's sign-in. Ask
-    GET …/sign-ins/{id} until it's `code`, open `url` (on any device), then send what the page shows to
-    …/sign-ins/{id}/code. The value goes into the vault as the form's item, sealed, never shown."""
-    person_in_app(p)
-    if not c.execute("SELECT 1 FROM machine_keys WHERE approved_key IS NOT NULL").fetchone():
-        raise ApiError(409, "conflict", "no machine's key is approved yet: approve one (Machines) so the value "
-                                        "has somewhere to be sealed")
-    try:
-        with core_db.transaction(c):
-            sid = sign_ins.start(c, w.id, p.member_id, ext, body.form, body.label, sessions.clean_machine(body.machine))
-    except sign_ins.SignInError as e:
-        raise _sign_in_error(e) from None
-    return _sign_in_out(c, sign_ins.row(c, sid))
 
 
 @router.get("/workspaces/{ws}/sign-ins/{sign_in}", response_model=ExtensionSignInOut, tags=["secrets"])
 def get_sign_in(sign_in: str, w: Workspace = Depends(workspace), p=Depends(actor),
                 c: sqlite3.Connection = Depends(conn)):
     """Where a sign-in you started is: starting, code (open `url`), storing, done or failed."""
-    return _sign_in_out(c, _my_sign_in(c, w, p, sign_in))
+    return sign_in_out(c, _my_sign_in(c, w, p, sign_in))
 
 
 @router.post("/workspaces/{ws}/sign-ins/{sign_in}/code", response_model=ExtensionSignInOut, tags=["secrets"])
@@ -291,8 +275,8 @@ def sign_in_code(sign_in: str, body: ExtensionSignInCode, w: Workspace = Depends
         with core_db.transaction(c):
             sign_ins.give_code(c, s, body.code)
     except sign_ins.SignInError as e:
-        raise _sign_in_error(e) from None
-    return _sign_in_out(c, sign_ins.row(c, s["id"]))
+        raise sign_in_error(e) from None
+    return sign_in_out(c, sign_ins.row(c, s["id"]))
 
 
 def _node_sign_in(c: sqlite3.Connection, p, sign_in: str, machine: str | None = None):
@@ -329,7 +313,7 @@ def node_store_secret(body: NodeSecret, p=Depends(node), c: sqlite3.Connection =
         with core_db.transaction(c):
             sid = sign_ins.store(c, s, body.name, s["machine"])
     except sign_ins.SignInError as e:
-        raise _sign_in_error(e) from None
+        raise sign_in_error(e) from None
     except board.BoardError as e:
         raise ApiError(403, "forbidden", str(e)) from None
     v = vault.get(c, sid)

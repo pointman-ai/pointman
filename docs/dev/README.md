@@ -15,7 +15,7 @@ Start with the overview, then architecture, then the page for your area.
 | [CLI](cli.md) | Every `mb` command, with examples |
 | [Apps](apps.md) | The iPhone and Mac apps: shared code, AppModel, navigation, screens, composer, builds, tests |
 | [Operations](operations.md) | Hosting, deploys, backups, machines, local dev, the git rules and a runbook |
-| [Extensions and integrations](extensions.md) | The four kinds of integration, the extension manifest, how a node runs one, and Resolve, Blender, Spacesheep, Claude Design and GitHub |
+| [Extensions](extensions.md) | Anything added to Pointman, running in core, on nodes or in agents' prompts: the extension manifest, how a node runs one, and Resolve, Blender, Spacesheep, Open Design and GitHub |
 | [Architecture PRD](arch-prd.md) | Draft plan: core decides, nodes execute; persistent sessions, integrations, multi-user |
 | [The stream](stream.md) | One WebSocket between core and each node or app: the protocol, limits, liveness, the local socket, measurements and the load test |
 | [Resident sessions](sessions.md) | Agents that live in herdr through the Rust node, and core waking them (`agent.wake`, `agent.prompt`, `agent.stop`; the node's allowlist) |
