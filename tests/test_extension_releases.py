@@ -75,10 +75,13 @@ class FakeReleases(FakeGitHub):
             repo, tag = request.url.params["repo"], request.url.params["tag"]
             return httpx.Response(200, content=tarball(self.releases[repo][tag]))
         m = re.fullmatch(r"/repos/([^/]+/[^/]+)/"
-                         r"(releases/latest|releases/tags/([^/]+)|commits/([^/]+)|tarball/([^/]+))", path)
+                         r"(releases|releases/latest|releases/tags/([^/]+)|commits/([^/]+)|tarball/([^/]+))", path)
         if m and request.headers.get("authorization") == "Bearer inst-77" and m[1] in self.releases:
             self.calls.append(("GET", path))
             tags = self.releases[m[1]]
+            if m[2] == "releases":                              # newest first, as GitHub lists them
+                return httpx.Response(200, json=[{"tag_name": t, "draft": False, "prerelease": "-" in t}
+                                                 for t in reversed(tags)])
             if m[2] == "releases/latest":
                 return httpx.Response(200, json={"tag_name": list(tags)[-1]})
             if m[3]:
@@ -349,7 +352,14 @@ def test_an_owner_adds_one_by_its_name(gh):
     assert r.status_code == 201 and r.json()["source"]["repo"] == "pointman-ai/mb-rota"
     assert r.json()["version"] == "0.6.0"
     r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "nothing"}, headers=james)
-    assert r.status_code == 404 and "no pointman-ai/mb-nothing with a release" in r.json()["error"]["message"]
+    assert r.status_code == 404 and r.json()["error"]["message"] == \
+        "no pointman-ai/pointman-nothing that the GitHub App can see"
+    # a release it doesn't have: it says which it has (James, thread 2255 [3393])
+    r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "rota", "tag": "v0.5.1"}, headers=james)
+    assert r.status_code == 404 and r.json()["error"]["message"] == \
+        "pointman-ai/mb-rota has no release v0.5.1: its releases are v0.6.0"
+    r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "pointman-ai/mb-rota", "tag": "v0.5.1"}, headers=james)
+    assert r.json()["error"]["message"] == "pointman-ai/mb-rota has no release v0.5.1: its releases are v0.6.0"
     r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "blender"}, headers=james)
     assert r.status_code == 409 and "one core ships" in r.json()["error"]["message"]
     assert c.post("/v1/workspaces/ws_1/extensions", json={"repo": "rota"}, headers=gh["env"]["scene"]).status_code == 403
@@ -450,3 +460,24 @@ def test_pointman_add_goes_where_the_extension_runs(gh, cli_add, capsys):
     assert req["params"]["want"] == "==0.6.0"
     cli.main(["remove", "rota", "--node", "mac"])
     assert capsys.readouterr().out.startswith("mac's node is turning rota off (job_")
+
+
+def test_repos_are_named_pointman_and_the_old_mb_names_still_count(gh):
+    """James, thread 2255 [3392]: extension repos are pointman-<id> on GitHub. A name finds pointman-rota
+    before the old mb-rota, and a release of either joins the catalogue."""
+    c, james, fake = gh["client"], gh["james"], gh["fake"]
+    fake.releases["pointman-ai/pointman-rota"] = {"v0.7.0": rota_files("0.7.0")}
+    r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "rota"}, headers=james)
+    assert r.status_code == 201 and r.json()["source"]["repo"] == "pointman-ai/pointman-rota"
+    assert not any("/mb-rota/" in path for _, path in fake.calls)           # the new name was enough
+    r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "pointman-ai/mb-rota"}, headers=james)   # 0.6.0
+    assert r.status_code == 201 and r.json()["version"] == "0.7.0"         # the newest stays the latest
+    assert c.get("/v1/extensions/rota/versions", headers=james).json()["versions"] == ["0.7.0", "0.6.0"]
+
+    fake.releases["pointman-ai/pointman-rota"]["v0.8.0"] = rota_files("0.8.0")
+    release(c, "pointman-ai/pointman-rota", "v0.8.0")
+    rota = until(lambda: catalogue(c, james)["rota"]["version"] == "0.8.0" and catalogue(c, james)["rota"])
+    assert rota["source"]["repo"] == "pointman-ai/pointman-rota"
+    fake.releases["pointman-ai/pointman-other"] = {"v1.0.0": rota_files("1.0.0")}          # says id rota
+    r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "pointman-ai/pointman-other"}, headers=james)
+    assert r.status_code == 400 and "the repo's name without pointman-" in r.json()["error"]["message"]

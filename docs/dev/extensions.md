@@ -19,7 +19,7 @@ is a step some have, like a VS Code extension asking you to log in (MB-237, shap
 
 | `runs_in` | What it is | Signed in by | Day one |
 |---|---|---|---|
-| `node` | Its own process on a node: commands, agent tools, events, settings, outputs. Or an MCP server the node serves to its sessions ([below](#mcp-servers-through-the-node)). Or a behaviour: guidance, a `SKILL.md` the node adds to its agents' prompts ([behaviors.md](behaviors.md)) | Nothing, a vault secret it's granted, its accounts (MB-216), or OAuth once per person for an MCP server | Resolve, Blender, Open Design, Rota, Spacesheep, Karpathy rules (`jamescalam/mb-karpathy`) |
+| `node` | Its own process on a node: commands, agent tools, events, settings, outputs. Or an MCP server the node serves to its sessions ([below](#mcp-servers-through-the-node)). Or a behaviour: guidance, a `SKILL.md` the node adds to its agents' prompts ([behaviors.md](behaviors.md)) | Nothing, a vault secret it's granted, its accounts (MB-216), or OAuth once per person for an MCP server | Resolve, Blender, Open Design, Rota, Spacesheep, Karpathy rules (`jamescalam/pointman-karpathy`) |
 | `core` | A service connected to the workspace once. GitHub's events (a PR opened, CI failed) arrive at core whether or not any node is on, so they can't belong to a node | The workspace's App install | GitHub |
 
 The manifest says which: `[run]` or `[behavior]` is `node` (a behaviour is installed on a node, which
@@ -255,12 +255,12 @@ somewhere public. tests/test_extension_sdk_package.py checks the template is a v
 whose own tests pass, and that the wheel ships the very files a node uses.
 
 **Releasing one (MB-37):** bump `version` in extension.toml, then publish a GitHub release whose
-tag is that version (`v0.6.0` or `0.6.0`) in a repo named `mb-<id>`, on an account the workspace
+tag is that version (`v0.6.0` or `0.6.0`) in a repo named `pointman-<id>` (or the old `mb-<id>`), on an account the workspace
 installed the GitHub App on. Core takes the release event, fetches the tag's files through the App,
 checks them and packs them, and that version becomes the workspace's latest
 ([extension_releases.py](../../src/messageboard/server/extension_releases.py)). Machines move to it
 with `pointman upgrade`, and health shows them behind until they do. The first time, an owner
-adds it: `pointman add rota` finds the `mb-rota` repo (its newest release, or the one `rota==0.3.0`
+adds it: `pointman add rota` finds the `pointman-rota` repo (its newest release, or the one `rota==0.3.0`
 names). Drafts and prereleases are left out.
 
 ## On the Python node today
@@ -374,7 +374,7 @@ shipwright's part; what it needs from the manifest:
 - **Extensions from their own repos (MB-37):** core fetches a release through the workspace's
   GitHub App and nodes never fetch from GitHub: repos may be private, nodes have no GitHub
   credentials, and a tag can be moved. Core checks the release's extension.toml: the id must be
-  the repo's (`mb-<id>`) and the version the tag's, it must have a `[run]` or a `[behavior]` (a
+  the repo's (`pointman-<id>`) and the version the tag's, it must have a `[run]` or a `[behavior]` (a
   service runs in core, so only core's own are services), and it can't take a name core ships.
   Core then packs it the way it packs its own: sorted, no times or owners, gzip header included,
   so the same files give the same hash. The tag, commit and hash are kept with it. A version is
@@ -382,7 +382,7 @@ shipwright's part; what it needs from the manifest:
   `GET /v1/extensions` lists them with their `source` (repo, tag, commit, sha256), and health's
   `latest` is their newest version. Owners and admins add one with
   `POST /v1/workspaces/{ws}/extensions {repo, tag?}` (`pointman add`; `repo` may be only the id, for
-  its `mb-<id>` repo on any of the workspace's accounts) and take one out with `DELETE
+  its `pointman-<id>` repo on any of the workspace's accounts) and take one out with `DELETE
   …/extensions/{id}`. Every version stays: `GET /v1/extensions/{id}/versions` lists them, newest
   first, and `?version=` on the package gives one, for a node kept to a range (`rota==0.3.0`).
 - **Signing comes with third-party extensions:** the catalogue entry will carry an Ed25519

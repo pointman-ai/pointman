@@ -430,9 +430,9 @@ async def start_sign_in(ext: str, body: ExtensionSignInStart, request: Request, 
 # ---------------------------------------------------------------- the catalogue: from their own repos (MB-37)
 
 class ReleaseIn(BaseModel):
-    repo: str = Field(examples=["pointman-ai/mb-rota", "rota"],
-                      description="<owner>/mb-<id>, on an account the workspace installed the GitHub App on; "
-                                  "or only the id, for its mb-<id> repo on any of them")
+    repo: str = Field(examples=["pointman-ai/pointman-rota", "rota"],
+                      description="<owner>/pointman-<id> (or the old mb-<id>), on an account the workspace "
+                                  "installed the GitHub App on; or only the id, for its repo on any of them")
     tag: str | None = Field(None, examples=["v0.6.0"], description="a release's tag; left out, its newest release")
 
 

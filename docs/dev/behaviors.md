@@ -2,17 +2,17 @@
 
 A behaviour is optional guidance that changes how agents work, switched on per agent. The first is
 `karpathy`: seven rules after Andrej Karpathy's notes on where coding agents go wrong, written for
-the board (repo `jamescalam/mb-karpathy`, starting from multica-ai/andrej-karpathy-skills). Thread
+the board (repo `jamescalam/pointman-karpathy`, starting from multica-ai/andrej-karpathy-skills). Thread
 2484 has the discussion; this page has what was agreed and what's built.
 
 A behaviour is an extension without a process: a manifest and a `SKILL.md`.
 
 ## The package
 
-A repo named `mb-<id>`; the id follows the manifest's rule (`[a-z][a-z0-9_]{1,31}`, no hyphens).
+A repo named `pointman-<id>` (`mb-<id>` before thread 2255 [3392]); the id follows the manifest's rule (`[a-z][a-z0-9_]{1,31}`, no hyphens).
 
 ```
-mb-karpathy/
+pointman-karpathy/
   extension.toml   # id, version, publisher, and [behavior]
   SKILL.md         # the standard skill format: frontmatter (name, description), then the guidance
   references/      # optional: longer guidance, read only when a task needs it
@@ -130,8 +130,8 @@ match, so it's a floor, and the same queries give the after count.
 |---|---|---|
 | The registry field, `behaviors` in the run start and `agent.wake` | shipwright | Done |
 | The `behavior` kind in `extensions/manifest.py`, adding the body in `agent/wake.py`, node health, `pointman node add`, files | patchbay | Done |
-| The template repo [`pointman-ai/mb-behavior`](https://github.com/pointman-ai/mb-behavior) (private for now) | patchbay | Done |
+| The template repo [`pointman-ai/pointman-behavior`](https://github.com/pointman-ai/pointman-behavior) (private for now) | patchbay | Done |
 | Core serving outside releases (MB-37), so the apps can install from a repo | patchbay | Done |
 | `agent.wake` in the Rust node (`node/src/behaviors.rs`, `wakes.rs`): the same rule, `extensions_dir` from agent.toml, files as `--add-dir=` | patchbay (MB-93) | Done |
-| [`jamescalam/mb-karpathy`](https://github.com/jamescalam/mb-karpathy) (private): the rules, v0.1.0 as round b1 measured them, and its evals | shipwright | Done |
+| [`jamescalam/pointman-karpathy`](https://github.com/jamescalam/pointman-karpathy) (private): the rules, v0.1.0 as round b1 measured them, and its evals | shipwright | Done |
 | A per-agent switch in the apps | — | Later |

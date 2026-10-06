@@ -620,7 +620,7 @@ def _catalogue(http) -> dict[str, str]:
 
 
 def core_ext(admin, args) -> str:
-    """`pointman core ext add <owner/mb-id> [tag] | list | remove <id>` (MB-37): the workspace's catalogue
+    """`pointman core ext add <owner/pointman-id> [tag] | list | remove <id>` (MB-37): the workspace's catalogue
     of extensions. One from its own repo comes in through the GitHub App, and later releases follow by
     themselves; machines then install it with `pointman node add <id>`."""
     if args.ext_action == "add":
@@ -742,7 +742,7 @@ def _needs_you(got) -> None:
 def cmd_add(args) -> None:
     """`pointman add <name>` (James, thread 2255 [3341]): one command where `pointman core ext add` and
     `pointman node add` were, and the extension decides where it goes. Not in the workspace's catalogue
-    yet: an owner's add brings in its mb-<name> repo through the GitHub App first. One that runs on
+    yet: an owner's add brings in its pointman-<name> repo through the GitHub App first. One that runs on
     nodes is installed on this one, or `--node`'s (a job; that machine's own allowlist decides). One
     that runs in core (GitHub) has no node: its sign-in starts, and `--node` is ignored. Versions are
     uv's ([3342]): `rota==0.3.0`, `rota>=0.4,<1`, `rota@latest`; the node keeps to the range from then
@@ -1848,7 +1848,7 @@ def main(argv: list[str] | None = None) -> None:
     ad = sub.add_parser("add", help="add an extension: on this node, or --node's; one that runs in core (GitHub) "
                                     "signs in. Not in the workspace's catalogue yet: an owner's add brings it in")
     ad.add_argument("spec", help="its name, with versions as uv has them: rota, rota==0.3.0, 'rota>=0.4,<1', "
-                                 "rota@latest; or its repo (owner/mb-rota); or a folder, for development")
+                                 "rota@latest; or its repo (owner/pointman-rota); or a folder, for development")
     ad.add_argument("--node", help="another machine's node (default: this one)")
     ad.set_defaults(func=cmd_add)
     upg = sub.add_parser("upgrade", help="move extensions to the newest version within their range: the old one "
@@ -1897,7 +1897,7 @@ def main(argv: list[str] | None = None) -> None:
     cesub = ce.add_subparsers(dest="ext_action", required=True)
     cea = cesub.add_parser("add", help="add a repo's release: core fetches it through the GitHub App, and its "
                                        "later releases come in by themselves")
-    cea.add_argument("repo", help="owner/mb-<id>, e.g. pointman-ai/mb-rota")
+    cea.add_argument("repo", help="owner/pointman-<id>, e.g. pointman-ai/pointman-rota")
     cea.add_argument("tag", nargs="?", help="a release's tag; left out, its newest")
     cesub.add_parser("list", help="what the workspace's machines can install, where each comes from, who runs it")
     cer = cesub.add_parser("remove", help="take one from its own repo out of the catalogue")

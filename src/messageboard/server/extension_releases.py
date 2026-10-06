@@ -1,6 +1,6 @@
 """Extensions from their own repos (MB-37; docs/dev/extensions.md, "Packaging and trust"): a release of
-an `mb-<id>` repo the workspace's GitHub App covers joins that workspace's catalogue, beside the
-extensions core ships with.
+a `pointman-<id>` repo (`mb-<id>` before James's rename, thread 2255 [3392]) the workspace's GitHub App
+covers joins that workspace's catalogue, beside the extensions core ships with.
 
 - **Core fetches, nodes never do:** on GitHub's `release` delivery (`released`: not a draft or a
   prerelease), or when an owner adds one (`pointman add rota`, or its repo), core asks GitHub for the
@@ -37,7 +37,9 @@ from . import audit, db, github_app
 
 log = logging.getLogger("messageboard.extension_releases")
 
-REPO = re.compile(r"^(?P<owner>[A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/mb-(?P<id>[a-z][a-z0-9_]{1,31})$")
+# <owner>/pointman-<id> (James, thread 2255 [3392]); mb-<id>, the old name, still counts
+REPO = re.compile(r"^(?P<owner>[A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/(?:pointman|mb)-(?P<id>[a-z][a-z0-9_]{1,31})$")
+PREFIXES = ("pointman", "mb")
 NAME = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
 MAX_TARBALL = 20 << 20                     # what core takes from GitHub for one release
@@ -124,17 +126,34 @@ def owner_allowed(owner: str) -> bool:
     return owner.lower() in {o.strip().lower() for o in raw.split(",") if o.strip()}
 
 
+def _releases(installation: int, repo: str) -> list[str] | None:
+    """The tags of a repo's published releases, newest first; None when the App can't see the repo."""
+    r = github_app.call("GET", f"/repos/{repo}/releases", installation=installation, params={"per_page": 30})
+    if r.status_code != 200 or not isinstance(r.json(), list):
+        return None
+    return [x["tag_name"] for x in r.json()
+            if isinstance(x, dict) and x.get("tag_name") and not x.get("draft") and not x.get("prerelease")]
+
+
+def _no_release(repo: str, tag: str | None, there: list[str] | None) -> str:
+    """Why a release can't be had, with the ones there are (James, thread 2255 [3393])."""
+    if there is None:
+        return f"the GitHub App can't see {repo}"
+    have = f": its releases are {', '.join(there)}" if there else ": it has no releases yet"
+    return f"{repo} has no release{' ' + tag if tag else ''}{have}"
+
+
 def fetch(installation: int, repo: str, tag: str | None = None) -> Release:
     """A repo's release (its newest, or the tag's) as core packs it, checked. It calls GitHub, so never
     inside a transaction."""
     m = REPO.match(repo)
     if m is None:
-        raise ReleaseError(f"{repo} isn't an extension's repo: those are named <owner>/mb-<id>")
+        raise ReleaseError(f"{repo} isn't an extension's repo: those are named <owner>/pointman-<id>")
     ext = m["id"]
     r = github_app.call("GET", f"/repos/{repo}/releases/" + (f"tags/{quote(tag, safe='')}" if tag else "latest"),
                         installation=installation)
     if r.status_code == 404:
-        raise ReleaseError(f"{repo} has no release{' ' + tag if tag else ''} the App can see", 404)
+        raise ReleaseError(_no_release(repo, tag, _releases(installation, repo)), 404)
     if r.status_code != 200:
         raise ReleaseError(f"GitHub didn't give {repo}'s release ({r.status_code})", 502)
     tag = r.json().get("tag_name") or ""
@@ -159,7 +178,7 @@ def fetch(installation: int, repo: str, tag: str | None = None) -> Release:
         raise ReleaseError(str(e)) from None
     if got.extension.id != ext:
         raise ReleaseError(f"{repo}'s extension.toml says id {got.extension.id!r}: it must be {ext!r}, "
-                           "the repo's name without mb-")
+                           "the repo's name without pointman-")
     if got.extension.version != tag.removeprefix("v"):
         raise ReleaseError(f"{repo}'s release {tag} has version {got.extension.version} in its extension.toml: "
                            "the tag and the version must match")
@@ -198,13 +217,13 @@ def keep(conn, workspace_id: int, rel: Release, member_id: int | None, via: str)
 
 def add(conn, workspace_id: int, repo: str, tag: str | None, p, taken) -> Entry:
     """An owner adds a repo's release (`pointman add rota`): through the workspace's own App installation
-    on the repo's owner. Given only a name, its mb-<name> repo on any account the workspace installed
-    the App on whose repos core serves (James, thread 2255 [3341]: `pointman add rota`)."""
+    on the repo's owner. Given only a name, its pointman-<name> repo (or mb-<name>) on any account the
+    workspace installed the App on whose repos core serves (James, thread 2255 [3341]: `pointman add rota`)."""
     if NAME.match(repo):
         return add(conn, workspace_id, _repo_named(conn, workspace_id, repo, tag, taken), tag, p, taken)
     m = REPO.match(repo)
     if m is None:
-        raise ReleaseError(f"{repo} isn't an extension's repo: those are named <owner>/mb-<id>")
+        raise ReleaseError(f"{repo} isn't an extension's repo: those are named <owner>/pointman-<id>")
     if m["id"] in taken:
         raise ReleaseError(f"{m['id']} is one core ships: a repo can't take its name", 409)
     if not owner_allowed(m["owner"]):
@@ -219,27 +238,32 @@ def add(conn, workspace_id: int, repo: str, tag: str | None, p, taken) -> Entry:
 
 
 def _repo_named(conn, workspace_id: int, ext: str, tag: str | None, taken) -> str:
-    """The repo a name comes from: <account>/mb-<name> on the first account the workspace installed the
-    App on (oldest first) that core serves extensions from and that has a release of it."""
+    """The repo a name comes from: <account>/pointman-<name>, else the old <account>/mb-<name>, on the
+    first account the workspace installed the App on (oldest first) that core serves extensions from
+    and that has it. A repo that has it but not the release asked for says which releases it has."""
     if ext in taken:
         raise ReleaseError(f"{ext} is one core ships: it's in the catalogue already", 409)
     accounts = [i["account"] for i in github_app.installations(conn, workspace_id)
                 if i["suspended_at"] is None and owner_allowed(i["account"])]
     if not accounts:
         raise ReleaseError("the workspace hasn't installed the GitHub App on an account core serves extensions "
-                           "from (MB_EXTENSION_OWNERS): name its repo, as <owner>/mb-<id>", 404)
+                           "from (MB_EXTENSION_OWNERS): name its repo, as <owner>/pointman-<id>", 404)
     for account in accounts:
         inst = github_app.installation_for(conn, workspace_id, account)
-        r = github_app.call("GET", f"/repos/{account}/mb-{ext}/releases/"
-                            + (f"tags/{quote(tag, safe='')}" if tag else "latest"), installation=inst["id"])
-        if r.status_code == 200:
-            return f"{account}/mb-{ext}"
-    raise ReleaseError(f"no {' or '.join(f'{a}/mb-{ext}' for a in accounts)} with a release"
-                       f"{' ' + tag if tag else ''} that the GitHub App can see", 404)
+        for prefix in PREFIXES:
+            repo = f"{account}/{prefix}-{ext}"
+            r = github_app.call("GET", f"/repos/{repo}/releases/"
+                                + (f"tags/{quote(tag, safe='')}" if tag else "latest"), installation=inst["id"])
+            if r.status_code == 200:
+                return repo
+            if (there := _releases(inst["id"], repo)) is not None:
+                raise ReleaseError(_no_release(repo, tag, there), 404)
+    raise ReleaseError(f"no {' or '.join(f'{a}/pointman-{ext}' for a in accounts)} that the GitHub App can see",
+                       404)
 
 
 def on_release(db_path: Path, payload: dict, taken) -> None:
-    """GitHub's `release` delivery: a release of an mb-<id> repo (`released`: published, or a prerelease
+    """GitHub's `release` delivery: a release of a pointman-<id> repo (`released`: published, or a prerelease
     made a release; drafts and prereleases aren't) joins the catalogue of each workspace that connected
     the installation. Runs on its own thread, as it calls GitHub; what goes wrong is logged."""
     release = payload.get("release") or {}

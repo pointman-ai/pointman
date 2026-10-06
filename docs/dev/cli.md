@@ -407,10 +407,10 @@ writes them ([3342]).
   server like Spacesheep) is installed on this machine's node, or on `--node <machine>`'s. One that runs in
   core (GitHub) has no node: adding it starts its sign-in and prints the link, and `--node` is ignored.
 - **Not in the workspace's catalogue yet:** an owner's `pointman add rota` asks core to bring it in first
-  (`POST /v1/workspaces/{ws}/extensions {repo: "rota"}`). Core looks for an `mb-rota` repo with a release
+  (`POST /v1/workspaces/{ws}/extensions {repo: "rota"}`). Core looks for a `pointman-rota` repo (else the old `mb-rota`) with a release
   on each account the workspace installed the GitHub App on, among those it serves extensions from
   (MB_EXTENSION_OWNERS), and keeps that release; later releases come in by themselves (MB-37).
-  `pointman add pointman-ai/mb-rota` names the repo. Both need agent.toml's `admin_token`; a machine
+  `pointman add pointman-ai/pointman-rota` names the repo. Both need agent.toml's `admin_token`; a machine
   without one can only install what's in the catalogue already.
 - **On this node** it fetches core's package (`GET /v1/extensions/{id}/package`), checks it against its
   `X-MB-SHA256`, and unpacks it into `<extensions_dir>/<id>/<version>/`, the same fetch, check and unpack
@@ -462,7 +462,7 @@ pointman add rota@latest             # the range let go
 pointman add rota --node studio      # on another machine's node
 pointman upgrade                     # every extension here, within its range
 pointman add github                  # runs in core: prints its sign-in link
-pointman add ~/src/mb-rota           # a clone, for development
+pointman add ~/src/pointman-rota     # a clone, for development
 ```
 
 
