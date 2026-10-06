@@ -232,17 +232,28 @@ def answered(conn, member_id: int, asks: list) -> set[int]:
     by_thread: dict[int, list] = {}
     for r in asks:
         by_thread.setdefault(r["thread_id"] or r["id"], []).append(r)
+    if not by_thread:
+        return set()
+    # their posts in all those threads, and the members they mention, in two reads whatever the
+    # number of threads (one read per thread made Needs you 59 statements, MB-260)
+    roots, marks = list(by_thread), ",".join("?" * len(by_thread))
+    mine_in: dict[int, list] = {}
+    for mine in conn.execute(f"""SELECT id, body, COALESCE(thread_id, id) AS root FROM messages
+                                 WHERE (id IN ({marks}) OR thread_id IN ({marks})) AND author_id = ? AND deleted = 0
+                                 ORDER BY id""", (*roots, *roots, member_id)).fetchall():
+        mine_in.setdefault(mine["root"], []).append(mine)
+    handles = sorted({h for posts in mine_in.values() for m in posts for h in board.mentioned_handles(m["body"])})
+    ids = {r["handle"]: r["id"] for r in conn.execute(
+        f"SELECT id, handle FROM members WHERE handle IN ({','.join('?' * len(handles))})", handles)} if handles else {}
     done: set[int] = set()
     for root, rows in by_thread.items():
         prev = 0
-        for mine in conn.execute("""SELECT id, body FROM messages WHERE (id = ? OR thread_id = ?) AND author_id = ?
-                                    AND deleted = 0 ORDER BY id""", (root, root, member_id)).fetchall():
+        for mine in mine_in.get(root, []):
             window = [r for r in rows if prev < r["id"] < mine["id"]]
             if window:
                 done.add(max(r["id"] for r in window))
                 for handle in board.mentioned_handles(mine["body"]):
-                    m = board.member_by_handle(conn, handle)
-                    theirs = [r["id"] for r in window if m is not None and r["author_id"] == m["id"]]
+                    theirs = [r["id"] for r in window if r["author_id"] == ids.get(handle)]
                     if theirs:
                         done.add(max(theirs))
             prev = mine["id"]
@@ -280,13 +291,14 @@ def needs_you(conn, member_id: int, limit: int = 50) -> list[tuple[dict, str]]:
     # a run your post woke that's stuck (nothing for 30 min) or lost its node (MB-102)
     from . import thread_status
 
+    stuck: dict[int, str] = {}
     for post_id, kind in thread_status.stuck_runs(conn):
-        if post_id in items or post_id in done:
-            continue
-        r = conn.execute("SELECT * FROM messages WHERE id = ? AND deleted = 0 AND author_id = ?",
-                         (post_id, member_id)).fetchone()
-        if r is not None:
-            items[post_id] = (r, kind)
+        if post_id not in items and post_id not in done:
+            stuck.setdefault(post_id, kind)          # (the first run for a post says why, as before)
+    if stuck:
+        for r in conn.execute(f"""SELECT * FROM messages WHERE id IN ({','.join('?' * len(stuck))})
+                                  AND deleted = 0 AND author_id = ?""", (*stuck, member_id)):
+            items[r["id"]] = (r, stuck[r["id"]])
     return [items[k] for k in sorted(items, reverse=True)[:limit]]
 
 

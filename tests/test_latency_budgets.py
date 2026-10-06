@@ -11,7 +11,8 @@ from messageboard.server import board, db
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 
 # the most statements each may run: today's count and a little room. Raise one only on purpose.
-BUDGETS = {"me": 6, "channels": 8, "threads": 13, "posts": 11, "inbox": 12, "needs-you": 11, "available": 13}
+BUDGETS = {"me": 6, "channels": 8, "threads": 13, "posts": 11, "inbox": 12, "needs-you": 11, "available": 13,
+           "needs-you, with asks": 25}
 
 
 def statements(c, path: str, headers: dict, **params) -> int:
@@ -52,3 +53,29 @@ def test_hot_reads_stay_within_their_statement_budgets(env):
     assert statements(c, f"/v1/workspaces/ws_1/threads/{long}/posts", james, order="newest", limit=50) == counts["posts"]
     assert statements(c, "/v1/workspaces/ws_1/inbox", james) == counts["inbox"]
     assert statements(c, f"/v1/workspaces/ws_1/channels/{ch}/threads", james) == counts["threads"]
+
+
+def test_needs_you_runs_as_many_statements_for_ten_threads_of_asks_as_for_two(env):
+    """MB-260: Needs you read the person's posts once per thread with an ask, 59 statements in
+    production. Asks answered and still open, in 2 threads and then in 10, cost the same."""
+    c, james = env["client"], env["james"]
+    conn = db.connect(env["data"] / "board.db")
+    me = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+    general = int(channel_id(c, james, "general"))
+
+    def asks(n: int) -> None:
+        for _ in range(n):
+            root = board.post(conn, general, me, "a shot to grade")
+            board.post(conn, general, scene, "@james which grade should I use?", thread_id=root)
+            board.post(conn, general, me, "@scene the warm one", thread_id=root)      # answers it
+            board.post(conn, general, scene, "@james and the sky, keep it?", thread_id=root)   # still open
+
+    asks(2)
+    few = c.get("/v1/workspaces/ws_1/needs-you", headers=james)
+    assert len(few.json()) == 2
+    asks(8)
+    many = c.get("/v1/workspaces/ws_1/needs-you", headers=james)
+    assert len(many.json()) == 10
+    count = lambda r: int(re.search(r'desc="(\d+) statements"', r.headers["server-timing"])[1])   # noqa: E731
+    assert count(many) == count(few) <= BUDGETS["needs-you, with asks"], (count(few), count(many))
