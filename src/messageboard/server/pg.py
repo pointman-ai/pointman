@@ -34,9 +34,10 @@ CHANNEL = "mb_changes"     # what every commit that changed a table NOTIFYs (db.
 EVENTS = "mb_events"       # an event added, with its workspace's id (MB-164: app streams wake for their own)
 JOBS = "mb_jobs"           # the job list (requests) changed: node streams wake for that alone
 BOOKKEEPING = ("events_head", "messages_fts")      # tables of its own, filled by Postgres itself
-# seconds a /v1 request spent in the database, for its Server-Timing header (app.py, MB-198): a
-# one-item list, so statements in worker threads (which get a copy of the context) add to it
-DB_TIME: ContextVar[list[float] | None] = ContextVar("db_time", default=None)
+# a /v1 request's time in the database and its statements, for its Server-Timing header (app.py,
+# MB-198, MB-204): [seconds, statements], a list so statements in worker threads (which get a copy
+# of the context) add to it
+DB_TIME: ContextVar[list | None] = ContextVar("db_time", default=None)
 
 
 # ---------------------------------------------------------------- rows
@@ -318,6 +319,7 @@ def _timed(call, *args):
         return call(*args)
     finally:
         spent[0] += time.perf_counter() - started
+        spent[1] += 1
 
 
 def connect(url: str) -> Connection:

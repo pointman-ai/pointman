@@ -35,11 +35,15 @@ SIZES = (10, 150, 500)        # posts in the threads `open` times
 
 
 def server_timing(r: httpx.Response) -> dict[str, float]:
+    """`db;dur=12.3;desc="7 statements", total;dur=40.1` -> {db: 12.3, statements: 7, total: 40.1}."""
     out = {}
     for part in r.headers.get("server-timing", "").split(","):
-        name, _, dur = part.strip().partition(";dur=")
-        if dur:
-            out[name] = float(dur)
+        name, *params = [x.strip() for x in part.split(";")]
+        for key, _, value in (x.partition("=") for x in params):
+            if key == "dur":
+                out[name] = float(value)
+            elif key == "desc" and name == "db":
+                out["statements"] = int(value.strip('"').split()[0])
     return out
 
 
@@ -52,7 +56,8 @@ def get(client: httpx.Client, path: str, **params) -> tuple[dict, httpx.Response
     r.raise_for_status()
     ms = (time.perf_counter() - started) * 1000      # the body read in full, as the app waits for it
     t = server_timing(r)
-    return {"ms": round(ms, 1), "core": t.get("total"), "db": t.get("db"), "bytes": len(r.content)}, r
+    return {"ms": round(ms, 1), "core": t.get("total"), "db": t.get("db"), "statements": t.get("statements"),
+            "bytes": len(r.content)}, r
 
 
 def pct(xs: list[float], q: float) -> float:
@@ -61,7 +66,8 @@ def pct(xs: list[float], q: float) -> float:
 
 
 def table(area: str, runs: list[dict]) -> str:
-    lines = [f"**{area}** (ms)", "", "| Case | p50 | p95 | core p50 | db p50 | rest p50 | KB |", "|---|---|---|---|---|---|---|"]
+    lines = [f"**{area}** (ms)", "", "| Case | p50 | p95 | core p50 | db p50 | rest p50 | statements | KB |",
+             "|---|---|---|---|---|---|---|---|"]
     for case in dict.fromkeys(r["case"] for r in runs):
         rs = [r for r in runs if r["case"] == case]
         ms = [r["ms"] for r in rs]
@@ -69,8 +75,9 @@ def table(area: str, runs: list[dict]) -> str:
         db = [r["db"] for r in rs if r["db"] is not None]
         rest = [r["ms"] - r["core"] for r in rs if r["core"] is not None]
         show = lambda xs: f"{pct(xs, 0.5):.0f}" if xs else "–"      # noqa: E731
+        stmts = rs[0].get("statements")
         lines.append(f"| {case} | {pct(ms, 0.5):.0f} | {pct(ms, 0.95):.0f} | {show(core)} | {show(db)} | "
-                     f"{show(rest)} | {rs[0]['bytes'] / 1024:.0f} |")
+                     f"{show(rest)} | {stmts if stmts is not None else '–'} | {rs[0]['bytes'] / 1024:.0f} |")
     return "\n".join(lines)
 
 

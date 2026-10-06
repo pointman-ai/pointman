@@ -531,9 +531,9 @@ class TimeMCP:
 
 class ServerTiming:
     """Each /v1 response says core's own time in a Server-Timing header (MB-198): `db`, its time in
-    the database, and `total`, from the request's arrival to its response starting (the handler and
-    the encoding), so a client can tell core's time from the network's on each request. For a
-    stream, `total` is the time to its first byte."""
+    the database and how many statements it ran, and `total`, from the request's arrival to its
+    response starting (the handler and the encoding), so a client can tell core's time from the
+    network's on each request. For a stream, `total` is the time to its first byte."""
 
     def __init__(self, app):
         self.app = app
@@ -541,13 +541,13 @@ class ServerTiming:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or not scope["path"].startswith("/v1/"):
             return await self.app(scope, receive, send)
-        started, spent = time.perf_counter(), [0.0]
+        started, spent = time.perf_counter(), [0.0, 0]
         token = pg.DB_TIME.set(spent)
 
         async def timed(message):
             if message["type"] == "http.response.start":
                 total = (time.perf_counter() - started) * 1000
-                header = f"db;dur={spent[0] * 1000:.1f}, total;dur={total:.1f}".encode()
+                header = f'db;dur={spent[0] * 1000:.1f};desc="{spent[1]} statements", total;dur={total:.1f}'.encode()
                 message = {**message, "headers": [*message.get("headers", []), (b"server-timing", header)]}
             await send(message)
 

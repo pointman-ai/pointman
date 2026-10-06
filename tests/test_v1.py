@@ -64,12 +64,12 @@ def test_me_workspaces_and_errors(env):
 
 
 def test_responses_say_cores_own_time(env):
-    """MB-198: every /v1 response has a Server-Timing header with core's database time and its total,
+    """MB-198: every /v1 response has a Server-Timing header with core's database time (and statements) and its total,
     so a client can tell core's time from the network's. Errors have it too; other paths don't."""
     c, james = env["client"], env["james"]
     timing = c.get("/v1/me", headers=james).headers["server-timing"]
-    m = re.fullmatch(r"db;dur=(\d+\.\d), total;dur=(\d+\.\d)", timing)
-    assert m and 0 < float(m[1]) <= float(m[2]), timing
+    m = re.fullmatch(r'db;dur=(\d+\.\d);desc="(\d+) statements", total;dur=(\d+\.\d)', timing)
+    assert m and 0 < float(m[1]) <= float(m[3]) and int(m[2]) > 0, timing
     r = c.get("/v1/workspaces/ws_99", headers=james)
     assert r.status_code == 404 and "total;dur=" in r.headers["server-timing"]
     assert "server-timing" not in c.get("/api/health").headers
