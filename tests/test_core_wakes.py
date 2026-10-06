@@ -51,6 +51,21 @@ def command(ws, timeout=5):
     raise AssertionError("no command")
 
 
+def queue(core, cmd) -> str:
+    """What core had queued, and its resident sessions, so a failure says why (MB-244: once, under load,
+    the first job was agent.stop; 59 runs beside other suites didn't do it again)."""
+    from messageboard.server import db
+
+    conn = db.connect(core["data"] / "board.db")
+    try:
+        jobs = [dict(r) for r in conn.execute("SELECT id, kind, params, machine, created_by, created_at FROM requests "
+                                              "ORDER BY id")]
+        resident = [dict(r) for r in conn.execute("SELECT * FROM resident_sessions")]
+    finally:
+        conn.close()
+    return f"got {cmd}; queued {jobs}; resident sessions {resident}"
+
+
 def general(c, h):
     return next(ch["id"] for ch in c.get("/api/channels", headers=h).json() if ch.get("name") == "general")
 
@@ -64,7 +79,7 @@ def test_core_wakes_a_resident_agent_through_its_node(core):
         assert c.get("/api/wake/pending", headers=mac).json().get("scene") is None   # not the Python waker's now
         post = c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene relight the loft"}).json()
         cmd = command(ws)
-        assert cmd["kind"] == "agent.wake" and cmd["machine"] == "studio"
+        assert cmd["kind"] == "agent.wake" and cmd["machine"] == "studio", queue(core, cmd)
         p = cmd["params"]
         assert p["handle"] == "scene" and p["thread"] == post["id"] and p["session"]["how"] == "new"
         assert "relight the loft" in p["prompt"] and p["folder"] == "~/scene" and "argv" not in p
