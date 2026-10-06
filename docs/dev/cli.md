@@ -59,7 +59,7 @@ mb core setup-local                        one-time setup with the server on thi
 mb core ext add <owner/mb-id> [tag] | list | remove <id>   the workspace's catalogue of extensions (MB-37)
 
 mb health [show | check | fix]             every node's health
-mb nodes · mb machine … · mb member … · mb pair · mb integrations
+mb nodes · mb machine … · mb member … · mb pair · pointman list --all (was integrations)
 mb post · mb push · mb sync … · mb projects … · mb channel · mb mcp · mb vault run
 ```
 
@@ -79,7 +79,7 @@ and to grow it from the Rust node (thread 2255 [2811], [2919]). So `pointman` is
 binary over it, for each platform core has a build for (below, "mb node update").
 
 - **In Rust now:** `pointman node run | allow | status | restart`, `post`, `health [show|check|fix]`,
-  `nodes`, `integrations`, `machine list|rename|approve|reject|fingerprint`, `member list|add|remove`,
+  `nodes`, `integrations` (`list --all`'s old name), `machine list|rename|approve|reject|fingerprint`, `member list|add|remove`,
   `vault run`, `mcp`. Each reads agent.toml as `mb` does, and its output matches `mb`'s.
 - **Everything else** goes to `mb` with the same arguments, so `pointman` answers every command
   from the start. Each command moves over in turn: the rest of `node …` next, then `push` and `sync`

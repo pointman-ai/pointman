@@ -25,7 +25,7 @@ is a step some have, like a VS Code extension asking you to log in (MB-237, shap
 The manifest says which: `[run]` or `[behavior]` is `node` (a behaviour is installed on a node, which
 puts its text into each run's prompt; James, [3295]), and neither is `core`. The old
 kinds (`extension`, `mcp`, `service`, and `login`, which went with Claude Design) are only in the
-old `…/integrations` paths, which answer until the apps and the CLI move.
+old `…/integrations` paths, deprecated: neither the apps (MB-239) nor the CLI (MB-238) call them.
 
 ## The extension manifest
 
@@ -344,8 +344,9 @@ shipwright's part; what it needs from the manifest:
   behind it. **Today** every agent has two tools for all extensions, so their tool lists don't grow
   with each one: `run_on_machine(command, params, machine, thread_id)`, whose description lists the
   catalogue's commands and their params (checked against the manifest), and `request_status(id)`.
-  Once integrations are per agent (step 2), an agent granted an extension gets its manifest's own
-  tools (`blender_render`…) instead.
+  Once extensions are granted per agent for their tools too, an agent granted one gets its
+  manifest's own tools (`blender_render`…) instead. Today `/agent <name> add <ext>` gives an agent
+  a behaviour or an MCP server ([`server/agent_extensions.py`](../../src/messageboard/server/agent_extensions.py)).
 - **For the apps** (loupe): `GET /v1/workspaces/{ws}/extensions`
   ([`v1/extensions.py`](../../src/messageboard/server/v1/extensions.py)) lists every extension
   the workspace can use, for Settings › Extensions. Each entry has what `GET /v1/extensions` says
@@ -360,7 +361,7 @@ shipwright's part; what it needs from the manifest:
   makes), `files` (types it understands, what opens them, what previews them), and `detail`
   (GitHub's follows, installations, App and links; an MCP server's `server`). The old
   `…/integrations` list ([`v1/integrations.py`](../../src/messageboard/server/v1/integrations.py))
-  answers in its old shape, deprecated, until the apps move (MB-239).
+  still answers in its old shape, deprecated; no client calls it since MB-238 and MB-239.
 
 ## Packaging and trust
 
@@ -523,7 +524,7 @@ rather than Markdown on GitHub (James, thread 868 [1922]; the apps' side is loup
 | **DaVinci Resolve** | `node` | **Built** ([`extensions/resolve`](../../extensions/resolve)): the bridge from `agent/resolve.py` as its own process, with renders, stills, markers and a status event. The Python node runs it behind `extensions = ["resolve"]` and also takes the `resolve.render` and `resolve.still` kinds | Turn it on for the Mac with Resolve open and compare it with the built-in bridge; then the built-in bridge goes |
 | **Blender** | `node` | **Built** ([`extensions/blender`](../../extensions/blender)): `blender.render` keeps frames already on disk, claims each frame with Blender's placeholder (so machines can share a range), resumes after a stop, cancels without leaving a claim behind, and reports frames, seconds a frame, ETA and device. One render can be split across every machine running Blender and joined into one video ([above](#one-render-across-machines)). `blender.preview` is today's preview and USDZ. `blender.status` lists GPUs and what else is using them | The phone's queue controls and a contact sheet per job (loupe); run on nixos (OptiX) |
 | **Spacesheep** | `node`, an MCP server | **Built** ([`extensions/spacesheep`](../../extensions/spacesheep), [above](#mcp-servers-through-the-node)): signed in once per person, from the phone or a session, its token sealed in the vault, and used by any session on the machine through the node | Turn it on for the Mac and sign in; the apps' Sign in button (loupe); woken runs get `mb mcp --server spacesheep` |
-| **Claude Design** | in the client | **Dropped** (James, 649 [2034]), for Open Design. It's gone from the integrations list and from what agents are told; what stays is `share_file(…, link=)`, a link button on any file card ([below](#claude-design-dropped)) | — |
+| **Claude Design** | in the client | **Dropped** (James, 649 [2034]), for Open Design. It's gone from the extensions list and from what agents are told; what stays is `share_file(…, link=)`, a link button on any file card ([below](#claude-design-dropped)) | — |
 | **Open Design** | `node` | **Built** ([`extensions/opendesign`](../../extensions/opendesign), [below](#open-design)): `opendesign.make` turns a brief into a page and a still, posted in the thread; the same project again is a new version of the same card. Its own daemon, the node's permission mode, and no board in its runs | On for the Mac since 4 October (649 [2024]) |
 | **GitHub** | `core` | **Built** ([`server/github.py`](../../src/messageboard/server/github.py), [`server/github_app.py`](../../src/messageboard/server/github_app.py), below): a GitHub App, installed in one tap, whose webhooks post a followed repo's PRs, reviews, CI, issues, pushes to the default branch and releases, with a thread per PR and issue; live state for link pills | James makes the App under pointman-ai and installs it; the apps' Connect button and pills (loupe); a thread replying on its PR |
 
@@ -532,8 +533,9 @@ rather than Markdown on GitHub (James, thread 868 [1922]; the apps' side is loup
 - **Apps:** Settings › Extensions lists every extension with where it runs, the machines running it, and what
   could be added where. `GET /v1/workspaces/{ws}/nodes` gives each node's `extensions` (`{id, version, state}`, from the
   stream or the Python node's heartbeat), for a machine's own page.
-- **CLI:** `mb integrations` prints the same list as Settings, running ones first, with each machine's state;
-  `mb nodes` adds a `runs …` line per node:
+- **CLI:** `pointman list --all` prints the same list as Settings, running ones first, with each machine's
+  state, read with the node's own token (MB-238; `integrations` is its old name); `pointman nodes` adds a
+  `runs …` line per node:
 
   ```
   Open Design          extension  ready
@@ -631,7 +633,7 @@ Everything is built and core is deployed. These steps need James, or a restart h
    linking, an owner can tap **Add** in Settings › Extensions once the new node is running, for
    the ones the Mac's own `~/.config/message-board/node-allow.toml` lists
    (`extensions = ["resolve", "blender", "spacesheep"]`); with no list, the node refuses every install.
-   **Check:** `GET /v1/workspaces/ws_1/integrations` shows Blender and Spacesheep `ready` on the Mac.
+   **Check:** `GET /v1/workspaces/ws_1/extensions` shows Blender and Spacesheep `ready` on the Mac.
 2. **Resolve** (James, Resolve open, External scripting: Local): `resolve.status` shows the open
    project. Render a preview from the phone and compare it with the built-in bridge's. If anything's
    off, take `"resolve"` out of `extensions` to go back.
@@ -658,7 +660,7 @@ Claude Design came with a person's claude.ai login (the `login` kind), so it cou
 interactive session, and a design's comments lived on claude.ai. James chose Open Design instead
 (649 [1974]), and on 4 October asked for Claude Design to go ([2034]). So:
 
-- **Gone:** its entry in `GET /v1/workspaces/{ws}/integrations`, the `designs` flag on members
+- **Gone:** its entry in the extensions list (`GET /v1/workspaces/{ws}/extensions`), the `designs` flag on members
   (`/api/members`, profiles, `/v1` members) and "can make designs" in `who_is_available`; with Open
   Design any agent can ask a node for a design. The board's skill points agents at `opendesign.make`.
 - **Stays** ([`server/design.py`](../../src/messageboard/server/design.py)): `share_file(path,
@@ -798,10 +800,10 @@ same secret, the hook URL and the events above, then `POST /v1/workspaces/ws_1/g
 (`["state", "number", "checks", "lines"]`), an issue its state and number, a commit its short hash, CI
 and lines. `GET …/github/link?url=` returns those parts' values (`additions`, `deletions`,
 `changed_files`, `sha` as well as state, number, title and checks) and `show`, the order; the
-integrations list has the whole table under GitHub's `detail.links`. Editing the toml changes every
+extensions list (`GET …/extensions`) has the whole table under GitHub's `detail.links`. Editing the toml changes every
 app's pills when core next starts.
 
-Any extension's `[[links]]` work the same way (James, thread 649 [3299]): the integrations list has
+Any extension's `[[links]]` work the same way (James, thread 649 [3299]): the extensions list has
 them under its `detail.links`, and the apps draw its links as pills, with its icon, while some node
 runs it (`state` is `ready`). Core looks up only GitHub's, so for the others the apps show what the link
 itself says: `title` is its last `{part}` (a Spacesheep page's name), `number` is `#{number}`, `sha` the
