@@ -362,14 +362,24 @@ def test_notifications_say_which_workspace_and_whether_jobs_changed(core):
 
     url = db.postgres_url(core["data"] / "board.db")
 
-    async def after(write) -> dict:
+    async def after(write, until) -> dict:
+        """What the feed says after `write`, burst by burst, until `until(what it said)`: one write can
+        commit in more than one burst when the machine is slow (seen in a deploy's suite)."""
         feed = pg.feed(url).__aiter__()
-        got = asyncio.ensure_future(feed.__anext__())
+        nxt = asyncio.ensure_future(feed.__anext__())
         await asyncio.sleep(0.5)                                  # listening by now
         await asyncio.to_thread(write)
+        said: dict = {}
+        deadline = time.monotonic() + 10
         try:
-            return await asyncio.wait_for(got, 10)
+            while True:
+                for channel, payloads in (await asyncio.wait_for(nxt, max(0.1, deadline - time.monotonic()))).items():
+                    said.setdefault(channel, set()).update(payloads)
+                if until(said):
+                    return said
+                nxt = asyncio.ensure_future(feed.__anext__())
         finally:
+            nxt.cancel()
             await feed.aclose()
 
     def event_in_acme():
@@ -381,8 +391,9 @@ def test_notifications_say_which_workspace_and_whether_jobs_changed(core):
         finally:
             conn.close()
 
-    got = asyncio.run(after(event_in_acme))
-    assert got[pg.EVENTS] == {"2"} and pg.CHANNEL in got and pg.JOBS not in got
+    got = asyncio.run(after(event_in_acme, lambda said: pg.EVENTS in said and pg.CHANNEL in said))
+    assert got[pg.EVENTS] == {"2"} and pg.JOBS not in got
     got = asyncio.run(after(lambda: core["c"].post("/api/requests", headers=core["james"],
-                                                   json={"kind": "node_ping", "params": {}})))
+                                                   json={"kind": "node_ping", "params": {}}),
+                            lambda said: pg.JOBS in said))
     assert pg.JOBS in got
