@@ -2004,6 +2004,8 @@ final class BoardV1Tests: XCTestCase {
                     BoardV1.App(createdAt: nil, current: false, id: "a4", lastUsedAt: nil, name: "old phone")]
         XCTAssertEqual(SignedInApps.ordered(apps).map(\.id), ["a3", "a2", "a1", "a4"])
         XCTAssertEqual(apps.map { SignedInApps.icon($0.name) }, ["terminal", "ipad", "laptopcomputer", "iphone"])
+        XCTAssertEqual(["pointman on studio", "Pointman on James's Mac", "Pointman iPhone"].map(SignedInApps.icon),
+                       ["terminal", "laptopcomputer", "iphone"])
         XCTAssertEqual(SignedInApps.detail(apps[2]), "This app")
         XCTAssertEqual(SignedInApps.detail(apps[3]), "Never used")
         XCTAssertTrue(SignedInApps.detail(apps[1]).hasPrefix("Last used "))

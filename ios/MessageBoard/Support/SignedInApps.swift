@@ -1,7 +1,7 @@
 import SwiftUI
 
 // Settings › Apps signed in as you (James's words, thread 1777 [1798]): each app that acts as you
-// (the iPhone, iPad and Mac apps, `mb`), when it was last used, and Sign Out for the others, from
+// (the iPhone, iPad and Mac apps, `pointman`), when it was last used, and Sign Out for the others, from
 // core's API v1 (GET /v1/apps, DELETE /v1/apps/{id}). A lost phone is signed out from here. This
 // app signs out with Disconnect / Sign Out further down, as before. Shared with the Mac.
 
@@ -66,13 +66,13 @@ enum SignedInApps {
         }
     }
 
-    /// A symbol for the app, from its name: a phone, a Mac, a terminal for `mb`.
+    /// A symbol for the app, from its name: a phone, a Mac, a terminal for the CLI (`pointman`, once `mb`).
     static func icon(_ name: String) -> String {
         let n = name.lowercased()
         if n.contains("ipad") { return "ipad" }
         if n.contains("iphone") || n.contains("phone") { return "iphone" }
         if n.contains("mac") || n.contains("laptop") { return "laptopcomputer" }
-        if n.hasPrefix("mb") || n.contains("cli") || n.contains("terminal") { return "terminal" }
+        if n.hasPrefix("pointman") || n.hasPrefix("mb") || n.contains("cli") || n.contains("terminal") { return "terminal" }
         return "app.badge"
     }
 
