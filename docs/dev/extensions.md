@@ -157,7 +157,7 @@ and the extension's process.
 
 | Method | Direction | Params | Answer |
 |---|---|---|---|
-| `initialize` | node → ext | `protocol`, `node`, `machine`, `settings`, `work_dir`, `state_dir`, `roots` (the folders it may use) | `{version, status}` |
+| `initialize` | node → ext | `protocol`, `node`, `machine`, `settings`, `work_dir`, `state_dir`, `roots` (the folders it may use) | `{protocol, id, version}` |
 | `command.start` | node → ext | `id`, `kind`, `params`, `work` (its folder), `checkpoint` (when resuming) | `{accepted: true}`, at once; the same `id` again is the same command |
 | `command.cancel` | node → ext | `id` | `{}` |
 | `settings.changed` | node → ext | `settings` | `{}` |
