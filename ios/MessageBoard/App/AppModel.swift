@@ -79,9 +79,17 @@ final class AppModel {
     @ObservationIgnored var prefetchedThreads: Set<Int> = []
     /// core's commands as the "/" menu last had them: which are private (PrivateCommands)
     @ObservationIgnored var boardCommands: [BoardCommand] = []
-    @ObservationIgnored var channelCache: [Int: [ForumThread]] = [:]
-    @ObservationIgnored var inboxCache: InboxPage?
-    @ObservationIgnored var needsYouCache: [NeedsYouItem]?
+    // kept on this device too (DiskCache, MB-201), so a relaunch opens on them
+    @ObservationIgnored var channelCache: [Int: [ForumThread]] = [:] {
+        didSet { if !restoring { disk?.save(channels: channelCache) } }
+    }
+    @ObservationIgnored var inboxCache: InboxPage? {
+        didSet { if !restoring, let inboxCache { disk?.save(inbox: inboxCache) } }
+    }
+    @ObservationIgnored var needsYouCache: [NeedsYouItem]? {
+        didSet { if !restoring, let needsYouCache { disk?.save(needsYou: needsYouCache) } }
+    }
+    @ObservationIgnored private var restoring = false
     @ObservationIgnored var prefetching: Set<Int> = []
     /// a reload of the badges asked for by events, a moment after the last of a burst
     @ObservationIgnored private var boardReload: Task<Void, Never>?
@@ -208,12 +216,27 @@ final class AppModel {
             paths[tab, default: []].append(.thread(args.integer(forKey: "DailiesThread")))
         }
         #endif
+        restoreFromDisk()
     }
 
     /// A model on one board, without pairing (tests and benchmarks).
     convenience init(api: API) {
         self.init()
         self.api = api
+    }
+
+    /// This board's cache on this device (MB-201).
+    var disk: DiskCache? { DiskCache(api: api) }
+
+    /// What this device kept of the inbox, Needs you and the channels' lists, back at once after a
+    /// relaunch; threads come back one by one as they're opened (cachedThread).
+    func restoreFromDisk() {
+        guard let disk else { return }
+        restoring = true
+        defer { restoring = false }
+        if inboxCache == nil { inboxCache = disk.inbox() }
+        if needsYouCache == nil { needsYouCache = disk.needsYou() }
+        if channelCache.isEmpty, let kept = disk.channels() { channelCache = kept }
     }
 
     var isPaired: Bool { api != nil }
@@ -230,6 +253,7 @@ final class AppModel {
         deviceName = name ?? me.name
         UserDefaults.standard.set(deviceName, forKey: "deviceName")
         api = candidate
+        restoreFromDisk()
         await refreshStatus()
     }
 
@@ -249,6 +273,7 @@ final class AppModel {
         }
         UserDefaults.standard.set(url, forKey: "serverURL")
         self.api = candidate
+        restoreFromDisk()
         notice = "Moved to \(url.host ?? url.absoluteString)"
         await refreshStatus()
         await refreshBoard()
@@ -448,6 +473,7 @@ final class AppModel {
     }
 
     func unpair() {
+        disk?.clear()                                    // what this device kept of the board goes too
         UserDefaults.standard.removeObject(forKey: "serverURL")
         Keychain.delete("token")
         api = nil

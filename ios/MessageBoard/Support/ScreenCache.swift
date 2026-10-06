@@ -11,12 +11,26 @@ extension AppModel {
     /// Where an opening thread's posts come from, for its timing (MB-199): fetched ahead and not
     /// opened yet, kept from an earlier visit, or nothing yet.
     func openingFrom(_ id: Int) -> String {
-        guard threadCache[id] != nil else { return "cold" }
-        return prefetchedThreads.remove(id) != nil ? "prefetched" : "cache"
+        if threadCache[id] != nil { return prefetchedThreads.remove(id) != nil ? "prefetched" : "cache" }
+        return cachedThread(id) != nil ? "disk" : "cold"
     }
 
-    /// Keep a thread as it was last loaded (the oldest go past the limit).
+    /// A thread as it was last shown: in memory, else from this device's disk cache (MB-201), which it
+    /// then joins in memory.
+    func cachedThread(_ id: Int) -> ThreadDetail? {
+        if let kept = threadCache[id] { return kept }
+        guard let kept = disk?.thread(id) else { return nil }
+        keep(kept)
+        return kept
+    }
+
+    /// Keep a thread as it was last loaded (the oldest go past the limit), on disk too.
     func remember(_ detail: ThreadDetail) {
+        keep(detail)
+        disk?.save(detail)
+    }
+
+    private func keep(_ detail: ThreadDetail) {
         let id = detail.thread.id
         threadCache[id] = detail
         threadCacheOrder.removeAll { $0 == id }

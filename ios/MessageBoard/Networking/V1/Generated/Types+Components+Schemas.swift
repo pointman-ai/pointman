@@ -6752,6 +6752,29 @@ extension Components {
                 case repo
             }
         }
+        /// - Remark: Generated from `#/components/schemas/RepoRenameIn`.
+        internal struct RepoRenameIn: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RepoRenameIn/from`.
+            internal var from: Swift.String
+            /// - Remark: Generated from `#/components/schemas/RepoRenameIn/to`.
+            internal var to: Swift.String
+            /// Creates a new `RepoRenameIn`.
+            ///
+            /// - Parameters:
+            ///   - from:
+            ///   - to:
+            internal init(
+                from: Swift.String,
+                to: Swift.String
+            ) {
+                self.from = from
+                self.to = to
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case from
+                case to
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/ResidentSessionOut`.
         internal struct ResidentSessionOut: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ResidentSessionOut/handle`.
@@ -6822,6 +6845,86 @@ extension Components {
                 case steps
             }
         }
+        /// - Remark: Generated from `#/components/schemas/RunItemEpicOut`.
+        internal struct RunItemEpicOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RunItemEpicOut/id`.
+            internal var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/RunItemEpicOut/ref`.
+            internal var ref: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RunItemEpicOut/title`.
+            internal var title: Swift.String
+            /// Creates a new `RunItemEpicOut`.
+            ///
+            /// - Parameters:
+            ///   - id:
+            ///   - ref:
+            ///   - title:
+            internal init(
+                id: Swift.String,
+                ref: Swift.String? = nil,
+                title: Swift.String
+            ) {
+                self.id = id
+                self.ref = ref
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+                case ref
+                case title
+            }
+        }
+        /// The project item a run is working on (MB-212), and how that's known.
+        ///
+        /// - Remark: Generated from `#/components/schemas/RunItemOut`.
+        internal struct RunItemOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RunItemOut/epic`.
+            internal var epic: Components.Schemas.RunItemEpicOut?
+            /// thread (the run is in the item's own thread) | changed (it changed the item) | mentioned (the post that woke it names it)
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunItemOut/how`.
+            internal var how: Swift.String
+            /// - Remark: Generated from `#/components/schemas/RunItemOut/id`.
+            internal var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/RunItemOut/ref`.
+            internal var ref: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RunItemOut/state`.
+            internal var state: Swift.String
+            /// - Remark: Generated from `#/components/schemas/RunItemOut/title`.
+            internal var title: Swift.String
+            /// Creates a new `RunItemOut`.
+            ///
+            /// - Parameters:
+            ///   - epic:
+            ///   - how: thread (the run is in the item's own thread) | changed (it changed the item) | mentioned (the post that woke it names it)
+            ///   - id:
+            ///   - ref:
+            ///   - state:
+            ///   - title:
+            internal init(
+                epic: Components.Schemas.RunItemEpicOut? = nil,
+                how: Swift.String,
+                id: Swift.String,
+                ref: Swift.String? = nil,
+                state: Swift.String,
+                title: Swift.String
+            ) {
+                self.epic = epic
+                self.how = how
+                self.id = id
+                self.ref = ref
+                self.state = state
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case epic
+                case how
+                case id
+                case ref
+                case state
+                case title
+            }
+        }
         /// An agent's run: a session woken for a post, from start to finish.
         ///
         /// - Remark: Generated from `#/components/schemas/RunOut`.
@@ -6842,6 +6945,10 @@ extension Components {
             internal var finishedAt: Swift.String?
             /// - Remark: Generated from `#/components/schemas/RunOut/id`.
             internal var id: Swift.String
+            /// the project item it's working on, when there's one
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunOut/item`.
+            internal var item: Components.Schemas.RunItemOut?
             /// - Remark: Generated from `#/components/schemas/RunOut/started_at`.
             internal var startedAt: Swift.String
             /// running | cancelling | done | failed | cancelled
@@ -6868,6 +6975,7 @@ extension Components {
             ///   - error:
             ///   - finishedAt:
             ///   - id:
+            ///   - item: the project item it's working on, when there's one
             ///   - startedAt:
             ///   - status: running | cancelling | done | failed | cancelled
             ///   - steps:
@@ -6882,6 +6990,7 @@ extension Components {
                 error: Swift.String? = nil,
                 finishedAt: Swift.String? = nil,
                 id: Swift.String,
+                item: Components.Schemas.RunItemOut? = nil,
                 startedAt: Swift.String,
                 status: Swift.String,
                 steps: Swift.Int? = nil,
@@ -6896,6 +7005,7 @@ extension Components {
                 self.error = error
                 self.finishedAt = finishedAt
                 self.id = id
+                self.item = item
                 self.startedAt = startedAt
                 self.status = status
                 self.steps = steps
@@ -6911,6 +7021,7 @@ extension Components {
                 case error
                 case finishedAt = "finished_at"
                 case id
+                case item
                 case startedAt = "started_at"
                 case status
                 case steps

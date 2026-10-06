@@ -465,6 +465,15 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/github/link`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/github/link/get(linkState)`.
     func linkState(_ input: Operations.LinkState.Input) async throws -> Operations.LinkState.Output
+    /// Rename Repo
+    ///
+    /// A repo was renamed or moved on GitHub: everything core keeps under its old name moves to the new
+    /// one, so its webhooks keep matching (github_rename.py). Owners and admins; audited. Returns how many
+    /// rows moved, by table.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/github/rename`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/rename/post(renameRepo)`.
+    func renameRepo(_ input: Operations.RenameRepo.Input) async throws -> Operations.RenameRepo.Output
     /// List Repos
     ///
     /// The repos the workspace's installations cover, and which channels follow each: what a
@@ -2004,6 +2013,25 @@ extension APIProtocol {
             path: path,
             query: query,
             headers: headers
+        ))
+    }
+    /// Rename Repo
+    ///
+    /// A repo was renamed or moved on GitHub: everything core keeps under its old name moves to the new
+    /// one, so its webhooks keep matching (github_rename.py). Owners and admins; audited. Returns how many
+    /// rows moved, by table.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/github/rename`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/github/rename/post(renameRepo)`.
+    internal func renameRepo(
+        path: Operations.RenameRepo.Input.Path,
+        headers: Operations.RenameRepo.Input.Headers = .init(),
+        body: Operations.RenameRepo.Input.Body
+    ) async throws -> Operations.RenameRepo.Output {
+        try await renameRepo(Operations.RenameRepo.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// List Repos

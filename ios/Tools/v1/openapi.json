@@ -1484,7 +1484,7 @@
      "repo": {
       "description": "owner/name",
       "examples": [
-       "jamescalam/message-board"
+       "pointman-ai/pointman"
       ],
       "title": "Repo",
       "type": "string"
@@ -5046,6 +5046,30 @@
     "title": "RepoOut",
     "type": "object"
    },
+   "RepoRenameIn": {
+    "properties": {
+     "from": {
+      "examples": [
+       "jamescalam/message-board"
+      ],
+      "title": "From",
+      "type": "string"
+     },
+     "to": {
+      "examples": [
+       "pointman-ai/pointman"
+      ],
+      "title": "To",
+      "type": "string"
+     }
+    },
+    "required": [
+     "from",
+     "to"
+    ],
+    "title": "RepoRenameIn",
+    "type": "object"
+   },
    "ResidentSessionOut": {
     "properties": {
      "handle": {
@@ -5101,6 +5125,77 @@
     "title": "RunActivityOut",
     "type": "object"
    },
+   "RunItemEpicOut": {
+    "properties": {
+     "id": {
+      "examples": [
+       "item_123"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "ref": {
+      "examples": [
+       "MB-123"
+      ],
+      "title": "Ref",
+      "type": "string"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "title"
+    ],
+    "title": "RunItemEpicOut",
+    "type": "object"
+   },
+   "RunItemOut": {
+    "description": "The project item a run is working on (MB-212), and how that's known.",
+    "properties": {
+     "epic": {
+      "$ref": "#/components/schemas/RunItemEpicOut"
+     },
+     "how": {
+      "description": "thread (the run is in the item's own thread) | changed (it changed the item) | mentioned (the post that woke it names it)",
+      "title": "How",
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       "item_201"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "ref": {
+      "examples": [
+       "MB-201"
+      ],
+      "title": "Ref",
+      "type": "string"
+     },
+     "state": {
+      "title": "State",
+      "type": "string"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "title",
+     "state",
+     "how"
+    ],
+    "title": "RunItemOut",
+    "type": "object"
+   },
    "RunOut": {
     "description": "An agent's run: a session woken for a post, from start to finish.",
     "properties": {
@@ -5134,6 +5229,10 @@
       ],
       "title": "Id",
       "type": "string"
+     },
+     "item": {
+      "$ref": "#/components/schemas/RunItemOut",
+      "description": "the project item it's working on, when there's one"
      },
      "started_at": {
       "title": "Started At",
@@ -9544,6 +9643,68 @@
      }
     ],
     "summary": "Link State",
+    "tags": [
+     "github"
+    ]
+   }
+  },
+  "/workspaces/{ws}/github/rename": {
+   "post": {
+    "description": "A repo was renamed or moved on GitHub: everything core keeps under its old name moves to the new\none, so its webhooks keep matching (github_rename.py). Owners and admins; audited. Returns how many\nrows moved, by table.",
+    "operationId": "renameRepo",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RepoRenameIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": {
+          "type": "integer"
+         },
+         "title": "Response Renamerepo",
+         "type": "object"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Rename Repo",
     "tags": [
      "github"
     ]

@@ -95,6 +95,8 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/ScreenCache.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/DiskCache.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/Pins.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/Search.swift

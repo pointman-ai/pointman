@@ -1704,6 +1704,81 @@ final class RotaAccountsTests: XCTestCase {
     }
 }
 
+/// The screen cache on disk (DiskCache; MB-201): a relaunch opens a thread from it.
+final class DiskCacheTests: XCTestCase {
+    private func api() -> API { API(baseURL: URL(string: "https://test-\(UUID().uuidString).example")!, token: "mb_test") }
+
+    private func detail(_ id: Int, posts count: Int) -> ThreadDetail {
+        let author = Member(id: 3, handle: "shipwright", name: "Shipwright", kind: "agent", description: nil, lastSeen: nil, wake: nil)
+        let posts = (0..<count).map { i in
+            Message(id: id + i, channelId: 1, threadId: i == 0 ? nil : id, author: author,
+                    body: "Post \(i): see https://github.com/jamescalam/message-board/commit/9576416 and `code`.",
+                    kind: "message", meta: ["chart": .object(["type": .string("bar")])], createdAt: 1_790_000_000 + Double(i),
+                    editedAt: nil, deleted: false, replyCount: 0, lastReplyAt: nil, attachments: [], attachmentCount: 0,
+                    reactions: [Reaction(emoji: "✅", count: 1, handles: ["james"], mine: false)], mentions: [])
+        }
+        let thread = ForumThread(id: id, channelId: 1, title: "Thread \(id)", author: author, createdAt: 1_790_000_000, kind: "message",
+                                 lastPostId: nil, lastPostAt: 1_790_000_000 + Double(count), replyCount: count - 1, unread: 0,
+                                 mentions: 0, preview: "", lastPost: nil, attachments: [], attachmentCount: 0, sync: nil)
+        return ThreadDetail(thread: thread, posts: posts)
+    }
+
+    /// Writes go off the main thread: wait for the file.
+    private func waitFor(_ url: URL) {
+        for _ in 0..<40 where !FileManager.default.fileExists(atPath: url.path) { usleep(50_000) }
+    }
+
+    func testThreadsAndListsComeBack() throws {
+        let disk = try XCTUnwrap(DiskCache(api: api()))
+        defer { disk.clear() }
+        let d = detail(649, posts: 3)
+        disk.save(d)
+        disk.save(channels: [1: [d.thread]])
+        waitFor(disk.folder.appending(path: "threads/649.json"))
+        waitFor(disk.folder.appending(path: "channels.json"))
+        let back = try XCTUnwrap(disk.thread(649))
+        XCTAssertEqual(back.thread, d.thread)
+        XCTAssertEqual(back.posts, d.posts)
+        XCTAssertEqual(disk.channels()?[1], [d.thread])
+        XCTAssertNil(disk.thread(1))
+        XCTAssertNotEqual(DiskCache(api: api())?.folder, disk.folder)              // another board, another folder
+    }
+
+    func testOnlyTheNewestThreadsStay() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "prune-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for i in 0..<5 {
+            let url = dir.appending(path: "\(i).json")
+            try Data("{}".utf8).write(to: url)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_790_000_000 + Double(i))],
+                                                  ofItemAtPath: url.path)
+        }
+        DiskCache.prune(dir, keep: 3)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted(), ["2.json", "3.json", "4.json"])
+    }
+
+    /// A thread loaded before a relaunch opens from disk after it, then from memory.
+    @MainActor func testARelaunchOpensFromDisk() throws {
+        let board = api()
+        let before = AppModel(api: board)
+        let d = detail(2255, posts: 150)
+        before.remember(d)
+        let disk = try XCTUnwrap(before.disk)
+        defer { disk.clear() }
+        waitFor(disk.folder.appending(path: "threads/2255.json"))
+        let after = AppModel(api: board)                                    // the relaunch: nothing in memory
+        XCTAssertNil(after.threadCache[2255])
+        let start = DispatchTime.now().uptimeNanoseconds
+        XCTAssertEqual(after.openingFrom(2255), "disk")
+        let ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+        print(String(format: "PERF disk thread 150 posts: %.1f ms", ms))
+        XCTAssertEqual(after.threadCache[2255]?.posts.count, 150)
+        XCTAssertEqual(after.openingFrom(2255), "cache")
+        XCTAssertLessThan(ms, 100)                                          // the aim: under 100 ms
+    }
+}
+
 /// /spawn's folder suggestions: after a machine, its folders, most used first, matched by any
 /// part of the path, shown by their last part or two.
 final class CommandInputTests: XCTestCase {
