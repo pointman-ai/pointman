@@ -2982,6 +2982,39 @@ final class ExtensionLinkTests: XCTestCase {
 }
 
 /// A board link pasted as it is reads as a short link you can tap (BoardLinks, MB-228; James, thread
+/// A page pushed in the detail column (a file, a profile) is on the sky like the thread under it,
+/// not the window's grey (James, thread 1018 [3722]).
+@MainActor
+final class PushedPageSkyTests: XCTestCase {
+    private struct Window: View {
+        // RouteView with nothing on the page but its backdrop: the snapshot leaves out a scroll view's
+        // page altogether, so a real page can't be checked this way
+        @State var path: [Route] = [.channel(1)]
+        var body: some View {
+            NavigationSplitView { Text("Sidebar") } detail: {
+                NavigationStack(path: $path) {
+                    Text("The thread").navigationDestination(for: Route.self) { RouteView(route: $0) }
+                }
+                .paneBackdrop(.sky)
+            }
+        }
+    }
+
+    func testAPushedPageIsOnTheSky() async throws {
+        let host = NSHostingView(rootView: Window().environment(AppModel()).environment(Navigator()))
+        let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 900, height: 500), styleMask: [.titled, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFrontRegardless()
+        addTeardownBlock { window.orderOut(nil) }
+        try await Task.sleep(for: .seconds(1))
+        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let pixel = try XCTUnwrap(rep.colorAt(x: rep.pixelsWide - 60, y: rep.pixelsHigh / 2))
+        XCTAssertGreaterThan(pixel.alphaComponent, 0.99, "the page draws the sky, not nothing over the window's grey")
+    }
+}
+
 /// The reply box past its tenth line scrolls (James, thread 1018 [3679]): the trackpad scrolls its
 /// text, and the cursor's line stays in sight as it moves (WrappingFields).
 @MainActor

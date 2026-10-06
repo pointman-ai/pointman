@@ -244,6 +244,14 @@ struct RouteView: View {
     let route: Route
 
     var body: some View {
+        // a page pushed in a column covers the column's sky with the window's own grey, which showed in
+        // full screen with the top bar over it (James, 1018 [3722]): each page draws its own
+        page
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .paneBackdrop(.sky)
+    }
+
+    @ViewBuilder private var page: some View {
         switch route {
         case .asset(let id, let seek, let version, let thread):
             if let thread {
@@ -259,7 +267,7 @@ struct RouteView: View {
         case .project(let key): ProjectBoardView(key: key, open: { nav.detailPath.append(.item($0)) })
         case .roadmap: ProjectBoardView(roadmap: { nav.detailPath.append(.item($0)) })
         case .item(let id): ProjectItemView(id: id)
-        case .channel, .folder, .requests, .myWork: EmptyView()
+        case .channel, .folder, .requests, .myWork: Color.clear      // not pushed here: the sky alone
         }
     }
 }
