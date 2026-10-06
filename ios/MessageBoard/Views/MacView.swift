@@ -196,7 +196,7 @@ struct MacView: View {
             } else if let error = model.statusError {
                 Label(error.offline ? error.title : error.message, systemImage: error.icon).foregroundStyle(.secondary)
             } else {
-                Text("The Mac agent hasn't checked in yet. On the Mac, run `pointman launchd install --agent`.")
+                Text("The Mac agent hasn't checked in yet. On the Mac, run `pointman node service install`.")
                     .foregroundStyle(.secondary)
             }
         }

@@ -23,6 +23,7 @@ subcommand, wired up in `main()` with argparse.
 | [`mb vault run`](#mb-vault-run) | each machine | Runs one command with a vault secret |
 | [`mb node add\|upgrade\|list`](#mb-node-add-upgrade-list) | each machine | Installs and upgrades this node's extensions from core's catalogue, and lists them against it |
 | [`mb node update\|restart`](#mb-node-restart) | each machine | Installs the node core runs over this one, or only restarts it; woken runs carry on |
+| [`pointman node service install\|remove`](#mb-launchd) | each machine | The node's background service: starts it at login and again if it stops |
 | [`mb status`](#mb-status) | anywhere with `agent.toml` | Server, agents, queue, Resolve |
 | [`mb launchd install\|uninstall`](#mb-launchd) | the Mac | Background jobs at login |
 | [`mb setup-local`](#mb-setup-local) | a Mac (first run) | Local server token, `agent.toml` and next steps |
@@ -157,7 +158,8 @@ mb agent retry                           # then restart, or send a rescan from t
 ### `mb launchd`
 
 `mb launchd install|uninstall [--server] [--agent] [--port 8787] [--moved-to URL]`. Without `--server` or
-`--agent` it acts on both.
+`--agent` it acts on both. `pointman node service install|remove` is `launchd install|uninstall --agent`; on
+Linux it prints the systemd user unit to use instead.
 
 | Job | Label | Started as |
 |---|---|---|

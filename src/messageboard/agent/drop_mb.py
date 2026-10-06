@@ -1,7 +1,7 @@
 """Dropping `mb` (James, thread 2318 [3240]): on start, the node moves the MCP entries that run `mb`
 (or `dailies`) to `pointman`: Claude Code's, user and local scope, through Claude Code's own `claude
 mcp` (every session rewrites ~/.claude.json, so only its writer changes it), and Codex's. Each keeps its
-name, arguments and environment. The launchd job moves with `pointman launchd install --agent`, and a
+name, arguments and environment. The launchd job moves with `pointman node service install`, and a
 hand-made systemd unit by hand. Once every machine's node has done this, `mb` leaves the package.
 """
 

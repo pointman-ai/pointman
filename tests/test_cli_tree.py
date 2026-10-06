@@ -32,6 +32,23 @@ def test_new_homes_run_the_old_commands(calls):
     assert status == "cmd_status" and token == "cmd_token" and e.action == "list" and f.action == "list"
 
 
+def test_node_service_installs_the_nodes_background_service(monkeypatch, capsys):
+    # James, thread 2318 [3300]: `pointman launchd install --agent` read badly
+    got = []
+    monkeypatch.setattr(cli, "cmd_launchd", got.append)
+    cli.main(["node", "service", "install"])
+    cli.main(["node", "service", "remove"])
+    cli.main(["launchd", "install", "--agent"])                  # the old name still works
+    assert [(a.action, a.agent, a.server) for a in got] == [
+        ("install", True, False), ("uninstall", True, False), ("install", True, False)]
+    with pytest.raises(SystemExit, match="install | remove"):
+        cli.main(["node", "service", "start"])
+    monkeypatch.undo()
+    monkeypatch.setattr(cli.sys, "platform", "linux")            # no launchd there: the systemd unit instead
+    with pytest.raises(SystemExit, match=r"(?s)systemd user unit.*ExecStart=\S*pointman node run --takeover"):
+        cli.main(["node", "service", "install"])
+
+
 class EmptyCore:
     """Core, with nothing in its catalogue."""
     def get(self, url, timeout=None):

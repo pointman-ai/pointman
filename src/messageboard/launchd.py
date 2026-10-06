@@ -143,7 +143,7 @@ def install(*, server: bool, agent: bool, port: int, root: Path | None, moved_to
     if agent:
         print(f"\nThe agent reads ~/Documents, so macOS may ask whether \"Dailies Agent\" can access it: allow it.\n"
               f"If the agent log shows 'Operation not permitted', add {HELPER_APP} under\n"
-              f"System Settings > Privacy & Security > Full Disk Access, then: pointman launchd install --agent")
+              f"System Settings > Privacy & Security > Full Disk Access, then: pointman node service install")
 
 
 def uninstall(*, server: bool, agent: bool) -> None:

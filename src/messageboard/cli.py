@@ -4,6 +4,7 @@
     pointman node upgrade [<name>]  its extensions, to core's latest versions
     pointman node agents add|list|remove|grant|revoke   agents this node wakes, and their MCP servers
     pointman node update | restart | status | list
+    pointman node service install | remove   the node's background service (starts it at login)
     pointman push <path>...         publish files now (e.g. from a Claude session)
     pointman post '#general' 'text' post from a script
     pointman projects export|apply|check|list
@@ -1408,6 +1409,13 @@ def cmd_setup_local(args) -> None:
 def cmd_launchd(args) -> None:
     from . import launchd
 
+    if sys.platform != "darwin" and args.agent and not args.server:
+        from .agent.cli_path import pointman
+        raise SystemExit(
+            "launchd is the Mac's. On Linux the node runs as a systemd user unit, e.g. "
+            "~/.config/systemd/user/pointman-node.service:\n\n[Unit]\nDescription=Pointman node\n\n[Service]\n"
+            f"ExecStart={pointman()} node run --takeover\nRestart=always\n\n[Install]\nWantedBy=default.target\n\n"
+            "then: systemctl --user daemon-reload && systemctl --user enable --now pointman-node")
     if args.action == "install":
         root = None
         if args.agent:
@@ -1446,6 +1454,12 @@ PROG = Path(sys.argv[0]).name if Path(sys.argv[0]).name in ("pointman", "mb", "d
 
 def main(argv: list[str] | None = None) -> None:
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:2] == ["node", "service"]:
+        # the node's background service (James, thread 2318 [3300]: `launchd install --agent` read badly)
+        action = argv[2] if len(argv) > 2 else "install"
+        if action not in ("install", "remove"):
+            raise SystemExit("pointman node service install | remove")
+        argv = ["launchd", "install" if action == "install" else "uninstall", "--agent", *argv[3:]]
     if len(argv) >= 2 and argv[0] in NEW_HOMES and argv[1] in NEW_HOMES[argv[0]]:
         argv = NEW_HOMES[argv[0]][argv[1]][0] + argv[2:]          # the old command, under its new name
     elif argv and argv[0] in OLD_NAMES and sys.stderr.isatty():
@@ -1591,6 +1605,8 @@ def main(argv: list[str] | None = None) -> None:
     nop = nosub.add_parser("open", help="open Claude Code as one of this machine's agents, through the node: in "
                                         "its folder, as it on the board, with its behaviours")
     nop.add_argument("agent", help="its handle, as in this machine's wake.toml")
+    nosub.add_parser("service", help="install | remove: this node's background service, which starts it at "
+                                      "login and again if it stops (launchd on a Mac)", add_help=False)
     for verb, (old, what) in NEW_HOMES["node"].items():
         nosub.add_parser(verb, help=f"{what} (mb {' '.join(old)})", add_help=False)
     no.set_defaults(func=cmd_node)
