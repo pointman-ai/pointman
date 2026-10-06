@@ -225,7 +225,15 @@ refuses names not in `permissions.secrets`, and logs each use) are the rest.
 
 ### An extension in its own repo
 
-An extension outside core (rota is the first) needs `pointman_extension` only for its own tests and
+**Compiled first** (James, thread 2255 [3563]): a new extension is a Rust binary on the
+[pointman-extension](https://github.com/pointman-ai/pointman-extension) crate (public, MIT), started
+from [pointman-ai/pointman-template](https://github.com/pointman-ai/pointman-template): a `hello` command,
+its tests against the crate's stand-in node (`testing::StandIn`), CI, and a release workflow that
+attaches one build per platform ("Compiled extensions" below). Rota is one since 0.7.0. Python stays for
+an extension that wraps a Python app's own API, as Resolve and Blender do; the rest of this section is
+that SDK.
+
+An extension in Python needs `pointman_extension` only for its own tests and
 editor, since a node puts it on the path. The package `pointman-extension`
 ([sdk/python](../../sdk/python/pyproject.toml), MB-38) ships the same file, and
 [`pointman_extension_testing`](../../src/messageboard/extensions/sdk/pointman_extension_testing.py), a stand-in
@@ -247,7 +255,7 @@ it's given, within the manifest's `permissions.secrets` as the node does. A fail
 check params against the manifest's schemas: check the manifest itself with
 `python -m messageboard.extensions.manifest check extension.toml`.
 
-[sdk/template](../../sdk/template) is a repo to start from: a `hello` extension with one command,
+[sdk/template](../../sdk/template) is a Python repo to start from: a `hello` extension with one command,
 its tests against the stand-in, a pyproject with `pointman-extension` for development and a test
 workflow, MIT-licensed as extension repos are (thread 2484 [2627]). The install line
 (`git+…#subdirectory=sdk/python`) needs access to core's repo until the package is published
