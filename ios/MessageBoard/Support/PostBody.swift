@@ -87,13 +87,14 @@ struct PostBody: View {
         VStack(alignment: .leading, spacing: 4) {
             if parts.count == 1, case .text = parts[0] {
                 MessageText(text: message.body, attachments: message.attachments, channel: message.channelId)
-                    .lineLimit(folded ? PostShape.foldLines : nil)
+                    .lineLimit(folded ? PostShape.foldLines : nil).modifier(FoldClip(on: folded))
             } else {
                 VStack(alignment: .leading, spacing: Space.m) {
                     ForEach(Array(PostShape.shown(parts, folded: folded).enumerated()), id: \.offset) { _, shown in
                         switch shown.part {
                         case .text(let text):
-                            MessageText(text: text, attachments: message.attachments, channel: message.channelId).lineLimit(shown.lines)
+                            MessageText(text: text, attachments: message.attachments, channel: message.channelId)
+                                .lineLimit(shown.lines).modifier(FoldClip(on: shown.lines != nil))
                         case .table(let table):
                             PostTable(table: table, rows: shown.rows)
                         case .code(let code):
@@ -113,6 +114,18 @@ struct PostBody: View {
             }
         }
         .modifier(ResultCard(on: PostShape.isResult(message.body)))
+    }
+}
+
+/// A folded post's text stays inside its frame. On the Mac, a click in the text hands it to AppKit's
+/// selection field, which lays out every line (352 pt of text in a 128 pt fold), and AppKit views draw
+/// outside their bounds: it ran on under "Show more" and over the decision card below (MB-241, thread
+/// 1018 [3317]). The same view either way, so folding still animates.
+private struct FoldClip: ViewModifier {
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        content.clipShape(Rectangle().inset(by: on ? -2 : -100_000))     // -2: a pill's edge on the first line
     }
 }
 

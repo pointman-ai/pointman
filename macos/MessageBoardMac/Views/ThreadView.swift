@@ -341,7 +341,7 @@ struct ThreadView: View {
             HStack(spacing: 6) {
                 Text(model.channels.first { $0.id == t.channelId }?.title ?? "")
                 Text("·")
-                Text("Thread \(t.id)").monospacedDigit()
+                Text("Thread \(String(t.id))").monospacedDigit()     // not "2.255" (MB-241)
                 Text("·")
                 Text("\(t.replyCount) repl\(t.replyCount == 1 ? "y" : "ies")")
                 if t.attachmentCount > 0 {

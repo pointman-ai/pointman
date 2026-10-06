@@ -216,7 +216,7 @@ struct ThreadRow: View {
                     Text(line).font(.callout).foregroundStyle(.secondary).lineLimit(2)
                 }
                 HStack(spacing: 10) {
-                    Text("#\(thread.id)").monospacedDigit()
+                    Text("#\(String(thread.id))").monospacedDigit()
                     if thread.replyCount > 0 { Label("\(thread.replyCount)", systemImage: "bubble.left") }
                     if thread.attachmentCount > 0 { Label("\(thread.attachmentCount)", systemImage: "paperclip") }
                     Spacer(minLength: 0)

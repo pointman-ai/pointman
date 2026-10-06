@@ -385,7 +385,7 @@ struct ThreadRow: View {
                     Text(line).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
                 let counts = Group {
-                    Text("#\(thread.id)").monospacedDigit().accessibilityIdentifier("thread-number").fixedSize()
+                    Text("#\(String(thread.id))").monospacedDigit().accessibilityIdentifier("thread-number").fixedSize()
                     if thread.replyCount > 0 {
                         Label("\(thread.replyCount)", systemImage: "bubble.left").labelStyle(.titleAndIcon).fixedSize()
                             .accessibilityLabel("\(thread.replyCount) repl\(thread.replyCount == 1 ? "y" : "ies")")
@@ -785,7 +785,7 @@ struct ThreadView: View {
             HStack(spacing: 6) {
                 Text(model.channels.first { $0.id == t.channelId }?.title ?? "")
                 Text("·")
-                Text("Thread \(t.id)").monospacedDigit().accessibilityIdentifier("thread-number")
+                Text("Thread \(String(t.id))").monospacedDigit().accessibilityIdentifier("thread-number")     // not "2.255" (MB-241)
                 Text("·")
                 Text("\(t.replyCount) repl\(t.replyCount == 1 ? "y" : "ies")")
             }
@@ -1509,7 +1509,7 @@ struct ThreadPicker: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(t.title).lineLimit(1)
-                            Text("#\(t.id) · \(Fmt.ago(t.lastPostAt))").font(.caption2).foregroundStyle(.secondary)
+                            Text("#\(String(t.id)) · \(Fmt.ago(t.lastPostAt))").font(.caption2).foregroundStyle(.secondary)
                         }
                         Spacer()
                         if threadId == t.id { Image(systemName: "checkmark").foregroundStyle(.tint) }
