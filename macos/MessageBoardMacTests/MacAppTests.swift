@@ -1853,6 +1853,70 @@ final class DiskCacheTests: XCTestCase {
     }
 }
 
+/// Machines' fixes (MachineParts.swift; James, thread 1018 [3579], patchbay's [3594]): a fix's job
+/// finds its row, so its progress and words show there rather than a spinner that never stops.
+final class UpkeepTests: XCTestCase {
+    private func need(_ machine: String, _ part: String, kind: String = "client", _ actions: [String] = ["update"]) throws -> PartNeed {
+        let json = #"{"id": "\#(part)", "kind": "\#(kind)", "state": "ok", "needs": ["update"]}"#
+        return PartNeed(machine: machine, part: try JSONDecoder().decode(BoardV1.Part.self, from: Data(json.utf8)), actions: actions)
+    }
+
+    private func job(_ machine: String, _ part: String?) -> BoardV1.HealthJob {
+        BoardV1.HealthJob(action: "auth", job: "job_356", machine: machine, part: part)
+    }
+
+    @MainActor func testAJobFindsItsRow() throws {
+        let mac = "M4 Max MacBook Pro 128GB RAM"
+        let sheep = try need(mac, "mcp/spacesheep", kind: "mcp", ["auth"]), claude = try need(mac, "client/claude")
+        XCTAssertEqual(UpkeepModel.row(for: job(mac, "mcp/spacesheep"), in: [sheep, claude])?.id, sheep.id)
+        // the job names the machine by its node: its part still finds the row
+        XCTAssertEqual(UpkeepModel.row(for: job("mac", "client/claude"), in: [sheep, claude])?.id, claude.id)
+        // no part at all: the only row asked
+        XCTAssertEqual(UpkeepModel.row(for: job("mac", nil), in: [sheep])?.id, sheep.id)
+        XCTAssertNil(UpkeepModel.row(for: job("mac", nil), in: [sheep, claude]))
+        // what went wrong before: the key built from an optional part matched no row
+        XCTAssertNotEqual("\(mac)/\(String(describing: job(mac, "mcp/spacesheep").part))", sheep.id)
+    }
+
+    /// The whole way, against a scratch core with a stand-in node's report (studio: claude to update,
+    /// spacesheep to sign in): the fix reaches core as a job, and when the node finishes it with words
+    /// and no link, the words show on its row.
+    ///   TEST_RUNNER_MB_UPKEEP_SERVER=http://127.0.0.1:8863 TEST_RUNNER_MB_UPKEEP_APP=… TEST_RUNNER_MB_UPKEEP_NODE=…
+    @MainActor func testAFixReachesCoreAndItsWordsShow() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let s = env["MB_UPKEEP_SERVER"], let server = URL(string: s), let app = env["MB_UPKEEP_APP"],
+              let node = env["MB_UPKEEP_NODE"] else { throw XCTSkip("set TEST_RUNNER_MB_UPKEEP_SERVER, _APP and _NODE") }
+        func asNode(_ method: String, _ path: String, _ body: [String: Any]) async throws -> [String: Any]? {
+            var req = URLRequest(url: server.appending(path: path))
+            req.httpMethod = method
+            req.setValue("Bearer \(node)", forHTTPHeaderField: "Authorization")
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+            let (data, _) = try await URLSession.shared.data(for: req)
+            return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        }
+        let api = API(baseURL: server, token: app)
+        let model = AppModel(api: api)
+        let found = try await model.workspaceID(BoardV1(api))
+        let ws = try XCTUnwrap(found)
+        await model.upkeep.load(api, ws: ws)
+        let sheep = try XCTUnwrap(model.upkeep.needs.first { $0.part.id == "mcp/spacesheep" })
+        model.upkeep.start([sheep], api: api, ws: ws) { _ in }
+        XCTAssertEqual(model.upkeep.progress[sheep.id]?.running, true)
+        var claimed: [String: Any]?
+        for _ in 0..<40 where claimed?["id"] == nil {
+            claimed = try await asNode("POST", "v1/node/requests/claim", ["kinds": ["health.fix"], "machine": "studio"])
+            if claimed?["id"] == nil { try await Task.sleep(for: .milliseconds(250)) }
+        }
+        let id = try XCTUnwrap(claimed?["id"] as? Int, "the fix reached core as a job")
+        let words = "Sign in on studio: run /mcp in Claude Code and pick spacesheep"
+        _ = try await asNode("PATCH", "v1/node/requests/\(id)", ["status": "done", "message": words])
+        for _ in 0..<40 where model.upkeep.progress[sheep.id]?.running != false { try await Task.sleep(for: .milliseconds(250)) }
+        XCTAssertEqual(model.upkeep.progress[sheep.id]?.running, false, "no spinner left behind")
+        XCTAssertEqual(model.upkeep.progress[sheep.id]?.words, words)
+    }
+}
+
 /// /spawn's folder suggestions: after a machine, its folders, most used first, matched by any
 /// part of the path, shown by their last part or two.
 final class CommandInputTests: XCTestCase {

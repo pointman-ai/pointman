@@ -122,23 +122,56 @@ final class UpkeepModel {
         loadedOnce = true
     }
 
+    /// the fixes under way, each owned here rather than by the page that asked for it: Machines
+    /// reloads every few seconds, and a fix must outlive that (thread 1018 [3594])
+    @ObservationIgnored private var fixing: [String: Task<Void, Never>] = [:]
+
+    /// Starts fixing these (a row's button, or Fix all) and follows them, whatever the page does.
+    func start(_ needs: [PartNeed], api: API, ws: String, open: @escaping (URL) -> Void) {
+        let todo = needs.filter { fixing[$0.id] == nil }
+        guard !todo.isEmpty else { return }
+        Perf.mark("fix asked: \(todo.map(\.id).joined(separator: ", "))")
+        for n in todo { progress[n.id] = FixProgress(words: Self.doing(n.action), running: true) }   // the tap shows at once
+        let task = Task { [weak self] in
+            await self?.fix(todo, api: api, ws: ws, open: open)
+            for n in todo { self?.fixing[n.id] = nil }
+        }
+        for n in todo { fixing[n.id] = task }
+    }
+
+    /// The row a job is for: its machine and part, else its part alone (a job can name the machine
+    /// by its node), else the only one asked.
+    static func row(for job: BoardV1.HealthJob, in needs: [PartNeed]) -> PartNeed? {
+        needs.first { $0.machine == job.machine && $0.part.id == job.part }
+            ?? needs.first { $0.part.id == job.part }
+            ?? (needs.count == 1 ? needs.first : nil)
+    }
+
     /// Fixes these (one or all), then follows each job until it's done. A sign-in's job answers with
-    /// the page to open (`open`).
+    /// the page to open (`open`); one that's done with words instead ("run /mcp in Claude Code")
+    /// says them on its row.
     func fix(_ needs: [PartNeed], api: API, ws: String, open: @escaping (URL) -> Void) async {
         guard !needs.isEmpty else { return }
         for n in needs { progress[n.id] = FixProgress(words: Self.doing(n.action), running: true) }
         do {
             let items = needs.flatMap { n in n.actions.map { (machine: n.machine, part: n.part.id, action: $0) } }
             let jobs = try await BoardV1(api).fix(items, in: ws)
+            Perf.mark("fix: core made \(jobs.count) job\(jobs.count == 1 ? "" : "s"): \(jobs.map(\.job).joined(separator: ", "))")
+            var followed = Set<String>()
             await withTaskGroup(of: Void.self) { group in
                 for job in jobs {
-                    let key = "\(job.machine)/\(job.part)"
-                    group.addTask { await self.follow(job.job, key: key, api: api, ws: ws, open: open) }
+                    guard let row = Self.row(for: job, in: needs), followed.insert(row.id).inserted else { continue }
+                    group.addTask { await self.follow(job.job, key: row.id, api: api, ws: ws, open: open) }
                 }
+            }
+            for n in needs where !followed.contains(n.id) {              // core made no job for it
+                progress[n.id] = FixProgress(words: "Core didn't start a fix for it", running: false, failed: true)
             }
             await load(api, ws: ws)
         } catch {
-            let words = LoadFailure(error).message
+            let cut = error is CancellationError || (error as? URLError)?.code == .cancelled
+            Perf.mark("fix failed: \(cut ? "cancelled" : LoadFailure(error).message)")
+            let words = cut ? "It was cut off before core had it: try again" : LoadFailure(error).message
             for n in needs { progress[n.id] = FixProgress(words: words, running: false, failed: true) }
         }
     }
@@ -150,6 +183,7 @@ final class UpkeepModel {
             guard let j = try? await v1.job(job, in: ws) else { try? await Task.sleep(for: .seconds(2)); continue }
             switch j.status {
             case "done":
+                Perf.mark("fix \(job) done: \(j.message ?? "")")
                 if let link = j.result?.additionalProperties.value["url"] as? String, let url = URL(string: link) {
                     open(url)
                     progress[key] = FixProgress(words: "Finish signing in, in the page that opened", running: false)
@@ -158,6 +192,7 @@ final class UpkeepModel {
                 }
                 return
             case "failed", "cancelled":
+                Perf.mark("fix \(job) \(j.status): \(j.message ?? "")")
                 progress[key] = FixProgress(words: j.message ?? "It didn't work", running: false, failed: true)
                 return
             default:
@@ -286,9 +321,10 @@ struct UpkeepSection: View {
     }
 
     private func fix(_ needs: [PartNeed]) {
+        let open = openURL
         Task {
             guard let (api, ws) = await session() else { return }
-            await upkeep.fix(needs, api: api, ws: ws) { url in openURL(url) }
+            upkeep.start(needs, api: api, ws: ws) { url in open(url) }
         }
     }
 
@@ -347,9 +383,13 @@ struct UpkeepRow: View {
             }
             return
         }
+        let open = openURL
         Task {
-            guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else { return }
-            await model.upkeep.fix([need], api: api, ws: ws) { url in openURL(url) }
+            guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else {
+                Perf.mark("fix not asked: no board or workspace")
+                return
+            }
+            model.upkeep.start([need], api: api, ws: ws) { url in open(url) }
         }
     }
 }
