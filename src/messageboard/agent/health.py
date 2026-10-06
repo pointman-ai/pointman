@@ -658,8 +658,12 @@ class Health:
         except OSError as e:
             state, needs, why = "unknown", [], str(e)
         if "auth" in needs:
+            from .mcp_move import served_by
             where = f" in {_tilde(s['cwd'])}" if s["cwd"] != Path.home() else ""
-            why = f"sign in on {self.machine}: run /mcp in Claude Code{where} and pick {s['name']}"
+            eid = served_by(self.cfg.extensions_dir, s["server"]) if s.get("scope") != "project" else None
+            why = (f"Claude Code's own entry isn't signed in: Sign in points it at the node's {eid}, signed in "
+                   "from the apps") if eid else \
+                f"sign in on {self.machine}: run /mcp in Claude Code{where} and pick {s['name']}"
         version = latest = None
         if pin := pinned(s["server"]):
             where, pkg, version = pin
@@ -848,8 +852,11 @@ class Health:
         if action == "auth":
             from . import mcp_move
             person = ((req or {}).get("params") or {}).get("person") or (req or {}).get("created_by")
-            if mcp_move.movable(s["server"]) and person and s.get("scope") != "project" and mcp_move.through_node():
-                return self._move_behind(s, client, str(person), req or {})
+            if mcp_move.movable(s["server"]) and person and s.get("scope") != "project":
+                if eid := mcp_move.served_by(self.cfg.extensions_dir, s["server"]):
+                    return self._point_at(s, client, eid, str(person), req or {})
+                if mcp_move.through_node():
+                    return self._move_behind(s, client, str(person), req or {})
             how = {"claude": f"run /mcp in Claude Code{where} and pick {s['name']}",
                    "codex": f"run `codex mcp login {s['name']}`",
                    "gemini": f"run /mcp auth {s['name']} in Gemini CLI{where}"}[client]
@@ -879,6 +886,20 @@ class Health:
         out = self.integrations.start_sign_in(eid, person, started_by=req.get("created_by"))
         said = (f"{s['name']} runs through {self.machine}'s node now ({CLIENT_NAMES[client]}'s sessions from their "
                 f"next start; `pointman node remove {eid}` puts it back)")
+        if out.get("url"):
+            return f"{said}: open the link to sign in as @{person}", {"url": out["url"]}
+        return f"{said}; @{person} is signed in already", {"signed_in": True}
+
+    def _point_at(self, s: dict, client: str, eid: str, person: str, req: dict) -> tuple[str, dict | None]:
+        """The node already serves this server as `eid` (Spacesheep): the client's entry points at it,
+        so the person's sign-in from the apps covers the client's sessions too (thread 1018 [3579])."""
+        from . import mcp_move
+        if eid not in (getattr(self.integrations, "hosts", None) or {}):
+            raise FixError(f"{eid} isn't running on {self.machine}'s node: `pointman node restart`, then try again")
+        mcp_move.point_at(s, eid, state_dir=self.state_dir, run=self.run, claude=find_claude())
+        out = self.integrations.start_sign_in(eid, person, started_by=req.get("created_by"))
+        said = (f"{s['name']} in {CLIENT_NAMES[client]} goes through {self.machine}'s {eid} extension now (from each "
+                f"session that starts now; `pointman remove {eid}` puts the old entry back)")
         if out.get("url"):
             return f"{said}: open the link to sign in as @{person}", {"url": out["url"]}
         return f"{said}; @{person} is signed in already", {"signed_in": True}

@@ -20,8 +20,9 @@ import re
 import tomllib
 from pathlib import Path
 
+from ..extensions.host import find
 from ..extensions.manifest import ManifestError, load
-from .extensions import _turn, allow, allow_file
+from .extensions import _turn, allow, allow_file, allowed
 from .health import FixError, _tilde, _write
 from .health import _run as run_cli
 
@@ -98,6 +99,30 @@ def movable(server: dict | None) -> bool:
     return url.startswith(("https://", "http://")) and (server or {}).get("type") != "sse"
 
 
+def url_of(server: dict | None) -> str:
+    return str((server or {}).get("url") or (server or {}).get("httpUrl") or "")
+
+
+def served_by(extensions_dir: str | Path, server: dict | None) -> str | None:
+    """An `mcp` extension installed and allowed here that serves the same URL (Spacesheep's own, say):
+    the client's entry can point at it, signed in from the apps, with no extension made for it."""
+    url = url_of(server).rstrip("/")
+    base = Path(extensions_dir).expanduser()
+    if not url or not base.is_dir():
+        return None
+    ok = set(allowed())
+    for d in sorted(base.iterdir()):
+        if d.name not in ok or not d.is_dir():
+            continue
+        try:
+            m = load(find(base, d.name))
+        except Exception:  # noqa: BLE001 - a broken copy serves nothing
+            continue
+        if m.mcp is not None and m.mcp.url.rstrip("/") == url:
+            return m.extension.id
+    return None
+
+
 def entry(eid: str) -> dict:
     """What a client's config says for the moved server."""
     return {"command": mb_command(), "args": ["mcp", "--server", eid]}
@@ -117,13 +142,7 @@ def move(s: dict, *, extensions_dir: str | Path, state_dir: Path, run, claude: s
         raise FixError(f"sign in on the machine, or add mcp_through_node = true to {allow_file()} to move it "
                        "behind the node and sign in from the apps")
     eid = ext_id(s["name"])
-    known = moved(state_dir)
-    if eid in known and known[eid]["id"] != s["id"]:
-        raise FixError(f"{eid} is taken by another moved server ({known[eid]['id']})")
-    kept = {k: (str(v) if isinstance(v, Path) else v) for k, v in s.items()
-            if k in ("id", "name", "client", "scope", "cwd", "file", "path", "server")}
-    if s.get("client") == "codex":                  # the table as written, not as Codex listed it
-        kept["server"] = _codex_table(s)
+    known, kept = _keeping(s, eid, state_dir)
     make_extension(extensions_dir, eid, s["name"], str(url))
     allow(eid)
     _turn(state_dir, eid, True)
@@ -132,10 +151,37 @@ def move(s: dict, *, extensions_dir: str | Path, state_dir: Path, run, claude: s
     except FixError:
         _turn(state_dir, eid, False)
         raise
+    _kept(state_dir, known, eid, kept)
+    return eid
+
+
+def point_at(s: dict, eid: str, *, state_dir: Path, run, claude: str) -> None:
+    """A client's entry for a server an installed `mcp` extension already serves (served_by), switched to
+    that extension (James's Sign in on Spacesheep, thread 1018 [3579]): nothing made or allowed, and the
+    old entry kept, so `pointman remove <eid>` puts it back as for a moved one."""
+    if s.get("scope") == "project":
+        raise FixError(f"{s['name']} is in {s['file']}, which the folder shares: sign in on the machine")
+    known, kept = _keeping(s, eid, state_dir)
+    _switch(s, entry(eid), run=run, claude=claude)
+    _kept(state_dir, known, eid, kept)
+
+
+def _keeping(s: dict, eid: str, state_dir: Path) -> tuple[dict, dict]:
+    """What's kept of the client's entry, to put it back."""
+    known = moved(state_dir)
+    if eid in known and known[eid]["id"] != s["id"]:
+        raise FixError(f"{eid} is taken by another moved server ({known[eid]['id']})")
+    kept = {k: (str(v) if isinstance(v, Path) else v) for k, v in s.items()
+            if k in ("id", "name", "client", "scope", "cwd", "file", "path", "server")}
+    if s.get("client") == "codex":                  # the table as written, not as Codex listed it
+        kept["server"] = _codex_table(s)
+    return known, kept
+
+
+def _kept(state_dir: Path, known: dict, eid: str, kept: dict) -> None:
     known[eid] = kept
     moved_file(state_dir).parent.mkdir(parents=True, exist_ok=True)
     _write(moved_file(state_dir), json.dumps(known, indent=2))
-    return eid
 
 
 def put_back(eid: str, *, state_dir: Path, run, claude: str) -> str | None:

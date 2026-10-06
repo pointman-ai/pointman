@@ -635,3 +635,40 @@ def test_the_rust_nodes_parts_go_in_this_nodes_report(node, tmp_path, monkeypatc
     monkeypatch.setattr(health, "upkeep_allowed", lambda: [])
     with pytest.raises(FixError, match="add \"restart\" to upkeep"):     # the machine still has the last word
         node.fix("node/mb-node", "restart", False, {"id": 1})
+
+
+def test_a_server_the_node_already_serves_signs_in_through_it(node, tmp_path, monkeypatch):
+    """James, thread 1018 [3579]: Sign in on Claude Code's own Spacesheep entry only said "run /mcp on
+    the Mac", though the node already runs Spacesheep and he's signed in there. Now the entry is pointed
+    at the node's extension, with nothing made, no mcp_through_node needed, and it can be put back."""
+    from messageboard.agent import extensions, mcp_move
+
+    allow = tmp_path / "node-allow.toml"
+    allow.write_text('extensions = ["sheep"]\n')
+    monkeypatch.setenv("MB_NODE_ALLOW", str(allow))
+    monkeypatch.setattr(mcp_move, "mb_command", lambda: "/Users/x/.local/bin/pointman")
+    mcp_move.make_extension(tmp_path / "extensions", "sheep", "Sheep", "https://n.example/")   # notion's URL
+    node.integrations.hosts["sheep"] = FakeHost("sheep")
+    notion = next(p for p in node.check() if p["id"].startswith("mcp/notion@"))
+    assert notion["needs"] == ["auth"] and "points it at the node's sheep" in notion["why"]
+
+    req = {"id": 1, "created_by": "james", "params": {"person": "james"}}
+    msg, result = node.fix(notion["id"], "auth", False, req)
+    assert msg.startswith("notion in Claude Code goes through studio's sheep extension now")
+    assert result == {"url": "https://sheep.example/authorize?x"}
+    assert node.integrations.signed == [("sheep", "james", "james")]
+    remove, add = node.machine_.claude_mcp
+    assert remove[:2] == ["remove", "notion"]
+    assert json.loads(add[2]) == {"command": "/Users/x/.local/bin/pointman", "args": ["mcp", "--server", "sheep"]}
+    assert not (tmp_path / "extensions" / "mcp_notion").exists()          # nothing made for it
+    assert "mcp_through_node" not in allow.read_text()
+
+    node.machine_.claude_mcp.clear()
+    back = mcp_move.put_back("sheep", state_dir=node.state_dir, run=node.machine_, claude=node.machine_.claude)
+    assert back == "notion is back in ~/.claude.json as it was"
+    assert json.loads(node.machine_.claude_mcp[1][2]) == {"type": "http", "url": "https://n.example"}
+
+    # a URL nothing here serves, and no mcp_through_node: sign in on the machine, as before
+    allow.write_text("extensions = []\n")
+    assert node.fix(notion["id"], "auth", False, req)[1] == {"on_machine": "studio"}
+    assert extensions.allowed() == []
