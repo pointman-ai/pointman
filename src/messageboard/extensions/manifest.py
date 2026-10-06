@@ -290,6 +290,11 @@ class Manifest(_Strict):
         process either, but it's installed on nodes."""
         return self.run is None and self.behavior is None
 
+    @property
+    def binary(self) -> bool:
+        """Compiled: released with one build per platform, each its own package."""
+        return self.run is not None and self.run.runtime == "binary"
+
     @field_validator("settings")
     @classmethod
     def _settings(cls, v: dict) -> dict:
@@ -317,6 +322,9 @@ class Manifest(_Strict):
             raise ValueError("a behaviour is guidance only: no [run], links or files")
         if self.run is not None and not self.extension.platforms:
             raise ValueError("extension.platforms: say where it runs")
+        if self.binary and self.run.command[0] != f"bin/{ext}":
+            raise ValueError(f'run.command: a binary runs from its package, as ["bin/{ext}", …]')
+        _unique(self.extension.platforms, "platform")
         _unique([link.kind for link in self.links], "link kind")
         kinds = [c.kind for c in self.commands]
         for kind in kinds:

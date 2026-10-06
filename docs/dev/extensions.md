@@ -100,7 +100,7 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | | `node` | no | The node API range, as `>=0.1,<1` (the default). A node outside it won't start the extension |
 | | `platforms` | if it has `run` | Any of `macos-arm64`, `macos-x86_64`, `linux-x86_64`, `linux-arm64`, `windows-x86_64` |
 | `run` | `command` | for anything with a process | argv, run from the package's folder. A `service` (GitHub) has no `run`: it runs in core, so core's registry keeps it apart (`registry.services`), nothing installs it, and it may only have `links` and `settings` |
-| | `runtime` | yes | `python3.12` etc. (the node makes a uv environment from the package's lockfile, so extensions never share dependencies) or `binary` |
+| | `runtime` | yes | `python3.12` etc. (the node makes a uv environment from the package's lockfile, so extensions never share dependencies) or `binary`, whose `command` is `["bin/<id>", …]`: see [Compiled extensions](#compiled-extensions) |
 | `detect` | per platform | no | Paths whose presence means the machine could use it. Only for suggestions; never installs anything |
 | `permissions` | `drives_apps`, `network`, `gpu`, `secrets`, `folders` | no | Shown when someone adds it. `secrets` are vault names, or every name under a prefix (`rota.*`: rota.work, rota.spare). The node opens only those for this extension, with the machine's key, from the seal core keeps for that machine (`GET /v1/node/vault/{name}`), and lists only those (`secret.list`) |
 | `settings` | | no | A JSON Schema object. Per machine; the apps draw the form; changes reach the running extension. Nothing secret is ever a setting's value: a setting names a vault secret (one of `permissions.secrets`), and the extension asks the node for it with `secret.get` |
@@ -263,6 +263,55 @@ with `pointman upgrade`, and health shows them behind until they do. The first t
 adds it: `pointman add rota` finds the `pointman-rota` repo (its newest release, or the one `rota==0.3.0`
 names). Drafts and prereleases are left out.
 
+### Compiled extensions
+
+An extension can be a program built for each platform it runs on (James, thread 2255 [3563]): rota
+in Rust is the first, on the `pointman-extension` crate. It speaks the same protocol over stdio; only
+how it's released and installed differs.
+
+- **The manifest:** `[run] runtime = "binary"` and `command = ["bin/<id>", …]` (its own arguments
+  after), run from the package's folder: the node starts that file by its path, never a program
+  of that name on the `PATH`. `platforms` lists the builds there are, from `macos-arm64`,
+  `macos-x86_64`, `linux-x86_64` and `linux-arm64`.
+
+  ```toml
+  [extension]
+  id = "rota"
+  platforms = ["macos-arm64", "macos-x86_64", "linux-x86_64", "linux-arm64"]
+
+  [run]
+  command = ["bin/rota"]
+  runtime = "binary"
+  ```
+
+- **The release:** the GitHub release of the tag carries one asset per platform listed, named
+  `<id>-<version>-<platform>.tar.gz` (`rota-0.7.0-linux-arm64.tar.gz`). Each has the extension's
+  files at its top, not under a folder: `extension.toml`, `bin/<id>`, README, LICENSE and anything
+  else it needs beside it. Its extension.toml must be the tag's, byte for byte, so build from the tag.
+  [sdk/template/.github/workflows/release.yml.example](../../sdk/template/.github/workflows/release.yml.example)
+  builds the four on GitHub's runners (the Intel Mac's cross-compiled on macos-14; Linux's static,
+  with musl, so they run on NixOS too) and makes the release with every archive attached at once,
+  so core's `released` delivery finds them all.
+- **Core** fetches each listed platform's asset through the GitHub App (`Accept:
+  application/octet-stream`), checks it (the tag's extension.toml, `bin/<id>` there, plain files
+  only, nothing climbing out, at most 50 MB) and keeps it as a package of its own, one row per
+  platform. The run command is packed executable (0o755), as is any file the asset marks executable;
+  everything else is 0o644, as for a Python one. A release missing a listed platform's asset is
+  refused, and the message names the asset to attach. A version is kept once, every build together:
+  a moved tag with other builds is refused like one with other source. The tag's own files (the
+  Rust source) aren't kept: nothing on a node would run them.
+- **A node gets its own build:** it asks for `GET /v1/extensions/{id}/package?platform=<its
+  platform>`, `macos` or `linux` with its architecture (`aarch64` is `arm64`): `BUILD` in
+  agent/extensions.py. A platform with no build is a 404 that says which there are
+  (`rota 0.7.0 has no build for macos-x86_64: it has linux-x86_64`, with `platforms` in the error), and
+  a compiled one asked for with no `platform` is a 400. Python extensions ignore `platform`, and
+  `…/versions` is the same for both. The answer has `X-MB-Platform` beside its hash and version, and
+  the catalogue's `source` has `builds`, each platform's hash, in place of `sha256`.
+- **Unpacked** with tar's `data` filter, which keeps the owner's execute bit, so `bin/<id>` runs as it
+  came; a package whose `bin/<id>` isn't executable isn't installed. For development, `pointman add
+  <folder>` takes a clone with the binary built into its `bin/<id>`. tests/test_extension_binary.py builds a tiny real one with the C compiler and takes it from a
+  release through `pointman add` to the node starting it.
+
 ## On the Python node today
 
 The Mac's Python node can run the Resolve extension instead of its built-in bridge, behind a switch,
@@ -370,7 +419,8 @@ shipwright's part; what it needs from the manifest:
 - **Core serves every package:** `GET /v1/extensions/{id}/package` gives the package with its hash
   (`X-MB-SHA256`) and version (`X-MB-Version`). It's built from the `extensions/` core ships with,
   or else it's the newest release core keeps from the extension's own repo for one of the caller's
-  workspaces. A node checks the hash before unpacking and refuses anything else. The trust root is
+  workspaces. A [compiled one](#compiled-extensions) has a package per platform, and `?platform=`
+  picks the node's. A node checks the hash before unpacking and refuses anything else. The trust root is
   core itself, over TLS with the node's token, as for every command the node takes from it.
 - **Extensions from their own repos (MB-37):** core fetches a release through the workspace's
   GitHub App and nodes never fetch from GitHub: repos may be private, nodes have no GitHub

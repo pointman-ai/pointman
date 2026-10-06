@@ -12,4 +12,7 @@ extension repo is by default.
 - **Try it on a machine:** `pointman add <this repo's folder>`, for development, then run its
   command from any thread. Once it has a release, `pointman add hello` brings it into the workspace's
   catalogue (an owner) and installs it, and `pointman upgrade` moves machines to newer releases.
+- **Compiled, in Rust:** `runtime = "binary"` with `command = ["bin/<id>"]`, on the
+  `pointman-extension` crate. `.github/workflows/release.yml.example` (rename it `release.yml`)
+  builds the four platforms and releases them together when you push a version's tag.
 - **The protocol and the manifest:** docs/dev/extensions.md in Pointman's repo.

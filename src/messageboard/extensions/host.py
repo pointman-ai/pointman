@@ -142,6 +142,8 @@ class ExtensionHost:
         argv = list(self.manifest.run.command)
         if self.manifest.run.runtime.startswith("python") and argv[0] in ("python", "python3"):
             argv[0] = sys.executable
+        elif self.manifest.binary:          # bin/<id>, the package's own build, never one on PATH
+            argv[0] = str(self.root.resolve() / argv[0])
         return argv
 
     def _env(self) -> dict[str, str]:

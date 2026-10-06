@@ -13,6 +13,11 @@ covers joins that workspace's catalogue, beside the extensions core ships with.
   newest version (or the one `?version=` names: every version is kept), after core's own (a repo can't
   take the name of one core ships). Nodes check the hash and their own allowlist as before, and this
   version is the `latest` node health compares with.
+- **Compiled ones** (`[run] runtime = "binary"`, James, thread 2255 [3563]): the release carries one
+  asset per platform its manifest lists, `<id>-<version>-<platform>.tar.gz`, with the extension's
+  files at its top (extension.toml, the tag's own, and bin/<id>). Core fetches each through the App
+  and keeps it as a package of its own (`platform`), executables kept executable; a node gets its
+  own platform's. A release missing one is refused, saying which.
 - **Whose repos:** until releases are signed, only those of the GitHub accounts in
   MB_EXTENSION_OWNERS (a comma list; `*` is any account the workspace installed the App on, empty is
   none). Unset, pointman-ai's, as MB-37 was written; widening it is James's call (thread 2484 [2584]).
@@ -43,6 +48,7 @@ PREFIXES = ("pointman", "mb")
 NAME = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
 MAX_TARBALL = 20 << 20                     # what core takes from GitHub for one release
+MAX_BUILD = 50 << 20                       # and for one platform's build of a compiled one
 MAX_FILES, MAX_BYTES = 2000, 50 << 20      # and what it unpacks from it
 SKIP = ("__pycache__", ".venv", ".git")
 
@@ -69,40 +75,53 @@ def folder_files(root: Path) -> dict[str, bytes]:
     return out
 
 
-def pack(files: dict[str, bytes]) -> tuple[bytes, str]:
+def pack(files: dict[str, bytes], executable=()) -> tuple[bytes, str]:
     """Files (path → bytes) as a .tar.gz, the same bytes every time for the same files: sorted, no
-    times or owners, and no time in the gzip header either. Returns it and its SHA-256."""
+    times or owners, and no time in the gzip header either. Every file is 0o644 but those named in
+    `executable` (a compiled extension's), 0o755. Returns it and its SHA-256."""
     buf = io.BytesIO()
     with gzip.GzipFile(fileobj=buf, mode="wb", compresslevel=6, mtime=0) as gz, \
             tarfile.open(fileobj=gz, mode="w") as tar:
         for name in sorted(files):
             info = tarfile.TarInfo(name)
-            info.size, info.mtime, info.mode = len(files[name]), 0, 0o644
+            info.size, info.mtime = len(files[name]), 0
+            info.mode = 0o755 if name in executable else 0o644
             tar.addfile(info, io.BytesIO(files[name]))
     data = buf.getvalue()
     return data, hashlib.sha256(data).hexdigest()
 
 
-def _files(tarball: bytes) -> dict[str, bytes]:
-    """A GitHub tarball's files, from under its one top folder (owner-repo-commit/), less what isn't
-    packed. Links, devices and paths that climb out are refused."""
-    out, total = {}, 0
+def _unpack(tarball: bytes, *, top: bool, what: str = "the release") -> tuple[dict[str, bytes], set[str]]:
+    """A tarball's files, less what isn't packed, and those of them marked executable. `top`: from
+    under its one top folder, as GitHub's tarball of a commit has (owner-repo-commit/); else from its
+    top, as a build's asset has them (./ or not). Links, devices and paths that climb out are refused."""
+    out, run, total = {}, set(), 0
     with tarfile.open(fileobj=io.BytesIO(tarball), mode="r:gz") as tar:
         for m in tar:
-            parts = m.name.split("/")[1:]
+            name = m.name
+            while not top and name.startswith("./"):
+                name = name[2:]
+            parts = name.split("/")[1:] if top else ([] if name in ("", ".") else name.split("/"))
             if m.name.startswith("/") or ".." in parts:
-                raise ReleaseError(f"the release has a path that isn't safe to unpack: {m.name!r}")
+                raise ReleaseError(f"{what} has a path that isn't safe to unpack: {m.name!r}")
             if m.isdir() or not parts or skipped(parts):
                 continue
             if "" in parts:
-                raise ReleaseError(f"the release has a path that isn't safe to unpack: {m.name!r}")
+                raise ReleaseError(f"{what} has a path that isn't safe to unpack: {m.name!r}")
             if not m.isfile():
-                raise ReleaseError(f"the release has {'/'.join(parts)}, which isn't a plain file (links aren't packed)")
+                raise ReleaseError(f"{what} has {'/'.join(parts)}, which isn't a plain file (links aren't packed)")
             total += m.size
             if len(out) >= MAX_FILES or total > MAX_BYTES:
-                raise ReleaseError("the release is too big to pack")
+                raise ReleaseError(f"{what} is too big to pack")
             out["/".join(parts)] = tar.extractfile(m).read()
-    return out
+            if m.mode & 0o100:
+                run.add("/".join(parts))
+    return out, run
+
+
+def _files(tarball: bytes) -> dict[str, bytes]:
+    """A GitHub tarball's files, from under its one top folder (owner-repo-commit/)."""
+    return _unpack(tarball, top=True)[0]
 
 
 # ---------------------------------------------------------------- fetching a release (calls GitHub)
@@ -115,8 +134,7 @@ class Release:
     commit: str
     version: str
     manifest: str            # its extension.toml, as text
-    package: bytes
-    sha256: str
+    packages: dict[str, tuple[bytes, str]]     # platform ('' for source) → the package and its SHA-256
 
 
 def owner_allowed(owner: str) -> bool:
@@ -156,6 +174,7 @@ def fetch(installation: int, repo: str, tag: str | None = None) -> Release:
         raise ReleaseError(_no_release(repo, tag, _releases(installation, repo)), 404)
     if r.status_code != 200:
         raise ReleaseError(f"GitHub didn't give {repo}'s release ({r.status_code})", 502)
+    assets = r.json().get("assets") or []
     tag = r.json().get("tag_name") or ""
     r = github_app.call("GET", f"/repos/{repo}/commits/{quote(tag, safe='')}", installation=installation)
     commit = (r.json().get("sha") if r.status_code == 200 else None) or ""
@@ -184,33 +203,86 @@ def fetch(installation: int, repo: str, tag: str | None = None) -> Release:
                            "the tag and the version must match")
     if got.service:
         raise ReleaseError(f"{ext} has neither [run] nor [behavior], so there's nothing for a node to run")
-    data, sha = pack(files)
-    return Release(ext, repo, tag, commit, got.extension.version, files["extension.toml"].decode("utf-8"), data, sha)
+    packages = _builds(installation, repo, tag, assets, got, files["extension.toml"]) if got.binary \
+        else {"": pack(files)}
+    return Release(ext, repo, tag, commit, got.extension.version, files["extension.toml"].decode("utf-8"), packages)
+
+
+def build_name(ext: str, version: str, platform: str) -> str:
+    """A compiled extension's build for one platform, as its release's asset is named."""
+    return f"{ext}-{version}-{platform}.tar.gz"
+
+
+def _builds(installation: int, repo: str, tag: str, assets: list, got: manifest.Manifest,
+            toml: bytes) -> dict[str, tuple[bytes, str]]:
+    """A compiled extension's packages, one per platform its manifest lists, each from the release's
+    asset for it: its files at its top, its extension.toml the tag's, and with the file [run] starts.
+    That stays executable, as does any file the asset marks so."""
+    e, run = got.extension, got.run.command[0]
+    have = {a["name"]: a for a in assets if isinstance(a, dict) and isinstance(a.get("name"), str)
+            and a.get("state", "uploaded") == "uploaded"}
+    missing = [p for p in e.platforms if build_name(e.id, e.version, p) not in have]
+    if missing:
+        raise ReleaseError(f"{repo} {tag} has no build for {', '.join(missing)}: attach "
+                           f"{', '.join(build_name(e.id, e.version, p) for p in missing)} to the release, "
+                           "or take it out of platforms")
+    out = {}
+    for platform in e.platforms:
+        name = build_name(e.id, e.version, platform)
+        asset = have[name]
+        if not isinstance(asset.get("id"), int):
+            raise ReleaseError(f"GitHub didn't give {repo} {tag}'s {name}", 502)
+        if (asset.get("size") or 0) > MAX_BUILD:
+            raise ReleaseError(f"{name} is too big to pack")
+        r = github_app.call("GET", f"/repos/{repo}/releases/assets/{asset['id']}", installation=installation,
+                            headers={"Accept": "application/octet-stream"}, follow_redirects=True)
+        if r.status_code != 200:
+            raise ReleaseError(f"GitHub didn't give {repo} {tag}'s {name} ({r.status_code})", 502)
+        if len(r.content) > MAX_BUILD:
+            raise ReleaseError(f"{name} is too big to pack")
+        try:
+            files, executable = _unpack(r.content, top=False, what=name)
+        except (tarfile.TarError, OSError, EOFError) as err:
+            raise ReleaseError(f"{name} didn't unpack: {err}") from None
+        if "extension.toml" not in files:
+            raise ReleaseError(f"{name} has no extension.toml at its top")
+        if files["extension.toml"] != toml:
+            raise ReleaseError(f"{name}'s extension.toml isn't the one {tag} has: build it from the tag")
+        if run not in files:
+            raise ReleaseError(f"{name} has no {run}, which [run] starts")
+        out[platform] = pack(files, executable | {run})
+    return out
 
 
 # ---------------------------------------------------------------- the workspace's catalogue
 
 def keep(conn, workspace_id: int, rel: Release, member_id: int | None, via: str) -> bool:
-    """Keep a fetched release in the workspace's catalogue (in the caller's transaction). A version
-    is kept once: the same files again change nothing (False), and other files under a version
-    already kept are refused, as a moved tag would give."""
-    have = conn.execute("""SELECT sha256, tag, commit_sha FROM extension_releases
+    """Keep a fetched release in the workspace's catalogue (in the caller's transaction): its package,
+    or a compiled one's for each platform. A version is kept once: the same files again change
+    nothing (False), and other files under a version already kept are refused, as a moved tag would
+    give."""
+    have = conn.execute("""SELECT platform, sha256, tag, commit_sha FROM extension_releases
                            WHERE workspace_id = ? AND ext = ? AND version = ?""",
-                        (workspace_id, rel.ext, rel.version)).fetchone()
-    if have is not None:
-        if have["sha256"] != rel.sha256:
-            raise ReleaseError(f"{rel.ext} {rel.version} is already in the catalogue from {have['tag']} "
-                               f"({have['commit_sha'][:7]}), with other files: release it as a new version", 409)
+                        (workspace_id, rel.ext, rel.version)).fetchall()
+    if have:
+        if {r["platform"]: r["sha256"] for r in have} != {p: sha for p, (_, sha) in rel.packages.items()}:
+            raise ReleaseError(f"{rel.ext} {rel.version} is already in the catalogue from {have[0]['tag']} "
+                               f"({have[0]['commit_sha'][:7]}), with other files: release it as a new version", 409)
         return False
-    if conn.execute("""INSERT INTO extension_releases (workspace_id, ext, repo, tag, commit_sha, version, sha256,
-                           manifest, package, added_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                           ON CONFLICT DO NOTHING""",
-                    (workspace_id, rel.ext, rel.repo, rel.tag, rel.commit, rel.version, rel.sha256, rel.manifest,
-                     rel.package, member_id, db.now())).rowcount == 0:
+    t, kept = db.now(), 0
+    for platform, (data, sha) in sorted(rel.packages.items()):
+        kept += conn.execute("""INSERT INTO extension_releases (workspace_id, ext, repo, tag, commit_sha, version,
+                                    sha256, manifest, package, added_by, created_at, platform)
+                                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING""",
+                             (workspace_id, rel.ext, rel.repo, rel.tag, rel.commit, rel.version, sha, rel.manifest,
+                              data, member_id, t, platform)).rowcount
+    if not kept:
         return False                # kept a moment ago, by the same release's other delivery
     if member_id is not None:
+        hashes = {"sha256": rel.packages[""][1]} if "" in rel.packages else \
+            {"builds": {p: sha for p, (_, sha) in sorted(rel.packages.items())}}
         audit.record(conn, member_id, "extension.release", rel.ext,
-                     {"repo": rel.repo, "tag": rel.tag, "commit": rel.commit, "sha256": rel.sha256, "via": via},
+                     {"repo": rel.repo, "tag": rel.tag, "commit": rel.commit, **hashes, "via": via},
                      workspace_id=workspace_id)
     return True
 
@@ -295,10 +367,10 @@ def on_release(db_path: Path, payload: dict, taken) -> None:
 
 @dataclass
 class Entry:
-    id: int                  # its row
+    id: int                  # its row (a compiled one's: one platform's)
     workspace_id: int
     manifest: manifest.Manifest
-    source: dict             # repo, tag, commit, sha256, added_at
+    source: dict             # repo, tag, commit, sha256 (a compiled one's: builds, platform → sha256), added_at
 
 
 @lru_cache(maxsize=256)
@@ -322,15 +394,20 @@ def _whose(workspace_id: int | None, member_id: int | None) -> tuple[str, int | 
 def catalogue(conn, *, workspace_id: int | None = None, member_id: int | None = None,
               only: tuple[str, str] | None = None) -> dict[str, Entry]:
     """Each outside extension's newest version (by version, then by when it came): a workspace's, or
-    those of every workspace a member is in. `only` (id, version): that version, for a pin."""
+    those of every workspace a member is in. `only` (id, version): that version, for a pin. A
+    compiled one's source has its builds: each platform's package's hash."""
     cond, arg = _whose(workspace_id, member_id)
     args = (arg,)
     if only is not None:
         cond, args = f"{cond} AND ext = ? AND version = ?", (arg, *only)
     out: dict[str, Entry] = {}
     best: dict[str, tuple] = {}
+    builds: dict[tuple, dict[str, str]] = {}           # (workspace, ext, version) → platform → sha256
     for r in conn.execute(f"""SELECT id, workspace_id, ext, repo, tag, commit_sha, version, sha256, manifest,
-                                     created_at FROM extension_releases WHERE {cond}""", args):
+                                     created_at, platform FROM extension_releases WHERE {cond}
+                              ORDER BY id""", args):
+        if r["platform"]:
+            builds.setdefault((r["workspace_id"], r["ext"], r["version"]), {})[r["platform"]] = r["sha256"]
         key = (_version_key(r["version"]), r["created_at"])
         if r["ext"] in best and best[r["ext"]] >= key:
             continue
@@ -341,8 +418,12 @@ def catalogue(conn, *, workspace_id: int | None = None, member_id: int | None = 
             continue
         best[r["ext"]] = key
         out[r["ext"]] = Entry(r["id"], r["workspace_id"], m, {
-            "repo": r["repo"], "tag": r["tag"], "commit": r["commit_sha"], "sha256": r["sha256"],
-            "added_at": r["created_at"]})
+            "repo": r["repo"], "tag": r["tag"], "commit": r["commit_sha"],
+            **({"builds": {}} if r["platform"] else {"sha256": r["sha256"]}), "added_at": r["created_at"]})
+    for e in out.values():
+        if "builds" in e.source:                        # each platform's, in the manifest's order
+            got = builds[(e.workspace_id, e.manifest.extension.id, e.manifest.extension.version)]
+            e.source["builds"] = {p: got[p] for p in e.manifest.extension.platforms if p in got}
     return out
 
 
@@ -356,15 +437,21 @@ def versions(conn, *, workspace_id: int | None = None, member_id: int | None = N
     return {e: sorted(vs, key=_version_key, reverse=True) for e, vs in out.items()}
 
 
-def package(conn, entry: Entry) -> bytes:
-    row = conn.execute("SELECT package FROM extension_releases WHERE id = ?", (entry.id,)).fetchone()
+def package(conn, entry: Entry, platform: str = "") -> bytes:
+    """An entry's package: its source package, or a compiled one's build for `platform`."""
+    row = conn.execute("""SELECT package FROM extension_releases
+                          WHERE workspace_id = ? AND ext = ? AND version = ? AND platform = ?""",
+                       (entry.workspace_id, entry.manifest.extension.id, entry.manifest.extension.version,
+                        platform)).fetchone()
     return bytes(row["package"])
 
 
 def remove(conn, workspace_id: int, ext: str) -> int:
-    """Take an extension out of the workspace's catalogue, every version (nodes keep what they have)."""
-    return conn.execute("DELETE FROM extension_releases WHERE workspace_id = ? AND ext = ?",
-                        (workspace_id, ext)).rowcount
+    """Take an extension out of the workspace's catalogue, every version (nodes keep what they have).
+    Returns how many versions went (a compiled one has a row per platform)."""
+    return len({r["version"] for r in conn.execute(
+        "DELETE FROM extension_releases WHERE workspace_id = ? AND ext = ? RETURNING version",
+        (workspace_id, ext)).fetchall()})
 
 
 def taken(registry) -> set[str]:

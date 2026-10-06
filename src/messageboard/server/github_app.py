@@ -184,11 +184,12 @@ def _iso_time(s: str | None) -> float | None:
 
 
 def call(method: str, path: str, *, installation: int | None = None, token: str | None = None,
-         **kw) -> httpx.Response:
-    """GitHub's API as an installation, or as a person (their token)."""
+         headers: dict | None = None, **kw) -> httpx.Response:
+    """GitHub's API as an installation, or as a person (their token). `headers` add to or replace
+    the usual ones (a release asset's bytes are `Accept: application/octet-stream`)."""
     if installation is not None:
         token = installation_token(installation)
-    headers = {**HEADERS, **({"Authorization": f"Bearer {token}"} if token else {})}
+    headers = {**HEADERS, **(headers or {}), **({"Authorization": f"Bearer {token}"} if token else {})}
     with http() as h:
         r = h.request(method, f"{API}{path}", headers=headers, **kw)
     if r.status_code == 401 and installation is not None:

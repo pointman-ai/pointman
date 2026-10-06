@@ -21,7 +21,7 @@ import time
 from functools import lru_cache
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from ...extensions import manifest
@@ -223,13 +223,19 @@ def _pack(folder: str, version: str) -> tuple[bytes, str]:
 
 @router.get("/extensions/{ext}/package", tags=["extensions"], response_class=Response,
             responses={200: {"content": {"application/gzip": {}}}})
-def extension_package(ext: str, request: Request, version: str | None = None, p=Depends(caller),
-                      c: sqlite3.Connection = Depends(conn)):
+def extension_package(ext: str, request: Request, version: str | None = None,
+                      platform: str | None = Query(None, pattern=r"^[a-z0-9_]{1,16}-[a-z0-9_]{1,16}$",
+                                                   examples=["macos-arm64"]),
+                      p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
     """An extension's package: one core ships, its folder as a .tar.gz, else the newest release core
     keeps from its own repo for one of the caller's workspaces (MB-37), or the release `version` names
-    (`pointman add rota==0.3.0`). Its SHA-256 is in `X-MB-SHA256` and its version in `X-MB-Version`. A
-    node installs from it, after checking the hash."""
+    (`pointman add rota==0.3.0`). A compiled one (`runtime = "binary"`) has a package per platform:
+    `platform` (the node's own, as `macos-arm64`) picks one, and one with no build for it is a 404 that
+    says which it has; others ignore it. Its SHA-256 is in `X-MB-SHA256`, its version in
+    `X-MB-Version` and a build's platform in `X-MB-Platform`. A node installs from it, after checking
+    the hash."""
     registry = getattr(request.app.state.ctx, "registry", None)
+    build = ""
     if registry is not None and ext in registry.manifests:
         m, folder = _folder(request, ext)
         if version and version != m.extension.version:
@@ -241,11 +247,24 @@ def extension_package(ext: str, request: Request, version: str | None = None, p=
                                            only=(ext, version) if version else None).get(ext)
         if got is None or ext in extension_releases.taken(registry):
             raise not_found("extension")
-        version, sha = got.manifest.extension.version, got.source["sha256"]
-        data = extension_releases.package(c, got)
+        version = got.manifest.extension.version
+        if got.manifest.binary:
+            builds = got.source.get("builds") or {}         # none: kept as source before builds were
+            has = ", ".join(builds) or "none"
+            if not platform:
+                raise ApiError(400, "invalid_request", f"{ext} is compiled: say which platform's build "
+                                                       f"(platform: {has})", more={"platforms": list(builds)})
+            if platform not in builds:
+                raise ApiError(404, "not_found", f"{ext} {version} has no build for {platform}: it has {has}",
+                               more={"platforms": list(builds)})
+            build, sha = platform, builds[platform]
+        else:
+            sha = got.source["sha256"]
+        data = extension_releases.package(c, got, build)
+    name = f"{ext}-{version}-{build}" if build else f"{ext}-{version}"
     return Response(data, media_type="application/gzip", headers={
-        "X-MB-SHA256": sha, "X-MB-Version": version,
-        "Content-Disposition": f'attachment; filename="{ext}-{version}.tar.gz"'})
+        "X-MB-SHA256": sha, "X-MB-Version": version, **({"X-MB-Platform": build} if build else {}),
+        "Content-Disposition": f'attachment; filename="{name}.tar.gz"'})
 
 
 @router.get("/extensions/{ext}/versions", tags=["extensions"])

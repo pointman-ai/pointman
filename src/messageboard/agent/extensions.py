@@ -15,6 +15,8 @@ import hashlib
 import io
 import json
 import logging
+import os
+import platform
 import re
 import shutil
 import sys
@@ -91,6 +93,8 @@ class ResolveViaExtension:
 
 
 PLATFORM = {"darwin": "macos", "linux": "linux", "win32": "windows"}.get(sys.platform, sys.platform)
+ARCH = {"aarch64": "arm64", "amd64": "x86_64"}.get(platform.machine().lower(), platform.machine().lower())
+BUILD = f"{PLATFORM}-{ARCH}"             # which build of a compiled extension runs here: macos-arm64…
 JOIN = "render.join"                     # core's (server/splits.py): a split render's parts, joined
 SPLITTABLE = {"blender.render"}          # kinds core may split across machines; a node with one also joins
 ASSET = re.compile(r"^(?:pointman|messageboard|dailies)://asset/(\d+)(?:\?(\S*))?$")
@@ -164,7 +168,10 @@ def from_core(http, ext_id: str, extensions_dir: str | Path, state_dir: Path,
         raise ExtensionError(f"no extension {ext_id!r}")
     if version is not None and not re.fullmatch(VERSION, version):
         raise ExtensionError(f"{version!r} isn't a version")
-    r = http.get(f"/v1/extensions/{ext_id}/package" + (f"?version={version}" if version else ""), timeout=120)
+    r = http.get(f"/v1/extensions/{ext_id}/package?platform={BUILD}" + (f"&version={version}" if version else ""),
+                 timeout=120)
+    if r.status_code == 404 and "platforms" in _error(r):       # compiled, and no build for this machine
+        raise ExtensionError(_error(r).get("message") or f"{ext_id} has no build for {BUILD}")
     if r.status_code == 404:
         raise NotInCatalogue(f"{ext_id}{' ' + version if version else ''} isn't in core's catalogue")
     if r.status_code != 200:
@@ -182,12 +189,15 @@ def from_core(http, ext_id: str, extensions_dir: str | Path, state_dir: Path,
     tmp.mkdir(parents=True)
     try:
         with tarfile.open(fileobj=io.BytesIO(r.content), mode="r:gz") as tar:
-            tar.extractall(tmp, filter="data")      # no paths outside it, no links, no devices
+            # no paths outside it, no links, no devices; a compiled one's executables stay executable
+            tar.extractall(tmp, filter="data")
         got = load(tmp)
         if got.extension.id != ext_id:
             raise ExtensionError(f"the package is {got.extension.id}, not {ext_id}")
         if got.extension.version != version:
             raise ExtensionError(f"the package is {ext_id} {got.extension.version}, not {version}")
+        if got.binary and not os.access(tmp / got.run.command[0], os.X_OK):
+            raise ExtensionError(f"{ext_id} {version}'s {got.run.command[0]} isn't there to run; not installed")
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
@@ -195,6 +205,15 @@ def from_core(http, ext_id: str, extensions_dir: str | Path, state_dir: Path,
     tmp.rename(dest)
     _clear_failed(state_dir, ext_id, version)
     return got, dest
+
+
+def _error(r) -> dict:
+    """Core's {"error": {...}} in an answer, or {}."""
+    try:
+        got = r.json().get("error")
+    except (ValueError, AttributeError):
+        return {}
+    return got if isinstance(got, dict) else {}
 
 
 # ---------------------------------------------------------------- the versions each is kept to (uv's)
@@ -283,6 +302,8 @@ def add_local(folder: Path, cfg: AgentConfig, state_dir: Path) -> str:
     folder = Path(folder).expanduser().resolve()
     got = load(folder)                                # ManifestError when it doesn't check
     ext_id, version = got.extension.id, got.extension.version
+    if got.binary and not os.access(folder / got.run.command[0], os.X_OK):
+        raise ExtensionError(f"{folder} has no {got.run.command[0]} to run: build it, and put the binary there")
     base = Path(cfg.extensions_dir).expanduser() / ext_id
     dest, tmp = base / version, base / f".{version}.partial"
     if dest.resolve() == folder:
