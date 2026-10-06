@@ -57,11 +57,13 @@ struct MessageText: View {
     @Environment(AppModel.self) private var model: AppModel?
     let text: String
     var attachments: [Attachment] = []
+    /// the channel of the post it's in: links to threads elsewhere name their channel (BoardLinks)
+    var channel: Int? = nil
 
     var body: some View {
         let attributed = Self.attributed(text, titles: Dictionary(attachments.map { ($0.asset.id, $0.asset.title) },
                                                                   uniquingKeysWith: { a, _ in a }),
-                                         me: model?.me?.handle, thread: { model?.threadTitle($0) })
+                                         me: model?.me?.handle, thread: { model?.knownThread($0) }, here: channel)
         Group {
             if PillText.has(attributed) {       // GitHub links drawn as pills (copy from the post's menu)
                 LivePillText(attributed: attributed)
@@ -74,10 +76,11 @@ struct MessageText: View {
         .modifier(LinkCursor(active: attributed.runs.contains { $0.link != nil }))
     }
 
-    /// `thread` gives a thread's title for its links (BoardLinks).
+    /// `thread` gives a thread the app has loaded and `here` the post's channel, for its links (BoardLinks).
     static func attributed(_ text: String, titles: [Int: String] = [:], me: String? = nil,
-                           thread: (Int) -> String? = { _ in nil }) -> AttributedString {
-        let linked = ThreadRefs.linkify(GitHubLinks.linkify(BoardLinks.linkify(linkify(text, titles: titles), title: thread)))
+                           thread: (Int) -> BoardLinks.Place? = { _ in nil }, here: Int? = nil) -> AttributedString {
+        let linked = ThreadRefs.linkify(GitHubLinks.linkify(BoardLinks.linkify(linkify(text, titles: titles),
+                                                                               thread: thread, here: here)))
         let bolded = linked.replacingOccurrences(of: #"(?<![\w@/.`*\[])@([A-Za-z0-9][A-Za-z0-9_-]*)"#,
                                                  with: "**@$1**", options: .regularExpression)
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
@@ -163,7 +166,7 @@ struct MessageRow: View {
                     SpawnCard(info: info)
                 } else if let spec = message.chart {
                     if let caption = message.chartCaption {
-                        MessageText(text: caption, attachments: message.attachments)
+                        MessageText(text: caption, attachments: message.attachments, channel: message.channelId)
                     }
                     ChartCard(spec: spec, height: 260)
                         .frame(maxWidth: 640, alignment: .leading)

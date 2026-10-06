@@ -19,7 +19,7 @@ struct ChartWindowView: View {
             if let message, let spec = message.chart {
                 VStack(alignment: .leading, spacing: 16) {
                     if let caption = message.chartCaption {
-                        MessageText(text: caption, attachments: message.attachments)
+                        MessageText(text: caption, attachments: message.attachments, channel: message.channelId)
                     }
                     ChartCard(spec: spec, height: 440)
                     if spec.type != "table" {

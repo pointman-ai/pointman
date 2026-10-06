@@ -86,14 +86,14 @@ struct PostBody: View {
         let folded = long && !open && !expanded
         VStack(alignment: .leading, spacing: 4) {
             if parts.count == 1, case .text = parts[0] {
-                MessageText(text: message.body, attachments: message.attachments)
+                MessageText(text: message.body, attachments: message.attachments, channel: message.channelId)
                     .lineLimit(folded ? PostShape.foldLines : nil)
             } else {
                 VStack(alignment: .leading, spacing: Space.m) {
                     ForEach(Array(PostShape.shown(parts, folded: folded).enumerated()), id: \.offset) { _, shown in
                         switch shown.part {
                         case .text(let text):
-                            MessageText(text: text, attachments: message.attachments).lineLimit(shown.lines)
+                            MessageText(text: text, attachments: message.attachments, channel: message.channelId).lineLimit(shown.lines)
                         case .table(let table):
                             PostTable(table: table, rows: shown.rows)
                         case .code(let code):

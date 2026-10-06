@@ -537,9 +537,10 @@ final class AppModel {
         return nil
     }
 
-    /// A thread's title, if the app has it (the thread opened, or its channel's list loaded).
-    func threadTitle(_ id: Int) -> String? {
-        threadCache[id]?.thread.title ?? channelCache.values.lazy.flatMap { $0 }.first { $0.id == id }?.title
+    /// A thread's title and channel, if the app has it (the thread opened, or its channel's list loaded).
+    func knownThread(_ id: Int) -> BoardLinks.Place? {
+        (threadCache[id]?.thread ?? channelCache.values.lazy.flatMap { $0 }.first { $0.id == id })
+            .map { BoardLinks.Place(title: $0.title, channel: $0.channelId) }
     }
 
     /// Opens a link's route. A link to a post (messageboard://message/1893) opens its thread at it:

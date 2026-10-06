@@ -764,7 +764,7 @@ struct MessageAttachmentsView: View {
         ScrollView {
             if let message {
                 VStack(alignment: .leading, spacing: 12) {
-                    if !message.body.isEmpty { MessageText(text: message.body, attachments: message.attachments) }
+                    if !message.body.isEmpty { MessageText(text: message.body, attachments: message.attachments, channel: message.channelId) }
                     LazyVGrid(columns: columns, spacing: 10) {
                         ForEach(Array(message.attachments.enumerated()), id: \.offset) { _, att in
                             AttachmentLink(attachment: att, message: message) {

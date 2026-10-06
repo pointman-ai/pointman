@@ -108,26 +108,36 @@ enum ThreadRefs {
 }
 
 /// A board link pasted as it is (a post's Copy Link: pointman://thread/2318?post=3075) reads as a
-/// short one you can tap, "↗ Core Telemetry · post 3075", with the thread's title when the app has
-/// loaded it (MB-228; James, thread 1018 [3162]). Files' links have their own (MessageText.linkify).
+/// short one you can tap, "↗ Core Telemetry [3075]", with the thread's title when the app has loaded
+/// it, and its channel first when that's another one: "↗ #mb › Core Telemetry [3075]" (MB-228; James,
+/// thread 1018 [3162], [3285]: [3075] as agents write it). Files' links have their own (MessageText.linkify).
 enum BoardLinks {
+    /// A thread the app has loaded, for links to it.
+    struct Place: Equatable {
+        let title: String
+        let channel: Int
+    }
+
     private static let url = try! NSRegularExpression(
         pattern: #"(?<![\w(<\[/])(?:pointman|messageboard|dailies)://(?:thread|message|channel|member)/[^\s)\]>"'`]+"#)
     // left alone: `code` and text that's already a [link](…)
     private static let skip = try! NSRegularExpression(pattern: #"(`+)[\s\S]*?\1|\[[^\]\n]*\]\([^)\s]*\)"#)
 
-    /// What a link reads as, or nil for one the apps don't open. `title` gives a thread's title.
-    static func label(_ link: String, title: (Int) -> String? = { _ in nil }) -> String? {
+    /// What a link reads as, or nil for one the apps don't open. `thread` gives a thread the app has
+    /// loaded, `here` the channel of the post the link is in, and `channel` a channel's name.
+    static func label(_ link: String, thread: (Int) -> Place? = { _ in nil }, here: Int? = nil,
+                      channel: (Int) -> String? = channelName) -> String? {
         guard let url = URL(string: link), let route = AppModel.route(for: url) else { return nil }
         switch route {
         case .thread(let id, let focus) where url.host == "message":
-            return "post \(focus ?? id)"
+            return "[\(focus ?? id)]"
         case .thread(let id, let focus):
-            let name = title(id) ?? "thread \(id)"
-            return focus.map { "\(name) · post \($0)" } ?? name
+            let place = thread(id)
+            var name = place?.title ?? "thread \(id)"
+            if let place, let here, place.channel != here, let c = channel(place.channel) { name = "\(c) › \(name)" }
+            return focus.map { "\(name) [\($0)]" } ?? name
         case .channel(let id, _):
-            guard let c = Directory.shared.channel(id) else { return "channel \(id)" }
-            return c.isDM ? c.title : "#\(c.name ?? c.title)"
+            return channelName(id) ?? "channel \(id)"
         case .profile(let handle):
             return "@\(handle)"
         default:
@@ -135,7 +145,13 @@ enum BoardLinks {
         }
     }
 
-    static func linkify(_ text: String, title: (Int) -> String? = { _ in nil }) -> String {
+    /// "#general", or a DM's title, once the app has its channels.
+    static func channelName(_ id: Int) -> String? {
+        Directory.shared.channel(id).map { $0.isDM ? $0.title : "#\($0.name ?? $0.title)" }
+    }
+
+    static func linkify(_ text: String, thread: (Int) -> Place? = { _ in nil }, here: Int? = nil,
+                        channel: (Int) -> String? = channelName) -> String {
         let ns = text as NSString
         let whole = NSRange(location: 0, length: ns.length)
         let skipped = skip.matches(in: text, range: whole).map(\.range)
@@ -144,7 +160,7 @@ enum BoardLinks {
         where !skipped.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) {
             var s = ns.substring(with: m.range)
             while let last = s.last, ".,;:!?".contains(last) { s.removeLast() }     // the sentence's, not the link's
-            guard let label = label(s, title: title),
+            guard let label = label(s, thread: thread, here: here, channel: channel),
                   let range = Range(NSRange(location: m.range.location, length: (s as NSString).length), in: out)
             else { continue }
             let escaped = label.replacingOccurrences(of: #"([\\\[\]*_`])"#, with: #"\\$1"#, options: .regularExpression)
