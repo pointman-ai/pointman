@@ -2504,16 +2504,16 @@ final class BoardLinkTests: XCTestCase {
         let channel: (Int) -> String? = { $0 == 7 ? "#mb" : nil }
         // the thread's title and the post as agents write it ([3285]); its channel first when the post is elsewhere
         XCTAssertEqual(BoardLinks.linkify("See pointman://thread/2318?post=3075.", thread: thread, here: 7, channel: channel),
-                       #"See [↗ Core Telemetry \[3075\]](pointman://thread/2318?post=3075)."#)
+                       #"See [↗ Core Telemetry · \[3075\]](pointman://thread/2318?post=3075)."#)
         XCTAssertEqual(BoardLinks.linkify("See pointman://thread/2318?post=3075.", thread: thread, here: 1, channel: channel),
-                       #"See [↗ #mb › Core Telemetry \[3075\]](pointman://thread/2318?post=3075)."#)
+                       #"See [↗ #mb › Core Telemetry · \[3075\]](pointman://thread/2318?post=3075)."#)
         XCTAssertEqual(BoardLinks.linkify("pointman://thread/2318", thread: thread, here: 1, channel: channel),
                        "[↗ #mb › Core Telemetry](pointman://thread/2318)")
         XCTAssertEqual(BoardLinks.linkify("messageboard://thread/40, then pointman://message/2578", thread: thread, here: 7),
                        #"[↗ thread 40](messageboard://thread/40), then [↗ \[2578\]](pointman://message/2578)"#)
         XCTAssertEqual(BoardLinks.linkify("ask pointman://member/shipwright"), "ask [↗ @shipwright](pointman://member/shipwright)")
         XCTAssertEqual(BoardLinks.linkify("pointman://thread/5?post=6", thread: { _ in .init(title: "Bug [x] *fix*", channel: 1) }),
-                       #"[↗ Bug \[x\] \*fix\* \[6\]](pointman://thread/5?post=6)"#)
+                       #"[↗ Bug \[x\] \*fix\* · \[6\]](pointman://thread/5?post=6)"#)
         // code, links already made, files (MessageText.linkify's), and what the apps don't open stay as they are
         for text in ["`pointman://thread/1`", "[see](pointman://thread/1)", "<pointman://thread/1>", "pointman://asset/3?v=4",
                      "pointman://nothing/3", "https://example.com/x/pointman://thread/1"] {
@@ -2524,7 +2524,7 @@ final class BoardLinkTests: XCTestCase {
     func testAPostsLinkReadsAsItsThread() throws {
         let s = MessageText.attributed("see pointman://thread/2318?post=3075 @scene",
                                        thread: { _ in .init(title: "Core Telemetry", channel: 7) }, here: 7)
-        XCTAssertEqual(String(s.characters), "see ↗ Core Telemetry [3075] @scene")
+        XCTAssertEqual(String(s.characters), "see ↗ Core Telemetry · [3075] @scene")
         // one link: the [3075] in it isn't made a link of its own (ThreadRefs)
         XCTAssertEqual(s.runs.compactMap(\.link), [URL(string: "pointman://thread/2318?post=3075")!])
         let escaped = MessageText.attributed("pointman://thread/5", thread: { _ in .init(title: "Bug [x] *fix*", channel: 1) })

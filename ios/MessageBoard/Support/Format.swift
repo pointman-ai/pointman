@@ -108,9 +108,9 @@ enum ThreadRefs {
 }
 
 /// A board link pasted as it is (a post's Copy Link: pointman://thread/2318?post=3075) reads as a
-/// short one you can tap, "↗ Core Telemetry [3075]", with the thread's title when the app has loaded
-/// it, and its channel first when that's another one: "↗ #mb › Core Telemetry [3075]" (MB-228; James,
-/// thread 1018 [3162], [3285]: [3075] as agents write it). Files' links have their own (MessageText.linkify).
+/// short one you can tap, "↗ Core Telemetry · [3075]", with the thread's title when the app has loaded
+/// it, and its channel first when that's another one: "↗ #mb › Core Telemetry · [3075]" (MB-228, MB-236;
+/// James, thread 1018 [3162], [3285]: [3075] as agents write it). Files' links have their own (MessageText.linkify).
 enum BoardLinks {
     /// A thread the app has loaded, for links to it.
     struct Place: Equatable {
@@ -135,7 +135,7 @@ enum BoardLinks {
             let place = thread(id)
             var name = place?.title ?? "thread \(id)"
             if let place, let here, place.channel != here, let c = channel(place.channel) { name = "\(c) › \(name)" }
-            return focus.map { "\(name) [\($0)]" } ?? name
+            return focus.map { "\(name) · [\($0)]" } ?? name
         case .channel(let id, _):
             return channelName(id) ?? "channel \(id)"
         case .profile(let handle):
