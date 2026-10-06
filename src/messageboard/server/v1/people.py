@@ -324,8 +324,9 @@ CREDENTIAL_KEYS = {"id": 64, "title": 120, "help": 500, "item": 128, "value": 30
 
 def _credentials(raw) -> list[dict]:
     """An extension's credential forms as its node reported them (MB-154; patchbay, thread 2255 [2807]):
-    {id, title, help, item, value, placeholder, needed, have}, only those keys, sizes capped. The apps
-    draw the sheet from them; `have` counts the items this machine holds a seal of."""
+    {id, title, help, item, value, placeholder, needed, have, sign_in}, only those keys, sizes capped. The
+    apps draw the sheet from them; `have` counts the items this machine holds a seal of, and `sign_in` says
+    the extension signs the person in itself, so the sheet offers Sign in (MB-216)."""
     out = []
     for c in raw[:10] if isinstance(raw, list) else []:
         if not isinstance(c, dict) or not isinstance(c.get("id"), str):
@@ -333,6 +334,7 @@ def _credentials(raw) -> list[dict]:
         form = {k: str(c[k])[:n] for k, n in CREDENTIAL_KEYS.items() if isinstance(c.get(k), str)}
         for k in ("needed", "have"):
             form[k] = c[k] if isinstance(c.get(k), int) and 0 <= c[k] <= 1000 else 0
+        form["sign_in"] = c.get("sign_in") is True
         out.append(form)
     return out
 

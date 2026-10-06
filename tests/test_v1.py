@@ -302,7 +302,12 @@ def test_a_python_node_lists_the_integrations_it_runs(env):
                            "credentials": [{**form, "secret": "never passed on"}, "junk"]}]
     c.post("/api/agent/heartbeat", json={"info": info}, headers=mac)
     rota = c.get("/v1/workspaces/ws_1/nodes", headers=james).json()[0]["extensions"][0]
-    assert rota["credentials"] == [form]
+    assert rota["credentials"] == [{**form, "sign_in": False}]
+    # one that signs the person in itself says so, so the apps offer Sign in (MB-216; it was dropped here)
+    info["extensions"][0]["credentials"] = [{**form, "sign_in": True}]
+    c.post("/api/agent/heartbeat", json={"info": info}, headers=mac)
+    rota = c.get("/v1/workspaces/ws_1/nodes", headers=james).json()[0]["extensions"][0]
+    assert rota["credentials"] == [{**form, "sign_in": True}]
     info["extensions"] = [{"id": "opendesign", "version": "0.1.0", "state": "running"},
                           {"id": "blender", "version": "0.1.0", "state": "failed"}]
     c.post("/api/agent/heartbeat", json={"info": info}, headers=mac)
