@@ -1014,8 +1014,11 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         while True:
             seen = changes.version
             def summarise():
-                out = board.change_summary(conn, p.member_id, feed_since=feed_since, online_seconds=ONLINE_SECONDS)
-                out["needs_you"] = decisions.count(conn, p.member_id)
+                # one snapshot for all its reads: each statement alone takes its own connection, so a
+                # post committing meanwhile was in some and not others (unread 1 with the old rev, MB-229)
+                with db.snapshot(conn):
+                    out = board.change_summary(conn, p.member_id, feed_since=feed_since, online_seconds=ONLINE_SECONDS)
+                    out["needs_you"] = decisions.count(conn, p.member_id)
                 return out
 
             summary = await asyncio.to_thread(summarise)
