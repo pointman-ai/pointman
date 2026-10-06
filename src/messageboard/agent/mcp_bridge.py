@@ -221,9 +221,13 @@ def socket_path() -> Path:
 
 def run(server: str) -> None:
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(asctime)s %(name)s %(message)s")
-    pid = claude_pid(os.getpid())
-    s = session(pid, REGISTRY) if pid else None
-    board = board_server(s["cwd"] if s else os.getcwd())
-    if board is None:
+    # a woken run's entry names its agent's token (wake.board_mcp_config, MB-256); else this session's board
+    token = env("BOARD_TOKEN")
+    if not token:
+        pid = claude_pid(os.getpid())
+        s = session(pid, REGISTRY) if pid else None
+        board = board_server(s["cwd"] if s else os.getcwd())
+        token = board[1] if board else None
+    if not token:
         sys.exit(f"mb mcp --server {server}: no board token for this session (it says who's calling)")
-    Bridge(server, board[1], socket_path()).serve(sys.stdin)
+    Bridge(server, token, socket_path()).serve(sys.stdin)

@@ -358,6 +358,14 @@ def mb_command() -> str:
 
 
 NODE_SOCKET = Path.home() / ".local/state/message-board/node.sock"
+# The MCP servers this node serves itself (integrations.py: Spacesheep), each signed in as the calling
+# session's person; the daemon sets it. A run granted one gets it through the node, not as Claude
+# Code's own entry, which may never have been signed in (MB-256; cairn, thread 2800 [3711]).
+def _none_served() -> set[str]:
+    return set()
+
+
+SERVED = _none_served
 
 
 def write_private(path: Path, text: str) -> None:
@@ -480,14 +488,19 @@ def board_mcp_config(agent: WakeAgent, claude_json: Path | None = None, session_
         pass
     servers.update({k: v for k, v in local_servers.items() if k not in BOARD_NAMES})   # the board goes in once
     user = d.get("mcpServers") or {}
+    found = board_of(board)
+    served = SERVED()
     for name in granted:                 # a granted server missing from the config is left out (logged)
-        if name in user and name not in BOARD_NAMES:
+        if name in served and found and name not in BOARD_NAMES:
+            # through the node, as this agent: its person's sign-in, or a sign-in tool until there is one
+            servers[name] = {"type": "stdio", "command": mb_command(), "args": ["mcp", "--server", name],
+                             "env": {"MB_BOARD_TOKEN": found[1]}}
+        elif name in user and name not in BOARD_NAMES:
             servers[name] = user[name]
         else:
             log.warning("wake: @%s was granted MCP server %s, which isn't in this machine's Claude Code config",
                         agent.handle, name)
     extra = run_headers(session_id, machine)
-    found = board_of(board)
     remote = {"type": "http", "url": f"{found[0]}/mcp", "headers": {"Authorization": f"Bearer {found[1]}", **extra}} \
         if found and found[0] else board
     # `pointman` (MB-115): this config is the session's only one (--strict-mcp-config), so its name is ours

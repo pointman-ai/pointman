@@ -96,6 +96,9 @@ class Agent:
         self.secret_key = None          # this machine's key for secrets (setup_secrets)
         # extensions that bring an MCP server (spacesheep): sessions reach them through this node
         self.integrations = McpIntegrations(cfg, STATE_DIR, self.client, key=lambda: self.secret_key)
+        # runs granted one of these get it through this node (MB-256)
+        from . import wake as _wake
+        _wake.SERVED = lambda: {s["id"] for s in self.integrations.status() if s.get("state") == "running"}
         self.stop = threading.Event()
         self.lock = threading.Lock()
         self.dirty: set[str] = set()

@@ -2,6 +2,7 @@
 (mcp_access.py; James, thread 2255 [2780])."""
 
 import json
+import types
 
 from messageboard.agent import wake
 from messageboard.server import db
@@ -73,6 +74,41 @@ def test_the_node_adds_granted_servers_to_a_runs_config(tmp_path, monkeypatch):
     servers = json.loads(path.read_text())["mcpServers"]
     assert servers["spacesheep"] == spacesheep and "grafana" not in servers and "missing" not in servers
     assert "pointman" in servers                                # the board, under its new name (MB-115)
+
+
+def test_a_server_the_node_serves_goes_to_the_run_through_the_node(tmp_path, monkeypatch):
+    """MB-256 (cairn, thread 2800 [3711]): Claude Code's own Spacesheep entry may never have been signed in,
+    while the node serves Spacesheep itself, signed in as each session's person. A run granted it gets
+    the node's, as its agent (the bridge asks core whose token it is), not Claude Code's entry."""
+    monkeypatch.setattr(wake, "MCP_DIR", tmp_path / "mcp")
+    claude_json = tmp_path / ".claude.json"
+    claude_json.write_text(json.dumps({"mcpServers": {
+        "message-board": {"type": "http", "url": "https://b/mcp", "headers": {"Authorization": "Bearer scene"}},
+        "spacesheep": {"type": "http", "url": "https://mcp.spacesheep.dev/mcp"},             # never signed in
+        "grafana": {"command": "grafana-mcp"}}}))
+    monkeypatch.setattr(wake, "SERVED", lambda: {"spacesheep"})
+    agent = wake.WakeAgent("scene", tmp_path)
+    servers = json.loads(wake.board_mcp_config(agent, claude_json, granted=["spacesheep", "grafana"])
+                         .read_text())["mcpServers"]
+    assert servers["spacesheep"] == {"type": "stdio", "command": wake.mb_command(),
+                                     "args": ["mcp", "--server", "spacesheep"], "env": {"MB_BOARD_TOKEN": "scene"}}
+    assert servers["grafana"] == {"command": "grafana-mcp"}               # one the node doesn't serve: as it is
+    monkeypatch.setattr(wake, "SERVED", lambda: set())                    # the node isn't running it: as before
+    servers = json.loads(wake.board_mcp_config(agent, claude_json, granted=["spacesheep"]).read_text())["mcpServers"]
+    assert servers["spacesheep"] == {"type": "http", "url": "https://mcp.spacesheep.dev/mcp"}
+
+
+def test_the_bridge_takes_a_runs_own_token(monkeypatch):
+    """A woken run's entry names its agent's token (MB-256), so the bridge needn't find it in Claude Code's
+    config, which has no entry for a spawned agent."""
+    from messageboard.agent import mcp_bridge
+
+    got = []
+    monkeypatch.setenv("MB_BOARD_TOKEN", "agent-token")
+    monkeypatch.setattr(mcp_bridge, "Bridge", lambda server, token, path: types.SimpleNamespace(
+        serve=lambda stdin: got.append((server, token))))
+    mcp_bridge.run("spacesheep")
+    assert got == [("spacesheep", "agent-token")]
 
 
 def test_wake_toml_keeps_an_agents_granted_servers(tmp_path):
