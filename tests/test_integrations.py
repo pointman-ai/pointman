@@ -44,9 +44,9 @@ def test_the_list(env, monkeypatch):  # noqa: F811
     node = now["blender"]["nodes"][0]["node"]
     assert node.startswith("node_")
     assert now["blender"]["state"] == "ready"
+    status = {"installed": True, "gpu_users": [{"name": "DaVinci Resolve"}]}
     assert now["blender"]["nodes"] == [{"node": node, "machine": "studio", "via": "heartbeat", "version": "0.1.0",
-                                        "state": "running", "status": {"installed": True,
-                                                                       "gpu_users": [{"name": "DaVinci Resolve"}]}}]
+                                        "state": "running", "status": status, "events": {"blender.status": status}}]
     assert now["resolve"]["state"] == "ready" and now["resolve"]["nodes"][0]["status"]["project"] == "Loft Video"
     assert now["spacesheep"]["state"] == "needs_sign_in"
 

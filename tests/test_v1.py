@@ -255,6 +255,11 @@ def test_a_python_node_lists_the_integrations_it_runs(env):
     n = c.get("/v1/workspaces/ws_1/nodes", headers=james).json()[0]
     assert n["via"] == "http" and n["extensions"] == [{"id": "opendesign", "version": "0.1.0", "state": "running"},
                                                       {"id": "blender", "version": "0.1.0", "state": "failed"}]
+    # each event kind's latest reaches the apps with the extension, so they show it without asking (2255 [3517])
+    ext = {e["id"]: e for e in c.get("/v1/workspaces/ws_1/extensions", headers=james).json()}
+    (on,) = ext["opendesign"]["nodes"]
+    assert on["events"] == {"opendesign.status": {"running": True}} and on["status"] == {"running": True}
+    assert ext["blender"]["nodes"][0]["events"] == {}
     # an extension's credential forms reach the apps (MB-154), only their known keys
     form = {"id": "account", "title": "Claude account", "help": "Run `claude setup-token`…", "item": "rota.{label}",
             "value": "sk-ant-oat\\d+-[A-Za-z0-9_-]{20,}", "placeholder": "sk-ant-oat01-…", "needed": 1, "have": 0}

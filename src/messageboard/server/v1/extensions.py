@@ -100,9 +100,11 @@ def nodes_running(request: Request, c: sqlite3.Connection, w: Workspace) -> dict
         machine = info.get("hostname")
         for e in info.get("extensions") or []:
             if isinstance(e, dict) and e.get("id"):      # a heartbeat's odd entry is skipped
+                events = e.get("events") if isinstance(e.get("events"), dict) else {}
+                events = {k: v for k, v in events.items() if isinstance(k, str) and isinstance(v, dict)}
                 on.setdefault(e["id"], []).append(ExtensionOnNodeOut(
                     node=pn["node"], machine=machine, via="heartbeat", version=e.get("version"), state=e.get("state"),
-                    status=(e.get("events") or {}).get(f"{e['id']}.status") or {}))
+                    status=events.get(f"{e['id']}.status") or {}, events=events))
         resolve = info.get("resolve") or {}
         if resolve.get("connected") is not None and resolve.get("reason") != "off" \
                 and not any(n.machine == machine and n.via == "heartbeat" for n in on.get("resolve", [])):

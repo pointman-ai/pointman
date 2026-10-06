@@ -396,6 +396,9 @@ class ExtensionOnNodeOut(BaseModel):
     version: str | None = None
     state: str | None = Field(None, description="running | starting | failed | off")
     status: dict = Field({}, description="its latest status event, e.g. resolve.status or blender.status")
+    events: dict[str, dict] = Field({}, description="each event kind's latest, as the node last sent it, e.g. "
+                                                    "rota.accounts (Python nodes' heartbeats; loupe, thread 2255 "
+                                                    "[3517])")
 
 
 class ExtensionFilesOut(BaseModel):
