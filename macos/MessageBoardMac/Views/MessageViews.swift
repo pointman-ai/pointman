@@ -209,10 +209,12 @@ struct MessageRow: View {
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
         .contentShape(Rectangle())
-        .onHover { hovering = $0 }
+        // inside what's hovered: on top of the post but outside it, the pointer reaching it "left" the
+        // post, so it hid, and showed again, as you went for it (James, thread 1018 [3682])
         .overlay(alignment: .topTrailing) {
             if hovering && !message.deleted { actions.padding(.trailing, 16).offset(y: -10) }
         }
+        .onHover { hovering = $0 }
         .contextMenu {
             Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } }
             Button("Copy Text") { Pasteboard.copy(message.body); model.notice = "Copied the post" }
