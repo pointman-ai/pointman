@@ -221,17 +221,22 @@ def _pack(folder: str, version: str) -> tuple[bytes, str]:
 
 @router.get("/extensions/{ext}/package", tags=["extensions"], response_class=Response,
             responses={200: {"content": {"application/gzip": {}}}})
-def extension_package(ext: str, request: Request, p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
+def extension_package(ext: str, request: Request, version: str | None = None, p=Depends(caller),
+                      c: sqlite3.Connection = Depends(conn)):
     """An extension's package: one core ships, its folder as a .tar.gz, else the newest release core
-    keeps from its own repo for one of the caller's workspaces (MB-37). Its SHA-256 is in `X-MB-SHA256`
-    and its version in `X-MB-Version`. A node installs from it, after checking the hash."""
+    keeps from its own repo for one of the caller's workspaces (MB-37), or the release `version` names
+    (`pointman add rota==0.3.0`). Its SHA-256 is in `X-MB-SHA256` and its version in `X-MB-Version`. A
+    node installs from it, after checking the hash."""
     registry = getattr(request.app.state.ctx, "registry", None)
     if registry is not None and ext in registry.manifests:
         m, folder = _folder(request, ext)
+        if version and version != m.extension.version:
+            raise not_found("extension version")        # core ships one version of its own
         version = m.extension.version
         data, sha = _pack(str(folder), version)
     else:
-        got = extension_releases.catalogue(c, member_id=p.member_id).get(ext)
+        got = extension_releases.catalogue(c, member_id=p.member_id,
+                                           only=(ext, version) if version else None).get(ext)
         if got is None or ext in extension_releases.taken(registry):
             raise not_found("extension")
         version, sha = got.manifest.extension.version, got.source["sha256"]
@@ -239,6 +244,19 @@ def extension_package(ext: str, request: Request, p=Depends(caller), c: sqlite3.
     return Response(data, media_type="application/gzip", headers={
         "X-MB-SHA256": sha, "X-MB-Version": version,
         "Content-Disposition": f'attachment; filename="{ext}-{version}.tar.gz"'})
+
+
+@router.get("/extensions/{ext}/versions", tags=["extensions"])
+def extension_versions(ext: str, request: Request, p=Depends(caller), c: sqlite3.Connection = Depends(conn)) -> dict:
+    """Every version of an extension the caller can install, newest first: core keeps each release from
+    its own repo, and ships one of its own. What `pointman add rota>=0.4,<1` picks from, as uv does."""
+    registry = getattr(request.app.state.ctx, "registry", None)
+    if registry is not None and ext in registry.manifests:
+        return {"id": ext, "versions": [registry.manifests[ext].extension.version]}
+    got = extension_releases.versions(c, member_id=p.member_id).get(ext)
+    if not got or ext in extension_releases.taken(registry):
+        raise not_found("extension")
+    return {"id": ext, "versions": got}
 
 
 @router.get("/extensions/detect", tags=["extensions"])
@@ -253,14 +271,26 @@ class MachineIn(BaseModel):
     machine: str = Field(examples=["M4 Max MacBook Pro 128GB RAM"])
 
 
+class InstallIn(MachineIn):
+    want: str | None = Field(None, max_length=64, examples=[">=0.4,<1"],
+                             description="install: the versions that machine keeps to (`pointman add "
+                                         "rota==0.3.0 --node mac`), as uv's; empty: any, the newest. Left out: "
+                                         "what it kept to before")
+
+
 def machine_request(request: Request, c: sqlite3.Connection, w: Workspace, p, ext: str, machine: str,
-                    kind: str) -> dict:
+                    kind: str, want: str | None = None) -> dict:
     if w.role not in ("owner", "admin"):
         raise ApiError(403, "forbidden", "only the workspace's owners and admins add or remove extensions")
     got = extension_releases.manifests(getattr(request.app.state.ctx, "registry", None), c, workspace_id=w.id).get(ext)
     if got is None:
         raise not_found("extension")
     m = got[0]
+    if want:
+        try:
+            manifest.in_range("0.0.0", want)
+        except manifest.ManifestError:
+            raise ApiError(400, "invalid_request", f"want: {want!r} isn't a version range, like >=0.4,<1") from None
     machines = {pn["info"].get("hostname") for pn in python_nodes(c, w)}
     if machine not in machines:
         raise ApiError(404, "not_found", f"no machine called {machine!r} is online")
@@ -269,19 +299,21 @@ def machine_request(request: Request, c: sqlite3.Connection, w: Workspace, p, ex
         rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
                                                  created_at, updated_at)
                            VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                        (kind, core_db.dumps({"id": ext, "version": m.extension.version}), p.handle, p.member_id,
-                         machine, w.id, t, t)).fetchone()[0]
+                        (kind, core_db.dumps({"id": ext, "version": m.extension.version,
+                                              **({"want": want} if want is not None else {})}),
+                         p.handle, p.member_id, machine, w.id, t, t)).fetchone()[0]
         audit.by(c, p, kind, ext, {"machine": machine, "request": rid}, w.id)
     # `job`: its job.updated events say when the node is done (the list has it by the node's next heartbeat)
     return {"request": rid, "job": encode("job", rid), "kind": kind, "extension": ext, "machine": machine}
 
 
 @router.post("/workspaces/{ws}/extensions/{ext}/install", status_code=202, tags=["extensions"])
-def install_extension(ext: str, body: MachineIn, request: Request, w: Workspace = Depends(workspace),
+def install_extension(ext: str, body: InstallIn, request: Request, w: Workspace = Depends(workspace),
                       p=Depends(person), c: sqlite3.Connection = Depends(conn)) -> dict:
-    """Add an extension to a machine (owners and admins): its node fetches the package from core,
-    checks it, installs it in its own folder and starts it. Follow the returned request."""
-    return machine_request(request, c, w, p, ext, body.machine, "extension.install")
+    """Add an extension to a machine (owners and admins): its node fetches the package from core (the
+    newest within `want`, which it keeps to from then on), checks it, installs it in its own folder and
+    starts it. Follow the returned request."""
+    return machine_request(request, c, w, p, ext, body.machine, "extension.install", body.want)
 
 
 @router.post("/workspaces/{ws}/extensions/{ext}/uninstall", status_code=202, tags=["extensions"])
@@ -398,8 +430,9 @@ async def start_sign_in(ext: str, body: ExtensionSignInStart, request: Request, 
 # ---------------------------------------------------------------- the catalogue: from their own repos (MB-37)
 
 class ReleaseIn(BaseModel):
-    repo: str = Field(examples=["pointman-ai/mb-rota"], description="<owner>/mb-<id>, on an account the "
-                                                                     "workspace installed the GitHub App on")
+    repo: str = Field(examples=["pointman-ai/mb-rota", "rota"],
+                      description="<owner>/mb-<id>, on an account the workspace installed the GitHub App on; "
+                                  "or only the id, for its mb-<id> repo on any of them")
     tag: str | None = Field(None, examples=["v0.6.0"], description="a release's tag; left out, its newest release")
 
 
@@ -414,7 +447,7 @@ def add_to_catalogue(body: ReleaseIn, request: Request, w: Workspace = Depends(w
     """Add an extension from its own repo to the workspace's catalogue (owners and admins): core fetches
     the release through the GitHub App, checks its extension.toml (the repo's id, the tag's version),
     packs it and keeps it. Later releases come in by themselves, from GitHub's release events. Nodes
-    install it with `pointman node add <id>`, or from the apps."""
+    install it with `pointman add <id>`, or from the apps."""
     _owner(w)
     taken = extension_releases.taken(request.app.state.ctx.registry)
     try:

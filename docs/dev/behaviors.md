@@ -76,11 +76,11 @@ Text is as powerful as code: our agents run without permission prompts (Claude `
 who installs it (patchbay, [2512]):
 - **Sent from elsewhere** (an app, core): only as core's package, checked against the node's own
   `node-allow.toml`. A node never fetches from outside (thread 2255).
-- **The owner at the machine:** [`pointman node add <id>`](cli.md#mb-node-add-upgrade-list), from
+- **The owner at the machine:** [`pointman add <id>`](cli.md#pointman-add-upgrade-remove), from
   core's catalogue, as core's package. It checks the hash and the manifest, unpacks it into
-  `<extensions_dir>/<id>/<version>/` and adds the id to `node-allow.toml`; `pointman node upgrade`
+  `<extensions_dir>/<id>/<version>/` and adds the id to `node-allow.toml`; `pointman upgrade`
   moves it to core's latest release, and wakes use the newest from then on. For development,
-  `pointman node add <folder>` copies a clone in instead, which core has no release of to upgrade.
+  `pointman add <folder>` copies a clone in instead, which core has no release of to upgrade.
 
 On the node (`agent/behaviors.py`): a behaviour is added only if it's installed under the node's
 extensions folder and named in `node-allow.toml`'s `extensions`. Node health lists each one as

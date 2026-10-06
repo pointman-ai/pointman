@@ -1,7 +1,8 @@
 """Pointman's command line: `pointman` (`mb` and `dailies` still work, MB-114).
 
-    pointman node add <name>        an extension or behaviour from core's catalogue, on this machine's node
-    pointman node upgrade [<name>]  its extensions, to core's latest versions
+    pointman add <name>[==0.3.0]    an extension: on this node (or --node's), or in core; versions as uv's
+    pointman upgrade [<name>]       to the newest within each one's range
+    pointman remove <name>          off this node (or --node's)
     pointman node agents add|list|remove|grant|revoke   agents this node wakes, and their MCP servers
     pointman node update | restart | status | list
     pointman node service install | remove   the node's background service (starts it at login)
@@ -240,6 +241,17 @@ class RemoteAdmin:
 
     def remove_extension(self, ext):
         return self._do("DELETE", f"/v1/workspaces/{self._ws()}/extensions/{quote(ext)}")
+
+    def install_extension(self, ext, machine, want=None):
+        body = {"machine": machine, **({"want": want} if want is not None else {})}
+        return self._do("POST", f"/v1/workspaces/{self._ws()}/extensions/{quote(ext)}/install", json=body)
+
+    def uninstall_extension(self, ext, machine):
+        return self._do("POST", f"/v1/workspaces/{self._ws()}/extensions/{quote(ext)}/uninstall",
+                        json={"machine": machine})
+
+    def sign_in_extension(self, ext):
+        return self._do("POST", f"/v1/workspaces/{self._ws()}/extensions/{quote(ext)}/sign-in", json={})
 
     def machine_keys(self):
         return self._do("GET", f"/v1/workspaces/{self._ws()}/machines")
@@ -635,6 +647,8 @@ def cmd_core(args) -> None:
     from .agent import config
 
     cfg = config.load()
+    if args.ext_action == "add" and sys.stderr.isatty():
+        print("(`pointman core ext add` is now `pointman add`; the old name keeps working)", file=sys.stderr)
     if not cfg.admin_token:
         raise SystemExit("pointman core ext uses core's API as an owner: add admin_token = \"...\" to agent.toml")
     print(core_ext(RemoteAdmin(cfg.server, cfg.admin_token), args))
@@ -682,95 +696,267 @@ def cmd_node_add(args) -> None:
                   f"(or the alert on Machines).{' ' + c.help if c.help else ''}")
 
 
-def cmd_node_upgrade(args) -> None:
-    """`pointman node upgrade [<name>]` (MB-230): one extension, or every one installed here, moved to
-    core's latest version. Where core's is newer than the one the node runs, its package is fetched,
-    checked and unpacked beside it (from_core); the running node starts it and stops the old version
-    once it's running, or keeps the old one if it doesn't start. A development copy is left as it is."""
+# ---------------------------------------------------------------- pointman add | remove | upgrade
+
+# a name, with versions as uv has them (James, thread 2255 [3342]): rota, rota==0.3.0, rota>=0.4,<1,
+# rota@0.3.0, rota@latest
+SPEC = re.compile(r"^(?P<id>[a-z][a-z0-9_]{1,31})(?:@(?P<at>latest|\d+\.\d+\.\d+[0-9A-Za-z.+-]*)"
+                  r"|(?P<range>[<>=].*))?$")
+
+
+def parse_spec(text: str) -> tuple[str, str | None]:
+    """(id, want): want is the range to keep to, "" for any (`@latest`), None when none was given (an
+    extension added again keeps the range it had, as `uv tool install` does)."""
+    from .extensions.manifest import ManifestError, in_range
+
+    m = SPEC.match(text.strip())
+    if m is None:
+        raise SystemExit(f"{text!r} isn't an extension's name (rota), with versions as uv has them "
+                         "(rota==0.3.0, 'rota>=0.4,<1', rota@latest)")
+    want = "" if m["at"] == "latest" else f"=={m['at']}" if m["at"] else m["range"].replace(" ", "") \
+        if m["range"] else None
+    if want:
+        try:
+            in_range("0.0.0", want)
+        except ManifestError:
+            raise SystemExit(f"{m['range'] or want!r} isn't a version range: ==0.3.0, >=0.4, >=0.4,<1") from None
+    return m["id"], want
+
+
+def _as_owner(cfg, what: str):
+    """Core as this machine's person (agent.toml's admin_token): what only an owner asks."""
+    if not cfg.admin_token:
+        raise SystemExit(f"{what} asks core as you, an owner: add admin_token = \"...\" to agent.toml "
+                         "(on the server: pointman core token create mac-cli --role admin)")
+    return RemoteAdmin(cfg.server, cfg.admin_token)
+
+
+def _needs_you(got) -> None:
+    """What an extension needs from you (MB-154): filled in in the apps, where it's sealed for your machines."""
+    for c in got.credentials:
+        if c.needed:
+            print(f"It needs a {c.title}: in the apps, /{got.extension.id} add in any thread "
+                  f"(or the alert on Machines).{' ' + c.help if c.help else ''}")
+
+
+def cmd_add(args) -> None:
+    """`pointman add <name>` (James, thread 2255 [3341]): one command where `pointman core ext add` and
+    `pointman node add` were, and the extension decides where it goes. Not in the workspace's catalogue
+    yet: an owner's add brings in its mb-<name> repo through the GitHub App first. One that runs on
+    nodes is installed on this one, or `--node`'s (a job; that machine's own allowlist decides). One
+    that runs in core (GitHub) has no node: its sign-in starts, and `--node` is ignored. Versions are
+    uv's ([3342]): `rota==0.3.0`, `rota>=0.4,<1`, `rota@latest`; the node keeps to the range from then
+    on. For development, a folder you have is copied in as it is."""
     import httpx
 
     from .agent import config
     from .agent.config import STATE_DIR
-    from .agent.extensions import failed_versions, from_core, when_it_runs
+    from .agent.extensions import (NotInCatalogue, add_local, added, from_core, requirements, resolve,
+                                   set_requirement)
+    from .extensions.host import ExtensionError
+    from .extensions.manifest import ManifestError, load
+
+    cfg = config.load()
+    here = args.node in (None, "", cfg.name)
+    folder = Path(args.spec).expanduser()
+    try:
+        if folder.is_dir():
+            if not here:
+                raise SystemExit("pointman add: a folder is added on this machine only: run it on that one")
+            print(add_local(folder, cfg, STATE_DIR))
+            return _needs_you(load(folder))
+        if m := GITHUB.match(args.spec):
+            got = _as_owner(cfg, "Adding a repo").add_extension(f"{m.group(1)}/{m.group(2)}")
+            print(f"{got['name']} {got['version']} is in the workspace's catalogue, from {got['source']['repo']}")
+            name, want = got["id"], None
+        else:
+            name, want = parse_spec(args.spec)
+        # one version asked for: its release, if core hasn't kept it yet (core keeps what it's given)
+        exact = f"v{want[2:]}" if want and want.startswith("==") and "," not in want else None
+        with _core(cfg) as http:
+            if name not in _catalogue(http):
+                owner = _as_owner(cfg, f"{name} isn't one this node can install yet, so `pointman add {name}`")
+                known = {e["id"]: e for e in owner.extensions()}
+                if known.get(name, {}).get("runs_in") == "core":
+                    return _sign_in_in_core(owner, known[name])
+                if name not in known:
+                    got = owner.add_extension(name, exact)
+                    print(f"{got['name']} {got['version']} is in the workspace's catalogue, from "
+                          f"{got['source']['repo']}")
+            if not here:
+                job = _as_owner(cfg, "Adding to another node").install_extension(name, args.node, want)
+                print(f"{args.node}'s node is adding {name}{' ' + want if want else ''} ({job['job']}), "
+                      f"if its own allowlist names it: pointman nodes says when it's running")
+                return
+            if want is None:                          # added again: it keeps the range it had
+                want = requirements(STATE_DIR).get(name)
+            try:
+                pick = resolve(http, name, want)
+            except ExtensionError:
+                if not (exact and cfg.admin_token):
+                    raise
+                _as_owner(cfg, "Fetching that release").add_extension(name, exact)   # kept from now on
+                pick = resolve(http, name, want)
+            got, dest = from_core(http, name, cfg.extensions_dir, STATE_DIR, pick)
+        set_requirement(STATE_DIR, name, want)
+        print(added(got, dest, cfg, STATE_DIR))
+        if want:
+            print(f"Kept to {name}{want}: pointman upgrade moves it within that, pointman add {name}@latest "
+                  "lets it go")
+        _needs_you(got)
+    except NotInCatalogue as e:
+        raise SystemExit(f"pointman add: {e}") from None
+    except httpx.HTTPError as e:
+        raise SystemExit(f"pointman add: couldn't reach core: {e}") from None
+    except (ManifestError, ExtensionError, OSError) as e:
+        raise SystemExit(f"pointman add: {e}") from None
+
+
+def _sign_in_in_core(owner, ext: dict) -> None:
+    """`pointman add github`: it runs in core for the whole workspace, so adding it is signing it in."""
+    if ext.get("state") == "ready":
+        print(f"{ext['name']} runs in core, for the whole workspace, and it's ready")
+        return
+    got = owner.sign_in_extension(ext["id"])
+    print(f"{ext['name']} runs in core, for the whole workspace. Sign it in: {got['url']}" if got.get("url")
+          else f"{ext['name']} runs in core: its sign-in is {got.get('state')} {got.get('error') or ''}".rstrip())
+
+
+def cmd_upgrade(args) -> None:
+    """`pointman upgrade [<name>…]` (MB-230; James, thread 2255 [3342]): each extension, or every one
+    installed here, moved to the newest version core has within its range (`pointman add rota==0.3.0`
+    set it; none: core's newest), as `uv tool upgrade` does. Where that's newer than the one the node
+    runs, its package is fetched, checked and unpacked beside it (from_core); the running node starts it
+    and stops the old version once it's running, or keeps the old one if it doesn't start. A development
+    copy is left as it is. With `--node`, that machine's node does the same, by a job."""
+    import httpx
+
+    from .agent import config
+    from .agent.config import STATE_DIR
+    from .agent.extensions import NotInCatalogue, failed_versions, from_core, outside, requirements, resolve, when_it_runs
     from .extensions.host import ExtensionError, find, version_key, versions
     from .extensions.manifest import ManifestError
 
+    for n in args.names:
+        if parse_spec(n)[1] is not None:
+            raise SystemExit(f"pointman upgrade takes names. A range is set with add, as uv tool install does: "
+                             f"pointman add {n}")
     cfg = config.load()
+    if args.node not in (None, "", cfg.name):
+        return _upgrade_there(_as_owner(cfg, "Upgrading another node"), args.node, args.names)
     base = Path(cfg.extensions_dir).expanduser()
-    if args.name:
-        names = [args.name]
+    if args.names:
+        names = list(args.names)
     else:
         names = sorted(d.name for d in base.glob("*") if d.is_dir() and not d.name.startswith(".")) \
             if base.is_dir() else []
         if not names:
-            print("Nothing installed here yet: pointman node add <name>")
+            print("Nothing installed here yet: pointman add <name>")
             return
-    failed = failed_versions(STATE_DIR)
+    failed, want = failed_versions(STATE_DIR), requirements(STATE_DIR)
     trouble = False
     with _core(cfg) as http:
         try:
             latest = _catalogue(http)
         except (httpx.HTTPError, ValueError) as e:
-            raise SystemExit(f"pointman node upgrade: couldn't get core's catalogue: {e}") from None
+            raise SystemExit(f"pointman upgrade: couldn't get core's catalogue: {e}") from None
         for ext_id in names:
-            bad = failed.get(ext_id) or {}
+            bad, kept = failed.get(ext_id) or {}, want.get(ext_id)
             if (base / ext_id / "extension.toml").exists():
                 print(f"{ext_id}: a development copy at {base / ext_id} is used; left as it is")
                 continue
             if not versions(base, ext_id):
-                print(f"{ext_id} isn't installed here: pointman node add {ext_id}")
+                print(f"{ext_id} isn't installed here: pointman add {ext_id}")
                 trouble = True
                 continue
             try:
-                now = find(base, ext_id, skip=bad).name
+                now = find(base, ext_id, skip=outside(base, STATE_DIR, ext_id)).name
             except ExtensionError:
-                now = None                          # every version it has failed to start
-            core = latest.get(ext_id)
-            if core is None:
+                now = None                          # every version it has failed to start, or none in range
+            if ext_id not in latest:
                 print(f"{ext_id} {now or '?'}: not in core's catalogue")
-                trouble = trouble or bool(args.name)
+                trouble = trouble or bool(args.names)
                 continue
+            try:
+                core = resolve(http, ext_id, kept) or latest[ext_id]
+            except (NotInCatalogue, ExtensionError, ManifestError, httpx.HTTPError) as e:
+                print(f"{ext_id} {now or '?'}: {e}")
+                trouble = True
+                continue
+            within = f" (kept to {kept})" if kept else ""
             if now is not None and version_key(core) <= version_key(now):
-                print(f"{ext_id} {now}: up to date" if core == now else
+                print(f"{ext_id} {now}: up to date{within}" if core == now else
                       f"{ext_id} {now}: newer than core's {core}; left as it is")
                 continue
             again = f" (it didn't start here before: {bad[core]}; trying it again)" if core in bad else ""
             try:
-                got, _ = from_core(http, ext_id, base, STATE_DIR)
+                got, _ = from_core(http, ext_id, base, STATE_DIR, core if kept else None)
             except (ExtensionError, ManifestError, OSError, httpx.HTTPError) as e:
                 print(f"{ext_id} {now or '?'} → {core}: {e}")
                 trouble = True
                 continue
-            print(f"{ext_id} {now or '?'} → {got.extension.version}{again}")
+            print(f"{ext_id} {now or '?'} → {got.extension.version}{within}{again}")
             print(f"  {when_it_runs(got, upgrade=True)}")
     if trouble:
         raise SystemExit(1)
+
+
+def _upgrade_there(owner, node: str, names: list[str]) -> None:
+    """`pointman upgrade --node studio`: a job for each extension that node runs (or those named), and its
+    node fetches the newest within the range it keeps to."""
+    if not names:
+        names = sorted(e["id"] for e in owner.extensions()
+                       if any(n.get("machine") == node for n in e.get("nodes") or []))
+        if not names:
+            raise SystemExit(f"core knows of no extensions running on {node}")
+    for name in names:
+        job = owner.install_extension(name, node)
+        print(f"{node}'s node is upgrading {name} ({job['job']}): pointman nodes says when it's running")
+
+
+def cmd_remove(args) -> None:
+    """`pointman remove <name>` (James, thread 2255 [3341]): off this node, or `--node`'s (a job). It's
+    turned off and taken off the allowlist; its files and the workspace's catalogue stay, for a quick
+    add back. An MCP server it had moved goes back to its client's config."""
+    from .agent import config, mcp_move
+    from .agent.config import STATE_DIR
+    from .agent.extensions import remove_local, set_requirement
+    from .agent.wake import find_claude
+
+    cfg = config.load()
+    name = args.name
+    if args.node not in (None, "", cfg.name):
+        job = _as_owner(cfg, "Removing from another node").uninstall_extension(name, args.node)
+        print(f"{args.node}'s node is turning {name} off ({job['job']})")
+        return
+    try:
+        back = mcp_move.put_back(name, state_dir=STATE_DIR, run=mcp_move.run_cli, claude=find_claude())
+    except mcp_move.FixError as e:
+        sys.exit(f"couldn't put {name}'s server back in its client's config: {e}")
+    print(remove_local(name, cfg, STATE_DIR) + (f"\n{back}" if back else ""))
+    set_requirement(STATE_DIR, name, None)
 
 
 def cmd_node(args) -> None:
     """This machine's node: `mb node update` installs the node core serves over this one (MB-107), then
     restarts it; `mb node restart` only restarts it. Its service starts it again (launchd on a Mac,
     systemd elsewhere), and woken runs carry on through it. `add`, `remove` and `list` are its extensions."""
+    if args.action in ("add", "upgrade", "remove") and sys.stderr.isatty():
+        print(f"(`pointman node {args.action}` is now `pointman {args.action}`; the old name keeps working)",
+              file=sys.stderr)
     if args.action == "add":
         return cmd_node_add(args)
     if args.action == "upgrade":
-        return cmd_node_upgrade(args)
+        return cmd_upgrade(argparse.Namespace(names=[args.name] if args.name else [], node=None))
+    if args.action == "remove":
+        return cmd_remove(argparse.Namespace(name=args.name, node=None))
     if args.action == "open":
         return cmd_node_open(args)
-    if args.action in ("remove", "list"):
+    if args.action == "list":
         from .agent import config
         from .agent.config import STATE_DIR
-        from .agent.extensions import installed_list, remove_local
+        from .agent.extensions import installed_list
         cfg = config.load()
-        if args.action == "remove":
-            from .agent import mcp_move
-            from .agent.wake import find_claude
-            try:
-                back = mcp_move.put_back(args.name, state_dir=STATE_DIR, run=mcp_move.run_cli, claude=find_claude())
-            except mcp_move.FixError as e:
-                sys.exit(f"couldn't put {args.name}'s server back in its client's config: {e}")
-            print(remove_local(args.name, cfg, STATE_DIR) + (f"\n{back}" if back else ""))
-            return
         rows = installed_list(cfg, STATE_DIR)
         latest, why = None, None
         if rows:
@@ -814,15 +1000,17 @@ def cmd_node(args) -> None:
 
 
 def _latest(row: dict, latest: dict[str, str] | None) -> str:
-    """`pointman node list`'s last column: the installed version against core's latest."""
+    """`pointman node list`'s last column: the installed version against core's latest (and the range
+    it's kept to, which `pointman upgrade` keeps within)."""
     if row["dev"]:
         return "development copy"
+    kept = f" (kept to {row['want']})" if row.get("want") else ""
     if latest is None:
-        return ""
+        return kept.strip()
     core = latest.get(row["id"])
     if core is None:
         return "not in core's catalogue"
-    return "up to date" if core == row["version"] else f"{row['version']} → {core}"
+    return ("up to date" if core == row["version"] else f"{row['version']} → {core}") + kept
 
 
 def _behaviors_from_core(cfg, handle: str) -> list[str] | None:
@@ -1655,6 +1843,24 @@ def main(argv: list[str] | None = None) -> None:
     pj.add_argument("--token", help="a person's or agent's token (default $MB_TOKEN)")
     pj.add_argument("--server", help="core's URL (default $MB_SERVER, else this machine's agent.toml)")
     pj.set_defaults(func=cmd_projects)
+
+    # James, thread 2255 [3341]: one add, and the extension decides where it goes; versions as uv's ([3342])
+    ad = sub.add_parser("add", help="add an extension: on this node, or --node's; one that runs in core (GitHub) "
+                                    "signs in. Not in the workspace's catalogue yet: an owner's add brings it in")
+    ad.add_argument("spec", help="its name, with versions as uv has them: rota, rota==0.3.0, 'rota>=0.4,<1', "
+                                 "rota@latest; or its repo (owner/mb-rota); or a folder, for development")
+    ad.add_argument("--node", help="another machine's node (default: this one)")
+    ad.set_defaults(func=cmd_add)
+    upg = sub.add_parser("upgrade", help="move extensions to the newest version within their range: the old one "
+                                         "runs until the new one has started")
+    upg.add_argument("names", nargs="*", help="which (default: every one installed there)")
+    upg.add_argument("--node", help="another machine's node (default: this one)")
+    upg.set_defaults(func=cmd_upgrade)
+    rmv = sub.add_parser("remove", help="stop an extension on a node and take it off its allowlist (the catalogue "
+                                        "keeps it)")
+    rmv.add_argument("name")
+    rmv.add_argument("--node", help="another machine's node (default: this one)")
+    rmv.set_defaults(func=cmd_remove)
 
     ex = sub.add_parser("ext", help="(old name of pointman node add)")
     exsub = ex.add_subparsers(dest="action", required=True)

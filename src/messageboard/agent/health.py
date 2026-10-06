@@ -33,7 +33,7 @@ from ..extensions.host import ExtensionError, version_key
 from . import node_update
 from .client import ServerError
 from .behaviors import installed
-from .extensions import allow_file, allowed, failed_versions, upkeep_allowed, wanted
+from .extensions import allow_file, allowed, failed_versions, requirements, upkeep_allowed, wanted
 from .wake import find_claude, find_cli
 
 log = logging.getLogger(__name__)
@@ -56,9 +56,12 @@ class FixError(RuntimeError):
 
 def part(pid: str, kind: str, *, name: str | None = None, parent: str | None = None, version: str | None = None,
          latest: str | None = None, state: str = "ok", needs=(), why: str | None = None,
-         person: str | None = None) -> dict:
-    return {"id": pid, "kind": kind, "name": name, "parent": parent, "version": version, "latest": latest,
-            "state": state, "needs": [n for n in ACTIONS if n in needs], "why": why, "for": person}
+         person: str | None = None, want: str | None = None) -> dict:
+    got = {"id": pid, "kind": kind, "name": name, "parent": parent, "version": version, "latest": latest,
+           "state": state, "needs": [n for n in ACTIONS if n in needs], "why": why, "for": person}
+    if want:                    # an extension kept to a range: core's latest is the newest in it
+        got["want"] = want
+    return got
 
 
 def node_commit() -> str | None:
@@ -470,7 +473,8 @@ class Health:
                     if version_key(v) > version_key(version)]
             out.append(part(pid, "extension", name=host.manifest.extension.name, version=version, state=state,
                             needs=["restart"] if state in ("failing", "stopped") else [],
-                            why=host.error if state != "ok" else ("; ".join(held) or None)))
+                            why=host.error if state != "ok" else ("; ".join(held) or None),
+                            want=requirements(self.state_dir).get(ext_id)))
             own = self.own_parts(ext_id, host)
             out += own + self.credential_parts(ext_id, host, {p["id"] for p in own})
         return out

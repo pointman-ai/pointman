@@ -316,3 +316,137 @@ def test_pointman_core_ext_adds_lists_and_takes_out(gh):
     assert out.startswith("rota is out of the catalogue (1 version(s))")
     with pytest.raises(SystemExit, match="no such extension"):
         core_ext(admin, argparse.Namespace(ext_action="remove", id="rota"))
+
+
+def test_every_version_is_kept_and_any_one_can_be_had(gh):
+    """Versions as uv has them (James, thread 2255 [3342]): core lists every version it keeps, newest
+    first, and gives the package of the one asked for; core's own extensions have one version."""
+    c, james, mac = gh["client"], gh["james"], gh["env"]["mac"]
+    for tag in ("v0.5.0", "v0.6.0", "v0.7.0"):
+        gh["fake"].releases["pointman-ai/mb-rota"][tag] = rota_files(tag[1:])
+        assert c.post("/v1/workspaces/ws_1/extensions", json={"repo": "pointman-ai/mb-rota", "tag": tag},
+                      headers=james).status_code == 201
+    assert c.get("/v1/extensions/rota/versions", headers=mac).json() == \
+        {"id": "rota", "versions": ["0.7.0", "0.6.0", "0.5.0"]}
+    r = c.get("/v1/extensions/rota/package?version=0.6.0", headers=mac)
+    assert r.status_code == 200 and r.headers["x-mb-version"] == "0.6.0"
+    assert hashlib.sha256(r.content).hexdigest() == r.headers["x-mb-sha256"]
+    assert c.get("/v1/extensions/rota/package", headers=mac).headers["x-mb-version"] == "0.7.0"
+    assert c.get("/v1/extensions/rota/package?version=0.4.0", headers=mac).status_code == 404
+    assert c.get("/v1/extensions/blender/versions", headers=mac).json() == {"id": "blender", "versions": ["0.1.0"]}
+    assert c.get("/v1/extensions/blender/package?version=0.1.0", headers=mac).status_code == 200
+    assert c.get("/v1/extensions/blender/package?version=0.2.0", headers=mac).status_code == 404
+    olive = other_workspace(gh["env"]["data"])
+    assert c.get("/v1/extensions/rota/versions", headers=olive).status_code == 404
+    assert c.get("/v1/extensions/nothing/versions", headers=mac).status_code == 404
+
+
+def test_an_owner_adds_one_by_its_name(gh):
+    """`pointman add rota` (James, thread 2255 [3341]): only a name, and core finds its mb-<name> repo on
+    an account the workspace installed the App on."""
+    c, james = gh["client"], gh["james"]
+    r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "rota"}, headers=james)
+    assert r.status_code == 201 and r.json()["source"]["repo"] == "pointman-ai/mb-rota"
+    assert r.json()["version"] == "0.6.0"
+    r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "nothing"}, headers=james)
+    assert r.status_code == 404 and "no pointman-ai/mb-nothing with a release" in r.json()["error"]["message"]
+    r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "blender"}, headers=james)
+    assert r.status_code == 409 and "one core ships" in r.json()["error"]["message"]
+    assert c.post("/v1/workspaces/ws_1/extensions", json={"repo": "rota"}, headers=gh["env"]["scene"]).status_code == 403
+
+
+def test_install_on_a_machine_with_a_range(gh):
+    """`pointman add rota==0.6.0 --node studio`: the job carries the range for that node to keep to."""
+    c, james, mac = gh["client"], gh["james"], gh["env"]["mac"]
+    c.post("/v1/workspaces/ws_1/extensions", json={"repo": "rota"}, headers=james)
+    c.post("/api/agent/heartbeat", json={"info": {"hostname": "studio"}}, headers=mac)
+    ask = {"machine": "studio", "want": ">=0.1,<1"}
+    r = c.post("/v1/workspaces/ws_1/extensions/rota/install", json={**ask, "want": "soon"}, headers=james)
+    assert r.status_code == 400 and "isn't a version range" in r.json()["error"]["message"]
+    assert c.post("/v1/workspaces/ws_1/extensions/rota/install", json=ask, headers=james).status_code == 202
+    req = c.post("/api/requests/claim", json={"kinds": ["extension.install"], "machine": "studio"}, headers=mac).json()
+    assert req["params"] == {"id": "rota", "version": "0.6.0", "want": ">=0.1,<1"}
+
+
+@pytest.fixture
+def cli_add(gh, tmp_path, monkeypatch):
+    """`pointman add|upgrade|remove` on studio, against the test core: the node's token for its
+    catalogue, and James's (agent.toml's admin_token) for what only an owner asks."""
+    from fastapi.testclient import TestClient
+
+    from messageboard import cli
+    from messageboard.agent import config
+    from messageboard.agent.config import AgentConfig
+    from tests.test_extension_install import Core, allow
+
+    allow(tmp_path, monkeypatch, None)
+    cfg = AgentConfig(server="http://x", token="t", root=tmp_path, name="studio",
+                      extensions_dir=str(tmp_path / "installed"))
+    monkeypatch.setattr(config, "load", lambda: cfg)
+    monkeypatch.setattr(config, "STATE_DIR", tmp_path / "state")
+    monkeypatch.setattr(cli, "_core", lambda cfg: Core(gh["client"], gh["env"]["mac"]))
+    real = cli.RemoteAdmin
+    monkeypatch.setattr(cli, "RemoteAdmin", lambda server, token: real(
+        server, token, http=TestClient(gh["env"]["app"], headers=gh["james"])))
+    return cli, cfg
+
+
+def test_pointman_add_keeps_to_versions_as_uv_does(gh, cli_add, tmp_path, capsys):
+    from messageboard.agent.extensions import installed_list, requirements
+
+    cli, cfg = cli_add
+    state = tmp_path / "state"
+    for tag in ("v0.5.0", "v0.7.0"):
+        gh["fake"].releases["pointman-ai/mb-rota"][tag] = rota_files(tag[1:])
+
+    # not in the catalogue, and no owner's token here: it says how
+    with pytest.raises(SystemExit, match="asks core as you, an owner: add admin_token"):
+        cli.main(["add", "rota"])
+    cfg.admin_token = "james"
+    cli.main(["add", "rota==0.6.0"])                  # brought in by name, that release, then installed
+    out = capsys.readouterr().out
+    assert out.startswith("Rota 0.6.0 is in the workspace's catalogue, from pointman-ai/mb-rota\n")
+    assert "Rota 0.6.0 added on studio" in out and "Kept to rota==0.6.0" in out
+    assert requirements(state) == {"rota": "==0.6.0"}
+
+    gh["client"].post("/v1/workspaces/ws_1/extensions", json={"repo": "rota"}, headers=gh["james"])   # 0.7.0
+    cli.main(["upgrade"])
+    assert capsys.readouterr().out == "rota 0.6.0: up to date (kept to ==0.6.0)\n"
+    with pytest.raises(SystemExit, match="takes names. A range is set with add"):
+        cli.main(["upgrade", "rota>=0.7"])
+
+    cli.main(["add", "rota"])                         # added again with no range: it keeps the one it had
+    assert requirements(state) == {"rota": "==0.6.0"}
+    cli.main(["add", "rota@latest"])                  # lets it go: core's newest
+    assert requirements(state) == {} and "Rota 0.7.0 added on studio" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="core has no rota >=0.5,<0.6: it has 0.7.0, 0.6.0"):
+        cli.main(["add", "rota>=0.5,<0.6"])
+    assert requirements(state) == {}
+    cli.main(["add", "rota==0.5.0"])                  # one version: core fetches that release first
+    cli.main(["add", "rota>=0.5,<0.6"])               # back down: the newest in range, beside the others
+    assert requirements(state) == {"rota": ">=0.5,<0.6"}
+    (row,) = installed_list(cfg, state)
+    assert (row["version"], row["want"]) == ("0.5.0", ">=0.5,<0.6")
+    assert sorted(d.name for d in (tmp_path / "installed" / "rota").iterdir()) == ["0.5.0", "0.6.0", "0.7.0"]
+    capsys.readouterr()
+    cli.main(["node", "list"])
+    assert "0.5.0 → 0.7.0 (kept to >=0.5,<0.6)" in capsys.readouterr().out
+
+    cli.main(["remove", "rota"])
+    assert requirements(state) == {} and "rota is off and no longer allowed on studio" in capsys.readouterr().out
+
+
+def test_pointman_add_goes_where_the_extension_runs(gh, cli_add, capsys):
+    cli, cfg = cli_add
+    c, mac = gh["client"], gh["env"]["mac"]
+    cfg.admin_token = "james"
+    cli.main(["add", "github", "--node", "studio"])        # runs in core: no node, and --node is ignored
+    assert capsys.readouterr().out.startswith("GitHub runs in core, for the whole workspace")
+    c.post("/api/agent/heartbeat", json={"info": {"hostname": "mac"}}, headers=mac)
+    cli.main(["add", "rota==0.6.0", "--node", "mac"])      # another machine's node: a job, with the range
+    out = capsys.readouterr().out                           # brought into the catalogue first, by name
+    assert out.startswith("Rota 0.6.0 is in the workspace's catalogue") and "mac's node is adding rota ==0.6.0 (job_" in out
+    req = c.post("/api/requests/claim", json={"kinds": ["extension.install"], "machine": "mac"}, headers=mac).json()
+    assert req["params"]["want"] == "==0.6.0"
+    cli.main(["remove", "rota", "--node", "mac"])
+    assert capsys.readouterr().out.startswith("mac's node is turning rota off (job_")

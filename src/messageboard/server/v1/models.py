@@ -1258,6 +1258,9 @@ class HealthPartOut(BaseModel):
     needs: list[str] = Field([], description="any of update, auth, restart")
     why: str | None = Field(None, description="in a line")
     for_: str | None = Field(None, alias="for", description="whose sign-in it is (handle)")
+    want: str | None = Field(None, examples=["==0.3.0"], description="an extension: the versions its node keeps "
+                                                                       "it to (`pointman add rota==0.3.0`); "
+                                                                       "`latest` is the newest of those")
 
     model_config = {"populate_by_name": True}
 

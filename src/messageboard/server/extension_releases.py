@@ -3,15 +3,16 @@ an `mb-<id>` repo the workspace's GitHub App covers joins that workspace's catal
 extensions core ships with.
 
 - **Core fetches, nodes never do:** on GitHub's `release` delivery (`released`: not a draft or a
-  prerelease), or when an owner adds a repo (`pointman core ext add pointman-ai/mb-rota`), core asks
-  GitHub for the tag's commit and its tarball with the installation's token. Its extension.toml must
-  check, have the repo's id and the tag's version, and run on a node (a service runs in core, so only
-  core's own are). Core packs it as it packs its own (`pack`): the same bytes for the same files, so
-  the SHA-256 names it. The tag, commit and hash are kept with the package, and a version once kept
-  never changes, even if its tag is moved.
+  prerelease), or when an owner adds one (`pointman add rota`, or its repo), core asks GitHub for the
+  tag's commit and its tarball with the installation's token. Its extension.toml must check, have the
+  repo's id and the tag's version, and run on a node (a service runs in core, so only core's own are).
+  Core packs it as it packs its own (`pack`): the same bytes for the same files, so the SHA-256 names
+  it. The tag, commit and hash are kept with the package, and a version once kept never changes, even
+  if its tag is moved.
 - **Served only to that workspace:** `GET /v1/extensions/{id}/package` gives a caller its workspaces'
-  newest version, after core's own (a repo can't take the name of one core ships). Nodes check the
-  hash and their own allowlist as before, and this version is the `latest` node health compares with.
+  newest version (or the one `?version=` names: every version is kept), after core's own (a repo can't
+  take the name of one core ships). Nodes check the hash and their own allowlist as before, and this
+  version is the `latest` node health compares with.
 - **Whose repos:** until releases are signed, only those of the GitHub accounts in
   MB_EXTENSION_OWNERS (a comma list; `*` is any account the workspace installed the App on, empty is
   none). Unset, pointman-ai's, as MB-37 was written; widening it is James's call (thread 2484 [2584]).
@@ -37,6 +38,7 @@ from . import audit, db, github_app
 log = logging.getLogger("messageboard.extension_releases")
 
 REPO = re.compile(r"^(?P<owner>[A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/mb-(?P<id>[a-z][a-z0-9_]{1,31})$")
+NAME = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
 MAX_TARBALL = 20 << 20                     # what core takes from GitHub for one release
 MAX_FILES, MAX_BYTES = 2000, 50 << 20      # and what it unpacks from it
@@ -195,8 +197,11 @@ def keep(conn, workspace_id: int, rel: Release, member_id: int | None, via: str)
 
 
 def add(conn, workspace_id: int, repo: str, tag: str | None, p, taken) -> Entry:
-    """An owner adds a repo's release (`pointman core ext add`): through the workspace's own App
-    installation on the repo's owner."""
+    """An owner adds a repo's release (`pointman add rota`): through the workspace's own App installation
+    on the repo's owner. Given only a name, its mb-<name> repo on any account the workspace installed
+    the App on whose repos core serves (James, thread 2255 [3341]: `pointman add rota`)."""
+    if NAME.match(repo):
+        return add(conn, workspace_id, _repo_named(conn, workspace_id, repo, tag, taken), tag, p, taken)
     m = REPO.match(repo)
     if m is None:
         raise ReleaseError(f"{repo} isn't an extension's repo: those are named <owner>/mb-<id>")
@@ -211,6 +216,26 @@ def add(conn, workspace_id: int, repo: str, tag: str | None, p, taken) -> Entry:
     with db.transaction(conn):
         keep(conn, workspace_id, rel, p.member_id, "owner")
     return catalogue(conn, workspace_id=workspace_id)[rel.ext]
+
+
+def _repo_named(conn, workspace_id: int, ext: str, tag: str | None, taken) -> str:
+    """The repo a name comes from: <account>/mb-<name> on the first account the workspace installed the
+    App on (oldest first) that core serves extensions from and that has a release of it."""
+    if ext in taken:
+        raise ReleaseError(f"{ext} is one core ships: it's in the catalogue already", 409)
+    accounts = [i["account"] for i in github_app.installations(conn, workspace_id)
+                if i["suspended_at"] is None and owner_allowed(i["account"])]
+    if not accounts:
+        raise ReleaseError("the workspace hasn't installed the GitHub App on an account core serves extensions "
+                           "from (MB_EXTENSION_OWNERS): name its repo, as <owner>/mb-<id>", 404)
+    for account in accounts:
+        inst = github_app.installation_for(conn, workspace_id, account)
+        r = github_app.call("GET", f"/repos/{account}/mb-{ext}/releases/"
+                            + (f"tags/{quote(tag, safe='')}" if tag else "latest"), installation=inst["id"])
+        if r.status_code == 200:
+            return f"{account}/mb-{ext}"
+    raise ReleaseError(f"no {' or '.join(f'{a}/mb-{ext}' for a in accounts)} with a release"
+                       f"{' ' + tag if tag else ''} that the GitHub App can see", 404)
 
 
 def on_release(db_path: Path, payload: dict, taken) -> None:
@@ -264,17 +289,24 @@ def _version_key(v: str) -> tuple[int, int, int]:
         return (-1, -1, -1)
 
 
-def catalogue(conn, *, workspace_id: int | None = None, member_id: int | None = None) -> dict[str, Entry]:
-    """Each outside extension's newest version (by version, then by when it came): a workspace's, or
-    those of every workspace a member is in."""
+def _whose(workspace_id: int | None, member_id: int | None) -> tuple[str, int | None]:
     if workspace_id is not None:
-        cond, arg = "workspace_id = ?", workspace_id
-    else:
-        cond, arg = "workspace_id IN (SELECT workspace_id FROM workspace_members WHERE member_id = ?)", member_id
+        return "workspace_id = ?", workspace_id
+    return "workspace_id IN (SELECT workspace_id FROM workspace_members WHERE member_id = ?)", member_id
+
+
+def catalogue(conn, *, workspace_id: int | None = None, member_id: int | None = None,
+              only: tuple[str, str] | None = None) -> dict[str, Entry]:
+    """Each outside extension's newest version (by version, then by when it came): a workspace's, or
+    those of every workspace a member is in. `only` (id, version): that version, for a pin."""
+    cond, arg = _whose(workspace_id, member_id)
+    args = (arg,)
+    if only is not None:
+        cond, args = f"{cond} AND ext = ? AND version = ?", (arg, *only)
     out: dict[str, Entry] = {}
     best: dict[str, tuple] = {}
     for r in conn.execute(f"""SELECT id, workspace_id, ext, repo, tag, commit_sha, version, sha256, manifest,
-                                     created_at FROM extension_releases WHERE {cond}""", (arg,)):
+                                     created_at FROM extension_releases WHERE {cond}""", args):
         key = (_version_key(r["version"]), r["created_at"])
         if r["ext"] in best and best[r["ext"]] >= key:
             continue
@@ -288,6 +320,16 @@ def catalogue(conn, *, workspace_id: int | None = None, member_id: int | None = 
             "repo": r["repo"], "tag": r["tag"], "commit": r["commit_sha"], "sha256": r["sha256"],
             "added_at": r["created_at"]})
     return out
+
+
+def versions(conn, *, workspace_id: int | None = None, member_id: int | None = None) -> dict[str, list[str]]:
+    """Every version kept of each outside extension, newest first: what a pin like `rota>=0.4,<1` is
+    picked from (thread 2255 [3342]: versions as uv has them)."""
+    cond, arg = _whose(workspace_id, member_id)
+    out: dict[str, set[str]] = {}
+    for r in conn.execute(f"SELECT DISTINCT ext, version FROM extension_releases WHERE {cond}", (arg,)):
+        out.setdefault(r["ext"], set()).add(r["version"])
+    return {e: sorted(vs, key=_version_key, reverse=True) for e, vs in out.items()}
 
 
 def package(conn, entry: Entry) -> bytes:

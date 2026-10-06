@@ -314,7 +314,7 @@ def test_node_upgrade_leaves_local_and_development_copies(cli_node, tmp_path, ca
         cli.main(["node", "upgrade", "karpathy"])       # one by name: it says why it can't, and fails
     with pytest.raises(SystemExit):
         cli.main(["node", "upgrade", "blender"])        # not installed here
-    assert "blender isn't installed here: pointman node add blender" in capsys.readouterr().out
+    assert "blender isn't installed here: pointman add blender" in capsys.readouterr().out
 
 
 def test_node_upgrade_tries_a_version_that_failed_again(cli_node, tmp_path, capsys):

@@ -121,7 +121,7 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | | `scopes`, `instructions` | no | The OAuth scopes to ask for; what sessions are told about it if the server says nothing |
 | `sessions` | `env` | for runs' hooks | The environment variables it may set on the agent runs its node starts (`CLAUDE_CODE_OAUTH_TOKEN`); the node drops any other, and never sets `MB_*`, `PATH` or `HOME` from one. With it, the node asks the extension before each run (`session.prepare`) and tells it how the run ended (`session.ended`). Rota picks each run's Claude account this way (thread 2255, MB-39) |
 | | `clients` | no | Whose runs it hears about: any of `claude` (the default), `codex`, `gemini` |
-| `credentials[]` | `id`, `title`, `item` | for what it needs from a person | A form the apps draw (MB-154): `help` (where to get the value), `item` (the vault item it's stored as: `rota.{label}` asks for a label too; `permissions.secrets` must cover it), `value` (a regular expression a pasted value must match), `placeholder`, `needed` (default 1). The node reports each form with how many items this machine holds (`have`), and health asks for one (a `credential` part, needing `auth`) until there are `needed`. The apps offer `/<id> add` and an Add button on that part; `mb node add` says what's needed. `sign_in = true`: the extension can sign the person in itself (MB-216), so the apps offer **Sign in** too: core queues `credential.sign_in` for the machine, the extension's `credentials.sign_in` gives a link the person opens anywhere, the code that page shows goes back through core (kept in memory, given to the node once) as `credential.code`, the extension's `credentials.code` turns it into the value, and the node seals that to every machine core names and stores it as the form's item (agent/sign_in.py). Rota does it with `claude setup-token` |
+| `credentials[]` | `id`, `title`, `item` | for what it needs from a person | A form the apps draw (MB-154): `help` (where to get the value), `item` (the vault item it's stored as: `rota.{label}` asks for a label too; `permissions.secrets` must cover it), `value` (a regular expression a pasted value must match), `placeholder`, `needed` (default 1). The node reports each form with how many items this machine holds (`have`), and health asks for one (a `credential` part, needing `auth`) until there are `needed`. The apps offer `/<id> add` and an Add button on that part; `pointman add` says what's needed. `sign_in = true`: the extension can sign the person in itself (MB-216), so the apps offer **Sign in** too: core queues `credential.sign_in` for the machine, the extension's `credentials.sign_in` gives a link the person opens anywhere, the code that page shows goes back through core (kept in memory, given to the node once) as `credential.code`, the extension's `credentials.code` turns it into the value, and the node seals that to every machine core names and stores it as the form's item (agent/sign_in.py). Rota does it with `claude setup-token` |
 | `links[]` | `kind`, `match`, `show` | yes | How a link to the service shows in a post: a pill with the parts in `show`, in that order (James, thread 868 [1948]). `kind` is the service's name for it (`pull`), `match` what such a link looks like (`https://github.com/{owner}/{repo}/pull/{number}`). Parts: `state` (an icon, as the service draws it), `number`, `sha`, `title`, `checks` (CI: passing, failing, in progress), `lines` (+added −removed), `repo`. As with outputs, a new part is a change to the apps; an app skips a part it doesn't know |
 
 ### Outputs: the viewing half is data
@@ -259,9 +259,9 @@ tag is that version (`v0.6.0` or `0.6.0`) in a repo named `mb-<id>`, on an accou
 installed the GitHub App on. Core takes the release event, fetches the tag's files through the App,
 checks them and packs them, and that version becomes the workspace's latest
 ([extension_releases.py](../../src/messageboard/server/extension_releases.py)). Machines move to it
-with `pointman node upgrade`, and health shows them behind until they do. The first time, an
-owner adds the repo: `pointman core ext add pointman-ai/mb-rota` (its newest release). Drafts
-and prereleases are left out.
+with `pointman upgrade`, and health shows them behind until they do. The first time, an owner
+adds it: `pointman add rota` finds the `mb-rota` repo (its newest release, or the one `rota==0.3.0`
+names). Drafts and prereleases are left out.
 
 ## On the Python node today
 
@@ -281,8 +281,8 @@ until the Rust node takes extensions over
   (`thread_id`). Frames under the dailies folder land on the same asset as the dailies would, so a
   re-render is a new version. A resumable command whose extension restarts goes back in the queue
   and carries on from its checkpoint. The heartbeat carries each extension's state and events.
-- **Installing it:** `pointman node add resolve`, core's package ([cli.md](cli.md#mb-node-add-upgrade-list));
-  `pointman node upgrade resolve` for a newer one. For development, link a checkout in as a
+- **Installing it:** `pointman add resolve`, core's package ([cli.md](cli.md#pointman-add-upgrade-remove));
+  `pointman upgrade resolve` for a newer one. For development, link a checkout in as a
   development copy, `ln -s ~/src/message-board/extensions/resolve ~/.local/share/message-board/extensions/resolve`
   (`extensions_dir` in `agent.toml` moves the folder).
 - **Its log and state:** `~/Library/Application Support/message-board/agent/extensions/resolve/`
@@ -381,8 +381,10 @@ shipwright's part; what it needs from the manifest:
   kept once, so a moved tag can't change what a version is. Each workspace sees only its own:
   `GET /v1/extensions` lists them with their `source` (repo, tag, commit, sha256), and health's
   `latest` is their newest version. Owners and admins add one with
-  `POST /v1/workspaces/{ws}/extensions {repo, tag?}` (`pointman core ext add`) and take one out with
-  `DELETE …/extensions/{id}`.
+  `POST /v1/workspaces/{ws}/extensions {repo, tag?}` (`pointman add`; `repo` may be only the id, for
+  its `mb-<id>` repo on any of the workspace's accounts) and take one out with `DELETE
+  …/extensions/{id}`. Every version stays: `GET /v1/extensions/{id}/versions` lists them, newest
+  first, and `?version=` on the package gives one, for a node kept to a range (`rota==0.3.0`).
 - **Signing comes with third-party extensions:** the catalogue entry will carry an Ed25519
   signature over the hash, made by a release key, and the node checks it too. Who holds that key
   is James's call. Until then, core takes only the repos of the GitHub accounts in
@@ -391,10 +393,10 @@ shipwright's part; what it needs from the manifest:
 - **Installed** under the node's extensions folder, `<id>/<version>/`, unpacked with tar's `data`
   filter (no paths outside it, no links out, no devices). A development copy linked at `<id>/` (with
   its own `extension.toml`) wins over installed versions.
-- **Installing and upgrading from the machine** is `pointman node add <id>` and `pointman node
-  upgrade [<id>]` (MB-230, [cli.md](cli.md#mb-node-add-upgrade-list)): core's package only, fetched,
-  checked and unpacked the same way as from the apps (`from_core` in agent/extensions.py). A folder
-  or `owner/repo` is for development.
+- **Installing and upgrading from the machine** is `pointman add <id>` and `pointman upgrade
+  [<id>]` (MB-230, [cli.md](cli.md#pointman-add-upgrade-remove)), with versions as uv's
+  (`rota==0.3.0`, `'rota>=0.4,<1'`): core's package only, fetched, checked and unpacked the same way
+  as from the apps (`from_core` in agent/extensions.py). A folder is for development.
 - **A new version is unpacked beside the old**, and the running node moves to it within 10 s
   (`NodeExtensions.follow`): it starts the new one, and stops the old one only once the new one is
   running. One that exits, or doesn't answer `initialize` within 30 s, is stopped; the old one goes

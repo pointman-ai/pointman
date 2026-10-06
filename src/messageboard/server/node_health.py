@@ -5,7 +5,7 @@ runs, what needs doing, and doing it, from the CLI (`mb health`) and the apps.
   job (core's "check now"): the node itself,
   the coding clients, extensions, MCP servers, and what an extension knows of its own (its `parent`,
   like the swap extension's accounts). A part is {id, kind, parent, name, version, latest, state,
-  needs, why, for}. Ids are `node`, `client/claude`, `extension/blender`, `mcp/<name>` (user scope) or
+  needs, why, for, want}; `want` is the versions an extension is kept to (`pointman add rota==0.3.0`). Ids are `node`, `client/claude`, `extension/blender`, `mcp/<name>` (user scope) or
   `mcp/<name>@<folder>` (a project's), and `extension/swap/<id>` under parent `extension/swap`. state
   is ok, failing, stopped or unknown; `needs` is any of update, auth, restart, with `why` in a line;
   `for` is the person an `auth` is theirs to do. Each report replaces that node's last.
@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import re
 
+from ..extensions.manifest import ManifestError, in_range
 from . import audit, board, db
 
 ACTIONS = ("update", "auth", "restart")
@@ -30,7 +31,7 @@ COMMIT = re.compile(r"^[0-9a-f]{7,40}$")
 STALE_SECONDS = 3 * 3600      # nodes check hourly: a report older than this is out of date
 MAX_PARTS = 500
 FIELDS = {"id": 200, "kind": 32, "parent": 200, "name": 200, "version": 100, "latest": 100, "state": 32,
-          "why": 300, "for": 64}
+          "why": 300, "for": 64, "want": 64}
 
 
 class HealthError(ValueError):
@@ -85,20 +86,24 @@ def newer(latest: str, version: str) -> bool:
     return latest != version if a is None or b is None else a > b
 
 
-def _with_core(parts: list[dict], catalogue: dict[str, str]) -> list[dict]:
+def _with_core(parts: list[dict], catalogue: dict[str, str], versions: dict[str, list[str]] | None = None) -> list[dict]:
     """Core's own `latest` for the node's extensions, and an update needed when one is behind.
-    `catalogue`: extension id → version. The node part is the node's own call: core sends the commit it
-    runs in its reply to the report, and only the node's checkout can tell whether that's ahead of it or
-    behind (`git merge-base --is-ancestor`; patchbay and shipwright, thread 2484 [2620], [2657])."""
+    `catalogue`: extension id → version; `versions`: id → every version, newest first, so one kept to
+    a range (its `want`) has the newest in it as its latest. The node part is the node's own call: core
+    sends the commit it runs in its reply to the report, and only the node's checkout can tell whether
+    that's ahead of it or behind (`git merge-base --is-ancestor`; patchbay and shipwright, thread 2484
+    [2620], [2657])."""
     out = []
     for p in parts:
         p = dict(p)
         ext = p["id"][len("extension/"):] if p["kind"] == "extension" and p["id"].startswith("extension/") else None
         key = ext if ext and "/" not in ext else None
         if key in catalogue and catalogue[key]:
-            p["latest"] = catalogue[key]
+            # one kept to a range (`want`, as `pointman add rota==0.3.0` sets): the newest in it
+            p["latest"] = _newest_in(p["want"], (versions or {}).get(key) or [catalogue[key]]) \
+                if p.get("want") else catalogue[key]
             have = p.get("version") or ""
-            behind = newer(p["latest"], have)
+            behind = bool(p["latest"]) and newer(p["latest"], have)
             if have and behind and "update" not in p["needs"]:
                 p["needs"] = [*p["needs"], "update"]
                 p.setdefault("why", f"{p['version']} → {p['latest']}")
@@ -106,8 +111,16 @@ def _with_core(parts: list[dict], catalogue: dict[str, str]) -> list[dict]:
     return out
 
 
+def _newest_in(want: str, versions: list[str]) -> str | None:
+    """The newest of `versions` (newest first) within a range like >=0.4,<1; None if none is."""
+    try:
+        return next((v for v in versions if in_range(v, want)), None)
+    except (ManifestError, ValueError):
+        return versions[0] if versions else None
+
+
 def nodes(conn, workspace_id: int, catalogue: dict[str, str], *, machine: str | None = None,
-          everything: bool = False) -> list[dict]:
+          everything: bool = False, versions: dict[str, list[str]] | None = None) -> list[dict]:
     """Each node's health: {machine, reported_at, stale, parts}. Without `everything`, only the parts
     that need something, or that failed."""
     rows = conn.execute(f"""SELECT machine, parts, reported_at FROM node_health WHERE workspace_id = ?
@@ -115,7 +128,7 @@ def nodes(conn, workspace_id: int, catalogue: dict[str, str], *, machine: str | 
                         (workspace_id, machine) if machine else (workspace_id,)).fetchall()
     out = []
     for r in rows:
-        parts = _with_core(json.loads(r["parts"]), catalogue)
+        parts = _with_core(json.loads(r["parts"]), catalogue, versions)
         if not everything:
             parts = [p for p in parts if p["needs"] or p.get("state") == "failing"]
         out.append({"machine": r["machine"], "reported_at": r["reported_at"],
@@ -123,14 +136,15 @@ def nodes(conn, workspace_id: int, catalogue: dict[str, str], *, machine: str | 
     return out
 
 
-def fix(conn, workspace_id: int, principal, role: str, items: list[dict], catalogue: dict[str, str]) -> list[dict]:
+def fix(conn, workspace_id: int, principal, role: str, items: list[dict], catalogue: dict[str, str],
+        versions: dict[str, list[str]] | None = None) -> list[dict]:
     """One job per {machine, part, action}, inside the caller's transaction. Refuses the lot if any
     can't be done (unknown part, an action it doesn't need, or not this person's to do)."""
     if not items or len(items) > 100:
         raise HealthError("items: 1 to 100 fixes")
     me = board.member(conn, principal.member_id)["handle"]
     known = {n["machine"]: {p["id"]: p for p in n["parts"]}
-             for n in nodes(conn, workspace_id, catalogue, everything=True)}
+             for n in nodes(conn, workspace_id, catalogue, everything=True, versions=versions)}
     jobs, t = [], db.now()
     for it in items:
         machine, pid, action = it.get("machine"), it.get("part"), it.get("action")

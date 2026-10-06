@@ -29,8 +29,8 @@ from pathlib import Path
 from PIL import Image
 
 from ..env import env
-from ..extensions.host import ExtensionError, ExtensionHost, Output, find
-from ..extensions.manifest import VERSION, Manifest, load
+from ..extensions.host import ExtensionError, ExtensionHost, Output, find, versions
+from ..extensions.manifest import VERSION, Manifest, ManifestError, in_range, load
 from . import media, pages, sequences, vault
 from .client import ServerError
 from .config import AgentConfig
@@ -152,25 +152,30 @@ class NotInCatalogue(ExtensionError):
     """Core has no package for it (a 404): it isn't in core's catalogue, or not for this caller."""
 
 
-def from_core(http, ext_id: str, extensions_dir: str | Path, state_dir: Path) -> tuple[Manifest, Path]:
-    """The one way an extension is installed or upgraded on a node (MB-230): core's package, fetched
-    with the node's token (`http`, an httpx client on core), its hash checked, and unpacked into
-    <extensions_dir>/<id>/<version>, beside any version already there, which goes on running until the
-    node has started this one (NodeExtensions.follow). Used by `pointman node add|upgrade` and the apps'
-    install. Nothing is allowed or turned on here. A version that didn't start here before is tried
-    again: installing it is asking for that."""
+def from_core(http, ext_id: str, extensions_dir: str | Path, state_dir: Path,
+              version: str | None = None) -> tuple[Manifest, Path]:
+    """The one way an extension is installed or upgraded on a node (MB-230): core's package (its newest,
+    or `version`), fetched with the node's token (`http`, an httpx client on core), its hash checked, and
+    unpacked into <extensions_dir>/<id>/<version>, beside any version already there, which goes on
+    running until the node has started this one (NodeExtensions.follow). Used by `pointman add|upgrade`
+    and the apps' install. Nothing is allowed or turned on here. A version that didn't start here before
+    is tried again: installing it is asking for that."""
     if not re.fullmatch(EXT_ID, ext_id):
         raise ExtensionError(f"no extension {ext_id!r}")
-    r = http.get(f"/v1/extensions/{ext_id}/package", timeout=120)
+    if version is not None and not re.fullmatch(VERSION, version):
+        raise ExtensionError(f"{version!r} isn't a version")
+    r = http.get(f"/v1/extensions/{ext_id}/package" + (f"?version={version}" if version else ""), timeout=120)
     if r.status_code == 404:
-        raise NotInCatalogue(f"{ext_id} isn't in core's catalogue")
+        raise NotInCatalogue(f"{ext_id}{' ' + version if version else ''} isn't in core's catalogue")
     if r.status_code != 200:
         raise ExtensionError(f"core didn't give the package: {r.status_code} {r.text[:200]}")
     if hashlib.sha256(r.content).hexdigest() != r.headers.get("x-mb-sha256"):
         raise ExtensionError("the package doesn't match its hash; not installed")
-    version = r.headers.get("x-mb-version") or ""
+    asked, version = version, r.headers.get("x-mb-version") or ""
     if not re.fullmatch(VERSION, version):          # it names a folder: never a path
         raise ExtensionError(f"core gave a version that isn't one: {version!r}")
+    if asked and version != asked:
+        raise ExtensionError(f"core gave {ext_id} {version}, not {asked}")
     base = Path(extensions_dir).expanduser() / ext_id
     dest, tmp = base / version, base / f".{version}.partial"
     shutil.rmtree(tmp, ignore_errors=True)
@@ -190,6 +195,71 @@ def from_core(http, ext_id: str, extensions_dir: str | Path, state_dir: Path) ->
     tmp.rename(dest)
     _clear_failed(state_dir, ext_id, version)
     return got, dest
+
+
+# ---------------------------------------------------------------- the versions each is kept to (uv's)
+
+def requirements(state_dir: Path) -> dict[str, str]:
+    """The versions each extension is kept to here, as `pointman add rota==0.3.0` (or `rota>=0.4,<1`)
+    set them, like uv tool's receipts (James, thread 2255 [3342]): {id: range}. One without takes core's
+    newest. `upgrade` moves within the range; `add` again with another replaces it."""
+    try:
+        got = json.loads((Path(state_dir) / "extensions" / "requirements.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in got.items() if isinstance(v, str) and v} if isinstance(got, dict) else {}
+
+
+def set_requirement(state_dir: Path, ext_id: str, want: str | None) -> None:
+    """Keep an extension to a range from now on (None or "": any version, the newest)."""
+    if want:
+        in_range("0.0.0", want)                       # ManifestError when it isn't a range
+    got = {k: v for k, v in requirements(state_dir).items() if k != ext_id}
+    if want:
+        got[ext_id] = want
+    path = Path(state_dir) / "extensions" / "requirements.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(got, sort_keys=True), encoding="utf-8")
+    tmp.replace(path)
+
+
+def outside(extensions_dir: str | Path, state_dir: Path, ext_id: str) -> dict[str, str]:
+    """The versions installed here that the node doesn't run: those that didn't start (MB-230), and
+    those outside its range, each with why: `find`'s skip."""
+    skip = dict(failed_versions(state_dir).get(ext_id) or {})
+    want = requirements(state_dir).get(ext_id)
+    if want:
+        for v in versions(Path(extensions_dir), ext_id):
+            if v not in skip and not _in(v, want):
+                skip[v] = f"outside {want}"
+    return skip
+
+
+def _in(version: str, want: str) -> bool:
+    try:
+        return in_range(version, want)
+    except (ManifestError, ValueError):
+        return True
+
+
+def resolve(http, ext_id: str, want: str | None) -> str | None:
+    """The version to fetch for a range: the newest core has in it (GET …/versions), or None for core's
+    newest when there's no range. NotInCatalogue when core has none of it, ExtensionError when none of
+    its versions is in the range."""
+    if not want:
+        return None
+    in_range("0.0.0", want)                           # ManifestError when it isn't a range
+    r = http.get(f"/v1/extensions/{ext_id}/versions", timeout=30)
+    if r.status_code == 404:
+        raise NotInCatalogue(f"{ext_id} isn't in core's catalogue")
+    if r.status_code != 200:
+        raise ExtensionError(f"core didn't say {ext_id}'s versions: {r.status_code} {r.text[:200]}")
+    have = [v for v in r.json().get("versions") or [] if isinstance(v, str) and re.fullmatch(VERSION, v)]
+    pick = next((v for v in have if _in(v, want)), None)
+    if pick is None:
+        raise ExtensionError(f"core has no {ext_id} {want}: it has {', '.join(have) or 'none'}")
+    return pick
 
 
 def when_it_runs(got: Manifest, *, upgrade: bool = False) -> str:
@@ -274,25 +344,27 @@ def remove_local(ext_id: str, cfg: AgentConfig, state_dir: Path) -> str:
 
 def installed_list(cfg: AgentConfig, state_dir: Path) -> list[dict]:
     """`pointman node list`: what's in the extensions folder, each {id, version, kind, on, allowed, dev,
-    failed}; kind is behavior, mcp, process or service. `version` is the one the node runs: the newest
-    that didn't fail to start here, or the development copy (`dev`); `failed` is {version: why} for
-    those it gave up on."""
+    failed, want}; kind is behavior, mcp, process or service. `version` is the one the node runs: the
+    newest within its range (`want`) that didn't fail to start here, or the development copy (`dev`);
+    `failed` is {version: why} for those it gave up on."""
     base = Path(cfg.extensions_dir).expanduser()
     on, ok, failed, out = set(wanted(cfg, state_dir)), set(allowed()), failed_versions(state_dir), []
+    want = requirements(state_dir)
     for d in sorted(base.glob("*")) if base.is_dir() else []:
         if not d.is_dir() or d.name.startswith("."):
             continue
         dev, bad = (d / "extension.toml").exists(), failed.get(d.name) or {}
         try:
-            m = load(find(base, d.name, skip=bad))
+            m = load(find(base, d.name, skip=outside(base, state_dir, d.name)))
         except Exception:  # noqa: BLE001 - a broken copy is listed, not fatal
             out.append({"id": d.name, "version": "?", "kind": "broken", "on": False, "allowed": d.name in ok,
-                        "dev": dev, "failed": bad})
+                        "dev": dev, "failed": bad, "want": want.get(d.name)})
             continue
         kind = "behavior" if m.behavior is not None else "mcp" if m.mcp is not None else \
             "process" if m.run is not None else "service"
         out.append({"id": m.extension.id, "version": m.extension.version, "kind": kind,
-                    "on": m.extension.id in on, "allowed": m.extension.id in ok, "dev": dev, "failed": bad})
+                    "on": m.extension.id in on, "allowed": m.extension.id in ok, "dev": dev, "failed": bad,
+                    "want": want.get(m.extension.id)})
     return out
 
 
@@ -397,8 +469,9 @@ class NodeExtensions:
             self._add(ext_id)
 
     def _root(self, ext_id: str) -> Path:
-        """The folder it runs from: the newest installed version that hasn't failed to start here."""
-        return find(Path(self.cfg.extensions_dir), ext_id, skip=failed_versions(self.state_dir).get(ext_id) or {})
+        """The folder it runs from: the newest installed version within its range that hasn't failed to
+        start here."""
+        return find(Path(self.cfg.extensions_dir), ext_id, skip=outside(self.cfg.extensions_dir, self.state_dir, ext_id))
 
     def _make(self, ext_id: str) -> ExtensionHost | None:
         try:
@@ -627,23 +700,29 @@ class NodeExtensions:
                 _turn(self.state_dir, ext_id, False)
                 self._finish(req, "done", f"{ext_id} is off on {self.cfg.name}")
                 return
-            message = self.install(ext_id, str(params.get("version") or ""))
+            message = self.install(ext_id, str(params.get("version") or ""), want=params.get("want"))
             self._finish(req, "done", message)
         except Exception as e:  # noqa: BLE001 - say why on the request
             log.exception("extension request %s failed", req.get("id"))
             self._finish(req, "failed", str(e))
 
-    def install(self, ext_id: str, version: str) -> str:
-        """The apps' install (extension.install): core's package, fetched, checked and unpacked as
-        `pointman node add` does (from_core), turned on and started. A version already running goes on
-        until the new one is running, and stays if it doesn't start."""
+    def install(self, ext_id: str, version: str, want: str | None = None) -> str:
+        """The apps' install (extension.install), `pointman add --node` and health's update: core's
+        package, fetched, checked and unpacked as `pointman add` does (from_core), turned on and started.
+        It's the newest within `want` (`pointman add rota==0.3.0 --node`), which this node keeps to from
+        then on, or else within the range it kept to before. A version already running goes on until the
+        new one is running, and stays if it doesn't start."""
         if not re.fullmatch(EXT_ID, ext_id):
             raise ExtensionError(f"no extension {ext_id!r}")
         # the node has the last word: whatever core or an owner's token asks, nothing is fetched or
         # run unless this machine's own allowlist names it
         if ext_id not in allowed():
             raise ExtensionError(f"not allowed on this machine: add {ext_id} to extensions in {allow_file()}")
-        got, dest = from_core(self.client.http, ext_id, self.cfg.extensions_dir, self.state_dir)
+        if want is None:
+            want = requirements(self.state_dir).get(ext_id)
+        pick = resolve(self.client.http, ext_id, want)
+        got, dest = from_core(self.client.http, ext_id, self.cfg.extensions_dir, self.state_dir, pick)
+        set_requirement(self.state_dir, ext_id, want)
         _turn(self.state_dir, ext_id, True)
         name, version = got.extension.name, got.extension.version
         if (dest.parent / "extension.toml").exists():

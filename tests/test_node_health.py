@@ -205,3 +205,23 @@ def test_core_serves_pointman_for_each_platform(env, tmp_path, monkeypatch):  # 
     assert r.status_code == 404 and "it has: aarch64-macos, x86_64-linux" in r.text
     assert c.get("/v1/node/binary/..%2F..%2Fetc%2Fpasswd", headers=mac).status_code == 404
     assert c.get("/v1/node/binary/x86_64-linux", headers=james).status_code == 403   # nodes only
+
+
+def test_an_extension_kept_to_a_range_is_behind_only_within_it():
+    """`pointman add rota==0.6.0` (thread 2255 [3342]): the node reports the range as `want`, and core's
+    latest for it is the newest version in that range, so a pinned extension isn't outdated forever."""
+    from messageboard.server.node_health import _with_core
+
+    every = {"rota": ["0.7.0", "0.6.0", "0.5.0"]}
+    parts = [{"id": "extension/rota", "kind": "extension", "version": "0.5.0", "needs": [], "want": "<0.7"},
+             {"id": "extension/kept", "kind": "extension", "version": "0.6.0", "needs": [], "want": "==0.6.0"},
+             {"id": "extension/none", "kind": "extension", "version": "0.6.0", "needs": [], "want": ">=0.9"}]
+    cat = {"rota": "0.7.0", "kept": "0.7.0", "none": "0.7.0"}
+    out = {p["id"]: p for p in _with_core(parts, cat, {**every, "kept": every["rota"], "none": every["rota"]})}
+    assert (out["extension/rota"]["latest"], out["extension/rota"]["needs"]) == ("0.6.0", ["update"])
+    assert out["extension/rota"]["why"] == "0.5.0 → 0.6.0"
+    assert (out["extension/kept"]["latest"], out["extension/kept"]["needs"]) == ("0.6.0", [])
+    assert (out["extension/none"]["latest"], out["extension/none"]["needs"]) == (None, [])
+    # without a range, the catalogue's newest, as before
+    free = _with_core([{**parts[0], "want": None}], cat, every)[0]
+    assert (free["latest"], free["needs"]) == ("0.7.0", ["update"])
