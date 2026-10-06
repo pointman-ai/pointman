@@ -322,3 +322,28 @@ def test_v1_uploads_to_the_bucket_are_staged_and_checked(s3_http):
     assert web.post(f"/v1/workspaces/ws_1/uploads/{up['id']}/complete", headers=james).json()["done"]
     got = s3.get_object(Bucket="direct-test", Key=f"blobs/{sha2[:2]}/{sha2}")
     assert got["Body"].read() == data2 and got["ContentType"] == "video/mp4"
+
+
+def test_backup_copies_cores_dumps_off_the_server(s3_env, tmp_path, capsys):
+    """gtm, thread 2850 [3523]: on Postgres the dumps stayed on the box. `backup` copies each one the
+    bucket hasn't got, keeps the newest --keep there, and fails when there's nothing to copy."""
+    from messageboard import cli
+
+    client, agent, viewer, app = s3_env
+    data, dumps = app.state.data_dir, tmp_path / "backups"
+    dumps.mkdir()
+    s3 = boto3.client("s3", region_name="us-east-1")
+    with pytest.raises(SystemExit, match="no dumps"):
+        cli.main(["backup", "--data", str(data), "--dumps", str(dumps)])
+    for hour in ("03", "09", "15"):
+        (dumps / f"mb-2026-10-06T{hour}.dump").write_bytes(b"PGDMP" + hour.encode())
+    (dumps / ".mb-2026-10-06T21.dump.part").write_bytes(b"PGDMP half")          # still being written
+    cli.main(["backup", "--data", str(data), "--dumps", str(dumps), "--keep", "2"])
+    # the newest two: the oldest would only be pruned again
+    assert capsys.readouterr().out.startswith("copied 2 dump(s) to the bucket (newest mb-2026-10-06T15.dump")
+    keys = sorted(o["Key"] for o in s3.list_objects_v2(Bucket="dailies-test", Prefix="backups/")["Contents"])
+    assert [k for k in keys if k.startswith("backups/mb-")] == ["backups/mb-2026-10-06T09.dump",
+                                                               "backups/mb-2026-10-06T15.dump"]
+    assert s3.get_object(Bucket="dailies-test", Key="backups/mb-2026-10-06T15.dump")["Body"].read() == b"PGDMP15"
+    cli.main(["backup", "--data", str(data), "--dumps", str(dumps), "--keep", "2"])        # nothing new
+    assert capsys.readouterr().out.startswith("copied 0 dump(s)")

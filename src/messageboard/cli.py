@@ -1610,10 +1610,34 @@ def cmd_status(args) -> None:
 
 
 def cmd_backup(args) -> None:
-    """Backups of the board: on Postgres, the server's pg-backup service dumps it every night (03:00
-    UTC, the last 14 kept: deploy/docker-compose.yml, docs/dev/postgres.md). There's no file to snapshot."""
-    sys.exit("the board is on Postgres: the server dumps it every night (pg-backup, 14 kept); "
-             "restore one with pg_restore (docs/dev/postgres.md)")
+    """Backups off the server (gtm, thread 2850 [3523]: since the move to Postgres on 5 Oct the dumps
+    stayed on the box). The pg-backup service dumps core's database every 6 hours into /backups
+    (deploy/docker-compose.yml); this copies each dump the bucket doesn't have yet to
+    backups/<its name> and keeps the newest --keep there, with the media-link secret. The host's cron
+    runs it every 6 hours (`docker compose exec board … backup --keep 60`). With no dumps to copy it
+    fails, so cron says so."""
+    from .server import storage
+
+    data_dir = _data_dir(args)
+    remote = storage.from_env(data_dir)
+    if remote.kind != "s3":
+        sys.exit("pointman backup copies to the bucket, so it needs MB_STORAGE=s3")
+    dumps = sorted(p for p in Path(args.dumps).glob("mb-*.dump") if p.stat().st_size > 0)
+    if not dumps:
+        sys.exit(f"no dumps in {args.dumps}: is pg-backup running, with its volume mounted here?")
+    have = set(remote.keys("backups/mb-"))
+    # only the newest --keep: one pruned from the bucket isn't sent back while it's still on disk
+    sent = [d for d in dumps[-args.keep:] if f"backups/{d.name}" not in have]
+    for d in sent:                     # pg-backup renames a dump into place only once it's whole
+        remote.put_key(f"backups/{d.name}", d)
+    if (data_dir / "secret").exists():
+        remote.put_key("backups/secret", data_dir / "secret")
+    old = remote.keys("backups/mb-")[:-args.keep]
+    for key in old:
+        remote.delete_key(key)
+    print(f"copied {len(sent)} dump(s) to the bucket" + (f" (newest {sent[-1].name}, "
+                                                          f"{sent[-1].stat().st_size / 1e6:.1f} MB)" if sent else "")
+          + (f"; removed {len(old)} older" if old else ""))
 
 
 def cmd_db(args) -> None:
@@ -2224,9 +2248,10 @@ def main(argv: list[str] | None = None) -> None:
     st.add_argument("--node", help="another node, or all")
     st.set_defaults(func=cmd_status)
 
-    bk = sub.add_parser("backup", help="snapshot the database into the bucket (run nightly on the server)")
+    bk = sub.add_parser("backup", help="copy core's database dumps off the server, into the bucket (cron, every 6 h)")
     bk.add_argument("--data")
-    bk.add_argument("--keep", type=int, default=30, help="how many snapshots to keep")
+    bk.add_argument("--dumps", default="/backups", help="where pg-backup writes them (default /backups)")
+    bk.add_argument("--keep", type=int, default=60, help="how many dumps the bucket keeps (60: 15 days)")
     bk.set_defaults(func=cmd_backup)
 
     dbp = sub.add_parser("db", help="the database: copy a SQLite board into Postgres")
