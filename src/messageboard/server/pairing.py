@@ -42,11 +42,38 @@ def is_device(conn, token_id: int | None) -> bool:
     return row is not None and row["paired_at"] is not None
 
 
-def mark_device(conn, name: str) -> int:
-    """Where core runs (`pointman token device`), never over the API: a person's app tokens called `name`
-    are devices from now on. The first device starts the chain; it pairs the others."""
-    return conn.execute("UPDATE tokens SET paired_at = ? WHERE name = ? AND kind = 'app' AND paired_at IS NULL",
-                        (db.now(), name)).rowcount
+class Ambiguous(PairingError):
+    """More than one app token answers to that name: pick one by its id."""
+
+    def __init__(self, name: str, matches: list[dict]):
+        super().__init__(f"{len(matches)} app tokens are called {name!r}: pick one by its id")
+        self.matches = matches
+
+
+def candidates(conn, which: str) -> list[dict]:
+    """The person's app tokens `which` names (an id, `app_12`, or a name), with what tells them apart:
+    who, when made, when last used, whether pairing made it (its audit says so) and whether it's a device."""
+    n = which.removeprefix("app_")
+    where, arg = ("t.id = ?", int(n)) if n.isascii() and n.isdigit() else ("t.name = ?", which)
+    return [dict(r) for r in conn.execute(
+        f"""SELECT t.id, t.name, m.handle, t.created_at, t.last_used, t.paired_at,
+                   EXISTS (SELECT 1 FROM audit a WHERE a.action = 'app.paired' AND a.target = 'app_' || t.id) AS paired
+            FROM tokens t LEFT JOIN members m ON m.id = t.member_id
+            WHERE {where} AND t.kind = 'app' ORDER BY t.id""", (arg,))]
+
+
+def mark_device(conn, which: str) -> dict:
+    """Where core runs (`pointman token device`), never over the API: the app token `which` names (its id,
+    or a name only it has) is a device's from now on. The first device starts the chain and pairs the
+    others, so it's the root of trust: a name two tokens share is refused (anyone with a person's token
+    can make one called "James's iPhone"), with each to pick from by id."""
+    matches = candidates(conn, which)
+    if not matches:
+        raise PairingError(f"no app token is {which!r} (`pointman token list` shows them)")
+    if len(matches) > 1:
+        raise Ambiguous(which, matches)
+    conn.execute("UPDATE tokens SET paired_at = COALESCE(paired_at, ?) WHERE id = ?", (db.now(), matches[0]["id"]))
+    return matches[0]
 
 
 def new_code(conn, member_id: int, asked_by: int | None, name: str | None) -> tuple[str, float]:

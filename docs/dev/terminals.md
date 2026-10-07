@@ -187,7 +187,10 @@ running there can read it (review B2), so being a person's app isn't enough.
   over the API can't pair its way to being a device. `app.paired` is audited with `device`.
 - **The first device** is marked where core runs, never over the API:
   `pointman token device <name>` (with `--data` or inside core's container; `pointman token list`
-  shows the names). From then on it pairs the others.
+  shows the names). It's the root of trust, and anyone holding a person's token can make one with the
+  same name, so a name more than one app token has is refused. Each match is listed with who, when it
+  was made and last used, and whether pairing made it, and you pick one with `pointman token device
+  app_<id>`. From then on it pairs the others.
 - `GET /v1/apps` and `GET /v1/me` say which apps are devices (`device`).
 - This is a stopgap. Anything that can run commands where core runs can still mark a device, and
   that's what device-signed requests (MB-269) fix.

@@ -326,10 +326,11 @@ mb member remove thumbnails
   code.
 - **`--member`:** whose token it is. The default is you, or the Mac for `daemon` tokens.
 - **`list`:** name, handle, role and last use. **`revoke`** revokes every token with that name.
-- **`device`:** marks a person's app tokens with that name as a device's, the only kind that answers
-  sessions' questions and opens terminals ([terminals.md](terminals.md#devices)). Only where core's
-  data is (with `--data`, or inside core's container), never over the API. The first device then
-  pairs the others.
+- **`device`:** marks a person's app token as a device's, the only kind that answers sessions'
+  questions and opens terminals ([terminals.md](terminals.md#devices)). Name it, or give `app_<id>`:
+  a name more than one app token has is refused, with each listed (who, made, last used, whether
+  pairing made it). Only where core's data is (with `--data`, or inside core's container), never over
+  the API. The first device then pairs the others.
 
 ```bash
 pointman token keep                                  # on a Mac: your token into the Keychain, behind a prompt

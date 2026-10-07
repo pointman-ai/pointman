@@ -542,3 +542,39 @@ def test_a_deleted_card_cant_be_answered(core):
         cx.close()
         assert c.post(f"/v1/workspaces/ws_1/questions/{made['id']}/answer", headers=james,
                       json={"key": "1"}).status_code == 409
+
+
+def test_the_first_device_is_picked_by_id_when_names_repeat(core, capsys):
+    """The first device is the root of trust (shipwright, thread 2800 [4003]): a name two app tokens share
+    is refused, each listed to pick from by its id, since anyone with a person's token can make one called
+    "James's iPhone"."""
+    import argparse
+
+    from messageboard import cli
+
+    phone = make_token(core["data"], "James's iPhone", "member", "human")
+    fake = make_token(core["data"], "James's iPhone", "member", "human")
+    cx = db.connect(core["data"] / "board.db")
+    try:
+        cx.execute("UPDATE tokens SET member_id = (SELECT id FROM members WHERE handle = 'james') "
+                   "WHERE name = 'James''s iPhone'")
+        ids = [r["id"] for r in cx.execute("SELECT id FROM tokens WHERE name = 'James''s iPhone' ORDER BY id")]
+    finally:
+        cx.close()
+    args = argparse.Namespace(action="device", name="James's iPhone", data=str(core["data"]))
+    with pytest.raises(SystemExit) as refused:
+        cli.cmd_token(args)
+    said = str(refused.value)
+    assert "2 app tokens are called" in said and f"app_{ids[0]}" in said and f"app_{ids[1]}" in said
+    assert "made over the API or CLI" in said and "last used never" in said
+    assert rows(core, "SELECT COUNT(*) AS n FROM tokens WHERE paired_at IS NOT NULL AND name = 'James''s iPhone'") \
+        == [{"n": 0}]
+    cli.cmd_token(argparse.Namespace(action="device", name=f"app_{ids[0]}", data=str(core["data"])))
+    assert f"app_{ids[0]}" in capsys.readouterr().out
+    key, _ = sealed_key()
+    with stream(core["c"], core["mac"], NODE):
+        body = {"machine": "studio", "kind": "shell", "cols": 80, "rows": 24, "sealed_key": key}
+        assert core["c"].post("/v1/workspaces/ws_1/terminals", headers=phone, json=body).status_code == 201
+        assert core["c"].post("/v1/workspaces/ws_1/terminals", headers=fake, json=body).status_code == 403
+    with pytest.raises(SystemExit):
+        cli.cmd_token(argparse.Namespace(action="device", name="nobody's", data=str(core["data"])))

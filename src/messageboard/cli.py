@@ -1235,9 +1235,20 @@ def cmd_token(args) -> None:
                              "can't be done over the API")
         from .server import pairing
 
-        n = pairing.mark_device(adm.conn, args.name)
-        print(f"{n} app token(s) named {args.name!r} are devices now: they open terminals and answer sessions' "
-              "questions, and pair other devices")
+        def when(t):
+            return time.strftime("%Y-%m-%d %H:%M", time.localtime(t)) if t else "never"
+
+        try:
+            t = pairing.mark_device(adm.conn, args.name)
+        except pairing.Ambiguous as e:
+            lines = [f"  app_{m['id']:<6} @{m['handle'] or '?':<12} made {when(m['created_at'])}, last used "
+                     f"{when(m['last_used'])}, {'paired from another app' if m['paired'] else 'made over the API or CLI'}"
+                     f"{', a device already' if m['paired_at'] else ''}" for m in e.matches]
+            raise SystemExit(f"{e}, as `pointman token device app_<id>`:\n" + "\n".join(lines)) from None
+        except pairing.PairingError as e:
+            raise SystemExit(str(e)) from None
+        print(f"app_{t['id']} ({t['name']!r}, @{t['handle']}, last used {when(t['last_used'])}) is a device now: it "
+              "opens terminals, answers sessions' questions and pairs other devices")
 
 
 def token_keychain(action: str, read=None) -> None:
@@ -2069,8 +2080,8 @@ def main(argv: list[str] | None = None) -> None:
     t = sub.add_parser("token", help="manage access tokens (run where the server's data is)")
     t.add_argument("action", choices=["create", "list", "revoke", "keep", "forget", "device"],
                    help="keep: your token into this Mac's Keychain, behind a prompt (moves agent.toml's admin_token); "
-                        "forget: out of it; device: mark a person's app token as a device's (for terminals; only "
-                        "where core's data is)")
+                        "forget: out of it; device: mark a person's app token (its name, or app_<id> when names "
+                        "repeat) as a device's, for terminals; only where core's data is")
     t.add_argument("name", nargs="?", default="iphone")
     t.add_argument("--role", choices=["member", "reader", "projects", "daemon", "admin", "viewer", "agent"],
                    default="member", help="reader: a member's token that only reads (GET and HEAD); projects: one that "
