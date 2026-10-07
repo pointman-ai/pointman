@@ -3015,6 +3015,42 @@ final class PushedPageSkyTests: XCTestCase {
     }
 }
 
+/// A file's image zooms and pans where it is (MB-258; James, thread 649 [3729]): the arithmetic
+/// behind PinnedImage, where a pinned note stays on its spot at any zoom.
+final class ImageZoomTests: XCTestCase {
+    private let box = CGSize(width: 1000, height: 600)
+
+    func testItFitsWhole() {
+        XCTAssertEqual(ImageZoom.fitted(aspect: 0.8, in: box), CGSize(width: 480, height: 600))     // tall: the height
+        XCTAssertEqual(ImageZoom.fitted(aspect: 2, in: box), CGSize(width: 1000, height: 500))      // wide: the width
+        XCTAssertEqual(ImageZoom.actualSize(pixels: 2000, fit: CGSize(width: 480, height: 600), backing: 2) ?? 0, 2000 / 960, accuracy: 0.001)
+    }
+
+    func testItStaysOverTheBox() {
+        let fit = ImageZoom.fitted(aspect: 0.8, in: box)
+        XCTAssertEqual(ImageZoom(scale: 0.3, offset: CGSize(width: 50, height: 50)).clamped(fit: fit, box: box), ImageZoom())
+        // at 2× the image is 960×1200: 0 room across a 1000-wide box, 300 up and down
+        let far = ImageZoom(scale: 2, offset: CGSize(width: 400, height: -900)).clamped(fit: fit, box: box)
+        XCTAssertEqual(far.offset, CGSize(width: 0, height: -300))
+        XCTAssertEqual(ImageZoom(scale: 50).clamped(fit: fit, box: box).scale, ImageZoom.most)
+    }
+
+    func testZoomingKeepsWhatsUnderThePointer() throws {
+        let fit = ImageZoom.fitted(aspect: 1.5, in: box)                       // 900×600
+        let pointer = CGPoint(x: 700, y: 200)
+        let before = try XCTUnwrap(ImageZoom().spot(at: pointer, fit: fit, box: box))
+        let zoomed = ImageZoom().zoomed(to: 3, at: CGSize(width: pointer.x - 500, height: pointer.y - 300), fit: fit, box: box)
+        let after = try XCTUnwrap(zoomed.spot(at: pointer, fit: fit, box: box))
+        XCTAssertEqual(after.x, before.x, accuracy: 0.0001)
+        XCTAssertEqual(after.y, before.y, accuracy: 0.0001)
+        // and a pin there is drawn there
+        let drawn = zoomed.place(after, fit: fit, box: box)
+        XCTAssertEqual(drawn.x, pointer.x, accuracy: 0.01)
+        XCTAssertEqual(drawn.y, pointer.y, accuracy: 0.01)
+        XCTAssertNil(ImageZoom().spot(at: CGPoint(x: 10, y: 300), fit: fit, box: box), "off the image, beside it")
+    }
+}
+
 /// The reply box past its tenth line scrolls (James, thread 1018 [3679]): the trackpad scrolls its
 /// text, and the cursor's line stays in sight as it moves (WrappingFields).
 @MainActor

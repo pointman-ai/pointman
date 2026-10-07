@@ -82,6 +82,61 @@ struct AudioScrubber: View {
 
 // MARK: - images with pins
 
+/// How far into an image you've looked (MB-258): `scale` 1 fits it to its box; `offset` moves its
+/// centre from the box's centre, in points.
+struct ImageZoom: Equatable {
+    var scale: CGFloat = 1
+    var offset: CGSize = .zero
+
+    static let most: CGFloat = 12
+
+    /// The image fitted to the box, whole.
+    static func fitted(aspect: CGFloat, in box: CGSize) -> CGSize {
+        guard aspect > 0, box.width > 0, box.height > 0 else { return .zero }
+        return box.width / box.height > aspect ? CGSize(width: box.height * aspect, height: box.height)
+                                               : CGSize(width: box.width, height: box.width / aspect)
+    }
+
+    /// The scale that shows the image's pixels one to one on this screen.
+    static func actualSize(pixels: CGFloat?, fit: CGSize, backing: CGFloat) -> CGFloat? {
+        guard let pixels, pixels > 0, fit.width > 0 else { return nil }
+        return pixels / backing / fit.width
+    }
+
+    /// Never smaller than the box, never so far over that the image leaves it.
+    func clamped(fit: CGSize, box: CGSize) -> ImageZoom {
+        let s = min(max(scale, 1), Self.most)
+        let room = CGSize(width: max(0, (fit.width * s - box.width) / 2), height: max(0, (fit.height * s - box.height) / 2))
+        return ImageZoom(scale: s, offset: CGSize(width: min(max(offset.width, -room.width), room.width),
+                                                  height: min(max(offset.height, -room.height), room.height)))
+    }
+
+    /// Zoomed to `to`, keeping what's under `point` (from the box's centre) where it is.
+    func zoomed(to: CGFloat, at point: CGSize, fit: CGSize, box: CGSize) -> ImageZoom {
+        let s = min(max(to, 1), Self.most), k = s / scale
+        return ImageZoom(scale: s, offset: CGSize(width: point.width - (point.width - offset.width) * k,
+                                                  height: point.height - (point.height - offset.height) * k))
+            .clamped(fit: fit, box: box)
+    }
+
+    /// Where a spot on the image (0…1 across and down) is in the box, from its top left.
+    func place(_ spot: CGPoint, fit: CGSize, box: CGSize) -> CGPoint {
+        CGPoint(x: box.width / 2 + offset.width + (spot.x - 0.5) * fit.width * scale,
+                y: box.height / 2 + offset.height + (spot.y - 0.5) * fit.height * scale)
+    }
+
+    /// The spot on the image (0…1) at a point in the box, or nil off the image.
+    func spot(at p: CGPoint, fit: CGSize, box: CGSize) -> CGPoint? {
+        guard fit.width > 0, fit.height > 0 else { return nil }
+        let x = (p.x - box.width / 2 - offset.width) / (fit.width * scale) + 0.5
+        let y = (p.y - box.height / 2 - offset.height) / (fit.height * scale) + 0.5
+        return (0...1).contains(x) && (0...1).contains(y) ? CGPoint(x: x, y: y) : nil
+    }
+}
+
+/// An image to look into where it is (MB-258; James, thread 649 [3729]): it fits its box; pinch or
+/// ⌘-scroll zooms around the pointer, dragging (or scrolling, once zoomed) pans, a double-click goes
+/// between fit and 100%. Pinned notes stay on their spot at any zoom. Quick Look is a button now.
 struct PinnedImage: View {
     let file: FileRef?
     var placeholder: FileRef? = nil
@@ -90,37 +145,67 @@ struct PinnedImage: View {
     var pending: CGPoint?
     var onTap: (CGPoint) -> Void = { _ in }
     var onOpen: () -> Void = {}
+    @State var zoom = ImageZoom()
+    @GestureState private var pinch: CGFloat = 1
+    @GestureState private var drag: CGSize = .zero
+
+    private var backing: CGFloat { NSScreen.main?.backingScaleFactor ?? 2 }
 
     var body: some View {
-        let aspect = file?.aspect ?? 16 / 9
-        RemoteImage(file: file, maxPixel: AssetDetailView.imagePixels, contentMode: .fit, placeholder: placeholder)
-            .aspectRatio(aspect, contentMode: .fit)
-            .overlay {
-                GeometryReader { geo in
-                    ZStack {
-                        ForEach(Array(notes.filter { $0.x != nil && $0.y != nil }.enumerated()), id: \.element.id) { i, note in
-                            pin("\(i + 1)", resolved: note.resolved)
-                                .position(x: geo.size.width * (note.x ?? 0), y: geo.size.height * (note.y ?? 0))
-                                .help(note.body)
-                        }
-                        if let p = pending {
-                            pin("+", resolved: false).position(x: geo.size.width * p.x, y: geo.size.height * p.y)
-                        }
-                    }
-                    .frame(width: geo.size.width, height: geo.size.height)
-                    .contentShape(Rectangle())
-                    .clickable()
-                    .onTapGesture { loc in
-                        if pinMode {
-                            onTap(CGPoint(x: loc.x / geo.size.width, y: loc.y / geo.size.height))
-                        } else { onOpen() }
-                    }
-                    .onContinuousHover { phase in
-                        if case .active = phase, pinMode { NSCursor.crosshair.set() } else { NSCursor.arrow.set() }
+        GeometryReader { geo in
+            let box = geo.size, fit = ImageZoom.fitted(aspect: file?.aspect ?? 16 / 9, in: box)
+            let now = ImageZoom(scale: zoom.scale * pinch,
+                                offset: CGSize(width: zoom.offset.width + drag.width, height: zoom.offset.height + drag.height))
+                .clamped(fit: fit, box: box)
+            ZStack {
+                // the full file once zoomed in; the screen-sized one (or what's cached) until it's here
+                RemoteImage(file: file, maxPixel: now.scale > 1.05 ? nil : AssetDetailView.imagePixels, contentMode: .fit,
+                            placeholder: placeholder)
+                    .frame(width: fit.width, height: fit.height)
+                    .scaleEffect(now.scale)
+                    .offset(now.offset)
+                ForEach(Array(notes.filter { $0.x != nil && $0.y != nil }.enumerated()), id: \.element.id) { i, note in
+                    pin("\(i + 1)", resolved: note.resolved)
+                        .position(now.place(CGPoint(x: note.x ?? 0, y: note.y ?? 0), fit: fit, box: box))
+                        .help(note.body)
+                }
+                if let p = pending { pin("+", resolved: false).position(now.place(p, fit: fit, box: box)) }
+            }
+            .frame(width: box.width, height: box.height)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 3)
+                .updating($drag) { v, state, _ in if zoom.scale > 1 { state = v.translation } }
+                .onEnded { v in
+                    guard zoom.scale > 1 else { return }
+                    zoom = ImageZoom(scale: zoom.scale, offset: CGSize(width: zoom.offset.width + v.translation.width,
+                                                                        height: zoom.offset.height + v.translation.height))
+                        .clamped(fit: fit, box: box)
+                })
+            .simultaneousGesture(MagnifyGesture()
+                .updating($pinch) { v, state, _ in state = v.magnification }
+                .onEnded { v in
+                    let at = CGSize(width: v.startLocation.x - box.width / 2, height: v.startLocation.y - box.height / 2)
+                    zoom = zoom.zoomed(to: zoom.scale * v.magnification, at: at, fit: fit, box: box)
+                })
+            .onTapGesture(count: 2) { p in
+                withAnimation(.snappy(duration: 0.25)) {
+                    if zoom.scale > 1.01 { zoom = ImageZoom() } else {
+                        let one = ImageZoom.actualSize(pixels: file?.width.map { CGFloat($0) }, fit: fit, backing: backing) ?? 2
+                        zoom = zoom.zoomed(to: one > 1.05 ? one : 2, at: CGSize(width: p.x - box.width / 2, height: p.y - box.height / 2),
+                                           fit: fit, box: box)
                     }
                 }
             }
-            .background(Color(white: 0.08))
+            .onTapGesture { p in
+                if pinMode, let spot = now.spot(at: p, fit: fit, box: box) { onTap(spot) }
+            }
+            .onContinuousHover { phase in
+                if case .active = phase {
+                    if pinMode { NSCursor.crosshair.set() } else if zoom.scale > 1 { NSCursor.openHand.set() } else { NSCursor.arrow.set() }
+                } else { NSCursor.arrow.set() }
+            }
+            .overlay(ScrollCatcher { event, p in scroll(event, at: p, fit: fit, box: box) })
+            .overlay(alignment: .bottomTrailing) { controls(fit: fit, box: box) }
             .overlay(alignment: .top) {
                 if pinMode {
                     Text("Click the image to place a pin").font(.caption.weight(.semibold))
@@ -128,6 +213,48 @@ struct PinnedImage: View {
                         .background(.ultraThinMaterial, in: Capsule()).padding(8)
                 }
             }
+        }
+        .clipped()
+        .background(Color(white: 0.08))
+    }
+
+    /// ⌘-scroll zooms at the pointer; once zoomed, scrolling pans. Unzoomed, the page scrolls as before.
+    private func scroll(_ e: NSEvent, at p: CGPoint, fit: CGSize, box: CGSize) -> Bool {
+        let dx = e.hasPreciseScrollingDeltas ? e.scrollingDeltaX : e.scrollingDeltaX * 12
+        let dy = e.hasPreciseScrollingDeltas ? e.scrollingDeltaY : e.scrollingDeltaY * 12
+        if e.modifierFlags.contains(.command) {
+            zoom = zoom.zoomed(to: zoom.scale * exp(dy * 0.01), at: CGSize(width: p.x - box.width / 2, height: p.y - box.height / 2),
+                               fit: fit, box: box)
+            return true
+        }
+        guard zoom.scale > 1 else { return false }
+        zoom = ImageZoom(scale: zoom.scale, offset: CGSize(width: zoom.offset.width + dx, height: zoom.offset.height + dy))
+            .clamped(fit: fit, box: box)
+        return true
+    }
+
+    /// Zoom out, how far in, zoom in, back to fit, and Quick Look.
+    private func controls(fit: CGSize, box: CGSize) -> some View {
+        let one = ImageZoom.actualSize(pixels: file?.width.map { CGFloat($0) }, fit: fit, backing: backing)
+        let step = { (k: CGFloat) in withAnimation(.snappy(duration: 0.2)) { zoom = zoom.zoomed(to: zoom.scale * k, at: .zero, fit: fit, box: box) } }
+        return HStack(spacing: 2) {
+            Button { step(1 / 1.5) } label: { Image(systemName: "minus.magnifyingglass").frame(width: 26, height: 24) }
+                .disabled(zoom.scale <= 1).help("Zoom out (⌘-scroll or pinch)")
+            Button { withAnimation(.snappy(duration: 0.2)) { zoom = ImageZoom() } } label: {
+                Text(zoom.scale <= 1.001 ? "Fit" : one.map { "\(Int((zoom.scale / $0 * 100).rounded()))%" } ?? "\(Int((zoom.scale * 100).rounded()))%")
+                    .font(.caption.monospacedDigit().weight(.semibold)).frame(minWidth: 40, minHeight: 24)
+            }
+            .help("Fit the image (double-click goes between fit and 100%)")
+            Button { step(1.5) } label: { Image(systemName: "plus.magnifyingglass").frame(width: 26, height: 24) }
+                .disabled(zoom.scale >= ImageZoom.most).help("Zoom in")
+            Divider().frame(height: 16).padding(.horizontal, 2)
+            Button(action: onOpen) { Image(systemName: "eye").frame(width: 26, height: 24) }
+                .help("Open in Quick Look").accessibilityLabel("Quick Look")
+        }
+        .buttonStyle(.plain).clickable()
+        .padding(.horizontal, 6).padding(.vertical, 3)
+        .background(.regularMaterial, in: Capsule())
+        .padding(10)
     }
 
     private func pin(_ label: String, resolved: Bool) -> some View {
@@ -136,6 +263,38 @@ struct PinnedImage: View {
             .background(resolved ? Tone.done : Tone.new, in: Circle())
             .overlay(Circle().stroke(.white, lineWidth: 2))
             .shadow(radius: 2)
+    }
+}
+
+/// The trackpad over a view, for SwiftUI, which has no scroll gesture on the Mac: `handle` gets each
+/// scroll (and where, from the top left) and says whether it took it; one it doesn't goes on as before.
+/// The view itself takes no clicks.
+struct ScrollCatcher: NSViewRepresentable {
+    var handle: (NSEvent, CGPoint) -> Bool
+
+    func makeNSView(context: Context) -> CatcherView { CatcherView() }
+    func updateNSView(_ view: CatcherView, context: Context) { view.handle = handle }
+
+    final class CatcherView: NSView {
+        var handle: ((NSEvent, CGPoint) -> Bool)?
+        private var monitor: Any?
+
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                guard let self, event.window === self.window, let handle = self.handle else { return event }
+                let p = self.convert(event.locationInWindow, from: nil)
+                return self.bounds.contains(p) && handle(event, p) ? nil : event
+            }
+        }
+
+        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
     }
 }
 

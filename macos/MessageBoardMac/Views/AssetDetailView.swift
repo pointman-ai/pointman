@@ -46,6 +46,8 @@ struct AssetDetailView: View {
     @State private var confirmDelete = false
     @State private var toast: String?
     @State private var discussions: [Message] = []
+    /// the pane's visible height: a file's preview takes it (MB-258; James, thread 649 [3729])
+    @State private var paneHeight: CGFloat = 0
 
     private var versions: [Version] { asset?.versions ?? [] }
     private var version: Version? {
@@ -79,6 +81,9 @@ struct AssetDetailView: View {
             .frame(maxWidth: 1100)
             .frame(maxWidth: .infinity)
         }
+        .onGeometryChange(for: CGFloat.self) { g in g.size.height - g.safeAreaInsets.top - g.safeAreaInsets.bottom } action: {
+            paneHeight = $0
+        }
         .navigationTitle(asset?.title ?? "")
         .toolbar { ToolbarItem { menu } }
         .task { await load(); await loadDiscussions() }
@@ -102,13 +107,16 @@ struct AssetDetailView: View {
 
     // MARK: viewer
 
+    /// A preview fills the pane, its padding aside, and the rest is a scroll below it.
+    private var viewerHeight: CGFloat { max(360, paneHeight - 40) }
+
     @ViewBuilder
     private func viewer(_ asset: Asset, _ v: Version) -> some View {
         switch asset.kind {
         case "video", "timeline":
             VideoView(player: player.player)
                 .aspectRatio(v.file("video")?.aspect ?? 16 / 9, contentMode: .fit)
-                .frame(maxHeight: 620)
+                .frame(maxHeight: viewerHeight)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
             if let meta = v.timeline {
                 TimelineStrip(meta: meta, notes: notes.filter { $0.versionId == v.id }, player: player)
@@ -120,15 +128,15 @@ struct AssetDetailView: View {
             PinnedImage(file: v.file("image"), placeholder: v.thumb, notes: notes.filter { $0.versionId == v.id }, pinMode: pinMode,
                         pending: pendingPin, onTap: { pendingPin = $0 },
                         onOpen: { if let f = v.file("image") { Task { await preview(f) } } })
-                .frame(maxHeight: 700)
+                .id(v.id)                                    // each version opens fitted
+                .frame(height: viewerHeight)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
-                .help("Click to open in Quick Look")
         case "model":
             ModelViewer(usdz: v.file("usdz"), preview: v.file("preview"))
         case "page":
             if let page = v.pageUrl, let api = model.api {
                 WebPage(url: api.url(page))
-                    .frame(height: 640)
+                    .frame(height: viewerHeight)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).stroke(.quaternary))
                 Button { NSWorkspace.shared.open(api.url(page)) } label: {
