@@ -137,10 +137,14 @@ struct MachineKeyCheck: Identifiable {
 }
 
 extension AppModel {
-    /// Asks the person to compare a machine key with what the machine shows; true once they've said it matches.
+    /// Asks the person to compare a machine key with what the machine shows; true once they've said it
+    /// matches. Answered once, however the sheet goes away.
     func confirmMachineKey(_ machine: String, fingerprint: String) async -> Bool {
         await withCheckedContinuation { done in
+            var answered = false
             keyCheck = MachineKeyCheck(machine: machine, fingerprint: fingerprint) { [weak self] yes in
+                guard !answered else { return }
+                answered = true
                 self?.keyCheck = nil
                 done.resume(returning: yes)
             }
@@ -149,15 +153,85 @@ extension AppModel {
 }
 
 extension View {
-    /// The machine-key check as an alert (iOS's and the Mac's own): Trust only if it matches.
+    /// The machine-key check, as a small sheet (loupe, thread 2800 [4223]: an alert is too cramped to
+    /// compare by eye).
     func machineKeyCheck(_ model: AppModel) -> some View {
-        alert(model.keyCheck.map { "Check \($0.machine)'s key" } ?? "",
-              isPresented: Binding(get: { model.keyCheck != nil }, set: { if !$0 { model.keyCheck?.answer(false) } }),
-              presenting: model.keyCheck) { check in
-            Button("It shows \(check.fingerprint): Trust") { check.answer(true) }
-            Button("Cancel", role: .cancel) { check.answer(false) }
-        } message: { check in
-            Text("On \(check.machine), run `pointman machine fingerprint`. Trust this key only if it shows \(check.fingerprint): this device then seals terminals to it alone.")
+        sheet(item: Binding(get: { model.keyCheck }, set: { if $0 == nil { model.keyCheck?.answer(false) } })) { check in
+            MachineKeyCheckSheet(check: check)
         }
+    }
+}
+
+/// What to run on the machine, in a box with Copy; the fingerprint it should show, big and in its four
+/// groups, to hold against the machine's screen; then "They match: Trust", with Cancel the default,
+/// so Return never trusts a key by accident.
+struct MachineKeyCheckSheet: View {
+    let check: MachineKeyCheck
+    @State private var copied = false
+    static let command = "pointman machine fingerprint"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.l) {
+            VStack(alignment: .leading, spacing: Space.xs) {
+                Text("Check \(check.machine)'s key").font(.title3.weight(.semibold))
+                Text("Before this device seals anything to \(check.machine), make sure the key the board has is the one the machine shows.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(alignment: .leading, spacing: Space.s) {
+                Text("1. On \(check.machine), run").font(.subheadline.weight(.medium))
+                HStack(spacing: Space.s) {
+                    Text(Self.command).font(.callout.monospaced()).textSelection(.enabled).lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Spacer(minLength: Space.s)
+                    Button(copied ? "Copied" : "Copy") { copy() }.buttonStyle(.bordered).clickable()
+                        .accessibilityIdentifier("key-check-copy")
+                }
+                .padding(.horizontal, Space.m).padding(.vertical, Space.s)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            }
+            VStack(alignment: .leading, spacing: Space.s) {
+                Text("2. It should show").font(.subheadline.weight(.medium))
+                Text(check.fingerprint)
+                    .font(.system(size: 30, weight: .medium, design: .monospaced))
+                    .minimumScaleFactor(0.6).lineLimit(1)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, Space.s)
+                    .accessibilityLabel("Fingerprint " + check.fingerprint.map { $0 == "-" ? ", " : String($0) }.joined(separator: " "))
+                    .accessibilityIdentifier("key-check-fingerprint")
+            }
+            Text("This device then seals terminals to that key alone.").font(.footnote).foregroundStyle(.secondary)
+            HStack(spacing: Space.m) {
+                Button("Cancel", role: .cancel) { check.answer(false) }
+                    .keyboardShortcut(.defaultAction)          // Return cancels: trusting takes a deliberate tap
+                    .accessibilityIdentifier("key-check-cancel")
+                Spacer(minLength: Space.s)
+                Button("They match: Trust") { check.answer(true) }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("key-check-trust")
+            }
+            #if os(iOS)
+            .controlSize(.large)
+            #endif
+        }
+        .padding(Space.xl)
+        #if os(iOS)
+        .presentationDetents([.medium])
+        .presentationDragIndicator(.visible)
+        #else
+        .frame(width: 440)
+        #endif
+        .lookScheme()
+    }
+
+    private func copy() {
+        #if os(iOS)
+        UIPasteboard.general.string = Self.command
+        #else
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(Self.command, forType: .string)
+        #endif
+        copied = true
     }
 }
