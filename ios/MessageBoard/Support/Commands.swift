@@ -20,9 +20,10 @@ struct CommandSuggestions: View {
                 let shown = (commands ?? []).filter { prefix.isEmpty || $0.name.hasPrefix(prefix) }
                 if !shown.isEmpty {
                     VStack(spacing: 0) {
-                        ForEach(shown) { cmd in
+                        // by place, not name: two entries sharing a name drew as copies of one (patchbay, 2255 [4170])
+                        ForEach(Array(shown.enumerated()), id: \.offset) { i, cmd in
                             commandRow(cmd)
-                            if cmd.id != shown.last?.id { Divider().padding(.leading, 10) }
+                            if i < shown.count - 1 { Divider().padding(.leading, 10) }
                         }
                     }
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
