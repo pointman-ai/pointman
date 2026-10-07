@@ -476,9 +476,17 @@ def create_moved_app(new_url: str) -> FastAPI:
     return app
 
 
+# what a projects token (admin.PROJECTS) may do: who it is, the items list, and the workspace and project
+# files, read and applied (`pointman projects export|apply`); nothing else
+PROJECTS_ROUTES = re.compile(r"/v1/me|/v1/workspaces/[^/]+/(?:items|projects\.toml|projects/[^/]+/toml)")
+PROJECTS_WRITES = re.compile(r"/v1/workspaces/[^/]+/(?:projects\.toml|projects/[^/]+/toml)")
+
+
 class ReadOnlyTokens:
     """A reader token (admin.READER, `mbr_…`) reads and nothing else, wherever it's sent: GET and HEAD
     only. Never the stream (an app's stream makes calls that write) and never MCP (every call a POST).
+    A projects token (admin.PROJECTS, `mbp_…`) reads and applies the workspace and project files only
+    (PROJECTS_ROUTES): agents apply them as their person with it, and it reaches nothing else (MB-270).
     Refused here, before any route runs, so no route can forget to check."""
 
     def __init__(self, app):
@@ -486,21 +494,33 @@ class ReadOnlyTokens:
 
     async def __call__(self, scope, receive, send):
         if scope["type"] in ("http", "websocket"):
-            from .admin import READER
+            from .admin import PROJECTS, READER
 
             auth = next((v for k, v in scope.get("headers") or [] if k == b"authorization"), b"")
-            if auth[:7].lower() == b"bearer " and auth[7:].strip().startswith(READER.encode()):
+            token = auth[7:].strip() if auth[:7].lower() == b"bearer " else b""
+            if token.startswith(READER.encode()):
                 if scope["type"] == "websocket":
                     await send({"type": "websocket.close", "code": 4403})
                     return
                 if scope["method"] not in ("GET", "HEAD"):
-                    body = b'{"error":{"code":"forbidden","message":"a read-only token: GET and HEAD only"}}'
-                    await send({"type": "http.response.start", "status": 403,
-                                "headers": [(b"content-type", b"application/json"),
-                                            (b"content-length", str(len(body)).encode())]})
-                    await send({"type": "http.response.body", "body": body})
+                    return await self._refuse(send, "a read-only token: GET and HEAD only")
+            elif token.startswith(PROJECTS.encode()):
+                if scope["type"] == "websocket":
+                    await send({"type": "websocket.close", "code": 4403})
                     return
+                path, method = scope.get("path") or "", scope["method"]
+                if not ((method in ("GET", "HEAD") and PROJECTS_ROUTES.fullmatch(path))
+                        or (method == "PUT" and PROJECTS_WRITES.fullmatch(path))):
+                    return await self._refuse(send, "a projects token: only the workspace and project files "
+                                                    "(and who it is, and the items list)")
         return await self.app(scope, receive, send)
+
+    @staticmethod
+    async def _refuse(send, message: str) -> None:
+        body = json.dumps({"error": {"code": "forbidden", "message": message}}).encode()
+        await send({"type": "http.response.start", "status": 403,
+                    "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
+        await send({"type": "http.response.body", "body": body})
 
 
 class TimeMCP:

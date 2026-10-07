@@ -278,7 +278,7 @@ class RemoteAdmin:
 
 def admin_backend(args):
     """Where members and tokens are managed: this machine's database when the server runs here
-    (or with --data), otherwise the server's admin API with admin_token from agent.toml."""
+    (or with --data), otherwise the server's admin API as you (person_token)."""
     from urllib.parse import urlparse
 
     if getattr(args, "data", None):
@@ -292,10 +292,7 @@ def admin_backend(args):
     host = urlparse(cfg.server).hostname or ""
     if host in ("localhost", "127.0.0.1", "::1") or host.endswith(".local"):
         return LocalAdmin(_data_dir(args))
-    if not cfg.admin_token:
-        raise SystemExit(f"The server runs at {cfg.server}. Add admin_token = \"...\" to agent.toml "
-                         f"(on the server: pointman core token create mac-cli --role admin), or run this there.")
-    return RemoteAdmin(cfg.server, cfg.admin_token)
+    return RemoteAdmin(cfg.server, person_token(cfg, f"The server runs at {cfg.server}: this"))
 
 
 def board_url(args) -> str:
@@ -658,9 +655,7 @@ def cmd_core(args) -> None:
     cfg = config.load()
     if args.ext_action == "add" and sys.stderr.isatty():
         print("(`pointman core ext add` is now `pointman add`; the old name keeps working)", file=sys.stderr)
-    if not cfg.admin_token:
-        raise SystemExit("pointman core ext uses core's API as an owner: add admin_token = \"...\" to agent.toml")
-    print(core_ext(RemoteAdmin(cfg.server, cfg.admin_token), args))
+    print(core_ext(RemoteAdmin(cfg.server, person_token(cfg, "pointman core ext")), args))
 
 
 def cmd_node_add(args) -> None:
@@ -733,11 +728,8 @@ def parse_spec(text: str) -> tuple[str, str | None]:
 
 
 def _as_owner(cfg, what: str):
-    """Core as this machine's person (agent.toml's admin_token): what only an owner asks."""
-    if not cfg.admin_token:
-        raise SystemExit(f"{what} asks core as you, an owner: add admin_token = \"...\" to agent.toml "
-                         "(on the server: pointman core token create mac-cli --role admin)")
-    return RemoteAdmin(cfg.server, cfg.admin_token)
+    """Core as this machine's person (person_token): what only an owner asks."""
+    return RemoteAdmin(cfg.server, person_token(cfg, what))
 
 
 def _needs_you(got) -> None:
@@ -802,7 +794,7 @@ def cmd_add(args) -> None:
             try:
                 pick = resolve(http, name, want)
             except ExtensionError:
-                if not (exact and cfg.admin_token):
+                if not (exact and has_person_token(cfg)):
                     raise
                 _as_owner(cfg, "Fetching that release").add_extension(name, exact)   # kept from now on
                 pick = resolve(http, name, want)
@@ -1147,9 +1139,7 @@ def cmd_secrets(args) -> None:
     if args.action == "run":
         return cmd_vault(args)
     cfg = config.load()
-    if not cfg.admin_token:
-        raise SystemExit("pointman secrets acts as you: add admin_token = \"...\" to agent.toml")
-    adm = RemoteAdmin(cfg.server, cfg.admin_token)
+    adm = RemoteAdmin(cfg.server, person_token(cfg, "pointman secrets"))
     if args.action == "list":
         print("\n".join(secret_lines(adm.secrets())) or "no secrets yet")
     elif args.action == "remove":
@@ -1221,6 +1211,8 @@ def cmd_serve(args) -> None:
 
 
 def cmd_token(args) -> None:
+    if args.action in ("keep", "forget"):
+        return token_keychain(args.action)
     adm = admin_backend(args)
     if args.action == "create":
         token = adm.create_token(args.name, args.role, args.member)
@@ -1235,6 +1227,37 @@ def cmd_token(args) -> None:
             print(f"{r['name']:20} @{r['handle'] or '?':<14} {r['role']:8} last used {used}")
     elif args.action == "revoke":
         print(f"revoked {adm.revoke_token(args.name)} token(s) named {args.name!r}")
+
+
+def token_keychain(action: str, read=None) -> None:
+    """`pointman token keep`: your token into this Mac's Keychain, where macOS asks you before anything
+    reads it (MB-270). It moves agent.toml's admin_token, if there is one, else asks for it. `forget`
+    takes it out again."""
+    from .agent import config, keychain
+
+    if not keychain.available():
+        raise SystemExit("the Keychain is on a Mac: elsewhere, commands that act as you ask for the token")
+    path = config.CONFIG_PATH
+    cfg = config.load(path)
+    if action == "forget":
+        print("taken out of the Keychain" if keychain.forget(cfg.server) else "there was no token in the Keychain")
+        return
+    token = cfg.admin_token
+    if not token:
+        import getpass
+
+        token = (read or getpass.getpass)("Your Pointman token (it acts as you): ").strip()
+    if not token:
+        raise SystemExit("no token given")
+    keychain.save(cfg.server, token)
+    if cfg.admin_token:
+        text = path.read_text(encoding="utf-8")
+        kept = [line for line in text.splitlines(keepends=True) if not re.match(r"\s*admin_token\s*=", line)]
+        path.write_text("".join(kept), encoding="utf-8")
+        print(f"moved admin_token from {path} into the Keychain")
+    else:
+        print("kept in the Keychain")
+    print("Commands that act as you now ask macOS first: click Allow when it's you, never Always Allow.")
 
 
 def cmd_pair(args) -> None:
@@ -1517,6 +1540,17 @@ def _count(xs) -> dict:
     return out
 
 
+def _projects_token() -> str:
+    """agent.toml's projects_token: a person's token that only reads and applies the workspace and project
+    files, so agents apply them as that person without their full token (MB-270)."""
+    from .agent import config
+
+    try:
+        return getattr(config.load(config.CONFIG_PATH), "projects_token", "")
+    except SystemExit:
+        return ""
+
+
 def cmd_projects(args) -> None:
     """Projects as TOML files (docs/dev/projects.md): export one, edit it, apply it back; check a file
     without a server (CI, pre-commit); list the projects."""
@@ -1539,10 +1573,10 @@ def cmd_projects(args) -> None:
                     print(f"{path}:{p.line + (1 if head else 0)}:{p.column}: {p.message}")
         raise SystemExit(1 if failed else 0)
 
-    token = args.token or env("TOKEN")
+    token = args.token or env("TOKEN") or _projects_token()
     if not token:
-        raise SystemExit("pointman projects needs a person's or agent's token: --token or $MB_TOKEN "
-                         "(the machine's own token can't read projects)")
+        raise SystemExit("pointman projects needs a person's or agent's token: --token, $POINTMAN_TOKEN or "
+                         "agent.toml's projects_token (the machine's own token can't read projects)")
     server = args.server or env("SERVER")
     if not server:
         from .agent import config
@@ -1911,10 +1945,40 @@ def cmd_despawn(args) -> None:
     print(person_admin(config.load()).run_command(f"/despawn {args.name.lstrip('@').lower()}").replace("**", ""))
 
 
+def person_token(cfg, what: str) -> str:
+    """Your token, for the commands that act as you (MB-270; James, thread 2800 [3968]): on a Mac, from the
+    Keychain, where macOS asks you each time (`pointman token keep` puts it there); elsewhere, asked for
+    and not kept. agent.toml's `admin_token` still works, but any agent here can read it."""
+    from .agent import keychain
+
+    if cfg.admin_token:
+        print("agent.toml's admin_token can be read by any agent here: `pointman token keep` moves it into the "
+              "Keychain", file=sys.stderr)
+        return cfg.admin_token
+    if keychain.available():
+        token = keychain.read(cfg.server)
+        if token:
+            return token
+        raise SystemExit(f"{what} acts as you: keep your token in the Keychain with `pointman token keep` "
+                         "(or click Allow when macOS asks)")
+    if sys.stdin.isatty():
+        import getpass
+
+        token = getpass.getpass(f"{what} acts as you. Your Pointman token (not kept): ").strip()
+        if token:
+            return token
+    raise SystemExit(f"{what} acts as you: run it in a terminal and give your token when asked")
+
+
+def has_person_token(cfg) -> bool:
+    """Whether person_token would find one without asking you for it."""
+    from .agent import keychain
+
+    return bool(cfg.admin_token) or keychain.has(cfg.server)
+
+
 def person_admin(cfg) -> "RemoteAdmin":
-    if not cfg.admin_token:
-        raise SystemExit("this acts as you: add admin_token = \"...\" to agent.toml")
-    return RemoteAdmin(cfg.server, cfg.admin_token)
+    return RemoteAdmin(cfg.server, person_token(cfg, "this"))
 
 
 # ---------------------------------------------------------------- main
@@ -1992,10 +2056,13 @@ def main(argv: list[str] | None = None) -> None:
     s.set_defaults(func=cmd_serve)
 
     t = sub.add_parser("token", help="manage access tokens (run where the server's data is)")
-    t.add_argument("action", choices=["create", "list", "revoke"])
+    t.add_argument("action", choices=["create", "list", "revoke", "keep", "forget"],
+                   help="keep: your token into this Mac's Keychain, behind a prompt (moves agent.toml's admin_token); "
+                        "forget: out of it")
     t.add_argument("name", nargs="?", default="iphone")
-    t.add_argument("--role", choices=["member", "reader", "daemon", "admin", "viewer", "agent"], default="member",
-                   help="reader: a member's token that only reads (GET and HEAD)")
+    t.add_argument("--role", choices=["member", "reader", "projects", "daemon", "admin", "viewer", "agent"],
+                   default="member", help="reader: a member's token that only reads (GET and HEAD); projects: one that "
+                                          "only reads and applies the workspace and project files")
     t.add_argument("--member", help="whose token it is (a handle; default: you, or the Mac for daemon tokens)")
     t.add_argument("--url", help="server URL, to print a pairing QR code for viewer tokens")
     t.add_argument("--data")

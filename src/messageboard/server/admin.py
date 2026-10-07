@@ -64,13 +64,18 @@ def revoke_member(conn, handle: str) -> int:
 # A read-only token's prefix (James, thread 2255 [3539]: cairn's latency bench reads as him). The prefix
 # is the whole mark, so app.ReadOnlyTokens can refuse a write before any route runs or looks it up.
 READER = "mbr_"
+# A projects token's (James, thread 2800 [3968], MB-270): a member's that only reads and applies the
+# workspace and project files, for agents that apply them as that person. app.ScopedTokens refuses it
+# every other route, by its prefix too.
+PROJECTS = "mbp_"
 
 
 def create_token(conn, name: str, role: str, member: str | None = None) -> str:
     """A new token for `member` (a handle; default: the Mac for daemon tokens, the owner otherwise). A
-    `reader` token is a member's that only reads (READER: core refuses it anything but GET and HEAD)."""
-    reader = role == "reader"
-    role = {"viewer": "member", "agent": "daemon", "reader": "member"}.get(role, role)
+    `reader` token is a member's that only reads (READER: core refuses it anything but GET and HEAD); a
+    `projects` token only reads and applies the workspace and project files (PROJECTS)."""
+    prefix = {"reader": READER, "projects": PROJECTS}.get(role, "mb_")
+    role = {"viewer": "member", "agent": "daemon", "reader": "member", "projects": "member"}.get(role, role)
     if role not in ("member", "daemon", "admin"):
         raise AdminError(f"unknown role {role!r}")
     if member:
@@ -83,7 +88,7 @@ def create_token(conn, name: str, role: str, member: str | None = None) -> str:
                                      "The Mac: publishes new work from ~/Documents/youtube and renders Resolve previews.")
     else:
         member_id = db.owner_member(conn)
-    token = f"{READER if reader else 'mb_'}{secrets.token_urlsafe(24)}"
+    token = f"{prefix}{secrets.token_urlsafe(24)}"
     conn.execute("INSERT INTO tokens (name, role, token_hash, member_id, created_at) VALUES (?, ?, ?, ?, ?)",
                  (name, role, hash_token(token), member_id, time.time()))
     return token

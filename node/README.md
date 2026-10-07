@@ -42,19 +42,22 @@ cargo clippy --all-targets -- -D warnings
 ```text
 pointman node run | allow             the node (mb-node's `run` and `allow`, below)
 pointman node status | restart        core and its nodes, as `mb status`; restart this machine's node
-pointman nodes | integrations         the workspace's nodes and integrations, as you (admin_token)
+pointman nodes | integrations         the workspace's nodes and integrations, as you (your token)
 pointman machine list | rename | approve | reject | fingerprint   machines and their keys for secrets
-pointman member list | add | remove   people and agents on the board, as you (admin_token)
+pointman member list | add | remove   people and agents on the board, as you (your token)
 pointman post '#channel' text…        a post, as this machine or --token's member; no text: stdin
-pointman health [show|check|fix]      every node's health, as you (agent.toml's admin_token)
+pointman health [show|check|fix]      every node's health, as you (your token)
 pointman vault run TICKET -- cmd …    a vault secret for one command (a ticket from use_secret)
 pointman mcp                          one session's MCP server (`mb-node mcp`, below)
 pointman <anything else>              the Python `mb`, with the same arguments, until it moves here
 ```
 
-- **Settings** are agent.toml's (`server`, `token`, `name`, `admin_token`): `$POINTMAN_AGENT_CONFIG`
+- **Settings** are agent.toml's (`server`, `token`, `name`): `$POINTMAN_AGENT_CONFIG`
   (or `MB_`), else `~/.config/message-board/agent.toml`. They behave as `mb`'s do, with the same
   output.
+- **Your token,** for the commands that act as you, comes from the Mac's Keychain, where macOS asks you
+  first (`pointman token keep` puts it there). Off a Mac, the command asks for it in the terminal. agent.toml's
+  `admin_token` still works, but any agent can read it (MB-270; docs/dev/cli.md, "Your token").
 - **Calls** go through `cli/api.rs`: blocking (ureq), on the node's own rustls with ring and the
   system's root certificates. A call that couldn't connect is tried again, and so is a GET after a
   5xx. Anything else that reached core is never sent twice by itself, so a post can't land twice.

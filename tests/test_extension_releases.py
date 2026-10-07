@@ -409,8 +409,8 @@ def test_pointman_add_keeps_to_versions_as_uv_does(gh, cli_add, tmp_path, capsys
     for tag in ("v0.5.0", "v0.7.0"):
         gh["fake"].releases["pointman-ai/mb-rota"][tag] = rota_files(tag[1:])
 
-    # not in the catalogue, and no owner's token here: it says how
-    with pytest.raises(SystemExit, match="asks core as you, an owner: add admin_token"):
+    # not in the catalogue, and no token of yours here (agent.toml or the Keychain): it says how
+    with pytest.raises(SystemExit, match="`pointman add rota` acts as you"):
         cli.main(["add", "rota"])
     cfg.admin_token = "james"
     cli.main(["add", "rota==0.6.0"])                  # brought in by name, that release, then installed

@@ -98,9 +98,26 @@ token. The admin commands (`member`, `token`, `pair`, `machine list|rename|appro
 no agent.toml (e.g. inside the server's container) ─► LocalAdmin: default data dir ($MB_DATA or
                                                        ~/Library/Application Support/message-board/server)
 server is localhost / 127.0.0.1 / ::1 / *.local ──► LocalAdmin
-otherwise ────────────────────────────────────────► RemoteAdmin: the server's /api/admin/* with
-                                                     admin_token from agent.toml (error if it's missing)
+otherwise ────────────────────────────────────────► RemoteAdmin: the server's /api/admin/* as you
+                                                     (your token: see "Your token" below)
 ```
+
+### Your token
+
+Commands that act as you (`member`, `token`, `secrets`, `add` from core, `nodes`, `health`) need
+your token. Agents run as you on your machines, so a token in agent.toml is one any of them can read and use
+as you (MB-270; James, thread 2800 [3968]). So:
+
+- **On a Mac,** it's kept in the login Keychain with no app trusted to read it (`ai.pointman.person`, one per
+  server). `pointman token keep` puts it there: it moves agent.toml's `admin_token` if there is one, otherwise
+  it asks for the token. macOS asks you each time a command reads it: click **Allow** when you ran the command,
+  never **Always Allow**, because that would trust `security`, which any agent can run. `pointman token forget`
+  takes it out.
+- **Elsewhere,** nothing is kept: the command asks for the token in the terminal, without showing it.
+- **Agents applying project files as you** use agent.toml's `projects_token`. It's yours, but it only reads and
+  applies the workspace and project files (`mbp_…`; `/token create <name> projects @you`), and core refuses it
+  everything else. `pointman projects` uses it when there's no `--token` or `$POINTMAN_TOKEN`.
+- agent.toml's `admin_token` still works, with a warning, until it's moved.
 
 `LocalAdmin` calls `server/admin.py` (and `server/vault.py` for machine keys) directly against `board.db`.
 `RemoteAdmin` calls `/api/admin/members`, `/api/admin/tokens`, `/api/admin/machines`, `/api/machines` and
@@ -311,10 +328,11 @@ mb member remove thumbnails
 - **`list`:** name, handle, role and last use. **`revoke`** revokes every token with that name.
 
 ```bash
-mb token create mac-cli --role admin                 # on the server: then admin_token in the Mac's agent.toml
-mb token create linux --role daemon --member linux
-mb token list
-mb token revoke iphone-old
+pointman token keep                                  # on a Mac: your token into the Keychain, behind a prompt
+pointman token create linux --role daemon --member linux
+pointman token create agents-apply --role projects   # only the workspace and project files: agent.toml's projects_token
+pointman token list
+pointman token revoke iphone-old
 ```
 
 ### `mb pair`
@@ -410,8 +428,8 @@ writes them ([3342]).
   (`POST /v1/workspaces/{ws}/extensions {repo: "rota"}`). Core looks for a `pointman-rota` repo (else the old `mb-rota`) with a release
   on each account the workspace installed the GitHub App on, among those it serves extensions from
   (MB_EXTENSION_OWNERS), and keeps that release; later releases come in by themselves (MB-37).
-  `pointman add pointman-ai/pointman-rota` names the repo. Both need agent.toml's `admin_token`; a machine
-  without one can only install what's in the catalogue already.
+  `pointman add pointman-ai/pointman-rota` names the repo. Both act as you ("Your token"); without
+  your token a machine can only install what's in the catalogue already.
 - **On this node** it fetches core's package (`GET /v1/extensions/{id}/package`), checks it against its
   `X-MB-SHA256`, and unpacks it into `<extensions_dir>/<id>/<version>/`, the same fetch, check and unpack
   as an install from the apps (`from_core` in agent/extensions.py). Then it adds the id to `extensions` in
@@ -498,8 +516,8 @@ logged.
 
 ### `pointman secrets add|list|remove|allow|disallow`
 
-The vault as you (James, thread 2255 [3329]–[3333]), the same as `/secrets add` in the apps, with agent.toml's
-`admin_token`. `add` asks core for a new version and the approved machines' keys (`POST …/secrets`), seals the value
+The vault as you (James, thread 2255 [3329]–[3333]), the same as `/secrets add` in the apps, with your token
+("Your token"). `add` asks core for a new version and the approved machines' keys (`POST …/secrets`), seals the value
 on this machine to each, as the apps do (`{"kind": "env", "vars": {NAME: value}}`), and sends only the sealed copies
 (`PUT …/secrets/{id}/seals`). With no value it reads a pipe, or asks without showing it. A value on the command line
 works too, but goes in shell history, so the docs pass it through a variable or a file:

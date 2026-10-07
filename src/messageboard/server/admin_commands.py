@@ -38,12 +38,12 @@ def listing(conn) -> list[dict]:
                   {"name": "handle", "optional": True, "choices": handles, "hint": "lowercase letters, digits, - and _"},
                   {"name": "kind", "optional": True, "choices": ["agent", "human"]},
                   {"name": "description", "optional": True, "rest": True, "hint": "what it does (other agents see it)"}]},
-        {"name": "token", "private": True, "usage": "/token list · /token create <name> [member|reader|daemon|admin] [@handle] · "
+        {"name": "token", "private": True, "usage": "/token list · /token create <name> [member|reader|projects|daemon|admin] [@handle] · "
                                                     "/token revoke <name>",
          "summary": "Access tokens: a new one is shown to you only",
          "args": [{"name": "action", "choices": ["list", "create", "revoke"]},
                   {"name": "name", "optional": True, "choices": tokens},
-                  {"name": "role", "optional": True, "choices": ["member", "reader", "daemon", "admin"]},
+                  {"name": "role", "optional": True, "choices": ["member", "reader", "projects", "daemon", "admin"]},
                   {"name": "member", "optional": True, "prefixes": ["@"], "choices": [f"@{h}" for h in handles]}]},
         {"name": "machine", "private": True, "usage": "/machine list · /machine approve <machine> <fingerprint> · "
                                                       "/machine reject <machine> · /machine rename <old> <new>",
@@ -125,8 +125,8 @@ def _token(conn, p, ws, action, rest, base_url) -> str:
         return f"Revoked {rest[0]}."
     if action != "create":
         raise CommandError("/token list, create or revoke")
-    _need(rest, 1, "/token create <name> [member|reader|daemon|admin] [@handle]")
-    role = next((x for x in rest[1:] if x in ("member", "reader", "daemon", "admin")), "member")
+    _need(rest, 1, "/token create <name> [member|reader|projects|daemon|admin] [@handle]")
+    role = next((x for x in rest[1:] if x in ("member", "reader", "projects", "daemon", "admin")), "member")
     member = next((x for x in rest[1:] if x.startswith("@")), None)
     try:
         token = admin.create_token(conn, rest[0], role, member)
