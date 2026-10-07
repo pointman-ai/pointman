@@ -92,11 +92,11 @@ pub struct Signed {
 }
 
 impl Signed {
-    /// Each `(field, value)` is exactly what was signed (`null` for a field the job doesn't have).
+    /// Each `(field, value)` is exactly what was signed: written out, even when it's `null`, and of the
+    /// same type (`1`, not `1.0` or `true`).
     pub fn matches(&self, fields: &[(&str, Value)]) -> Result<(), String> {
         for (k, want) in fields {
-            let got = self.payload.get(*k).unwrap_or(&Value::Null);
-            if got != want {
+            if self.payload.get(*k) != Some(want) {
                 return Err(format!("what {} signed doesn't match the request ({k})", self.device.fingerprint));
             }
         }
@@ -238,6 +238,10 @@ pub mod tests {
         assert_eq!(ok.payload["key"], "1");
         assert!(ok.matches(&[("question", json!("q_1")), ("pane", json!("w1:p1")), ("key", json!("1"))]).is_ok());
         assert!(ok.matches(&[("key", json!("2"))]).unwrap_err().contains("doesn't match"));
+        // a field left out isn't null, and a number isn't another type (shipwright, [4077])
+        assert!(ok.matches(&[("folder", Value::Null)]).unwrap_err().contains("(folder)"));
+        let typed = Signed { payload: json!({"thread": 1.0, "t": true}).as_object().unwrap().clone(), ..ok.clone() };
+        assert!(typed.matches(&[("thread", json!(1))]).is_err() && typed.matches(&[("t", json!(1))]).is_err());
         let refused = |signed: Value, at2: i64| verify_at(&signed, "session.answer", &here, &n, at2).unwrap_err();
         // the same again: its nonce was used
         assert!(refused(sign(&sk, &d.fingerprint, &payload(at, &nonce(1))), at).contains("used before"));
