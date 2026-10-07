@@ -16,6 +16,7 @@ import json
 import logging
 import secrets
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 
@@ -23,7 +24,7 @@ import httpx
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from .. import __version__
-from . import board, db, otel
+from . import board, db, otel, terminals
 from .v1 import events as v1_events
 
 log = logging.getLogger("messageboard.stream")
@@ -56,6 +57,7 @@ class Node:
     extensions: list[dict] = field(default_factory=list)   # [{id, version, state}] (docs/dev/extensions.md)
     since: float = field(default_factory=db.now)
     last_seen: float = field(default_factory=db.now)
+    send: Callable[[dict], Awaitable[None]] | None = field(default=None, repr=False)   # a frame to it (terminals)
 
     def out(self) -> dict:
         return {"node": self.name, "machine": self.machine, "version": self.version, "via": "stream",
@@ -73,6 +75,7 @@ class App:
     token_name: str = ""
     since: float = field(default_factory=db.now)
     last_seen: float = field(default_factory=db.now)
+    send: Callable[[dict], Awaitable[None]] | None = field(default=None, repr=False)
 
 
 class Streams:
@@ -85,6 +88,7 @@ class Streams:
         self.inflight: set[asyncio.Task] = set()      # every stream call running now, for drain()
         self.nodes: dict[str, Node] = {}
         self.apps: dict[str, App] = {}
+        self.terminals: terminals.Relay | None = None     # set by router(): term frames between apps and nodes
 
     def count(self, token_name: str) -> int:
         """Streams open now with this token (nodes and apps)."""
@@ -148,6 +152,7 @@ def _command(row) -> dict:
 
 def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, Streams]:
     streams = Streams()
+    streams.terminals = terminals.Relay(streams, db_path)
     r = APIRouter()
 
     # Nodes wait for the job list to change, not for any change at all: one cheap look per database
@@ -315,7 +320,8 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
         node = Node(conn_id=conn_id, name=str(hello.get("node") or p.name)[:64],
                     machine=(str(hello["machine"])[:64] if hello.get("machine") else None),
                     version=str(hello.get("version") or "")[:32], protocol=hello["protocol"],
-                    kinds=_kinds(hello.get("kinds")), token_name=p.name, extensions=_extensions(hello.get("extensions")))
+                    kinds=_kinds(hello.get("kinds")), token_name=p.name, extensions=_extensions(hello.get("extensions")),
+                    send=send)
         streams.nodes[conn_id] = node
         otel.connected("node", 1)
         await send({"t": "welcome", "protocol": PROTOCOL, "core": __version__, "node": node.name,
@@ -339,7 +345,9 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     rows = conn.execute(f"""SELECT * FROM requests WHERE status = 'running' AND claimed_by = ?
                                             AND kind IN ({','.join('?' * len(node.kinds))}) ORDER BY id""",
                                         [p.name, *node.kinds]).fetchall()
-                    return [_command(r) for r in rows if r["id"] not in sent]
+                    # a terminal is never opened again on a reconnect: the node closed it when its stream
+                    # dropped, and core did too (terminals.py)
+                    return [_command(r) for r in rows if r["id"] not in sent and r["kind"] != terminals.OPEN_KIND]
                 finally:
                     conn.close()
 
@@ -384,6 +392,8 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 cmd = await asyncio.to_thread(claim)
                 if cmd:
                     sent.add(cmd["id"])
+                    if cmd["kind"] == terminals.OPEN_KIND:
+                        streams.terminals.took(cmd["params"], conn_id)     # this node holds it now
                     await send(cmd)
                     continue
                 if changes.closing:
@@ -415,6 +425,9 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     msg = json.loads(text)
                 except ValueError:
                     continue
+                if isinstance(msg, dict) and msg.get("t") in ("term", "term_ctl"):
+                    await streams.terminals.from_node(node, msg)    # relayed, never opened (terminals.py)
+                    continue
                 if isinstance(msg, dict) and msg.get("t") == "update":
                     # what it takes changed (an extension started or stopped), without reconnecting
                     if "kinds" in msg:
@@ -445,13 +458,17 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             streams.nodes.pop(conn_id, None)
             otel.connected("node", -1)
             log.info("stream: %s disconnected", node.name)
+            try:
+                await streams.terminals.node_gone(conn_id)      # the terminals it held close with it
+            except Exception:  # noqa: BLE001 - shutting down
+                log.exception("stream: closing %s's terminals failed", node.name)
 
     async def serve_app(ws: WebSocket, p, hello: dict, conn_id: str, send, run_call, calls: set, gone) -> None:
         """An app: its calls, as a node's (with its own token), and the events of its person's
         workspaces pushed from its cursor (`after`), then as they happen. Far behind: a `gap`, so it
         reloads rather than replay everything. No commands, whatever it says it takes."""
         app_conn = App(conn_id=conn_id, name=str(hello.get("app") or p.name)[:64], member_id=p.member_id, token_name=p.name,
-                       version=str(hello.get("version") or "")[:32])
+                       version=str(hello.get("version") or "")[:32], send=send)
 
         spaces: list[int] = []               # its person's workspaces, as of the last batch
 
@@ -472,6 +489,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             after = -1
         _, start, _ = await asyncio.to_thread(batch, None)
         streams.apps[conn_id] = app_conn
+        streams.terminals.app_back(p.member_id)      # its person's terminals have an app again
         otel.connected("app", 1)
         await send({"t": "welcome", "protocol": PROTOCOL, "core": __version__, "app": app_conn.name,
                     "cursor": f"evt_{start}", "ping": PING_SECONDS})
@@ -513,6 +531,9 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     msg = json.loads(text)
                 except ValueError:
                     continue
+                if isinstance(msg, dict) and msg.get("t") in ("term", "term_ctl"):
+                    await streams.terminals.from_app(app_conn, msg)  # relayed, never opened (terminals.py)
+                    continue
                 if isinstance(msg, dict) and msg.get("t") == "call":
                     if len(calls) >= APP_IN_FLIGHT:
                         await send({"t": "reply", "id": msg.get("id"), "status": 429,
@@ -529,6 +550,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             gone.closed = True
             pusher.cancel()
             streams.apps.pop(conn_id, None)          # its calls in flight finish, as a node's do
+            streams.terminals.app_left(p.member_id)  # its person's last app gone: their terminals close soon
             otel.connected("app", -1)
             log.info("stream: app %s disconnected", app_conn.name)
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Generic, TypeVar
+from typing import Generic, Literal, TypeVar
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -197,6 +197,24 @@ class DecisionOut(BaseModel):
     model_config = {"populate_by_name": True}
 
 
+class QuestionOption(BaseModel):
+    key: str = Field(min_length=1, max_length=16, examples=["1"], description="what the node types into the pane")
+    label: str = Field(min_length=1, max_length=200, examples=["Yes"])
+
+
+class QuestionOut(BaseModel):
+    """What an agent's session is waiting on (terminals.py, MB-259): its words and its options. An owner
+    answers with a tap (POST …/questions/{id}/answer), and the agent's node types the key into its pane."""
+    id: str = Field(examples=["q_12"])
+    text: str
+    kind: str = Field(description="permission | question")
+    options: list[QuestionOption]
+    state: str = Field(description="open | answered | gone (the session moved on without an answer from here)")
+    answered_by: str | None = Field(None, description="who answered it (handle)")
+    answer: str | None = Field(None, description="the key they chose")
+    answered_at: str | None = None
+
+
 class PostOut(BaseModel):
     id: str = Field(examples=["post_1803"])
     thread: str = Field(examples=["thr_868"])
@@ -215,6 +233,8 @@ class PostOut(BaseModel):
                                                           "draw it as a card with Add it")
     chart: dict | None = Field(None, description="a chart post's spec (charts.md)")
     machine: str | None = Field(None, description="the computer an agent posted from")
+    question: QuestionOut | None = Field(None, description="a question an agent's session is waiting on (kind "
+                                                           "question): the apps draw it as a card with its options")
 
 
 class LastPostOut(BaseModel):
@@ -542,7 +562,8 @@ class EventOut(BaseModel):
                       description="thread.created | post.created | post.edited | post.deleted | reaction.changed | "
                                   "thread.read (yours, from another app) | run.updated (an agent's run started, "
                                   "changed or finished) | agent.updated (an agent's settings) | job.updated (a job "
-                                  "for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped)")
+                                  "for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or "
+                                  "gone)")
     at: str
     workspace: str
     channel: str | None = None
@@ -559,6 +580,8 @@ class EventOut(BaseModel):
     move: "MoveOut | None" = Field(None, description="item.moved: the move")
     work: "list[AtWorkOut] | None" = Field(None, description="work.updated: that agent at work now, as GET "
                                                               "…/at-work shows it (empty: it's stopped)")
+    question: QuestionOut | None = Field(None, description="question.updated: the question as it is now (also "
+                                                           "in `post`)")
 
 
 class EventPage(BaseModel):
@@ -859,6 +882,7 @@ class MachineKeyOut(BaseModel):
     sent_at: str | None = None
     approved_at: str | None = None
     approved_by: str | None = None
+    key: str | None = Field(None, description="the approved public key (base64), to seal to; null until approved")
 
 
 class MachineDecision(BaseModel):
@@ -1352,3 +1376,55 @@ AttachedFileOut.model_rebuild()
 ChannelOut.model_rebuild()
 NodeOut.model_rebuild()
 MemberOut.model_rebuild()
+
+
+# ---------------------------------------------------------------- questions and terminals (terminals.py)
+
+
+class NewQuestion(BaseModel):
+    """A node: what a resident agent's pane is blocked on."""
+    handle: str = Field(min_length=1, max_length=64)
+    thread: int | str = Field(description="the session's thread: its number, or thr_…")
+    pane: str = Field(min_length=1, max_length=128, description="herdr's pane id: session.answer names it again")
+    kind: Literal["permission", "question"]
+    text: str = Field(min_length=1, max_length=8000)
+    options: list[QuestionOption] = Field(min_length=1, max_length=12)
+    machine: str | None = Field(None, max_length=64, description="default: the machine the node's token speaks for")
+
+
+class QuestionMade(BaseModel):
+    id: str = Field(examples=["q_12"])
+    post: str = Field(examples=["post_3850"], description="the card")
+    state: str
+
+
+class QuestionPatch(BaseModel):
+    state: Literal["gone"] = Field(description="the pane isn't blocked any more")
+
+
+class QuestionAnswer(BaseModel):
+    key: str = Field(min_length=1, max_length=16, description="one of the question's options")
+
+
+class NewTerminal(BaseModel):
+    """Open a terminal on a machine: an agent's session (read-only until `keys on`) or a shell."""
+    machine: str = Field(min_length=1, max_length=64)
+    kind: Literal["session", "shell"]
+    handle: str | None = Field(None, max_length=64, description="session: the agent")
+    thread: int | str | None = Field(None, description="session: which of its sessions (thr_…); else its only one")
+    folder: str | None = Field(None, max_length=1024, description="shell: where it starts; default home")
+    cols: int = Field(ge=1, le=1000)
+    rows: int = Field(ge=1, le=1000)
+    sealed_key: str = Field(max_length=200, description="a fresh random 32-byte key, sealed to the machine's key "
+                                                        "(v1, secret 0) as /secrets add seals values")
+
+
+class TerminalOut(BaseModel):
+    """A terminal: its frames go on the stream as `term` and `term_ctl` with this id (docs/dev/terminals.md)."""
+    id: str = Field(examples=["term_7"])
+    machine: str
+    kind: str = Field(description="session | shell")
+    handle: str | None = None
+    thread: str | None = None
+    folder: str | None = None
+    opened_at: str

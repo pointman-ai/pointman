@@ -1,0 +1,467 @@
+"""Terminals from the apps (docs/dev/terminals.md; MB-259, core's part MB-264): agents' questions as
+cards, their sessions watched, and a shell on any node.
+
+**Questions.** A node whose resident agent's herdr pane is `blocked` reads the question there and sends
+it (POST /v1/node/questions). Core posts it in the agent's thread as a card, by the agent: the post's
+`question`. A workspace owner answers with a tap, and core sends the node `session.answer`, which types
+the key into the pane. When the pane is no longer blocked the node says the question is gone. Each
+change of state is a `question.updated` event (pg.SCHEMA's trigger on questions).
+
+**Terminals.** An owner's app asks for one (POST …/terminals) with a fresh key sealed to the machine's
+vault key; core sends that machine's node `terminal.open`, then relays `term` and `term_ctl` frames by
+id between the opener's apps and that node, here in memory (the Relay). Core never has the key: frames
+are ChaCha20-Poly1305 under it, and core neither opens, keeps nor logs them, and drops a frame for an id
+its sender doesn't hold. A terminal closes when either side says so, after 15 idle minutes, when the
+node's stream drops, or 30 s after the opener's last app left the stream. Opening, closing and answers
+are audited with who, where, how long and how many bytes: never what.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import binascii
+import json
+import logging
+import time
+from dataclasses import dataclass
+
+from . import audit, board, db
+
+log = logging.getLogger("messageboard.terminals")
+
+OPEN_KIND = "terminal.open"
+ANSWER_KIND = "session.answer"
+CORE_KINDS = ("terminal.", "session.")    # core's own commands: never asked for as jobs (owners only, here)
+KINDS = ("permission", "question")
+TERMINAL_KINDS = ("session", "shell")
+SEALED_KEY_BYTES = 32 + 12 + 32 + 16      # the vault's v1 seal of a 32-byte key: ephemeral key, nonce, key, tag
+IDLE_SECONDS = 15 * 60                    # no frame either way for this long: closed (the node counts the same)
+APP_GRACE_SECONDS = 30                    # the opener's apps all gone this long: closed (a phone's blip isn't)
+UNTAKEN_SECONDS = 60                      # no node took terminal.open by then: closed
+SWEEP_SECONDS = 10
+OPEN_PER_PERSON = 8
+MAX_OPTIONS = 12
+APP_OPS = ("resize", "keys", "close")     # what an app may send about a terminal
+NODE_OPS = ("opened", "closed", "close")  # and a node
+
+
+class Refused(Exception):
+    """Why a question or terminal can't be: an HTTP status, a /v1 error code and words."""
+
+    def __init__(self, status: int, code: str, message: str):
+        super().__init__(message)
+        self.status, self.code, self.message = status, code, message
+
+
+# ---------------------------------------------------------------- questions
+
+
+def thread_number(value) -> int | None:
+    """A thread as a node or an app names it: its number, or "thr_868"."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        n = value.removeprefix("thr_")
+        return int(n) if n.isdigit() else None
+    return None
+
+
+def root_in(conn, workspace_id: int, thread: int):
+    """The thread's first post, if it's in this workspace."""
+    row = conn.execute("""SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id
+                          WHERE m.id = ? AND c.workspace_id = ? AND m.deleted = 0""", (thread, workspace_id)).fetchone()
+    if row is not None and row["thread_id"]:
+        return root_in(conn, workspace_id, row["thread_id"])
+    return row
+
+
+def agent_in(conn, workspace_id: int, handle: str):
+    """An agent of this workspace, by handle, not despawned."""
+    return conn.execute("""SELECT m.* FROM members m JOIN workspace_members w ON w.member_id = m.id
+                           WHERE m.handle = ? AND w.workspace_id = ? AND m.kind = 'agent'
+                             AND m.despawned_at IS NULL""",
+                        ((handle or "").lstrip("@").lower(), workspace_id)).fetchone()
+
+
+def on_machine(conn, agent, machine: str) -> bool:
+    """The agent runs on this machine: the registry says so, or its node reports a resident session there."""
+    row = conn.execute("SELECT machine FROM agent_settings WHERE member_id = ?", (agent["id"],)).fetchone()
+    if row is not None and row["machine"] == machine:
+        return True
+    return conn.execute("SELECT 1 FROM resident_sessions WHERE machine = ? AND handle = ? LIMIT 1",
+                        (machine, agent["handle"])).fetchone() is not None
+
+
+def clean_options(options) -> list[dict]:
+    out, keys = [], set()
+    for o in options or []:
+        key, label = str(o.get("key") or "").strip()[:16], " ".join(str(o.get("label") or "").split())[:200]
+        if not key or not label or key in keys:
+            raise Refused(400, "invalid_request", "options: each needs a key and a label, and keys differ")
+        keys.add(key)
+        out.append({"key": key, "label": label})
+    if not out or len(out) > MAX_OPTIONS:
+        raise Refused(400, "invalid_request", f"options: 1 to {MAX_OPTIONS}")
+    return out
+
+
+def card_text(kind: str, text: str, options: list[dict]) -> str:
+    """The card as words, for an app that doesn't draw cards and an agent reading the thread. The pane's
+    text is all in a code block, so nothing in it can @mention anyone."""
+    head = "🔐 **Waiting for permission**" if kind == "permission" else "❓ **Waiting for an answer**"
+    inner = text.rstrip() + "\n\n" + "\n".join(f"  {o['key']}. {o['label']}" for o in options)
+    longest = run = 0
+    for ch in inner:                      # the longest run of backticks in it, so the fence is longer
+        run = run + 1 if ch == "`" else 0
+        longest = max(longest, run)
+    fence = "`" * max(3, longest + 1)
+    return f"{head} · answer in the app\n{fence}\n{inner}\n{fence}"
+
+
+def ask(conn, *, workspace_id: int, machine: str, agent, root, pane: str, kind: str, text: str,
+        options: list[dict]) -> tuple[int, bool]:
+    """The question a pane is blocked on, as a card in the agent's thread. The same question again from
+    the same pane (a node that reconnected) is the one already open; a different one replaces it.
+    Returns (its id, whether it's new)."""
+    open_ = conn.execute("SELECT * FROM questions WHERE machine = ? AND pane = ? AND state = 'open'",
+                         (machine, pane)).fetchall()
+    for q in open_:
+        if q["text"] == text and db.loads(q["options"], []) == options and q["handle"] == agent["handle"] \
+                and q["thread"] == root["id"]:
+            return q["id"], False
+    t = db.now()
+    with db.transaction(conn):
+        for q in open_:
+            conn.execute("UPDATE questions SET state = 'gone', updated_at = ? WHERE id = ?", (t, q["id"]))
+        mid = board.post(conn, root["channel_id"], agent["id"], card_text(kind, text, options), thread_id=root["id"],
+                         kind="question", machine=machine)
+        qid = conn.execute("""INSERT INTO questions (workspace_id, channel_id, message_id, machine, handle, thread, pane,
+                                                     kind, text, options, created_at, updated_at)
+                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                           (workspace_id, root["channel_id"], mid, machine, agent["handle"], root["id"], pane, kind, text,
+                            json.dumps(options), t, t)).fetchone()[0]
+    return qid, True
+
+
+def gone(conn, q) -> None:
+    """The pane isn't blocked any more. An answered question stays answered (typing the answer is what
+    unblocked it)."""
+    if q["state"] == "open":
+        conn.execute("UPDATE questions SET state = 'gone', updated_at = ? WHERE id = ? AND state = 'open'",
+                     (db.now(), q["id"]))
+
+
+def answer(conn, q, key: str, p, workspace_id: int) -> int:
+    """An owner's answer: the question is answered and its node is sent `session.answer`, which types the
+    key into the pane. Returns the command's request id."""
+    if key not in {o["key"] for o in db.loads(q["options"], [])}:
+        raise Refused(400, "invalid_request", "key: one of the question's options")
+    t = db.now()
+    with db.transaction(conn):
+        if not conn.execute("""UPDATE questions SET state = 'answered', answer = ?, answered_by = ?, answered_at = ?,
+                               updated_at = ? WHERE id = ? AND state = 'open'""",
+                            (key, p.member_id, t, t, q["id"])).rowcount:
+            raise Refused(409, "conflict", "that question isn't open any more")
+        rid = queue(conn, ANSWER_KIND, {"question": f"q_{q['id']}", "handle": q["handle"], "thread": q["thread"],
+                                        "pane": q["pane"], "key": key}, q["machine"], p, workspace_id)
+        conn.execute("UPDATE questions SET request_id = ? WHERE id = ?", (rid, q["id"]))
+        audit.by(conn, p, "question.answered", f"q_{q['id']}",
+                 {"machine": q["machine"], "kind": q["kind"], "target": f"@{q['handle']} in thr_{q['thread']}",
+                  "key": key}, workspace_id)
+    return rid
+
+
+def answer_failed(conn, request) -> None:
+    """Its node couldn't type the answer (the pane had moved on, say): the question is open again, unless
+    the pane has gone since."""
+    conn.execute("""UPDATE questions SET state = 'open', answer = NULL, answered_by = NULL, answered_at = NULL,
+                    updated_at = ? WHERE request_id = ? AND state = 'answered'""", (db.now(), request["id"]))
+
+
+def queue(conn, kind: str, params: dict, machine: str, p, workspace_id: int) -> int:
+    t = db.now()
+    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+                                                 created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                        (kind, json.dumps(params), p.handle, p.member_id, machine, workspace_id, t, t)).fetchone()[0]
+
+
+def owners(conn, workspace_id: int) -> list[int]:
+    return [r[0] for r in conn.execute("SELECT member_id FROM workspace_members WHERE workspace_id = ? AND role = 'owner'",
+                                       (workspace_id,))]
+
+
+# ---------------------------------------------------------------- terminals
+
+
+def sealed_key_ok(value: str) -> bool:
+    """A fresh 32-byte key sealed in the vault's v1 format (as `/secrets add` seals): core can check its
+    size, never open it."""
+    try:
+        return len(base64.b64decode(value, validate=True)) == SEALED_KEY_BYTES
+    except (binascii.Error, ValueError):
+        return False
+
+
+def target_of(kind: str, handle: str | None, thread: int | None, folder: str | None) -> str:
+    """What a terminal is of, for the audit: an agent's session, or a shell in a folder."""
+    if kind == "session":
+        return f"@{handle}" + (f" in thr_{thread}" if thread else "")
+    return folder or "~"
+
+
+def open_terminal(conn, *, p, workspace_id: int, machine: str, kind: str, handle: str | None, thread: int | None,
+                  folder: str | None, cols: int, rows: int, sealed_key: str) -> tuple[int, int, float]:
+    """The record and the node's command: (terminal id, request id, opened at)."""
+    t = db.now()
+    with db.transaction(conn):
+        tid, = conn.execute("""INSERT INTO terminals (workspace_id, member_id, token_id, machine, kind, handle, thread,
+                                                      folder, opened_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                            (workspace_id, p.member_id, getattr(p, "token_id", None), machine, kind, handle, thread,
+                             folder, t)).fetchone()
+        rid = queue(conn, OPEN_KIND, {"terminal": f"term_{tid}", "kind": kind, "handle": handle, "thread": thread,
+                                      "folder": folder, "cols": cols, "rows": rows, "sealed_key": sealed_key,
+                                      "keys": kind == "shell"}, machine, p, workspace_id)
+        conn.execute("UPDATE terminals SET request_id = ? WHERE id = ?", (rid, tid))
+        audit.by(conn, p, "terminal.opened", f"term_{tid}",
+                 {"machine": machine, "kind": kind, "target": target_of(kind, handle, thread, folder)}, workspace_id)
+    return tid, rid, t
+
+
+def record_close(conn, tid: int, reason: str, up: int, down: int) -> None:
+    """A terminal closed: its record, its job finished (without its sealed key), and the audit's entry."""
+    row = conn.execute("SELECT * FROM terminals WHERE id = ?", (tid,)).fetchone()
+    if row is None or row["closed_at"] is not None:
+        return
+    t = db.now()
+    with db.transaction(conn):
+        conn.execute("UPDATE terminals SET closed_at = ?, close_reason = ?, bytes_up = ?, bytes_down = ? WHERE id = ?",
+                     (t, reason, up, down, tid))
+        if row["request_id"]:
+            req = conn.execute("SELECT params FROM requests WHERE id = ?", (row["request_id"],)).fetchone()
+            kept = {k: v for k, v in (db.loads(req["params"], {}) if req else {}).items() if k != "sealed_key"}
+            conn.execute("""UPDATE requests SET params = ?, status = CASE WHEN status IN ('queued', 'running') THEN 'done'
+                            ELSE status END, message = COALESCE(message, ?), updated_at = ? WHERE id = ?""",
+                         (json.dumps(kept), f"closed: {reason}", t, row["request_id"]))
+        audit.record(conn, row["member_id"], "terminal.closed", f"term_{tid}",
+                     {"machine": row["machine"], "kind": row["kind"],
+                      "target": target_of(row["kind"], row["handle"], row["thread"], row["folder"]),
+                      "seconds": round(t - row["opened_at"]), "bytes_up": up, "bytes_down": down, "reason": reason},
+                     token_id=row["token_id"], token_kind="app", workspace_id=row["workspace_id"])
+
+
+def close_left_open(conn) -> int:
+    """At start: terminals a core before this one had open can't be relayed any more (their relay was its
+    memory), so they're closed, and their jobs aren't sent to a node again."""
+    rows = conn.execute("SELECT id, bytes_up, bytes_down FROM terminals WHERE closed_at IS NULL").fetchall()
+    for r in rows:
+        record_close(conn, r["id"], "core restarted", r["bytes_up"], r["bytes_down"])
+    return len(rows)
+
+
+@dataclass
+class Live:
+    """A terminal open now, as the relay holds it."""
+    id: int
+    member_id: int
+    machine: str
+    request_id: int
+    opened: float                     # monotonic, as are the others
+    seen: float                       # the last frame, either way
+    node: str | None = None           # the node stream (its connection id) that was sent terminal.open
+    up: int = 0                       # bytes app → node
+    down: int = 0                     # bytes node → app
+    apps_left: float | None = None    # when the opener's last app left the stream
+
+
+def _bytes(data: str) -> int:
+    """How many bytes a frame's base64 carries, without decoding it."""
+    return len(data) * 3 // 4 - (2 if data.endswith("==") else 1 if data.endswith("=") else 0)
+
+
+def _id(value) -> int | None:
+    if isinstance(value, str) and value.startswith("term_") and value[5:].isdigit():
+        return int(value[5:])
+    return None
+
+
+def frame(msg: dict, ops: tuple[str, ...]) -> tuple[int, dict] | None:
+    """A `term` or `term_ctl` frame as core passes it on: only its own fields, checked; None for one that
+    isn't well formed, or an op this side doesn't send."""
+    tid = _id(msg.get("id"))
+    if tid is None:
+        return None
+    if msg.get("t") == "term":
+        seq, data = msg.get("seq"), msg.get("data")
+        if type(seq) is not int or not 0 <= seq < 1 << 64 or not isinstance(data, str):
+            return None
+        return tid, {"t": "term", "id": msg["id"], "seq": seq, "data": data}
+    op = msg.get("op")
+    if op not in ops:
+        return None
+    out = {"t": "term_ctl", "id": msg["id"], "op": op}
+    for k in ("cols", "rows"):
+        v = msg.get(k)
+        if type(v) is int and 1 <= v <= 10_000:
+            out[k] = v
+    if op == "resize" and not ("cols" in out and "rows" in out):
+        return None
+    if op == "keys":
+        if not isinstance(msg.get("on"), bool):
+            return None
+        out["on"] = msg["on"]
+    if op in ("close", "closed"):
+        out["reason"] = str(msg.get("reason") or "")[:200]
+    return tid, out
+
+
+class Relay:
+    """Terminals open now and the streams they're between: each frame from the opener's apps goes to the
+    node that holds the terminal, and each from that node to the opener's apps. In this process's memory
+    only: core runs one. (Terminals are added from a route's worker thread, so every look at them copies
+    the list first.)"""
+
+    def __init__(self, streams, db_path):
+        self.streams = streams
+        self.db_path = db_path
+        self.live: dict[int, Live] = {}
+        self.taken: dict[int, str] = {}       # terminal.open sent to a node before its terminal was added
+        self.loop: asyncio.AbstractEventLoop | None = None
+
+    def add(self, tid: int, member_id: int, machine: str, request_id: int) -> None:
+        now = time.monotonic()
+        self.live[tid] = Live(tid, member_id, machine, request_id, now, now, node=self.taken.pop(tid, None))
+
+    def open_for(self, member_id: int) -> int:
+        return sum(1 for t in list(self.live.values()) if t.member_id == member_id)
+
+    def took(self, params: dict, conn_id: str) -> None:
+        """A node stream was sent terminal.open: that node holds the terminal now."""
+        tid = _id(params.get("terminal"))
+        if tid is None:
+            return
+        if tid in self.live:
+            self.live[tid].node = conn_id
+        else:
+            self.taken[tid] = conn_id
+
+    def _apps(self, member_id: int) -> list:
+        return [a for a in list(self.streams.apps.values()) if a.member_id == member_id]
+
+    async def _to_apps(self, t: Live, out: dict) -> None:
+        for a in self._apps(t.member_id):
+            if a.send is not None:
+                await a.send(out)
+
+    async def _to_node(self, t: Live, out: dict) -> None:
+        node = self.streams.nodes.get(t.node) if t.node else None
+        if node is not None and node.send is not None:
+            await node.send(out)
+
+    async def from_app(self, app, msg: dict) -> None:
+        got = frame(msg, APP_OPS)
+        t = self.live.get(got[0]) if got else None
+        if t is None or t.member_id != app.member_id:
+            return                        # not a terminal this person opened: dropped
+        out = got[1]
+        t.seen = time.monotonic()
+        if out["t"] == "term":
+            t.up += _bytes(out["data"])
+        await self._to_node(t, out)
+        if out.get("op") == "close":
+            await self.close(t, out["reason"] or "closed in the app", apps={**out, "op": "closed"})
+
+    async def from_node(self, node, msg: dict) -> None:
+        got = frame(msg, NODE_OPS)
+        t = self.live.get(got[0]) if got else None
+        if t is None or t.node != node.conn_id:
+            return                        # not a terminal this node holds: dropped
+        out = got[1]
+        t.seen = time.monotonic()
+        if out["t"] == "term":
+            t.down += _bytes(out["data"])
+        await self._to_apps(t, out)
+        if out.get("op") in ("closed", "close"):
+            await self.close(t, out["reason"] or "closed on the node")
+
+    async def close(self, t: Live, reason: str, *, node: dict | None = None, apps: dict | None = None) -> None:
+        """Closed: whoever hasn't heard is told (node, apps: the frames to send), and it's recorded."""
+        if self.live.pop(t.id, None) is None:
+            return
+        if node:
+            await self._to_node(t, node)
+        if apps:
+            await self._to_apps(t, apps)
+        try:
+            await asyncio.to_thread(self._record, t.id, reason, t.up, t.down)
+        except Exception:  # noqa: BLE001 - the record failing mustn't keep a terminal open
+            log.exception("terminal term_%d: recording its close failed", t.id)
+        log.info("terminal term_%d on %s closed: %s", t.id, t.machine, reason)
+
+    def _record(self, tid: int, reason: str, up: int, down: int) -> None:
+        conn = db.connect(self.db_path)
+        try:
+            record_close(conn, tid, reason, up, down)
+        finally:
+            conn.close()
+
+    def ended(self, tid: int, reason: str) -> None:
+        """From a request's thread: the node finished the terminal's job without saying so on the stream."""
+        t = self.live.get(tid)
+        if t is None or self.loop is None:
+            return
+        ctl = {"t": "term_ctl", "id": f"term_{tid}", "op": "closed", "reason": reason}
+        self.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(self.close(t, reason, apps=ctl)))
+
+    async def node_gone(self, conn_id: str) -> None:
+        """A node's stream dropped: it closes every terminal it held, and core tells their apps."""
+        for t in [t for t in list(self.live.values()) if t.node == conn_id]:
+            await self.close(t, "node gone", apps={"t": "term_ctl", "id": f"term_{t.id}", "op": "closed",
+                                                    "reason": "node gone"})
+
+    def app_left(self, member_id: int) -> None:
+        if not self._apps(member_id):
+            now = time.monotonic()
+            for t in list(self.live.values()):
+                if t.member_id == member_id and t.apps_left is None:
+                    t.apps_left = now
+
+    def app_back(self, member_id: int) -> None:
+        for t in list(self.live.values()):
+            if t.member_id == member_id:
+                t.apps_left = None
+
+    async def sweep_once(self) -> None:
+        now = time.monotonic()
+        for t in list(self.live.values()):
+            ctl = {"t": "term_ctl", "id": f"term_{t.id}", "op": "close"}
+            if now - t.seen >= IDLE_SECONDS:
+                await self.close(t, "idle", node={**ctl, "reason": "idle"}, apps={**ctl, "reason": "idle"})
+            elif t.apps_left is not None and now - t.apps_left >= APP_GRACE_SECONDS:
+                await self.close(t, "app gone", node={**ctl, "reason": "app gone"})
+            elif t.node is None and now - t.opened >= UNTAKEN_SECONDS:
+                await self.close(t, "no node took it", apps={**ctl, "op": "closed", "reason": "no node took it"})
+
+    async def run(self, changes) -> None:
+        """For core's whole life (app.py's lifespan): closes what a core before this one left open, then
+        idle terminals and those whose apps have gone."""
+        self.loop = asyncio.get_running_loop()
+        try:
+            def left_open() -> int:
+                conn = db.connect(self.db_path)
+                try:
+                    return close_left_open(conn)
+                finally:
+                    conn.close()
+            if n := await asyncio.to_thread(left_open):
+                log.info("closed %d terminal(s) left open by the last core", n)
+        except Exception:  # noqa: BLE001
+            log.exception("closing terminals left open failed")
+        while not changes.closing:
+            try:
+                await self.sweep_once()
+            except Exception:  # noqa: BLE001 - one bad pass mustn't stop the sweep
+                log.exception("terminal sweep failed")
+            await asyncio.sleep(SWEEP_SECONDS)

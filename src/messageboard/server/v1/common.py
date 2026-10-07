@@ -27,7 +27,8 @@ from .. import board, db as core_db
 
 PREFIXES = {"workspace": "ws", "member": "mem", "channel": "ch", "thread": "thr", "post": "post",
             "file": "file", "version": "ver", "app": "app", "node": "node", "event": "evt", "run": "run", "note": "note", "job": "job", "sync": "sync", "item": "item", "move": "move", "sprint": "sprint",
-            "milestone": "milestone", "secret": "sec", "sign_in": "sgn", "timing": "tim"}
+            "milestone": "milestone", "secret": "sec", "sign_in": "sgn", "timing": "tim",
+            "question": "q", "terminal": "term"}
 CODES = {400: "invalid_request", 401: "unauthenticated", 403: "forbidden", 404: "not_found",
          405: "method_not_allowed", 409: "conflict", 422: "invalid_request", 429: "rate_limited"}
 

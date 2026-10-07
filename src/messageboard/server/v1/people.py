@@ -379,7 +379,7 @@ def publishing_out(info: dict) -> NodePublishingOut | None:
 def key_out(k: dict) -> MachineKeyOut:
     return MachineKeyOut(machine=k["machine"], status=k["status"], fingerprint=k["fingerprint"],
                          approved_fingerprint=k["approved_fingerprint"], sent_at=iso(k["sent_at"]),
-                         approved_at=iso(k["approved_at"]), approved_by=k["approved_by"])
+                         approved_at=iso(k["approved_at"]), approved_by=k["approved_by"], key=k.get("key"))
 
 
 def owner_or_admin(w: Workspace, p) -> None:
