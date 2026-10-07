@@ -44,6 +44,10 @@ def _no_real_services(monkeypatch):
     monkeypatch.setattr(launchd, "install", refuse)
     monkeypatch.setattr(launchd, "uninstall", refuse)
     # nor this Mac's Keychain (MB-270): reading the person's token puts a prompt on their screen
+    # nor this machine's agent.toml where code reads it by its path at call time (its projects_token, MB-270)
+    from messageboard.agent import config
+
+    monkeypatch.setattr(config, "CONFIG_PATH", Path(tempfile.gettempdir()) / "no-such-agent.toml")
     # (a test of the Keychain passes keychain's functions a fake `run`)
     from messageboard.agent import keychain
 

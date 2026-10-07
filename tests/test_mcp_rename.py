@@ -53,7 +53,9 @@ def home_with(tmp_path, zshrc="alias c='claude --dangerously-load-development-ch
     return claude_json, project
 
 
-def test_entries_and_permissions_move_to_pointman(tmp_path, caplog):
+def test_entries_and_permissions_move_to_pointman(tmp_path, monkeypatch):
+    said = []
+    monkeypatch.setattr(mcp_rename.log, "warning", lambda msg, *a: said.append(msg % a))
     claude_json, project = home_with(tmp_path)
     claude = FakeClaude(claude_json)
     done = mcp_rename.migrate(run=claude, claude="/c/claude", home=tmp_path)
@@ -64,7 +66,7 @@ def test_entries_and_permissions_move_to_pointman(tmp_path, caplog):
     assert d["projects"]["/gone"]["mcpServers"] == {"message-board": BOARD}          # no such folder: left
     # the channel stays while ~/.zshrc loads it by its old name, and the node says what to change
     assert d["mcpServers"]["message-board-channel"] == CHANNEL and "pointman-channel" not in d["mcpServers"]
-    assert "~/.zshrc still load the channel as server:message-board-channel" in caplog.text
+    assert any("~/.zshrc still load the channel as server:message-board-channel" in x for x in said)
     # Codex's too, with its environment
     import tomllib
 
