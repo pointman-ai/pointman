@@ -41,6 +41,8 @@ final class Navigator {
     /// The open thread's page fills the window; its bar brings the thread back.
     var pageFull = false
     var search = ""
+    /// the thread pane's panels (Tiles, Panels.swift): `thread` is the focused panel's
+    let panels = Panels()
     /// The reply box should take the keys (Return or a click in a list). Opening a thread doesn't
     /// do it by itself, so ↑↓ keep moving through the list.
     var replyFocus = false

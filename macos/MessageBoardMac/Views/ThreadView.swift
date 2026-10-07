@@ -7,6 +7,8 @@ struct ThreadView: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav: Navigator?
     @Environment(\.controlActiveState) private var active
+    /// one of several panels: the panel's strip has its title and menu, so the window's are left alone
+    @Environment(\.inPanel) private var inPanel
     let threadId: Int
     var focus: Int?
     /// what the thread is about, above its posts in place of its title bar: an item's task card
@@ -210,10 +212,10 @@ struct ThreadView: View {
                     .padding(8).allowsHitTesting(false)
             }
         }
-        .navigationTitle(title ?? thread?.title ?? "Thread")
-        .navigationSubtitle(model.channels.first { $0.id == thread?.channelId }?.title ?? "")
+        .modifier(ThreadWindowTitle(on: !inPanel, title: title ?? thread?.title ?? "Thread",
+                                    subtitle: model.channels.first { $0.id == thread?.channelId }?.title ?? ""))
         .toolbar {
-            ToolbarItem {
+            if !inPanel { ToolbarItem {
                 Menu {
                     Button("Copy Link") {
                         Pasteboard.copy(PostActions.thread(threadId))
@@ -227,6 +229,7 @@ struct ThreadView: View {
                         Button("Stop Auto-Sync", role: .destructive) { Task { await stopSync(sync) } }
                     }
                 } label: { Label("More", systemImage: "ellipsis.circle") }
+            }
             }
         }
         .overlay {
@@ -339,10 +342,12 @@ struct ThreadView: View {
     /// Pinned above the posts: the title, where the thread is, and who's in it.
     private func titleBar(_ t: ForumThread) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(t.title).font(.title2.bold()).lineLimit(2).textSelection(.enabled)
+            if !inPanel { Text(t.title).font(.title2.bold()).lineLimit(2).textSelection(.enabled) }   // a panel's strip has it
             HStack(spacing: 6) {
-                Text(model.channels.first { $0.id == t.channelId }?.title ?? "")
-                Text("·")
+                if !inPanel {                                        // a panel's strip names the channel
+                    Text(model.channels.first { $0.id == t.channelId }?.title ?? "")
+                    Text("·")
+                }
                 Text("Thread \(String(t.id))").monospacedDigit()     // not "2.255" (MB-241)
                 Text("·")
                 Text("\(t.replyCount) repl\(t.replyCount == 1 ? "y" : "ies")")
@@ -685,6 +690,17 @@ struct ThreadView: View {
     private func stopSync(_ sync: SyncRef) async {
         await attempt("Couldn't stop the sync") { try await $0.deleteSync(sync.id) }
         await load()
+    }
+}
+
+/// The window's title and subtitle are the thread's, unless it's one of several panels.
+private struct ThreadWindowTitle: ViewModifier {
+    let on: Bool
+    let title: String
+    let subtitle: String
+
+    func body(content: Content) -> some View {
+        if on { content.navigationTitle(title).navigationSubtitle(subtitle) } else { content }
     }
 }
 

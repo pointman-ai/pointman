@@ -370,6 +370,12 @@ struct AttachmentMenu: ViewModifier {
                 openWindow(id: "file", value: FileWindow(asset: attachment.asset.id, version: attachment.version?.id,
                                                          thread: message.threadId ?? message.id))
             }
+            Button("Open as Panel") {                // beside the thread (Tiles): a page live, as an artifact
+                let page = attachment.asset.kind == "page"
+                NotificationCenter.default.post(name: .openPanel, object: PanelContent(
+                    kind: page ? .artifact : .file, asset: attachment.asset.id, version: page ? nil : attachment.version?.id,
+                    title: attachment.asset.title))
+            }
             Button("Copy Link") {
                 Pasteboard.copy(AppModel.link(asset: attachment.asset.id, version: attachment.version?.id))
             }
@@ -574,6 +580,8 @@ private struct LinkCursor: ViewModifier {
 struct Composer: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav: Navigator?
+    /// in the focused panel (always, with one): only that reply box takes the keys
+    @Environment(\.panelFocused) private var panelFocused
     @Binding var text: String
     @Binding var pending: [PendingUpload]
     var placeholder: String
@@ -704,7 +712,7 @@ struct Composer: View {
     }
 
     private func takeFocus() {
-        guard let nav, nav.replyFocus else { return }
+        guard let nav, nav.replyFocus, panelFocused else { return }
         nav.replyFocus = false
         focused = true
     }

@@ -1,0 +1,365 @@
+import CoreGraphics
+import Foundation
+
+// Tiles (James, thread 649 [4106], design asset 1392): the thread pane is one tree of splits, tmux's
+// way. A panel shows one thing (a thread, the Claude accounts, a file, an artifact, Inbox); a split
+// puts two side by side (h) or one over the other (v), the first taking `ratio` of the room. With one
+// panel it's the app as it always was. Everything here is plain values, so it's tested on its own
+// (PanelTreeTests); Panels.swift keeps the window's tree, and PanelsView.swift draws it.
+
+/// What a panel shows.
+enum PanelKind: String, Codable, CaseIterable, Identifiable {
+    case thread, accounts, terminal, file, artifact, inbox
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .thread: "Thread"
+        case .accounts: "Claude accounts"
+        case .terminal: "Terminal"
+        case .file: "File"
+        case .artifact: "Artifact"
+        case .inbox: "Inbox"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .thread: "bubble.left"
+        case .accounts: "gauge.with.dots.needle.50percent"
+        case .terminal: "apple.terminal"
+        case .file: "doc"
+        case .artifact: "doc.richtext"
+        case .inbox: "tray"
+        }
+    }
+}
+
+/// A panel's content: its kind and what of that kind.
+struct PanelContent: Codable, Hashable {
+    var kind: PanelKind
+    var thread: Int? = nil
+    /// a file's or an artifact's asset, and a file's version (nil: its latest)
+    var asset: Int? = nil
+    var version: Int? = nil
+    /// the accounts' telemetry panel (`rota/accounts@mac-m4`); nil: the first there is
+    var source: String? = nil
+    /// a file's or an artifact's name, for its strip before it loads
+    var title: String? = nil
+
+    static func thread(_ id: Int) -> PanelContent { .init(kind: .thread, thread: id) }
+}
+
+struct Panel: Codable, Hashable, Identifiable {
+    var id = UUID()
+    /// nil: a new panel asking what goes in it
+    var content: PanelContent?
+}
+
+enum PanelAxis: String, Codable {
+    /// side by side
+    case h
+    /// one over the other
+    case v
+}
+
+enum PanelDirection: CaseIterable {
+    case left, right, up, down
+
+    var axis: PanelAxis { self == .left || self == .right ? .h : .v }
+    /// toward the second of a split
+    var forward: Bool { self == .right || self == .down }
+}
+
+indirect enum PanelNode: Codable, Hashable {
+    case leaf(Panel)
+    case split(axis: PanelAxis, ratio: Double, first: PanelNode, second: PanelNode)
+
+    static let minRatio = 0.12
+
+    /// The panels, left to right and top to bottom.
+    var leaves: [Panel] {
+        switch self {
+        case .leaf(let p): [p]
+        case .split(_, _, let a, let b): a.leaves + b.leaves
+        }
+    }
+
+    var count: Int { leaves.count }
+
+    func panel(_ id: UUID) -> Panel? { leaves.first { $0.id == id } }
+
+    /// The tree's splits, sizes (rounded) and kinds of panel, without ids or which thread each shows:
+    /// what a saved layout is compared by, so opening another thread doesn't count as a change.
+    var shape: String {
+        switch self {
+        case .leaf(let p):
+            return p.content?.kind.rawValue ?? "·"
+        case .split(let axis, let ratio, let a, let b):
+            return "\(axis.rawValue)\(Int((ratio * 100).rounded()))(\(a.shape),\(b.shape))"
+        }
+    }
+
+    // MARK: changing it
+
+    /// Its content, for the panel with this id.
+    mutating func set(_ id: UUID, content: PanelContent?) {
+        switch self {
+        case .leaf(var p) where p.id == id:
+            p.content = content
+            self = .leaf(p)
+        case .leaf:
+            break
+        case .split(let axis, let ratio, var a, var b):
+            a.set(id, content: content)
+            b.set(id, content: content)
+            self = .split(axis: axis, ratio: ratio, first: a, second: b)
+        }
+    }
+
+    /// Splits the panel: `new` goes after it (right or below), or before it, each with half.
+    @discardableResult
+    mutating func split(_ id: UUID, _ axis: PanelAxis, with new: Panel, before: Bool = false) -> Bool {
+        switch self {
+        case .leaf(let p) where p.id == id:
+            self = before ? .split(axis: axis, ratio: 0.5, first: .leaf(new), second: .leaf(p))
+                          : .split(axis: axis, ratio: 0.5, first: .leaf(p), second: .leaf(new))
+            return true
+        case .leaf:
+            return false
+        case .split(let ax, let ratio, var a, var b):
+            let done = a.split(id, axis, with: new, before: before) || b.split(id, axis, with: new, before: before)
+            self = .split(axis: ax, ratio: ratio, first: a, second: b)
+            return done
+        }
+    }
+
+    /// Takes the panel out; the one beside it grows into its room. The last panel stays.
+    /// Returns where it was, for putting it back (⇧⌘T).
+    mutating func close(_ id: UUID) -> ClosedPanel? {
+        guard case .split = self else { return nil }
+        return remove(id)
+    }
+
+    private mutating func remove(_ id: UUID) -> ClosedPanel? {
+        guard case .split(let axis, let ratio, var a, var b) = self else { return nil }
+        if case .leaf(let p) = a, p.id == id {
+            self = b
+            return ClosedPanel(panel: p, beside: b.leaves.first?.id, axis: axis, before: true, ratio: ratio)
+        }
+        if case .leaf(let p) = b, p.id == id {
+            self = a
+            return ClosedPanel(panel: p, beside: a.leaves.last?.id, axis: axis, before: false, ratio: ratio)
+        }
+        if let gone = a.remove(id) {
+            self = .split(axis: axis, ratio: ratio, first: a, second: b)
+            return gone
+        }
+        if let gone = b.remove(id) {
+            self = .split(axis: axis, ratio: ratio, first: a, second: b)
+            return gone
+        }
+        return nil
+    }
+
+    /// Puts a closed panel back beside the one it was beside (or beside `fallback` if that's gone too).
+    mutating func reopen(_ closed: ClosedPanel, fallback: UUID) {
+        let at = closed.beside.flatMap { panel($0) != nil ? $0 : nil } ?? fallback
+        if split(at, closed.axis, with: closed.panel, before: closed.before) {
+            setRatio(around: closed.panel.id, closed.ratio)
+        }
+    }
+
+    /// The split holding this panel directly gets this ratio.
+    private mutating func setRatio(around id: UUID, _ ratio: Double) {
+        guard case .split(let axis, let r, var a, var b) = self else { return }
+        let here = [a, b].contains { if case .leaf(let p) = $0 { return p.id == id }; return false }
+        if here {
+            self = .split(axis: axis, ratio: ratio, first: a, second: b)
+        } else {
+            a.setRatio(around: id, ratio)
+            b.setRatio(around: id, ratio)
+            self = .split(axis: axis, ratio: r, first: a, second: b)
+        }
+    }
+
+    /// The two panels change places (each keeps its id and content; the room stays where it was).
+    mutating func swap(_ x: UUID, _ y: UUID) {
+        guard let px = panel(x), let py = panel(y) else { return }
+        replace(x, with: py, and: y, with: px)
+    }
+
+    private mutating func replace(_ x: UUID, with px: Panel, and y: UUID, with py: Panel) {
+        switch self {
+        case .leaf(let p) where p.id == x: self = .leaf(px)
+        case .leaf(let p) where p.id == y: self = .leaf(py)
+        case .leaf: break
+        case .split(let axis, let ratio, var a, var b):
+            a.replace(x, with: px, and: y, with: py)
+            b.replace(x, with: px, and: y, with: py)
+            self = .split(axis: axis, ratio: ratio, first: a, second: b)
+        }
+    }
+
+    /// The split at this path (false: first, true: second) gets this ratio.
+    mutating func setRatio(at path: [Bool], _ ratio: Double) {
+        guard case .split(let axis, let r, var a, var b) = self else { return }
+        if path.isEmpty {
+            self = .split(axis: axis, ratio: Self.clamp(ratio), first: a, second: b)
+        } else if path[0] {
+            b.setRatio(at: Array(path.dropFirst()), ratio)
+            self = .split(axis: axis, ratio: r, first: a, second: b)
+        } else {
+            a.setRatio(at: Array(path.dropFirst()), ratio)
+            self = .split(axis: axis, ratio: r, first: a, second: b)
+        }
+    }
+
+    /// Moves the nearest edge of the panel along that arrow's axis by `step` of its split, toward the arrow.
+    mutating func resize(_ id: UUID, _ direction: PanelDirection, step: Double = 0.05) {
+        guard let path = path(to: id) else { return }
+        // the innermost split on the way to it that's along the arrow's axis
+        var best: [Bool]?
+        var node = self
+        var walked: [Bool] = []
+        for turn in path {
+            guard case .split(let axis, _, let a, let b) = node else { break }
+            if axis == direction.axis { best = walked }
+            walked.append(turn)
+            node = turn ? b : a
+        }
+        guard let at = best, case .split(_, let ratio, _, _)? = self.node(at: at) else { return }
+        setRatio(at: at, ratio + (direction.forward ? step : -step))
+    }
+
+    /// Every split shares its room evenly among the panels along its axis.
+    mutating func even() {
+        guard case .split(let axis, _, var a, var b) = self else { return }
+        a.even()
+        b.even()
+        let wa = Double(a.weight(along: axis)), wb = Double(b.weight(along: axis))
+        self = .split(axis: axis, ratio: wa / (wa + wb), first: a, second: b)
+    }
+
+    private func weight(along axis: PanelAxis) -> Int {
+        guard case .split(let ax, _, let a, let b) = self, ax == axis else { return 1 }
+        return a.weight(along: axis) + b.weight(along: axis)
+    }
+
+    static func clamp(_ ratio: Double) -> Double { min(1 - minRatio, max(minRatio, ratio)) }
+
+    // MARK: where things are
+
+    func path(to id: UUID) -> [Bool]? {
+        switch self {
+        case .leaf(let p): return p.id == id ? [] : nil
+        case .split(_, _, let a, let b):
+            if let p = a.path(to: id) { return [false] + p }
+            if let p = b.path(to: id) { return [true] + p }
+            return nil
+        }
+    }
+
+    func node(at path: [Bool]) -> PanelNode? {
+        guard let first = path.first else { return self }
+        guard case .split(_, _, let a, let b) = self else { return nil }
+        return (first ? b : a).node(at: Array(path.dropFirst()))
+    }
+
+    /// Each panel's room in `rect`, with `gap` between panels.
+    func frames(in rect: CGRect, gap: CGFloat = 0) -> [UUID: CGRect] {
+        var out: [UUID: CGRect] = [:]
+        layout(in: rect, gap: gap) { id, r in out[id] = r } dividers: { _, _, _, _ in }
+        return out
+    }
+
+    /// The panels' rooms, and each split's divider: its path, axis, the line between its two (in
+    /// the middle of the gap) and the whole split's rect (for turning a drag into a ratio).
+    func layout(in rect: CGRect, gap: CGFloat, path: [Bool] = [],
+                panel: (UUID, CGRect) -> Void,
+                dividers: ([Bool], PanelAxis, CGRect, CGRect) -> Void) {
+        switch self {
+        case .leaf(let p):
+            panel(p.id, rect)
+        case .split(let axis, let ratio, let a, let b):
+            let (ra, rb, line) = Self.cut(rect, axis, ratio, gap)
+            dividers(path, axis, line, rect)
+            a.layout(in: ra, gap: gap, path: path + [false], panel: panel, dividers: dividers)
+            b.layout(in: rb, gap: gap, path: path + [true], panel: panel, dividers: dividers)
+        }
+    }
+
+    static func cut(_ r: CGRect, _ axis: PanelAxis, _ ratio: Double, _ gap: CGFloat) -> (CGRect, CGRect, CGRect) {
+        switch axis {
+        case .h:
+            let room = max(0, r.width - gap), w = (room * ratio).rounded()
+            return (CGRect(x: r.minX, y: r.minY, width: w, height: r.height),
+                    CGRect(x: r.minX + w + gap, y: r.minY, width: room - w, height: r.height),
+                    CGRect(x: r.minX + w, y: r.minY, width: gap, height: r.height))
+        case .v:
+            let room = max(0, r.height - gap), h = (room * ratio).rounded()
+            return (CGRect(x: r.minX, y: r.minY, width: r.width, height: h),
+                    CGRect(x: r.minX, y: r.minY + h + gap, width: r.width, height: room - h),
+                    CGRect(x: r.minX, y: r.minY + h, width: r.width, height: gap))
+        }
+    }
+
+    /// The panel next to this one in that direction: of those across its edge that share some of
+    /// its side, the nearest, then the one sharing most, then the top or left one.
+    func neighbour(of id: UUID, _ direction: PanelDirection) -> UUID? {
+        let frames = frames(in: CGRect(x: 0, y: 0, width: 1000, height: 1000))
+        guard let me = frames[id] else { return nil }
+        let eps: CGFloat = 0.5
+        var best: (id: UUID, distance: CGFloat, overlap: CGFloat, along: CGFloat)?
+        for (other, r) in frames where other != id {
+            let distance: CGFloat, overlap: CGFloat
+            switch direction {
+            case .right: distance = r.minX - me.maxX; overlap = min(me.maxY, r.maxY) - max(me.minY, r.minY)
+            case .left: distance = me.minX - r.maxX; overlap = min(me.maxY, r.maxY) - max(me.minY, r.minY)
+            case .down: distance = r.minY - me.maxY; overlap = min(me.maxX, r.maxX) - max(me.minX, r.minX)
+            case .up: distance = me.minY - r.maxY; overlap = min(me.maxX, r.maxX) - max(me.minX, r.minX)
+            }
+            guard distance >= -eps, overlap > eps else { continue }
+            let along = direction.axis == .h ? r.minY : r.minX
+            if let b = best {
+                let nearer = distance < b.distance - eps
+                let same = abs(distance - b.distance) <= eps
+                let more = overlap > b.overlap + eps
+                let tie = abs(overlap - b.overlap) <= eps
+                guard nearer || (same && (more || (tie && along < b.along))) else { continue }
+            }
+            best = (other, distance, overlap, along)
+        }
+        return best?.id
+    }
+}
+
+/// A closed panel and where it was, for ⇧⌘T.
+struct ClosedPanel: Codable, Hashable {
+    let panel: Panel
+    /// the panel it was beside (the first or last of the other side of its split)
+    let beside: UUID?
+    let axis: PanelAxis
+    /// it was before (left of or above) that side
+    let before: Bool
+    let ratio: Double
+}
+
+/// Where a drag lands on a panel: an edge splits that way, the middle opens it in place.
+enum PanelDropZone: Equatable {
+    case edge(PanelDirection)
+    case middle
+
+    /// The zone at `point` in a panel of `size`: within a quarter of an edge (at most 160 pt) that
+    /// edge, the nearest if two; else the middle.
+    static func at(_ point: CGPoint, in size: CGSize) -> PanelDropZone {
+        let bx = min(160, size.width / 4), by = min(160, size.height / 4)
+        let d: [(PanelDirection, CGFloat, CGFloat)] = [
+            (.left, point.x, bx), (.right, size.width - point.x, bx),
+            (.up, point.y, by), (.down, size.height - point.y, by),
+        ]
+        let near = d.filter { $0.1 < $0.2 }.min { $0.1 / $0.2 < $1.1 / $1.2 }
+        return near.map { .edge($0.0) } ?? .middle
+    }
+}

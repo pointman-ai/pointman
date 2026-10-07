@@ -50,5 +50,18 @@
 	<string>Aurelio AI</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Pointman connects to a board running on this Mac or your local network.</string>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Pointman thread</string>
+			<key>UTTypeIdentifier</key>
+			<string>ai.aurelio.messageboard.thread</string>
+		</dict>
+	</array>
 </dict>
 </plist>

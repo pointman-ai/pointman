@@ -22,7 +22,10 @@ struct MessageBoardMacApp: App {
                 }
         }
         .defaultSize(width: 1280, height: 820)
-        .commands { BoardCommands(model: model, nav: nav) }
+        .commands {
+            BoardCommands(model: model, nav: nav)
+            PanelCommands(model: model, nav: nav)
+        }
 
         WindowGroup("File", id: "file", for: FileWindow.self) { $ref in
             if let ref {
@@ -50,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         UNUserNotificationCenter.current().delegate = self
         WrappingFields.install()
         PostTextMenus.install()
+        PanelKeys.install { [weak self] in self?.nav }
         #if DEBUG
         DebugSnapshot.install()
         #endif

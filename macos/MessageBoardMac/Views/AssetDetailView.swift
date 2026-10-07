@@ -8,6 +8,7 @@ struct AssetDetailView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.inPanel) private var inPanel
     let assetId: Int
     var initialSeek: Double?
     var initialVersion: Int?
@@ -84,8 +85,8 @@ struct AssetDetailView: View {
         .onGeometryChange(for: CGFloat.self) { g in g.size.height - g.safeAreaInsets.top - g.safeAreaInsets.bottom } action: {
             paneHeight = $0
         }
-        .navigationTitle(asset?.title ?? "")
-        .toolbar { ToolbarItem { menu } }
+        .windowTitle(asset?.title ?? "")                 // in a panel, its strip has the title and the window keeps its own
+        .toolbar { if !inPanel { ToolbarItem { menu } } }
         .task { await load(); await loadDiscussions() }
         .task(id: version?.id) { loadMedia() }
         .onDisappear { player.player.pause() }

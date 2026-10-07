@@ -29,6 +29,7 @@ struct ThreadListView: View {
             }
             ForEach(threads) { t in
                 ThreadRow(thread: t).themedRow(t.id, selection: nav.thread)
+                    .onDrag { PanelDrag.thread(t.id) }        // onto a panel's edge: it opens beside (Tiles)
                     .onAppear { if t.id == threads.first?.id { Perf.end("channel", "\(threads.count) threads") } }
                     .contextMenu {
                         Button("Copy Link") {
@@ -271,6 +272,7 @@ struct InboxListView: View {
                 InboxRow(item: item, channel: model.channels.first { $0.id == item.message.channelId }?.title ?? "")
                     .themedRow(item.id, selection: selection)
                     .onAppear { if item.id == items.first?.id { Perf.end("inbox", "\(items.count) items") } }
+                    .onDrag { PanelDrag.thread(item.threadId ?? item.message.threadId ?? item.message.id) }
             }
         }
         .listStyle(.inset)
@@ -295,8 +297,7 @@ struct InboxListView: View {
             }
             return .handled
         }
-        .navigationTitle("Inbox")
-        .navigationSubtitle(model.inboxUnread > 0 ? "\(model.inboxUnread) new" : "")
+        .windowTitle("Inbox", subtitle: model.inboxUnread > 0 ? "\(model.inboxUnread) new" : "")   // not from a panel
         .onChange(of: selection) { _, id in
             guard let item = items.first(where: { $0.id == id }) else { return }
             nav.show(thread: item.threadId ?? item.message.threadId ?? item.message.id, focus: item.message.id)

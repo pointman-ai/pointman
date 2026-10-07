@@ -187,18 +187,7 @@ struct BoardSplitView: View {
             .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 420)
         } detail: {
             NavigationStack(path: $nav.detailPath) {
-                Group {
-                    if let thread = nav.thread {
-                        PageSplit(thread: thread, open: nav.pages[thread], full: nav.pageFull) {
-                            ThreadView(threadId: thread, focus: nav.focus).id(thread)
-                        }
-                    } else {
-                        ContentUnavailableView("No thread selected", systemImage: "bubble.left.and.bubble.right",
-                                               description: Text("Pick a thread, or start one with ⌘N."))
-                            // the whole pane: at its own size, the sky behind it was a box mid-pane (1018 [2856])
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                }
+                PanelsView()                          // the thread, or several panels (Tiles, 649 [4106])
                 .navigationDestination(for: Route.self) { route in RouteView(route: route) }
             }
             .paneBackdrop(.sky)                       // MB-178: the thread on the theme's sky, as on the iPhone

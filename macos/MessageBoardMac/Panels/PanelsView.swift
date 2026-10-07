@@ -1,0 +1,629 @@
+import SwiftUI
+
+// The thread pane as Tiles (Panels.swift): every panel drawn in its room from the tree, the
+// dividers between them to drag, and a thread dragged onto an edge splits it. With one panel there's
+// no chrome: it's the thread pane as it always was. The panels are drawn flat, keyed by their ids,
+// so splitting or closing one leaves the others' threads, scroll and drafts as they were.
+
+struct PanelsView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav
+    @State private var dropTarget: PanelDropTarget?
+    /// a divider being dragged: its split's path and the split's share, shown in a pill
+    @State private var dragging: (path: [Bool], ratio: Double)?
+
+    private var panels: Panels { nav.panels }
+    private var multi: Bool { panels.count > 1 }
+    static let gap: CGFloat = 6
+
+    var body: some View {
+        VStack(spacing: 0) {
+            GeometryReader { geo in
+                let room = CGRect(origin: .zero, size: geo.size).insetBy(dx: multi ? Self.gap : 0, dy: multi ? Self.gap : 0)
+                let frames = frames(in: room)
+                ZStack(alignment: .topLeading) {
+                    ForEach(Array(panels.tree.leaves.enumerated()), id: \.element.id) { i, p in
+                        let f = frames[p.id] ?? .zero
+                        let hidden = panels.zoomed != nil && panels.zoomed != p.id
+                        PanelFrame(panel: p, number: i + 1, chrome: multi, focused: p.id == panels.focused)
+                            .frame(width: max(0, f.width), height: max(0, f.height))
+                            .offset(x: f.minX, y: f.minY)
+                            .opacity(hidden ? 0 : 1)
+                            .allowsHitTesting(!hidden)
+                            .accessibilityHidden(hidden)
+                    }
+                    if multi && panels.zoomed == nil { dividers(room) }
+                    if let dropTarget, let f = frames[dropTarget.panel] {
+                        PanelDropHighlight(target: dropTarget, frame: f, title: title(of: dropTarget.content))
+                    }
+                }
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+                .coordinateSpace(name: "panels")
+                .onDrop(of: [.pointmanThread], delegate: PanelDropDelegate(frames: frames, target: $dropTarget) { content, id, zone in
+                    panels.drop(content, on: id, zone)
+                })
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { global in
+                    PanelKeys.frames = frames.mapValues { $0.offsetBy(dx: global.minX, dy: global.minY) }
+                }
+                .onChange(of: frames) { _, now in PanelKeys.frames = now.mapValues { $0.offsetBy(dx: PanelKeys.origin.x, dy: PanelKeys.origin.y) } }
+                .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { PanelKeys.origin = $0 }
+            }
+            if multi { PanelStatusLine() }
+        }
+        .modifier(PanelsWindowTitle(title: multi ? windowTitle : nil))
+        .onAppear {                                // panels kept from last time: the focused one's thread is the open one
+            if multi, case .thread? = panels.focusedPanel?.content?.kind, let t = panels.focusedPanel?.content?.thread { nav.show(thread: t) }
+        }
+        // the focused panel's thread is the Navigator's: the list, the menus and ⌘J act on it
+        .onChange(of: nav.thread, initial: true) { _, thread in
+            if let thread { panels.show(thread: thread) } else { panels.clearThread() }
+        }
+        // Open as Panel on a file's card: beside the focused panel
+        .onReceive(NotificationCenter.default.publisher(for: .openPanel)) { note in
+            guard let content = note.object as? PanelContent else { return }
+            withAnimation(.snappy(duration: 0.2)) { panels.split(.h, content: content) }
+        }
+        .overlay { if panels.showingKeys && multi { PanelKeysCard().transition(.opacity) } }
+        .animation(.easeOut(duration: 0.15), value: panels.showingKeys)
+        .onChange(of: panels.focused) { _, _ in
+            if case .thread? = panels.focusedPanel?.content?.kind, let t = panels.focusedPanel?.content?.thread, nav.thread != t {
+                nav.show(thread: t)
+            }
+        }
+    }
+
+    private func frames(in room: CGRect) -> [UUID: CGRect] {
+        if let z = panels.zoomed { return [z: room] }
+        return panels.tree.frames(in: room, gap: Self.gap)
+    }
+
+    /// The gap between two panels: drag it to share the room differently, double-click to even it out.
+    private func dividers(_ room: CGRect) -> some View {
+        var lines: [(path: [Bool], axis: PanelAxis, line: CGRect, whole: CGRect)] = []
+        panels.tree.layout(in: room, gap: Self.gap) { _, _ in } dividers: { lines.append(($0, $1, $2, $3)) }
+        return ForEach(lines, id: \.path) { d in
+            PanelDivider(axis: d.axis, line: d.line, whole: d.whole,
+                         share: dragging?.path == d.path ? dragging?.ratio : nil) { ratio, done in
+                panels.setRatio(at: d.path, ratio, done: done)
+                dragging = done ? nil : (d.path, PanelNode.clamp(ratio))
+            } even: {
+                withAnimation(.snappy(duration: 0.2)) { panels.even() }
+            }
+        }
+    }
+
+    private var windowTitle: String {
+        guard let content = panels.focusedPanel?.content else { return "New panel" }
+        return title(of: content)
+    }
+
+    func title(of content: PanelContent?) -> String {
+        PanelTitles.title(content, model: model)
+    }
+}
+
+/// With several panels the window's title is the focused one's; with one, the thread sets its own.
+private struct PanelsWindowTitle: ViewModifier {
+    let title: String?
+
+    func body(content: Content) -> some View {
+        if let title { content.navigationTitle(title) } else { content }
+    }
+}
+
+enum PanelTitles {
+    @MainActor
+    static func title(_ content: PanelContent?, model: AppModel) -> String {
+        guard let content else { return "New panel" }
+        switch content.kind {
+        case .thread: return content.thread.map { model.knownThread($0)?.title ?? "Thread \($0)" } ?? "Thread"
+        case .file, .artifact: return content.title ?? content.asset.map { "\(content.kind.title) \($0)" } ?? content.kind.title
+        default: return content.kind.title
+        }
+    }
+
+    @MainActor
+    static func subtitle(_ content: PanelContent?, model: AppModel) -> String? {
+        guard let content else { return nil }
+        switch content.kind {
+        case .thread:
+            guard let t = content.thread, let channel = model.knownThread(t)?.channel else { return nil }
+            return model.channels.first { $0.id == channel }.map { $0.isDM ? $0.title : "#\($0.name ?? $0.title)" }
+        case .accounts: return "rota"
+        case .artifact: return "artifact"
+        default: return nil
+        }
+    }
+}
+
+/// One panel: with several, a strip on top (its number, what it is, split and close) and a ring
+/// while it has the focus; alone, just what it shows.
+private struct PanelFrame: View {
+    @Environment(AppModel.self) private var model
+    @Environment(Navigator.self) private var nav
+    let panel: Panel
+    let number: Int
+    let chrome: Bool
+    let focused: Bool
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+        VStack(spacing: 0) {
+            if chrome { strip }
+            PanelBody(panel: panel, focused: focused)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .environment(\.panelFocused, focused)
+        .environment(\.inPanel, chrome)
+        .background { if chrome { PaneBackdrop(style: .sky) } }
+        .clipShape(chrome ? AnyShape(shape) : AnyShape(Rectangle()))
+        .overlay {
+            if chrome {
+                shape.strokeBorder(focused ? AnyShapeStyle(Tone.working) : AnyShapeStyle(LookEdge()), lineWidth: focused ? 1.5 : 1)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private var strip: some View {
+        let panels = nav.panels
+        return HStack(spacing: Space.s) {
+            Text("\(number)")
+                .font(.caption2.monospacedDigit().weight(.semibold))
+                .foregroundStyle(focused ? Tone.ink : .secondary)
+                .frame(minWidth: 16, minHeight: 16)
+                .background(RoundedRectangle(cornerRadius: 4).fill(focused ? AnyShapeStyle(Tone.working) : AnyShapeStyle(Color.primary.opacity(0.08))))
+            Image(systemName: panel.content?.kind.symbol ?? "plus.square.dashed").foregroundStyle(.secondary)
+            Text(PanelTitles.title(panel.content, model: model)).font(.callout.weight(.semibold)).lineLimit(1)
+            if let sub = PanelTitles.subtitle(panel.content, model: model) {
+                Text(sub).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: Space.s)
+            Group {
+                Button { panels.focus(panel.id); panels.split(.h) } label: { Image(systemName: "rectangle.split.2x1") }
+                    .help("Split right (⌘D)")
+                Button { panels.focus(panel.id); panels.split(.v) } label: { Image(systemName: "rectangle.split.1x2") }
+                    .help("Split down (⇧⌘D)")
+                Menu {
+                    if case .thread? = panel.content?.kind, let t = panel.content?.thread {
+                        Button("Copy Link") {
+                            Pasteboard.copy(PostActions.thread(t))
+                            model.notice = "Copied the thread's link"
+                        }
+                        Divider()
+                    }
+                    Menu("Show Here") {
+                        ForEach(PanelKind.allCases.filter { $0 != .file && $0 != .artifact }) { kind in
+                            Button { panels.set(panel.id, content: PanelChooser.content(kind, nav: nav)) } label: {
+                                Label(kind.title, systemImage: kind.symbol)
+                            }
+                        }
+                    }
+                    Button(panels.zoomed == panel.id ? "Unzoom" : "Zoom") { panels.focus(panel.id); panels.toggleZoom() }
+                    Button("Even Out") { withAnimation(.snappy(duration: 0.2)) { panels.even() } }
+                } label: { Image(systemName: "ellipsis") }
+                .menuStyle(.button).menuIndicator(.hidden)
+                Button { withAnimation(.snappy(duration: 0.2)) { panels.close(panel.id) } } label: { Image(systemName: "xmark") }
+                    .help("Close the panel (⌘W)")
+            }
+            .buttonStyle(.plain).foregroundStyle(.secondary).hoverTarget()
+        }
+        .padding(.horizontal, Space.s).frame(height: 30)
+        .background(SkyEdge.topEdge)
+        .overlay(alignment: .bottom) { Divider() }
+        .contentShape(Rectangle())
+        .onTapGesture { panels.focus(panel.id) }
+    }
+}
+
+/// What a panel shows.
+private struct PanelBody: View {
+    @Environment(Navigator.self) private var nav
+    @Environment(\.inPanel) private var inPanel
+    let panel: Panel
+    let focused: Bool
+
+    var body: some View {
+        switch panel.content?.kind {
+        case nil:
+            if inPanel {
+                PanelChooser(panel: panel)
+            } else {
+                ContentUnavailableView("No thread selected", systemImage: "bubble.left.and.bubble.right",
+                                       description: Text("Pick a thread, or start one with ⌘N."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)   // the whole pane: the sky behind it (1018 [2856])
+            }
+        case .thread?:
+            if let thread = panel.content?.thread {
+                PageSplit(thread: thread, open: nav.pages[thread], full: focused && nav.pageFull) {
+                    ThreadView(threadId: thread, focus: focused ? nav.focus : nil).id(thread)
+                }
+            } else {
+                ContentUnavailableView("Pick a thread", systemImage: "bubble.left",
+                                       description: Text("A thread picked in the list opens here."))
+            }
+        case .inbox?:
+            InboxListView().paneBackdrop(.sky)
+        case .file?:
+            if let asset = panel.content?.asset {
+                AssetDetailView(assetId: asset, initialVersion: panel.content?.version)
+            }
+        case .artifact?:
+            if let asset = panel.content?.asset { ArtifactPanel(asset: asset) }
+        case .accounts?:
+            AccountsPanel(source: panel.content?.source)
+        case .terminal?:
+            ContentUnavailableView("Terminals come soon", systemImage: "apple.terminal",
+                                   description: Text("A terminal opens in a panel once terminals reach the apps (MB-265)."))
+        }
+    }
+}
+
+/// A new panel: what goes in it (1 a thread … 6 Inbox), by click or by its number.
+private struct PanelChooser: View {
+    @Environment(Navigator.self) private var nav
+    let panel: Panel
+    @FocusState private var focused: Bool
+
+    private static let kinds: [PanelKind] = [.thread, .accounts, .terminal, .file, .artifact, .inbox]
+
+    var body: some View {
+        VStack(spacing: Space.m) {
+            Text("What goes here?").font(.headline)
+            VStack(spacing: Space.xs) {
+                ForEach(Array(Self.kinds.enumerated()), id: \.element) { i, kind in
+                    Button { pick(kind) } label: {
+                        HStack(spacing: Space.s) {
+                            Text("\(i + 1)").font(.caption.monospacedDigit().weight(.semibold)).foregroundStyle(.secondary)
+                                .frame(width: 18, height: 18)
+                                .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.08)))
+                            Image(systemName: kind.symbol).frame(width: 18)
+                            Text(kind.title)
+                            Spacer()
+                            if let why = Self.unavailable(kind) { Text(why).font(.caption).foregroundStyle(.tertiary) }
+                        }
+                        .padding(.horizontal, Space.s).frame(height: 30)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).hoverTarget()
+                    .disabled(Self.unavailable(kind) != nil)
+                }
+            }
+            .frame(maxWidth: 280)
+        }
+        .padding(Space.xl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focused)
+        .onAppear { if nav.panels.focused == panel.id { focused = true } }
+        .onKeyPress(characters: .decimalDigits, phases: .down) { press in
+            guard let n = Int(press.characters), (1...Self.kinds.count).contains(n), Self.unavailable(Self.kinds[n - 1]) == nil else { return .ignored }
+            pick(Self.kinds[n - 1])
+            return .handled
+        }
+    }
+
+    /// files and artifacts come from their cards (Open as Panel), or dragged; a terminal with MB-265
+    private static func unavailable(_ kind: PanelKind) -> String? {
+        switch kind {
+        case .file, .artifact: "from a post's file"
+        case .terminal: "soon"
+        default: nil
+        }
+    }
+
+    private func pick(_ kind: PanelKind) {
+        nav.panels.set(panel.id, content: Self.content(kind, nav: nav))
+    }
+
+    static func content(_ kind: PanelKind, nav: Navigator) -> PanelContent {
+        // a thread panel starts empty: the next thread picked in the list opens in it, as it has the focus
+        PanelContent(kind: kind)
+    }
+}
+
+/// A divider: drag it (the cursor says which way), double-click to even out.
+private struct PanelDivider: View {
+    let axis: PanelAxis
+    let line: CGRect
+    let whole: CGRect
+    let share: Double?
+    let changed: (Double, Bool) -> Void
+    let even: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        let grab: CGFloat = 4
+        let hit = axis == .h ? line.insetBy(dx: -grab, dy: 0) : line.insetBy(dx: 0, dy: -grab)
+        Rectangle()
+            .fill(Tone.working.opacity(hovering || share != nil ? 0.5 : 0))
+            .frame(width: axis == .h ? 2 : line.width, height: axis == .h ? line.height : 2)
+            .frame(width: hit.width, height: hit.height)
+            .contentShape(Rectangle())
+            .offset(x: hit.minX, y: hit.minY)
+            .onHover { inside in
+                hovering = inside
+                if inside { (axis == .h ? NSCursor.resizeLeftRight : NSCursor.resizeUpDown).push() } else { NSCursor.pop() }
+            }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("panels"))
+                .onChanged { changed(ratio($0.location), false) }
+                .onEnded { changed(ratio($0.location), true) })
+            .simultaneousGesture(TapGesture(count: 2).onEnded { even() })
+            .overlay(alignment: .topLeading) {
+                if let share {
+                    let a = Int((share * 100).rounded())
+                    Label("\(a) : \(100 - a)", systemImage: axis == .h ? "arrow.left.and.right" : "arrow.up.and.down")
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .padding(.horizontal, Space.s).padding(.vertical, Space.xs)
+                        .background(.regularMaterial, in: Capsule())
+                        .fixedSize()
+                        .offset(x: hit.minX + (axis == .h ? -30 : hit.width / 2 - 40), y: hit.minY + (axis == .h ? hit.height / 2 - 12 : -14))
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+
+    private func ratio(_ p: CGPoint) -> Double {
+        axis == .h ? Double((p.x - whole.minX) / max(1, whole.width)) : Double((p.y - whole.minY) / max(1, whole.height))
+    }
+}
+
+// MARK: - dropping a thread on a panel
+
+struct PanelDropTarget: Equatable {
+    let panel: UUID
+    let zone: PanelDropZone
+    var content: PanelContent? = nil
+}
+
+private struct PanelDropDelegate: DropDelegate {
+    let frames: [UUID: CGRect]
+    @Binding var target: PanelDropTarget?
+    let drop: (PanelContent, UUID, PanelDropZone) -> Void
+
+    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [.pointmanThread]) }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        target = hit(info.location)
+        return DropProposal(operation: .copy)
+    }
+
+    func dropExited(info: DropInfo) { target = nil }
+
+    func performDrop(info: DropInfo) -> Bool {
+        defer { target = nil }
+        guard let at = hit(info.location) else { return false }
+        PanelDrag.thread(from: info.itemProviders(for: [.pointmanThread])) { id in
+            withAnimation(.snappy(duration: 0.2)) { drop(.thread(id), at.panel, at.zone) }
+        }
+        return true
+    }
+
+    private func hit(_ p: CGPoint) -> PanelDropTarget? {
+        guard let (id, f) = frames.first(where: { $0.value.contains(p) }) else { return nil }
+        return PanelDropTarget(panel: id, zone: PanelDropZone.at(CGPoint(x: p.x - f.minX, y: p.y - f.minY), in: f.size))
+    }
+}
+
+/// Where a drop lands: the half that lights up for an edge, the whole panel for the middle.
+private struct PanelDropHighlight: View {
+    let target: PanelDropTarget
+    let frame: CGRect
+    let title: String
+
+    var body: some View {
+        let r = rect
+        let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+        shape.fill(Tone.working.opacity(Fill.chip))
+            .overlay(shape.strokeBorder(Tone.working, style: StrokeStyle(lineWidth: 2, dash: [6, 4])))
+            .overlay {
+                Label(label, systemImage: icon)
+                    .font(.callout.weight(.semibold))
+                    .padding(.horizontal, Space.m).padding(.vertical, Space.s)
+                    .background(.regularMaterial, in: Capsule())
+            }
+            .frame(width: r.width, height: r.height)
+            .offset(x: r.minX, y: r.minY)
+            .allowsHitTesting(false)
+            .animation(.snappy(duration: 0.15), value: target)
+    }
+
+    private var rect: CGRect {
+        switch target.zone {
+        case .middle: return frame
+        case .edge(.left): return CGRect(x: frame.minX, y: frame.minY, width: frame.width / 2, height: frame.height)
+        case .edge(.right): return CGRect(x: frame.midX, y: frame.minY, width: frame.width / 2, height: frame.height)
+        case .edge(.up): return CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height / 2)
+        case .edge(.down): return CGRect(x: frame.minX, y: frame.midY, width: frame.width, height: frame.height / 2)
+        }
+    }
+
+    private var label: String {
+        switch target.zone {
+        case .middle: "Open here"
+        case .edge(.left): "Split left"
+        case .edge(.right): "Split right"
+        case .edge(.up): "Split up"
+        case .edge(.down): "Split down"
+        }
+    }
+
+    private var icon: String {
+        switch target.zone {
+        case .middle: "rectangle.inset.filled"
+        case .edge(.left), .edge(.right): "rectangle.split.2x1"
+        case .edge: "rectangle.split.1x2"
+        }
+    }
+}
+
+// MARK: - the status line
+
+/// Under the panels: the saved layouts, each with a picture of its panels (⌃1–9), and the keys.
+private struct PanelStatusLine: View {
+    @Environment(Navigator.self) private var nav
+    @State private var saving = false
+    @State private var name = ""
+
+    var body: some View {
+        let panels = nav.panels
+        HStack(spacing: Space.s) {
+            ForEach(Array(panels.layouts.enumerated()), id: \.element.id) { i, layout in
+                let on = panels.current == i
+                Button { withAnimation(.snappy(duration: 0.2)) { panels.use(i) } } label: {
+                    HStack(spacing: 5) {
+                        LayoutPicture(tree: on ? panels.tree : layout.tree, on: on).frame(width: 18, height: 12)
+                        Text("\(i + 1)").foregroundStyle(.secondary).monospacedDigit()
+                        Text(layout.name)
+                        if on && panels.edited {
+                            Circle().fill(Tone.warm).frame(width: 6, height: 6).help("Changed since it was saved: ⇧⌘S keeps it")
+                        }
+                    }
+                    .font(.caption.weight(on ? .semibold : .regular))
+                    .padding(.horizontal, Space.s).frame(height: 22)
+                    .background(RoundedRectangle(cornerRadius: Radius.chip).fill(on ? Tone.working.opacity(Fill.chip) : .clear))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("\(layout.name) (⌃\(i + 1))")
+                .contextMenu {
+                    Button("Save the Window Here") { panels.save(as: layout.name, replacing: i) }
+                    if panels.layouts.count > 1 { Button("Delete", role: .destructive) { panels.deleteLayout(i) } }
+                }
+            }
+            Button { name = ""; saving = true } label: { Image(systemName: "plus") }
+                .buttonStyle(.plain).foregroundStyle(.secondary).hoverTarget(22)
+                .help("Save this layout (⇧⌘S)")
+                .popover(isPresented: $saving) { SaveLayoutPopover(name: $name, saving: $saving) }
+            Spacer(minLength: Space.s)
+            Group {
+                if panels.edited, let c = panels.current {
+                    Text("\(panels.layouts[c].name) has changes").foregroundStyle(.secondary)
+                    KeyHint(keys: "⇧⌘S", what: "save them")
+                }
+                KeyHint(keys: "⌘D", what: "split")
+                KeyHint(keys: "⌘⌥", what: "arrows move")
+                KeyHint(keys: "⌘W", what: "close")
+            }
+            .font(.caption)
+        }
+        .padding(.horizontal, Space.m).frame(height: 30)
+        .onReceive(NotificationCenter.default.publisher(for: .saveLayout)) { _ in name = ""; saving = true }
+    }
+}
+
+private struct KeyHint: View {
+    let keys: String
+    let what: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(keys).font(.caption2.weight(.semibold)).padding(.horizontal, 4).padding(.vertical, 1)
+                .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.08)))
+            Text(what).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// ⇧⌘S: a name, then it's saved in the next free slot (or over the one in use).
+private struct SaveLayoutPopover: View {
+    @Environment(Navigator.self) private var nav
+    @Binding var name: String
+    @Binding var saving: Bool
+
+    var body: some View {
+        let panels = nav.panels
+        VStack(alignment: .leading, spacing: Space.m) {
+            Text("Save layout").font(.headline)
+            Text("Keeps where each panel sits, its size and what's in it.").font(.callout).foregroundStyle(.secondary)
+            LayoutPicture(tree: panels.tree, on: true).frame(width: 220, height: 130)
+            TextField("Name", text: $name).textFieldStyle(.roundedBorder)
+                .onSubmit(save)
+            HStack {
+                if let c = panels.current, panels.layouts.count > c {
+                    Button("Update \(panels.layouts[c].name)") { panels.save(as: panels.layouts[c].name, replacing: c); saving = false }
+                }
+                Spacer()
+                Button("Cancel") { saving = false }.keyboardShortcut(.cancelAction)
+                Button(panels.layouts.count < 9 ? "Save as ⌃\(panels.layouts.count + 1)" : "Nine saved already", action: save)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || panels.layouts.count >= 9)
+            }
+        }
+        .padding(Space.l)
+        .frame(width: 300)
+    }
+
+    private func save() {
+        let n = name.trimmingCharacters(in: .whitespaces)
+        guard !n.isEmpty, nav.panels.layouts.count < 9 else { return }
+        nav.panels.save(as: n)
+        saving = false
+    }
+}
+
+/// A layout's picture, drawn from its tree: a box per panel, the thread ones a little stronger.
+struct LayoutPicture: View {
+    let tree: PanelNode
+    var on = false
+
+    var body: some View {
+        GeometryReader { geo in
+            let gap: CGFloat = max(1, min(geo.size.width, geo.size.height) / 14)
+            let frames = tree.frames(in: CGRect(origin: .zero, size: geo.size), gap: gap)
+            ZStack(alignment: .topLeading) {
+                ForEach(tree.leaves) { p in
+                    let f = frames[p.id] ?? .zero
+                    RoundedRectangle(cornerRadius: max(1, gap), style: .continuous)
+                        .fill((on ? Tone.working : Color.secondary).opacity(p.content?.kind == .thread ? 0.75 : 0.4))
+                        .frame(width: f.width, height: f.height)
+                        .offset(x: f.minX, y: f.minY)
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+extension Notification.Name {
+    /// ⇧⌘S: the status line asks for the new layout's name
+    static let saveLayout = Notification.Name("mb.saveLayout")
+    /// object: a PanelContent to open in a new panel (Open as Panel)
+    static let openPanel = Notification.Name("mb.openPanel")
+}
+
+/// While ⌘ is held: every panel key (asset 1392's last section).
+private struct PanelKeysCard: View {
+    private static let keys: [[(String, String)]] = [
+        [("Split right", "⌘D"), ("Split down", "⇧⌘D"), ("Zoom panel", "⇧⌘↩"), ("Sidebar", "⌃⌘S")],
+        [("Move focus", "⌘⌥ ←↑↓→"), ("Swap panel", "⌃⌘ ←↑↓→"), ("Resize", "⌥⇧⌘ ←↑↓→"), ("Even out", "⌥⌘=")],
+        [("Close panel", "⌘W"), ("Reopen", "⇧⌘T"), ("Save layout", "⇧⌘S"), ("Open layout", "⌃1–9")],
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.m) {
+            Text("Panel keys").font(.headline)
+            HStack(alignment: .top, spacing: Space.xl) {
+                ForEach(Array(Self.keys.enumerated()), id: \.offset) { _, column in
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        ForEach(column, id: \.0) { what, keys in
+                            HStack(spacing: Space.m) {
+                                Text(what)
+                                Spacer(minLength: Space.m)
+                                Text(keys).font(.callout.monospaced()).foregroundStyle(.secondary)
+                            }
+                            .frame(width: 200)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(Space.l)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(LookEdge()))
+        .shadow(radius: 20, y: 6)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
+    }
+}
