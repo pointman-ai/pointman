@@ -59,6 +59,8 @@ struct MessageText: View {
     var attachments: [Attachment] = []
     /// the channel of the post it's in: links to threads elsewhere name their channel (BoardLinks)
     var channel: Int? = nil
+    /// false while it's folded (PostBody): selecting text that's cut off misbehaved on the Mac
+    var selectable = true
 
     var body: some View {
         let attributed = Self.attributed(text, titles: Dictionary(attachments.map { ($0.asset.id, $0.asset.title) },
@@ -68,8 +70,10 @@ struct MessageText: View {
         Group {
             if PillText.has(attributed) {       // GitHub links drawn as pills (copy from the post's menu)
                 LivePillText(attributed: attributed)
-            } else {
+            } else if selectable {
                 LinkText.text(attributed).textSelection(.enabled)
+            } else {
+                LinkText.text(attributed)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
