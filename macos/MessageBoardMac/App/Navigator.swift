@@ -68,7 +68,8 @@ final class Navigator {
         case .roadmap:
             sidebar = .roadmap
         case .item(let id):
-            item = id
+            // beside its project's board when one's open, else over the thread (a task ref in a post)
+            if case .project? = sidebar { item = id } else if sidebar == .roadmap { item = id } else { detailPath.append(route) }
         case .myWork:
             break
         case .folder, .requests:

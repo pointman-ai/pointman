@@ -2981,6 +2981,31 @@ final class ExtensionLinkTests: XCTestCase {
     }
 }
 
+/// A task's ref in a post is a link to the task (TaskRefs; James, thread 649 [3774]).
+final class TaskRefTests: XCTestCase {
+    private let keys: Set<String> = ["MB", "SR"]
+
+    func testRefsOfTheWorkspacesProjectsBecomeLinks() {
+        XCTAssertEqual(TaskRefs.linkify("Fixes MB-241, and SR-7 next.", keys: keys),
+                       "Fixes [MB-241](pointman://item/MB-241), and [SR-7](pointman://item/SR-7) next.")
+        XCTAssertEqual(TaskRefs.linkify("(MB-12) MB-3: done", keys: keys),
+                       "([MB-12](pointman://item/MB-12)) [MB-3](pointman://item/MB-3): done")
+        // not another project's, not code, links or URLs, not a version or a hash
+        for text in ["UTF-8 and SHA-256", "ALA-1886 is Linear's", "`MB-12`", "[the card](pointman://item/MB-12)",
+                     "https://example.com/MB-12", "?ref=MB-12", "MB-0", "MB-12a", "pre-MB-12", "#MB-12"] {
+            XCTAssertEqual(TaskRefs.linkify(text, keys: keys), text, text)
+        }
+        XCTAssertEqual(TaskRefs.linkify("MB-12", keys: []), "MB-12", "no projects known yet")
+    }
+
+    func testATaskLinkOpensTheTask() throws {
+        XCTAssertEqual(AppModel.route(for: try XCTUnwrap(URL(string: "pointman://item/MB-241"))), .item("MB-241"))
+        let s = MessageText.attributed("see MB-241", tasks: keys)
+        XCTAssertEqual(String(s.characters), "see MB-241")
+        XCTAssertEqual(s.runs.compactMap(\.link), [URL(string: "pointman://item/MB-241")!])
+    }
+}
+
 /// A board link pasted as it is reads as a short link you can tap (BoardLinks, MB-228; James, thread
 /// A page pushed in the detail column (a file, a profile) is on the sky like the thread under it,
 /// not the window's grey (James, thread 1018 [3722]).

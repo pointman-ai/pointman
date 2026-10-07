@@ -107,6 +107,40 @@ enum ThreadRefs {
     }
 }
 
+/// A task's ref in a post (MB-123) is a link to the task (James, thread 649 [3774]), for the
+/// workspace's own project keys only, so UTF-8 or SHA-256 stay as they are. Code and links are left
+/// alone, and so is a ref inside a URL. The keys are kept across launches, for the posts drawn before
+/// the projects load (ProjectsModel.loadProjects).
+enum TaskRefs {
+    nonisolated(unsafe) static var keys: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "projectKeys") ?? [])
+
+    static func learn(_ new: Set<String>) {
+        guard new != keys, !new.isEmpty else { return }
+        keys = new
+        UserDefaults.standard.set(new.sorted(), forKey: "projectKeys")
+    }
+
+    private static let ref = try! NSRegularExpression(pattern: #"(?<![\w/\[#=?&.:-])([A-Z][A-Z0-9]{0,9})-([1-9]\d{0,5})(?![\w-])"#)
+    // left alone: `code` and text that's already a [link](…)
+    private static let skip = try! NSRegularExpression(pattern: #"(`+)[\s\S]*?\1|\[[^\]\n]*\]\([^)\s]*\)"#)
+
+    static func linkify(_ text: String, keys: Set<String> = TaskRefs.keys) -> String {
+        guard !keys.isEmpty, text.contains("-") else { return text }
+        let ns = text as NSString
+        let whole = NSRange(location: 0, length: ns.length)
+        let skipped = skip.matches(in: text, range: whole).map(\.range)
+        var out = text
+        for m in ref.matches(in: text, range: whole).reversed()
+        where keys.contains(ns.substring(with: m.range(at: 1)))
+            && !skipped.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) {
+            guard let range = Range(m.range, in: out) else { continue }
+            let r = ns.substring(with: m.range)
+            out.replaceSubrange(range, with: "[\(r)](pointman://item/\(r))")
+        }
+        return out
+    }
+}
+
 /// A board link pasted as it is (a post's Copy Link: pointman://thread/2318?post=3075) reads as a
 /// short one you can tap, "↗ Core Telemetry · [3075]", with the thread's title when the app has loaded
 /// it, and its channel first when that's another one: "↗ #mb › Core Telemetry · [3075]" (MB-228, MB-236;

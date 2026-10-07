@@ -62,11 +62,18 @@ struct MessageText: View {
     /// false while it's folded (PostBody): selecting text that's cut off misbehaved on the Mac
     var selectable = true
 
+    /// the projects' keys, for task refs: the loaded projects (so posts draw again when they load), else
+    /// the ones kept from last time
+    private var taskKeys: Set<String> {
+        let loaded = model?.projects.projects.compactMap(\.ref) ?? []
+        return loaded.isEmpty ? TaskRefs.keys : Set(loaded)
+    }
+
     var body: some View {
         let attributed = Self.attributed(text, titles: Dictionary(attachments.map { ($0.asset.id, $0.asset.title) },
                                                                   uniquingKeysWith: { a, _ in a }),
                                          me: model?.me?.handle, thread: { model?.knownThread($0) }, here: channel,
-                                         links: model?.linkRules ?? ExtensionLinks.rules)
+                                         links: model?.linkRules ?? ExtensionLinks.rules, tasks: taskKeys)
         Group {
             if PillText.has(attributed) {       // GitHub links drawn as pills (copy from the post's menu)
                 LivePillText(attributed: attributed)
@@ -84,9 +91,11 @@ struct MessageText: View {
     /// `thread` gives a thread the app has loaded and `here` the post's channel, for its links (BoardLinks).
     static func attributed(_ text: String, titles: [Int: String] = [:], me: String? = nil,
                            thread: (Int) -> BoardLinks.Place? = { _ in nil }, here: Int? = nil,
-                           links: [ExtensionLinks.Rule] = ExtensionLinks.rules) -> AttributedString {
+                           links: [ExtensionLinks.Rule] = ExtensionLinks.rules,
+                           tasks: Set<String> = TaskRefs.keys) -> AttributedString {
         let board = BoardLinks.linkify(linkify(text, titles: titles), thread: thread, here: here)
-        let linked = ThreadRefs.linkify(GitHubLinks.linkify(ExtensionLinks.linkify(board, rules: links)))
+        let linked = TaskRefs.linkify(ThreadRefs.linkify(GitHubLinks.linkify(ExtensionLinks.linkify(board, rules: links))),
+                                      keys: tasks)
         let bolded = linked.replacingOccurrences(of: #"(?<![\w@/.`*\[])@([A-Za-z0-9][A-Za-z0-9_-]*)"#,
                                                  with: "**@$1**", options: .regularExpression)
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)

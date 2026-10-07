@@ -145,6 +145,18 @@ final class AppModel {
     private(set) var linkRules: [ExtensionLinks.Rule] = ExtensionLinks.rules
     @ObservationIgnored private var linksAskedAt: Date?
 
+    @ObservationIgnored private var projectsAskedAt: Date?
+
+    /// The workspace's projects every 10 minutes, so their task refs in posts are links (TaskRefs)
+    /// where nothing else has loaded them (the iPhone, away from its Projects tab).
+    func refreshProjectKeys() async {
+        guard let api else { return }
+        if let asked = projectsAskedAt, Date().timeIntervalSince(asked) < 600 { return }
+        projectsAskedAt = Date()
+        guard let ws = try? await workspaceID(BoardV1(api)) else { return }
+        await projects.loadProjects(api, ws: ws)
+    }
+
     /// The rules of the extensions the workspace runs, from the extensions list every 10 minutes.
     func refreshExtensionLinks() async {
         guard let api else { return }
@@ -500,6 +512,7 @@ final class AppModel {
         guard let api else { return }
         await refreshDocs()
         await refreshExtensionLinks()
+        await refreshProjectKeys()
         do {
             async let runs = try? api.recentRuns(limit: 30)
             async let keys = try? api.machineKeys()
@@ -617,6 +630,9 @@ final class AppModel {
         guard Self.schemes.contains(url.scheme ?? "") else { return nil }
         if url.host == "member", !url.lastPathComponent.isEmpty, url.lastPathComponent != "/" {
             return .profile(url.lastPathComponent.lowercased())      // messageboard://member/shipwright
+        }
+        if url.host == "item", !url.lastPathComponent.isEmpty, url.lastPathComponent != "/" {
+            return .item(url.lastPathComponent)                      // pointman://item/MB-123 (TaskRefs)
         }
         guard let id = Int(url.lastPathComponent) else { return nil }
         let q = Dictionary((URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [])

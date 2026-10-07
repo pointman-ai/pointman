@@ -68,6 +68,7 @@ final class ProjectsModel {
         do {
             projects = try await BoardV1(api).allItems(.init(level: "project"), in: ws)
                 .filter { $0.category != "dropped" }
+            TaskRefs.learn(Set(projects.compactMap(\.ref)))      // a project's ref is its key, MB
             failure = nil
         } catch {
             failure = LoadFailure(error)
