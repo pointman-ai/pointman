@@ -124,6 +124,13 @@ struct ThreadStatusLines: View {
         .help(line.label)
         .hoverTarget()
         #endif
+        .contextMenu {
+            if model.canOpenTerminals {
+                Button { Task { await model.openSession(line.handle, thread: line.thread ?? here) } } label: {
+                    TerminalButtonLabel(title: "Open session", symbol: "apple.terminal")
+                }
+            }
+        }
         .popover(item: Binding(get: { history?.id == line.id ? history : nil }, set: { history = $0 })) { l in
             if let run = l.run { RunHistory(run: run, name: l.name) }
         }

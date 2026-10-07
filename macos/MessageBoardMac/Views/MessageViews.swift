@@ -197,7 +197,7 @@ struct MessageRow: View {
                             .buttonStyle(.plain).clickable().foregroundStyle(.secondary)
                             .help("Open the chart and its data in a window")
                         }
-                } else if !message.body.isEmpty {
+                } else if !message.body.isEmpty && message.question == nil {   // a question card says it all
                     PostBody(message: message, expanded: highlighted)
                         .font(message.isDailies ? .callout : .body)
                 }
@@ -206,6 +206,9 @@ struct MessageRow: View {
                 }
                 if let request = message.secretRequest, !message.deleted {
                     SecretRequestCard(message: message, request: request)
+                }
+                if let question = message.question, !message.deleted {
+                    QuestionCard(message: message, question: question)
                 }
                 if !message.attachments.isEmpty {
                     AttachmentsView(message: message)
@@ -1280,6 +1283,7 @@ struct WorkingRow: View {
                     if let pace { PaceBar(pace: pace).frame(maxWidth: 220).padding(.top, 3) }
                 }
                 Spacer()
+                OpenSessionButton(handle: run.handle, thread: run.threadId)
                 if run.status == "running" {
                     Button("Stop", role: .destructive, action: onStop).controlSize(.small)
                 }

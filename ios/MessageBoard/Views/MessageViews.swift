@@ -187,7 +187,7 @@ struct MessageRow: View {
                             .accessibilityLabel("Open chart")
                         }
                         .sheet(isPresented: $chartOpen) { ChartSheet(message: message) }
-                } else if !message.body.isEmpty {
+                } else if !message.body.isEmpty && message.question == nil {   // a question card says it all
                     PostBody(message: message, expanded: expanded)
                         .font(message.isDailies ? .subheadline : .body)
                 }
@@ -196,6 +196,9 @@ struct MessageRow: View {
                 }
                 if let request = message.secretRequest, !message.deleted {
                     SecretRequestCard(message: message, request: request)
+                }
+                if let question = message.question, !message.deleted {
+                    QuestionCard(message: message, question: question)
                 }
                 if !message.attachments.isEmpty {
                     AttachmentsView(message: message)
@@ -951,6 +954,7 @@ struct WorkingRow: View {
                     }
                 }
                 if !typeSize.isAccessibilitySize { Spacer() }
+                OpenSessionButton(handle: run.handle, thread: run.threadId)
                 if run.status == "running" {
                     Button("Stop", role: .destructive, action: onStop)
                         .buttonStyle(.bordered).controlSize(.small)
@@ -965,6 +969,9 @@ struct WorkingRow: View {
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: "Stop") { if run.status == "running" { onStop() } }
         .accessibilityAction(named: "What it's been doing") { history = true }
+        .accessibilityAction(named: "Open session") {
+            if model.canOpenTerminals { Task { await model.openSession(run.handle, thread: run.threadId) } }
+        }
         .popover(isPresented: $history) { RunHistory(run: run.id, name: run.name) }
     }
 

@@ -25,7 +25,9 @@ enum LivePosts {
                               body: p.text, kind: "message", meta: [:], createdAt: at,
                               editedAt: BoardV1.seconds(p.editedAt), deleted: false, replyCount: 0, lastReplyAt: nil,
                               attachments: [], attachmentCount: 0, reactions: reactions, mentions: p.mentions ?? [])
-        return (thread, message)
+        var m = message
+        m.question = p.question.map(V1Models.question)     // a session's question card: drawn whole from the event
+        return (thread, m)
     }
 
     /// `known` with the arrived posts it doesn't have yet added, in order; nil when there are none.

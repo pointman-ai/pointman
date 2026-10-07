@@ -21,6 +21,11 @@ packages:
   OpenAPIURLSession:
     url: https://github.com/apple/swift-openapi-urlsession
     from: 1.3.2
+  # terminals from the apps (MB-265): the session view and the shell. 1.11.2 exactly: 1.12 adds Metal
+  # shaders (Xcode's Metal toolchain, a separate download) and 1.19 a build plugin to trust
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm
+    exactVersion: 1.11.2
 targets:
   MessageBoard:
     type: application
@@ -30,6 +35,7 @@ targets:
     dependencies:
       - package: OpenAPIRuntime
       - package: OpenAPIURLSession
+      - package: SwiftTerm
     settings:
       base:
         # kept from v1 (Dailies) so the app updates in place and stays paired
@@ -63,6 +69,7 @@ targets:
           NSAllowsLocalNetworking: true
         NSLocalNetworkUsageDescription: Pointman connects to the review server running on your Mac while you're on the same Wi-Fi.
         NSCameraUsageDescription: Scan the pairing QR code that `pointman pair` shows on your Mac.
+        NSFaceIDUsageDescription: Pointman asks for Face ID before it opens a terminal on one of your machines.
         CFBundleURLTypes:
           - CFBundleURLName: ai.aurelio.dailies
             CFBundleURLSchemes: [pointman, messageboard, dailies]

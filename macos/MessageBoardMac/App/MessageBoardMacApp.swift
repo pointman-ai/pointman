@@ -128,6 +128,9 @@ struct BoardCommands: Commands {
                 Task { await model.refreshBoard(); NotificationCenter.default.post(name: .refresh, object: nil) }
             }
             .keyboardShortcut("r")
+            Button(model.terminalShown ? "Hide Terminal" : "Show Terminal") { model.terminalShown.toggle() }
+                .keyboardShortcut("t", modifiers: [.command, .option])
+                .disabled(model.terminal == nil)
             Divider()
         }
         CommandMenu("Go") {

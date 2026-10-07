@@ -272,6 +272,70 @@ Requests queue while the Mac is offline ("runs when the Mac is back").
 - A board without the telemetry layout gets `GET /api/usage` charts instead.
 - The layout lives on the server: change it with `PUT /api/telemetry/layout` or the `telemetry_layout` MCP tool.
 
+### Terminals: questions as cards, sessions, shells (MB-265)
+
+The apps' part of MB-259 (core: [terminals.md](terminals.md); the Rust node: MB-263). The shared logic
+is `Support/Terminals.swift`, and the card is `Support/QuestionCard.swift`. The SwiftTerm views are
+each app's own: `Views/TerminalSheet.swift` on the iPhone and iPad, and `Views/TerminalPane.swift` on
+the Mac. SwiftTerm is pinned at exactly 1.11.2. 1.12 adds Metal shaders, which need Xcode's Metal
+toolchain, a separate download. 1.19 adds a build plugin that xcodebuild won't run until someone
+trusts it in Xcode.
+
+- **Question card.** A post with `question` (its `kind` is `question`) draws `QuestionCard` instead of
+  its text, which repeats the question in a code block for clients without cards.
+  - **Open:** each option is a button showing its key, in the warm colour, as a decision is. A tap
+    sends `POST …/questions/{id}/answer` `{key}`.
+  - **Answered:** "@james chose “Yes” · 14:02", in done's green.
+  - **Gone:** "No longer asked: its session moved on".
+  - Following: `question.updated` events replace the post in place, as an edit does.
+  - "See it in the session" opens the agent's session.
+  - Owners answer. Everyone else sees "Waiting on a workspace owner".
+- **Opening a terminal** (`AppModel.openTerminal`). Owners only (`canOpenTerminals`). In order:
+  1. Face ID, Touch ID or the passcode (`TerminalGate`; debug builds skip it with `-MBSkipUnlock YES`).
+  2. The machine's approved key (`key` on `GET …/machines`).
+  3. The stream (`StreamSocket`: `/v1/stream`, `hello` as an app).
+  4. `POST …/terminals` with a fresh key. It's sealed with the vault's v1 construction in a domain
+     of its own (thread 2800 [3956], after the review's B1): HKDF info `pointman terminal v1`, with
+     `"{machine}\n{kind}"` as associated data, 92 bytes. The node opens it with
+     `unseal_terminal_key`.
+  5. Frames by id. Frames that arrive before core's reply are kept until the id is known.
+- **Frames** (`TermCipher`): ChaCha20-Poly1305 through CryptoKit. The nonce is a big-endian u32
+  direction followed by the big-endian u64 seq.
+  - Each side's seq is exactly the last plus 1, from 0. A gap, a repeat, or a frame that doesn't
+    open closes the terminal.
+  - Typed bytes go out in order, and only while the session has the keys.
+  - While the view is on screen, an empty sealed frame goes every 5 minutes. The node's idle clock
+    counts only frames from the app that open.
+- **A session** opens read-only until **Take the keys** (`term_ctl keys`). It's drawn at the agent's
+  pane size from `opened`: scaled to fit on the iPhone, and in a smaller font (7 pt at least) on the
+  Mac. A shell fills the view and follows it with `resize`.
+- **The iPhone's key bar** (while you have the keys): Esc, Ctrl (held for the next key), Tab, and the
+  arrows. The arrows are sent as the program asked for them (`ESC O A` in application cursor mode).
+  The bar also hides the keyboard.
+- **Live banner** (`TerminalLiveBanner`): what's open, for how long, read-only or with the keys, with
+  Show and End. Hide puts the sheet away and leaves the terminal open under the banner over the tabs.
+  On the Mac, the pane hides with ⌥⌘T and leaves the banner over the columns.
+- **Dropped streams:** the app connects again three times (1, 3 and 8 s apart), inside the 30 s
+  core waits. If anything the node sent in between was lost, the seq gap closes it. Away in the
+  background for over 25 s, it's closed on return.
+- **Closed reasons** are in words (`TermFrame.reason`), with **Open again**. A machine whose
+  node-allow.toml doesn't allow the kind shows the node's own reason.
+- **Typing is on** (shells and "Take the keys"; James, 2800 [3955]). `-MBTerminalTyping NO` (or
+  `defaults write`) turns it off and leaves cards and watching. Signed opens (MB-269) come next.
+- **Entry points:**
+  - **Open session:** the terminal icon on a working agent's row, the long-press or right-click menu
+    of a status line, and an agent's profile, if its session stays open (`resident`).
+  - **Open terminal:** a folder and the button, on each machine (iPhone: the machine's page; Mac:
+    Machines). It's disabled with the reason until a node there takes `terminal.open`.
+- **Tests:** `ios/MessageBoardTests/TerminalTests.swift`, also compiled into the Mac's tests.
+  - Frames and the sealed key are checked against vectors made in Python: `cryptography`, and core's
+    own `vault.py`.
+  - A fake stream plays core and the node: early frames, the keys, resize, seq gaps, a forged frame,
+    the heartbeat and closes.
+  - `TerminalUITests` types into a shell, through a real core and a node, and checks Hide and End.
+- **Debug:** `-MBTerminal "shell studio ~/x"` or `-MBTerminal "session scene studio 868"` opens one at
+  launch.
+
 ### Profiles and Settings
 
 - **`ProfileView`** (`GET /api/members/{handle}/profile?before=`): who they are (a person, an agent that wakes, or a Claude Code session with its folder and machine), their description, stats, and the posts you can see, each opening in its thread. On your own, **Edit description** (≤600 characters, `PATCH /api/me`).

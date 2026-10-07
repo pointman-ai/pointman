@@ -1,0 +1,904 @@
+import CryptoKit
+import Foundation
+import LocalAuthentication
+import SwiftUI
+
+// Terminals from the apps (MB-259, MB-265; James, thread 2800 [3738]): an agent's session to watch,
+// read-only until "Take the keys", or a shell on a machine. Nothing here is ssh: the bytes go over
+// core's stream, sealed with a key only this app and the machine's node hold. The app makes a fresh
+// key, seals it to the machine's vault key with the vault's construction in a domain of its own
+// (Support/Secrets.swift; thread 2800 [3956]), and core relays the frames by id without ever being
+// able to read them (docs/dev/terminals.md). Owners only, behind Face ID or Touch ID, and each machine
+// opts in through its node-allow.toml. Shared with the Mac; the SwiftTerm views are each app's.
+
+/// Typing into a terminal (a shell, or a session's keys) is on (James, thread 2800 [3955]: "implement
+/// all now"; signed opens, MB-269, follow). This is its off switch, without an app update:
+/// `-MBTerminalTyping NO`, or `defaults write … MBTerminalTyping -bool NO`, leaves cards and watching.
+enum TerminalTyping {
+    static var allowed: Bool { UserDefaults.standard.object(forKey: "MBTerminalTyping") as? Bool ?? true }
+}
+
+/// What a terminal opens onto: an agent's session (its herdr pane) or a shell in a folder.
+struct TerminalTarget: Hashable, Identifiable {
+    enum Kind: String { case session, shell }
+    let kind: Kind
+    let machine: String
+    /// a session: the agent, and the thread its session is for
+    var handle: String? = nil
+    var thread: Int? = nil
+    /// a shell: where it starts (the login shell's home when nil)
+    var folder: String? = nil
+
+    var id: String { [kind.rawValue, machine, handle ?? "", thread.map(String.init) ?? "", folder ?? ""].joined(separator: "|") }
+
+    static func session(_ handle: String, on machine: String, thread: Int?) -> TerminalTarget {
+        TerminalTarget(kind: .session, machine: machine, handle: handle, thread: thread)
+    }
+
+    static func shell(on machine: String, in folder: String?) -> TerminalTarget {
+        let f = folder?.trimmingCharacters(in: .whitespaces)
+        return TerminalTarget(kind: .shell, machine: machine, folder: f?.isEmpty == false ? f : nil)
+    }
+
+    /// "@shipwright's session on mac-m4", "Shell on nixos · ~/Documents"
+    var title: String {
+        switch kind {
+        case .session: return "@\(handle ?? "agent")'s session on \(machine)"
+        case .shell: return "Shell on \(machine)" + (folder.map { " · \($0)" } ?? "")
+        }
+    }
+
+    /// What Face ID says it's for.
+    var unlockReason: String {
+        switch kind {
+        case .session: return "Watch @\(handle ?? "the agent")'s session on \(machine)"
+        case .shell: return "Open a shell on \(machine)"
+        }
+    }
+}
+
+/// A terminal's frames: ChaCha20-Poly1305 under a fresh 32-byte key. The nonce is the direction (a
+/// big-endian u32: 0 from the app, 1 from the node) and then the frame's seq (a big-endian u64), so
+/// no nonce is used twice under one key. A frame's `data` is base64 of ciphertext ‖ tag, with no
+/// associated data (thread 2800 [3835], agreed by node and core).
+struct TermCipher {
+    static let fromApp: UInt32 = 0
+    static let fromNode: UInt32 = 1
+
+    let key: SymmetricKey
+
+    init(key: SymmetricKey = SymmetricKey(size: .bits256)) { self.key = key }
+
+    /// the key's 32 bytes, which go to the node sealed
+    var raw: Data { key.withUnsafeBytes { Data($0) } }
+
+    static func nonce(direction: UInt32, seq: UInt64) throws -> ChaChaPoly.Nonce {
+        var bytes = Data()
+        withUnsafeBytes(of: direction.bigEndian) { bytes.append(contentsOf: $0) }
+        withUnsafeBytes(of: seq.bigEndian) { bytes.append(contentsOf: $0) }
+        return try ChaChaPoly.Nonce(data: bytes)
+    }
+
+    func seal(_ plain: Data, seq: UInt64, direction: UInt32 = TermCipher.fromApp) throws -> String {
+        let box = try ChaChaPoly.seal(plain, using: key, nonce: Self.nonce(direction: direction, seq: seq))
+        return (box.ciphertext + box.tag).base64EncodedString()
+    }
+
+    func open(_ data: String, seq: UInt64, direction: UInt32 = TermCipher.fromNode) throws -> Data {
+        guard let raw = Data(base64Encoded: data), raw.count >= 16 else { throw TerminalProblem("A frame from the node wasn't readable.") }
+        let box = try ChaChaPoly.SealedBox(nonce: Self.nonce(direction: direction, seq: seq),
+                                           ciphertext: raw.prefix(raw.count - 16), tag: raw.suffix(16))
+        return try ChaChaPoly.open(box, using: key)
+    }
+
+    /// The terminal key's own domain (thread 2800 [3956], after the review's B1: sealed as a vault
+    /// secret, a node's reseal job could be made to hand it over).
+    static let keyInfo = Data("pointman terminal v1".utf8)
+
+    /// What the sealed key is for, as associated data: a key sealed for a session can't open a shell.
+    static func keyContext(machine: String, kind: TerminalTarget.Kind) -> Data {
+        Data("\(machine)\n\(kind.rawValue)".utf8)
+    }
+
+    /// The key sealed to the machine's vault key: the vault's v1 layout (ephemeral key ‖ nonce ‖
+    /// ciphertext ‖ tag, 92 bytes) in the terminal's domain. The node opens it with
+    /// `unseal_terminal_key(sealed, key, machine, kind)`.
+    func sealed(to machineKey: String, for target: TerminalTarget) throws -> String {
+        try VaultSeal.seal(raw, to: machineKey, info: Self.keyInfo,
+                           authenticating: Self.keyContext(machine: target.machine, kind: target.kind))
+    }
+}
+
+struct TerminalProblem: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+/// What the app asks core for (`POST /v1/workspaces/{ws}/terminals`).
+struct TerminalRequest {
+    let target: TerminalTarget
+    let cols: Int
+    let rows: Int
+    let sealedKey: String
+}
+
+/// The keys an on-screen key bar sends (Esc, Tab and the arrows); Ctrl is a modifier on the next key.
+enum TermKey: String, CaseIterable, Identifiable {
+    case esc, tab, up, down, left, right
+    var id: String { rawValue }
+
+    /// the bytes, with the arrows as the program asked for them (application cursor keys: ESC O A)
+    func bytes(applicationCursor: Bool) -> [UInt8] {
+        let csi: [UInt8] = applicationCursor ? [0x1b, 0x4f] : [0x1b, 0x5b]
+        switch self {
+        case .esc: return [0x1b]
+        case .tab: return [0x09]
+        case .up: return csi + [0x41]
+        case .down: return csi + [0x42]
+        case .right: return csi + [0x43]
+        case .left: return csi + [0x44]
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .esc: return "Esc"
+        case .tab: return "Tab"
+        case .up: return "Up"
+        case .down: return "Down"
+        case .left: return "Left"
+        case .right: return "Right"
+        }
+    }
+
+    /// the arrows draw as symbols; Esc and Tab as words, as on a keyboard
+    var symbol: String? {
+        switch self {
+        case .up: return "arrow.up"
+        case .down: return "arrow.down"
+        case .left: return "arrow.left"
+        case .right: return "arrow.right"
+        case .esc, .tab: return nil
+        }
+    }
+
+    /// Ctrl held for the next key: a letter (or @ [ \ ] ^ _) becomes its control code.
+    static func control(_ byte: UInt8) -> UInt8 {
+        switch byte {
+        case 0x61...0x7a: return byte - 0x60          // a…z
+        case 0x40...0x5f: return byte - 0x40          // @ A…Z [ \ ] ^ _
+        case 0x20: return 0                           // Ctrl-Space
+        case 0x3f: return 0x7f                        // Ctrl-?
+        default: return byte
+        }
+    }
+}
+
+/// Face ID or Touch ID before a terminal opens (MB-259 safety), the device's passcode if those aren't
+/// set up. Debug builds skip it with `-MBSkipUnlock YES`, for UI tests and renders.
+enum TerminalGate {
+    static func unlock(_ reason: String) async throws {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "MBSkipUnlock") { return }
+        #endif
+        let context = LAContext()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            throw TerminalProblem("Terminals need Face ID, Touch ID or a passcode on this device.")
+        }
+        do {
+            _ = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+        } catch let e as LAError where [.userCancel, .appCancel, .systemCancel].contains(e.code) {
+            throw CancellationError()
+        } catch {
+            throw TerminalProblem("Face ID didn't confirm it's you, so nothing was opened.")
+        }
+    }
+
+    /// "Face ID", "Touch ID" or "Passcode", for the buttons that ask for it
+    static var name: String {
+        let context = LAContext()
+        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        switch context.biometryType {
+        case .faceID: return "Face ID"
+        case .touchID: return "Touch ID"
+        case .opticID: return "Optic ID"
+        default: return "Passcode"
+        }
+    }
+}
+
+/// A frame on the stream, both ways: `term` (sealed bytes) and `term_ctl` (opened, closed, resize,
+/// keys, close). Fields sit beside `op`, as the rest of the stream's messages are flat.
+enum TermFrame {
+    static func term(_ id: String, seq: UInt64, data: String) -> [String: Any] {
+        ["t": "term", "id": id, "seq": seq, "data": data]
+    }
+
+    static func control(_ id: String, _ op: String, _ fields: [String: Any] = [:]) -> [String: Any] {
+        var f = fields
+        f["t"] = "term_ctl"
+        f["id"] = id
+        f["op"] = op
+        return f
+    }
+
+    /// A field of a term_ctl, beside its op or under it ({"op": "opened", "opened": {"cols": …}}).
+    static func field<T>(_ frame: [String: Any], _ key: String) -> T? {
+        if let v = frame[key] as? T { return v }
+        if let op = frame["op"] as? String, let inner = frame[op] as? [String: Any], let v = inner[key] as? T { return v }
+        if let inner = frame["args"] as? [String: Any], let v = inner[key] as? T { return v }
+        return nil
+    }
+
+    /// seq as JSON gives it: an Int, or a Double from JSONSerialization
+    static func seq(_ frame: [String: Any]) -> UInt64? {
+        if let n = frame["seq"] as? UInt64 { return n }
+        if let n = frame["seq"] as? Int, n >= 0 { return UInt64(n) }
+        if let n = frame["seq"] as? Double, n >= 0 { return UInt64(n) }
+        return nil
+    }
+
+    /// Why it closed, in words: core's and the node's reasons are short codes or a sentence.
+    static func reason(_ code: String?) -> String {
+        let code = code?.trimmingCharacters(in: .whitespaces) ?? ""
+        switch code.lowercased() {
+        case "": return "It closed."
+        case "idle": return "Closed after 15 minutes with nothing typed or shown."
+        case "exited", "exit": return "The shell exited."
+        case "not_allowed", "not allowed", "forbidden": return "That machine doesn't allow terminals. Its node-allow.toml needs `terminals = [\"session\", \"shell\"]`."
+        case "no_session", "no pane", "not_found": return "That agent has no session open on its machine."
+        case "app", "closed": return "You closed it."
+        case "node gone", "node_gone", "node offline", "offline": return "The machine's node went offline."
+        case "app gone", "app_gone": return "This device was away for over 30 seconds, so it was closed."
+        case "core restarted", "restart": return "The board restarted, so it was closed."
+        default: return code.prefix(1).uppercased() + code.dropFirst() + (code.hasSuffix(".") ? "" : ".")
+        }
+    }
+}
+
+/// The stream as a terminal uses it: a WebSocket to `/v1/stream` with the app's token, `hello` as an
+/// app, then JSON frames both ways. Events also come on it; the terminal leaves them be. `send`
+/// queues: frames leave in the order they're sent, which the seq each side checks depends on.
+protocol TermSocket: AnyObject {
+    func send(_ frame: [String: Any])
+    func receive() async throws -> [String: Any]
+    func close()
+}
+
+final class StreamSocket: TermSocket {
+    private let task: URLSessionWebSocketTask
+    private var ping: Task<Void, Never>?
+
+    /// Connects and says hello; returns once core welcomes it.
+    static func connect(_ api: API, app: String) async throws -> StreamSocket {
+        guard var parts = URLComponents(url: api.baseURL.appending(path: "v1/stream"), resolvingAgainstBaseURL: false) else {
+            throw TerminalProblem("The board's address isn't one the stream can use.")
+        }
+        parts.scheme = parts.scheme == "http" ? "ws" : "wss"
+        guard let url = parts.url else { throw TerminalProblem("The board's address isn't one the stream can use.") }
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(api.token)", forHTTPHeaderField: "Authorization")
+        req.timeoutInterval = 20
+        let socket = StreamSocket(task: URLSession.shared.webSocketTask(with: req))
+        socket.task.maximumMessageSize = 1 << 20                    // core's frame limit (stream.md)
+        socket.task.resume()
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        socket.send(["t": "hello", "protocol": 1, "kind": "app", "app": app, "version": version])
+        while true {
+            let frame: [String: Any]
+            do { frame = try await socket.receive() } catch {
+                socket.close()
+                throw TerminalProblem(StreamSocket.words(error))
+            }
+            switch frame["t"] as? String {
+            case "welcome":
+                socket.keepAlive()
+                return socket
+            case "error":
+                socket.close()
+                throw TerminalProblem("Core turned the stream down: \(frame["error"] as? String ?? "no reason given").")
+            default:
+                continue
+            }
+        }
+    }
+
+    private init(task: URLSessionWebSocketTask) { self.task = task }
+
+    /// a ping every 20 s, as the stream's other ends do; a missed pong ends it
+    private func keepAlive() {
+        ping = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(20))
+                guard let self, !Task.isCancelled else { return }
+                self.task.sendPing { error in if error != nil { self.task.cancel(with: .goingAway, reason: nil) } }
+            }
+        }
+    }
+
+    func send(_ frame: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: frame) else { return }
+        task.send(.string(String(decoding: data, as: UTF8.self))) { [task] error in
+            if error != nil { task.cancel(with: .goingAway, reason: nil) }     // the reader then says it dropped
+        }
+    }
+
+    func receive() async throws -> [String: Any] {
+        switch try await task.receive() {
+        case .string(let text): return (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] ?? [:]
+        case .data(let data): return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        @unknown default: return [:]
+        }
+    }
+
+    func close() {
+        ping?.cancel()
+        task.cancel(with: .normalClosure, reason: nil)
+    }
+
+    static func words(_ error: Error) -> String {
+        if let e = error as? URLError {
+            switch e.code {
+            case .badServerResponse: return "This board doesn't have the stream switched on, so terminals can't open yet."
+            case .notConnectedToInternet, .networkConnectionLost: return "You're offline."
+            case .timedOut: return "The board didn't answer in time."
+            default: break
+            }
+        }
+        if (error as NSError).domain == NSPOSIXErrorDomain { return "The connection dropped." }
+        return error.localizedDescription
+    }
+}
+
+/// One terminal while it's open: the stream, the key, the frames each way, and what the screen shows
+/// (connecting, live, read-only or with the keys, closed and why). The view feeds `output` to SwiftTerm
+/// and hands typed bytes to `send`.
+@MainActor @Observable
+final class TerminalSession: Identifiable {
+    enum Phase: Equatable {
+        case connecting, opening, live
+        case closed(String)
+
+        var isOpen: Bool { if case .closed = self { return false } else { return true } }
+    }
+
+    struct Size: Equatable { let cols: Int; let rows: Int }
+
+    nonisolated let id = UUID()
+    let target: TerminalTarget
+    private(set) var phase: Phase = .connecting
+    /// the node takes keys: a shell from the start, a session after "Take the keys"
+    private(set) var keysOn: Bool
+    /// core's id for it, once the open is in
+    private(set) var terminalID: String?
+    /// a session's pane, as the node said it is (the view draws it at that size)
+    private(set) var paneSize: Size?
+    private(set) var openedAt: Date?
+    private(set) var bytesIn = 0
+    private(set) var bytesOut = 0
+
+    /// where the node's bytes go: the SwiftTerm view, once it's on screen (bytes before that wait)
+    @ObservationIgnored var output: ((Data) -> Void)? {
+        didSet {
+            guard let output, !early.isEmpty else { return }
+            early.forEach(output)
+            early = []
+        }
+    }
+    @ObservationIgnored private var early: [Data] = []
+    @ObservationIgnored private let cipher: TermCipher
+    @ObservationIgnored private var socket: TermSocket?
+    @ObservationIgnored private var reader: Task<Void, Never>?
+    /// how to reach the stream again: core keeps a terminal 30 s after its opener's apps drop off
+    @ObservationIgnored private var connect: (() async throws -> TermSocket)?
+    /// it dropped and came back: what the node sent in between is lost
+    private(set) var reconnected = 0
+    @ObservationIgnored private var awaySince: Date?
+    /// its view is on screen: the node's idle clock counts only frames from the app that open, so a
+    /// terminal being watched sends an empty one every 5 minutes (thread 2800 [3954])
+    @ObservationIgnored var onScreen = false
+    @ObservationIgnored private var heartbeat: Task<Void, Never>?
+    static var beat: Duration = .seconds(300)
+    @ObservationIgnored private var sendSeq: UInt64 = 0
+    @ObservationIgnored private var lastSeq: UInt64?
+    /// the view's size in cells: the shell is opened at it, and follows it
+    @ObservationIgnored private var viewSize: Size?
+    /// frames for a terminal id we don't know yet: the node can answer before core's reply arrives
+    @ObservationIgnored private var unclaimed: [[String: Any]] = []
+    /// input typed before the node said it's open, sent once it has
+    @ObservationIgnored private var queued: [Data] = []
+
+    init(_ target: TerminalTarget, cipher: TermCipher = TermCipher()) {
+        self.target = target
+        self.cipher = cipher
+        keysOn = target.kind == .shell
+    }
+
+    var isLive: Bool { phase == .live }
+    var isOpen: Bool { phase.isOpen }
+
+    /// Opens it: the stream first, so nothing the node sends is missed, then core's POST with the key
+    /// sealed to the machine. `machineKey` is the machine's approved vault key.
+    func start(socket connect: @escaping () async throws -> TermSocket,
+               open: @escaping (TerminalRequest) async throws -> String,
+               machineKey: String) async {
+        do {
+            phase = .connecting
+            let sealed = try cipher.sealed(to: machineKey, for: target)
+            let socket = try await connect()
+            guard phase.isOpen else { socket.close(); return }      // closed while connecting
+            self.socket = socket
+            self.connect = connect
+            reader = Task { [weak self] in await self?.read(socket) }
+            let size = await sizeFromView()
+            phase = .opening
+            let id = try await open(TerminalRequest(target: target, cols: size.cols, rows: size.rows, sealedKey: sealed))
+            terminalID = id
+            guard phase.isOpen else {                                // ended while core was opening it
+                socket.send(TermFrame.control(id, "close", ["reason": "app"]))
+                Task { try? await Task.sleep(for: .milliseconds(300)); socket.close() }
+                return
+            }
+            let waiting = unclaimed
+            unclaimed = []
+            for frame in waiting where frame["id"] as? String == id { await take(frame) }
+        } catch is CancellationError {
+            finish("You closed it.")
+        } catch {
+            finish(StreamSocket.words(error))
+        }
+    }
+
+    /// The SwiftTerm view's size in cells. The first one lets the open go; a shell follows the rest.
+    func resized(cols: Int, rows: Int) {
+        guard cols > 0, rows > 0 else { return }
+        let size = Size(cols: cols, rows: rows)
+        guard size != viewSize else { return }
+        let first = viewSize == nil
+        viewSize = size
+        if !first, isLive, target.kind == .shell, let id = terminalID {
+            // a session's pane is the agent's: it keeps its size, and the view draws it at that
+            control(TermFrame.control(id, "resize", ["cols": cols, "rows": rows]))
+        }
+    }
+
+    /// Typed bytes, sealed and sent: only with the keys, and only once the node is attached.
+    func send(_ bytes: Data) {
+        guard keysOn, phase.isOpen, !bytes.isEmpty else { return }
+        guard isLive, terminalID != nil, socket != nil else {
+            queued.append(bytes)
+            return
+        }
+        seal(bytes)
+    }
+
+    /// One frame to the node, next in seq: typed bytes, or the heartbeat's nothing.
+    private func seal(_ bytes: Data) {
+        guard isLive, let id = terminalID, let socket else { return }
+        do {
+            let data = try cipher.seal(bytes, seq: sendSeq)
+            socket.send(TermFrame.term(id, seq: sendSeq, data: data))
+            sendSeq += 1
+            bytesOut += bytes.count
+        } catch {
+            finish("A frame couldn't be sealed.")
+        }
+    }
+
+    /// "Take the keys" on a session (only its opener may), and back.
+    func takeKeys(_ on: Bool = true) {
+        guard target.kind == .session, let id = terminalID, phase.isOpen else { return }
+        keysOn = on
+        control(TermFrame.control(id, "keys", ["on": on]))
+    }
+
+    /// Closes it from the app: the node and core hear, then the stream goes.
+    func close() {
+        guard phase.isOpen else { return }
+        if let id = terminalID, let socket {
+            socket.send(TermFrame.control(id, "close", ["reason": "app"]))
+            Task { try? await Task.sleep(for: .milliseconds(300)); socket.close() }   // after the close has gone
+        } else if phase != .opening {
+            socket?.close()
+        }                                                // opening: start() sends the close once core answers
+        finish("You closed it.")
+    }
+
+    // MARK: - the stream
+
+    /// the view's first size, or 80 × 24 if it hasn't laid out within 1.5 s
+    private func sizeFromView() async -> Size {
+        for _ in 0..<30 where viewSize == nil { try? await Task.sleep(for: .milliseconds(50)) }
+        return viewSize ?? Size(cols: 80, rows: 24)
+    }
+
+    private func read(_ socket: TermSocket) async {
+        while !Task.isCancelled {
+            let frame: [String: Any]
+            do { frame = try await socket.receive() } catch {
+                guard phase.isOpen, !Task.isCancelled else { return }
+                if terminalID != nil, let again = await reconnect() {
+                    reader = Task { [weak self] in await self?.read(again) }
+                } else {
+                    finish(openedAt == nil ? StreamSocket.words(error) : "The connection dropped.")
+                }
+                return
+            }
+            switch frame["t"] as? String {
+            case "term", "term_ctl":
+                guard let id = frame["id"] as? String else { continue }
+                if let mine = terminalID {
+                    if id == mine { await take(frame) }
+                } else if unclaimed.count < 512 {
+                    unclaimed.append(frame)
+                }
+            case "error":
+                finish("Core closed the stream: \(frame["error"] as? String ?? "no reason given").")
+                return
+            default:
+                continue                                 // events, gaps, replies: not the terminal's
+            }
+        }
+    }
+
+    /// The app went to the background (the iPhone suspends its sockets).
+    func wentAway() { awaySince = Date() }
+
+    /// Back: within 25 s the stream comes back by itself (`reconnect`); after that core has closed it
+    /// ("app gone", 30 s), and no one is left to say so, so it's closed here too.
+    func cameBack() {
+        defer { awaySince = nil }
+        guard let since = awaySince, phase.isOpen, Date().timeIntervalSince(since) > 25 else { return }
+        socket?.close()
+        finish(TermFrame.reason("app gone"))
+    }
+
+    /// The stream again after a drop (a phone's blip, a network change), within the 30 s core holds
+    /// the terminal for: three tries, 1, 3 and 8 s apart.
+    private func reconnect() async -> TermSocket? {
+        guard let connect else { return nil }
+        for wait in [1.0, 3.0, 8.0] {
+            try? await Task.sleep(for: .seconds(wait))
+            guard phase.isOpen else { return nil }
+            if let socket = try? await connect() {
+                guard phase.isOpen else { socket.close(); return nil }
+                self.socket = socket
+                reconnected += 1
+                return socket
+            }
+        }
+        return nil
+    }
+
+    private func take(_ frame: [String: Any]) async {
+        guard phase.isOpen else { return }
+        if frame["t"] as? String == "term" {
+            guard let seq = TermFrame.seq(frame), let data = frame["data"] as? String else { return }
+            guard seq == lastSeq.map({ $0 + 1 }) ?? 0 else {         // exactly the next, from 0 (thread 2800 [3951])
+                socket?.close()
+                finish("Some of what the node sent went missing or came twice, so it was closed.")
+                return
+            }
+            do {
+                let plain = try cipher.open(data, seq: seq)
+                lastSeq = seq
+                bytesIn += plain.count
+                if phase != .live { opened(nil) }              // output means it's attached
+                deliver(plain)
+            } catch {
+                finish("A frame didn't open with this terminal's key, so it was closed.")
+            }
+            return
+        }
+        switch frame["op"] as? String {
+        case "opened":
+            let cols: Int? = TermFrame.field(frame, "cols"), rows: Int? = TermFrame.field(frame, "rows")
+            opened(cols.flatMap { c in rows.map { Size(cols: c, rows: $0) } })
+        case "closed", "close":
+            let reason: String? = TermFrame.field(frame, "reason")
+            socket?.close()
+            finish(TermFrame.reason(reason))
+        default:
+            break
+        }
+    }
+
+    private func opened(_ size: Size?) {
+        if phase != .live {
+            phase = .live
+            openedAt = Date()
+            heartbeat = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: Self.beat)
+                    guard let self, !Task.isCancelled else { return }
+                    if self.onScreen { self.seal(Data()) }
+                }
+            }
+        }
+        if target.kind == .session, let size { paneSize = size }
+        let waiting = queued
+        queued = []
+        waiting.forEach(send)
+    }
+
+    private func deliver(_ data: Data) {
+        if let output { output(data) } else if early.count < 4096 { early.append(data) }
+    }
+
+    private func control(_ frame: [String: Any]) {
+        socket?.send(frame)
+    }
+
+    private func finish(_ why: String) {
+        reader?.cancel()
+        reader = nil
+        heartbeat?.cancel()
+        heartbeat = nil
+        socket = nil
+        connect = nil
+        queued = []
+        if phase.isOpen { phase = .closed(why) }
+    }
+}
+
+extension AppModel {
+    /// Only a workspace's owners open terminals (core refuses others with 403).
+    var canOpenTerminals: Bool { workspaceRole == "owner" }
+
+    /// The entry points' one way in: Face ID or Touch ID, the machine's vault key, then the terminal
+    /// opens in the sheet (iPhone, iPad) or the pane (Mac). One at a time: a new one closes the last.
+    func openTerminal(_ target: TerminalTarget) async {
+        guard let api else { return }
+        guard target.kind == .session || TerminalTyping.allowed else {
+            notice = "Shells are switched off in this app (MBTerminalTyping)."
+            return
+        }
+        do {
+            try await TerminalGate.unlock(target.unlockReason)
+        } catch is CancellationError {
+            return
+        } catch {
+            notice = error.localizedDescription
+            return
+        }
+        terminal?.close()
+        let session = TerminalSession(target)
+        terminal = session
+        terminalShown = true
+        do {
+            let v1 = BoardV1(api)
+            guard let ws = try await workspaceID(v1) else { throw TerminalProblem("Couldn't find the workspace.") }
+            let keys = try await v1.machineKeys(in: ws)
+            guard let key = keys.first(where: { $0.machine == target.machine })?.key else {
+                throw TerminalProblem("\(target.machine)'s vault key isn't approved yet (Settings › Machines), so nothing can be sealed to it.")
+            }
+            #if os(iOS)
+            let app = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+            #else
+            let app = "Mac"
+            #endif
+            await session.start(socket: { try await StreamSocket.connect(api, app: app) },
+                                open: { try await v1.openTerminal($0, in: ws) },
+                                machineKey: key)
+        } catch {
+            session.fail(LoadFailure(error).message)
+        }
+    }
+}
+
+extension AppModel {
+    /// Debug builds: `-MBTerminal "shell studio ~/x"` or `-MBTerminal "session scene studio 868"` opens
+    /// one at launch, for renders and UI tests (with `-MBSkipUnlock YES`).
+    func openTerminalFromLaunch() async {
+        #if DEBUG
+        guard let spec = UserDefaults.standard.string(forKey: "MBTerminal") else { return }
+        let words = spec.split(separator: " ").map(String.init)
+        try? await Task.sleep(for: .seconds(1.5))           // the board first, as a person would
+        if words.first == "shell", words.count >= 2 {
+            await openTerminal(.shell(on: words[1], in: words.count > 2 ? words[2...].joined(separator: " ") : nil))
+        } else if words.first == "session", words.count >= 3 {
+            await openTerminal(.session(words[1], on: words[2], thread: words.count > 3 ? Int(words[3]) : nil))
+        }
+        #endif
+    }
+}
+
+extension TerminalSession {
+    /// A problem before the stream was asked for (the workspace, the machine's key).
+    func fail(_ why: String) {
+        if phase.isOpen { phase = .closed(why) }
+    }
+}
+
+// MARK: - the live banner
+
+/// While a terminal is open: what it is, how long, whether you have the keys, Show and End. Over the
+/// tabs on the iPhone and iPad when its sheet is put away, at the top of its pane on the Mac.
+struct TerminalLiveBanner: View {
+    @Environment(AppModel.self) private var model
+    let session: TerminalSession
+    /// Show (bring the sheet or pane back); nil where it's already showing
+    var show: (() -> Void)? = nil
+
+    var body: some View {
+        HStack(spacing: Space.s) {
+            LiveDot(live: session.isLive)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(session.target.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text(Self.line(session, now: context.date, why: show != nil)).font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: Space.s)
+            if let show {
+                Button("Show", action: show).buttonStyle(.bordered).clickable()
+                    .accessibilityIdentifier("terminal-show")
+            }
+            if session.isOpen {
+                Button("End", role: .destructive) { session.close() }.buttonStyle(.bordered).clickable()
+                    .accessibilityIdentifier("terminal-end")
+            } else if show != nil {
+                Button("Dismiss") { model.terminal = nil }.buttonStyle(.bordered).clickable()
+            }
+        }
+        .padding(.horizontal, Space.m).padding(.vertical, Space.s)
+        .statusCard(session.isOpen ? Tone.done : Color.primary, quiet: !session.isOpen)
+        .accessibilityElement(children: .contain)          // no id here: a container's would hide its buttons'
+
+    }
+
+    /// "Live · 3:12 · read-only", "Opening…", "The shell exited." `why`: closed, say why (over the
+    /// terminal itself the overlay already does, so there it's just "Closed").
+    static func line(_ session: TerminalSession, now: Date, why: Bool = true) -> String {
+        switch session.phase {
+        case .connecting: return "Connecting…"
+        case .opening: return "Opening on \(session.target.machine)…"
+        case .live:
+            let secs = Int(now.timeIntervalSince(session.openedAt ?? now))
+            let clock = secs >= 3600 ? String(format: "%d:%02d:%02d", secs / 3600, secs / 60 % 60, secs % 60)
+                                     : String(format: "%d:%02d", secs / 60, secs % 60)
+            return ["Live", clock, session.keysOn ? "you have the keys" : "read-only",
+                    session.reconnected > 0 ? "reconnected" : nil].compactMap { $0 }.joined(separator: " · ")
+        case .closed(let reason): return why ? reason : "Closed"
+        }
+    }
+}
+
+/// The banner's dot: here now (done's green), breathing while it's live.
+struct LiveDot: View {
+    let live: Bool
+    @State private var on = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Circle().fill(live ? Tone.done : Color.secondary)
+            .frame(width: 9, height: 9)
+            .opacity(live && on && !reduceMotion ? 0.35 : 1)
+            .animation(live && !reduceMotion ? .easeInOut(duration: 1).repeatForever(autoreverses: true) : .default, value: on)
+            .onAppear { on = true }
+            .accessibilityLabel(live ? "Live" : "Not connected")
+    }
+}
+
+/// Open session / Open terminal: owners only, each asking for Face ID first. A label that says so.
+struct TerminalButtonLabel: View {
+    let title: String
+    let symbol: String
+
+    var body: some View {
+        Label { Text(title) } icon: { Image(systemName: symbol) }
+            .accessibilityHint("Asks for \(TerminalGate.name) first")
+    }
+}
+
+// MARK: - entry points
+
+extension MachineNodes {
+    /// a node of this machine is on the stream and takes terminals (core says 409 otherwise)
+    var takesTerminals: Bool {
+        nodes.contains { $0.onStream && $0.online && ($0.kinds ?? []).contains("terminal.open") }
+    }
+}
+
+extension AppModel {
+    /// "Open session" on an agent's status line or run row: its machine from core's agent registry,
+    /// then the terminal. Only an agent whose session stays open (resident, in herdr) has one to watch.
+    func openSession(_ handle: String, thread: Int?) async {
+        guard let api else { return }
+        let v1 = BoardV1(api)
+        do {
+            guard let ws = try await workspaceID(v1) else { return }
+            let agent = try await v1.agent(handle, in: ws)
+            guard let machine = agent.machine, !machine.isEmpty else {
+                notice = "@\(handle) has no machine set, so there's no session to open."
+                return
+            }
+            guard agent.resident == true else {
+                notice = "@\(handle)'s session isn't kept open between posts, so there's nothing to watch."
+                return
+            }
+            await openTerminal(.session(handle, on: machine, thread: thread))
+        } catch {
+            notice = "Couldn't open @\(handle)'s session: \(LoadFailure(error).message)"
+        }
+    }
+}
+
+/// The terminal icon on a working agent's row: its session, read-only first, behind Face ID. Owners only.
+struct OpenSessionButton: View {
+    @Environment(AppModel.self) private var model
+    let handle: String
+    let thread: Int?
+
+    var body: some View {
+        if model.canOpenTerminals {
+            Button { Task { await model.openSession(handle, thread: thread) } } label: {
+                Image(systemName: "apple.terminal")
+                    .font(.subheadline.weight(.medium))
+                    #if os(iOS)
+                    .frame(width: 44, height: 44)
+                    #endif
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).foregroundStyle(.secondary)
+            #if os(macOS)
+            .hoverTarget()
+            .help("Open its session (asks for \(TerminalGate.name))")
+            #endif
+            .accessibilityLabel("Open session")
+            .accessibilityHint("Watch its terminal, read-only until you take the keys. Asks for \(TerminalGate.name) first")
+            .accessibilityIdentifier("open-session-\(handle)")
+        }
+    }
+}
+
+/// "Open terminal" on a machine: a shell in a folder you name (home if empty), behind Face ID.
+/// Owners only. Disabled, with why, while no node of the machine takes terminals.
+struct OpenTerminalRow: View {
+    @Environment(AppModel.self) private var model
+    let machine: MachineNodes
+    @AppStorage("terminalFolders") private var folders = "{}"     // the last folder per machine
+    @State private var folder = ""
+
+    var body: some View {
+        if model.canOpenTerminals && TerminalTyping.allowed {
+            VStack(alignment: .leading, spacing: Space.s) {
+                HStack(spacing: Space.s) {
+                    TextField("Folder (home if empty)", text: $folder)
+                        .font(.callout.monospaced())
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #endif
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit(open)
+                        .accessibilityIdentifier("terminal-folder-\(machine.machine)")
+                    Button(action: open) { TerminalButtonLabel(title: "Open terminal", symbol: "apple.terminal") }
+                        .buttonStyle(.bordered)
+                        .disabled(!machine.takesTerminals)
+                        .accessibilityIdentifier("open-terminal-\(machine.machine)")
+                }
+                Text(machine.takesTerminals
+                     ? "A shell on \(machine.machine), sealed between this device and it. Asks for \(TerminalGate.name) first."
+                     : "\(machine.machine)'s node doesn't take terminals yet: it needs the Rust node on the stream, with terminals allowed in its node-allow.toml.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(.vertical, Space.xs)
+            .onAppear { folder = saved[machine.machine] ?? "" }
+        }
+    }
+
+    private var saved: [String: String] {
+        (try? JSONDecoder().decode([String: String].self, from: Data(folders.utf8))) ?? [:]
+    }
+
+    private func open() {
+        guard machine.takesTerminals else { return }
+        var all = saved
+        all[machine.machine] = folder
+        if let data = try? JSONEncoder().encode(all) { folders = String(decoding: data, as: UTF8.self) }
+        Task { await model.openTerminal(.shell(on: machine.machine, in: folder)) }
+    }
+}

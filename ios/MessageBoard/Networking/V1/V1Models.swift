@@ -40,8 +40,15 @@ enum V1Models {
         m.secretRequest = p.secretRequest.flatMap(secretRequest)
         m.extensionAnswer = p._extension.flatMap { decoded($0, as: ExtensionAnswer.self) }
         if p.blocksVersion == PostBlock.version, let raw = p.blocks { m.blocks = raw.compactMap { json($0).flatMap(PostBlock.init) } }
+        m.question = p.question.map(question)
         if first { m.title = title }
         return m
+    }
+
+    /// A resident session's prompt on its post (MB-259).
+    static func question(_ q: BoardV1.Question) -> SessionQuestion {
+        SessionQuestion(id: q.id, text: q.text, kind: q.kind, options: q.options.map { .init(key: $0.key, label: $0.label) },
+                        state: q.state, answeredBy: q.answeredBy, answer: q.answer, answeredAt: BoardV1.seconds(q.answeredAt))
     }
 
     /// An agent's request for a secret on its post (core sends it as a plain object).

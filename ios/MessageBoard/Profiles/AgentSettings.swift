@@ -21,6 +21,14 @@ struct AgentSettingsSection: View {
                     ForEach(AgentSettings.rows(agent), id: \.0) { label, value in
                         LabeledContent(label, value: value)
                     }
+                    if agent.resident == true, let machine = agent.machine, model.canOpenTerminals {
+                        Button {
+                            Task { await model.openTerminal(.session(handle, on: machine, thread: nil)) }
+                        } label: {
+                            TerminalButtonLabel(title: "Open session", symbol: "apple.terminal")
+                        }
+                        .accessibilityIdentifier("profile-open-session")
+                    }
                     if canEdit {
                         NavigationLink("Edit how it runs") {
                             AgentSettingsEditor(agent: agent, machines: model.machines.map(\.machine)) { changes in

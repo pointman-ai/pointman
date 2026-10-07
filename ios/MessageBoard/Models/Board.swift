@@ -372,6 +372,8 @@ struct Message: Codable, Hashable, Identifiable {
     /// an extension's answer to a slash command or a button, and what to draw (Support/ExtensionBlocks.swift)
     var extensionAnswer: ExtensionAnswer? = nil
     var blocks: [PostBlock]? = nil
+    /// a resident session stopped on a prompt, answered with a tap (Support/QuestionCard.swift)
+    var question: SessionQuestion? = nil
 
     var date: Date { Date(timeIntervalSince1970: createdAt) }
     var isDailies: Bool { kind == "dailies" }
@@ -405,6 +407,27 @@ struct SecretRequest: Codable, Hashable {
     enum CodingKeys: String, CodingKey { case name, why, by, status, storedBy = "stored_by" }
 
     var isOpen: Bool { status == "open" }
+}
+
+/// A resident session's prompt (MB-259): its node read the pane when herdr said it was blocked, and
+/// core posted it as a card. A tap sends the option's key, which the node types into the pane.
+/// Gone: the pane moved on without a tap (answered in the terminal, or the session ended).
+struct SessionQuestion: Codable, Hashable {
+    struct Option: Codable, Hashable { let key: String; let label: String }
+    let id: String
+    let text: String
+    let kind: String                 // permission | question
+    let options: [Option]
+    var state: String                // open | answered | gone
+    var answeredBy: String? = nil    // a handle
+    var answer: String? = nil        // the key chosen
+    var answeredAt: Double? = nil
+
+    var isOpen: Bool { state == "open" }
+    var isGone: Bool { state == "gone" }
+    var isPermission: Bool { kind == "permission" }
+    /// the option that was chosen, once it's answered
+    var chosen: Option? { options.first { $0.key == answer } }
 }
 
 /// A decision an agent asked for: 2–4 short options numbered from 1, its pick, and who decides

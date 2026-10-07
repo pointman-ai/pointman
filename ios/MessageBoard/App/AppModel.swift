@@ -96,6 +96,10 @@ final class AppModel {
 
     /// "Moved to board.aurelio.ai" after following the board to its new address.
     var notice: String?
+    /// The terminal open now (Support/Terminals.swift): one at a time, in a sheet on the iPhone and
+    /// iPad, a pane on the Mac. It stays open with the sheet put away, under a live banner.
+    var terminal: TerminalSession?
+    var terminalShown = false
     private var following: URL?
 
     var status: ServerStatus?
@@ -450,8 +454,9 @@ final class AppModel {
                 if threadPresent[thread] != here { threadPresent[thread] = here }
             case "thread.created", "post.created":
                 threadRevs[thread] = e.cursor
-            case "post.edited", "reaction.changed":
-                guard let post = e.post, let m = V1Models.message(post) else { break }
+            case "post.edited", "reaction.changed", "question.updated":   // a session's question card follows its pane
+                guard let post = e.post, var m = V1Models.message(post) else { break }
+                if let q = e.question { m.question = V1Models.question(q) }
                 var list = edited[thread] ?? []
                 list.removeAll { $0.id == m.id }
                 list.append(m)

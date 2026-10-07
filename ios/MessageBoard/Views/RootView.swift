@@ -62,7 +62,11 @@ struct MainTabs: View {
 
     var body: some View {
         Group {
-            if model.columns { SplitView() } else { tabs }
+            if model.columns {
+                SplitView().safeAreaInset(edge: .top, spacing: 0) { TerminalBannerInset() }
+            } else {
+                tabs.terminalAccessory(model)
+            }
         }
         .onChange(of: wantsColumns, initial: true) { _, on in model.useColumns(on) }
         .task {
@@ -84,11 +88,16 @@ struct MainTabs: View {
             }
         }
         .task { await model.followEvents() }        // others' posts the moment they're written
+        .task { await model.openTerminalFromLaunch() }
         .onChange(of: phase) { _, new in
             if new == .active { Task { await model.refreshBoard() } }
+            if new == .background { model.terminal?.wentAway() } else if new == .active { model.terminal?.cameBack() }
         }
         .sheet(isPresented: $showSettings) { SettingsView() }
         .environment(\.showSettings, { showSettings = true })
+        // a terminal (MB-265): its sheet; while the sheet is away, its live banner (over the tab bar, or the columns)
+        .animation(.snappy(duration: 0.25), value: model.terminalShown)
+        .terminalPresentation(model)
     }
 
     private var tabs: some View {

@@ -63,6 +63,9 @@ struct BoardSplitView: View {
     var body: some View {
         @Bindable var nav = nav
         split
+        // a terminal that's open with its pane hidden (or a project's board has the window): its live banner
+        .safeAreaInset(edge: .top, spacing: 0) { MacTerminalBanner(always: onBoard) }
+        .animation(.snappy(duration: 0.25), value: model.terminalShown)
         // the toolbar over the panes' sky (MB-214): with no buttons of its own in the middle column
         // (Today, Telemetry), macOS 26 joins the middle and right toolbars into one with an opaque grey
         // backing, windowed and in full screen; a transparent title bar draws none, as with a channel open
@@ -189,6 +192,7 @@ struct BoardSplitView: View {
             NavigationStack(path: $nav.detailPath) {
                 PanelsView()                          // the thread, or several panels (Tiles, 649 [4106])
                 .navigationDestination(for: Route.self) { route in RouteView(route: route) }
+                .terminalPane(model)                  // MB-265: a terminal on the thread's right
             }
             .paneBackdrop(.sky)                       // MB-178: the thread on the theme's sky, as on the iPhone
             .navigationSplitViewColumnWidth(min: 400, ideal: 640)

@@ -33,13 +33,19 @@ enum VaultSeal {
     static let info = Data("messageboard secret v1".utf8)
 
     static func seal(_ payload: Data, to machineKey: String, secret: Int) throws -> String {
+        try seal(payload, to: machineKey, info: info, authenticating: Data(String(secret).utf8))
+    }
+
+    /// The same construction in another domain: a terminal's key has its own info and associated
+    /// data (Support/Terminals.swift), so nothing sealed for one opens as the other.
+    static func seal(_ payload: Data, to machineKey: String, info: Data, authenticating context: Data) throws -> String {
         guard let theirs = Data(base64Encoded: machineKey), theirs.count == 32 else { throw SealError.badKey }
         let recipient = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: theirs)
         let ephemeral = Curve25519.KeyAgreement.PrivateKey()
         let mine = ephemeral.publicKey.rawRepresentation
         let shared = try ephemeral.sharedSecretFromKeyAgreement(with: recipient)
         let key = shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: mine + theirs, sharedInfo: info, outputByteCount: 32)
-        let box = try ChaChaPoly.seal(payload, using: key, authenticating: Data(String(secret).utf8))
+        let box = try ChaChaPoly.seal(payload, using: key, authenticating: context)
         return (mine + box.combined).base64EncodedString()        // combined: nonce ‖ ciphertext ‖ tag
     }
 

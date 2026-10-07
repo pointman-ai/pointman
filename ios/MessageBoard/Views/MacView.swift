@@ -87,6 +87,9 @@ struct MacView: View {
     var body: some View {
         List {
             agentSection
+            if model.canOpenTerminals, TerminalTyping.allowed, let m = model.machines.first(where: { $0.agent?.id == model.agent?.id }) {
+                Section("Terminal") { OpenTerminalRow(machine: m) }
+            }
             if let machine = model.machines.first(where: { $0.agent?.id == model.agent?.id })?.machine {
                 Section {
                     NavigationLink { MachinePartsPage(machine: machine) } label: {
@@ -549,7 +552,12 @@ struct MachinePartsPage: View {
     let machine: String
 
     var body: some View {
-        List { MachinePartsList(machine: machine) }
+        List {
+            if model.canOpenTerminals, TerminalTyping.allowed, let m = model.machines.first(where: { $0.machine == machine }) {
+                Section("Terminal") { OpenTerminalRow(machine: m) }
+            }
+            MachinePartsList(machine: machine)
+        }
             .lookSky()
             .navigationTitle(machine)
             .refreshable { await load() }
