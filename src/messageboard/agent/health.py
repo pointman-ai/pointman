@@ -305,6 +305,11 @@ class Health:
             parts += self.rust_parts()
             return parts
 
+    def _rusts(self, pid: str) -> bool:
+        """An extension's part the Rust node reports (agent.toml's `moved`, MB-191): `extension/<id>…`."""
+        bits = pid.split("/")
+        return len(bits) >= 2 and bits[0] == "extension" and bool(bits[1]) and moved(self.cfg, bits[1])
+
     def rust_parts(self) -> list[dict]:
         """The Rust node's own parts (MB-50: itself, and herdr, which keeps the resident sessions), when
         it runs beside this node. Both have the machine's one token and core keeps one report per
@@ -319,13 +324,19 @@ class Health:
             return []
         out = []
         for p in got.get("parts") or []:
-            if not isinstance(p, dict) or p.get("id") not in RUST_PARTS:
+            if not isinstance(p, dict) or not (p.get("id") in RUST_PARTS or self._rusts(str(p.get("id")))):
                 continue
-            out.append(part(p["id"], str(p.get("kind") or "node")[:24], name=_short(p.get("name"), 80),
-                            parent=p.get("parent") if p.get("parent") == "node" else None,
-                            version=_short(p.get("version"), 40), state=p.get("state") if p.get("state") in STATES
-                            else "unknown", needs=[n for n in p.get("needs") or [] if n in ACTIONS],
-                            why=_short(p.get("why"), 200)))
+            # an extension's own parts sit under it: its parent is `extension/<id>`
+            parent = p.get("parent")
+            ok_parent = parent == "node" or (isinstance(parent, str) and self._rusts(parent))
+            got_part = part(p["id"], str(p.get("kind") or "node")[:24], name=_short(p.get("name"), 80),
+                            parent=parent if ok_parent else None,
+                            version=_short(p.get("version"), 40), latest=_short(p.get("latest"), 40),
+                            state=p.get("state") if p.get("state") in STATES else "unknown",
+                            needs=[n for n in p.get("needs") or [] if n in ACTIONS], why=_short(p.get("why"), 200),
+                            person=str(p["for"])[:64] if isinstance(p.get("for"), str) and p["for"] else None,
+                            want=_short(p.get("want"), 40))
+            out.append(got_part)
         return out
 
     def node_part(self) -> dict:
@@ -729,7 +740,7 @@ class Health:
             raise FixError(f"not allowed on {self.machine}: add \"{action}\" to upkeep in {allow_file()}")
         if pid == "node":
             return self._fix_node(action, force, req)
-        if pid in RUST_PARTS:                    # the Rust node's: it knows how (node.fix on its socket)
+        if pid in RUST_PARTS or self._rusts(pid):   # the Rust node's: it knows how (node.fix on its socket)
             from . import wake
             try:
                 got = wake.node_op("node.fix", part=pid, action=action, timeout=30)

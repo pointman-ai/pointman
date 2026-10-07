@@ -97,6 +97,16 @@ async fn frame(core: &mut Mock, secs: f64, want: impl Fn(&Value) -> bool) -> Opt
     .await
 }
 
+/// One op on the node's socket, answered.
+async fn socket_op(path: &Path, op: Value) -> Value {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let (r, mut w) = tokio::net::UnixStream::connect(path).await.unwrap().into_split();
+    w.write_all(format!("{op}\n").as_bytes()).await.unwrap();
+    let mut lines = BufReader::new(r).lines();
+    let line = tokio::time::timeout(Duration::from_secs(20), lines.next_line()).await.unwrap().unwrap().unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+
 fn python() -> &'static str {
     ["/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
         .into_iter()
@@ -199,6 +209,14 @@ async fn an_extension_runs_and_its_jobs_are_done_and_reported() {
         core.call(10.0, |f| f["path"] == "/v1/node/requests/506" && f["body"]["status"].is_string()).await.unwrap();
     assert_eq!(done["body"]["status"], "failed");
     assert!(done["body"]["message"].as_str().unwrap().contains("no code"), "{done}");
+
+    // node health over the socket (the Python node's report carries it): the extension's part
+    let health = socket_op(&node.socket, json!({"id": 1, "op": "node.health"})).await;
+    let parts = health["parts"].as_array().unwrap();
+    let demo = parts.iter().find(|p| p["id"] == "extension/demo").unwrap_or_else(|| panic!("{health}"));
+    assert_eq!((demo["state"].as_str(), demo["version"].as_str()), (Some("ok"), Some("0.2.0")), "{demo}");
+    let fix = socket_op(&node.socket, json!({"id": 2, "op": "node.fix", "part": "extension/demo", "action": "restart"})).await;
+    assert_eq!(fix["ok"], true, "{fix}");
 
     // it runs without the node's token, from the newest version, with its log in its state folder
     assert!(dir.path("state/extensions/demo/extension.log").exists());

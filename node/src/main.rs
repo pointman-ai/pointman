@@ -611,6 +611,29 @@ async fn run(a: RunArgs) -> Result<()> {
         stream.clone(),
     );
     tokio::spawn(waker.clone().monitor());
+    let extensions = a.extensions.then(|| {
+        let (python, sdk) = extensions::python_runtime();
+        let x = extensions::Extensions::new(
+            extensions::Options {
+                extensions_dir: extensions_dir.clone(),
+                state_dir: extensions::default_state_dir(),
+                agent_config: agent_config.clone(),
+                allow_file: allow_file.clone(),
+                node: cfg.name.clone(),
+                machine: machine_name.clone(),
+                base_kinds: base_kinds.clone(),
+                python,
+                sdk,
+            },
+            stream.clone(),
+            vault.clone(),
+        );
+        x.set_files(files::Files::new(stream.clone(), Some(token.clone()), server.clone()));
+        x.start();
+        // rota picks each woken run's account (the waker's session hooks)
+        waker.runs.set_hooks(x.clone());
+        x
+    });
     if a.reports {
         reports::Reports {
             stream: stream.clone(),
@@ -619,7 +642,10 @@ async fn run(a: RunArgs) -> Result<()> {
             registry: config::home().join(".claude/sessions"),
             skip: reports::Reports::default_skip(&extensions_dir),
             runs: waker.runs.clone(),
-            extensions: None,
+            extensions: extensions.clone().map(|x| {
+                let status: reports::Status = std::sync::Arc::new(move || x.status());
+                status
+            }),
         }
         .start();
     }
@@ -648,29 +674,6 @@ async fn run(a: RunArgs) -> Result<()> {
         Duration::from_millis(700),
     );
     tokio::spawn(questions.clone().watch());
-    let extensions = a.extensions.then(|| {
-        let (python, sdk) = extensions::python_runtime();
-        let x = extensions::Extensions::new(
-            extensions::Options {
-                extensions_dir: extensions_dir.clone(),
-                state_dir: extensions::default_state_dir(),
-                agent_config: agent_config.clone(),
-                allow_file: allow_file.clone(),
-                node: cfg.name.clone(),
-                machine: machine_name.clone(),
-                base_kinds: base_kinds.clone(),
-                python,
-                sdk,
-            },
-            stream.clone(),
-            vault.clone(),
-        );
-        x.set_files(files::Files::new(stream.clone(), Some(token.clone()), server.clone()));
-        x.start();
-        // rota picks each woken run's account (the waker's session hooks)
-        waker.runs.set_hooks(x.clone());
-        x
-    });
     let ctx = jobs::Ctx {
         name: cfg.name.into(),
         stream: stream.clone(),
@@ -689,7 +692,7 @@ async fn run(a: RunArgs) -> Result<()> {
         let sessions = sessions.clone();
         tokio::spawn(async move { sessions.rebuild().await });
     }
-    let ctx = std::sync::Arc::new(socket::Ctx { stream, vault, sessions, machine: machine_name });
+    let ctx = std::sync::Arc::new(socket::Ctx { stream, vault, sessions, machine: machine_name, extensions: extensions.clone() });
     tokio::spawn(socket::serve(listener, socket_path.clone(), ctx));
 
     stopped().await;

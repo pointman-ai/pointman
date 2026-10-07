@@ -26,6 +26,8 @@ pub struct Ctx {
     pub sessions: Arc<Sessions>,
     /// The machine this node is on, as fixes say it.
     pub machine: String,
+    /// The extensions it runs (MB-191): their parts go in node health too.
+    pub extensions: Option<Arc<crate::extensions::Extensions>>,
 }
 
 /// Binds the socket: its directory made if needed (0700), a stale file from an earlier run removed,
@@ -136,8 +138,17 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
         let op = serde_json::from_str::<Op>(line).ok().and_then(|o| o.op).unwrap_or_default();
         let out = match op.as_str() {
             // node health (MB-50): the Python node adds these parts to its report, and passes their fixes
-            "node.health" => Ok(crate::health::parts(&ctx.sessions).await),
-            "node.fix" => crate::health::fix(line, &ctx.machine),
+            "node.health" => {
+                let mut got = crate::health::parts(&ctx.sessions).await;
+                if let (Some(x), Some(parts)) = (&ctx.extensions, got.get_mut("parts").and_then(|p| p.as_array_mut())) {
+                    parts.extend(x.health_parts().await);
+                }
+                Ok(got)
+            }
+            "node.fix" => match (&ctx.extensions, crate::health::fix_part(line)) {
+                (Some(x), Some((part, action))) if part.starts_with("extension/") => x.fix(&part, &action).await,
+                _ => crate::health::fix(line, &ctx.machine),
+            },
             _ => match serde_json::from_str::<sessions::Request>(line) {
                 Ok(req) => ctx.sessions.handle(req).await,
                 Err(e) => Err(format!("not an op line: {e}")),
@@ -220,7 +231,7 @@ mod tests {
             settle: Duration::from_secs(1),
         })
         .unwrap();
-        let ctx = Ctx { stream: s.clone(), vault, sessions, machine: "studio".into() };
+        let ctx = Ctx { stream: s.clone(), vault, sessions, machine: "studio".into(), extensions: None };
         let v: Value = serde_json::from_str(&answer("nope", &ctx).await).unwrap();
         assert_eq!((v["status"].as_u64(), v["id"].is_null()), (Some(400), true));
         let five = r#"{"id": 5, "headers": {"Authorization": "Bearer s"}, "body": {"jsonrpc": "2.0"}}"#;

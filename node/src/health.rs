@@ -87,6 +87,11 @@ struct FixLine {
     action: String,
 }
 
+/// A fix line's part and action, as `node.fix` sends them.
+pub fn fix_part(line: &str) -> Option<(String, String)> {
+    serde_json::from_str::<FixLine>(line).ok().map(|f| (f.part, f.action))
+}
+
 /// Whether launchd or systemd runs this node, so it comes back after it stops.
 pub fn supervised() -> bool {
     std::env::var_os("INVOCATION_ID").is_some()

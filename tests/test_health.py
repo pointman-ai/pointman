@@ -684,3 +684,34 @@ def test_a_server_the_node_already_serves_signs_in_through_it(node, tmp_path, mo
     allow.write_text("extensions = []\n")
     assert node.fix(notion["id"], "auth", False, req)[1] == {"on_machine": "studio"}
     assert extensions.allowed() == []
+
+
+def test_a_moved_extensions_parts_come_from_the_rust_node(node, tmp_path, monkeypatch):
+    """MB-191: rota runs on the Rust node (agent.toml `moved`), so its parts (extension/rota, its
+    accounts, its credentials form) come over the socket into this node's report, which core reads
+    to open rota's vault items; another extension's parts from there are left out. Fixes go back."""
+    from messageboard.agent import wake
+    asked = []
+
+    def node_op(op, timeout=30, **params):
+        asked.append((op, params))
+        if op == "node.health":
+            return {"ok": True, "parts": [
+                {"id": "extension/rota", "kind": "extension", "name": "Rota", "version": "0.9.1", "state": "ok",
+                 "needs": [], "why": None, "want": ">=0.9"},
+                {"id": "extension/rota/work", "kind": "account", "parent": "extension/rota", "name": "work",
+                 "state": "ok", "needs": [], "why": "5h 32%", "for": "james"},
+                {"id": "extension/opendesign", "kind": "extension", "state": "failing"}]}   # not moved: not its to say
+        return {"ok": True, "message": "rota is starting again on studio"}
+
+    monkeypatch.setattr(wake, "node_op", node_op)
+    node.cfg.moved = ["rota"]
+    (tmp_path / "node.sock").touch()
+    got = by_id(node.check())
+    assert (got["extension/rota"]["version"], got["extension/rota"]["want"]) == ("0.9.1", ">=0.9")
+    work = got["extension/rota/work"]
+    assert (work["parent"], work["kind"], work["for"], work["why"]) == ("extension/rota", "account", "james", "5h 32%")
+    assert got.get("extension/opendesign", {}).get("state") != "failing"
+    monkeypatch.setattr(health, "upkeep_allowed", lambda: ["restart"])
+    assert node.fix("extension/rota", "restart", False, {"id": 1}) == ("rota is starting again on studio", None)
+    assert asked[-1] == ("node.fix", {"part": "extension/rota", "action": "restart"})

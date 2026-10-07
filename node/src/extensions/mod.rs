@@ -408,6 +408,25 @@ impl Extensions {
         done
     }
 
+    /// node health's fix for one of its parts (`node.fix` from the Python node's report): `restart`
+    /// stops its process and starts its newest version again; updates are `pointman upgrade <id>`.
+    pub async fn fix(self: &Arc<Self>, part: &str, action: &str) -> Result<Value, String> {
+        let id = part.trim_start_matches("extension/").split('/').next().unwrap_or("").to_string();
+        match action {
+            "restart" => {
+                if let Some(old) = self.hosts.lock().unwrap().remove(&id) {
+                    old.stop();
+                }
+                self.tried.lock().unwrap().remove(&id);
+                self.follow().await;
+                Ok(json!({"ok": true, "message": format!("{id} is starting again on {}", self.opts.machine)}))
+            }
+            "update" => Err(format!("update {id} with `pointman upgrade {id}` on {}", self.opts.machine)),
+            "auth" => Err(format!("add {id}'s account from the apps: /{id} add in any thread")),
+            other => Err(format!("nothing to {other} for {part}")),
+        }
+    }
+
     /// Stops every extension (the node is stopping).
     pub fn stop(&self) {
         for host in self.hosts.lock().unwrap().values() {
