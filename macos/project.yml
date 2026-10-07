@@ -144,6 +144,8 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/DeviceKey.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/TerminalSigning.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/Drafts.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/Gantt.swift

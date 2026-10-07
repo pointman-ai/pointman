@@ -121,6 +121,9 @@ struct TerminalRequest {
     let cols: Int
     let rows: Int
     let sealedKey: String
+    /// a signed open (MB-274): the id it was signed with, and the signature
+    var openID: String? = nil
+    var signed: SignedRequest? = nil
 }
 
 /// The keys an on-screen key bar sends (Esc, Tab and the arrows); Ctrl is a modifier on the next key.
@@ -178,22 +181,30 @@ enum TermKey: String, CaseIterable, Identifiable {
 /// Face ID or Touch ID before a terminal opens (MB-259 safety), the device's passcode if those aren't
 /// set up. Debug builds skip it with `-MBSkipUnlock YES`, for UI tests and renders.
 enum TerminalGate {
-    static func unlock(_ reason: String) async throws {
-        #if DEBUG
-        if UserDefaults.standard.bool(forKey: "MBSkipUnlock") { return }
-        #endif
+    /// Face ID or Touch ID (the passcode where neither is set up), then the context it was done in,
+    /// so the device key signs with it and doesn't ask again. Its key asks for biometry when the device
+    /// has it, so then the passcode doesn't count.
+    @discardableResult
+    static func unlock(_ reason: String) async throws -> LAContext {
         let context = LAContext()
+        context.localizedReason = reason
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "MBSkipUnlock") { return context }
+        #endif
+        let biometry = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        let policy: LAPolicy = biometry && DeviceKey.enclave ? .deviceOwnerAuthenticationWithBiometrics : .deviceOwnerAuthentication
         var error: NSError?
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+        guard context.canEvaluatePolicy(policy, error: &error) else {
             throw TerminalProblem("Terminals need Face ID, Touch ID or a passcode on this device.")
         }
         do {
-            _ = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+            _ = try await context.evaluatePolicy(policy, localizedReason: reason)
         } catch let e as LAError where [.userCancel, .appCancel, .systemCancel].contains(e.code) {
             throw CancellationError()
         } catch {
             throw TerminalProblem("Face ID didn't confirm it's you, so nothing was opened.")
         }
+        return context
     }
 
     /// "Face ID", "Touch ID" or "Passcode", for the buttons that ask for it
@@ -412,23 +423,34 @@ final class TerminalSession: Identifiable {
     /// input typed before the node said it's open, sent once it has
     @ObservationIgnored private var queued: [Data] = []
 
-    init(_ target: TerminalTarget, cipher: TermCipher = TermCipher()) {
+    /// opened with this device's signature: its frames carry a tag byte, and its controls (keys,
+    /// resize, close) go sealed inside them, where core can't forge them (thread 2800 [4007], [4047])
+    let signed: Bool
+
+    init(_ target: TerminalTarget, cipher: TermCipher = TermCipher(), signed: Bool = false) {
         self.target = target
         self.cipher = cipher
+        self.signed = signed
         keysOn = target.kind == .shell
     }
+
+    /// Its key, sealed to the machine's (the vault's v1 in the terminal's own domain).
+    func sealedKey(to machineKey: String) throws -> String { try cipher.sealed(to: machineKey, for: target) }
+
+    /// What a signed terminal's frame starts with: keystrokes, or a control as JSON.
+    static let keysTag: UInt8 = 0x00
+    static let controlTag: UInt8 = 0x01
 
     var isLive: Bool { phase == .live }
     var isOpen: Bool { phase.isOpen }
 
     /// Opens it: the stream first, so nothing the node sends is missed, then core's POST with the key
-    /// sealed to the machine. `machineKey` is the machine's approved vault key.
+    /// sealed to the machine (`sealedKey(to:)`), and its signature when it's signed.
     func start(socket connect: @escaping () async throws -> TermSocket,
                open: @escaping (TerminalRequest) async throws -> String,
-               machineKey: String) async {
+               sealedKey sealed: String, openID: String? = nil, signature: SignedRequest? = nil) async {
         do {
             phase = .connecting
-            let sealed = try cipher.sealed(to: machineKey, for: target)
             let socket = try await connect()
             guard phase.isOpen else { socket.close(); return }      // closed while connecting
             self.socket = socket
@@ -436,7 +458,8 @@ final class TerminalSession: Identifiable {
             reader = Task { [weak self] in await self?.read(socket) }
             let size = await sizeFromView()
             phase = .opening
-            let id = try await open(TerminalRequest(target: target, cols: size.cols, rows: size.rows, sealedKey: sealed))
+            let id = try await open(TerminalRequest(target: target, cols: size.cols, rows: size.rows, sealedKey: sealed,
+                                                    openID: openID, signed: signature))
             terminalID = id
             guard phase.isOpen else {                                // ended while core was opening it
                 socket.send(TermFrame.control(id, "close", ["reason": "app"]))
@@ -460,9 +483,9 @@ final class TerminalSession: Identifiable {
         guard size != viewSize else { return }
         let first = viewSize == nil
         viewSize = size
-        if !first, isLive, target.kind == .shell, let id = terminalID {
+        if !first, isLive, target.kind == .shell {
             // a session's pane is the agent's: it keeps its size, and the view draws it at that
-            control(TermFrame.control(id, "resize", ["cols": cols, "rows": rows]))
+            control("resize", ["cols": cols, "rows": rows])
         }
     }
 
@@ -473,17 +496,18 @@ final class TerminalSession: Identifiable {
             queued.append(bytes)
             return
         }
-        seal(bytes)
+        seal(signed ? Data([Self.keysTag]) + bytes : bytes, counting: bytes.count)
     }
 
-    /// One frame to the node, next in seq: typed bytes, or the heartbeat's nothing.
-    private func seal(_ bytes: Data) {
+    /// One frame to the node, next in seq: typed bytes, a signed terminal's control, or the
+    /// heartbeat's nothing (no tag: empty is the keepalive either way).
+    private func seal(_ bytes: Data, counting typed: Int = 0) {
         guard isLive, let id = terminalID, let socket else { return }
         do {
             let data = try cipher.seal(bytes, seq: sendSeq)
             socket.send(TermFrame.term(id, seq: sendSeq, data: data))
             sendSeq += 1
-            bytesOut += bytes.count
+            bytesOut += typed
         } catch {
             finish("A frame couldn't be sealed.")
         }
@@ -491,16 +515,17 @@ final class TerminalSession: Identifiable {
 
     /// "Take the keys" on a session (only its opener may), and back.
     func takeKeys(_ on: Bool = true) {
-        guard target.kind == .session, let id = terminalID, phase.isOpen else { return }
+        guard target.kind == .session, terminalID != nil, phase.isOpen else { return }
         keysOn = on
-        control(TermFrame.control(id, "keys", ["on": on]))
+        control("keys", ["on": on])
     }
 
     /// Closes it from the app: the node and core hear, then the stream goes.
     func close() {
         guard phase.isOpen else { return }
         if let id = terminalID, let socket {
-            socket.send(TermFrame.control(id, "close", ["reason": "app"]))
+            if signed, isLive { control("close", ["reason": "app"]) }          // the node's, sealed
+            socket.send(TermFrame.control(id, "close", ["reason": "app"]))    // and core's, so it records it
             Task { try? await Task.sleep(for: .milliseconds(300)); socket.close() }   // after the close has gone
         } else if phase != .opening {
             socket?.close()
@@ -633,8 +658,17 @@ final class TerminalSession: Identifiable {
         if let output { output(data) } else if early.count < 4096 { early.append(data) }
     }
 
-    private func control(_ frame: [String: Any]) {
-        socket?.send(frame)
+    /// A control to the node: sealed inside a frame for a signed terminal, else as core relays it.
+    private func control(_ op: String, _ fields: [String: Any]) {
+        guard let id = terminalID else { return }
+        if signed {
+            var json = fields
+            json["op"] = op
+            guard let body = try? JSONSerialization.data(withJSONObject: json, options: [.sortedKeys]) else { return }
+            seal(Data([Self.controlTag]) + body)
+        } else {
+            socket?.send(TermFrame.control(id, op, fields))
+        }
     }
 
     private func finish(_ why: String) {
@@ -661,25 +695,32 @@ extension AppModel {
             notice = "Shells are switched off in this app (MBTerminalTyping)."
             return
         }
+        let v1 = BoardV1(api)
         do {
-            try await TerminalGate.unlock(target.unlockReason)
-        } catch is CancellationError {
-            return
-        } catch {
-            notice = error.localizedDescription
-            return
-        }
-        terminal?.close()
-        let session = TerminalSession(target)
-        terminal = session
-        terminalShown = true
-        do {
-            let v1 = BoardV1(api)
+            // 1. the machine's key, as one the person confirmed on this device (S4: core can't swap it)
             guard let ws = try await workspaceID(v1) else { throw TerminalProblem("Couldn't find the workspace.") }
             let keys = try await v1.machineKeys(in: ws)
-            guard let key = keys.first(where: { $0.machine == target.machine })?.key else {
+            guard let key = keys.first(where: { $0.machine == target.machine })?.key,
+                  let fingerprint = MachineTrust.fingerprint(ofKey: key) else {
                 throw TerminalProblem("\(target.machine)'s vault key isn't approved yet (Settings › Machines), so nothing can be sealed to it.")
             }
+            if !MachineTrust.isTrusted(fingerprint, for: target.machine) {
+                guard await confirmMachineKey(target.machine, fingerprint: fingerprint) else { return }
+                MachineTrust.trust(fingerprint, for: target.machine)
+            }
+            // 2. Face ID, then the open signed with this device's key in the same go (S4)
+            let context = try await TerminalGate.unlock(target.unlockReason)
+            let signing = DeviceKey.available
+            let session = TerminalSession(target, signed: signing)
+            let sealed = try session.sealedKey(to: key)
+            let openID = signing ? TerminalSigning.openID() : nil
+            let signature = try openID.map {
+                try TerminalSigning.sign(try TerminalSigning.openPayload(target, ws: ws, sealedKey: sealed, openID: $0), context: context)
+            }
+            // 3. open it
+            terminal?.close()
+            terminal = session
+            terminalShown = true
             #if os(iOS)
             let app = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
             #else
@@ -687,9 +728,11 @@ extension AppModel {
             #endif
             await session.start(socket: { try await StreamSocket.connect(api, app: app) },
                                 open: { try await v1.openTerminal($0, in: ws) },
-                                machineKey: key)
+                                sealedKey: sealed, openID: openID, signature: signature)
+        } catch is CancellationError {
+            return
         } catch {
-            session.fail(LoadFailure(error).message)
+            notice = LoadFailure(error).message                  // before anything opened: the key, Face ID, signing
         }
     }
 }

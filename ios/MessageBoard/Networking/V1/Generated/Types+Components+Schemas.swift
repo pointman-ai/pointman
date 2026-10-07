@@ -1287,6 +1287,60 @@ extension Components {
                 case status
             }
         }
+        /// An app's own key, made in its Secure Enclave: a node trusts it once it's pinned there by fingerprint
+        /// (`pointman-node allow --device`).
+        ///
+        /// - Remark: Generated from `#/components/schemas/DeviceOut`.
+        internal struct DeviceOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/DeviceOut/created_at`.
+            internal var createdAt: Swift.String
+            /// registered by the app making this request
+            ///
+            /// - Remark: Generated from `#/components/schemas/DeviceOut/current`.
+            internal var current: Swift.Bool?
+            /// the first 16 hex of SHA-256 over its 65 bytes
+            ///
+            /// - Remark: Generated from `#/components/schemas/DeviceOut/fingerprint`.
+            internal var fingerprint: Swift.String
+            /// - Remark: Generated from `#/components/schemas/DeviceOut/id`.
+            internal var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/DeviceOut/key`.
+            internal var key: Swift.String
+            /// - Remark: Generated from `#/components/schemas/DeviceOut/name`.
+            internal var name: Swift.String
+            /// Creates a new `DeviceOut`.
+            ///
+            /// - Parameters:
+            ///   - createdAt:
+            ///   - current: registered by the app making this request
+            ///   - fingerprint: the first 16 hex of SHA-256 over its 65 bytes
+            ///   - id:
+            ///   - key:
+            ///   - name:
+            internal init(
+                createdAt: Swift.String,
+                current: Swift.Bool? = nil,
+                fingerprint: Swift.String,
+                id: Swift.String,
+                key: Swift.String,
+                name: Swift.String
+            ) {
+                self.createdAt = createdAt
+                self.current = current
+                self.fingerprint = fingerprint
+                self.id = id
+                self.key = key
+                self.name = name
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case createdAt = "created_at"
+                case current
+                case fingerprint
+                case id
+                case key
+                case name
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/DocOut`.
         internal struct DocOut: Codable, Hashable, Sendable {
             /// the commit it was last built from
@@ -4523,6 +4577,31 @@ extension Components {
                 case with
             }
         }
+        /// - Remark: Generated from `#/components/schemas/NewDevice`.
+        internal struct NewDevice: Codable, Hashable, Sendable {
+            /// the P-256 public key, base64 of its 65-byte X9.63 form (04‖X‖Y)
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewDevice/key`.
+            internal var key: Swift.String
+            /// - Remark: Generated from `#/components/schemas/NewDevice/name`.
+            internal var name: Swift.String
+            /// Creates a new `NewDevice`.
+            ///
+            /// - Parameters:
+            ///   - key: the P-256 public key, base64 of its 65-byte X9.63 form (04‖X‖Y)
+            ///   - name:
+            internal init(
+                key: Swift.String,
+                name: Swift.String
+            ) {
+                self.key = key
+                self.name = name
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case key
+                case name
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/NewFile`.
         internal struct NewFile: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/NewFile/caption`.
@@ -5242,12 +5321,20 @@ extension Components {
             internal var kind: Components.Schemas.NewTerminal.KindPayload
             /// - Remark: Generated from `#/components/schemas/NewTerminal/machine`.
             internal var machine: Swift.String
+            /// a random id the app picks, in its signature: the node binds the terminal to it
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewTerminal/open_id`.
+            internal var openId: Swift.String?
             /// - Remark: Generated from `#/components/schemas/NewTerminal/rows`.
             internal var rows: Swift.Int
-            /// a fresh random 32-byte key, sealed to the machine's key (v1, secret 0) as /secrets add seals values
+            /// a fresh random 32-byte key, sealed to the machine's key (docs/dev/terminals.md)
             ///
             /// - Remark: Generated from `#/components/schemas/NewTerminal/sealed_key`.
             internal var sealedKey: Swift.String
+            /// op "terminal.open", kind, handle, thread, folder, open_id and sealed_key_sha256 (of its 92 bytes, lowercase hex)
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewTerminal/signed`.
+            internal var signed: Components.Schemas.Signed?
             /// session: which of its sessions (thr_…); else its only one
             ///
             /// - Remark: Generated from `#/components/schemas/NewTerminal/thread`.
@@ -5309,8 +5396,10 @@ extension Components {
             ///   - handle: session: the agent
             ///   - kind:
             ///   - machine:
+            ///   - openId: a random id the app picks, in its signature: the node binds the terminal to it
             ///   - rows:
-            ///   - sealedKey: a fresh random 32-byte key, sealed to the machine's key (v1, secret 0) as /secrets add seals values
+            ///   - sealedKey: a fresh random 32-byte key, sealed to the machine's key (docs/dev/terminals.md)
+            ///   - signed: op "terminal.open", kind, handle, thread, folder, open_id and sealed_key_sha256 (of its 92 bytes, lowercase hex)
             ///   - thread: session: which of its sessions (thr_…); else its only one
             internal init(
                 cols: Swift.Int,
@@ -5318,8 +5407,10 @@ extension Components {
                 handle: Swift.String? = nil,
                 kind: Components.Schemas.NewTerminal.KindPayload,
                 machine: Swift.String,
+                openId: Swift.String? = nil,
                 rows: Swift.Int,
                 sealedKey: Swift.String,
+                signed: Components.Schemas.Signed? = nil,
                 thread: Components.Schemas.NewTerminal.ThreadPayload? = nil
             ) {
                 self.cols = cols
@@ -5327,8 +5418,10 @@ extension Components {
                 self.handle = handle
                 self.kind = kind
                 self.machine = machine
+                self.openId = openId
                 self.rows = rows
                 self.sealedKey = sealedKey
+                self.signed = signed
                 self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
@@ -5337,8 +5430,10 @@ extension Components {
                 case handle
                 case kind
                 case machine
+                case openId = "open_id"
                 case rows
                 case sealedKey = "sealed_key"
+                case signed
                 case thread
             }
         }
@@ -6946,15 +7041,25 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/QuestionAnswer/key`.
             internal var key: Swift.String
+            /// op "session.answer", question, pane and key
+            ///
+            /// - Remark: Generated from `#/components/schemas/QuestionAnswer/signed`.
+            internal var signed: Components.Schemas.Signed?
             /// Creates a new `QuestionAnswer`.
             ///
             /// - Parameters:
             ///   - key: one of the question's options
-            internal init(key: Swift.String) {
+            ///   - signed: op "session.answer", question, pane and key
+            internal init(
+                key: Swift.String,
+                signed: Components.Schemas.Signed? = nil
+            ) {
                 self.key = key
+                self.signed = signed
             }
             internal enum CodingKeys: String, CodingKey {
                 case key
+                case signed
             }
         }
         /// - Remark: Generated from `#/components/schemas/QuestionOption`.
@@ -7003,8 +7108,16 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/QuestionOut/kind`.
             internal var kind: Swift.String
+            /// where the session is: a signed answer names it
+            ///
+            /// - Remark: Generated from `#/components/schemas/QuestionOut/machine`.
+            internal var machine: Swift.String?
             /// - Remark: Generated from `#/components/schemas/QuestionOut/options`.
             internal var options: [Components.Schemas.QuestionOption]
+            /// herdr's pane: a signed answer names it
+            ///
+            /// - Remark: Generated from `#/components/schemas/QuestionOut/pane`.
+            internal var pane: Swift.String?
             /// open | answered | gone (the session moved on without an answer from here)
             ///
             /// - Remark: Generated from `#/components/schemas/QuestionOut/state`.
@@ -7019,7 +7132,9 @@ extension Components {
             ///   - answeredBy: who answered it (handle)
             ///   - id:
             ///   - kind: permission | question
+            ///   - machine: where the session is: a signed answer names it
             ///   - options:
+            ///   - pane: herdr's pane: a signed answer names it
             ///   - state: open | answered | gone (the session moved on without an answer from here)
             ///   - text:
             internal init(
@@ -7028,7 +7143,9 @@ extension Components {
                 answeredBy: Swift.String? = nil,
                 id: Swift.String,
                 kind: Swift.String,
+                machine: Swift.String? = nil,
                 options: [Components.Schemas.QuestionOption],
+                pane: Swift.String? = nil,
                 state: Swift.String,
                 text: Swift.String
             ) {
@@ -7037,7 +7154,9 @@ extension Components {
                 self.answeredBy = answeredBy
                 self.id = id
                 self.kind = kind
+                self.machine = machine
                 self.options = options
+                self.pane = pane
                 self.state = state
                 self.text = text
             }
@@ -7047,7 +7166,9 @@ extension Components {
                 case answeredBy = "answered_by"
                 case id
                 case kind
+                case machine
                 case options
+                case pane
                 case state
                 case text
             }
@@ -8045,6 +8166,44 @@ extension Components {
                 case requestId = "request_id"
                 case status
                 case url
+            }
+        }
+        /// A request signed by one of your devices (docs/dev/terminals-signing.md): core checks it and passes
+        /// it to the node unchanged, and the node checks it against the devices pinned there.
+        ///
+        /// - Remark: Generated from `#/components/schemas/Signed`.
+        internal struct Signed: Codable, Hashable, Sendable {
+            /// the device's fingerprint
+            ///
+            /// - Remark: Generated from `#/components/schemas/Signed/device`.
+            internal var device: Swift.String
+            /// JSON, sorted keys and no spaces: what's asked, with ws, machine, ts (unix seconds) and nonce (32 hex)
+            ///
+            /// - Remark: Generated from `#/components/schemas/Signed/payload`.
+            internal var payload: Swift.String
+            /// ECDSA P-256 over SHA-256 of "pointman-sig-v1\n" + payload, base64 of the raw r‖s (64 bytes)
+            ///
+            /// - Remark: Generated from `#/components/schemas/Signed/signature`.
+            internal var signature: Swift.String
+            /// Creates a new `Signed`.
+            ///
+            /// - Parameters:
+            ///   - device: the device's fingerprint
+            ///   - payload: JSON, sorted keys and no spaces: what's asked, with ws, machine, ts (unix seconds) and nonce (32 hex)
+            ///   - signature: ECDSA P-256 over SHA-256 of "pointman-sig-v1\n" + payload, base64 of the raw r‖s (64 bytes)
+            internal init(
+                device: Swift.String,
+                payload: Swift.String,
+                signature: Swift.String
+            ) {
+                self.device = device
+                self.payload = payload
+                self.signature = signature
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case device
+                case payload
+                case signature
             }
         }
         /// - Remark: Generated from `#/components/schemas/SprintOut`.

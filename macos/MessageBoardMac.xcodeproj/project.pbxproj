@@ -37,6 +37,7 @@
 		3D838137DAEFAEA75732FA7F /* Types+Components+Parameters.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20D8D4E09BFA140B5A782B8 /* Types+Components+Parameters.swift */; };
 		42D705BE8800B48970A01F89 /* AgentSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B312FDE124EFA1C941243E8 /* AgentSettings.swift */; };
 		439958F0FE7211734C17ACF3 /* Types+Components+RequestBodies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B310B9B51D7CA99E3B1B6DC /* Types+Components+RequestBodies.swift */; };
+		4482106E8F79A20EA8C618C4 /* TerminalSigning.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF806B8D804E8F4B02348414 /* TerminalSigning.swift */; };
 		451F31B7CB2A1F7EDF689CE8 /* PostTables.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6843BD3CDD7A18110BB7AEE2 /* PostTables.swift */; };
 		466D3044638BD7E20139AD27 /* Client.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EE394A172E2A0C68B7FE56A /* Client.swift */; };
 		48677CE5C0B89C1A902E03F8 /* OpenAPIURLSession in Frameworks */ = {isa = PBXBuildFile; productRef = 00C86D8B2183E90468FFA773 /* OpenAPIURLSession */; };
@@ -235,6 +236,7 @@
 		B6E1D88E2D4F3D66ECB6E310 /* Pins.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Pins.swift; path = ../ios/MessageBoard/Support/Pins.swift; sourceTree = "<group>"; };
 		BBEEB3605ED55C528DB78097 /* LivePosts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LivePosts.swift; path = ../ios/MessageBoard/Support/LivePosts.swift; sourceTree = "<group>"; };
 		BD001FF693DB7A013842B5D4 /* MachineParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MachineParts.swift; path = ../ios/MessageBoard/Support/MachineParts.swift; sourceTree = "<group>"; };
+		BF806B8D804E8F4B02348414 /* TerminalSigning.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TerminalSigning.swift; path = ../ios/MessageBoard/Support/TerminalSigning.swift; sourceTree = "<group>"; };
 		BF9C520871534B0EDDF4CD16 /* MediaCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaCache.swift; sourceTree = "<group>"; };
 		C20D8D4E09BFA140B5A782B8 /* Types+Components+Parameters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Types+Components+Parameters.swift"; sourceTree = "<group>"; };
 		C39513EFB0CEFAED3EF5240A /* Machines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Machines.swift; path = ../ios/MessageBoard/Support/Machines.swift; sourceTree = "<group>"; };
@@ -388,6 +390,7 @@
 				5D19E7DE5138008E2C59B24C /* SignedInApps.swift */,
 				F9A5BB5EA4451E04AB0D42B9 /* Syntax.swift */,
 				8E61F39E194C0CDFE9D284CA /* Terminals.swift */,
+				BF806B8D804E8F4B02348414 /* TerminalSigning.swift */,
 				1A6CBE6BB8D108FBAECE1FBB /* ThreadPages.swift */,
 				97B00D25099BC349FDC9BF77 /* ThreadStatus.swift */,
 				9DA9D856BF67F6E17623F16B /* TimelineStrip.swift */,
@@ -740,6 +743,7 @@
 				63998BA0911D1536C47640B9 /* Syntax.swift in Sources */,
 				2891575A74F05E4FDB24BC75 /* TelemetryView.swift in Sources */,
 				E80803C84A718A1E16BD2AA4 /* TerminalPane.swift in Sources */,
+				4482106E8F79A20EA8C618C4 /* TerminalSigning.swift in Sources */,
 				B890A2671F34C911848FB046 /* Terminals.swift in Sources */,
 				86244939393D4A4AA12E1567 /* ThreadListView.swift in Sources */,
 				64FCC23C687060F172E7A7CF /* ThreadPages.swift in Sources */,

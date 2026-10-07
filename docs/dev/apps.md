@@ -353,6 +353,21 @@ trusts it in Xcode.
     (`SignedPayload`), with `ws`, `machine`, `ts` and a 32-hex `nonce`. It's raw r ‖ s, base64.
   - The simulator has no usable enclave (it says it has one, then refuses), so debug builds there use
     a software key kept in its Keychain.
+- **Signed terminals** (MB-274, step S4; `Support/TerminalSigning.swift`):
+  - **Machine keys:** the app seals only to a machine key whose fingerprint the person confirmed on
+    this device (`MachineTrust`). Approving the machine in Settings › Machines confirms it. Otherwise
+    the first open asks: "On studio, run `pointman machine fingerprint`. Trust this key only if it
+    shows …". So a core handing out a key of its own can't sit in the middle.
+  - **Opens:** after Face ID, the open is signed in the same go with the context Face ID was just
+    done in. The payload is `op: "terminal.open"`, `kind`, `handle`, `thread`, `folder`, an
+    `open_id` the app picks, and `sealed_key_sha256` over the key's 92 bytes. The body carries
+    `open_id` and `signed: {device, payload, signature}`, which core passes to the node.
+  - **Answers:** a question card's answer is signed the same way: `op: "session.answer"`,
+    `question`, `pane`, `key`.
+  - **Frames:** a signed terminal's frames start with a tag byte: `0x00` before keystrokes, and `0x01`
+    before a control as JSON (`keys`, `resize`, `close`). Its controls go only that way, apart from
+    a plaintext `close` for core to record. An empty frame is still the keepalive. An unsigned
+    terminal (a device with no enclave) works as before.
 
 ### Profiles and Settings
 

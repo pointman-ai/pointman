@@ -160,8 +160,17 @@ struct QuestionCard: View {
         let v1 = BoardV1(api)
         do {
             guard let ws = try await model.workspaceID(v1) else { return }
-            answered = V1Models.question(try await v1.answerQuestion(q.id, key: option.key, in: ws))
+            // signed by this device behind Face ID (MB-274), so the node types it for a device it knows
+            var signed: SignedRequest?
+            if DeviceKey.available, let machine = q.machine, let pane = q.pane {
+                let context = try await TerminalGate.unlock("Answer @\(message.author?.handle ?? "the agent")'s session: \(option.label)")
+                signed = try TerminalSigning.sign(try TerminalSigning.answerPayload(question: q.id, pane: pane, key: option.key,
+                                                                                     machine: machine, ws: ws), context: context)
+            }
+            answered = V1Models.question(try await v1.answerQuestion(q.id, key: option.key, signed: signed, in: ws))
             late = nil
+        } catch is CancellationError {
+            return                                               // Face ID cancelled: nothing sent
         } catch let e as BoardV1.Failure where e.status == 409 {
             // answered in the terminal, or by someone else, before the tap: show what it is now
             if let now = try? await api.message(message.id).question { answered = now }

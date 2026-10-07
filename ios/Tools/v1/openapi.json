@@ -929,6 +929,53 @@
     "title": "DecisionOut",
     "type": "object"
    },
+   "DeviceOut": {
+    "description": "An app's own key, made in its Secure Enclave: a node trusts it once it's pinned there by fingerprint\n(`pointman-node allow --device`).",
+    "properties": {
+     "created_at": {
+      "title": "Created At",
+      "type": "string"
+     },
+     "current": {
+      "default": false,
+      "description": "registered by the app making this request",
+      "title": "Current",
+      "type": "boolean"
+     },
+     "fingerprint": {
+      "description": "the first 16 hex of SHA-256 over its 65 bytes",
+      "examples": [
+       "1A2B-3C4D-5E6F-7A8B"
+      ],
+      "title": "Fingerprint",
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       "dev_3"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "key": {
+      "title": "Key",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "key",
+     "fingerprint",
+     "created_at"
+    ],
+    "title": "DeviceOut",
+    "type": "object"
+   },
    "DocOut": {
     "properties": {
      "commit": {
@@ -3345,6 +3392,31 @@
     "title": "NewDM",
     "type": "object"
    },
+   "NewDevice": {
+    "properties": {
+     "key": {
+      "description": "the P-256 public key, base64 of its 65-byte X9.63 form (04\u2016X\u2016Y)",
+      "maxLength": 200,
+      "title": "Key",
+      "type": "string"
+     },
+     "name": {
+      "examples": [
+       "James's iPhone"
+      ],
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "key"
+    ],
+    "title": "NewDevice",
+    "type": "object"
+   },
    "NewFile": {
     "properties": {
      "caption": {
@@ -3934,6 +4006,12 @@
       "title": "Machine",
       "type": "string"
      },
+     "open_id": {
+      "description": "a random id the app picks, in its signature: the node binds the terminal to it",
+      "pattern": "^[A-Za-z0-9_-]{16,64}$",
+      "title": "Open Id",
+      "type": "string"
+     },
      "rows": {
       "maximum": 1000.0,
       "minimum": 1.0,
@@ -3941,10 +4019,14 @@
       "type": "integer"
      },
      "sealed_key": {
-      "description": "a fresh random 32-byte key, sealed to the machine's key (v1, secret 0) as /secrets add seals values",
+      "description": "a fresh random 32-byte key, sealed to the machine's key (docs/dev/terminals.md)",
       "maxLength": 200,
       "title": "Sealed Key",
       "type": "string"
+     },
+     "signed": {
+      "$ref": "#/components/schemas/Signed",
+      "description": "op \"terminal.open\", kind, handle, thread, folder, open_id and sealed_key_sha256 (of its 92 bytes, lowercase hex)"
      },
      "thread": {
       "anyOf": [
@@ -5125,6 +5207,10 @@
       "minLength": 1,
       "title": "Key",
       "type": "string"
+     },
+     "signed": {
+      "$ref": "#/components/schemas/Signed",
+      "description": "op \"session.answer\", question, pane and key"
      }
     },
     "required": [
@@ -5191,12 +5277,22 @@
       "title": "Kind",
       "type": "string"
      },
+     "machine": {
+      "description": "where the session is: a signed answer names it",
+      "title": "Machine",
+      "type": "string"
+     },
      "options": {
       "items": {
        "$ref": "#/components/schemas/QuestionOption"
       },
       "title": "Options",
       "type": "array"
+     },
+     "pane": {
+      "description": "herdr's pane: a signed answer names it",
+      "title": "Pane",
+      "type": "string"
      },
      "state": {
       "description": "open | answered | gone (the session moved on without an answer from here)",
@@ -6020,6 +6116,39 @@
      "status"
     ],
     "title": "SignInOut",
+    "type": "object"
+   },
+   "Signed": {
+    "description": "A request signed by one of your devices (docs/dev/terminals-signing.md): core checks it and passes\nit to the node unchanged, and the node checks it against the devices pinned there.",
+    "properties": {
+     "device": {
+      "description": "the device's fingerprint",
+      "examples": [
+       "1A2B-3C4D-5E6F-7A8B"
+      ],
+      "maxLength": 19,
+      "title": "Device",
+      "type": "string"
+     },
+     "payload": {
+      "description": "JSON, sorted keys and no spaces: what's asked, with ws, machine, ts (unix seconds) and nonce (32 hex)",
+      "maxLength": 4096,
+      "title": "Payload",
+      "type": "string"
+     },
+     "signature": {
+      "description": "ECDSA P-256 over SHA-256 of \"pointman-sig-v1\\n\" + payload, base64 of the raw r\u2016s (64 bytes)",
+      "maxLength": 200,
+      "title": "Signature",
+      "type": "string"
+     }
+    },
+    "required": [
+     "device",
+     "payload",
+     "signature"
+    ],
+    "title": "Signed",
     "type": "object"
    },
    "SprintOut": {
@@ -7494,6 +7623,123 @@
      }
     ],
     "summary": "Set Avatar",
+    "tags": [
+     "you"
+    ]
+   }
+  },
+  "/me/devices": {
+   "get": {
+    "description": "Your devices' keys, oldest first.",
+    "operationId": "listDevices",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/DeviceOut"
+         },
+         "title": "Response Listdevices",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Devices",
+    "tags": [
+     "you"
+    ]
+   },
+   "post": {
+    "description": "This app's own key, made in its Secure Enclave (only its public half comes here): a node trusts it\nonce it's pinned on that machine by its fingerprint. The same key again is the same device. A device's\napp only; audited.",
+    "operationId": "addDevice",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewDevice"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DeviceOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Add Device",
+    "tags": [
+     "you"
+    ]
+   }
+  },
+  "/me/devices/{device}": {
+   "delete": {
+    "description": "Forget one of your devices' keys here. Nodes that pinned it keep it until it's unpinned there\n(`pointman-node allow --device-remove`). A device's app only; audited.",
+    "operationId": "removeDevice",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "device",
+      "required": true,
+      "schema": {
+       "title": "Device",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Remove Device",
     "tags": [
      "you"
     ]

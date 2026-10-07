@@ -1,0 +1,135 @@
+import CryptoKit
+import Foundation
+import LocalAuthentication
+import SwiftUI
+
+// Terminals signed by this device (MB-274, signing step S4: docs/dev/terminals-signing.md; the review's
+// B3). An open and an answer carry a signature by this device's key (Support/DeviceKey.swift), which
+// core passes through and the machine's node checks against the devices pinned on it. Then a signed
+// terminal's controls (keys on and off, resize, close) go inside its sealed frames, where core can't
+// forge them. And the app seals only to a machine key whose fingerprint the person confirmed on this
+// device, so a core handing out a key of its own can't sit in the middle. Shared with the Mac.
+
+/// What core passes through to the node, unchanged (thread 2800 [4002]).
+struct SignedRequest: Equatable {
+    /// the device's fingerprint
+    let device: String
+    /// the JSON that was signed
+    let payload: String
+    /// raw r ‖ s, base64
+    let signature: String
+}
+
+enum TerminalSigning {
+    /// The id the app picks for an open, 16 to 64 of [A-Za-z0-9_-]: core binds its terminal's id to it.
+    static func openID() -> String {
+        let bytes = (0..<18).map { _ in UInt8.random(in: 0...255) }
+        return Data(bytes).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+    }
+
+    /// SHA-256 of the sealed key's 92 bytes (not its base64), lowercase hex ([4007]).
+    static func sealedKeySHA256(_ sealed: String) -> String {
+        SHA256.hash(data: Data(base64Encoded: sealed) ?? Data()).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// The open's payload: what it opens, where, and the key it carries.
+    static func openPayload(_ target: TerminalTarget, ws: String, sealedKey: String, openID: String,
+                            now: Date = Date(), nonce: String = SignedPayload.nonce()) throws -> String {
+        try SignedPayload.make(ws: ws, machine: target.machine, [
+            "op": "terminal.open",
+            "kind": target.kind.rawValue,
+            "handle": target.handle,
+            "thread": target.thread,
+            "folder": target.kind == .session ? nil : target.folder,
+            "open_id": openID,
+            "sealed_key_sha256": sealedKeySHA256(sealedKey),
+        ], now: now, nonce: nonce)
+    }
+
+    /// An answer's payload: which question, in which pane, and the key it types.
+    static func answerPayload(question: String, pane: String, key: String, machine: String, ws: String,
+                              now: Date = Date(), nonce: String = SignedPayload.nonce()) throws -> String {
+        try SignedPayload.make(ws: ws, machine: machine,
+                               ["op": "session.answer", "question": question, "pane": pane, "key": key],
+                               now: now, nonce: nonce)
+    }
+
+    /// Signs a payload with this device's key, through `context` (just through Face ID: no second ask).
+    static func sign(_ payload: String, context: LAContext?) throws -> SignedRequest {
+        let fingerprint = try DeviceKey.fingerprint()
+        return SignedRequest(device: fingerprint, payload: payload, signature: try DeviceKey.sign(payload, context: context))
+    }
+}
+
+/// The machine keys the person confirmed on this device (S4's check 6): approving a machine in
+/// Settings, or checking its fingerprint the first time a terminal opens on it. The app seals a
+/// terminal's key only to one of these, whatever core says the machine's key is.
+enum MachineTrust {
+    static let defaultsKey = "trustedMachineKeys"
+
+    /// "9F91-BD99-0A58-A985" for a machine's X25519 key in base64 (vault.py's `fingerprint`)
+    static func fingerprint(ofKey key: String) -> String? {
+        guard let raw = Data(base64Encoded: key), raw.count == 32 else { return nil }
+        return DeviceKey.fingerprint(of: raw)
+    }
+
+    static func trusted(_ machine: String) -> Set<String> {
+        Set(all()[machine] ?? [])
+    }
+
+    static func isTrusted(_ fingerprint: String, for machine: String) -> Bool {
+        trusted(machine).contains(plain(fingerprint))
+    }
+
+    static func trust(_ fingerprint: String, for machine: String) {
+        var everything = all()
+        everything[machine] = Array(trusted(machine).union([plain(fingerprint)])).sorted()
+        UserDefaults.standard.set(everything, forKey: defaultsKey)
+    }
+
+    private static func all() -> [String: [String]] {
+        UserDefaults.standard.dictionary(forKey: defaultsKey) as? [String: [String]] ?? [:]
+    }
+
+    /// as core compares them: letters and digits, upper case, grouped in fours
+    private static func plain(_ fp: String) -> String {
+        let chars = Array(fp.uppercased().filter { $0.isLetter || $0.isNumber })
+        return stride(from: 0, to: chars.count, by: 4).map { String(chars[$0..<min($0 + 4, chars.count)]) }.joined(separator: "-")
+    }
+}
+
+/// A machine key to check before anything is sealed to it: the person compares it with what the
+/// machine shows, and says so (or not).
+struct MachineKeyCheck: Identifiable {
+    let machine: String
+    let fingerprint: String
+    let answer: (Bool) -> Void
+    var id: String { machine + fingerprint }
+}
+
+extension AppModel {
+    /// Asks the person to compare a machine key with what the machine shows; true once they've said it matches.
+    func confirmMachineKey(_ machine: String, fingerprint: String) async -> Bool {
+        await withCheckedContinuation { done in
+            keyCheck = MachineKeyCheck(machine: machine, fingerprint: fingerprint) { [weak self] yes in
+                self?.keyCheck = nil
+                done.resume(returning: yes)
+            }
+        }
+    }
+}
+
+extension View {
+    /// The machine-key check as an alert (iOS's and the Mac's own): Trust only if it matches.
+    func machineKeyCheck(_ model: AppModel) -> some View {
+        alert(model.keyCheck.map { "Check \($0.machine)'s key" } ?? "",
+              isPresented: Binding(get: { model.keyCheck != nil }, set: { if !$0 { model.keyCheck?.answer(false) } }),
+              presenting: model.keyCheck) { check in
+            Button("It shows \(check.fingerprint): Trust") { check.answer(true) }
+            Button("Cancel", role: .cancel) { check.answer(false) }
+        } message: { check in
+            Text("On \(check.machine), run `pointman machine fingerprint`. Trust this key only if it shows \(check.fingerprint): this device then seals terminals to it alone.")
+        }
+    }
+}

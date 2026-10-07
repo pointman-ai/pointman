@@ -75,6 +75,7 @@ struct MachinesSection: View {
         guard let api = model.api else { return }
         do {
             _ = try await api.approveMachine(m.machine, fingerprint: m.fingerprint)
+            MachineTrust.trust(m.fingerprint, for: m.machine)  // the key this device seals terminals to (MB-274)
         } catch {
             problem = error.localizedDescription
         }

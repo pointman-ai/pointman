@@ -107,6 +107,30 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /me/avatar`.
     /// - Remark: Generated from `#/paths//me/avatar/delete(removeAvatar)`.
     func removeAvatar(_ input: Operations.RemoveAvatar.Input) async throws -> Operations.RemoveAvatar.Output
+    /// List Devices
+    ///
+    /// Your devices' keys, oldest first.
+    ///
+    /// - Remark: HTTP `GET /me/devices`.
+    /// - Remark: Generated from `#/paths//me/devices/get(listDevices)`.
+    func listDevices(_ input: Operations.ListDevices.Input) async throws -> Operations.ListDevices.Output
+    /// Add Device
+    ///
+    /// This app's own key, made in its Secure Enclave (only its public half comes here): a node trusts it
+    /// once it's pinned on that machine by its fingerprint. The same key again is the same device. A device's
+    /// app only; audited.
+    ///
+    /// - Remark: HTTP `POST /me/devices`.
+    /// - Remark: Generated from `#/paths//me/devices/post(addDevice)`.
+    func addDevice(_ input: Operations.AddDevice.Input) async throws -> Operations.AddDevice.Output
+    /// Remove Device
+    ///
+    /// Forget one of your devices' keys here. Nodes that pinned it keep it until it's unpinned there
+    /// (`pointman-node allow --device-remove`). A device's app only; audited.
+    ///
+    /// - Remark: HTTP `DELETE /me/devices/{device}`.
+    /// - Remark: Generated from `#/paths//me/devices/{device}/delete(removeDevice)`.
+    func removeDevice(_ input: Operations.RemoveDevice.Input) async throws -> Operations.RemoveDevice.Output
     /// New Pairing
     ///
     /// A one-time code to sign a new device in as you (an iPad, a second phone): show `link` as a QR.
@@ -1319,6 +1343,48 @@ extension APIProtocol {
     /// - Remark: Generated from `#/paths//me/avatar/delete(removeAvatar)`.
     internal func removeAvatar(headers: Operations.RemoveAvatar.Input.Headers = .init()) async throws -> Operations.RemoveAvatar.Output {
         try await removeAvatar(Operations.RemoveAvatar.Input(headers: headers))
+    }
+    /// List Devices
+    ///
+    /// Your devices' keys, oldest first.
+    ///
+    /// - Remark: HTTP `GET /me/devices`.
+    /// - Remark: Generated from `#/paths//me/devices/get(listDevices)`.
+    internal func listDevices(headers: Operations.ListDevices.Input.Headers = .init()) async throws -> Operations.ListDevices.Output {
+        try await listDevices(Operations.ListDevices.Input(headers: headers))
+    }
+    /// Add Device
+    ///
+    /// This app's own key, made in its Secure Enclave (only its public half comes here): a node trusts it
+    /// once it's pinned on that machine by its fingerprint. The same key again is the same device. A device's
+    /// app only; audited.
+    ///
+    /// - Remark: HTTP `POST /me/devices`.
+    /// - Remark: Generated from `#/paths//me/devices/post(addDevice)`.
+    internal func addDevice(
+        headers: Operations.AddDevice.Input.Headers = .init(),
+        body: Operations.AddDevice.Input.Body
+    ) async throws -> Operations.AddDevice.Output {
+        try await addDevice(Operations.AddDevice.Input(
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Remove Device
+    ///
+    /// Forget one of your devices' keys here. Nodes that pinned it keep it until it's unpinned there
+    /// (`pointman-node allow --device-remove`). A device's app only; audited.
+    ///
+    /// - Remark: HTTP `DELETE /me/devices/{device}`.
+    /// - Remark: Generated from `#/paths//me/devices/{device}/delete(removeDevice)`.
+    internal func removeDevice(
+        path: Operations.RemoveDevice.Input.Path,
+        headers: Operations.RemoveDevice.Input.Headers = .init()
+    ) async throws -> Operations.RemoveDevice.Output {
+        try await removeDevice(Operations.RemoveDevice.Input(
+            path: path,
+            headers: headers
+        ))
     }
     /// New Pairing
     ///

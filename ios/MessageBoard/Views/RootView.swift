@@ -99,6 +99,7 @@ struct MainTabs: View {
         // a terminal (MB-265): its sheet; while the sheet is away, its live banner (over the tab bar, or the columns)
         .animation(.snappy(duration: 0.25), value: model.terminalShown)
         .terminalPresentation(model)
+        .machineKeyCheck(model)
     }
 
     private var tabs: some View {

@@ -9,10 +9,15 @@ extension BoardV1 {
     typealias Question = Components.Schemas.QuestionOut
     typealias Terminal = Components.Schemas.TerminalOut
 
+    static func signed(_ s: SignedRequest) -> Components.Schemas.Signed {
+        .init(device: s.device, payload: s.payload, signature: s.signature)
+    }
+
     /// Answers a session's question with one of its options' keys. Core types it into the pane
     /// (through the node) and answers with the question as it is now.
-    func answerQuestion(_ id: String, key: String, in ws: String) async throws -> Question {
-        switch try await client.answerQuestion(path: .init(question: id, ws: ws), body: .json(.init(key: key))) {
+    func answerQuestion(_ id: String, key: String, signed: SignedRequest? = nil, in ws: String) async throws -> Question {
+        let body = Components.Schemas.QuestionAnswer(key: key, signed: signed.map(Self.signed))
+        switch try await client.answerQuestion(path: .init(question: id, ws: ws), body: .json(body)) {
         case .ok(let ok): return try ok.body.json
         case .unprocessableContent: throw Failure.invalid("Core couldn't take that answer.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
@@ -25,8 +30,8 @@ extension BoardV1 {
     func openTerminal(_ r: TerminalRequest, in ws: String) async throws -> String {
         let body = Components.Schemas.NewTerminal(
             cols: r.cols, folder: r.target.folder, handle: r.target.handle,
-            kind: r.target.kind == .shell ? .shell : .session, machine: r.target.machine, rows: r.rows,
-            sealedKey: r.sealedKey, thread: r.target.thread.map { .init(value2: "thr_\($0)") })
+            kind: r.target.kind == .shell ? .shell : .session, machine: r.target.machine, openId: r.openID, rows: r.rows,
+            sealedKey: r.sealedKey, signed: r.signed.map(Self.signed), thread: r.target.thread.map { .init(value2: "thr_\($0)") })
         switch try await client.openTerminal(path: .init(ws: ws), body: .json(body)) {
         case .created(let made): return try made.body.json.id
         case .unprocessableContent: throw Failure.invalid("Core couldn't take that terminal.")

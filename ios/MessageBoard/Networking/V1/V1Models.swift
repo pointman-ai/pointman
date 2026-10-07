@@ -48,7 +48,8 @@ enum V1Models {
     /// A resident session's prompt on its post (MB-259).
     static func question(_ q: BoardV1.Question) -> SessionQuestion {
         SessionQuestion(id: q.id, text: q.text, kind: q.kind, options: q.options.map { .init(key: $0.key, label: $0.label) },
-                        state: q.state, answeredBy: q.answeredBy, answer: q.answer, answeredAt: BoardV1.seconds(q.answeredAt))
+                        state: q.state, answeredBy: q.answeredBy, answer: q.answer, answeredAt: BoardV1.seconds(q.answeredAt),
+                        machine: q.machine, pane: q.pane)
     }
 
     /// An agent's request for a secret on its post (core sends it as a plain object).

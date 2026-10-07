@@ -422,6 +422,9 @@ struct SessionQuestion: Codable, Hashable {
     var answeredBy: String? = nil    // a handle
     var answer: String? = nil        // the key chosen
     var answeredAt: Double? = nil
+    /// where it's asked: what a signed answer names (MB-274)
+    var machine: String? = nil
+    var pane: String? = nil
 
     var isOpen: Bool { state == "open" }
     var isGone: Bool { state == "gone" }

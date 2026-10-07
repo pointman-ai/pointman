@@ -100,6 +100,8 @@ final class AppModel {
     /// iPad, a pane on the Mac. It stays open with the sheet put away, under a live banner.
     var terminal: TerminalSession?
     var terminalShown = false
+    /// a machine key the person is checking before anything is sealed to it (Support/TerminalSigning.swift)
+    var keyCheck: MachineKeyCheck?
     private var following: URL?
 
     var status: ServerStatus?

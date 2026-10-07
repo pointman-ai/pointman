@@ -27,10 +27,17 @@ final class TerminalTests: XCTestCase {
                              "a frame can't be sent back the other way")
         XCTAssertEqual(Array(try TermCipher.nonce(direction: 1, seq: 5).withUnsafeBytes { Data($0) }),
                        [0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 5])
+        // the node's own known answers (node/src/terminals.rs): "ls -la\r" as an app's frame 5 under a key of
+        // 32 nines, and the zero key's tag of nothing (the empty keepalive)
+        XCTAssertEqual(try TermCipher(key: SymmetricKey(data: Data(repeating: 9, count: 32))).seal(Data("ls -la\r".utf8), seq: 5),
+                       "IyoYiro8KQvvsor3Pz6BdOFsIi7uBGo=")
+        XCTAssertEqual(try TermCipher(key: SymmetricKey(data: Data(count: 32))).seal(Data(), seq: 0),
+                       Data([0x4e, 0xb9, 0x72, 0xc9, 0xa8, 0xfb, 0x3a, 0x1b, 0x38, 0x2b, 0xb4, 0xd3, 0x6f, 0x5f, 0xfa, 0xd1]).base64EncodedString())
     }
 
     /// The machine's key in the vectors: X25519 from the bytes 100…131.
     static let machine = try! Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data(100..<132))
+    static var pub: String { machine.publicKey.rawRepresentation.base64EncodedString() }
 
     /// The vault's v1 open (vault.py `unseal`, mb_vault's), in a domain: its HKDF info and the
     /// associated data. The vault's own is "messageboard secret v1" and the secret's number.
@@ -55,6 +62,7 @@ final class TerminalTests: XCTestCase {
         XCTAssertEqual(try Self.unseal(fromVaultPy, info: "messageboard secret v1", context: "0"), Data(0..<32))
     }
 
+    /// main's vault.py `unseal_terminal_key(v, key, "studio", "session")` opens this same vector
     /// The key goes sealed in its own domain (the review's B1): HKDF info "pointman terminal v1", what
     /// it's for ("studio\nsession") as associated data, 92 bytes. The vector is Python's
     /// `cryptography` with a fixed ephemeral key (bytes 200…231) and nonce (0…11).
@@ -63,8 +71,7 @@ final class TerminalTests: XCTestCase {
         XCTAssertEqual(try Self.unsealTerminalKey(fromPython, machine: "studio", kind: "session"), Data(0..<32))
 
         let cipher = TermCipher()
-        let sealed = try cipher.sealed(to: Self.machine.publicKey.rawRepresentation.base64EncodedString(),
-                                       for: .session("scene", on: "studio", thread: 1))
+        let sealed = try cipher.sealed(to: Self.pub, for: .session("scene", on: "studio", thread: 1))
         XCTAssertEqual(Data(base64Encoded: sealed)?.count, 92, "core checks for 92 bytes: ephemeral key, nonce, key, tag")
         XCTAssertEqual(try Self.unsealTerminalKey(sealed, machine: "studio", kind: "session"), cipher.raw)
         XCTAssertThrowsError(try Self.unsealTerminalKey(sealed, machine: "studio", kind: "shell"), "a session's key opens no shell")
@@ -121,7 +128,7 @@ final class TerminalTests: XCTestCase {
             wire.push(["t": "term", "id": "term_other", "seq": 0, "data": "AAAA"])      // someone else's: ignored
             try await Task.sleep(for: .milliseconds(50))
             return "term_7"
-        }, machineKey: Self.machine.publicKey.rawRepresentation.base64EncodedString())
+        }, sealedKey: try session.sealedKey(to: Self.pub))
 
         let request = try XCTUnwrap(asked)
         XCTAssertEqual(request.target.handle, "scene")
@@ -160,7 +167,7 @@ final class TerminalTests: XCTestCase {
         XCTAssertTrue(session.keysOn, "a shell takes keys from the start")
         session.resized(cols: 80, rows: 24)
         session.send(Data("ls\r".utf8))                         // typed before it's open: sent once it is
-        await session.start(socket: { wire }, open: { _ in "term_8" }, machineKey: Self.machine.publicKey.rawRepresentation.base64EncodedString())
+        await session.start(socket: { wire }, open: { _ in "term_8" }, sealedKey: try session.sealedKey(to: Self.pub))
         XCTAssertEqual(session.phase, .opening)
         wire.push(["t": "term_ctl", "id": "term_8", "op": "opened", "cols": 80, "rows": 24])
         try await waitFor { session.isLive }
@@ -185,7 +192,7 @@ final class TerminalTests: XCTestCase {
             let node = TermCipher(key: Self.key)
             let session = TerminalSession(.session("scene", on: "studio", thread: nil), cipher: TermCipher(key: Self.key))
             session.resized(cols: 80, rows: 24)
-            await session.start(socket: { wire }, open: { _ in "term_9" }, machineKey: Self.machine.publicKey.rawRepresentation.base64EncodedString())
+            await session.start(socket: { wire }, open: { _ in "term_9" }, sealedKey: try session.sealedKey(to: Self.pub))
             for seq in seqs { wire.push(["t": "term", "id": "term_9", "seq": seq, "data": try node.seal(Data("x".utf8), seq: seq, direction: 1)]) }
             try await waitFor { !session.isOpen }
             XCTAssertEqual(session.phase, .closed("Some of what the node sent went missing or came twice, so it was closed."), "\(seqs)")
@@ -202,7 +209,7 @@ final class TerminalTests: XCTestCase {
         let wire = FakeStream()
         let session = TerminalSession(.session("scene", on: "studio", thread: nil), cipher: TermCipher(key: Self.key))
         session.resized(cols: 80, rows: 24)
-        await session.start(socket: { wire }, open: { _ in "term_10" }, machineKey: Self.machine.publicKey.rawRepresentation.base64EncodedString())
+        await session.start(socket: { wire }, open: { _ in "term_10" }, sealedKey: try session.sealedKey(to: Self.pub))
         wire.push(["t": "term_ctl", "id": "term_10", "op": "opened", "cols": 80, "rows": 24])
         try await waitFor { session.isLive }
         try await Task.sleep(for: .milliseconds(120))
@@ -216,13 +223,82 @@ final class TerminalTests: XCTestCase {
     }
 
     @MainActor
-    func testCoreTurningItDown() async {
+    func testCoreTurningItDown() async throws {
         let session = TerminalSession(.shell(on: "nixos", in: nil))
         session.resized(cols: 80, rows: 24)
         await session.start(socket: { FakeStream() }, open: { _ in
             throw BoardV1.Failure(status: 409, code: "conflict", message: "nixos has no node on the stream that takes terminals.")
-        }, machineKey: Self.machine.publicKey.rawRepresentation.base64EncodedString())
+        }, sealedKey: try session.sealedKey(to: Self.pub))
         XCTAssertEqual(session.phase, .closed("nixos has no node on the stream that takes terminals."))
+    }
+
+    // MARK: - signed (MB-274)
+
+    /// A signed terminal's frames start with a tag: 0x00 keystrokes, 0x01 a control as JSON; empty is
+    /// still the keepalive. Keys, resize and close go sealed (thread 2800 [4007], [4047]).
+    @MainActor
+    func testASignedTerminalSealsItsControls() async throws {
+        let wire = FakeStream()
+        let node = TermCipher(key: Self.key)
+        let session = TerminalSession(.session("scene", on: "studio", thread: 1), cipher: TermCipher(key: Self.key), signed: true)
+        session.resized(cols: 80, rows: 24)
+        let signature = SignedRequest(device: "4269-8894-31E3-1319", payload: "{}", signature: "c2ln")
+        var asked: TerminalRequest?
+        await session.start(socket: { wire }, open: { asked = $0; return "term_11" },
+                            sealedKey: try session.sealedKey(to: Self.pub), openID: "open_abcdefghijklmnop", signature: signature)
+        XCTAssertEqual(asked?.openID, "open_abcdefghijklmnop")
+        XCTAssertEqual(asked?.signed, signature)
+        wire.push(["t": "term_ctl", "id": "term_11", "op": "opened", "cols": 100, "rows": 30])
+        try await waitFor { session.isLive }
+
+        session.takeKeys()
+        session.send(Data("y".utf8))
+        session.close()
+        let sealed = wire.sent.filter { $0["t"] as? String == "term" }
+        let plain = try sealed.map { try node.open($0["data"] as! String, seq: ($0["seq"] as? UInt64) ?? 99, direction: 0) }
+        XCTAssertEqual(sealed.compactMap { $0["seq"] as? UInt64 }, [0, 1, 2])
+        XCTAssertEqual(plain[0].first, TerminalSession.controlTag)
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: plain[0].dropFirst()) as? NSDictionary, ["op": "keys", "on": true])
+        XCTAssertEqual(plain[1], Data([0x00]) + Data("y".utf8), "keystrokes after their tag")
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: plain[2].dropFirst()) as? NSDictionary, ["op": "close", "reason": "app"])
+        XCTAssertFalse(wire.sent.contains { $0["t"] as? String == "term_ctl" && $0["op"] as? String == "keys" },
+                       "no plaintext keys: core drops them for a signed terminal")
+        XCTAssertTrue(wire.sent.contains { $0["t"] as? String == "term_ctl" && $0["op"] as? String == "close" },
+                      "the plaintext close too, for core to record it")
+        XCTAssertEqual(session.bytesOut, 1, "only what was typed counts")
+    }
+
+    /// The open's payload, as the node checks it against the job.
+    func testTheOpenPayload() throws {
+        let sealed = "3/d4l4tZuq5Hv7Em9Dfkr6/Lq50ST3Fmw2VazxFi/EEEYjNkfNEWpAI+bJRpp2D5mHpyk7XYCtBY3WqECJv63KJUoQ/50kd90e3XlMPlts7ACDPy5VV7kFgaTxw="
+        XCTAssertEqual(TerminalSigning.sealedKeySHA256(sealed), "caf48619a6932f636a72e5523aba5ac37e7fea3bb9b4b2f8056d5f51e422293c",
+                       "over the 92 bytes, not the base64")
+        let session = try TerminalSigning.openPayload(.session("scene", on: "studio", thread: 868), ws: "ws_1", sealedKey: sealed,
+                                                      openID: "open_1234567890abcdef", now: Date(timeIntervalSince1970: 1791340800), nonce: "n")
+        XCTAssertEqual(session, #"{"folder":null,"handle":"scene","kind":"session","machine":"studio","nonce":"n","op":"terminal.open","open_id":"open_1234567890abcdef","sealed_key_sha256":"caf48619a6932f636a72e5523aba5ac37e7fea3bb9b4b2f8056d5f51e422293c","thread":868,"ts":1791340800,"ws":"ws_1"}"#)
+        let shell = try TerminalSigning.openPayload(.shell(on: "nixos", in: "~/x"), ws: "ws_1", sealedKey: sealed, openID: "o", nonce: "n")
+        XCTAssertTrue(shell.contains(#""folder":"~/x""#) && shell.contains(#""handle":null"#) && shell.contains(#""thread":null"#))
+        let answer = try TerminalSigning.answerPayload(question: "q_12", pane: "w1:p2", key: "1", machine: "studio", ws: "ws_1",
+                                                       now: Date(timeIntervalSince1970: 1791340800), nonce: "n")
+        XCTAssertEqual(answer, #"{"key":"1","machine":"studio","nonce":"n","op":"session.answer","pane":"w1:p2","question":"q_12","ts":1791340800,"ws":"ws_1"}"#)
+        let id = TerminalSigning.openID()
+        XCTAssertNotNil(id.wholeMatch(of: /[A-Za-z0-9_-]{16,64}/), id)
+    }
+
+    /// The app seals only to a machine key the person confirmed here (S4): approved in Settings, or
+    /// checked the first time; core can't swap in a key of its own.
+    func testOnlyConfirmedMachineKeys() {
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: MachineTrust.defaultsKey)
+        defer { defaults.set(saved, forKey: MachineTrust.defaultsKey) }
+        defaults.removeObject(forKey: MachineTrust.defaultsKey)
+        XCTAssertEqual(MachineTrust.fingerprint(ofKey: Self.pub), "7574-198E-FEE4-9ADE", "vault.py's fingerprint")
+        XCTAssertNil(MachineTrust.fingerprint(ofKey: "c2hvcnQ="), "not a 32-byte key")
+        XCTAssertFalse(MachineTrust.isTrusted("7574-198E-FEE4-9ADE", for: "studio"))
+        MachineTrust.trust("7574198efee49ade", for: "studio")
+        XCTAssertTrue(MachineTrust.isTrusted("7574-198E-FEE4-9ADE", for: "studio"), "compared as core compares them")
+        XCTAssertFalse(MachineTrust.isTrusted("7574-198E-FEE4-9ADE", for: "nixos"), "per machine")
+        XCTAssertFalse(MachineTrust.isTrusted("0000-198E-FEE4-9ADE", for: "studio"))
     }
 
     // MARK: - the question card's data
