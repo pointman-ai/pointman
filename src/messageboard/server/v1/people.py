@@ -306,8 +306,11 @@ def list_nodes(request: Request, w: Workspace = Depends(workspace), c: sqlite3.C
         info = json.loads(r["info"] or "{}")
         s = on_stream.get(r["name"])
         seen = max(filter(None, (r["last_seen"], s and s["last_seen"])), default=None)
-        out.append(NodeOut(id=encode("node", r["id"]), name=r["name"],
-                           machine=(s and s["machine"]) or r["machine"] or info.get("hostname"),
+        machine = (s and s["machine"]) or r["machine"] or info.get("hostname")
+        # a node goes by its machine's short name, the one `--node` takes (mac-m4, nixos: James, 2850 [3791]);
+        # one from before short names, by its token's
+        name = machine if machine and sessions.MACHINE_NAME.fullmatch(machine) else r["name"]
+        out.append(NodeOut(id=encode("node", r["id"]), name=name, machine=machine,
                            platform=info.get("platform"), version=(s and s["version"]) or info.get("version"),
                            online=bool(s) or bool(r["last_seen"] and now - r["last_seen"] < ONLINE_SECONDS),
                            last_seen_at=iso(seen), disk_free_gb=info.get("disk_free_gb"),
@@ -315,7 +318,7 @@ def list_nodes(request: Request, w: Workspace = Depends(workspace), c: sqlite3.C
                            via="stream" if s else "http", kinds=list(s["kinds"]) if s else [],
                            extensions=node_extensions(s, info),
                            publishing=publishing_out(info),
-                           sessions=resident.get((s and s["machine"]) or r["machine"] or info.get("hostname"), [])))
+                           sessions=resident.get(machine, [])))
     return sorted(out, key=lambda n: (not n.online, n.name))
 
 
