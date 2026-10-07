@@ -99,9 +99,16 @@ pub struct Allow {
     /// The extensions this machine allows, behaviours among them (the Python node's list too).
     #[serde(default)]
     pub extensions: Vec<String>,
+    /// The terminals the apps may open here (MB-259): `session` (an agent's herdr pane), `shell` (a
+    /// login shell). None unless this file says so.
+    #[serde(default)]
+    pub terminals: Vec<String>,
     #[serde(skip)]
     file: PathBuf,
 }
+
+/// The terminals a node can open (MB-259).
+pub const TERMINAL_KINDS: [&str; 2] = ["session", "shell"];
 
 impl Allow {
     /// The file as it is now (read for every wake, so an edit counts at once). A missing file is an
@@ -137,6 +144,17 @@ impl Allow {
         wake.permission_mode = mode;
         wake.allowed_tools = tools;
         Ok(())
+    }
+
+    /// Whether the apps may open this kind of terminal here: only when this file says so.
+    pub fn check_terminal(&self, kind: &str) -> Result<(), String> {
+        if self.terminals.iter().any(|t| t == kind) {
+            return Ok(());
+        }
+        Err(format!(
+            "this node doesn't open {kind} terminals: add terminals = [\"{kind}\"] to {} (`pointman node allow --terminals {kind}`)",
+            self.file.display()
+        ))
     }
 
     pub fn check_client(&self, client: &str) -> Result<(), String> {
@@ -180,30 +198,64 @@ impl Allow {
     }
 }
 
-/// `mb-node allow --folder <path>`: adds a root (resolved), making the file with clients =
-/// ["claude"] if there's none. Returns the folders now allowed.
+/// `pointman node allow --folder <path>`: adds a root (resolved), making the file with clients =
+/// ["claude"] if there's none. Returns the folders now allowed. The file's other settings stay.
 pub fn allow_folder(file: &Path, folder: &str) -> Result<Vec<String>, String> {
     let real = expand(folder).canonicalize().map_err(|e| format!("{folder}: {e}"))?;
     if !real.is_dir() {
         return Err(format!("{folder} isn't a folder"));
     }
     let mut allow = Allow::load(file)?;
-    if allow.clients.is_empty() {
-        allow.clients = vec!["claude".into()];
-    }
     let real = real.to_string_lossy().into_owned();
     if !allow.folders.iter().any(|f| expand(f).canonicalize().ok().as_deref() == Some(Path::new(&real))) {
         allow.folders.push(real);
     }
-    // TOML's basic strings take JSON's escapes (serde_json never writes `\/`)
-    let list =
-        |v: &[String]| v.iter().map(|s| format!("  {},\n", serde_json::to_string(s).unwrap())).collect::<String>();
+    let clients = if allow.clients.is_empty() { vec!["claude".to_string()] } else { allow.clients.clone() };
+    edit_allow(file, |t| {
+        t.insert("folders".into(), toml::Value::Array(allow.folders.iter().map(|f| f.as_str().into()).collect()));
+        t.insert("clients".into(), toml::Value::Array(clients.iter().map(|c| c.as_str().into()).collect()));
+    })?;
+    Ok(allow.folders)
+}
+
+/// `pointman node allow --terminals session,shell` (or `off`): which terminals the apps may open
+/// here (MB-259). Returns them. The file's other settings stay.
+pub fn allow_terminals(file: &Path, kinds: &[String]) -> Result<Vec<String>, String> {
+    let mut want: Vec<String> = Vec::new();
+    for k in kinds.iter().map(|k| k.trim()).filter(|k| !k.is_empty() && *k != "off") {
+        if !TERMINAL_KINDS.contains(&k) {
+            return Err(format!("{k:?} isn't a kind of terminal: session, shell (or off)"));
+        }
+        if !want.iter().any(|w| w == k) {
+            want.push(k.to_string());
+        }
+    }
+    Allow::load(file)?;
+    edit_allow(file, |t| {
+        if want.is_empty() {
+            t.remove("terminals");
+        } else {
+            t.insert("terminals".into(), toml::Value::Array(want.iter().map(|k| k.as_str().into()).collect()));
+        }
+    })?;
+    Ok(want)
+}
+
+/// Rewrites the allowlist with `change` made to it, owner-only; every other setting in it stays.
+fn edit_allow(file: &Path, change: impl FnOnce(&mut toml::Table)) -> Result<(), String> {
+    let text = match std::fs::read_to_string(file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("{}: {e}", file.display())),
+    };
+    let mut table: toml::Table =
+        toml::from_str(&text).map_err(|e| format!("this node's allowlist ({}) isn't valid: {e}", file.display()))?;
+    change(&mut table);
+    let body = toml::to_string(&table).map_err(|e| e.to_string())?;
     let text = format!(
         "# What this node lets core run (docs/dev/sessions.md): agents only in these folders (and\n\
-         # folders inside them, after ~ and symlinks), and only these clients. Never from core.\n\
-         folders = [\n{}]\nclients = [\n{}]\n",
-        list(&allow.folders),
-        list(&allow.clients)
+         # folders inside them, after ~ and symlinks), and only these clients; the terminals the apps\n\
+         # may open (MB-259). Never from core.\n{body}"
     );
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -215,8 +267,9 @@ pub fn allow_folder(file: &Path, folder: &str) -> Result<Vec<String>, String> {
         .mode(0o600)
         .open(file)
         .map_err(|e| format!("{}: {e}", file.display()))?;
+    f.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
     f.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
-    Ok(allow.folders)
+    Ok(())
 }
 
 // ------------------------------------------------------------------------------- a wake's fields
@@ -1158,6 +1211,40 @@ mod tests {
         assert_eq!(allow_folder(&file, root.to_str().unwrap()).unwrap().len(), 1);
         // ~ is home
         assert_eq!(expand("~/x"), config::home().join("x"));
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn terminals_are_off_until_the_file_says_so() {
+        let d = scratch("terms");
+        let file = d.join("node-allow.toml");
+        let none = Allow::load(&file).unwrap();
+        assert!(none.check_terminal("shell").unwrap_err().contains("doesn't open shell terminals"));
+        // the other settings stay when terminals are switched on, and when a folder is added after
+        std::fs::write(
+            &file,
+            "folders = [\"/tmp\"]\nclients = [\"claude\"]\npermission_mode = \"plan\"\nextensions = [\"karpathy\"]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            allow_terminals(&file, &["session".into(), " shell".into(), "session".into()]).unwrap(),
+            ["session", "shell"]
+        );
+        allow_folder(&file, d.to_str().unwrap()).unwrap();
+        let a = Allow::load(&file).unwrap();
+        assert_eq!(a.terminals, ["session", "shell"]);
+        assert!(a.check_terminal("session").is_ok() && a.check_terminal("shell").is_ok());
+        assert!(a.check_terminal("vnc").is_err());
+        assert_eq!((a.permission_mode.as_deref(), a.extensions.clone()), (Some("plan"), vec!["karpathy".to_string()]));
+        assert_eq!(a.folders.len(), 2);
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        // one kind, then off; a kind that isn't one is refused
+        assert_eq!(allow_terminals(&file, &["shell".into()]).unwrap(), ["shell"]);
+        assert!(Allow::load(&file).unwrap().check_terminal("session").is_err());
+        assert!(allow_terminals(&file, &["root".into()]).unwrap_err().contains("isn't a kind"));
+        assert!(allow_terminals(&file, &["off".into()]).unwrap().is_empty());
+        assert!(Allow::load(&file).unwrap().terminals.is_empty());
+        assert_eq!(Allow::load(&file).unwrap().folders.len(), 2);
         std::fs::remove_dir_all(d).ok();
     }
 

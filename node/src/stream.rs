@@ -4,10 +4,11 @@
 //! Any task can [`Stream::call`] core; calls go out as `call` frames with their own ids and run side
 //! by side, and each reply finds its call by id, in whatever order core finishes them. [`Stream::run`]
 //! keeps the connection up: `hello`, `welcome`, pings, a deadline for silence, and reconnecting with
-//! a growing, jittered delay.
+//! a growing, jittered delay. Terminals' frames (`term`, `term_ctl`) aren't calls: they go to
+//! whoever took them ([`Stream::take_terminal_frames`]) and out with [`Stream::send_frame`].
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -109,6 +110,8 @@ struct State {
     /// What the node takes, said in `hello` and `update`; `offered` counts its changes.
     offer: Offer,
     offered: u64,
+    /// Where `term` and `term_ctl` frames from core go (the terminals), once someone takes them.
+    terminals: Option<mpsc::UnboundedSender<Value>>,
 }
 
 /// Who this node is, and where core is.
@@ -148,6 +151,8 @@ pub struct Stream {
     wait: Duration,
     /// Counts connections (each `welcome`), so what core must hear again after a reconnect can be.
     generation: AtomicU64,
+    /// Bytes handed to the connection and not yet written: a terminal waits while it's high.
+    queued: AtomicUsize,
 }
 
 enum Ended {
@@ -168,6 +173,7 @@ impl Stream {
             next_id: AtomicU64::new(0),
             wait,
             generation: AtomicU64::new(0),
+            queued: AtomicUsize::new(0),
         })
     }
 
@@ -178,6 +184,38 @@ impl Stream {
     /// Which connection this is (0 before the first).
     pub fn generation(&self) -> u64 {
         self.generation.load(Ordering::Relaxed)
+    }
+
+    /// Follows the connection going up and down.
+    pub fn watch_up(&self) -> watch::Receiver<bool> {
+        self.up.subscribe()
+    }
+
+    /// Bytes waiting to be written to core.
+    pub fn backlog(&self) -> usize {
+        self.queued.load(Ordering::Relaxed)
+    }
+
+    /// From now on `term` and `term_ctl` frames from core go to `sink`.
+    pub fn take_terminal_frames(&self, sink: mpsc::UnboundedSender<Value>) {
+        self.state.lock().unwrap().terminals = Some(sink);
+    }
+
+    /// One frame that isn't a call (a terminal's), sent as is when the stream is up. False when it
+    /// wasn't sent: no stream, or over [`MAX_FRAME`].
+    pub fn send_frame(&self, frame: String) -> bool {
+        if frame.len() > MAX_FRAME {
+            warn!("a {}-byte frame, over the stream's {MAX_FRAME}; not sent", frame.len());
+            return false;
+        }
+        let st = self.state.lock().unwrap();
+        let Some(tx) = st.tx.as_ref() else { return false };
+        let n = frame.len();
+        let sent = tx.send(frame).is_ok();
+        if sent {
+            self.queued.fetch_add(n, Ordering::Relaxed);
+        }
+        sent
     }
 
     /// Whether the node takes this kind of job now.
@@ -197,7 +235,11 @@ impl Stream {
         }
         st.offered += 1;
         let frame = serde_json::to_string(&Update::new(&st.offer)).expect("an update always encodes");
+        let n = frame.len();
         let sent = st.tx.as_ref().is_some_and(|tx| tx.send(frame).is_ok());
+        if sent {
+            self.queued.fetch_add(n, Ordering::Relaxed);
+        }
         info!("now taking {:?}{}", st.offer.kinds, if sent { "" } else { " (core hears at the next connect)" });
         (st.offer.clone(), sent)
     }
@@ -253,7 +295,9 @@ impl Stream {
         let mut st = self.state.lock().unwrap();
         let Some(tx) = st.tx.as_ref() else { return Err(frame) };
         let (otx, orx) = oneshot::channel();
+        let n = frame.len();
         tx.send(frame).map_err(|e| e.0)?;
+        self.queued.fetch_add(n, Ordering::Relaxed);
         st.pending.insert(id, otx);
         Ok(orx)
     }
@@ -261,8 +305,11 @@ impl Stream {
     /// The connection is up. If what the node takes changed since its `hello`, core hears now.
     fn attach(&self, tx: mpsc::UnboundedSender<String>, said: u64) {
         let mut st = self.state.lock().unwrap();
+        self.queued.store(0, Ordering::Relaxed);
         if st.offered != said {
-            let _ = tx.send(serde_json::to_string(&Update::new(&st.offer)).expect("an update always encodes"));
+            let frame = serde_json::to_string(&Update::new(&st.offer)).expect("an update always encodes");
+            self.queued.fetch_add(frame.len(), Ordering::Relaxed);
+            let _ = tx.send(frame);
         }
         st.tx = Some(tx);
         self.generation.fetch_add(1, Ordering::Relaxed);
@@ -273,6 +320,7 @@ impl Stream {
     fn detach(&self) -> usize {
         let mut st = self.state.lock().unwrap();
         st.tx = None;
+        self.queued.store(0, Ordering::Relaxed);
         self.up.send_replace(false);
         let n = st.pending.len();
         st.pending.clear();
@@ -426,7 +474,12 @@ impl Stream {
                     }
                 }
                 out = rx.recv() => match out {
-                    Some(frame) => write!(Message::text(frame)),
+                    Some(frame) => {
+                        let n = frame.len();
+                        write!(Message::text(frame));
+                        let less = |q: usize| Some(q.saturating_sub(n));
+                        let _ = self.queued.fetch_update(Ordering::Relaxed, Ordering::Relaxed, less);
+                    }
                     None => return Ok(Ended::Lost),
                 },
                 _ = pings.tick() => write!(Message::Ping(Vec::new().into())),
@@ -439,6 +492,25 @@ impl Stream {
     }
 
     fn on_frame(&self, text: &str, orders: &mpsc::UnboundedSender<Order>) {
+        // a terminal's frames have a string id, so they're told apart before `Incoming` reads them
+        #[derive(serde::Deserialize)]
+        struct Kind<'a> {
+            #[serde(borrow)]
+            t: std::borrow::Cow<'a, str>,
+        }
+        if let Ok(Kind { t }) = serde_json::from_str::<Kind>(text) {
+            if t == "term" || t == "term_ctl" {
+                let sink = self.state.lock().unwrap().terminals.clone();
+                match (sink, serde_json::from_str::<Value>(text)) {
+                    (Some(sink), Ok(v)) => {
+                        let _ = sink.send(v);
+                    }
+                    (None, _) => debug!("a {t} frame, but this node runs no terminals"),
+                    (_, Err(e)) => warn!("a {t} frame that isn't JSON ({e})"),
+                }
+                return;
+            }
+        }
         let f: Incoming = match serde_json::from_str(text) {
             Ok(f) => f,
             Err(e) => {
@@ -699,5 +771,28 @@ mod tests {
         s.on_frame(r#"{"t":"command","kind":"node_ping"}"#, &ctx); // no id: dropped
         s.on_frame("not json", &ctx);
         assert!(crx.try_recv().is_err());
+    }
+
+    #[test]
+    fn terminal_frames_go_to_the_terminals_and_out_as_they_are() {
+        let s = Stream::with_wait(Duration::from_secs(1), Offer::default());
+        let (ctx, mut crx) = mpsc::unbounded_channel();
+        // nobody takes them yet: dropped, never read as a command
+        s.on_frame(r#"{"t":"term","id":"term_1","seq":0,"data":"AA=="}"#, &ctx);
+        let (ttx, mut trx) = mpsc::unbounded_channel();
+        s.take_terminal_frames(ttx);
+        s.on_frame(r#"{"t":"term","id":"term_1","seq":0,"data":"AA=="}"#, &ctx);
+        s.on_frame(r#"{"t":"term_ctl","id":"term_1","op":"keys","on":true}"#, &ctx);
+        assert_eq!(trx.try_recv().unwrap()["seq"], 0);
+        assert_eq!(trx.try_recv().unwrap()["op"], "keys");
+        assert!(trx.try_recv().is_err() && crx.try_recv().is_err());
+        // out: only while the stream is up, and counted until written
+        assert!(!s.send_frame("{}".into()));
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        s.attach(tx, 0);
+        assert!(s.send_frame(r#"{"t":"term"}"#.into()));
+        assert_eq!(s.backlog(), 12);
+        assert_eq!(rx.try_recv().unwrap(), r#"{"t":"term"}"#);
+        assert!(!s.send_frame("x".repeat(MAX_FRAME + 1)));
     }
 }

@@ -49,6 +49,8 @@ pub struct Opts {
     pub hang_first_patch: Arc<AtomicBool>,
     /// The vault's side of core: machines' keys (all approved) and the seals it keeps.
     pub vault: Arc<Mutex<MockVault>>,
+    /// Questions core has been sent (MB-259): their ids are q_1, q_2, … in this core.
+    pub questions: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 #[derive(Default)]
@@ -65,6 +67,7 @@ impl Default for Opts {
             refuse_hello: false,
             hang_first_patch: Arc::new(AtomicBool::new(false)),
             vault: Arc::default(),
+            questions: Arc::default(),
         }
     }
 }
@@ -205,11 +208,12 @@ async fn connection(
                         let f = frame.clone();
                         let hang = f["method"] == "PATCH" && opts.hang_first_patch.swap(false, Ordering::SeqCst);
                         let vault = opts.vault.clone();
+                        let questions = opts.questions.clone();
                         tokio::spawn(async move {
                             if hang {
                                 return;
                             }
-                            if let Some((delay, status, body)) = answer(&f, &vault) {
+                            if let Some((delay, status, body)) = answer(&f, &vault, &questions) {
                                 tokio::time::sleep(delay).await;
                                 let _ = out_tx.send(json!({"t": "reply", "id": f["id"], "status": status, "body": body}).to_string());
                             }
@@ -239,7 +243,11 @@ async fn connection(
 }
 
 /// What core would answer a call with: (delay, status, body), or None to never answer.
-fn answer(call: &Value, vault: &Mutex<MockVault>) -> Option<(Duration, u16, Value)> {
+fn answer(
+    call: &Value,
+    vault: &Mutex<MockVault>,
+    questions: &std::sync::atomic::AtomicUsize,
+) -> Option<(Duration, u16, Value)> {
     // core serves a node's routes at /v1/node/X and (until it goes) /api/X, with the same handlers
     let path = call["path"].as_str().unwrap_or("");
     let path = &path.strip_prefix("/v1/node/").map_or_else(|| path.to_string(), |rest| format!("/api/{rest}"));
@@ -281,6 +289,14 @@ fn answer(call: &Value, vault: &Mutex<MockVault>) -> Option<(Duration, u16, Valu
     if method == "PATCH" && path.starts_with("/api/runs/") {
         let id: i64 = path.rsplit('/').next().unwrap().parse().unwrap_or(0);
         return Some((Duration::ZERO, 200, json!({"id": id, "status": body["status"]})));
+    }
+    // agents' questions (MB-259): an id for each, and their ends taken
+    if method == "POST" && path == "/api/questions" {
+        let n = questions.fetch_add(1, Ordering::SeqCst) + 1;
+        return Some((Duration::ZERO, 200, json!({"id": format!("q_{n}")})));
+    }
+    if method == "PATCH" && path.starts_with("/api/questions/") {
+        return Some((Duration::ZERO, 200, json!({"state": body["state"]})));
     }
     if method == "PATCH" && path.starts_with("/api/requests/") {
         let id: i64 = path.rsplit('/').next().unwrap().parse().unwrap_or(0);
