@@ -232,3 +232,19 @@ def test_run_on_machine_takes_a_catalogue_extensions_commands(tally, monkeypatch
     monkeypatch.setattr(ext_commands, "manifests", lambda reg, conn, ws: {**real(reg, conn, ws), "tally": tally_m})
     text, err = call(tally["client"], tally["scene"], "run_on_machine", command="tally.bump", params={"by": 2})
     assert not err and "tally.bump queued" in text, text
+
+
+def test_an_agent_posts_one_too(tally):
+    from tests.test_board import call
+
+    installed(tally)
+    thr = int(thread(tally).split("_")[1])
+    text, err = call(tally["client"], tally["scene"], "post_message", thread_id=thr, text="/tally bump 2")
+    assert not err and "Tally is working on `/tally bump`" in text, text
+    assert c_job(tally, "tally.bump")["params"] == {"by": 2}
+    text, err = call(tally["client"], tally["scene"], "post_message", thread_id=thr, text="/tally frob")
+    assert err and "usage, bump" in text
+
+
+def c_job(env, kind):
+    return env["client"].post("/api/requests/claim", json={"kinds": [kind], "machine": "studio"}, headers=env["mac"]).json()

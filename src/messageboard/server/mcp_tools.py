@@ -741,6 +741,16 @@ def build(ctx) -> MCPServer:
                         "up, then it says hello in the thread; @mention it with its part. (Next time, put its task "
                         "on the lines after `/spawn …` and it starts at once.) Post `/despawn " + card["handle"]
                         + "` when its work is done.")
+            if ext_commands.parse(text) is not None:          # an extension's own (/rota usage), as in the apps
+                try:
+                    with db.transaction(conn):
+                        mid = ext_commands.run(conn, getattr(ctx, "registry", None), p, text, thread_id=thread_id, channel_id=ch["id"],
+                                               workspace_id=workspace_of(conn, p).id)
+                except board.BoardError as e:
+                    raise ToolError(str(e)) from e
+                if mid is not None:
+                    return (f"[{mid}] {board.message(conn, mid)['body']} The machine's answer replaces that post when "
+                            f"it's in: get_message({mid}) reads it.")
             if options is not None:
                 try:
                     options, pick = decisions.check(options, pick)
@@ -1477,7 +1487,7 @@ def build(ctx) -> MCPServer:
         new layout: panels=[{"panel": "cpu", "size": "medium"}, ...], sizes small (a stat card),
         medium (half the width) or full; panels=[] puts the default back. The apps show it as Telemetry."""
         async with session(context) as (conn, p, url):
-            extra = ext_panels.available(registry, conn, workspace_of(conn, p).id)     # extensions' (MB-276)
+            extra = ext_panels.available(getattr(ctx, "registry", None), conn, workspace_of(conn, p).id)     # extensions' (MB-276)
             if panels is not None:
                 try:
                     telemetry_board.set_layout(conn, panels, p.handle, extra)
@@ -1585,7 +1595,8 @@ def build(ctx) -> MCPServer:
         """Core's extensions' commands and those of the caller's workspace's from their own repos (rota's:
         MB-276, which run_on_machine refused as unknown)."""
         ws = workspace_of(conn, p).id
-        return {c.kind: (m, c) for m in ext_commands.manifests(registry, conn, ws).values() for c in m.commands}
+        return {c.kind: (m, c) for m in ext_commands.manifests(getattr(ctx, "registry", None), conn, ws).values()
+                for c in m.commands}
 
     async def run_on_machine(command: str, context: Context, params: dict | None = None, machine: str | None = None,
                              thread_id: int | None = None, split: bool = False) -> str:
