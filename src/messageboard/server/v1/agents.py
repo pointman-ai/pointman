@@ -4,6 +4,9 @@ runs: what each woken session is doing, and stopping one.
 Runs are seen by whoever can see the channel they were woken in. Only a person (an app) stops a
 run, and it's audited. Every run's start, change and finish is also an event (`run.updated`), so
 the apps' "working" views follow it live.
+
+Everyone at work (`…/at-work`, MB-212) adds the sessions nobody woke: a terminal's, a resident pane's.
+Each change to an agent at work is a `work.updated` event carrying its rows as the viewer sees them.
 """
 
 from __future__ import annotations
@@ -13,13 +16,12 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query
 
-from .. import agent_registry, audit, board
+from .. import agent_registry, audit, board, sessions
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, thread_row, visible
-from .models import (AgentChanges, AgentLimits, AgentOut, AuthorOut, AvailableOut, LastSeenOut, Page, RunActivityOut,
-                     RunItemEpicOut, RunItemOut,
-                     RunOut)
+from .models import (AgentChanges, AgentLimits, AgentOut, AtWorkOut, AuthorOut, AvailableOut, LastSeenOut, Page,
+                     RunActivityOut, RunItemEpicOut, RunItemOut, RunOut)
 
 router = APIRouter()
 RUN_SELECT = """SELECT r.*, m.handle, m.name, m.kind AS member_kind, c.workspace_id AS run_workspace FROM agent_runs r
@@ -106,6 +108,136 @@ def runs_by_id(c: sqlite3.Connection, ids: list[int]) -> dict[int, RunOut]:
     return {r["id"]: o for r, o in zip(rows, runs_out(c, rows))}
 
 
+# ---------------------------------------------------------------- at work (MB-212)
+
+SESSION_SEEN = 600          # an open session is at work while it's been seen in the last 10 minutes
+SESSION_THREAD = 1800       # its thread: the newest it read or did something in, in the last 30 minutes
+SESSION_MOVED = 7200        # its item, when its thread has none: the one it last moved, in the last 2 hours
+SESSION_STATE = {"busy": "working", "waiting": "waiting"}                       # else idle
+RESIDENT_STATE = {"working": "working", "blocked": "waiting", "idle": "idle"}   # the rest have stopped
+BUSIEST = {"working": 0, "waiting": 1, "idle": 2}
+
+
+def _items_out(c: sqlite3.Connection, found: dict) -> dict:
+    """{key: (item id, how)} -> {key: RunItemOut}, as run_items gives them."""
+    ids = list({iid for iid, _ in found.values()})
+    if not ids:
+        return {}
+    items = {i["id"]: i for i in c.execute(f"SELECT id, ref, title, state, parent_id FROM items WHERE id IN ({marks(ids)})",
+                                           ids)}
+    parents = list({i["parent_id"] for i in items.values() if i["parent_id"]})
+    epics = {e["id"]: e for e in c.execute(f"SELECT id, ref, title FROM items WHERE level = 'epic' AND id IN "
+                                           f"({marks(parents)})", parents)} if parents else {}
+    out = {}
+    for key, (iid, how) in found.items():
+        if (i := items.get(iid)) is None:
+            continue
+        e = epics.get(i["parent_id"])
+        out[key] = RunItemOut(id=encode("item", i["id"]), ref=i["ref"], title=i["title"], state=i["state"], how=how,
+                              epic=RunItemEpicOut(id=encode("item", e["id"]), ref=e["ref"], title=e["title"]) if e else None)
+    return out
+
+
+def at_work(c: sqlite3.Connection, workspace_id: int, viewer_id: int, member_ids: list[int] | None = None) -> list[AtWorkOut]:
+    """Everyone at work in the workspace, busiest first (MB-212): each running run, then each open session
+    with none (a terminal's, or a resident pane's). Where one is in a channel the viewer can't see, its
+    channel, thread, activity and item are left out. `member_ids` narrows it to those agents."""
+    now = core_db.now()
+    seen = {r[0] for r in c.execute("""SELECT id FROM channels WHERE workspace_id = ? AND (kind = 'channel'
+                                       OR id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))""",
+                                    (workspace_id, viewer_id))}
+    only = f" AND m.id IN ({marks(member_ids)})" if member_ids else ""
+    agents = {r["id"]: r for r in c.execute(
+        f"""SELECT m.* FROM members m JOIN workspace_members w ON w.member_id = m.id
+            WHERE w.workspace_id = ? AND m.kind = 'agent' AND m.despawned_at IS NULL{only}""",
+        (workspace_id, *(member_ids or ())))}
+    if not agents:
+        return []
+    out: list[tuple] = []
+
+    def author(m) -> AuthorOut:
+        return AuthorOut(id=encode("member", m["id"]), handle=m["handle"], name=m["name"], kind=m["kind"])
+
+    def place(channel_id, thread_id, title, activity, item):
+        if channel_id in seen:
+            return dict(channel=encode("channel", channel_id), thread=encode("thread", thread_id), thread_title=title,
+                        activity=activity, item=item)
+        return {}
+
+    runs = c.execute(RUN_SELECT + f""" WHERE r.status IN ('running', 'cancelling') AND c.workspace_id = ?
+                                      AND r.member_id IN ({marks(agents)}) ORDER BY r.started_at""",
+                     (workspace_id, *agents)).fetchall()
+    run_item = run_items(c, runs)
+    titles = dict(c.execute(f"SELECT id, title FROM messages WHERE id IN ({marks(runs)})",
+                            [r["thread_id"] for r in runs]).fetchall()) if runs else {}
+    for r in runs:
+        m = agents[r["member_id"]]
+        out.append((r["member_id"], AtWorkOut(
+            agent=author(m), machine=m["machine"], how="run", state="working", run=encode("run", r["id"]),
+            since=iso(r["started_at"]), active_at=iso(max(x for x in (r["activity_at"], r["started_at"], m["session_seen"])
+                                                          if x)),
+            **place(r["channel_id"], r["thread_id"], titles.get(r["thread_id"]), r["activity"], run_item.get(r["id"])))))
+    busy = {r["member_id"] for r in runs}
+
+    # open sessions nobody woke: a session member's own (sessions.py), or a resident pane's (waking.py)
+    opened = {}
+    for m in agents.values():
+        if m["id"] not in busy and m["session_id"] and m["session_status"] in sessions.OPEN \
+                and (m["session_seen"] or 0) > now - SESSION_SEEN:
+            opened[m["id"]] = dict(state=SESSION_STATE.get(m["session_status"], "idle"), machine=m["machine"],
+                                   since=m["created_at"], active_at=m["session_seen"], thread=None)
+    if opened:        # when each started, as its machine reported it
+        sids = {agents[i]["session_id"]: i for i in opened}
+        for sid, machine, started in c.execute(f"""SELECT session_id, machine, started_at FROM machine_sessions
+                                                   WHERE session_id IN ({marks(sids)})""", list(sids)):
+            if started and machine == opened[sids[sid]]["machine"]:
+                opened[sids[sid]]["since"] = started
+    by_handle = {m["handle"]: i for i, m in agents.items() if i not in busy}
+    if by_handle:
+        panes = [s for s in c.execute(f"SELECT * FROM resident_sessions WHERE handle IN ({marks(by_handle)})",
+                                      list(by_handle)) if s["state"] in RESIDENT_STATE]
+        # an agent with panes in several threads: its busiest, then the latest
+        for s in sorted(panes, key=lambda s: (-BUSIEST[RESIDENT_STATE[s["state"]]], s["updated_at"])):
+            opened[by_handle[s["handle"]]] = dict(state=RESIDENT_STATE[s["state"]], machine=s["machine"],
+                                                  since=s["since"] or s["state_since"], active_at=s["updated_at"],
+                                                  thread=s["thread"])
+    if opened:
+        ids = list(opened)
+        where = {}          # member -> (thread, channel, title, doing): the newest thread it was in, here
+        for p in c.execute(f"""SELECT tp.member_id, tp.thread_id, tp.doing, tp.seen_at, x.channel_id, x.title
+                               FROM thread_presence tp JOIN messages x ON x.id = tp.thread_id
+                               JOIN channels ch ON ch.id = x.channel_id
+                               WHERE tp.member_id IN ({marks(ids)}) AND tp.seen_at > ? AND ch.workspace_id = ?
+                               ORDER BY tp.seen_at""", (*ids, now - SESSION_THREAD, workspace_id)):
+            where[p["member_id"]] = (p["thread_id"], p["channel_id"], p["title"], p["doing"])
+        for i, s in opened.items():
+            if s["thread"] is not None and (i not in where or where[i][0] != s["thread"]):
+                row = c.execute("""SELECT x.channel_id, x.title FROM messages x JOIN channels ch ON ch.id = x.channel_id
+                                   WHERE x.id = ? AND ch.workspace_id = ?""", (s["thread"], workspace_id)).fetchone()
+                where[i] = (s["thread"], row["channel_id"], row["title"], None) if row else None
+        found = {}
+        threads = {w[0]: i for i, w in where.items() if w}
+        if threads:
+            for iid, tid in c.execute(f"SELECT id, thread_id FROM items WHERE workspace_id = ? AND thread_id IN "
+                                      f"({marks(threads)})", (workspace_id, *threads)):
+                found[threads[tid]] = (iid, "thread")
+        left = [i for i in ids if i not in found]
+        if left:
+            for by, iid in c.execute(f"""SELECT by_id, item_id FROM item_moves WHERE workspace_id = ? AND at > ?
+                                         AND by_id IN ({marks(left)}) ORDER BY at""",
+                                     (workspace_id, now - SESSION_MOVED, *left)):
+                found[by] = (iid, "changed")          # the last it moved wins
+        items = _items_out(c, found)
+        for i, s in opened.items():
+            w = where.get(i)
+            out.append((i, AtWorkOut(agent=author(agents[i]), machine=s["machine"], how="session", state=s["state"],
+                                     since=iso(s["since"]), active_at=iso(s["active_at"] or s["since"]),
+                                     **(place(w[1], w[0], w[2], w[3], items.get(i)) if w else {}))))
+    out.sort(key=lambda x: x[1].active_at, reverse=True)           # the latest sign of life first,
+    out.sort(key=lambda x: BUSIEST[x[1].state])                     # within working, waiting, idle
+    return [o for _, o in out]
+
+
 def run_row(c: sqlite3.Connection, w: Workspace, p, run: str) -> sqlite3.Row:
     cond, args = runs_seen(w, p)
     row = c.execute(RUN_SELECT + f" WHERE r.id = ? AND {cond}", (decode("run", run), *args)).fetchone()
@@ -163,6 +295,24 @@ def list_runs(active: bool = Query(False, description="only those running (or st
     more = len(rows) > limit
     rows = rows[:limit]
     return Page[RunOut](items=runs_out(c, rows), next=encode("run", rows[-1]["id"]) if more else None)
+
+
+@router.get("/workspaces/{ws}/at-work", response_model=list[AtWorkOut], tags=["agents"])
+def list_at_work(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """Everyone at work now, busiest first (MB-212): each running run, and each open session nobody woke
+    (a terminal, a resident pane), with its thread and project item. `work.updated` events keep it live."""
+    return at_work(c, w.id, p.member_id)
+
+
+@router.get("/workspaces/{ws}/at-work/{handle}", response_model=AtWorkOut, tags=["agents"])
+def get_at_work(handle: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """One agent at work: its busiest row (an agent on several runs has one each in the list). 404 once
+    it's stopped."""
+    m = c.execute("SELECT id FROM members WHERE handle = ?", (handle.lstrip("@").lower(),)).fetchone()
+    rows = at_work(c, w.id, p.member_id, [m["id"]]) if m else []
+    if not rows:
+        raise not_found("agent at work")
+    return rows[0]
 
 
 @router.get("/workspaces/{ws}/runs/{run}", response_model=RunOut, tags=["agents"])

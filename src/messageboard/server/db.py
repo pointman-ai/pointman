@@ -357,3 +357,17 @@ def loads(value: str | None, default=None):
 
 def dumps(value) -> str | None:
     return None if value is None else json.dumps(value, separators=(",", ":"))
+
+
+def work_updated(conn, member_ids, lock_only: bool = False) -> None:
+    """A work.updated event for each agent (MB-212; pg.SCHEMA's mb_work_updated). Call it with lock_only
+    first, before writing the rows that changed, so the event log's lock comes before their row locks, as
+    the event triggers take it."""
+    from .pg import EVENTS_LOCK
+
+    ids = list(member_ids)
+    if ids and lock_only:
+        conn.execute(f"SELECT pg_advisory_xact_lock({EVENTS_LOCK})").fetchone()
+    elif ids:
+        for i in ids:
+            conn.execute("SELECT mb_work_updated(?)", (i,)).fetchone()

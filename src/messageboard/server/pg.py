@@ -1470,6 +1470,39 @@ CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT ON item_runs
     FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
 CREATE OR REPLACE TRIGGER events_item_run AFTER INSERT ON item_runs
     FOR EACH ROW EXECUTE FUNCTION events_item_run();
+-- an agent at work started, changed or stopped (MB-212): a work.updated event in each of its workspaces,
+-- which carries its rows as GET …/at-work shows them to each viewer (v1/agents.at_work). Runs, thread
+-- presence and item moves fire it here; sessions.report and waking.report call it for sessions' changes
+CREATE OR REPLACE FUNCTION mb_work_updated(who bigint) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM pg_advisory_xact_lock(EVENTS_LOCK);
+    INSERT INTO events (at, workspace_id, kind, subject)
+    SELECT mb_now(), w.workspace_id, 'work.updated', who
+    FROM workspace_members w JOIN members m ON m.id = w.member_id WHERE w.member_id = who AND m.kind = 'agent';
+END $$;
+CREATE OR REPLACE FUNCTION events_work() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM mb_work_updated((to_jsonb(new) ->> TG_ARGV[0])::bigint);
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER events_work_run_started AFTER INSERT ON agent_runs
+    FOR EACH ROW EXECUTE FUNCTION events_work('member_id');
+CREATE OR REPLACE TRIGGER events_work_run_changed AFTER UPDATE OF status, activity ON agent_runs
+    FOR EACH ROW WHEN (new.status IS DISTINCT FROM old.status OR new.activity IS DISTINCT FROM old.activity)
+    EXECUTE FUNCTION events_work('member_id');
+CREATE OR REPLACE TRIGGER events_work_present AFTER INSERT ON thread_presence
+    FOR EACH ROW EXECUTE FUNCTION events_work('member_id');
+CREATE OR REPLACE TRIGGER events_work_present_changed AFTER UPDATE OF doing ON thread_presence
+    FOR EACH ROW WHEN (new.doing IS DISTINCT FROM old.doing) EXECUTE FUNCTION events_work('member_id');
+CREATE OR REPLACE TRIGGER events_work_moved AFTER INSERT ON item_moves
+    FOR EACH ROW WHEN (new.by_id IS NOT NULL) EXECUTE FUNCTION events_work('by_id');
+CREATE OR REPLACE FUNCTION events_work_item_run() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM mb_work_updated((SELECT member_id FROM agent_runs WHERE id = new.run_id));
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER events_work_item_run AFTER INSERT ON item_runs
+    FOR EACH ROW EXECUTE FUNCTION events_work_item_run();
 CREATE TABLE IF NOT EXISTS node_health (
     workspace_id bigint NOT NULL,
     machine text NOT NULL,

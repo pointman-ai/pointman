@@ -542,7 +542,7 @@ class EventOut(BaseModel):
                       description="thread.created | post.created | post.edited | post.deleted | reaction.changed | "
                                   "thread.read (yours, from another app) | run.updated (an agent's run started, "
                                   "changed or finished) | agent.updated (an agent's settings) | job.updated (a job "
-                                  "for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved")
+                                  "for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped)")
     at: str
     workspace: str
     channel: str | None = None
@@ -557,6 +557,8 @@ class EventOut(BaseModel):
     status: list[StatusLineOut] | None = Field(None, description="thread.status: what's going on in the thread now")
     item: "ItemOut | None" = Field(None, description="item.created / item.updated / item.moved: the item as it is now")
     move: "MoveOut | None" = Field(None, description="item.moved: the move")
+    work: "list[AtWorkOut] | None" = Field(None, description="work.updated: that agent at work now, as GET "
+                                                              "…/at-work shows it (empty: it's stopped)")
 
 
 class EventPage(BaseModel):
@@ -606,6 +608,25 @@ class RunOut(BaseModel):
     error: str | None = None
     cost_usd: float | None = None
     item: RunItemOut | None = Field(None, description="the project item it's working on, when there's one")
+
+
+class AtWorkOut(BaseModel):
+    """An agent at work (MB-212): a run woken for a post, or an open session nobody woke (a terminal, a
+    resident pane), with where it is and the project item it's on."""
+    agent: AuthorOut
+    machine: str | None = Field(None, examples=["mac-m4"])
+    how: str = Field(description="run (woken for a post) | session (open, and nobody woke it)")
+    state: str = Field(description="working (on something now) | waiting (blocked on a person: a question) | "
+                                   "idle (open, between things)")
+    run: str | None = Field(None, examples=["run_412"], description="how = run: GET …/runs/{run} has the rest")
+    channel: str | None = None
+    thread: str | None = None
+    thread_title: str | None = None
+    activity: str | None = Field(None, description="what it's doing now: a run's activity, else its newest "
+                                                   "doing in that thread")
+    since: str = Field(description="when this run or session started")
+    active_at: str = Field(description="its last sign of life")
+    item: RunItemOut | None = Field(None, description="the project item it's on, when there's one")
 
 
 class LastSeenOut(BaseModel):

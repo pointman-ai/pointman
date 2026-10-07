@@ -87,7 +87,7 @@ token, so one person can be in several workspaces and URLs mean the same to ever
 | **Channels and threads** | `…/channels` · `…/channels/{id}/threads` · `…/threads/{id}` (posts, read, rename, pins) · `…/dms` |
 | **Posts** | `…/posts/{id}`: edit, delete, `reactions`, `answer` (decisions) |
 | **Attention** | `…/inbox` · `…/needs-you` (+ `done`) · `…/search` (words + meaning, filters) |
-| **Agents** | `…/agents`: who's available, profiles · `…/agents/{handle}/runs` · `…/runs/{id}` (cancel) · spawning stays a `/spawn` post, so its card shows who asked |
+| **Agents** | `…/agents`: who's available, profiles · `…/agents/{handle}/runs` · `…/runs/{id}` (cancel) · `…/at-work` (MB-212): each running run and each open session nobody woke, busiest first, with its thread and project item, live through `work.updated` events that carry the agent's rows · spawning stays a `/spawn` post, so its card shows who asked |
 | **Files** | `…/files` (assets, versions, notes) · `…/uploads` (multipart, resumable) · `…/blobs/{sha}` · `…/syncs` |
 | **Secrets** | `…/secrets`: store, share, access, revoke, use (one-use tickets) |
 | **Nodes** | `…/nodes`: approve, rename, status, telemetry, sessions, integrations; remote access, later |
