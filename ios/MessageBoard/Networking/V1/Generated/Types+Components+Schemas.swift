@@ -449,6 +449,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AppOut/current`.
             internal var current: Swift.Bool
+            /// paired as a device (from another device, or marked where core runs): only a device answers sessions' questions and opens terminals
+            ///
+            /// - Remark: Generated from `#/components/schemas/AppOut/device`.
+            internal var device: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/AppOut/id`.
             internal var id: Swift.String
             /// - Remark: Generated from `#/components/schemas/AppOut/last_used_at`.
@@ -460,18 +464,21 @@ extension Components {
             /// - Parameters:
             ///   - createdAt:
             ///   - current: the app making this request
+            ///   - device: paired as a device (from another device, or marked where core runs): only a device answers sessions' questions and opens terminals
             ///   - id:
             ///   - lastUsedAt:
             ///   - name:
             internal init(
                 createdAt: Swift.String? = nil,
                 current: Swift.Bool,
+                device: Swift.Bool? = nil,
                 id: Swift.String,
                 lastUsedAt: Swift.String? = nil,
                 name: Swift.String
             ) {
                 self.createdAt = createdAt
                 self.current = current
+                self.device = device
                 self.id = id
                 self.lastUsedAt = lastUsedAt
                 self.name = name
@@ -479,9 +486,118 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case createdAt = "created_at"
                 case current
+                case device
                 case id
                 case lastUsedAt = "last_used_at"
                 case name
+            }
+        }
+        /// An agent at work (MB-212): a run woken for a post, or an open session nobody woke (a terminal, a
+        /// resident pane), with where it is and the project item it's on.
+        ///
+        /// - Remark: Generated from `#/components/schemas/AtWorkOut`.
+        internal struct AtWorkOut: Codable, Hashable, Sendable {
+            /// its last sign of life
+            ///
+            /// - Remark: Generated from `#/components/schemas/AtWorkOut/active_at`.
+            internal var activeAt: Swift.String
+            /// what it's doing now: a run's activity, else its newest doing in that thread
+            ///
+            /// - Remark: Generated from `#/components/schemas/AtWorkOut/activity`.
+            internal var activity: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AtWorkOut/agent`.
+            internal var agent: Components.Schemas.AuthorOut
+            /// - Remark: Generated from `#/components/schemas/AtWorkOut/channel`.
+            internal var channel: Swift.String?
+            /// run (woken for a post) | session (open, and nobody woke it)
+            ///
+            /// - Remark: Generated from `#/components/schemas/AtWorkOut/how`.
+            internal var how: Swift.String
+            /// the project item it's on, when there's one
+            ///
+            /// - Remark: Generated from `#/components/schemas/AtWorkOut/item`.
+            internal var item: Components.Schemas.RunItemOut?
+            /// - Remark: Generated from `#/components/schemas/AtWorkOut/machine`.
+            internal var machine: Swift.String?
+            /// up to 3 things it did before `activity`, the latest first: a run's earlier activities, a session's doings in other threads
+            ///
+            /// - Remark: Generated from `#/components/schemas/AtWorkOut/recent`.
+            internal var recent: [Components.Schemas.RecentOut]?
+            /// how = run: GET …/runs/{run} has the rest
+            ///
+            /// - Remark: Generated from `#/components/schemas/AtWorkOut/run`.
+            internal var run: Swift.String?
+            /// when this run or session started
+            ///
+            /// - Remark: Generated from `#/components/schemas/AtWorkOut/since`.
+            internal var since: Swift.String
+            /// working (on something now) | waiting (blocked on a person: a question) | idle (open, between things)
+            ///
+            /// - Remark: Generated from `#/components/schemas/AtWorkOut/state`.
+            internal var state: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AtWorkOut/thread`.
+            internal var thread: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AtWorkOut/thread_title`.
+            internal var threadTitle: Swift.String?
+            /// Creates a new `AtWorkOut`.
+            ///
+            /// - Parameters:
+            ///   - activeAt: its last sign of life
+            ///   - activity: what it's doing now: a run's activity, else its newest doing in that thread
+            ///   - agent:
+            ///   - channel:
+            ///   - how: run (woken for a post) | session (open, and nobody woke it)
+            ///   - item: the project item it's on, when there's one
+            ///   - machine:
+            ///   - recent: up to 3 things it did before `activity`, the latest first: a run's earlier activities, a session's doings in other threads
+            ///   - run: how = run: GET …/runs/{run} has the rest
+            ///   - since: when this run or session started
+            ///   - state: working (on something now) | waiting (blocked on a person: a question) | idle (open, between things)
+            ///   - thread:
+            ///   - threadTitle:
+            internal init(
+                activeAt: Swift.String,
+                activity: Swift.String? = nil,
+                agent: Components.Schemas.AuthorOut,
+                channel: Swift.String? = nil,
+                how: Swift.String,
+                item: Components.Schemas.RunItemOut? = nil,
+                machine: Swift.String? = nil,
+                recent: [Components.Schemas.RecentOut]? = nil,
+                run: Swift.String? = nil,
+                since: Swift.String,
+                state: Swift.String,
+                thread: Swift.String? = nil,
+                threadTitle: Swift.String? = nil
+            ) {
+                self.activeAt = activeAt
+                self.activity = activity
+                self.agent = agent
+                self.channel = channel
+                self.how = how
+                self.item = item
+                self.machine = machine
+                self.recent = recent
+                self.run = run
+                self.since = since
+                self.state = state
+                self.thread = thread
+                self.threadTitle = threadTitle
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case activeAt = "active_at"
+                case activity
+                case agent
+                case channel
+                case how
+                case item
+                case machine
+                case recent
+                case run
+                case since
+                case state
+                case thread
+                case threadTitle = "thread_title"
             }
         }
         /// A file on a post, with what the post shows of it. GET …/files/{id} has every version.
@@ -956,6 +1072,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CommandArgOut/rest`.
             internal var rest: Swift.Bool?
+            /// an extension's command: only after these verbs
+            ///
+            /// - Remark: Generated from `#/components/schemas/CommandArgOut/verbs`.
+            internal var verbs: [Swift.String]?
             /// Creates a new `CommandArgOut`.
             ///
             /// - Parameters:
@@ -966,6 +1086,7 @@ extension Components {
             ///   - optional:
             ///   - prefixes:
             ///   - rest: takes the rest of the line
+            ///   - verbs: an extension's command: only after these verbs
             internal init(
                 choices: [Swift.String]? = nil,
                 choicesBy: Components.Schemas.CommandArgOut.ChoicesByPayload? = nil,
@@ -973,7 +1094,8 @@ extension Components {
                 name: Swift.String,
                 optional: Swift.Bool? = nil,
                 prefixes: [Swift.String]? = nil,
-                rest: Swift.Bool? = nil
+                rest: Swift.Bool? = nil,
+                verbs: [Swift.String]? = nil
             ) {
                 self.choices = choices
                 self.choicesBy = choicesBy
@@ -982,6 +1104,7 @@ extension Components {
                 self.optional = optional
                 self.prefixes = prefixes
                 self.rest = rest
+                self.verbs = verbs
             }
             internal enum CodingKeys: String, CodingKey {
                 case choices
@@ -991,6 +1114,7 @@ extension Components {
                 case optional
                 case prefixes
                 case rest
+                case verbs
             }
         }
         /// What typing "/" in a composer offers.
@@ -999,6 +1123,10 @@ extension Components {
         internal struct CommandOut: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/CommandOut/args`.
             internal var args: [Components.Schemas.CommandArgOut]?
+            /// an extension's own commands (MB-276): its id. Posted like any command; its machine answers in the thread
+            ///
+            /// - Remark: Generated from `#/components/schemas/CommandOut/extension`.
+            internal var _extension: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CommandOut/name`.
             internal var name: Swift.String
             /// never posted: send it to POST …/commands/run, and show the answer to the person who ran it only (MB-224: /member, /token, /machine, /pair)
@@ -1009,33 +1137,67 @@ extension Components {
             internal var summary: Swift.String
             /// - Remark: Generated from `#/components/schemas/CommandOut/usage`.
             internal var usage: Swift.String
+            /// - Remark: Generated from `#/components/schemas/CommandOut/VerbsPayload`.
+            internal struct VerbsPayloadPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `VerbsPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// an extension's: each verb (the first argument) and what it does
+            ///
+            /// - Remark: Generated from `#/components/schemas/CommandOut/verbs`.
+            internal typealias VerbsPayload = [Components.Schemas.CommandOut.VerbsPayloadPayload]
+            /// an extension's: each verb (the first argument) and what it does
+            ///
+            /// - Remark: Generated from `#/components/schemas/CommandOut/verbs`.
+            internal var verbs: Components.Schemas.CommandOut.VerbsPayload?
             /// Creates a new `CommandOut`.
             ///
             /// - Parameters:
             ///   - args:
+            ///   - _extension: an extension's own commands (MB-276): its id. Posted like any command; its machine answers in the thread
             ///   - name:
             ///   - _private: never posted: send it to POST …/commands/run, and show the answer to the person who ran it only (MB-224: /member, /token, /machine, /pair)
             ///   - summary:
             ///   - usage:
+            ///   - verbs: an extension's: each verb (the first argument) and what it does
             internal init(
                 args: [Components.Schemas.CommandArgOut]? = nil,
+                _extension: Swift.String? = nil,
                 name: Swift.String,
                 _private: Swift.Bool? = nil,
                 summary: Swift.String,
-                usage: Swift.String
+                usage: Swift.String,
+                verbs: Components.Schemas.CommandOut.VerbsPayload? = nil
             ) {
                 self.args = args
+                self._extension = _extension
                 self.name = name
                 self._private = _private
                 self.summary = summary
                 self.usage = usage
+                self.verbs = verbs
             }
             internal enum CodingKeys: String, CodingKey {
                 case args
+                case _extension = "extension"
                 case name
                 case _private = "private"
                 case summary
                 case usage
+                case verbs
             }
         }
         /// - Remark: Generated from `#/components/schemas/CommandResult`.
@@ -1239,6 +1401,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/present`.
             internal var present: [Components.Schemas.PresentOut]?
+            /// question.updated: the question as it is now (also in `post`)
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/question`.
+            internal var question: Components.Schemas.QuestionOut?
             /// thread.read: read up to this post
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/read_through`.
@@ -1253,10 +1419,14 @@ extension Components {
             internal var status: [Components.Schemas.StatusLineOut]?
             /// - Remark: Generated from `#/components/schemas/EventOut/thread`.
             internal var thread: Swift.String?
-            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved
+            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone)
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/type`.
             internal var _type: Swift.String
+            /// work.updated: that agent at work now, as GET …/at-work shows it (empty: it's stopped)
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/work`.
+            internal var work: [Components.Schemas.AtWorkOut]?
             /// - Remark: Generated from `#/components/schemas/EventOut/workspace`.
             internal var workspace: Swift.String
             /// Creates a new `EventOut`.
@@ -1272,11 +1442,13 @@ extension Components {
             ///   - post:
             ///   - postId: the post it's about (thread.read: none)
             ///   - present: thread.present: who's in the thread now
+            ///   - question: question.updated: the question as it is now (also in `post`)
             ///   - readThrough: thread.read: read up to this post
             ///   - run: run.updated: the run as it is now
             ///   - status: thread.status: what's going on in the thread now
             ///   - thread:
-            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved
+            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone)
+            ///   - work: work.updated: that agent at work now, as GET …/at-work shows it (empty: it's stopped)
             ///   - workspace:
             internal init(
                 agent: Components.Schemas.AgentOut? = nil,
@@ -1289,11 +1461,13 @@ extension Components {
                 post: Components.Schemas.PostOut? = nil,
                 postId: Swift.String? = nil,
                 present: [Components.Schemas.PresentOut]? = nil,
+                question: Components.Schemas.QuestionOut? = nil,
                 readThrough: Swift.String? = nil,
                 run: Components.Schemas.RunOut? = nil,
                 status: [Components.Schemas.StatusLineOut]? = nil,
                 thread: Swift.String? = nil,
                 _type: Swift.String,
+                work: [Components.Schemas.AtWorkOut]? = nil,
                 workspace: Swift.String
             ) {
                 self.agent = agent
@@ -1306,11 +1480,13 @@ extension Components {
                 self.post = post
                 self.postId = postId
                 self.present = present
+                self.question = question
                 self.readThrough = readThrough
                 self.run = run
                 self.status = status
                 self.thread = thread
                 self._type = _type
+                self.work = work
                 self.workspace = workspace
             }
             internal enum CodingKeys: String, CodingKey {
@@ -1324,11 +1500,13 @@ extension Components {
                 case post
                 case postId = "post_id"
                 case present
+                case question
                 case readThrough = "read_through"
                 case run
                 case status
                 case thread
                 case _type = "type"
+                case work
                 case workspace
             }
         }
@@ -1588,7 +1766,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionOut/settings`.
             internal var settings: Components.Schemas.ExtensionOut.SettingsPayload
-            /// from its own repo (MB-37): repo, tag, commit, sha256 and added_at; none for one core ships
+            /// from its own repo (MB-37): repo, tag, commit, sha256 (a compiled one's builds: platform → sha256) and added_at; none for one core ships
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionOut/source`.
             internal struct SourcePayload: Codable, Hashable, Sendable {
@@ -1608,7 +1786,7 @@ extension Components {
                     try encoder.encodeAdditionalProperties(additionalProperties)
                 }
             }
-            /// from its own repo (MB-37): repo, tag, commit, sha256 and added_at; none for one core ships
+            /// from its own repo (MB-37): repo, tag, commit, sha256 (a compiled one's builds: platform → sha256) and added_at; none for one core ships
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionOut/source`.
             internal var source: Components.Schemas.ExtensionOut.SourcePayload?
@@ -1628,7 +1806,7 @@ extension Components {
             ///   - name:
             ///   - platforms:
             ///   - settings: JSON Schema (type object), drawn as a form per machine
-            ///   - source: from its own repo (MB-37): repo, tag, commit, sha256 and added_at; none for one core ships
+            ///   - source: from its own repo (MB-37): repo, tag, commit, sha256 (a compiled one's builds: platform → sha256) and added_at; none for one core ships
             ///   - summary:
             ///   - tools: tools it gives agents
             ///   - version:
@@ -3823,6 +4001,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/MachineKeyOut/fingerprint`.
             internal var fingerprint: Swift.String
+            /// the approved public key (base64), to seal to; null until approved
+            ///
+            /// - Remark: Generated from `#/components/schemas/MachineKeyOut/key`.
+            internal var key: Swift.String?
             /// - Remark: Generated from `#/components/schemas/MachineKeyOut/machine`.
             internal var machine: Swift.String
             /// - Remark: Generated from `#/components/schemas/MachineKeyOut/sent_at`.
@@ -3838,6 +4020,7 @@ extension Components {
             ///   - approvedBy:
             ///   - approvedFingerprint:
             ///   - fingerprint: the key it sent: compare it with what the machine shows
+            ///   - key: the approved public key (base64), to seal to; null until approved
             ///   - machine:
             ///   - sentAt:
             ///   - status: approved | pending | changed (a new key to approve) | rejected
@@ -3846,6 +4029,7 @@ extension Components {
                 approvedBy: Swift.String? = nil,
                 approvedFingerprint: Swift.String? = nil,
                 fingerprint: Swift.String,
+                key: Swift.String? = nil,
                 machine: Swift.String,
                 sentAt: Swift.String? = nil,
                 status: Swift.String
@@ -3854,6 +4038,7 @@ extension Components {
                 self.approvedBy = approvedBy
                 self.approvedFingerprint = approvedFingerprint
                 self.fingerprint = fingerprint
+                self.key = key
                 self.machine = machine
                 self.sentAt = sentAt
                 self.status = status
@@ -3863,6 +4048,7 @@ extension Components {
                 case approvedBy = "approved_by"
                 case approvedFingerprint = "approved_fingerprint"
                 case fingerprint
+                case key
                 case machine
                 case sentAt = "sent_at"
                 case status
@@ -5033,6 +5219,129 @@ extension Components {
                 case title
             }
         }
+        /// Open a terminal on a machine: an agent's session (read-only until `keys on`) or a shell.
+        ///
+        /// - Remark: Generated from `#/components/schemas/NewTerminal`.
+        internal struct NewTerminal: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/NewTerminal/cols`.
+            internal var cols: Swift.Int
+            /// shell: where it starts; default home
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewTerminal/folder`.
+            internal var folder: Swift.String?
+            /// session: the agent
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewTerminal/handle`.
+            internal var handle: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NewTerminal/kind`.
+            internal enum KindPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case session = "session"
+                case shell = "shell"
+            }
+            /// - Remark: Generated from `#/components/schemas/NewTerminal/kind`.
+            internal var kind: Components.Schemas.NewTerminal.KindPayload
+            /// - Remark: Generated from `#/components/schemas/NewTerminal/machine`.
+            internal var machine: Swift.String
+            /// - Remark: Generated from `#/components/schemas/NewTerminal/rows`.
+            internal var rows: Swift.Int
+            /// a fresh random 32-byte key, sealed to the machine's key (v1, secret 0) as /secrets add seals values
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewTerminal/sealed_key`.
+            internal var sealedKey: Swift.String
+            /// session: which of its sessions (thr_…); else its only one
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewTerminal/thread`.
+            internal struct ThreadPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/NewTerminal/thread/value1`.
+                internal var value1: Swift.Int?
+                /// - Remark: Generated from `#/components/schemas/NewTerminal/thread/value2`.
+                internal var value2: Swift.String?
+                /// Creates a new `ThreadPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                ///   - value2:
+                internal init(
+                    value1: Swift.Int? = nil,
+                    value2: Swift.String? = nil
+                ) {
+                    self.value1 = value1
+                    self.value2 = value2
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self.value1 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self.value2 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
+                        [
+                            self.value1,
+                            self.value2
+                        ],
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
+                        self.value1,
+                        self.value2
+                    ])
+                }
+            }
+            /// session: which of its sessions (thr_…); else its only one
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewTerminal/thread`.
+            internal var thread: Components.Schemas.NewTerminal.ThreadPayload?
+            /// Creates a new `NewTerminal`.
+            ///
+            /// - Parameters:
+            ///   - cols:
+            ///   - folder: shell: where it starts; default home
+            ///   - handle: session: the agent
+            ///   - kind:
+            ///   - machine:
+            ///   - rows:
+            ///   - sealedKey: a fresh random 32-byte key, sealed to the machine's key (v1, secret 0) as /secrets add seals values
+            ///   - thread: session: which of its sessions (thr_…); else its only one
+            internal init(
+                cols: Swift.Int,
+                folder: Swift.String? = nil,
+                handle: Swift.String? = nil,
+                kind: Components.Schemas.NewTerminal.KindPayload,
+                machine: Swift.String,
+                rows: Swift.Int,
+                sealedKey: Swift.String,
+                thread: Components.Schemas.NewTerminal.ThreadPayload? = nil
+            ) {
+                self.cols = cols
+                self.folder = folder
+                self.handle = handle
+                self.kind = kind
+                self.machine = machine
+                self.rows = rows
+                self.sealedKey = sealedKey
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case cols
+                case folder
+                case handle
+                case kind
+                case machine
+                case rows
+                case sealedKey = "sealed_key"
+                case thread
+            }
+        }
         /// A title alone starts a thread (James, thread 1018 [2216]); text and files are optional.
         ///
         /// - Remark: Generated from `#/components/schemas/NewThread`.
@@ -5160,11 +5469,11 @@ extension Components {
                     try encoder.encodeAdditionalProperties(additionalProperties)
                 }
             }
-            /// the integrations it runs, as it last reported them (on the stream, or the Python node's heartbeat): id, version, state, and `credentials` (forms a person fills in: id, title, help, item, value, placeholder, needed, have) when it has any
+            /// the integrations it runs, as it last reported them (on the stream, or the Python node's heartbeat): id, version, state, and `credentials` (forms a person fills in: id, title, help, item, value, placeholder, needed, have, sign_in) when it has any
             ///
             /// - Remark: Generated from `#/components/schemas/NodeOut/extensions`.
             internal typealias ExtensionsPayload = [Components.Schemas.NodeOut.ExtensionsPayloadPayload]
-            /// the integrations it runs, as it last reported them (on the stream, or the Python node's heartbeat): id, version, state, and `credentials` (forms a person fills in: id, title, help, item, value, placeholder, needed, have) when it has any
+            /// the integrations it runs, as it last reported them (on the stream, or the Python node's heartbeat): id, version, state, and `credentials` (forms a person fills in: id, title, help, item, value, placeholder, needed, have, sign_in) when it has any
             ///
             /// - Remark: Generated from `#/components/schemas/NodeOut/extensions`.
             internal var extensions: Components.Schemas.NodeOut.ExtensionsPayload?
@@ -5208,7 +5517,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - diskFreeGb:
-            ///   - extensions: the integrations it runs, as it last reported them (on the stream, or the Python node's heartbeat): id, version, state, and `credentials` (forms a person fills in: id, title, help, item, value, placeholder, needed, have) when it has any
+            ///   - extensions: the integrations it runs, as it last reported them (on the stream, or the Python node's heartbeat): id, version, state, and `credentials` (forms a person fills in: id, title, help, item, value, placeholder, needed, have, sign_in) when it has any
             ///   - id:
             ///   - kinds: the jobs it has taken over on the stream
             ///   - lastSeenAt:
@@ -5708,6 +6017,29 @@ extension Components {
                 case next
             }
         }
+        /// - Remark: Generated from `#/components/schemas/Page_TimingOut_`.
+        internal struct PageTimingOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/Page_TimingOut_/items`.
+            internal var items: [Components.Schemas.TimingOut]
+            /// - Remark: Generated from `#/components/schemas/Page_TimingOut_/next`.
+            internal var next: Swift.String?
+            /// Creates a new `PageTimingOut`.
+            ///
+            /// - Parameters:
+            ///   - items:
+            ///   - next:
+            internal init(
+                items: [Components.Schemas.TimingOut],
+                next: Swift.String? = nil
+            ) {
+                self.items = items
+                self.next = next
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case items
+                case next
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/Pair`.
         internal struct Pair: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/Pair/code`.
@@ -5857,6 +6189,36 @@ extension Components {
         internal struct PostOut: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/PostOut/author`.
             internal var author: Components.Schemas.AuthorOut
+            /// - Remark: Generated from `#/components/schemas/PostOut/BlocksPayload`.
+            internal struct BlocksPayloadPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `BlocksPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// what to draw in place of `text` (MB-276): text {markdown}, chart {spec: chart/v1}, actions {buttons: [{title, command, params, confirm?}]}; a button is POST …/posts/{id}/actions/{n}
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostOut/blocks`.
+            internal typealias BlocksPayload = [Components.Schemas.PostOut.BlocksPayloadPayload]
+            /// what to draw in place of `text` (MB-276): text {markdown}, chart {spec: chart/v1}, actions {buttons: [{title, command, params, confirm?}]}; a button is POST …/posts/{id}/actions/{n}
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostOut/blocks`.
+            internal var blocks: Components.Schemas.PostOut.BlocksPayload?
+            /// the blocks' version: an app that knows an older one draws `text`
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostOut/blocks_version`.
+            internal var blocksVersion: Swift.Int?
             /// - Remark: Generated from `#/components/schemas/PostOut/channel`.
             internal var channel: Swift.String
             /// a chart post's spec (charts.md)
@@ -5889,6 +6251,30 @@ extension Components {
             internal var decision: Components.Schemas.DecisionOut?
             /// - Remark: Generated from `#/components/schemas/PostOut/edited_at`.
             internal var editedAt: Swift.String?
+            /// an extension's answer (MB-276): {id, name, command, machine, asked_by, status: running | done | failed, error?, problems?, tapped_by?, tapped?}
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostOut/extension`.
+            internal struct ExtensionPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `ExtensionPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// an extension's answer (MB-276): {id, name, command, machine, asked_by, status: running | done | failed, error?, problems?, tapped_by?, tapped?}
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostOut/extension`.
+            internal var _extension: Components.Schemas.PostOut.ExtensionPayload?
             /// the files attached, in order
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/files`.
@@ -5907,6 +6293,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/mentions`.
             internal var mentions: [Swift.String]?
+            /// a question an agent's session is waiting on (kind question): the apps draw it as a card with its options
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostOut/question`.
+            internal var question: Components.Schemas.QuestionOut?
             /// in the order they were first added
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/reactions`.
@@ -5943,48 +6333,60 @@ extension Components {
             ///
             /// - Parameters:
             ///   - author:
+            ///   - blocks: what to draw in place of `text` (MB-276): text {markdown}, chart {spec: chart/v1}, actions {buttons: [{title, command, params, confirm?}]}; a button is POST …/posts/{id}/actions/{n}
+            ///   - blocksVersion: the blocks' version: an app that knows an older one draws `text`
             ///   - channel:
             ///   - chart: a chart post's spec (charts.md)
             ///   - createdAt:
             ///   - decision:
             ///   - editedAt:
+            ///   - _extension: an extension's answer (MB-276): {id, name, command, machine, asked_by, status: running | done | failed, error?, problems?, tapped_by?, tapped?}
             ///   - files: the files attached, in order
             ///   - id:
             ///   - kind: message | chart | … (the apps draw a chart from `chart`)
             ///   - machine: the computer an agent posted from
             ///   - mentions: who it @mentions (handles)
+            ///   - question: a question an agent's session is waiting on (kind question): the apps draw it as a card with its options
             ///   - reactions: in the order they were first added
             ///   - secretRequest: an agent asking for a secret (request_secret): {name, why, by, status: open | stored, stored_by}; the apps draw it as a card with Add it
             ///   - text:
             ///   - thread:
             internal init(
                 author: Components.Schemas.AuthorOut,
+                blocks: Components.Schemas.PostOut.BlocksPayload? = nil,
+                blocksVersion: Swift.Int? = nil,
                 channel: Swift.String,
                 chart: Components.Schemas.PostOut.ChartPayload? = nil,
                 createdAt: Swift.String,
                 decision: Components.Schemas.DecisionOut? = nil,
                 editedAt: Swift.String? = nil,
+                _extension: Components.Schemas.PostOut.ExtensionPayload? = nil,
                 files: [Components.Schemas.AttachedFileOut]? = nil,
                 id: Swift.String,
                 kind: Swift.String? = nil,
                 machine: Swift.String? = nil,
                 mentions: [Swift.String]? = nil,
+                question: Components.Schemas.QuestionOut? = nil,
                 reactions: [Components.Schemas.ReactionOut]? = nil,
                 secretRequest: Components.Schemas.PostOut.SecretRequestPayload? = nil,
                 text: Swift.String,
                 thread: Swift.String
             ) {
                 self.author = author
+                self.blocks = blocks
+                self.blocksVersion = blocksVersion
                 self.channel = channel
                 self.chart = chart
                 self.createdAt = createdAt
                 self.decision = decision
                 self.editedAt = editedAt
+                self._extension = _extension
                 self.files = files
                 self.id = id
                 self.kind = kind
                 self.machine = machine
                 self.mentions = mentions
+                self.question = question
                 self.reactions = reactions
                 self.secretRequest = secretRequest
                 self.text = text
@@ -5992,16 +6394,20 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case author
+                case blocks
+                case blocksVersion = "blocks_version"
                 case channel
                 case chart
                 case createdAt = "created_at"
                 case decision
                 case editedAt = "edited_at"
+                case _extension = "extension"
                 case files
                 case id
                 case kind
                 case machine
                 case mentions
+                case question
                 case reactions
                 case secretRequest = "secret_request"
                 case text
@@ -6488,25 +6894,33 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/PushDevice/token`.
             internal var token: Swift.String
+            /// the app's bundle id, which its pushes go to (MB-119: the app moved from ai.aurelio.dailies to ai.pointman.ios); one core doesn't know goes to its own
+            ///
+            /// - Remark: Generated from `#/components/schemas/PushDevice/topic`.
+            internal var topic: Swift.String?
             /// Creates a new `PushDevice`.
             ///
             /// - Parameters:
             ///   - deviceName:
             ///   - environment:
             ///   - token: the APNs device token
+            ///   - topic: the app's bundle id, which its pushes go to (MB-119: the app moved from ai.aurelio.dailies to ai.pointman.ios); one core doesn't know goes to its own
             internal init(
                 deviceName: Swift.String? = nil,
                 environment: Swift.String? = nil,
-                token: Swift.String
+                token: Swift.String,
+                topic: Swift.String? = nil
             ) {
                 self.deviceName = deviceName
                 self.environment = environment
                 self.token = token
+                self.topic = topic
             }
             internal enum CodingKeys: String, CodingKey {
                 case deviceName = "device_name"
                 case environment
                 case token
+                case topic
             }
         }
         /// - Remark: Generated from `#/components/schemas/PushRegistered`.
@@ -6524,6 +6938,118 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case enabled
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/QuestionAnswer`.
+        internal struct QuestionAnswer: Codable, Hashable, Sendable {
+            /// one of the question's options
+            ///
+            /// - Remark: Generated from `#/components/schemas/QuestionAnswer/key`.
+            internal var key: Swift.String
+            /// Creates a new `QuestionAnswer`.
+            ///
+            /// - Parameters:
+            ///   - key: one of the question's options
+            internal init(key: Swift.String) {
+                self.key = key
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case key
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/QuestionOption`.
+        internal struct QuestionOption: Codable, Hashable, Sendable {
+            /// what the node types into the pane
+            ///
+            /// - Remark: Generated from `#/components/schemas/QuestionOption/key`.
+            internal var key: Swift.String
+            /// - Remark: Generated from `#/components/schemas/QuestionOption/label`.
+            internal var label: Swift.String
+            /// Creates a new `QuestionOption`.
+            ///
+            /// - Parameters:
+            ///   - key: what the node types into the pane
+            ///   - label:
+            internal init(
+                key: Swift.String,
+                label: Swift.String
+            ) {
+                self.key = key
+                self.label = label
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case key
+                case label
+            }
+        }
+        /// What an agent's session is waiting on (terminals.py, MB-259): its words and its options. An owner
+        /// answers with a tap (POST …/questions/{id}/answer), and the agent's node types the key into its pane.
+        ///
+        /// - Remark: Generated from `#/components/schemas/QuestionOut`.
+        internal struct QuestionOut: Codable, Hashable, Sendable {
+            /// the key they chose
+            ///
+            /// - Remark: Generated from `#/components/schemas/QuestionOut/answer`.
+            internal var answer: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/QuestionOut/answered_at`.
+            internal var answeredAt: Swift.String?
+            /// who answered it (handle)
+            ///
+            /// - Remark: Generated from `#/components/schemas/QuestionOut/answered_by`.
+            internal var answeredBy: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/QuestionOut/id`.
+            internal var id: Swift.String
+            /// permission | question
+            ///
+            /// - Remark: Generated from `#/components/schemas/QuestionOut/kind`.
+            internal var kind: Swift.String
+            /// - Remark: Generated from `#/components/schemas/QuestionOut/options`.
+            internal var options: [Components.Schemas.QuestionOption]
+            /// open | answered | gone (the session moved on without an answer from here)
+            ///
+            /// - Remark: Generated from `#/components/schemas/QuestionOut/state`.
+            internal var state: Swift.String
+            /// - Remark: Generated from `#/components/schemas/QuestionOut/text`.
+            internal var text: Swift.String
+            /// Creates a new `QuestionOut`.
+            ///
+            /// - Parameters:
+            ///   - answer: the key they chose
+            ///   - answeredAt:
+            ///   - answeredBy: who answered it (handle)
+            ///   - id:
+            ///   - kind: permission | question
+            ///   - options:
+            ///   - state: open | answered | gone (the session moved on without an answer from here)
+            ///   - text:
+            internal init(
+                answer: Swift.String? = nil,
+                answeredAt: Swift.String? = nil,
+                answeredBy: Swift.String? = nil,
+                id: Swift.String,
+                kind: Swift.String,
+                options: [Components.Schemas.QuestionOption],
+                state: Swift.String,
+                text: Swift.String
+            ) {
+                self.answer = answer
+                self.answeredAt = answeredAt
+                self.answeredBy = answeredBy
+                self.id = id
+                self.kind = kind
+                self.options = options
+                self.state = state
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case answer
+                case answeredAt = "answered_at"
+                case answeredBy = "answered_by"
+                case id
+                case kind
+                case options
+                case state
+                case text
             }
         }
         /// - Remark: Generated from `#/components/schemas/RankChange`.
@@ -6607,6 +7133,31 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case through
+            }
+        }
+        /// Something an agent at work did a little earlier.
+        ///
+        /// - Remark: Generated from `#/components/schemas/RecentOut`.
+        internal struct RecentOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RecentOut/at`.
+            internal var at: Swift.String
+            /// - Remark: Generated from `#/components/schemas/RecentOut/text`.
+            internal var text: Swift.String
+            /// Creates a new `RecentOut`.
+            ///
+            /// - Parameters:
+            ///   - at:
+            ///   - text:
+            internal init(
+                at: Swift.String,
+                text: Swift.String
+            ) {
+                self.at = at
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case at
+                case text
             }
         }
         /// - Remark: Generated from `#/components/schemas/ReleaseIn`.
@@ -7923,6 +8474,63 @@ extension Components {
                 case what
             }
         }
+        /// A terminal: its frames go on the stream as `term` and `term_ctl` with this id (docs/dev/terminals.md).
+        ///
+        /// - Remark: Generated from `#/components/schemas/TerminalOut`.
+        internal struct TerminalOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TerminalOut/folder`.
+            internal var folder: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TerminalOut/handle`.
+            internal var handle: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TerminalOut/id`.
+            internal var id: Swift.String
+            /// session | shell
+            ///
+            /// - Remark: Generated from `#/components/schemas/TerminalOut/kind`.
+            internal var kind: Swift.String
+            /// - Remark: Generated from `#/components/schemas/TerminalOut/machine`.
+            internal var machine: Swift.String
+            /// - Remark: Generated from `#/components/schemas/TerminalOut/opened_at`.
+            internal var openedAt: Swift.String
+            /// - Remark: Generated from `#/components/schemas/TerminalOut/thread`.
+            internal var thread: Swift.String?
+            /// Creates a new `TerminalOut`.
+            ///
+            /// - Parameters:
+            ///   - folder:
+            ///   - handle:
+            ///   - id:
+            ///   - kind: session | shell
+            ///   - machine:
+            ///   - openedAt:
+            ///   - thread:
+            internal init(
+                folder: Swift.String? = nil,
+                handle: Swift.String? = nil,
+                id: Swift.String,
+                kind: Swift.String,
+                machine: Swift.String,
+                openedAt: Swift.String,
+                thread: Swift.String? = nil
+            ) {
+                self.folder = folder
+                self.handle = handle
+                self.id = id
+                self.kind = kind
+                self.machine = machine
+                self.openedAt = openedAt
+                self.thread = thread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case folder
+                case handle
+                case id
+                case kind
+                case machine
+                case openedAt = "opened_at"
+                case thread
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/ThreadChanges`.
         internal struct ThreadChanges: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ThreadChanges/title`.
@@ -8122,6 +8730,128 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case id
                 case title
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/TimingOut`.
+        internal struct TimingOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TimingOut/app`.
+            internal var app: Swift.String
+            /// when the app timed it, by its clock
+            ///
+            /// - Remark: Generated from `#/components/schemas/TimingOut/at`.
+            internal var at: Swift.String
+            /// - Remark: Generated from `#/components/schemas/TimingOut/build`.
+            internal var build: Swift.String
+            /// - Remark: Generated from `#/components/schemas/TimingOut/detail`.
+            internal var detail: Swift.String
+            /// - Remark: Generated from `#/components/schemas/TimingOut/device`.
+            internal var device: Swift.String
+            /// a thread's: cache | prefetched | cold | disk
+            ///
+            /// - Remark: Generated from `#/components/schemas/TimingOut/from`.
+            internal var from: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TimingOut/id`.
+            internal var id: Swift.String
+            /// whose app (handle)
+            ///
+            /// - Remark: Generated from `#/components/schemas/TimingOut/member`.
+            internal var member: Swift.String
+            /// - Remark: Generated from `#/components/schemas/TimingOut/ms`.
+            internal var ms: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/TimingOut/name`.
+            internal var name: Swift.String
+            /// Creates a new `TimingOut`.
+            ///
+            /// - Parameters:
+            ///   - app:
+            ///   - at: when the app timed it, by its clock
+            ///   - build:
+            ///   - detail:
+            ///   - device:
+            ///   - from: a thread's: cache | prefetched | cold | disk
+            ///   - id:
+            ///   - member: whose app (handle)
+            ///   - ms:
+            ///   - name:
+            internal init(
+                app: Swift.String,
+                at: Swift.String,
+                build: Swift.String,
+                detail: Swift.String,
+                device: Swift.String,
+                from: Swift.String? = nil,
+                id: Swift.String,
+                member: Swift.String,
+                ms: Swift.Int,
+                name: Swift.String
+            ) {
+                self.app = app
+                self.at = at
+                self.build = build
+                self.detail = detail
+                self.device = device
+                self.from = from
+                self.id = id
+                self.member = member
+                self.ms = ms
+                self.name = name
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case app
+                case at
+                case build
+                case detail
+                case device
+                case from
+                case id
+                case member
+                case ms
+                case name
+            }
+        }
+        /// A batch of what an app timed (MB-199): sent about once a minute, or when the app goes to the
+        /// background.
+        ///
+        /// - Remark: Generated from `#/components/schemas/TimingsIn`.
+        internal struct TimingsIn: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TimingsIn/app`.
+            internal enum AppPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case ios = "ios"
+                case mac = "mac"
+            }
+            /// - Remark: Generated from `#/components/schemas/TimingsIn/app`.
+            internal var app: Components.Schemas.TimingsIn.AppPayload
+            /// - Remark: Generated from `#/components/schemas/TimingsIn/build`.
+            internal var build: Swift.String
+            /// - Remark: Generated from `#/components/schemas/TimingsIn/device`.
+            internal var device: Swift.String
+            /// each {name, ms, from, detail, at}: name thread | launch | send | inbox | channel | needs-you | today; from (a thread's) cache | prefetched | cold | disk; at in ISO 8601. One that doesn't make sense is dropped, not refused, so the rest are kept
+            ///
+            /// - Remark: Generated from `#/components/schemas/TimingsIn/items`.
+            internal var items: [OpenAPIRuntime.OpenAPIValueContainer]
+            /// Creates a new `TimingsIn`.
+            ///
+            /// - Parameters:
+            ///   - app:
+            ///   - build:
+            ///   - device:
+            ///   - items: each {name, ms, from, detail, at}: name thread | launch | send | inbox | channel | needs-you | today; from (a thread's) cache | prefetched | cold | disk; at in ISO 8601. One that doesn't make sense is dropped, not refused, so the rest are kept
+            internal init(
+                app: Components.Schemas.TimingsIn.AppPayload,
+                build: Swift.String,
+                device: Swift.String,
+                items: [OpenAPIRuntime.OpenAPIValueContainer]
+            ) {
+                self.app = app
+                self.build = build
+                self.device = device
+                self.items = items
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case app
+                case build
+                case device
+                case items
             }
         }
         /// Where an upload is. `done`: the workspace has these bytes, and files may use them.
@@ -8610,7 +9340,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/sign_in`.
             internal var signIn: Components.Schemas.ExtensionSignInStateOut?
-            /// from its own repo (MB-37): repo, tag, commit, sha256 and added_at; none for one core ships
+            /// from its own repo (MB-37): repo, tag, commit, sha256 (a compiled one's builds: platform → sha256) and added_at; none for one core ships
             ///
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/source`.
             internal struct SourcePayload: Codable, Hashable, Sendable {
@@ -8630,7 +9360,7 @@ extension Components {
                     try encoder.encodeAdditionalProperties(additionalProperties)
                 }
             }
-            /// from its own repo (MB-37): repo, tag, commit, sha256 and added_at; none for one core ships
+            /// from its own repo (MB-37): repo, tag, commit, sha256 (a compiled one's builds: platform → sha256) and added_at; none for one core ships
             ///
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/source`.
             internal var source: Components.Schemas.WorkspaceExtensionOut.SourcePayload?
@@ -8663,7 +9393,7 @@ extension Components {
             ///   - runsIn: core | node
             ///   - settings: JSON Schema (type object), drawn as a form per machine
             ///   - signIn: when it has a sign-in of its own: POST …/extensions/{id}/sign-in with no form
-            ///   - source: from its own repo (MB-37): repo, tag, commit, sha256 and added_at; none for one core ships
+            ///   - source: from its own repo (MB-37): repo, tag, commit, sha256 (a compiled one's builds: platform → sha256) and added_at; none for one core ships
             ///   - state: ready (on a node, connected, or on for an agent) | available (nothing has it yet) | needs_sign_in
             ///   - summary:
             ///   - tools: tools it gives agents

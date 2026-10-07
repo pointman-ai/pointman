@@ -135,8 +135,8 @@ struct CommandSuggestions: View {
     private func load() async {
         guard let api = model.api, let got = try? await api.commands() else { return }
         let vault = (try? await api.vault()) ?? []                     // its names, for /secrets allow|disallow
-        commands = got + [Self.secrets(vault: vault, members: model.members)]
-            + ExtensionForms.commands(model.extensionForms)            // the app's own: add is never posted
+        commands = CommandInput.merged(got + [Self.secrets(vault: vault, members: model.members)],
+                                       with: ExtensionForms.commands(model.extensionForms))   // the app's own: add is never posted
         model.boardCommands = got
         loadedAt = Date()
     }
@@ -258,8 +258,9 @@ enum CommandInput {
         guard text.hasPrefix("/"), !text.contains("\n") else { return nil }
         let words = text.dropFirst().split(separator: " ", omittingEmptySubsequences: false).map(String.init)
         guard words.count > 1 else { return .name(words.first?.lowercased() ?? "") }
-        guard let cmd = commands.first(where: { $0.name == words[0].lowercased() }) else { return nil }
+        guard var cmd = commands.first(where: { $0.name == words[0].lowercased() }) else { return nil }
         let typed = Array(words.dropFirst())                // the arguments so far; the last is being typed
+        if cmd.verbs != nil, typed.count > 1 { cmd = forVerb(cmd, verb: typed[0]) }   // /rota usage: that verb's own
         var index = typed.count - 1, partial = typed.last ?? ""
         var earlier: [String: String] = [:]
         if let r = cmd.args.firstIndex(where: { $0.rest == true }), index >= r {
@@ -290,6 +291,41 @@ enum CommandInput {
         for i in 0..<before { earlier[cmd.args[i].name] = typed[i] }
         guard index < cmd.args.count else { return nil }
         return .arg(cmd, index: index, partial: partial, earlier: earlier)
+    }
+
+    /// An extension's entry once its verb is typed (MB-276): the verb, then only that verb's
+    /// arguments (and those of every verb, as `machine`), with a usage line to match.
+    static func forVerb(_ cmd: BoardCommand, verb: String) -> BoardCommand {
+        guard let first = cmd.args.first else { return cmd }
+        let v = verb.lowercased()
+        let own = cmd.args.dropFirst().filter { $0.verbs == nil || $0.verbs!.contains { $0.lowercased() == v } }
+        let words = own.map { $0.optional == true ? "[\($0.name)]" : "<\($0.name)>" }
+        return BoardCommand(name: cmd.name, usage: (["/\(cmd.name)", v] + words).joined(separator: " "),
+                            summary: cmd.verbs?.first { $0.name.lowercased() == v }?.summary ?? cmd.summary,
+                            args: [first] + own, isPrivate: cmd.isPrivate, extensionID: cmd.extensionID, verbs: cmd.verbs)
+    }
+
+    /// Core's "/" entries with the app's own folded in: an extension's `/rota add` (its sign-in form,
+    /// ExtensionForms) becomes one more verb of core's `rota`, rather than a second `/rota`.
+    static func merged(_ core: [BoardCommand], with own: [BoardCommand]) -> [BoardCommand] {
+        var out = core
+        for app in own {
+            guard let i = out.firstIndex(where: { $0.name == app.name && $0.extensionID != nil }),
+                  let verbArg = out[i].args.first, let addArg = app.args.first else { out.append(app); continue }
+            let entry = out[i]
+            let added = (verbArg.choices ?? (entry.verbs ?? []).map(\.name)) + [addArg.name]
+            let verb = BoardCommand.Arg(name: verbArg.name, hint: verbArg.hint, choices: added, optional: verbArg.optional,
+                                        rest: verbArg.rest, prefixes: verbArg.prefixes, choicesBy: verbArg.choicesBy, verbs: verbArg.verbs)
+            let rest = app.args.dropFirst().map {
+                BoardCommand.Arg(name: $0.name, hint: $0.hint, choices: $0.choices, optional: $0.optional, rest: $0.rest,
+                                 prefixes: $0.prefixes, choicesBy: $0.choicesBy, verbs: [addArg.name])
+            }
+            out[i] = BoardCommand(name: entry.name, usage: entry.usage, summary: entry.summary,
+                                  args: [verb] + entry.args.dropFirst() + rest, isPrivate: entry.isPrivate,
+                                  extensionID: entry.extensionID,
+                                  verbs: (entry.verbs ?? []) + [.init(name: addArg.name, summary: app.summary)])
+        }
+        return out
     }
 
     /// What to offer for an argument: its choices (for the machine picked, when they depend on

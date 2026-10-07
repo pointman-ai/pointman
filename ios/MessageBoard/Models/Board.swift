@@ -314,6 +314,13 @@ struct BoardCommand: Codable, Hashable, Identifiable {
         let prefixes: [String]?  // how a word shows it's this argument (a folder: ~ or /)
         /// choices that depend on an earlier argument: a folder's, by the machine picked
         let choicesBy: ChoicesBy?
+        /// an extension's: the verbs it belongs to (`/rota usage` has its own); nil for every verb
+        var verbs: [String]? = nil
+    }
+    /// One of an extension's slash commands: `/rota usage` (MB-276)
+    struct Verb: Codable, Hashable {
+        let name: String
+        let summary: String?
     }
     struct ChoicesBy: Codable, Hashable {
         let arg: String
@@ -325,6 +332,9 @@ struct BoardCommand: Codable, Hashable, Identifiable {
     let args: [Arg]
     /// run as you and never posted, its answer for you only (MB-224: /member, /token, /machine, /pair)
     var isPrivate: Bool? = nil
+    /// an extension's entry (MB-276): its id, and its verbs; the first argument is the verb
+    var extensionID: String? = nil
+    var verbs: [Verb]? = nil
     var id: String { name }
 }
 
@@ -359,6 +369,9 @@ struct Message: Codable, Hashable, Identifiable {
     var decision: Decision? = nil
     /// an agent asking for a secret, answered with "Add it" (Support/Secrets.swift)
     var secretRequest: SecretRequest? = nil
+    /// an extension's answer to a slash command or a button, and what to draw (Support/ExtensionBlocks.swift)
+    var extensionAnswer: ExtensionAnswer? = nil
+    var blocks: [PostBlock]? = nil
 
     var date: Date { Date(timeIntervalSince1970: createdAt) }
     var isDailies: Bool { kind == "dailies" }

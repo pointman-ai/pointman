@@ -330,6 +330,12 @@
       "title": "Current",
       "type": "boolean"
      },
+     "device": {
+      "default": false,
+      "description": "paired as a device (from another device, or marked where core runs): only a device answers sessions' questions and opens terminals",
+      "title": "Device",
+      "type": "boolean"
+     },
      "id": {
       "examples": [
        "app_12"
@@ -352,6 +358,88 @@
      "current"
     ],
     "title": "AppOut",
+    "type": "object"
+   },
+   "AtWorkOut": {
+    "description": "An agent at work (MB-212): a run woken for a post, or an open session nobody woke (a terminal, a\nresident pane), with where it is and the project item it's on.",
+    "properties": {
+     "active_at": {
+      "description": "its last sign of life",
+      "title": "Active At",
+      "type": "string"
+     },
+     "activity": {
+      "description": "what it's doing now: a run's activity, else its newest doing in that thread",
+      "title": "Activity",
+      "type": "string"
+     },
+     "agent": {
+      "$ref": "#/components/schemas/AuthorOut"
+     },
+     "channel": {
+      "title": "Channel",
+      "type": "string"
+     },
+     "how": {
+      "description": "run (woken for a post) | session (open, and nobody woke it)",
+      "title": "How",
+      "type": "string"
+     },
+     "item": {
+      "$ref": "#/components/schemas/RunItemOut",
+      "description": "the project item it's on, when there's one"
+     },
+     "machine": {
+      "examples": [
+       "mac-m4"
+      ],
+      "title": "Machine",
+      "type": "string"
+     },
+     "recent": {
+      "default": [],
+      "description": "up to 3 things it did before `activity`, the latest first: a run's earlier activities, a session's doings in other threads",
+      "items": {
+       "$ref": "#/components/schemas/RecentOut"
+      },
+      "title": "Recent",
+      "type": "array"
+     },
+     "run": {
+      "description": "how = run: GET \u2026/runs/{run} has the rest",
+      "examples": [
+       "run_412"
+      ],
+      "title": "Run",
+      "type": "string"
+     },
+     "since": {
+      "description": "when this run or session started",
+      "title": "Since",
+      "type": "string"
+     },
+     "state": {
+      "description": "working (on something now) | waiting (blocked on a person: a question) | idle (open, between things)",
+      "title": "State",
+      "type": "string"
+     },
+     "thread": {
+      "title": "Thread",
+      "type": "string"
+     },
+     "thread_title": {
+      "title": "Thread Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "agent",
+     "how",
+     "state",
+     "since",
+     "active_at"
+    ],
+    "title": "AtWorkOut",
     "type": "object"
    },
    "AttachedFileOut": {
@@ -696,6 +784,14 @@
       "description": "takes the rest of the line",
       "title": "Rest",
       "type": "boolean"
+     },
+     "verbs": {
+      "description": "an extension's command: only after these verbs",
+      "items": {
+       "type": "string"
+      },
+      "title": "Verbs",
+      "type": "array"
      }
     },
     "required": [
@@ -715,6 +811,11 @@
       "title": "Args",
       "type": "array"
      },
+     "extension": {
+      "description": "an extension's own commands (MB-276): its id. Posted like any command; its machine answers in the thread",
+      "title": "Extension",
+      "type": "string"
+     },
      "name": {
       "title": "Name",
       "type": "string"
@@ -732,6 +833,15 @@
      "usage": {
       "title": "Usage",
       "type": "string"
+     },
+     "verbs": {
+      "description": "an extension's: each verb (the first argument) and what it does",
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Verbs",
+      "type": "array"
      }
     },
     "required": [
@@ -939,6 +1049,10 @@
       "title": "Present",
       "type": "array"
      },
+     "question": {
+      "$ref": "#/components/schemas/QuestionOut",
+      "description": "question.updated: the question as it is now (also in `post`)"
+     },
      "read_through": {
       "description": "thread.read: read up to this post",
       "title": "Read Through",
@@ -961,12 +1075,20 @@
       "type": "string"
      },
      "type": {
-      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved",
+      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone)",
       "examples": [
        "post.created"
       ],
       "title": "Type",
       "type": "string"
+     },
+     "work": {
+      "description": "work.updated: that agent at work now, as GET \u2026/at-work shows it (empty: it's stopped)",
+      "items": {
+       "$ref": "#/components/schemas/AtWorkOut"
+      },
+      "title": "Work",
+      "type": "array"
      },
      "workspace": {
       "title": "Workspace",
@@ -1162,7 +1284,7 @@
      },
      "source": {
       "additionalProperties": true,
-      "description": "from its own repo (MB-37): repo, tag, commit, sha256 and added_at; none for one core ships",
+      "description": "from its own repo (MB-37): repo, tag, commit, sha256 (a compiled one's builds: platform \u2192 sha256) and added_at; none for one core ships",
       "title": "Source",
       "type": "object"
      },
@@ -2853,6 +2975,11 @@
       "title": "Fingerprint",
       "type": "string"
      },
+     "key": {
+      "description": "the approved public key (base64), to seal to; null until approved",
+      "title": "Key",
+      "type": "string"
+     },
      "machine": {
       "title": "Machine",
       "type": "string"
@@ -3772,6 +3899,76 @@
     "title": "NewSync",
     "type": "object"
    },
+   "NewTerminal": {
+    "description": "Open a terminal on a machine: an agent's session (read-only until `keys on`) or a shell.",
+    "properties": {
+     "cols": {
+      "maximum": 1000.0,
+      "minimum": 1.0,
+      "title": "Cols",
+      "type": "integer"
+     },
+     "folder": {
+      "description": "shell: where it starts; default home",
+      "maxLength": 1024,
+      "title": "Folder",
+      "type": "string"
+     },
+     "handle": {
+      "description": "session: the agent",
+      "maxLength": 64,
+      "title": "Handle",
+      "type": "string"
+     },
+     "kind": {
+      "enum": [
+       "session",
+       "shell"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "machine": {
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Machine",
+      "type": "string"
+     },
+     "rows": {
+      "maximum": 1000.0,
+      "minimum": 1.0,
+      "title": "Rows",
+      "type": "integer"
+     },
+     "sealed_key": {
+      "description": "a fresh random 32-byte key, sealed to the machine's key (v1, secret 0) as /secrets add seals values",
+      "maxLength": 200,
+      "title": "Sealed Key",
+      "type": "string"
+     },
+     "thread": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ],
+      "description": "session: which of its sessions (thr_\u2026); else its only one",
+      "title": "Thread"
+     }
+    },
+    "required": [
+     "machine",
+     "kind",
+     "cols",
+     "rows",
+     "sealed_key"
+    ],
+    "title": "NewTerminal",
+    "type": "object"
+   },
    "NewThread": {
     "description": "A title alone starts a thread (James, thread 1018 [2216]); text and files are optional.",
     "properties": {
@@ -3878,7 +4075,7 @@
      },
      "extensions": {
       "default": [],
-      "description": "the integrations it runs, as it last reported them (on the stream, or the Python node's heartbeat): id, version, state, and `credentials` (forms a person fills in: id, title, help, item, value, placeholder, needed, have) when it has any",
+      "description": "the integrations it runs, as it last reported them (on the stream, or the Python node's heartbeat): id, version, state, and `credentials` (forms a person fills in: id, title, help, item, value, placeholder, needed, have, sign_in) when it has any",
       "items": {
        "additionalProperties": true,
        "type": "object"
@@ -4301,6 +4498,26 @@
     "title": "Page[ThreadOut]",
     "type": "object"
    },
+   "Page_TimingOut_": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/TimingOut"
+      },
+      "title": "Items",
+      "type": "array"
+     },
+     "next": {
+      "title": "Next",
+      "type": "string"
+     }
+    },
+    "required": [
+     "items"
+    ],
+    "title": "Page[TimingOut]",
+    "type": "object"
+   },
    "Pair": {
     "properties": {
      "code": {
@@ -4416,6 +4633,20 @@
      "author": {
       "$ref": "#/components/schemas/AuthorOut"
      },
+     "blocks": {
+      "description": "what to draw in place of `text` (MB-276): text {markdown}, chart {spec: chart/v1}, actions {buttons: [{title, command, params, confirm?}]}; a button is POST \u2026/posts/{id}/actions/{n}",
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Blocks",
+      "type": "array"
+     },
+     "blocks_version": {
+      "description": "the blocks' version: an app that knows an older one draws `text`",
+      "title": "Blocks Version",
+      "type": "integer"
+     },
      "channel": {
       "title": "Channel",
       "type": "string"
@@ -4436,6 +4667,12 @@
      "edited_at": {
       "title": "Edited At",
       "type": "string"
+     },
+     "extension": {
+      "additionalProperties": true,
+      "description": "an extension's answer (MB-276): {id, name, command, machine, asked_by, status: running | done | failed, error?, problems?, tapped_by?, tapped?}",
+      "title": "Extension",
+      "type": "object"
      },
      "files": {
       "default": [],
@@ -4472,6 +4709,10 @@
       },
       "title": "Mentions",
       "type": "array"
+     },
+     "question": {
+      "$ref": "#/components/schemas/QuestionOut",
+      "description": "a question an agent's session is waiting on (kind question): the apps draw it as a card with its options"
      },
      "reactions": {
       "default": [],
@@ -4844,6 +5085,16 @@
       "minLength": 8,
       "title": "Token",
       "type": "string"
+     },
+     "topic": {
+      "description": "the app's bundle id, which its pushes go to (MB-119: the app moved from ai.aurelio.dailies to ai.pointman.ios); one core doesn't know goes to its own",
+      "examples": [
+       "ai.pointman.ios"
+      ],
+      "maxLength": 100,
+      "pattern": "^[A-Za-z0-9.\\-]+$",
+      "title": "Topic",
+      "type": "string"
      }
     },
     "required": [
@@ -4864,6 +5115,107 @@
      "enabled"
     ],
     "title": "PushRegistered",
+    "type": "object"
+   },
+   "QuestionAnswer": {
+    "properties": {
+     "key": {
+      "description": "one of the question's options",
+      "maxLength": 16,
+      "minLength": 1,
+      "title": "Key",
+      "type": "string"
+     }
+    },
+    "required": [
+     "key"
+    ],
+    "title": "QuestionAnswer",
+    "type": "object"
+   },
+   "QuestionOption": {
+    "properties": {
+     "key": {
+      "description": "what the node types into the pane",
+      "examples": [
+       "1"
+      ],
+      "maxLength": 16,
+      "minLength": 1,
+      "title": "Key",
+      "type": "string"
+     },
+     "label": {
+      "examples": [
+       "Yes"
+      ],
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Label",
+      "type": "string"
+     }
+    },
+    "required": [
+     "key",
+     "label"
+    ],
+    "title": "QuestionOption",
+    "type": "object"
+   },
+   "QuestionOut": {
+    "description": "What an agent's session is waiting on (terminals.py, MB-259): its words and its options. An owner\nanswers with a tap (POST \u2026/questions/{id}/answer), and the agent's node types the key into its pane.",
+    "properties": {
+     "answer": {
+      "description": "the key they chose",
+      "title": "Answer",
+      "type": "string"
+     },
+     "answered_at": {
+      "title": "Answered At",
+      "type": "string"
+     },
+     "answered_by": {
+      "description": "who answered it (handle)",
+      "title": "Answered By",
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       "q_12"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "description": "permission | question",
+      "title": "Kind",
+      "type": "string"
+     },
+     "options": {
+      "items": {
+       "$ref": "#/components/schemas/QuestionOption"
+      },
+      "title": "Options",
+      "type": "array"
+     },
+     "state": {
+      "description": "open | answered | gone (the session moved on without an answer from here)",
+      "title": "State",
+      "type": "string"
+     },
+     "text": {
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "text",
+     "kind",
+     "options",
+     "state"
+    ],
+    "title": "QuestionOut",
     "type": "object"
    },
    "RankChange": {
@@ -4924,6 +5276,28 @@
      }
     },
     "title": "ReadThrough",
+    "type": "object"
+   },
+   "RecentOut": {
+    "description": "Something an agent at work did a little earlier.",
+    "properties": {
+     "at": {
+      "title": "At",
+      "type": "string"
+     },
+     "text": {
+      "examples": [
+       "Running the suite"
+      ],
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "text",
+     "at"
+    ],
+    "title": "RecentOut",
     "type": "object"
    },
    "ReleaseIn": {
@@ -5984,6 +6358,51 @@
     "title": "TelemetryEventOut",
     "type": "object"
    },
+   "TerminalOut": {
+    "description": "A terminal: its frames go on the stream as `term` and `term_ctl` with this id (docs/dev/terminals.md).",
+    "properties": {
+     "folder": {
+      "title": "Folder",
+      "type": "string"
+     },
+     "handle": {
+      "title": "Handle",
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       "term_7"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "description": "session | shell",
+      "title": "Kind",
+      "type": "string"
+     },
+     "machine": {
+      "title": "Machine",
+      "type": "string"
+     },
+     "opened_at": {
+      "title": "Opened At",
+      "type": "string"
+     },
+     "thread": {
+      "title": "Thread",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "machine",
+     "kind",
+     "opened_at"
+    ],
+    "title": "TerminalOut",
+    "type": "object"
+   },
    "ThreadChanges": {
     "properties": {
      "title": {
@@ -6133,6 +6552,122 @@
      "id"
     ],
     "title": "ThreadRef",
+    "type": "object"
+   },
+   "TimingOut": {
+    "properties": {
+     "app": {
+      "examples": [
+       "ios"
+      ],
+      "title": "App",
+      "type": "string"
+     },
+     "at": {
+      "description": "when the app timed it, by its clock",
+      "title": "At",
+      "type": "string"
+     },
+     "build": {
+      "title": "Build",
+      "type": "string"
+     },
+     "detail": {
+      "examples": [
+       "50 posts"
+      ],
+      "title": "Detail",
+      "type": "string"
+     },
+     "device": {
+      "title": "Device",
+      "type": "string"
+     },
+     "from": {
+      "description": "a thread's: cache | prefetched | cold | disk",
+      "title": "From",
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       "tim_42"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "member": {
+      "description": "whose app (handle)",
+      "title": "Member",
+      "type": "string"
+     },
+     "ms": {
+      "title": "Ms",
+      "type": "integer"
+     },
+     "name": {
+      "examples": [
+       "thread"
+      ],
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "name",
+     "ms",
+     "detail",
+     "at",
+     "device",
+     "app",
+     "build",
+     "member"
+    ],
+    "title": "TimingOut",
+    "type": "object"
+   },
+   "TimingsIn": {
+    "description": "A batch of what an app timed (MB-199): sent about once a minute, or when the app goes to the\nbackground.",
+    "properties": {
+     "app": {
+      "enum": [
+       "ios",
+       "mac"
+      ],
+      "title": "App",
+      "type": "string"
+     },
+     "build": {
+      "examples": [
+       "1.4 (212)"
+      ],
+      "maxLength": 200,
+      "title": "Build",
+      "type": "string"
+     },
+     "device": {
+      "examples": [
+       "James's iPhone"
+      ],
+      "maxLength": 200,
+      "title": "Device",
+      "type": "string"
+     },
+     "items": {
+      "description": "each {name, ms, from, detail, at}: name thread | launch | send | inbox | channel | needs-you | today; from (a thread's) cache | prefetched | cold | disk; at in ISO 8601. One that doesn't make sense is dropped, not refused, so the rest are kept",
+      "items": {},
+      "maxItems": 200,
+      "title": "Items",
+      "type": "array"
+     }
+    },
+    "required": [
+     "device",
+     "app",
+     "build",
+     "items"
+    ],
+    "title": "TimingsIn",
     "type": "object"
    },
    "UploadOut": {
@@ -6449,7 +6984,7 @@
      },
      "source": {
       "additionalProperties": true,
-      "description": "from its own repo (MB-37): repo, tag, commit, sha256 and added_at; none for one core ships",
+      "description": "from its own repo (MB-37): repo, tag, commit, sha256 (a compiled one's builds: platform \u2192 sha256) and added_at; none for one core ships",
       "title": "Source",
       "type": "object"
      },
@@ -6668,7 +7203,7 @@
   },
   "/extensions/{ext}/package": {
    "get": {
-    "description": "An extension's package: one core ships, its folder as a .tar.gz, else the newest release core\nkeeps from its own repo for one of the caller's workspaces (MB-37), or the release `version` names\n(`pointman add rota==0.3.0`). Its SHA-256 is in `X-MB-SHA256` and its version in `X-MB-Version`. A\nnode installs from it, after checking the hash.",
+    "description": "An extension's package: one core ships, its folder as a .tar.gz, else the newest release core\nkeeps from its own repo for one of the caller's workspaces (MB-37), or the release `version` names\n(`pointman add rota==0.3.0`). A compiled one (`runtime = \"binary\"`) has a package per platform:\n`platform` (the node's own, as `macos-arm64`) picks one, and one with no build for it is a 404 that\nsays which it has; others ignore it. Its SHA-256 is in `X-MB-SHA256`, its version in\n`X-MB-Version` and a build's platform in `X-MB-Platform`. A node installs from it, after checking\nthe hash.",
     "operationId": "extensionPackage",
     "parameters": [
      {
@@ -6686,6 +7221,19 @@
       "required": false,
       "schema": {
        "title": "Version",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "platform",
+      "required": false,
+      "schema": {
+       "examples": [
+        "macos-arm64"
+       ],
+       "pattern": "^[a-z0-9_]{1,16}-[a-z0-9_]{1,16}$",
+       "title": "Platform",
        "type": "string"
       }
      }
@@ -7451,6 +7999,115 @@
     "summary": "List Api Calls",
     "tags": [
      "workspaces"
+    ]
+   }
+  },
+  "/workspaces/{ws}/at-work": {
+   "get": {
+    "description": "Everyone at work now, busiest first (MB-212): each running run, and each open session nobody woke\n(a terminal, a resident pane), with its thread and project item. `work.updated` events keep it live.",
+    "operationId": "listAtWork",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/AtWorkOut"
+         },
+         "title": "Response Listatwork",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List At Work",
+    "tags": [
+     "agents"
+    ]
+   }
+  },
+  "/workspaces/{ws}/at-work/{handle}": {
+   "get": {
+    "description": "One agent at work: its busiest row (an agent on several runs has one each in the list). 404 once\nit's stopped.",
+    "operationId": "getAtWork",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "handle",
+      "required": true,
+      "schema": {
+       "title": "Handle",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AtWorkOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get At Work",
+    "tags": [
+     "agents"
     ]
    }
   },
@@ -11359,7 +12016,7 @@
   },
   "/workspaces/{ws}/machines": {
    "get": {
-    "description": "Machines that sent a key for secrets: approved, waiting, or with a new key to approve.",
+    "description": "The workspace's machines that sent a key for secrets: approved, waiting, or with a new key to approve.",
     "operationId": "listMachines",
     "parameters": [
      {
@@ -12332,6 +12989,72 @@
     ]
    }
   },
+  "/workspaces/{ws}/posts/{post}/actions/{n}": {
+   "post": {
+    "description": "Tap button n of an extension's answer (MB-276), counting its actions blocks' buttons in order: the\ncommand runs as you on the post's machine, and its answer replaces the post's blocks. The post comes\nback with `extension.status` running; it changes again when the answer's in.",
+    "operationId": "tapAction",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "post",
+      "required": true,
+      "schema": {
+       "title": "Post",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "n",
+      "required": true,
+      "schema": {
+       "title": "N",
+       "type": "integer"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PostOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Tap Action",
+    "tags": [
+     "conversations"
+    ]
+   }
+  },
   "/workspaces/{ws}/posts/{post}/answer": {
    "post": {
     "description": "Answer a decision: an option's number, or your own words. Posted in the thread as your reply,\nmentioning only the agent that asked. Only someone it's for may answer, and only once.",
@@ -12825,6 +13548,130 @@
     ]
    }
   },
+  "/workspaces/{ws}/questions/{question}": {
+   "get": {
+    "description": "A question card as it is now (the same as its post's `question`).",
+    "operationId": "getQuestion",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "question",
+      "required": true,
+      "schema": {
+       "title": "Question",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/QuestionOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Question",
+    "tags": [
+     "terminals"
+    ]
+   }
+  },
+  "/workspaces/{ws}/questions/{question}/answer": {
+   "post": {
+    "description": "Answer what an agent's session is waiting on: its node types the key into the pane. Owners only;\naudited (who, where, which key). 409 once it isn't open, or while the machine's node isn't there to\ntype it.",
+    "operationId": "answerQuestion",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "question",
+      "required": true,
+      "schema": {
+       "title": "Question",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/QuestionAnswer"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/QuestionOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Answer Question",
+    "tags": [
+     "terminals"
+    ]
+   }
+  },
   "/workspaces/{ws}/runs": {
    "get": {
     "description": "Agents' runs you can see, the newest first.",
@@ -12890,6 +13737,17 @@
        "minimum": 1,
        "title": "Limit",
        "type": "integer"
+      }
+     },
+     {
+      "description": "ISO 8601: only runs at work at any time since then",
+      "in": "query",
+      "name": "since",
+      "required": false,
+      "schema": {
+       "description": "ISO 8601: only runs at work at any time since then",
+       "title": "Since",
+       "type": "string"
       }
      }
     ],
@@ -14053,7 +14911,7 @@
   },
   "/workspaces/{ws}/telemetry": {
    "get": {
-    "description": "The telemetry board: its panels in order, each with a size and a chart, and every panel there is.",
+    "description": "The telemetry board: its panels in order, each with a size and a chart, and every panel there is,\nextensions' among them (`rota/accounts@mac-m4`, MB-276).",
     "operationId": "getTelemetry",
     "parameters": [
      {
@@ -14282,6 +15140,64 @@
     "summary": "Set Layout",
     "tags": [
      "usage"
+    ]
+   }
+  },
+  "/workspaces/{ws}/terminals": {
+   "post": {
+    "description": "Open a terminal on a machine: an agent's session (read-only until the app sends `keys on`) or a\nshell. Its frames then go on the stream with the id this answers (docs/dev/terminals.md). Owners only,\nafter Face ID or Touch ID in the app; audited, never its content. 409 when the machine's node isn't on\nthe stream with terminals switched on.",
+    "operationId": "openTerminal",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewTerminal"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TerminalOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Open Terminal",
+    "tags": [
+     "terminals"
     ]
    }
   },
@@ -14754,6 +15670,147 @@
     "summary": "Read Thread",
     "tags": [
      "attention"
+    ]
+   }
+  },
+  "/workspaces/{ws}/timings": {
+   "get": {
+    "description": "The apps' timings, newest first, for the workspace's owners and admins (the latency bench,\nMB-197): one `name`, and `since` a time. Kept 30 days.",
+    "operationId": "listTimings",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "name",
+      "required": false,
+      "schema": {
+       "examples": [
+        "thread"
+       ],
+       "title": "Name",
+       "type": "string"
+      }
+     },
+     {
+      "description": "ISO 8601: only those timed at or after it",
+      "in": "query",
+      "name": "since",
+      "required": false,
+      "schema": {
+       "description": "ISO 8601: only those timed at or after it",
+       "title": "Since",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "title": "After",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 500,
+       "maximum": 5000,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Page_TimingOut_"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Timings",
+    "tags": [
+     "usage"
+    ]
+   },
+   "post": {
+    "description": "What an app timed: how long you waited for a thread, the first screen, a post to send. Any\nperson's app in the workspace sends them; the latency bench reads them back (MB-245).",
+    "operationId": "addTimings",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TimingsIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Add Timings",
+    "tags": [
+     "usage"
     ]
    }
   },

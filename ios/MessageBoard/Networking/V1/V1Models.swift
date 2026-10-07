@@ -38,6 +38,8 @@ enum V1Models {
         m.machine = p.machine
         m.decision = decision(p.decision)
         m.secretRequest = p.secretRequest.flatMap(secretRequest)
+        m.extensionAnswer = p._extension.flatMap { decoded($0, as: ExtensionAnswer.self) }
+        if p.blocksVersion == PostBlock.version, let raw = p.blocks { m.blocks = raw.compactMap { json($0).flatMap(PostBlock.init) } }
         if first { m.title = title }
         return m
     }
@@ -388,8 +390,9 @@ enum V1Models {
             // {arg, values}: its values' keys are machines' names, so no key conversion
             let by = a.choicesBy.flatMap { decoded($0, as: BoardCommand.ChoicesBy.self) }
             return BoardCommand.Arg(name: a.name, hint: a.hint, choices: a.choices, optional: a.optional, rest: a.rest,
-                                    prefixes: a.prefixes, choicesBy: by)
-        }, isPrivate: c._private)
+                                    prefixes: a.prefixes, choicesBy: by, verbs: a.verbs)
+        }, isPrivate: c._private, extensionID: c._extension,
+           verbs: c.verbs?.compactMap { decoded($0, as: BoardCommand.Verb.self) })
     }
 
     // MARK: values

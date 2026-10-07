@@ -112,6 +112,15 @@ extension BoardV1 {
         }
     }
 
+    /// An extension's button on its post (MB-276): runs its command as you; the post comes back running.
+    func tapAction(_ post: String, n: Int, in ws: String) async throws -> Post {
+        switch try await client.tapAction(path: .init(post: post, n: n, ws: ws)) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure.invalid("That button doesn't run anything now.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
     func edit(_ post: String, in ws: String, text: String) async throws -> Post {
         switch try await client.editPost(path: .init(post: post, ws: ws), body: .json(.init(text: text))) {
         case .ok(let ok): return try ok.body.json

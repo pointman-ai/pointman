@@ -90,6 +90,7 @@
 		BA5FE394FD8A1EB31D8BCA5C /* ChartTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57C1E2A994D798C3C2D596BD /* ChartTests.swift */; };
 		BAD32A16FE77C5326098CEAC /* ThreadPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C8B80F5D7AE17F68EDC079D /* ThreadPages.swift */; };
 		BDAD3B3AE1C135D5C7EFCC51 /* Secrets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CE8236477D5327DA9A46468 /* Secrets.swift */; };
+		C43992C55D8037A2E953227C /* ExtensionBlocks.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF0000FEA1F4D43BEF111953 /* ExtensionBlocks.swift */; };
 		C460ED05206041C0A7061B0F /* NotificationActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8D57DA946C96A4472004C7B /* NotificationActions.swift */; };
 		C865C29E4D996412B7265B93 /* LoadStates.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8EEE5C925AD9AB39B65F3F2 /* LoadStates.swift */; };
 		C8C560315204F532EC5F9927 /* V1Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D624F808049CD265EEC23ED /* V1Models.swift */; };
@@ -241,6 +242,7 @@
 		F98BF64E55F88F3119B7C7A2 /* Types+Components+Headers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Types+Components+Headers.swift"; sourceTree = "<group>"; };
 		FA45D8F41BBD3D4AA8C3AEBA /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		FB71D68BEA6A145CBB38DA94 /* Types+Components+RequestBodies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Types+Components+RequestBodies.swift"; sourceTree = "<group>"; };
+		FF0000FEA1F4D43BEF111953 /* ExtensionBlocks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionBlocks.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -381,6 +383,7 @@
 				AF210EDF3E0F439BC7795B94 /* Docs.swift */,
 				838BAA1F8845249B455077AF /* Drafts.swift */,
 				C449D392857B4AD77CE23D52 /* Estimate.swift */,
+				FF0000FEA1F4D43BEF111953 /* ExtensionBlocks.swift */,
 				3A1053F1D8BB7672440CEC59 /* ExtensionForms.swift */,
 				76F887E1511EDD8A0AC0F969 /* Extensions.swift */,
 				D41A2A41E766F3AB66127BFC /* Format.swift */,
@@ -644,6 +647,7 @@
 				0E233E80BAA81E73AD040398 /* Docs.swift in Sources */,
 				45803512FC397AE47C99FE16 /* Drafts.swift in Sources */,
 				1577022E32D034D516BC0416 /* Estimate.swift in Sources */,
+				C43992C55D8037A2E953227C /* ExtensionBlocks.swift in Sources */,
 				CA0B9209F478FD6625EAC432 /* ExtensionForms.swift in Sources */,
 				439394CD15E73FC13963EA43 /* Extensions.swift in Sources */,
 				0CC94F7325DF24B21D6BA37C /* Format.swift in Sources */,

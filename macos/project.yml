@@ -65,6 +65,8 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/PostTables.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/ExtensionBlocks.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/InlineVideo.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/Syntax.swift

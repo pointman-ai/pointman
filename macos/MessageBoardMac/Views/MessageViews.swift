@@ -179,6 +179,8 @@ struct MessageRow: View {
                     Text("Message deleted").italic().foregroundStyle(.secondary)
                 } else if let info = message.spawn {
                     SpawnCard(info: info)
+                } else if message.extensionAnswer != nil {     // an extension's answer: its blocks (MB-276)
+                    ExtensionPostBody(message: message)
                 } else if let spec = message.chart {
                     if let caption = message.chartCaption {
                         MessageText(text: caption, attachments: message.attachments, channel: message.channelId)

@@ -157,6 +157,11 @@ struct API {
         try V1Models.decision(try await v1.settle("post_\(message)", in: try await ws(), choice: choice, text: text)).orThrow()
     }
 
+    /// Taps an extension's button (n counts every actions block's buttons in order).
+    func tapAction(message: Int, n: Int) async throws -> Message {
+        try V1Models.message(try await v1.tapAction("post_\(message)", n: n, in: try await ws())).orThrow()
+    }
+
     func edit(message: Int, body: String) async throws -> Message {
         try V1Models.message(try await v1.edit("post_\(message)", in: try await ws(), text: body)).orThrow()
     }
@@ -537,11 +542,16 @@ struct API {
 
     /// The telemetry board: its panels in order, each with a size and a chart spec (in this device's
     /// time zone). Its specs are untyped in core's spec, so they're decoded as a posted chart is.
-    func telemetry(days: Int) async throws -> [TelemetryPanel] {
-        struct Page: Decodable { let panels: [TelemetryPanel] }
+    func telemetry(days: Int) async throws -> TelemetryBoard {
         let data = try await fetch(request("GET", "/v1/workspaces/\(try await ws())/telemetry", query: [
             "days": String(days), "tz": String(TimeZone.current.secondsFromGMT() / 60)]))
-        return try JSONDecoder().decode(Page.self, from: data).panels
+        return try JSONDecoder().decode(TelemetryBoard.self, from: data)
+    }
+
+    /// Which panels the board shows, at what size, in order (PUT …/telemetry/layout).
+    func setTelemetryLayout(_ layout: [TelemetryBoard.Slot]) async throws {
+        let body = try JSONEncoder().encode(["panels": layout])
+        _ = try await fetch(request("PUT", "/v1/workspaces/\(try await ws())/telemetry/layout", body: body))
     }
 
     /// The events behind a telemetry panel's points (its drill, MB-57): from one day to another, in

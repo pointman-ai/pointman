@@ -45,8 +45,11 @@ internal protocol APIProtocol: Sendable {
     ///
     /// An extension's package: one core ships, its folder as a .tar.gz, else the newest release core
     /// keeps from its own repo for one of the caller's workspaces (MB-37), or the release `version` names
-    /// (`pointman add rota==0.3.0`). Its SHA-256 is in `X-MB-SHA256` and its version in `X-MB-Version`. A
-    /// node installs from it, after checking the hash.
+    /// (`pointman add rota==0.3.0`). A compiled one (`runtime = "binary"`) has a package per platform:
+    /// `platform` (the node's own, as `macos-arm64`) picks one, and one with no build for it is a 404 that
+    /// says which it has; others ignore it. Its SHA-256 is in `X-MB-SHA256`, its version in
+    /// `X-MB-Version` and a build's platform in `X-MB-Platform`. A node installs from it, after checking
+    /// the hash.
     ///
     /// - Remark: HTTP `GET /extensions/{ext}/package`.
     /// - Remark: Generated from `#/paths//extensions/{ext}/package/get(extensionPackage)`.
@@ -174,6 +177,22 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/api-calls`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/api-calls/get(listApiCalls)`.
     func listApiCalls(_ input: Operations.ListApiCalls.Input) async throws -> Operations.ListApiCalls.Output
+    /// List At Work
+    ///
+    /// Everyone at work now, busiest first (MB-212): each running run, and each open session nobody woke
+    /// (a terminal, a resident pane), with its thread and project item. `work.updated` events keep it live.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/at-work`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/at-work/get(listAtWork)`.
+    func listAtWork(_ input: Operations.ListAtWork.Input) async throws -> Operations.ListAtWork.Output
+    /// Get At Work
+    ///
+    /// One agent at work: its busiest row (an agent on several runs has one each in the list). 404 once
+    /// it's stopped.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/at-work/{handle}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/at-work/{handle}/get(getAtWork)`.
+    func getAtWork(_ input: Operations.GetAtWork.Input) async throws -> Operations.GetAtWork.Output
     /// List Audit
     ///
     /// Who did what, newest first: edits and deletes (with what the post said), apps signed out,
@@ -661,7 +680,7 @@ internal protocol APIProtocol: Sendable {
     func cancelJob(_ input: Operations.CancelJob.Input) async throws -> Operations.CancelJob.Output
     /// List Machines
     ///
-    /// Machines that sent a key for secrets: approved, waiting, or with a new key to approve.
+    /// The workspace's machines that sent a key for secrets: approved, waiting, or with a new key to approve.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/machines`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/get(listMachines)`.
@@ -780,6 +799,15 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /workspaces/{ws}/posts/{post}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/delete(deletePost)`.
     func deletePost(_ input: Operations.DeletePost.Input) async throws -> Operations.DeletePost.Output
+    /// Tap Action
+    ///
+    /// Tap button n of an extension's answer (MB-276), counting its actions blocks' buttons in order: the
+    /// command runs as you on the post's machine, and its answer replaces the post's blocks. The post comes
+    /// back with `extension.status` running; it changes again when the answer's in.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/posts/{post}/actions/{n}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/actions/{n}/post(tapAction)`.
+    func tapAction(_ input: Operations.TapAction.Input) async throws -> Operations.TapAction.Output
     /// Answer Decision
     ///
     /// Answer a decision: an option's number, or your own words. Posted in the thread as your reply,
@@ -841,6 +869,22 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `PUT /workspaces/{ws}/projects/{key}/toml`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/toml/put(putProjectFile)`.
     func putProjectFile(_ input: Operations.PutProjectFile.Input) async throws -> Operations.PutProjectFile.Output
+    /// Get Question
+    ///
+    /// A question card as it is now (the same as its post's `question`).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/questions/{question}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/questions/{question}/get(getQuestion)`.
+    func getQuestion(_ input: Operations.GetQuestion.Input) async throws -> Operations.GetQuestion.Output
+    /// Answer Question
+    ///
+    /// Answer what an agent's session is waiting on: its node types the key into the pane. Owners only;
+    /// audited (who, where, which key). 409 once it isn't open, or while the machine's node isn't there to
+    /// type it.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/questions/{question}/answer`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/questions/{question}/answer/post(answerQuestion)`.
+    func answerQuestion(_ input: Operations.AnswerQuestion.Input) async throws -> Operations.AnswerQuestion.Output
     /// List Runs
     ///
     /// Agents' runs you can see, the newest first.
@@ -991,7 +1035,8 @@ internal protocol APIProtocol: Sendable {
     func deleteSync(_ input: Operations.DeleteSync.Input) async throws -> Operations.DeleteSync.Output
     /// Get Telemetry
     ///
-    /// The telemetry board: its panels in order, each with a size and a chart, and every panel there is.
+    /// The telemetry board: its panels in order, each with a size and a chart, and every panel there is,
+    /// extensions' among them (`rota/accounts@mac-m4`, MB-276).
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/telemetry`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/telemetry/get(getTelemetry)`.
@@ -1011,6 +1056,16 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `PUT /workspaces/{ws}/telemetry/layout`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/telemetry/layout/put(setLayout)`.
     func setLayout(_ input: Operations.SetLayout.Input) async throws -> Operations.SetLayout.Output
+    /// Open Terminal
+    ///
+    /// Open a terminal on a machine: an agent's session (read-only until the app sends `keys on`) or a
+    /// shell. Its frames then go on the stream with the id this answers (docs/dev/terminals.md). Owners only,
+    /// after Face ID or Touch ID in the app; audited, never its content. 409 when the machine's node isn't on
+    /// the stream with terminals switched on.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/terminals`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/terminals/post(openTerminal)`.
+    func openTerminal(_ input: Operations.OpenTerminal.Input) async throws -> Operations.OpenTerminal.Output
     /// Get Thread
     ///
     /// A thread, with what's unread for you, where you've read to, and who's in it now.
@@ -1062,6 +1117,22 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/threads/{thr}/read`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/read/post(readThread)`.
     func readThread(_ input: Operations.ReadThread.Input) async throws -> Operations.ReadThread.Output
+    /// List Timings
+    ///
+    /// The apps' timings, newest first, for the workspace's owners and admins (the latency bench,
+    /// MB-197): one `name`, and `since` a time. Kept 30 days.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/timings`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/timings/get(listTimings)`.
+    func listTimings(_ input: Operations.ListTimings.Input) async throws -> Operations.ListTimings.Output
+    /// Add Timings
+    ///
+    /// What an app timed: how long you waited for a thread, the first screen, a post to send. Any
+    /// person's app in the workspace sends them; the latency bench reads them back (MB-245).
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/timings`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/timings/post(addTimings)`.
+    func addTimings(_ input: Operations.AddTimings.Input) async throws -> Operations.AddTimings.Output
     /// Start Upload
     ///
     /// Start sending bytes (or resume): `done` if the workspace has them already. See `via` for how
@@ -1145,8 +1216,11 @@ extension APIProtocol {
     ///
     /// An extension's package: one core ships, its folder as a .tar.gz, else the newest release core
     /// keeps from its own repo for one of the caller's workspaces (MB-37), or the release `version` names
-    /// (`pointman add rota==0.3.0`). Its SHA-256 is in `X-MB-SHA256` and its version in `X-MB-Version`. A
-    /// node installs from it, after checking the hash.
+    /// (`pointman add rota==0.3.0`). A compiled one (`runtime = "binary"`) has a package per platform:
+    /// `platform` (the node's own, as `macos-arm64`) picks one, and one with no build for it is a 404 that
+    /// says which it has; others ignore it. Its SHA-256 is in `X-MB-SHA256`, its version in
+    /// `X-MB-Version` and a build's platform in `X-MB-Platform`. A node installs from it, after checking
+    /// the hash.
     ///
     /// - Remark: HTTP `GET /extensions/{ext}/package`.
     /// - Remark: Generated from `#/paths//extensions/{ext}/package/get(extensionPackage)`.
@@ -1391,6 +1465,38 @@ extension APIProtocol {
         try await listApiCalls(Operations.ListApiCalls.Input(
             path: path,
             query: query,
+            headers: headers
+        ))
+    }
+    /// List At Work
+    ///
+    /// Everyone at work now, busiest first (MB-212): each running run, and each open session nobody woke
+    /// (a terminal, a resident pane), with its thread and project item. `work.updated` events keep it live.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/at-work`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/at-work/get(listAtWork)`.
+    internal func listAtWork(
+        path: Operations.ListAtWork.Input.Path,
+        headers: Operations.ListAtWork.Input.Headers = .init()
+    ) async throws -> Operations.ListAtWork.Output {
+        try await listAtWork(Operations.ListAtWork.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Get At Work
+    ///
+    /// One agent at work: its busiest row (an agent on several runs has one each in the list). 404 once
+    /// it's stopped.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/at-work/{handle}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/at-work/{handle}/get(getAtWork)`.
+    internal func getAtWork(
+        path: Operations.GetAtWork.Input.Path,
+        headers: Operations.GetAtWork.Input.Headers = .init()
+    ) async throws -> Operations.GetAtWork.Output {
+        try await getAtWork(Operations.GetAtWork.Input(
+            path: path,
             headers: headers
         ))
     }
@@ -2445,7 +2551,7 @@ extension APIProtocol {
     }
     /// List Machines
     ///
-    /// Machines that sent a key for secrets: approved, waiting, or with a new key to approve.
+    /// The workspace's machines that sent a key for secrets: approved, waiting, or with a new key to approve.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/machines`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/get(listMachines)`.
@@ -2714,6 +2820,23 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Tap Action
+    ///
+    /// Tap button n of an extension's answer (MB-276), counting its actions blocks' buttons in order: the
+    /// command runs as you on the post's machine, and its answer replaces the post's blocks. The post comes
+    /// back with `extension.status` running; it changes again when the answer's in.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/posts/{post}/actions/{n}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/actions/{n}/post(tapAction)`.
+    internal func tapAction(
+        path: Operations.TapAction.Input.Path,
+        headers: Operations.TapAction.Input.Headers = .init()
+    ) async throws -> Operations.TapAction.Output {
+        try await tapAction(Operations.TapAction.Input(
+            path: path,
+            headers: headers
+        ))
+    }
     /// Answer Decision
     ///
     /// Answer a decision: an option's number, or your own words. Posted in the thread as your reply,
@@ -2842,6 +2965,40 @@ extension APIProtocol {
         body: Operations.PutProjectFile.Input.Body
     ) async throws -> Operations.PutProjectFile.Output {
         try await putProjectFile(Operations.PutProjectFile.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Get Question
+    ///
+    /// A question card as it is now (the same as its post's `question`).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/questions/{question}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/questions/{question}/get(getQuestion)`.
+    internal func getQuestion(
+        path: Operations.GetQuestion.Input.Path,
+        headers: Operations.GetQuestion.Input.Headers = .init()
+    ) async throws -> Operations.GetQuestion.Output {
+        try await getQuestion(Operations.GetQuestion.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Answer Question
+    ///
+    /// Answer what an agent's session is waiting on: its node types the key into the pane. Owners only;
+    /// audited (who, where, which key). 409 once it isn't open, or while the machine's node isn't there to
+    /// type it.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/questions/{question}/answer`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/questions/{question}/answer/post(answerQuestion)`.
+    internal func answerQuestion(
+        path: Operations.AnswerQuestion.Input.Path,
+        headers: Operations.AnswerQuestion.Input.Headers = .init(),
+        body: Operations.AnswerQuestion.Input.Body
+    ) async throws -> Operations.AnswerQuestion.Output {
+        try await answerQuestion(Operations.AnswerQuestion.Input(
             path: path,
             headers: headers,
             body: body
@@ -3175,7 +3332,8 @@ extension APIProtocol {
     }
     /// Get Telemetry
     ///
-    /// The telemetry board: its panels in order, each with a size and a chart, and every panel there is.
+    /// The telemetry board: its panels in order, each with a size and a chart, and every panel there is,
+    /// extensions' among them (`rota/accounts@mac-m4`, MB-276).
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/telemetry`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/telemetry/get(getTelemetry)`.
@@ -3220,6 +3378,26 @@ extension APIProtocol {
         body: Operations.SetLayout.Input.Body
     ) async throws -> Operations.SetLayout.Output {
         try await setLayout(Operations.SetLayout.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Open Terminal
+    ///
+    /// Open a terminal on a machine: an agent's session (read-only until the app sends `keys on`) or a
+    /// shell. Its frames then go on the stream with the id this answers (docs/dev/terminals.md). Owners only,
+    /// after Face ID or Touch ID in the app; audited, never its content. 409 when the machine's node isn't on
+    /// the stream with terminals switched on.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/terminals`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/terminals/post(openTerminal)`.
+    internal func openTerminal(
+        path: Operations.OpenTerminal.Input.Path,
+        headers: Operations.OpenTerminal.Input.Headers = .init(),
+        body: Operations.OpenTerminal.Input.Body
+    ) async throws -> Operations.OpenTerminal.Output {
+        try await openTerminal(Operations.OpenTerminal.Input(
             path: path,
             headers: headers,
             body: body
@@ -3335,6 +3513,42 @@ extension APIProtocol {
         body: Operations.ReadThread.Input.Body? = nil
     ) async throws -> Operations.ReadThread.Output {
         try await readThread(Operations.ReadThread.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// List Timings
+    ///
+    /// The apps' timings, newest first, for the workspace's owners and admins (the latency bench,
+    /// MB-197): one `name`, and `since` a time. Kept 30 days.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/timings`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/timings/get(listTimings)`.
+    internal func listTimings(
+        path: Operations.ListTimings.Input.Path,
+        query: Operations.ListTimings.Input.Query = .init(),
+        headers: Operations.ListTimings.Input.Headers = .init()
+    ) async throws -> Operations.ListTimings.Output {
+        try await listTimings(Operations.ListTimings.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Add Timings
+    ///
+    /// What an app timed: how long you waited for a thread, the first screen, a post to send. Any
+    /// person's app in the workspace sends them; the latency bench reads them back (MB-245).
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/timings`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/timings/post(addTimings)`.
+    internal func addTimings(
+        path: Operations.AddTimings.Input.Path,
+        headers: Operations.AddTimings.Input.Headers = .init(),
+        body: Operations.AddTimings.Input.Body
+    ) async throws -> Operations.AddTimings.Output {
+        try await addTimings(Operations.AddTimings.Input(
             path: path,
             headers: headers,
             body: body

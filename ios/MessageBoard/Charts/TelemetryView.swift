@@ -9,6 +9,7 @@ struct TelemetryView: View {
     @Environment(AppModel.self) private var model
     @State private var days = 7
     @State private var panels: [TelemetryPanel] = []
+    @State private var board: TelemetryBoard?
     @State private var error: String?
     @State private var loading = false
     @State private var width: CGFloat = 0
@@ -50,6 +51,9 @@ struct TelemetryView: View {
                                         }
                                     }
                                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                                    .contextMenu {
+                                        Button("Remove from Board", systemImage: "minus.circle") { Task { await remove(p.panel) } }
+                                    }
                                     .gridCellColumns(span(p))
                             }
                             let left = columns - row.reduce(0) { $0 + span($1) }
@@ -66,6 +70,21 @@ struct TelemetryView: View {
         .lookSky()                                  // the theme's sky, as the iPhone's other screens
         #endif
         .navigationTitle("Telemetry")
+        .toolbar {
+            if let board, !board.addable.isEmpty {
+                ToolbarItem {
+                    Menu {
+                        ForEach(board.addable) { o in
+                            Button { Task { await add(o) } } label: {
+                                Text(o.title)
+                                if let d = o.description { Text(d) }
+                            }
+                        }
+                    } label: { Label("Add Panel", systemImage: "plus") }
+                    .accessibilityIdentifier("add-panel")
+                }
+            }
+        }
         .overlay { if loading && panels.isEmpty { ProgressView() } }
         .refreshable { await load() }
         .task(id: days) { await load() }
@@ -106,6 +125,27 @@ struct TelemetryView: View {
         return out
     }
 
+    /// Puts a panel on the board (an extension's among them), at its own size, at the end.
+    private func add(_ o: TelemetryBoard.Option) async {
+        guard let api = model.api, let board else { return }
+        await save(api, board.current + [TelemetryBoard.Slot(panel: o.panel, size: o.size ?? "medium")])
+    }
+
+    /// Takes a panel off the board.
+    private func remove(_ panel: String) async {
+        guard let api = model.api, let board else { return }
+        await save(api, board.current.filter { $0.panel != panel })
+    }
+
+    private func save(_ api: API, _ layout: [TelemetryBoard.Slot]) async {
+        do {
+            try await api.setTelemetryLayout(layout)
+            await load()
+        } catch {
+            self.error = "Couldn't change the board: \(error.localizedDescription)"
+        }
+    }
+
     /// A ranking (one bar per agent or model) or a table gets room for each row.
     private func height(_ p: TelemetryPanel) -> CGFloat {
         let spec = p.spec
@@ -120,12 +160,50 @@ struct TelemetryView: View {
         loading = true
         defer { loading = false }
         do {
-            panels = try await api.telemetry(days: days)
+            let got = try await api.telemetry(days: days)
+            board = got
+            panels = got.panels
             error = nil
         } catch {
             self.error = "Couldn't load telemetry: \(error.localizedDescription)"
         }
     }
+}
+
+/// The board: its panels with what to draw, every panel there is (extensions' among them,
+/// `rota/accounts@mac-m4`, MB-276), and its saved layout when core sends it.
+struct TelemetryBoard: Decodable {
+    var panels: [TelemetryPanel]
+    var available: [Option]
+    var layout: [Slot]?
+
+    struct Option: Decodable, Hashable, Identifiable {
+        let panel: String
+        let title: String
+        let description: String?
+        let size: String?
+        var id: String { panel }
+    }
+
+    struct Slot: Codable, Hashable {
+        let panel: String
+        let size: String
+    }
+
+    enum CodingKeys: String, CodingKey { case panels, available, layout }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        panels = try c.decode([TelemetryPanel].self, forKey: .panels)
+        available = (try? c.decode([Option].self, forKey: .available)) ?? []
+        layout = try? c.decode([Slot].self, forKey: .layout)
+    }
+
+    /// The layout to change: core's, or (before it sends one) the panels shown.
+    var current: [Slot] { layout ?? panels.map { Slot(panel: $0.panel, size: $0.size) } }
+
+    /// What's there to add: the panels not in the layout yet.
+    var addable: [Option] { available.filter { o in !current.contains { $0.panel == o.panel } } }
 }
 
 /// One panel of the board: which it is, how big, and what to draw.

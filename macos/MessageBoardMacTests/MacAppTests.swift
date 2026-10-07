@@ -1919,6 +1919,79 @@ final class UpkeepTests: XCTestCase {
 
 /// /spawn's folder suggestions: after a machine, its folders, most used first, matched by any
 /// part of the path, shown by their last part or two.
+/// MB-276: an extension's answer drawn natively, its "/" entry, and its telemetry panel.
+final class ExtensionBlocksTests: XCTestCase {
+    private func json(_ s: String) -> JSONValue { try! JSONDecoder().decode(JSONValue.self, from: Data(s.utf8)) }
+
+    func testBlocksParseAndButtonsCountInOrder() {
+        let raw = json(#"""
+        [{"type": "text", "markdown": "**main** is on *work*"},
+         {"type": "chart", "spec": {"version": 1, "type": "bar", "title": "Use"}},
+         {"type": "actions", "buttons": [{"title": "Swap now", "command": "rota.swap", "params": {}}]},
+         {"type": "sparkle", "x": 1},
+         {"type": "actions", "buttons": [{"title": "Keep runs off", "command": "rota.hold", "params": {}, "confirm": "Sure?"},
+                                         {"title": "Put back", "command": "rota.hold", "params": {}}]}]
+        """#)
+        guard case .array(let list) = raw else { return XCTFail() }
+        let blocks = list.compactMap(PostBlock.init)
+        XCTAssertEqual(blocks.count, 4, "a block the app doesn't know is left out")
+        XCTAssertEqual(blocks[0], .text("**main** is on *work*"))
+        XCTAssertEqual(ExtensionPostBody.buttonsBefore(2, in: blocks), 0)
+        XCTAssertEqual(ExtensionPostBody.buttonsBefore(3, in: blocks), 1, "the second actions block's first button is n = 1")
+        guard case .actions(let held) = blocks[3] else { return XCTFail() }
+        XCTAssertEqual(held.first?.confirm, "Sure?")
+    }
+
+    func testAnswerDecodes() throws {
+        let a = try JSONDecoder().decode(ExtensionAnswer.self, from: Data(#"""
+        {"id": "rota", "name": "Rota", "command": "rota.status", "machine": "mac-m4", "asked_by": "james",
+         "status": "failed", "error": "rota isn't running on mac-m4", "problems": [{"block": 2, "why": "no spec"}]}
+        """#.utf8))
+        XCTAssertTrue(a.failed)
+        XCTAssertEqual(a.askedBy, "james")
+        XCTAssertEqual(a.title, "Rota")
+    }
+
+    private func rota() -> BoardCommand {
+        BoardCommand(name: "rota", usage: "/rota <verb>", summary: "Rota", args: [
+            .init(name: "verb", hint: nil, choices: ["usage", "swap"], optional: nil, rest: nil, prefixes: nil, choicesBy: nil),
+            .init(name: "to", hint: "an account", choices: nil, optional: true, rest: nil, prefixes: nil, choicesBy: nil, verbs: ["swap"]),
+            .init(name: "machine", hint: nil, choices: ["mac-m4", "nixos"], optional: true, rest: nil, prefixes: nil, choicesBy: nil)],
+            extensionID: "rota", verbs: [.init(name: "usage", summary: "Each account's use"), .init(name: "swap", summary: "Start runs on another")])
+    }
+
+    func testAVerbsOwnArguments() {
+        let usage = CommandInput.forVerb(rota(), verb: "usage")
+        XCTAssertEqual(usage.args.map(\.name), ["verb", "machine"], "swap's `to` isn't usage's")
+        XCTAssertEqual(usage.usage, "/rota usage [machine]")
+        XCTAssertEqual(usage.summary, "Each account's use")
+        XCTAssertEqual(CommandInput.forVerb(rota(), verb: "swap").args.map(\.name), ["verb", "to", "machine"])
+        guard case .arg(let cmd, let i, _, _) = CommandInput.typing("/rota usage ", commands: [rota()]) else { return XCTFail() }
+        XCTAssertEqual(cmd.args[i].name, "machine")
+    }
+
+    func testTheAppsAddFoldsIntoCoresEntry() {
+        let add = BoardCommand(name: "rota", usage: "/rota add", summary: "Add a Claude account", args: [
+            .init(name: "add", hint: "add", choices: ["add"], optional: nil, rest: nil, prefixes: nil, choicesBy: nil)])
+        let merged = CommandInput.merged([rota()], with: [add])
+        XCTAssertEqual(merged.count, 1, "one /rota")
+        XCTAssertEqual(merged[0].args[0].choices, ["usage", "swap", "add"])
+        XCTAssertEqual(merged[0].verbs?.map(\.name), ["usage", "swap", "add"])
+        let other = BoardCommand(name: "blender", usage: "/blender add", summary: "", args: add.args)
+        XCTAssertEqual(CommandInput.merged([rota()], with: [other]).map(\.name), ["rota", "blender"], "no entry of core's: the app's own")
+    }
+
+    func testBoardAddsWhatIsntThere() throws {
+        let board = try JSONDecoder().decode(TelemetryBoard.self, from: Data(#"""
+        {"days": 7, "panels": [],
+         "available": [{"panel": "tokens", "title": "Tokens"}, {"panel": "rota/accounts@mac-m4", "title": "Claude accounts", "size": "medium"}],
+         "layout": [{"panel": "tokens", "size": "small"}]}
+        """#.utf8))
+        XCTAssertEqual(board.addable.map(\.panel), ["rota/accounts@mac-m4"])
+        XCTAssertEqual(board.current, [TelemetryBoard.Slot(panel: "tokens", size: "small")])
+    }
+}
+
 final class CommandInputTests: XCTestCase {
     let spawn: BoardCommand = {
         let json = """
