@@ -421,14 +421,19 @@ class Relay:
         """Closed: whoever hasn't heard is told (node, apps: the frames to send), and it's recorded."""
         if self.live.pop(t.id, None) is None:
             return
+        # recorded first, in a task of its own: the stream handler closing it (a node's that dropped) can be
+        # cancelled while it tells the apps, and the close would never be recorded (a flaky test showed it)
+        recorded = asyncio.ensure_future(asyncio.to_thread(self._record, t.id, reason, t.up, t.down))
+        recorded.add_done_callback(lambda f: f.cancelled() or f.exception() is None or log.error(
+            "terminal term_%d: recording its close failed: %s", t.id, f.exception()))
         if node:
             await self._to_node(t, node)
         if apps:
             await self._to_apps(t, apps)
         try:
-            await asyncio.to_thread(self._record, t.id, reason, t.up, t.down)
-        except Exception:  # noqa: BLE001 - the record failing mustn't keep a terminal open
-            log.exception("terminal term_%d: recording its close failed", t.id)
+            await asyncio.shield(recorded)
+        except Exception:  # noqa: BLE001 - the record failing mustn't keep a terminal open (logged above)
+            pass
         log.info("terminal term_%d on %s closed: %s", t.id, t.machine, reason)
 
     def _record(self, tid: int, reason: str, up: int, down: int) -> None:
