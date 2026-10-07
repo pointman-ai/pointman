@@ -355,7 +355,9 @@ trusts it in Xcode.
     a software key kept in its Keychain.
 - **Signed terminals** (MB-274, step S4; `Support/TerminalSigning.swift`):
   - **Machine keys:** the app seals only to a machine key whose fingerprint the person confirmed on
-    this device (`MachineTrust`). Approving the machine in Settings › Machines confirms it. Otherwise
+    this device (`MachineTrust`, kept in the Keychain, since agents can write a Mac's UserDefaults).
+    Approving the machine in Settings › Machines confirms it: the fingerprint is worked out here from
+    the key core holds, and must match the one the person compared. Otherwise
     the first open asks: "On studio, run `pointman machine fingerprint`. Trust this key only if it
     shows …". So a core handing out a key of its own can't sit in the middle.
   - **Opens:** after Face ID, the open is signed in the same go with the context Face ID was just

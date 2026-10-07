@@ -288,10 +288,9 @@ final class TerminalTests: XCTestCase {
     /// The app seals only to a machine key the person confirmed here (S4): approved in Settings, or
     /// checked the first time; core can't swap in a key of its own.
     func testOnlyConfirmedMachineKeys() {
-        let defaults = UserDefaults.standard
-        let saved = defaults.object(forKey: MachineTrust.defaultsKey)
-        defer { defaults.set(saved, forKey: MachineTrust.defaultsKey) }
-        defaults.removeObject(forKey: MachineTrust.defaultsKey)
+        let saved = MachineTrust.all()
+        defer { MachineTrust.save(saved) }
+        MachineTrust.forgetAll()
         XCTAssertEqual(MachineTrust.fingerprint(ofKey: Self.pub), "7574-198E-FEE4-9ADE", "vault.py's fingerprint")
         XCTAssertNil(MachineTrust.fingerprint(ofKey: "c2hvcnQ="), "not a 32-byte key")
         XCTAssertFalse(MachineTrust.isTrusted("7574-198E-FEE4-9ADE", for: "studio"))
@@ -299,6 +298,8 @@ final class TerminalTests: XCTestCase {
         XCTAssertTrue(MachineTrust.isTrusted("7574-198E-FEE4-9ADE", for: "studio"), "compared as core compares them")
         XCTAssertFalse(MachineTrust.isTrusted("7574-198E-FEE4-9ADE", for: "nixos"), "per machine")
         XCTAssertFalse(MachineTrust.isTrusted("0000-198E-FEE4-9ADE", for: "studio"))
+        XCTAssertTrue(MachineTrust.same("7574198efee49ade", "7574-198E-FEE4-9ADE"))
+        XCTAssertNil(UserDefaults.standard.object(forKey: "trustedMachineKeys"), "in the Keychain, not where agents can write")
     }
 
     // MARK: - the question card's data

@@ -285,7 +285,8 @@ enum V1Models {
 
     static func machineKey(_ k: BoardV1.MachineKey) -> MachineKey {
         MachineKey(machine: k.machine, status: k.status, fingerprint: k.fingerprint, approvedFingerprint: k.approvedFingerprint,
-                   sentAt: BoardV1.seconds(k.sentAt) ?? 0, approvedAt: BoardV1.seconds(k.approvedAt), approvedBy: k.approvedBy)
+                   sentAt: BoardV1.seconds(k.sentAt) ?? 0, approvedAt: BoardV1.seconds(k.approvedAt), approvedBy: k.approvedBy,
+                   key: k.key)
     }
 
     // MARK: files and notes

@@ -74,8 +74,16 @@ struct MachinesSection: View {
     private func approve(_ m: MachineKey) async {
         guard let api = model.api else { return }
         do {
-            _ = try await api.approveMachine(m.machine, fingerprint: m.fingerprint)
-            MachineTrust.trust(m.fingerprint, for: m.machine)  // the key this device seals terminals to (MB-274)
+            let approved = try await api.approveMachine(m.machine, fingerprint: m.fingerprint)
+            // the key this device seals terminals to (MB-274): its fingerprint worked out here from the key
+            // core holds, never core's text, and only if it's the one the person compared (shipwright, [4204])
+            if let key = approved.key, let fp = MachineTrust.fingerprint(ofKey: key) {
+                if MachineTrust.same(fp, m.fingerprint) {
+                    MachineTrust.trust(fp, for: m.machine)
+                } else {
+                    problem = "Approved, but the key the board holds for \(m.machine) is \(fp), not \(m.fingerprint): this device won't seal terminals to it."
+                }
+            }
         } catch {
             problem = error.localizedDescription
         }

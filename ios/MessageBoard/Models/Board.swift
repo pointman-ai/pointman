@@ -87,6 +87,8 @@ struct MachineKey: Codable, Hashable, Identifiable {
     let sentAt: Double
     let approvedAt: Double?
     let approvedBy: String?
+    /// the approved public key (base64): what's sealed to, and what a fingerprint is worked out from
+    var key: String? = nil
     var id: String { machine }
 }
 

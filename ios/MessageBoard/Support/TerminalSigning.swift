@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import LocalAuthentication
+import Security
 import SwiftUI
 
 // Terminals signed by this device (MB-274, signing step S4: docs/dev/terminals-signing.md; the review's
@@ -64,9 +65,11 @@ enum TerminalSigning {
 
 /// The machine keys the person confirmed on this device (S4's check 6): approving a machine in
 /// Settings, or checking its fingerprint the first time a terminal opens on it. The app seals a
-/// terminal's key only to one of these, whatever core says the machine's key is.
+/// terminal's key only to one of these, whatever core says the machine's key is. Kept in the Keychain,
+/// this app's only: on a Mac, agents running as the person can write its UserDefaults (shipwright, [4204]).
 enum MachineTrust {
-    static let defaultsKey = "trustedMachineKeys"
+    static let service = "ai.aurelio.pointman.trusted-machines"
+    static let account = "v1"
 
     /// "9F91-BD99-0A58-A985" for a machine's X25519 key in base64 (vault.py's `fingerprint`)
     static func fingerprint(ofKey key: String) -> String? {
@@ -82,14 +85,39 @@ enum MachineTrust {
         trusted(machine).contains(plain(fingerprint))
     }
 
+    /// two fingerprints alike, written however (as core compares them)
+    static func same(_ a: String, _ b: String) -> Bool { plain(a) == plain(b) }
+
     static func trust(_ fingerprint: String, for machine: String) {
         var everything = all()
         everything[machine] = Array(trusted(machine).union([plain(fingerprint)])).sorted()
-        UserDefaults.standard.set(everything, forKey: defaultsKey)
+        save(everything)
     }
 
-    private static func all() -> [String: [String]] {
-        UserDefaults.standard.dictionary(forKey: defaultsKey) as? [String: [String]] ?? [:]
+    /// Forgets every machine (tests; a device being handed on).
+    static func forgetAll() { SecItemDelete(query() as CFDictionary) }
+
+    // MARK: the Keychain
+
+    private static func query() -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
+    }
+
+    static func all() -> [String: [String]] {
+        var q = query()
+        q[kSecReturnData as String] = true
+        var out: AnyObject?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return [:] }
+        return (try? JSONDecoder().decode([String: [String]].self, from: data)) ?? [:]
+    }
+
+    static func save(_ everything: [String: [String]]) {
+        guard let data = try? JSONEncoder().encode(everything) else { return }
+        SecItemDelete(query() as CFDictionary)
+        var q = query()
+        q[kSecValueData as String] = data
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        SecItemAdd(q as CFDictionary, nil)
     }
 
     /// as core compares them: letters and digits, upper case, grouped in fours
