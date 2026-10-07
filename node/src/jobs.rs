@@ -12,8 +12,10 @@ use tokio::time::Instant;
 use tracing::{info, warn};
 
 use crate::proto::{Command, Order, VERSION};
+use crate::questions::{is_question_kind, Questions};
 use crate::secrets::{is_secret_kind, Vault};
 use crate::stream::Stream;
+use crate::terminals::{is_terminal_kind, Terminals};
 use crate::wakes::{is_wake_kind, Waker};
 
 /// How many reports a job tries before giving up (a report waits up to 30 s for the stream each
@@ -62,6 +64,10 @@ pub struct Ctx {
     pub vault: Arc<Vault>,
     /// Core waking resident agents (`agent.*`).
     pub waker: Option<Arc<Waker>>,
+    /// Terminals from the apps (`terminal.open`).
+    pub terminals: Option<Arc<Terminals>>,
+    /// Agents' questions answered from the apps (`session.answer`).
+    pub questions: Option<Arc<Questions>>,
 }
 
 /// What a job ended as: PATCHed to core as is.
@@ -82,12 +88,24 @@ pub async fn perform(ctx: &Ctx, cmd: &Command) -> Outcome {
     if is_secret_kind(&cmd.kind) {
         return ctx.vault.run(&ctx.stream, cmd).await;
     }
+    let missing =
+        || Outcome { status: "failed", message: format!("this node doesn't do {} jobs", cmd.kind), result: None };
     if is_wake_kind(&cmd.kind) {
         return match &ctx.waker {
             Some(w) => w.perform(cmd).await,
-            None => {
-                Outcome { status: "failed", message: format!("this node doesn't do {} jobs", cmd.kind), result: None }
-            }
+            None => missing(),
+        };
+    }
+    if is_terminal_kind(&cmd.kind) {
+        return match &ctx.terminals {
+            Some(t) => t.perform(cmd).await,
+            None => missing(),
+        };
+    }
+    if is_question_kind(&cmd.kind) {
+        return match &ctx.questions {
+            Some(q) => q.answer(cmd).await,
+            None => missing(),
         };
     }
     let name = &*ctx.name;
@@ -258,6 +276,8 @@ mod tests {
             stream: Stream::with_wait(Duration::from_millis(50), Default::default()),
             vault: Vault::new(dir.join("k"), "studio".into(), dir),
             waker: None,
+            terminals: None,
+            questions: None,
         }
     }
 

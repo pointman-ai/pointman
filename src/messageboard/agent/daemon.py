@@ -747,6 +747,7 @@ class Agent:
         it for other machines that may now have it. None of them says a value, even in an error."""
         params, sid = req.get("params") or {}, (req.get("params") or {}).get("secret_id")
         try:
+            vault.check_id(sid)  # before any file is read or seal asked for
             if req["kind"] == "secret_read":
                 path = vault.resolve(str(params.get("path", "")), params.get("cwd"))
                 payload, info = vault.read(path, params.get("keys") or None)

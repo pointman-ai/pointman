@@ -28,8 +28,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use mb_herdr::{
-    server, AgentPrompt, AgentStatus, Client, OutputMatch, PaneInfo, PaneRead, PaneWaitForOutput, ReadSource,
-    SessionSnapshot, SocketTarget, TabCreate, WorkspaceCreate,
+    server, AgentPrompt, AgentStatus, Client, OutputMatch, PaneInfo, PaneRead, PaneWaitForOutput, ReadFormat,
+    ReadSource, SessionSnapshot, SocketTarget, TabCreate, WorkspaceCreate,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -824,6 +824,67 @@ impl Sessions {
             state.as_str()
         );
         Ok(json!({"ok": true, "state": state.as_str()}))
+    }
+
+    // ------------------------------------------------------------ for terminals and questions (MB-259)
+
+    /// The pane an open session of the node's runs in, if there is one.
+    pub async fn pane_of(&self, handle: &str, thread: u64) -> Result<Option<String>, String> {
+        let herdr = self.herdr(false).await?;
+        let snap = match herdr.session_snapshot().await {
+            Ok(s) => s,
+            Err(e) => {
+                self.lost(&e).await;
+                return Err(herr(&e));
+            }
+        };
+        Ok(self.find(&snap, handle, thread).map(|f| f.pane.pane_id))
+    }
+
+    /// What a pane shows now, row by row from the top: plain text, or with its colours (`ansi`).
+    pub async fn screen(&self, pane: &str, ansi: bool) -> Result<String, String> {
+        let herdr = self.herdr(false).await?;
+        let mut read = PaneRead::new(pane, ReadSource::Visible);
+        if ansi {
+            read.format = Some(ReadFormat::Ansi);
+            read.strip_ansi = Some(false);
+        }
+        match herdr.pane_read(&read).await {
+            Ok(r) => Ok(r.text),
+            Err(e) => {
+                self.lost(&e).await;
+                Err(herr(&e))
+            }
+        }
+    }
+
+    /// A pane's state now (`missing` once it's gone).
+    pub async fn pane_state(&self, pane: &str) -> State {
+        match self.herdr(false).await {
+            Ok(herdr) => self.current(&herdr, pane).await.1,
+            Err(_) => State::Missing,
+        }
+    }
+
+    /// Bytes as a person's keyboard sends them, into a pane: control keys and escapes included.
+    pub async fn send_raw(&self, pane: &str, text: &str) -> Result<(), String> {
+        let herdr = self.herdr(false).await?;
+        herdr.pane_send_text(pane, text).await.map_err(|e| herr(&e))
+    }
+
+    /// Named keys into a pane (`down`, `enter`).
+    pub async fn send_keys(&self, pane: &str, keys: &[&str]) -> Result<(), String> {
+        let herdr = self.herdr(false).await?;
+        herdr.pane_send_keys(pane, keys).await.map_err(|e| herr(&e))
+    }
+
+    /// A pane's size in cells (columns, rows), from herdr's layout.
+    pub async fn pane_size(&self, pane: &str) -> Option<(u16, u16)> {
+        let herdr = self.herdr(false).await.ok()?;
+        let layout = herdr.call("pane.layout", json!({"pane_id": pane})).await.ok()?;
+        let rect = layout["layout"]["panes"].as_array()?.iter().find(|p| p["pane_id"] == pane)?["rect"].clone();
+        let (w, h) = (rect["width"].as_u64()?, rect["height"].as_u64()?);
+        Some((u16::try_from(w).ok()?, u16::try_from(h).ok()?))
     }
 
     async fn stop(&self, handle: &str, thread: u64) -> Answer {

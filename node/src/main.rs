@@ -11,11 +11,13 @@ mod config;
 mod health;
 mod jobs;
 mod proto;
+mod questions;
 mod relay;
 mod secrets;
 mod sessions;
 mod socket;
 mod stream;
+mod terminals;
 mod wakes;
 
 use std::path::PathBuf;
@@ -228,10 +230,17 @@ enum VaultCmd {
 }
 
 #[derive(Args)]
+#[command(group = clap::ArgGroup::new("what").required(true).multiple(true).args(["folder", "terminals", "questions"]))]
 struct AllowArgs {
     /// The folder to allow (a root: agents may run in it and anywhere inside it)
     #[arg(long)]
-    folder: String,
+    folder: Option<String>,
+    /// The terminals the apps may open here: session, shell, both (session,shell), or off
+    #[arg(long, value_delimiter = ',')]
+    terminals: Option<Vec<String>>,
+    /// Whether agents' questions here go to the apps as cards, and their answers come back: on or off
+    #[arg(long, value_parser = ["on", "off"])]
+    questions: Option<String>,
     /// The allowlist [default: ~/.config/message-board/node-allow.toml]
     #[arg(long)]
     allow_file: Option<PathBuf>,
@@ -298,6 +307,12 @@ struct RunArgs {
     /// How often resident sessions are looked at, in milliseconds
     #[arg(long, default_value_t = 500, hide = true)]
     wake_poll_ms: u64,
+    /// The shell terminals open [default: the person's login shell]
+    #[arg(long, hide = true)]
+    shell: Option<PathBuf>,
+    /// Seconds without a frame before a terminal is closed
+    #[arg(long, default_value_t = terminals::IDLE.as_secs(), hide = true)]
+    terminal_idle_secs: u64,
 }
 
 #[derive(Args)]
@@ -437,10 +452,25 @@ fn main() -> Result<()> {
 
 fn allow(a: AllowArgs) -> Result<()> {
     let file = a.allow_file.map(|p| config::expand(&p)).unwrap_or_else(wakes::default_allow_file);
-    let folders = wakes::allow_folder(&file, &a.folder).map_err(anyhow::Error::msg)?;
-    println!("{} allows resident agents in:", file.display());
-    for f in folders {
-        println!("  {f}");
+    if let Some(folder) = &a.folder {
+        let folders = wakes::allow_folder(&file, folder).map_err(anyhow::Error::msg)?;
+        println!("{} allows resident agents in:", file.display());
+        for f in folders {
+            println!("  {f}");
+        }
+    }
+    if let Some(kinds) = &a.terminals {
+        let on = wakes::allow_terminals(&file, kinds).map_err(anyhow::Error::msg)?;
+        if on.is_empty() {
+            println!("{} allows no terminals from the apps", file.display());
+        } else {
+            println!("{} allows terminals from the apps: {}", file.display(), on.join(", "));
+        }
+    }
+    if let Some(q) = &a.questions {
+        let on = wakes::allow_questions(&file, q == "on").map_err(anyhow::Error::msg)?;
+        let how = if on { "sends agents' questions to the apps as cards" } else { "keeps agents' questions here" };
+        println!("{} {how}", file.display());
     }
     Ok(())
 }
@@ -487,9 +517,10 @@ async fn run(a: RunArgs) -> Result<()> {
     let machine = link.machine.clone();
     let machine_name = link.machine.clone();
     let connection = tokio::spawn(stream.clone().run(link, cmd_tx, shutdown));
+    let allow_file = a.allow_file.map(|p| config::expand(&p)).unwrap_or_else(wakes::default_allow_file);
     let waker = wakes::Waker::new(
         wakes::Options {
-            allow_file: a.allow_file.map(|p| config::expand(&p)).unwrap_or_else(wakes::default_allow_file),
+            allow_file: allow_file.clone(),
             claude: a.claude_bin.map(|p| config::expand(&p)),
             board: {
                 let mut b = wakes::Board::default_sources();
@@ -510,7 +541,31 @@ async fn run(a: RunArgs) -> Result<()> {
         stream.clone(),
     );
     tokio::spawn(waker.clone().monitor());
-    let ctx = jobs::Ctx { name: cfg.name.into(), stream: stream.clone(), vault: vault.clone(), waker: Some(waker) };
+    let terminals = terminals::Terminals::new(
+        terminals::Options {
+            allow_file: allow_file.clone(),
+            machine: machine_name.clone(),
+            state_dir: socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home),
+            shell: a.shell.map(|p| config::expand(&p)),
+            idle: Duration::from_secs(a.terminal_idle_secs.max(1)),
+            max_life: terminals::MAX_LIFE,
+        },
+        stream.clone(),
+        sessions.clone(),
+        vault.clone(),
+    );
+    terminals.start();
+    let questions =
+        questions::Questions::new(stream.clone(), sessions.clone(), allow_file.clone(), Duration::from_millis(700));
+    tokio::spawn(questions.clone().watch());
+    let ctx = jobs::Ctx {
+        name: cfg.name.into(),
+        stream: stream.clone(),
+        vault: vault.clone(),
+        waker: Some(waker),
+        terminals: Some(terminals),
+        questions: Some(questions),
+    };
     tokio::spawn(jobs::run(ctx, cmd_rx));
     if takes_secrets {
         vault.announce(stream.clone());

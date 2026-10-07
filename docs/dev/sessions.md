@@ -85,6 +85,13 @@ throwaway agent (`@restest`), its board tools reaching the local core through th
 - Found and fixed on the way: the session's relay must be given the node's socket by name (it had
   reached another node's), and posts must be pointed out, not pasted (above).
 
+## Questions and terminals from the apps (MB-259)
+
+A resident session that's `blocked` on a Claude Code dialog (a permission prompt, a question) becomes
+a card in its thread, answered with a tap, which the node chooses on screen. The apps can also watch a
+session (read-only until "Take the keys") or open a shell on the machine. The interface is in
+docs/dev/terminals.md, and the node's side in node/README.md.
+
 ## Next: core wakes resident agents (PRD step 2)
 
 Agreed with shipwright (thread 1809 [1863], [1865]): core keeps the agent registry

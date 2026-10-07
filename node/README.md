@@ -311,6 +311,86 @@ The node's half of PRD step 2 (docs/dev/sessions.md, "Next: core wakes resident 
   argv, env, a prompt or a token.
 - A command meant for another machine (`machine` set and not this one) is refused.
 
+### Terminals and agents' questions from the apps (MB-259): `terminal.open`, `session.answer`
+
+Core's half and the whole interface are in docs/dev/terminals.md. The node's half (`terminals.rs`,
+`questions.rs`) runs while it takes these kinds (`--with-terminals` on `packaging/install-macos.sh`, or
+on `packaging/install-linux.sh`, which runs it as a systemd user service).
+
+- **Off unless this machine says so.** `terminal.open` is refused unless `node-allow.toml` lists the
+  kind: `terminals = ["session", "shell"]` (or one of them). Questions likewise need `questions =
+  true`. `mb-node allow --terminals session,shell --questions on` sets both, and `--terminals off
+  --questions off` takes them away; the file's other settings stay either way. It's read for every
+  open, question and answer.
+- **The key.** `sealed_key` is a fresh 32-byte key sealed to this machine's vault key in a domain of
+  its own (mb-vault's `seal_terminal_key`): v1's layout (92 bytes), HKDF info `pointman terminal v1`,
+  and `"{machine}\n{kind}"` as associated data. So no vault job opens or reseals it (shipwright's
+  review, B1; vault jobs refuse secret ids below 1 too), and a key sealed for another machine's name
+  or another kind doesn't open. A key that has opened a terminal here before is refused: their
+  SHA-256s are kept (`<socket dir>/terminal-keys`, owner-only, the latest 10,000, rewritten whole and
+  renamed into place). So a core that replays an old open and its frames can't type them into a new
+  shell.
+  - Known answer, for the apps: machine key 32 × `0x01`, ephemeral key 32 × `0x02`, nonce 12 × `0x03`,
+    terminal key 32 × `0x09`, for a session on nixos, seals to
+    `zo060cy2M+x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVkDAwMDAwMDAwMDAwNmPdCnwW2bxM/t23gra9WkdyRO3OwH1FHEg6mtqlHvMoNpP35lyAIK+zuid/mqV8w=`.
+- **Frames:** `{"t": "term", "id", "seq", "data"}`. `data` is base64 of ChaCha20-Poly1305 (no
+  associated data) and its tag. The nonce is a big-endian u32 direction (0 app → node, 1 node →
+  app) and the big-endian u64 seq. Each side counts from 0, one by one. An app's frame with any other
+  seq, or one that doesn't open, closes the terminal. An empty one says the app's still there. At
+  most 32 KiB in a frame out, 64 KiB in.
+  - Known answer, for the apps: under a key of 32 bytes of 9, the app's frame 5 holding `ls -la\r` is
+    `IyoYiro8KQvvsor3Pz6BdOFsIi7uBGo=`.
+- **Control** (`term_ctl`): `resize {cols, rows}`, `keys {on}` and `close {reason}` come in;
+  `opened {cols, rows}` and `closed {reason}` go out.
+- **A shell:** a PTY (`/dev/ptmx` and its slave, both opened close-on-exec) with the person's login
+  shell (their account's, from `getpwuid_r`, else `$SHELL`) as a login shell, in its own session, in
+  `folder` (home when there's none; it must exist). Its environment is its own: HOME, USER and
+  LOGNAME (the account's), SHELL, a PATH with `~/.local/bin` and Homebrew's, TERM (`xterm-256color`),
+  LANG and TMPDIR. None of the node's. Keys go in from the start when core says `keys` (it does for a
+  shell). A resize sets the PTY's size, so the shell hears SIGWINCH. Input the shell isn't reading
+  closes it rather than drop half a paste. Closing hangs up its whole session, every job it started
+  included (each process's `getsid`, since a Mac's `pkill` can't): SIGHUP, then SIGKILL after 2 s.
+- **A session:** an agent's resident pane, found by handle and thread. With no thread, it's the
+  agent's newest session here. herdr 0.9 has no raw output, so the node reads the pane's screen with
+  its colours every 120 ms. It sends the whole screen first (cursor hidden: the agent draws its own),
+  then only the rows that changed. `opened` carries the pane's own size. It's read-only: what the app
+  types is dropped until `keys {on}`, then goes in as the keyboard sent it (`pane.send_text`, control
+  keys and escapes included; a character split across frames waits for its other half). Typing into
+  a session is as much as a shell (Claude Code runs `!command`), so before each keystroke the node
+  checks the agent's still there: once it's gone, the pane is a shell, and the terminal closes.
+- **Its job lasts as long as the terminal.** Core takes `terminal.open`'s end as the terminal
+  closing, so the node reports it done only when it closes ("shell on <folder> closed after N s:
+  <reason>", with bytes each way), or failed with why it couldn't open. Cancelling the job closes it.
+- **Closing:** after 15 minutes without an app frame that opens (`closed {reason: "idle"}`; output,
+  and anything core makes up, don't count, so apps send an empty frame every 5 minutes while it's on
+  screen), after 8 hours whatever happens, when the stream drops (core never sends the open again, so
+  nothing would carry its frames), on `close` from the app or core, or when its shell or session
+  ends. At most 8 are open, ids reserved before anything's awaited, so neither a ninth nor a second
+  open of one id slips in.
+  While over 4 MiB waits to go to core, output is held back, so a shell printing fast slows down
+  instead of filling memory.
+- **Questions:** while the node takes `session.answer` and its allowlist says `questions = true`, it
+  looks at its resident sessions every 700 ms. One that herdr says is `blocked` has its screen read for a Claude Code dialog: the menu
+  (the chosen option marked `❯`, the rest lined up under it, numbered or not, wrapped lines
+  joined) and the text above it, up to a rule (at most 20 lines). Once it reads the same twice it's
+  sent: `POST /v1/node/questions` `{handle, thread, pane, kind, text, options: [{key, label}]}`.
+  `kind` is `permission` for "Do you want to…", else `question`, and keys are the options' places
+  ("1", "2", …).
+  - A screen without a menu, or the trust question at start (the waker's), isn't sent. Options that
+    stop it asking again ("don't ask again", "allow all") are left off the card and never answered.
+  - "The same question" is the whole dialog (from its rule, every option in full), by its hash, not
+    the card's shortened text.
+  - When the pane stops asking, or asks something else, the node sends `PATCH
+    /v1/node/questions/{id}` `{state: "gone"}` (not for one it answered). A refused send is tried
+    again after 5 minutes, and a failed one after 30 s.
+- **`session.answer`** `{question, handle, thread, pane, key}` is typed only while the allowlist says
+  `questions = true`, for a question this node sent and still has open, for that pane, with a key
+  among its card's options, while the pane is still blocked on the same question. The question is
+  taken before anything's awaited, so of two answers at once only one is typed. It moves the choice with arrow keys from the one chosen on screen,
+  then presses Enter. Otherwise it fails with why, nothing is typed, and core opens the card again.
+- **Logs** say which terminal, its kind, target, size and bytes each way, and which question and
+  option. Never what's typed or shown, a question's words, or a key.
+
 ### `mb-node mcp`: one Claude Code session's MCP server
 
 ```sh
@@ -344,9 +424,10 @@ answer to stdout. Headers: `authorization: Bearer $MB_TOKEN`, `x-mb-session: $MB
 
 Tells the running node, through its socket, what it takes from now on (`--kinds ""` for nothing).
 
-### `mb-node allow --folder <path> [--allow-file PATH]`
+### `mb-node allow [--folder <path>] [--terminals session,shell|off] [--allow-file PATH]`
 
-Adds a root to this node's allowlist (above) and prints the folders now allowed.
+Adds a root to this node's allowlist (above) and prints the folders now allowed; or sets which
+terminals the apps may open here. The file's other settings stay.
 
 ### `mb-node session-exec <file>` (hidden)
 
@@ -361,8 +442,8 @@ from launch to its answer to `initialize`.
 
 ## Testing
 
-- `cargo test`: 75 unit tests, 5 for the command line and 17 end-to-end tests. The live session
-  tests are ignored by default (they start a herdr server; see below).
+- `cargo test`: 91 unit tests, 5 for the command line, 17 end-to-end tests and 5 for terminals. The
+  live session tests are ignored by default (they start a herdr server; see below).
   - Unit: frames, header filtering, reply matching out of order, calls failing with a dropped stream
     or waiting for one, frame limit, backoff, offer changes, config precedence, socket permissions,
     relay answers and the relay's cache, report bodies, the key file. For sessions: handles, labels
@@ -393,6 +474,20 @@ from launch to its answer to `initialize`.
     - `mcp` end to end (initialize, notifications, errors, version header), with no node, across a
       node restart, and **from the cache** (no node; node up but core away);
     - a clean stop, and no token in the log.
+  - Terminals and questions (`tests/terminals.rs`): the real binary, a mock core, and for sessions a
+    stand-in herdr on a socket of its own (`XDG_CONFIG_HOME` in a scratch folder, so never a herdr
+    anyone uses). Shells are `/bin/sh` (`--shell`) in a scratch folder.
+    - A shell: keys in and output back, its folder and its clean environment, a frame again, one
+      under another key and one from a stale seq all dropped, a resize the shell sees, a close from
+      the app, the shell's own exit (its code in the reason), and nothing typed or shown in the log.
+    - Refused: a kind the allowlist doesn't list (the app hears why), a key used before, a key
+      sealed to another machine, a session with no agent there.
+    - Closed when idle (`--terminal-idle-secs`), when the job's cancelled, and when the stream drops.
+    - A question read off a blocked pane and sent once, answers that aren't options or for another
+      question refused, a tap typed as arrows and Enter, no answer twice, no `gone` for an answered
+      one, and `gone` for one answered in herdr instead.
+    - A session watched: the pane's size, the whole screen then only a changed row, keys dropped
+      until `keys on`, then typed as they came, and closed when the session ends.
 
   Every test relay gets its own `MB_CACHE`, so tests never touch the cache `mb mcp` uses.
 - `scripts/e2e_local_core.py`: against a **real local core** (`scripts/local_core.py`: a fresh data

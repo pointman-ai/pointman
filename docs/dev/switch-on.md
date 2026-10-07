@@ -25,16 +25,28 @@ launchctl kickstart -k gui/$(id -u)/ai.aurelio.messageboard.agent
 
 ## 2. The Rust node as a service on the Mac
 
-Replaces the copy running from boardsmith's session (stop that one first: it's the `mb-node run
---name mac-rust` process). From a checkout of main:
+Not running on the Mac as of 7 October (`pointman nodes` lists no stream node). From a checkout of
+main (it builds the node, so `cargo` must be on PATH):
 
 ```sh
 node/packaging/install-macos.sh              # node_ping and the vault's jobs
 # or, ready for resident agents (step 4): also core's wakes, with an allowlist of this Mac's wake.toml folders
 node/packaging/install-macos.sh --with-wakes
+# and the apps' terminals and agents' questions as cards (MB-259): sessions and shells allowed here
+node/packaging/install-macos.sh --with-wakes --with-terminals
 ```
 
-- Log: `~/Library/Logs/message-board-node.log`. Check it: `mb nodes`.
+- Log: `~/Library/Logs/message-board-node.log`. Check it: `pointman nodes` shows a `stream` node on
+  this machine with the kinds it takes.
+- Terminals and agents' questions are this machine's call: `--with-terminals` writes `terminals =
+  ["session", "shell"]` and `questions = true` into the allowlist. `~/.local/bin/mb-node allow
+  --terminals off --questions off` (or `--terminals shell`, `session`) changes it at once, with no
+  restart.
+- **On Linux** (nixos): `node/packaging/install-linux.sh`, with the same flags, makes it a systemd user
+  service (`pointman-rust-node`) running core's build, which `pointman node update` puts at
+  `~/.local/bin/pointman-node` (`--build` builds the checkout instead). For a shell from the apps
+  alone: `node/packaging/install-linux.sh --with-terminals node_ping`. Log: `journalctl --user -u
+  pointman-rust-node -f`. Undo: `--uninstall`.
 - Undo: `node/packaging/install-macos.sh --uninstall`; the Python node takes every job back at once.
 - The allowlist is `~/.config/message-board/node-allow.toml`: the folders agents may run in, the
   clients, and (optionally) `permission_mode` and `allowed_tools`, which only this file sets.

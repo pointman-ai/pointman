@@ -38,6 +38,36 @@ def test_sealed_for_one_machine_and_one_secret(tmp_path):
         vault.unseal(sealed, vault.load_key(tmp_path / "other"), 7)   # nor another machine's
 
 
+def test_no_secret_is_zero_or_below_and_a_terminals_key_never_opens_as_one(tmp_path):
+    """shipwright's review of terminals, B1: a terminal's key is sealed in a domain of its own
+    (`pointman terminal v1`, the machine and kind as associated data), so no vault job opens or
+    reseals one, and ids below 1 are refused before anything is read or sealed."""
+    import base64
+
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+    from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+    key = vault.load_key(tmp_path / "k")
+    for sid in (0, -1, True, "1", None):
+        with pytest.raises(vault.SecretError, match="isn't a secret's id"):
+            vault.seal(b"x", vault.public_key(key), sid)
+        with pytest.raises(vault.SecretError, match="isn't a secret's id"):
+            vault.unseal(vault.seal(b"x", vault.public_key(key), 1), key, sid)
+    theirs = base64.b64decode(vault.public_key(key))
+    eph = X25519PrivateKey.generate()
+    mine = eph.public_key().public_bytes_raw()
+    box = HKDF(algorithm=hashes.SHA256(), length=32, salt=mine + theirs, info=b"pointman terminal v1") \
+        .derive(eph.exchange(X25519PublicKey.from_public_bytes(theirs)))
+    nonce = os.urandom(12)
+    sealed = ChaCha20Poly1305(box).encrypt(nonce, b"k" * 32, b"studio\nshell")
+    terminal = base64.b64encode(mine + nonce + sealed).decode()
+    for sid in (1, 2, 7):
+        with pytest.raises(vault.SecretError):
+            vault.unseal(terminal, key, sid)
+
+
 def test_sealed_as_age_for_machines_that_open_it(tmp_path):
     import base64
 

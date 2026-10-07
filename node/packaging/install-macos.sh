@@ -1,10 +1,14 @@
 #!/bin/sh
 # Install the Rust node as a launchd service for this user, beside the Python node (docs/dev/stream.md).
-#   node/packaging/install-macos.sh [--with-wakes] [kinds]   install or update, then (re)start it
+#   node/packaging/install-macos.sh [--with-wakes] [--with-terminals] [kinds]   install or update, then (re)start it
 #   node/packaging/install-macos.sh --uninstall              stop it and remove the service (the binary stays)
 # --with-wakes: it also takes core's wakes for resident agents (agent.wake/prompt/stop, docs/dev/sessions.md),
 # and its allowlist gets each folder in this machine's wake.toml (nothing else: add more with
 # `mb-node allow --folder <path>`). Core only wakes agents the registry marks resident.
+# --with-terminals: it also takes the apps' terminals and agents' questions (terminal.open, session.answer;
+# MB-259), and its allowlist switches on both kinds of terminal (session, shell) and agents' questions.
+# Undo them with `mb-node allow --terminals off --questions off`: the node then refuses every terminal and
+# answer, whatever core sends.
 # kinds default to the jobs it has taken over so far. While it runs, the Python node on this machine
 # isn't given those kinds; stop it and they go back to the Python node at once.
 set -eu
@@ -22,9 +26,17 @@ if [ "${1:-}" = "--uninstall" ]; then
 fi
 
 WAKES=no
-if [ "${1:-}" = "--with-wakes" ]; then WAKES=yes; shift; fi
+TERMINALS=no
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --with-wakes) WAKES=yes; shift ;;
+        --with-terminals) TERMINALS=yes; shift ;;
+        *) break ;;
+    esac
+done
 KINDS=${1:-node_ping,secret_read,secret_save,secret_reseal}
 if [ "$WAKES" = yes ]; then KINDS="$KINDS,agent.wake,agent.prompt,agent.stop"; fi
+if [ "$TERMINALS" = yes ]; then KINDS="$KINDS,terminal.open,session.answer"; fi
 cargo build --release --manifest-path "$HERE/Cargo.toml"
 mkdir -p "$HOME/.local/bin" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 # a new file, then a rename: a running node keeps its old binary until it restarts. The binary is
@@ -42,6 +54,10 @@ for a in (tomllib.loads(p.read_text()).get("agents", []) if p.exists() else []):
     if d.is_dir():
         print(d)
 PY
+fi
+
+if [ "$TERMINALS" = yes ]; then
+    "$BIN" allow --terminals session,shell --questions on
 fi
 
 cat > "$PLIST" <<PLIST

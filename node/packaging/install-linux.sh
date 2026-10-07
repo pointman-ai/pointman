@@ -1,0 +1,113 @@
+#!/bin/sh
+# Run the Rust node as a systemd user service on Linux, beside the Python node (docs/dev/stream.md), as
+# install-macos.sh does on a Mac.
+#   node/packaging/install-linux.sh [--with-wakes] [--with-terminals] [--build] [--print] [kinds]   install or update, then (re)start it
+#   node/packaging/install-linux.sh --uninstall              stop it and remove the unit (the binary stays)
+# The binary is core's build for this machine, which `pointman node update` puts at ~/.local/bin/pointman-node
+# (static, so NixOS runs it as it is). --build builds this checkout with cargo instead (on NixOS:
+# nix-shell -p cargo rustc gcc --run "node/packaging/install-linux.sh --build …") and puts it there.
+# --with-wakes: it also takes core's wakes for resident agents (agent.wake/prompt/stop, docs/dev/sessions.md),
+# and its allowlist gets each folder in this machine's wake.toml.
+# --with-terminals: it also takes the apps' terminals and agents' questions (terminal.open, session.answer;
+# MB-259), and its allowlist switches on both kinds of terminal (session, shell) and agents' questions.
+# Undo them with `pointman-node allow --terminals off --questions off`: the node then refuses every terminal and
+# answer, whatever core sends.
+# --print: only print the unit it would write.
+# kinds default to the jobs it has taken over so far. While it runs, the Python node on this machine
+# isn't given those kinds; stop it and they go back to the Python node at once.
+set -eu
+UNIT=pointman-rust-node
+UNIT_FILE="$HOME/.config/systemd/user/$UNIT.service"
+BIN="$HOME/.local/bin/pointman-node"
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+
+if [ "${1:-}" = "--uninstall" ]; then
+    systemctl --user disable --now "$UNIT" 2>/dev/null || true
+    rm -f "$UNIT_FILE"
+    systemctl --user daemon-reload
+    echo "stopped and removed $UNIT ($BIN is left in place)"
+    exit 0
+fi
+
+WAKES=no
+TERMINALS=no
+BUILD=no
+PRINT=no
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --with-wakes) WAKES=yes; shift ;;
+        --with-terminals) TERMINALS=yes; shift ;;
+        --build) BUILD=yes; shift ;;
+        --print) PRINT=yes; shift ;;
+        *) break ;;
+    esac
+done
+KINDS=${1:-node_ping,secret_read,secret_save,secret_reseal}
+if [ "$WAKES" = yes ]; then KINDS="$KINDS,agent.wake,agent.prompt,agent.stop"; fi
+if [ "$TERMINALS" = yes ]; then KINDS="$KINDS,terminal.open,session.answer"; fi
+NAME="$(hostname -s 2>/dev/null || uname -n)-rust"
+
+# systemd's own PATH is bare: this one has the node's commands, and NixOS's profiles before the usual places
+unit() {
+    cat <<UNITFILE
+[Unit]
+Description=Pointman node (Rust): one stream to core, terminals from the apps, resident sessions
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/pointman-node run --name $NAME --kinds $KINDS
+Environment=MB_NODE_LOG=info
+Environment=PATH=%h/.local/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin:/usr/local/bin:/usr/bin:/bin
+Restart=always
+RestartSec=5
+# only the node: a herdr it started (resident sessions) outlives a restart, as it does on a Mac
+KillMode=process
+
+[Install]
+WantedBy=default.target
+UNITFILE
+}
+
+if [ "$PRINT" = yes ]; then
+    unit
+    exit 0
+fi
+
+mkdir -p "$HOME/.local/bin" "$(dirname "$UNIT_FILE")"
+if [ "$BUILD" = yes ]; then
+    cargo build --release --manifest-path "$HERE/Cargo.toml"
+    # a new file, then a rename: a running node keeps its old binary until it restarts
+    cp "$HERE/target/release/pointman" "$BIN.new" && mv -f "$BIN.new" "$BIN"
+elif [ ! -x "$BIN" ]; then
+    echo "no $BIN: run \`pointman node update\` (core's build), or this with --build" >&2
+    exit 1
+fi
+
+if [ "$WAKES" = yes ]; then
+    # the node's allowlist: the folders this machine's agents already run in (wake.toml), nothing more
+    if command -v python3 >/dev/null 2>&1; then
+        python3 - "$HOME/.config/message-board/wake.toml" <<'PY' | while IFS= read -r dir; do "$BIN" allow --folder "$dir"; done
+import sys, tomllib
+from pathlib import Path
+p = Path(sys.argv[1])
+for a in (tomllib.loads(p.read_text()).get("agents", []) if p.exists() else []):
+    d = Path(a["dir"]).expanduser()
+    if d.is_dir():
+        print(d)
+PY
+    else
+        echo "no python3 to read wake.toml: add folders with \`$BIN allow --folder <path>\`" >&2
+    fi
+fi
+if [ "$TERMINALS" = yes ]; then
+    "$BIN" allow --terminals session,shell --questions on
+fi
+
+unit > "$UNIT_FILE"
+systemctl --user daemon-reload
+systemctl --user enable "$UNIT"
+systemctl --user restart "$UNIT"
+echo "running $UNIT: $BIN, taking $KINDS; log: journalctl --user -u $UNIT -f"
+if [ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null)" != yes ]; then
+    echo "note: lingering is off, so it stops when you log out (NixOS: users.users.$USER.linger = true)" >&2
+fi
