@@ -87,11 +87,11 @@ def remove_avatar(request: Request, p=Depends(person), c: sqlite3.Connection = D
 def register_push(body: PushDevice, request: Request, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
     """This phone's APNs token, so core can notify you (mentions, DMs, decisions). Sending it again
     is the same as once."""
-    c.execute("""INSERT INTO push_devices (token, device_name, environment, member_id, created_at)
-                 VALUES (?, ?, ?, ?, ?)
+    c.execute("""INSERT INTO push_devices (token, device_name, environment, member_id, created_at, topic)
+                 VALUES (?, ?, ?, ?, ?, ?)
                  ON CONFLICT(token) DO UPDATE SET device_name = excluded.device_name,
-                 environment = excluded.environment, member_id = excluded.member_id""",
-              (body.token, body.device_name or p.name, body.environment, p.member_id, core_db.now()))
+                 environment = excluded.environment, member_id = excluded.member_id, topic = excluded.topic""",
+              (body.token, body.device_name or p.name, body.environment, p.member_id, core_db.now(), body.topic))
     return PushRegistered(enabled=bool(request.app.state.ctx.notifier.enabled))
 
 

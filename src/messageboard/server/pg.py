@@ -854,7 +854,8 @@ CREATE TABLE IF NOT EXISTS push_devices (
     device_name text,
     environment text NOT NULL DEFAULT 'development',
     created_at double precision NOT NULL,
-    member_id bigint REFERENCES members(id)
+    member_id bigint REFERENCES members(id),
+    topic text
 );
 CREATE TABLE IF NOT EXISTS search_outbox (
     message_id bigint PRIMARY KEY,
@@ -1079,6 +1080,7 @@ ALTER TABLE requests ADD COLUMN IF NOT EXISTS workspace_id bigint NOT NULL DEFAU
 ALTER TABLE requests ADD COLUMN IF NOT EXISTS parent_id bigint;
 CREATE INDEX IF NOT EXISTS requests_parent ON requests (parent_id);
 ALTER TABLE extension_releases ADD COLUMN IF NOT EXISTS platform text NOT NULL DEFAULT '';
+ALTER TABLE push_devices ADD COLUMN IF NOT EXISTS topic text;   -- the app id it registered from (MB-119)
 ALTER TABLE extension_releases DROP CONSTRAINT IF EXISTS extension_releases_workspace_id_ext_version_key;
 CREATE UNIQUE INDEX IF NOT EXISTS extension_releases_one
     ON extension_releases (workspace_id, ext, version, platform);

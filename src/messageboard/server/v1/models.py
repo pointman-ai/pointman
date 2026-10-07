@@ -984,6 +984,9 @@ class PushDevice(BaseModel):
     token: str = Field(min_length=8, max_length=400, description="the APNs device token")
     device_name: str | None = Field(None, max_length=100)
     environment: str = Field("production", pattern="^(production|development)$")
+    topic: str | None = Field(None, max_length=100, pattern=r"^[A-Za-z0-9.\-]+$", examples=["ai.pointman.ios"],
+                              description="the app's bundle id, which its pushes go to (MB-119: the app moved from "
+                                          "ai.aurelio.dailies to ai.pointman.ios); one core doesn't know goes to its own")
 
 
 class PushRegistered(BaseModel):

@@ -4,6 +4,9 @@
     MB_APNS_KEY_ID    the key's 10-character id
     MB_APNS_TEAM_ID   your team id
     MB_APNS_TOPIC     the app's bundle id (default ai.aurelio.dailies)
+    MB_APNS_TOPICS    other bundle ids a phone may register with, comma-separated (default
+                      ai.pointman.ios): each device's pushes go to the id it registered with (MB-119:
+                      the app moved from ai.aurelio.dailies to ai.pointman.ios, and both get them)
 
 APNs needs a paid Apple Developer account. Without one the app still refreshes
 in the background and shows local notifications for new items.
@@ -19,9 +22,10 @@ from ..env import env
 
 class Notifier:
     def __init__(self, key: str | None = None, key_id: str | None = None, team_id: str | None = None,
-                 topic: str = "ai.aurelio.dailies"):
+                 topic: str = "ai.aurelio.dailies", topics: tuple[str, ...] = ("ai.pointman.ios",)):
         self.key = Path(key).read_text(encoding="utf-8") if key and Path(key).exists() else None
         self.key_id, self.team_id, self.topic = key_id, team_id, topic
+        self.topics = {topic, *topics}
         self.enabled = bool(self.key and key_id and team_id)
         self._jwt: tuple[float, str] | None = None
         self._lock = threading.Lock()
@@ -49,17 +53,17 @@ class Notifier:
 
         conn = conn_factory()
         try:
-            devices = conn.execute("SELECT token, environment FROM push_devices"
+            devices = conn.execute("SELECT token, environment, topic FROM push_devices"
                                    + (" WHERE member_id = ?" if member_id is not None else ""),
                                    (member_id,) if member_id is not None else ()).fetchall()
             payload = json.dumps({"aps": {"alert": {"title": title, "body": body}, "sound": "default",
                                           "thread-id": "board"}, **data})
-            headers = {"authorization": f"bearer {self._token()}", "apns-topic": self.topic,
-                       "apns-push-type": "alert"}
+            auth = f"bearer {self._token()}"
             with httpx.Client(http2=True, timeout=10) as client:
                 for d in devices:
                     host = ("api.push.apple.com" if d["environment"] == "production"
                             else "api.sandbox.push.apple.com")
+                    headers = {"authorization": auth, "apns-topic": self.topic_for(d["topic"]), "apns-push-type": "alert"}
                     try:
                         r = client.post(f"https://{host}/3/device/{d['token']}", content=payload, headers=headers)
                     except httpx.HTTPError:
@@ -70,10 +74,16 @@ class Notifier:
             conn.close()
 
 
+    def topic_for(self, registered: str | None) -> str:
+        """The app id a device's pushes go to: the one it registered with, if core knows it."""
+        return registered if registered in self.topics else self.topic
+
+
 def from_env() -> Notifier:
     return Notifier(
         key=env("APNS_KEY"),
         key_id=env("APNS_KEY_ID"),
         team_id=env("APNS_TEAM_ID"),
         topic=env("APNS_TOPIC", "ai.aurelio.dailies"),
+        topics=tuple(t.strip() for t in env("APNS_TOPICS", "ai.pointman.ios").split(",") if t.strip()),
     )
