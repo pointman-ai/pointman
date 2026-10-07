@@ -634,8 +634,8 @@ async fn run(a: RunArgs) -> Result<()> {
         waker.runs.set_hooks(x.clone());
         x
     });
-    if a.reports {
-        reports::Reports {
+    if a.reports || extensions.is_some() {
+        let reports = reports::Reports {
             stream: stream.clone(),
             machine: machine_name.clone(),
             claude_json: config::home().join(".claude.json"),
@@ -646,8 +646,12 @@ async fn run(a: RunArgs) -> Result<()> {
                 let status: reports::Status = std::sync::Arc::new(move || x.status());
                 status
             }),
+        };
+        if a.reports {
+            reports.start();
+        } else {
+            reports.start_heartbeat(); // only the extensions' status: the Python node reports the rest
         }
-        .start();
     }
     let nonces = std::sync::Arc::new(signed::Nonces::default());
     let terminals = terminals::Terminals::new(

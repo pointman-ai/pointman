@@ -242,6 +242,13 @@ impl Extensions {
             }
         }
         out.retain(|e| crate::behaviors::valid_id(e) && e != "resolve");
+        // beside the Python node, only what agent.toml's `moved` gives this one (config.py's `moved`):
+        // the rest it still runs, and two processes mustn't share one extension's state
+        if let Some(moved) = self.agent_toml().get("moved").and_then(|m| m.as_array()).cloned() {
+            let moved: Vec<String> = moved.iter().filter_map(|x| x.as_str().map(str::to_string)).collect();
+            let all = moved.iter().any(|m| m == "extensions");
+            out.retain(|e| moved.contains(e) || (all && e != "dailies"));
+        }
         out
     }
 
@@ -1295,6 +1302,11 @@ for line in sys.stdin:
             stream,
             vault,
         );
+        // beside the Python node, only what `moved` gives this one
+        std::fs::write(dir.join("agent.toml"), "extensions = [\"demo\"]\nmoved = [\"dailies\", \"rota\"]\n").unwrap();
+        assert!(x.wanted().is_empty());
+        std::fs::write(dir.join("agent.toml"), "extensions = [\"demo\"]\nmoved = [\"extensions\"]\n").unwrap();
+        assert_eq!(x.wanted(), ["demo"]);
         assert_eq!(x.follow().await, ["started demo 0.1.0"]);
         let host = x.hosts.lock().unwrap().get("demo").cloned().unwrap();
         assert!(host.started(Duration::from_secs(10)).await, "{:?}", host.error());

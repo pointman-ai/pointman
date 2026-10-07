@@ -1,6 +1,6 @@
 #!/bin/sh
 # Install the Rust node as a launchd service for this user, beside the Python node (docs/dev/stream.md).
-#   node/packaging/install-macos.sh [--with-wakes] [--with-terminals] [kinds]   install or update, then (re)start it
+#   node/packaging/install-macos.sh [--with-wakes] [--with-terminals] [--with-extensions] [kinds]   install or update, then (re)start it
 #   node/packaging/install-macos.sh --uninstall              stop it and remove the service (the binary stays)
 # --with-wakes: it also takes core's wakes (agent.wake/prompt/stop, docs/dev/sessions.md), for every agent
 # on this machine (agent.run: one that isn't resident runs as `claude -p`, node/src/runs.rs),
@@ -10,6 +10,11 @@
 # MB-259), and its allowlist switches on both kinds of terminal (session, shell) and agents' questions.
 # Undo them with `mb-node allow --terminals off --questions off`: the node then refuses every terminal and
 # answer, whatever core sends.
+# --with-extensions: it also runs this machine's extensions (MB-191): rota (each run's account, /rota,
+# Sign in) and dailies (publishing ~/Documents/youtube, share_file), which the Python node stops running:
+# agent.toml gets `moved = ["dailies", "rota"]` and the Python node restarts first, so neither runs
+# twice. The dailies come from this checkout (extensions/dailies). Undo: take `--extensions` out of the
+# plist (run this again without it) and `moved` out of agent.toml, then restart the Python node.
 # kinds default to the jobs it has taken over so far. While it runs, the Python node on this machine
 # isn't given those kinds; stop it and they go back to the Python node at once.
 set -eu
@@ -28,10 +33,12 @@ fi
 
 WAKES=no
 TERMINALS=no
+EXTENSIONS=no
 while [ $# -gt 0 ]; do
     case "$1" in
         --with-wakes) WAKES=yes; shift ;;
         --with-terminals) TERMINALS=yes; shift ;;
+        --with-extensions) EXTENSIONS=yes; shift ;;
         *) break ;;
     esac
 done
@@ -61,6 +68,45 @@ if [ "$TERMINALS" = yes ]; then
     "$BIN" allow --terminals session,shell --questions on
 fi
 
+EXTRA=""
+if [ "$EXTENSIONS" = yes ]; then
+    EXTRA="<string>--extensions</string>"
+    EXT_DIR="$HOME/.local/share/message-board/extensions"
+    mkdir -p "$EXT_DIR"
+    # the dailies from this checkout, as a development copy (<dir>/dailies/extension.toml wins)
+    rm -rf "$EXT_DIR/dailies.new" && cp -R "$HERE/../extensions/dailies" "$EXT_DIR/dailies.new"
+    rm -rf "$EXT_DIR/dailies" && mv "$EXT_DIR/dailies.new" "$EXT_DIR/dailies"
+    # agent.toml: dailies on, and dailies and rota moved off the Python node (its own tomlkit keeps the rest)
+    PY="$HOME/.local/share/uv/tools/message-board/bin/python3"
+    # the Python node must know `moved` (b98fcab), or it would go on running rota beside this one
+    if ! "$PY" -c "from messageboard.agent.config import moved" 2>/dev/null; then
+        echo "the Python node predates agent.toml's moved: run \`pointman node update\` first" >&2
+        exit 1
+    fi
+    "$PY" - "${MB_AGENT_CONFIG:-$HOME/.config/message-board/agent.toml}" <<'PY'
+import sys, tomlkit
+from pathlib import Path
+p = Path(sys.argv[1])
+doc = tomlkit.parse(p.read_text(encoding="utf-8"))
+ext = doc.get("extensions")
+if ext is None:
+    doc["extensions"] = ["dailies"]
+elif "dailies" not in ext:
+    ext.append("dailies")
+moved = doc.get("moved")
+if moved is None:
+    doc["moved"] = ["dailies", "rota"]
+else:
+    for m in ("dailies", "rota"):
+        if m not in moved:
+            moved.append(m)
+p.write_text(tomlkit.dumps(doc), encoding="utf-8")
+print(f"{p}: extensions {list(doc['extensions'])}, moved {list(doc['moved'])}")
+PY
+    # the Python node lets go of them before this one starts them
+    launchctl kickstart -k "gui/$(id -u)/ai.aurelio.messageboard.agent" 2>/dev/null || true
+fi
+
 cat > "$PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -72,6 +118,7 @@ cat > "$PLIST" <<PLIST
     <string>$BIN</string><string>run</string>
     <string>--name</string><string>$(scutil --get LocalHostName 2>/dev/null || hostname -s)-rust</string>
     <string>--kinds</string><string>$KINDS</string>
+    $EXTRA
   </array>
   <key>EnvironmentVariables</key><dict>
     <key>MB_NODE_LOG</key><string>info</string>

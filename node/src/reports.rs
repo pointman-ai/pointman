@@ -205,6 +205,13 @@ impl Reports {
         vec![std::env::temp_dir(), PathBuf::from("/tmp"), PathBuf::from("/var/tmp"), extensions_dir.to_path_buf()]
     }
 
+    /// The heartbeat alone: a node beside the Python one that runs extensions says how they are (rota's
+    /// accounts, its credentials form), while the Python node goes on reporting sessions and metrics.
+    pub fn start_heartbeat(self) {
+        let me = Arc::new(self);
+        tokio::spawn(async move { me.heartbeat().await });
+    }
+
     pub fn start(self) {
         let me = Arc::new(self);
         let (a, b, c) = (me.clone(), me.clone(), me);
