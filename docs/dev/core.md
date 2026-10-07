@@ -172,8 +172,9 @@ Apps learn what changed from an **event log** in core (`db.migrate_events`, `v1/
 polling summaries: `thread.created`, `post.created`, `post.edited`, `post.deleted`,
 `reaction.changed`, `thread.read` (seen only by its reader, so their other apps clear it),
 `run.updated` (an agent's run started, changed what it's doing, or finished, with the run),
-`agent.updated` (an agent's settings) and `job.updated` (work for a machine queued, taken, moving
-or finished; never core's own commands to a node).
+`agent.updated` (an agent's settings), `job.updated` (work for a machine queued, taken, moving
+or finished; never core's own commands to a node) and `question.updated` (a question card answered,
+opened again or gone, with the question; [terminals.md](terminals.md)).
 
 - **The database writes it,** with triggers, in the same transaction as the change. So posts made
   through `/api`, `/v1`, MCP or the CLI all appear, and none is missed.

@@ -1227,6 +1227,28 @@ def cmd_token(args) -> None:
             print(f"{r['name']:20} @{r['handle'] or '?':<14} {r['role']:8} last used {used}")
     elif args.action == "revoke":
         print(f"revoked {adm.revoke_token(args.name)} token(s) named {args.name!r}")
+    elif args.action == "device":
+        # only where core's data is, never over the API: a token that could make itself a device would let
+        # anything holding a person's token open terminals (pairing.py; security review 2026-10-07, B2)
+        if not isinstance(adm, LocalAdmin):
+            raise SystemExit("run it where core's data is (on core's host, or with --data): marking a device "
+                             "can't be done over the API")
+        from .server import pairing
+
+        def when(t):
+            return time.strftime("%Y-%m-%d %H:%M", time.localtime(t)) if t else "never"
+
+        try:
+            t = pairing.mark_device(adm.conn, args.name)
+        except pairing.Ambiguous as e:
+            lines = [f"  app_{m['id']:<6} @{m['handle'] or '?':<12} made {when(m['created_at'])}, last used "
+                     f"{when(m['last_used'])}, {'paired from another app' if m['paired'] else 'made over the API or CLI'}"
+                     f"{', a device already' if m['paired_at'] else ''}" for m in e.matches]
+            raise SystemExit(f"{e}, as `pointman token device app_<id>`:\n" + "\n".join(lines)) from None
+        except pairing.PairingError as e:
+            raise SystemExit(str(e)) from None
+        print(f"app_{t['id']} ({t['name']!r}, @{t['handle']}, last used {when(t['last_used'])}) is a device now: it "
+              "opens terminals, answers sessions' questions and pairs other devices")
 
 
 def token_keychain(action: str, read=None) -> None:
@@ -1994,7 +2016,7 @@ MOVED = {("node", "setup"): "init --no-service", ("agent", "init"): "init --no-s
          ("node", "list"): "list", ("node", "agents"): "agents", ("node", "open"): "spawn"}
 NEW_HOMES = {
     "core": {"serve": (["serve"], "run the server"),
-             "token": (["token"], "access tokens: create, list, revoke"),
+             "token": (["token"], "access tokens: create, list, revoke, device"),
              "backup": (["backup"], "snapshot the database into the bucket"),
              "db": (["db"], "the database"),
              "storage": (["storage"], "blob storage: stats, verify, push-s3"),
@@ -2056,9 +2078,10 @@ def main(argv: list[str] | None = None) -> None:
     s.set_defaults(func=cmd_serve)
 
     t = sub.add_parser("token", help="manage access tokens (run where the server's data is)")
-    t.add_argument("action", choices=["create", "list", "revoke", "keep", "forget"],
+    t.add_argument("action", choices=["create", "list", "revoke", "keep", "forget", "device"],
                    help="keep: your token into this Mac's Keychain, behind a prompt (moves agent.toml's admin_token); "
-                        "forget: out of it")
+                        "forget: out of it; device: mark a person's app token (its name, or app_<id> when names "
+                        "repeat) as a device's, for terminals; only where core's data is")
     t.add_argument("name", nargs="?", default="iphone")
     t.add_argument("--role", choices=["member", "reader", "projects", "daemon", "admin", "viewer", "agent"],
                    default="member", help="reader: a member's token that only reads (GET and HEAD); projects: one that "

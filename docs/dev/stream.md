@@ -34,6 +34,8 @@ it, rides on it.
 | `error` | core → node | Why core is about to close the stream. |
 | `event` | core → app | Something happened in its person's workspaces (apps only). |
 | `gap` | core → app | Too far behind to replay: reload, then follow from its cursor (apps only). |
+| `term` | app ↔ node, through core | A terminal's encrypted bytes, relayed by id ([below](#terminals-on-the-stream)). |
+| `term_ctl` | app ↔ node, through core | A terminal's control: resize, keys, opened, closed, close. |
 
 ### hello and welcome
 
@@ -174,6 +176,30 @@ has one connection for everything: its calls, and what happens, pushed.
 - **No commands:** an app takes no jobs, whatever `kinds` it sends, and isn't a node: `/api/nodes`,
   `/v1/…/nodes` and the claim rules count only nodes. Core keeps apps on the stream in
   `streams.apps`, for presence when `/v1` shows it.
+
+## Terminals on the stream
+
+A terminal from the apps (an agent's session, or a shell; [terminals.md](terminals.md)) is opened over
+HTTPS (`POST /v1/workspaces/{ws}/terminals`), and its node is sent `terminal.open` as a command. Then
+its bytes go on the stream, both ways, as frames core relays without opening:
+
+```json
+{"t": "term", "id": "term_7", "seq": 0, "data": "<base64 of ChaCha20-Poly1305 ciphertext and tag>"}
+{"t": "term_ctl", "id": "term_7", "op": "resize", "cols": 100, "rows": 30}
+```
+
+- **Relayed by id:** from the app that opened the terminal (its token's streams) to the node that was
+  sent its `terminal.open`, and from that node back to that app. A frame for an id its sender doesn't
+  hold is dropped, as is one that isn't well formed or an op from the wrong side (`resize` and `keys`
+  are an app's, `opened` and `closed` a node's, `close` either's).
+- **Only a node bound to the machine:** a terminal's jobs go to a node whose token is bound to the
+  request's machine (strictly, whatever `MB_NODE_BINDING` says) and is in the request's workspace.
+- **Never opened, kept or logged:** core passes on only the fields above. The key was sealed to the
+  machine in the app, so core couldn't open them if it tried. A frame is still at most 1 MiB.
+- **Closed by core** after 15 idle minutes (`close {reason: "idle"}` to both), when the node's stream
+  drops (`closed {reason: "node gone"}` to the apps), 30 s after the opening app has left
+  (`close {reason: "app gone"}` to the node), and 8 hours after it opened (`close {reason: "too long"}`).
+  On a reconnect, core never sends a node `terminal.open` again.
 
 ## Which nodes are on it
 

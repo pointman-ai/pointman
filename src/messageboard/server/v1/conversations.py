@@ -193,6 +193,9 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
     for r in c.execute(f"SELECT x.message_id, m.handle FROM mentions x JOIN members m ON m.id = x.member_id "
                        f"WHERE x.message_id IN ({marks(ids)}) ORDER BY m.handle", ids):
         mentions.setdefault(r["message_id"], []).append(r["handle"])
+    from .terminals import questions_out
+
+    questions = questions_out(c, [r["id"] for r in rows if r["kind"] == "question"])
     out = []
     for r in rows:
         a = authors[r["author_id"]]
@@ -206,7 +209,8 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
                            chart=meta.get("chart") if r["kind"] == "chart" else None,
                            machine=r["machine"] or (a["machine"] if a["session_id"] else None),
                            extension=meta.get("extension"), blocks=meta.get("blocks"),
-                           blocks_version=meta.get("blocks_version")))
+                           blocks_version=meta.get("blocks_version"),
+                           question=questions.get(r["id"])))
     return out
 
 

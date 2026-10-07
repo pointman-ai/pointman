@@ -24,7 +24,7 @@ from .models import EventOut, EventPage
 
 router = APIRouter()
 GAP_AFTER = 5000      # (runs' progress makes many events: an hour away mustn't mean a reload)
-POSTS = {"thread.created", "post.created", "post.edited", "reaction.changed"}
+POSTS = {"thread.created", "post.created", "post.edited", "reaction.changed", "question.updated"}
 
 
 def cursor_of(value: str | None) -> int | None:
@@ -138,6 +138,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row]) 
                                   and r["subject"] in moves else None),
                             move=moves.get(r["subject"]) if r["kind"] == "item.moved" else None,
                             work=work.get((r["workspace_id"], r["subject"])) if r["kind"] == "work.updated" else None,
+                            question=post.question if post is not None and r["kind"] == "question.updated" else None,
                             read_through=encode("post", reads.get(r["subject"])) if r["kind"] == "thread.read"
                             else None))
     return out

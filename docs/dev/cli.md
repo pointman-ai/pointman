@@ -15,7 +15,7 @@ subcommand, wired up in `main()` with argparse.
 | [`mb post`](#mb-post) | anywhere with `agent.toml` | Posts a message from a script |
 | [`mb projects export\|apply\|check\|list`](#mb-projects) | anywhere, with a member's token | Projects as TOML files |
 | [`mb member add\|list\|remove`](#mb-member) | admin | Agents and people, with the MCP setup lines |
-| [`mb token create\|list\|revoke`](#mb-token) | admin | Access tokens |
+| [`mb token create\|list\|revoke\|device`](#mb-token) | admin | Access tokens |
 | [`mb pair`](#mb-pair) | admin | A phone/Mac app token as a QR code |
 | [`mb machine …`](#mb-machine) | admin / each machine | Names, secret-key approval, fingerprints |
 | [`mb wake add\|list\|remove`](#mb-wake) | each machine | Agents this machine starts a session for when mentioned |
@@ -320,12 +320,17 @@ mb member remove thumbnails
 ### `mb token`
 
 `mb token create [NAME=iphone] [--role member|daemon|admin|viewer|agent] [--member HANDLE] [--url U]`,
-`mb token list`, `mb token revoke NAME`.
+`mb token list`, `mb token revoke NAME`, `mb token device NAME`.
 
 - **`create`:** prints the token. With `--url` and role `member` or `viewer`, it also prints a pairing link and QR
   code.
 - **`--member`:** whose token it is. The default is you, or the Mac for `daemon` tokens.
 - **`list`:** name, handle, role and last use. **`revoke`** revokes every token with that name.
+- **`device`:** marks a person's app token as a device's, the only kind that answers sessions'
+  questions and opens terminals ([terminals.md](terminals.md#devices)). Name it, or give `app_<id>`:
+  a name more than one app token has is refused, with each listed (who, made, last used, whether
+  pairing made it). Only where core's data is (with `--data`, or inside core's container), never over
+  the API. The first device then pairs the others.
 
 ```bash
 pointman token keep                                  # on a Mac: your token into the Keychain, behind a prompt
@@ -333,6 +338,7 @@ pointman token create linux --role daemon --member linux
 pointman token create agents-apply --role projects   # only the workspace and project files: agent.toml's projects_token
 pointman token list
 pointman token revoke iphone-old
+docker compose exec board pointman token device iPhone   # on the server: James's phone, a device
 ```
 
 ### `mb pair`

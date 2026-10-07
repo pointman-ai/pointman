@@ -1,0 +1,221 @@
+# Terminals from the apps: agents' questions, their sessions, a shell on any node
+
+**Status:** core's part built (MB-264, branch `tty/core`), with the fixes from shipwright's review
+([security-review-2026-10-07-terminals.md](security-review-2026-10-07-terminals.md): B2, B4, B6); not
+yet deployed. Shells and typing wait for device-signed requests (MB-269,
+[terminals-signing.md](terminals-signing.md)) · **Epic:** MB-259 (owner
+cairn) · **PRD:** [spacesheep.dev/@james/pointman-terminals-prd](https://spacesheep.dev/@james/pointman-terminals-prd)
+· **Parts:** core (MB-264, this page), the Rust node (MB-263), the apps (MB-265)
+
+James, thread 2800 [3738]: reach nodes and agents' sessions from the apps. Three things:
+
+- **Questions as cards.** A resident agent's session stops on a question, such as a permission prompt.
+  The question shows in its thread as a card, and an owner answers it with a tap.
+- **A session, watched.** An agent's herdr pane opens in the app read-only. "Take the keys" lets you type.
+- **A shell on any node.** A login shell opens in a folder on a machine.
+
+The interface below is MB-259's. Change it there first, and tell core, the node and the apps.
+
+## Questions
+
+1. The node sends `POST /v1/node/questions` and gets back `{id: "q_12"}`.
+2. Core posts the card in the agent's thread, by the agent. Apps get `post.created` with `post.question` set.
+3. An owner taps an option: `POST /v1/workspaces/{ws}/questions/q_12/answer` `{key}`.
+4. Core sends the node `session.answer`, and apps get `question.updated` (answered).
+5. The node types the key and reports the job `done`. If it reports `failed`, the card opens again.
+6. Once the pane moves on, the node sends `PATCH /v1/node/questions/q_12` `{state: "gone"}`.
+
+**From the node.** When herdr says a resident pane is `blocked`, the node reads the question there and
+sends it. It's a `call` on the stream, or plain HTTPS with the node's token:
+
+```json
+POST /v1/node/questions
+{"handle": "scene", "thread": 868, "pane": "w1:p2", "kind": "permission",
+ "text": "Bash command\n  rm -rf build\nDo you want to proceed?",
+ "options": [{"key": "1", "label": "Yes"}, {"key": "2", "label": "Yes, and don't ask again"}, {"key": "3", "label": "No"}]}
+→ 200 {"id": "q_12", "post": "post_3850", "state": "open"}
+```
+
+- **Checked:** a node's token only. The machine is the one the token speaks for (`node_binding.py`),
+  unless the body's `machine` or `X-MB-Machine` names it, and the token must be bound to that machine
+  here, whatever `MB_NODE_BINDING` says. The agent must be the workspace's and run on that machine: the
+  registry says so, or the node reports a resident session for it there. The thread (its number or
+  `thr_…`) must be in the workspace.
+- `kind` is `permission` or `question`. There are 1 to 12 options, each a `key` (what gets typed:
+  1 to 16 printable ASCII characters, never a control key) and a `label`. `pane` is herdr's id
+  (letters, digits, `:`, `.`, `_`, `-`). Control characters are taken out of the words and labels
+  (new lines and tabs stay), so a card shows them and never obeys them.
+- **The same question again** from the same pane (say, after the node reconnects) is the card already
+  there, with the same id. A **different** one from that pane replaces it: the old card goes `gone`.
+- **The card** is a post by the agent in its thread, with `kind: "question"`. Its text gives the
+  question and options in a code block, for apps that don't draw cards and for agents reading the
+  thread. Nothing in the pane's words can @mention anyone. Each owner's devices get a push that says
+  only who's waiting ("@scene needs your permission"): the words go through Apple, so they stay in
+  the thread.
+- **Gone:** when the pane stops being blocked, the node sends `PATCH /v1/node/questions/{id}`
+  `{"state": "gone"}`. An open question becomes `gone`. An answered one stays `answered`, since
+  typing the answer is what unblocked the pane. Only a node bound to the question's machine may do this.
+
+**The post's `question`** (`QuestionOut`, also `GET /v1/workspaces/{ws}/questions/{id}`):
+
+```json
+{"id": "q_12", "text": "…", "kind": "permission", "options": [{"key": "1", "label": "Yes"}],
+ "state": "open", "answered_by": null, "answer": null, "answered_at": null}
+```
+
+`state` is `open`, `answered` or `gone`. `answered_by` is a handle, and `answer` is the key chosen.
+
+**Answering.** `POST /v1/workspaces/{ws}/questions/{id}/answer` `{"key": "1"}` returns the QuestionOut.
+
+- **Who:** the workspace's owners, through a device's app (below). Anyone else gets 403, whether
+  another person, another of the owner's tokens, an agent or a node.
+- **Refused:** a key that isn't one of the options is 400. It's 409 once the question isn't open, once
+  its card is deleted, or while no node bound to the machine and in the workspace is on the stream
+  taking `session.answer`, since nothing could type it.
+- **What happens:** the question becomes `answered`, and the machine's node is sent `session.answer`
+  `{question, handle, thread, pane, key}`. If the node reports that job `failed`, the question opens
+  again, so the card can be answered again.
+- It's audited as `question.answered`, with who, the machine, the kind, the agent and thread, and the
+  key. The question's words aren't kept in the audit.
+
+**Events.** A new card arrives as `post.created`, with `post.question` set. Every change of state
+after that (answered, opened again, gone) is a `question.updated` event, carrying `channel`,
+`thread`, `post_id`, `post` and `question` as they are when read. A database trigger on `questions`
+writes it, in the same transaction as the change.
+
+## Terminals
+
+1. The app sends `POST /v1/workspaces/{ws}/terminals` with a sealed key, and gets back `{id: "term_7"}`.
+2. Core sends the machine's node `terminal.open`.
+3. The node opens it and sends `term_ctl opened`, which core passes to the app.
+4. `term` frames go both ways through core as they are, by id.
+5. Either side sends `term_ctl close`. Core passes it on, and the apps get `closed`.
+
+**Opening.** After Face ID or Touch ID, the app sends:
+
+```json
+POST /v1/workspaces/{ws}/terminals
+{"machine": "studio", "kind": "shell", "folder": "~/Documents", "cols": 80, "rows": 24, "sealed_key": "…"}
+→ 201 {"id": "term_7", "machine": "studio", "kind": "shell", "handle": null, "thread": null,
+       "folder": "~/Documents", "opened_at": "2026-10-07T10:00:00.000Z"}
+```
+
+- **`kind`:** `session` (an agent's herdr pane: `handle`, and `thread` (`thr_…`) to pick one of its
+  sessions) or `shell` (a PTY with the person's login shell in `folder`, home by default).
+- **`sealed_key`:** a fresh random 32-byte key, sealed to the machine's approved vault key in the
+  vault's v1 format with secret id `0`. That's exactly how `/secrets add` seals a value, so the
+  associated data is `"0"`, and the node opens it with `mb_vault::unseal(sealed, key, 0)`. The key to
+  seal to is `key` on `GET /v1/workspaces/{ws}/machines` (null until the machine is approved). Core
+  only checks that it's base64 of 92 bytes (an ephemeral key, a nonce, the key and a tag). It can't
+  open it.
+- **Who:** owners only, through a device's app (below); anyone else gets 403. At most 8 terminals
+  open per person (429), counted under the open's own write lock.
+- **409** when the machine has no node on the stream taking `terminal.open` that is bound to it and the
+  workspace's. A node takes it only once its `node-allow.toml` has `terminals = ["session", "shell"]`
+  (or one of them). It's off by default.
+- Core records the terminal (the `terminals` table), audits `terminal.opened` (who, machine, kind,
+  target), and queues the node command `terminal.open`:
+  `{terminal, kind, handle, thread, folder, cols, rows, sealed_key, keys}`. `keys` is false for a
+  session (read-only until `keys on`) and true for a shell. These commands never show among the
+  workspace's jobs, and nobody can ask for one as a job (`terminal.` and `session.` kinds are core's).
+- **Only the node that should have them** gets these jobs: one on the stream whose token is bound to the
+  request's machine and whose workspace is the request's. `/api/requests/claim` never hands them out,
+  `GET /api/requests` and MCP's `request_status` don't show them, and only the node that took one can
+  change it (`PATCH /api/requests/{id}`). No extension may be called `terminal` or `session`, and
+  `run_on_machine` refuses those kinds.
+
+**Frames** go on the stream ([stream.md](stream.md#terminals-on-the-stream)). App and node send the
+same shape:
+
+```json
+{"t": "term", "id": "term_7", "seq": 0, "data": "<base64>"}
+```
+
+- `data` is base64 of ChaCha20-Poly1305 ciphertext followed by its 16-byte tag, with no associated
+  data, under the key.
+- The 12-byte nonce is a big-endian u32 direction (0 app→node, 1 node→app) followed by the big-endian
+  u64 `seq`. Each side counts its own `seq` from 0, one per frame, and a receiver drops a frame whose
+  `seq` isn't higher than the last it took.
+- The node refuses a sealed key it has used before, so a replayed `terminal.open` can't type old
+  frames into a new shell.
+
+**Control:** `{"t": "term_ctl", "id": "term_7", "op": …}`
+
+| `op` | From | Carries | What |
+|---|---|---|---|
+| `resize` | app | `cols`, `rows` | The view changed size |
+| `keys` | app | `on` (bool) | Take (or give back) the keys of a session |
+| `opened` | node | `cols`, `rows` (the pane's, or a shell's) | It's open: frames follow (a session's first is a snapshot) |
+| `closed` | node, or core to apps | `reason` | It's closed |
+| `close` | either side, or core | `reason` | Close it |
+
+**The relay** (`terminals.Relay`, in core's memory):
+
+- A frame from an app goes to the node that was sent the terminal's `terminal.open`, and only if it
+  comes from the app that opened it (its token: the only app with the key). A frame from a node goes
+  to that app's streams, and only if that node holds the terminal. **Anything else is dropped:** an id
+  the sender doesn't hold, an op that isn't its side's, or a frame that isn't well formed (ids are
+  ASCII digits).
+- Core passes on only the fields above. It never decodes `data`, keeps it, logs it or counts more than
+  its length.
+- **Core closes a terminal** when:
+  - **idle:** 15 minutes with no `term` or `term_ctl` either way. Both sides get `close {reason: "idle"}`. The node
+    counts the same way.
+  - **node gone:** the node's stream drops. The apps get `closed {reason: "node gone"}`, and the
+    terminal is never opened again on a reconnect.
+  - **app gone:** 30 s after the opening app's last stream closed (a phone's blip isn't). The node gets
+    `close {reason: "app gone"}`.
+  - **too long:** 8 hours after it opened, whatever happens. Both sides get `close {reason: "too long"}`.
+    The node has the same limit.
+  - **no node took it:** 60 s without a node taking `terminal.open`.
+  - **the node finished its job** without saying so (it refused, say): the apps get `closed` with its
+    message.
+  - **core restarted:** terminals left open by the last core are closed at start (their relay was its
+    memory).
+- On close, core records `closed_at`, the reason and the bytes each way, finishes the job, and drops
+  the sealed key from it. It audits `terminal.closed` with who, machine, kind, target, seconds,
+  `bytes_up` (app→node), `bytes_down` and the reason.
+
+## Devices
+
+Only a **device's own app** answers questions and opens terminals: its token is marked as a device's
+(`tokens.paired_at`). The admin token in a Mac's `agent.toml` is a person's token too, and agents
+running there can read it (review B2), so being a person's app isn't enough.
+
+- **Pairing passes it on:** a pairing code (`POST /v1/me/pairings`) asked for by a device pairs a
+  device (`POST /v1/pair`). A code asked for by any other token pairs an ordinary app, so a token made
+  over the API can't pair its way to being a device. `app.paired` is audited with `device`.
+- **The first device** is marked where core runs, never over the API:
+  `pointman token device <name>` (with `--data` or inside core's container; `pointman token list`
+  shows the names). It's the root of trust, and anyone holding a person's token can make one with the
+  same name, so a name more than one app token has is refused. Each match is listed with who, when it
+  was made and last used, and whether pairing made it, and you pick one with `pointman token device
+  app_<id>`. From then on it pairs the others.
+- `GET /v1/apps` and `GET /v1/me` say which apps are devices (`device`).
+- This is a stopgap. Anything that can run commands where core runs can still mark a device, and
+  that's what device-signed requests (MB-269) fix.
+
+## Safety
+
+- **Owners only, from a device:** answering and opening are refused (403) for anyone but the
+  workspace's owners, through a device's app: other people, other tokens, agents and nodes alike.
+- **Machines are their workspace's:** a machine belongs to the workspace of the node token bound to it
+  (or that sent its key). `GET …/machines` lists the workspace's machines only, approving or rejecting
+  another's is 404, and a terminal or answer needs a node of the workspace.
+- **Per machine, at the node:** `node-allow.toml`'s `terminals` switches it on, off by default (MB-263).
+- **Face ID or Touch ID** in the app before the POST (MB-265).
+- **Core never sees content:** the key is sealed to the machine, frames are encrypted end to end, and
+  core keeps no frame, logs none, and checks none beyond its shape.
+- **The audit** (`GET /v1/workspaces/{ws}/audit`) has `terminal.opened`, `terminal.closed` and
+  `question.answered`, never content.
+
+## Where it is
+
+| | |
+|---|---|
+| `server/terminals.py` | Questions (ask, gone, answer, a failed answer), opening and closing a terminal's record, the Relay and its sweep |
+| `server/v1/terminals.py` | The routes: `/v1/node/questions`, `…/questions/{id}`, `…/questions/{id}/answer`, `…/terminals` |
+| `server/stream.py` | `term` and `term_ctl` from apps and nodes go to the Relay; a node's stream dropping, an app's coming and going |
+| `server/pg.py` | The `questions` table with its `question.updated` trigger, and `terminals` |
+| `server/pairing.py` | Device tokens: pairing passes it on, `mark_device` where core runs |
+| `tests/test_terminals.py` | Cards and answers, the checks, the relay's rules, every way a terminal closes, and each of the review's fixes |

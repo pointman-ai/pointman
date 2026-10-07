@@ -2,7 +2,7 @@
 log keeps it. Anyone in the workspace but a guest asks for one; its node reports progress and the
 result; whoever asked, or a person, cancels it. Every change is an event (`job.updated`).
 
-Core's own commands to a node (a wake, a secret's, a sign-in's) are jobs too, but never shown here:
+Core's own commands to a node (a wake, a secret's, a sign-in's, a terminal's) are jobs too, but never shown here:
 what they carry is only the node's.
 """
 
@@ -19,8 +19,9 @@ from .conversations import actor, once
 from .models import JobOut, NewJob, Page
 
 router = APIRouter()
-HIDDEN = ("agent.", "secret_", "oauth_")
-SHOWN = "substr(kind, 1, 6) != 'agent.' AND substr(kind, 1, 7) != 'secret_' AND substr(kind, 1, 6) != 'oauth_'"
+HIDDEN = ("agent.", "secret_", "oauth_", "terminal.", "session.")
+SHOWN = ("substr(kind, 1, 6) != 'agent.' AND substr(kind, 1, 7) != 'secret_' AND substr(kind, 1, 6) != 'oauth_' "
+         "AND substr(kind, 1, 9) != 'terminal.' AND substr(kind, 1, 8) != 'session.'")
 OPEN = ("queued", "running")
 
 
