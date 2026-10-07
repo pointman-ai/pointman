@@ -189,7 +189,9 @@ def board(conn, *, days: int = 7, tz_minutes: int = 0, workspace_id: int = 1, ex
         if spec is not None:
             shown.append({"panel": p["panel"], "size": p["size"], "spec": usage.validated(spec),
                           **({"drill": {"events": DRILLS[p["panel"]], "by": "day"}} if p["panel"] in DRILLS else {})})
-    return {"days": days, "panels": shown,
+    # the saved layout too: `panels` leaves out those with nothing to show yet, so an app that adds or
+    # removes one PUTs this back whole (loupe, thread 649 [4081])
+    return {"days": days, "panels": shown, "layout": layout(conn),
             "available": [{"panel": k, "title": t, "description": d} for k, (t, d) in PANELS.items()]
             + [{"panel": k, "title": e["title"], "description": e["description"], "size": e["size"]}
                for k, e in extra.items()]}

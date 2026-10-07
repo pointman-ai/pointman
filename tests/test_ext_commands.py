@@ -206,9 +206,10 @@ def test_a_panel_on_the_telemetry_board(tally):
     assert c.put("/v1/workspaces/ws_1/telemetry/layout", headers=james,
                  json={"panels": [{"panel": "tally/nope@studio"}]}).status_code == 400
 
-    # looking at the board asks the machine for it; until it answers, it isn't shown
-    shown = [p["panel"] for p in c.get("/v1/workspaces/ws_1/telemetry", headers=james).json()["panels"]]
-    assert "tally/counters@studio" not in shown
+    # looking at the board asks the machine for it; until it answers, it isn't shown, but it's in the layout
+    board = c.get("/v1/workspaces/ws_1/telemetry", headers=james).json()
+    assert "tally/counters@studio" not in [p["panel"] for p in board["panels"]]
+    assert board["layout"] == [{"panel": "tally/counters@studio", "size": "small"}, {"panel": "tokens", "size": "medium"}]
     claim_and_finish(tally, "tally.usage", status="done",
                      result={"text": "3 counted", "blocks": [{"type": "text", "markdown": "x"},
                                                               {"type": "chart", "spec": loss_spec()}]})
