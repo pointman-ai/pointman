@@ -11,8 +11,8 @@ mentions, DMs and people's replies in its threads, and pushes each one in as a
 While it's attached, the Mac doesn't fork the session for those messages: they arrive
 in the open session itself. Set up once, then start sessions with the channel:
 
-    claude mcp add --scope user message-board-channel -- ~/.local/bin/mb channel
-    claude --dangerously-load-development-channels server:message-board-channel
+    claude mcp add --scope user pointman-channel -- ~/.local/bin/pointman channel --name pointman-channel
+    claude --dangerously-load-development-channels server:pointman-channel
 
 Claude Code drops a channel's events silently when the session wasn't started with it
 as a channel, so in a session started without that flag this server stays idle and

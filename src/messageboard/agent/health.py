@@ -488,7 +488,9 @@ class Health:
             pid = f"extension/{ext_id}/{c.id}"
             if c.id not in have or have[c.id] >= c.needed or pid in taken:
                 continue
-            out.append(part(pid, "credential", name=c.title, parent=f"extension/{ext_id}", state="stopped",
+            # named with its extension: in Needs you it stands alone (James, thread 2921 [3895])
+            out.append(part(pid, "credential", name=f"{host.manifest.extension.name}: {c.title}",
+                            parent=f"extension/{ext_id}", state="stopped",
                             needs=["auth"], why=f"No {c.title} yet: /{ext_id} add in any thread"))
         return out
 

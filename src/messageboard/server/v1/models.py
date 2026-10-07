@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Generic, TypeVar
+from typing import Generic, Literal, TypeVar
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -58,6 +58,8 @@ class AppOut(BaseModel):
     created_at: str | None
     last_used_at: str | None
     current: bool = Field(description="the app making this request")
+    device: bool = Field(False, description="paired as a device (from another device, or marked where core runs): "
+                                            "only a device answers sessions' questions and opens terminals")
 
 
 class MeOut(MemberOut):
@@ -197,6 +199,24 @@ class DecisionOut(BaseModel):
     model_config = {"populate_by_name": True}
 
 
+class QuestionOption(BaseModel):
+    key: str = Field(min_length=1, max_length=16, examples=["1"], description="what the node types into the pane")
+    label: str = Field(min_length=1, max_length=200, examples=["Yes"])
+
+
+class QuestionOut(BaseModel):
+    """What an agent's session is waiting on (terminals.py, MB-259): its words and its options. An owner
+    answers with a tap (POST …/questions/{id}/answer), and the agent's node types the key into its pane."""
+    id: str = Field(examples=["q_12"])
+    text: str
+    kind: str = Field(description="permission | question")
+    options: list[QuestionOption]
+    state: str = Field(description="open | answered | gone (the session moved on without an answer from here)")
+    answered_by: str | None = Field(None, description="who answered it (handle)")
+    answer: str | None = Field(None, description="the key they chose")
+    answered_at: str | None = None
+
+
 class PostOut(BaseModel):
     id: str = Field(examples=["post_1803"])
     thread: str = Field(examples=["thr_868"])
@@ -215,6 +235,16 @@ class PostOut(BaseModel):
                                                           "draw it as a card with Add it")
     chart: dict | None = Field(None, description="a chart post's spec (charts.md)")
     machine: str | None = Field(None, description="the computer an agent posted from")
+    extension: dict | None = Field(None, description="an extension's answer (MB-276): {id, name, command, machine, "
+                                                     "asked_by, status: running | done | failed, error?, problems?, "
+                                                     "tapped_by?, tapped?}")
+    blocks: list[dict] | None = Field(None, description="what to draw in place of `text` (MB-276): text {markdown}, "
+                                                        "chart {spec: chart/v1}, actions {buttons: [{title, command, "
+                                                        "params, confirm?}]}; a button is POST …/posts/{id}/actions/{n}")
+    blocks_version: int | None = Field(None, description="the blocks' version: an app that knows an older one draws "
+                                                         "`text`")
+    question: QuestionOut | None = Field(None, description="a question an agent's session is waiting on (kind "
+                                                           "question): the apps draw it as a card with its options")
 
 
 class LastPostOut(BaseModel):
@@ -542,7 +572,8 @@ class EventOut(BaseModel):
                       description="thread.created | post.created | post.edited | post.deleted | reaction.changed | "
                                   "thread.read (yours, from another app) | run.updated (an agent's run started, "
                                   "changed or finished) | agent.updated (an agent's settings) | job.updated (a job "
-                                  "for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved")
+                                  "for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or "
+                                  "gone)")
     at: str
     workspace: str
     channel: str | None = None
@@ -557,6 +588,10 @@ class EventOut(BaseModel):
     status: list[StatusLineOut] | None = Field(None, description="thread.status: what's going on in the thread now")
     item: "ItemOut | None" = Field(None, description="item.created / item.updated / item.moved: the item as it is now")
     move: "MoveOut | None" = Field(None, description="item.moved: the move")
+    work: "list[AtWorkOut] | None" = Field(None, description="work.updated: that agent at work now, as GET "
+                                                              "…/at-work shows it (empty: it's stopped)")
+    question: QuestionOut | None = Field(None, description="question.updated: the question as it is now (also "
+                                                           "in `post`)")
 
 
 class EventPage(BaseModel):
@@ -606,6 +641,33 @@ class RunOut(BaseModel):
     error: str | None = None
     cost_usd: float | None = None
     item: RunItemOut | None = Field(None, description="the project item it's working on, when there's one")
+
+
+class RecentOut(BaseModel):
+    """Something an agent at work did a little earlier."""
+    text: str = Field(examples=["Running the suite"])
+    at: str
+
+
+class AtWorkOut(BaseModel):
+    """An agent at work (MB-212): a run woken for a post, or an open session nobody woke (a terminal, a
+    resident pane), with where it is and the project item it's on."""
+    agent: AuthorOut
+    machine: str | None = Field(None, examples=["mac-m4"])
+    how: str = Field(description="run (woken for a post) | session (open, and nobody woke it)")
+    state: str = Field(description="working (on something now) | waiting (blocked on a person: a question) | "
+                                   "idle (open, between things)")
+    run: str | None = Field(None, examples=["run_412"], description="how = run: GET …/runs/{run} has the rest")
+    channel: str | None = None
+    thread: str | None = None
+    thread_title: str | None = None
+    activity: str | None = Field(None, description="what it's doing now: a run's activity, else its newest "
+                                                   "doing in that thread")
+    since: str = Field(description="when this run or session started")
+    active_at: str = Field(description="its last sign of life")
+    item: RunItemOut | None = Field(None, description="the project item it's on, when there's one")
+    recent: list[RecentOut] = Field([], description="up to 3 things it did before `activity`, the latest first: a "
+                                                     "run's earlier activities, a session's doings in other threads")
 
 
 class LastSeenOut(BaseModel):
@@ -838,6 +900,7 @@ class MachineKeyOut(BaseModel):
     sent_at: str | None = None
     approved_at: str | None = None
     approved_by: str | None = None
+    key: str | None = Field(None, description="the approved public key (base64), to seal to; null until approved")
 
 
 class MachineDecision(BaseModel):
@@ -920,6 +983,7 @@ class CommandArgOut(BaseModel):
     choices: list[str] | None = None
     prefixes: list[str] | None = None
     choices_by: dict | None = Field(None, description="choices that depend on an earlier argument: {arg, values}")
+    verbs: list[str] | None = Field(None, description="an extension's command: only after these verbs")
 
 
 class CommandOut(BaseModel):
@@ -930,6 +994,9 @@ class CommandOut(BaseModel):
     args: list[CommandArgOut] = []
     private: bool = Field(False, description="never posted: send it to POST …/commands/run, and show the answer "
                                               "to the person who ran it only (MB-224: /member, /token, /machine, /pair)")
+    extension: str | None = Field(None, description="an extension's own commands (MB-276): its id. Posted like any "
+                                                    "command; its machine answers in the thread")
+    verbs: list[dict] | None = Field(None, description="an extension's: each verb (the first argument) and what it does")
 
 
 class CommandRun(BaseModel):
@@ -984,6 +1051,9 @@ class PushDevice(BaseModel):
     token: str = Field(min_length=8, max_length=400, description="the APNs device token")
     device_name: str | None = Field(None, max_length=100)
     environment: str = Field("production", pattern="^(production|development)$")
+    topic: str | None = Field(None, max_length=100, pattern=r"^[A-Za-z0-9.\-]+$", examples=["ai.pointman.ios"],
+                              description="the app's bundle id, which its pushes go to (MB-119: the app moved from "
+                                          "ai.aurelio.dailies to ai.pointman.ios); one core doesn't know goes to its own")
 
 
 class PushRegistered(BaseModel):
@@ -1328,3 +1398,55 @@ AttachedFileOut.model_rebuild()
 ChannelOut.model_rebuild()
 NodeOut.model_rebuild()
 MemberOut.model_rebuild()
+
+
+# ---------------------------------------------------------------- questions and terminals (terminals.py)
+
+
+class NewQuestion(BaseModel):
+    """A node: what a resident agent's pane is blocked on."""
+    handle: str = Field(min_length=1, max_length=64)
+    thread: int | str = Field(description="the session's thread: its number, or thr_…")
+    pane: str = Field(min_length=1, max_length=128, description="herdr's pane id: session.answer names it again")
+    kind: Literal["permission", "question"]
+    text: str = Field(min_length=1, max_length=8000)
+    options: list[QuestionOption] = Field(min_length=1, max_length=12)
+    machine: str | None = Field(None, max_length=64, description="default: the machine the node's token speaks for")
+
+
+class QuestionMade(BaseModel):
+    id: str = Field(examples=["q_12"])
+    post: str = Field(examples=["post_3850"], description="the card")
+    state: str
+
+
+class QuestionPatch(BaseModel):
+    state: Literal["gone"] = Field(description="the pane isn't blocked any more")
+
+
+class QuestionAnswer(BaseModel):
+    key: str = Field(min_length=1, max_length=16, description="one of the question's options")
+
+
+class NewTerminal(BaseModel):
+    """Open a terminal on a machine: an agent's session (read-only until `keys on`) or a shell."""
+    machine: str = Field(min_length=1, max_length=64)
+    kind: Literal["session", "shell"]
+    handle: str | None = Field(None, max_length=64, description="session: the agent")
+    thread: int | str | None = Field(None, description="session: which of its sessions (thr_…); else its only one")
+    folder: str | None = Field(None, max_length=1024, description="shell: where it starts; default home")
+    cols: int = Field(ge=1, le=1000)
+    rows: int = Field(ge=1, le=1000)
+    sealed_key: str = Field(max_length=200, description="a fresh random 32-byte key, sealed to the machine's key "
+                                                        "(v1, secret 0) as /secrets add seals values")
+
+
+class TerminalOut(BaseModel):
+    """A terminal: its frames go on the stream as `term` and `term_ctl` with this id (docs/dev/terminals.md)."""
+    id: str = Field(examples=["term_7"])
+    machine: str
+    kind: str = Field(description="session | shell")
+    handle: str | None = None
+    thread: str | None = None
+    folder: str | None = None
+    opened_at: str

@@ -73,7 +73,7 @@ def node(signs_in=True):
     ext = types.SimpleNamespace(hosts={"rota": Host(signs_in)}, refresh_credentials=lambda: True)
     core = Core(key)
     s = sign_in.SignIns(ext, core, "studio", lambda req, status, message, result=None:
-                        finished.append((status, message, result)))
+                        finished.append((status, message, result)), counted=lambda: finished.append("health"))
     return s, core, key, finished, ext.hosts["rota"]
 
 
@@ -90,11 +90,13 @@ def test_a_sign_in_gives_the_link_then_seals_the_value_into_the_vault():
     s.handle({"id": 2, "kind": "credential.code", "params": p})
     status, message, result = finished[-1]
     assert (status, result) == ("done", {"item": "rota.work", "version": 2})
+    assert finished[-2] == "health"      # the count changed: health reports before the job's done
     assert host.asked[-1] == ("credentials.code", {"form": "account", "session": "sgn_1", "code": "c0de-c0de"})
     assert core.stored["asked"] == ("sgn_1", "rota.work")
     secret, seals = core.stored["seals"]
     assert secret == "sec_7" and vault.unseal(seals["studio"], key, 7).decode() == TOKEN    # bound to its number
     assert all(TOKEN not in json.dumps(f) and "c0de" not in json.dumps(f) for f in finished)
+    finished.remove("health")
 
     # the code goes once: asked again, there's none, and nothing is stored
     del core.stored["seals"]

@@ -24,7 +24,7 @@ from .models import EventOut, EventPage
 
 router = APIRouter()
 GAP_AFTER = 5000      # (runs' progress makes many events: an hour away mustn't mean a reload)
-POSTS = {"thread.created", "post.created", "post.edited", "reaction.changed"}
+POSTS = {"thread.created", "post.created", "post.edited", "reaction.changed", "question.updated"}
 
 
 def cursor_of(value: str | None) -> int | None:
@@ -92,6 +92,15 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row]) 
     from .items import items_by_id, moves_by_id
 
     moves = moves_by_id(c, list({r["subject"] for r in rows if r["kind"] == "item.moved"}))
+    from .agents import at_work
+
+    work = {}           # (workspace, agent) -> its rows at work now, as this viewer sees them
+    for ws in {r["workspace_id"] for r in rows if r["kind"] == "work.updated"}:
+        who = list({r["subject"] for r in rows if r["kind"] == "work.updated" and r["workspace_id"] == ws})
+        for i in who:
+            work[(ws, i)] = []
+        for row in at_work(c, ws, member_id, who):
+            work[(ws, decode("member", row.agent.id))].append(row)
     items = items_by_id(c, list({r["subject"] for r in rows if r["kind"] in ("item.created", "item.updated")}
                                 | {int(m.item[5:]) for m in moves.values()}))
     roots = {}
@@ -117,8 +126,8 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row]) 
                             workspace=encode("workspace", r["workspace_id"]), channel=encode("channel", r["channel_id"]),
                             thread=encode("thread", thread), post=post,
                             post_id=None if r["kind"] in ("thread.read", "thread.present", "thread.status",
-                                                          "run.updated", "agent.updated",
-                                                          "job.updated") or r["kind"].startswith("item.")
+                                                          "run.updated", "agent.updated", "job.updated",
+                                                          "work.updated") or r["kind"].startswith("item.")
                             else encode("post", r["subject"]),
                             run=run, agent=agents.get(r["subject"]) if r["kind"] == "agent.updated" else None,
                             job=jobs.get(r["subject"]) if r["kind"] == "job.updated" else None,
@@ -128,6 +137,8 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row]) 
                                   items.get(int(moves[r["subject"]].item[5:])) if r["kind"] == "item.moved"
                                   and r["subject"] in moves else None),
                             move=moves.get(r["subject"]) if r["kind"] == "item.moved" else None,
+                            work=work.get((r["workspace_id"], r["subject"])) if r["kind"] == "work.updated" else None,
+                            question=post.question if post is not None and r["kind"] == "question.updated" else None,
                             read_through=encode("post", reads.get(r["subject"])) if r["kind"] == "thread.read"
                             else None))
     return out

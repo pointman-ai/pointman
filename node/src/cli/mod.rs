@@ -19,7 +19,7 @@ use serde::Deserialize;
 use crate::config;
 
 /// What the commands read from agent.toml (config.py's keys): where core is, this machine's token,
-/// its name, and the admin token for the commands that act as its person.
+/// its name, and the admin token, if it's still kept there (MB-270: the Keychain is better).
 pub struct Board {
     pub server: String,
     pub token: String,
@@ -56,17 +56,70 @@ impl Board {
         api::Core::new(&self.server, token.unwrap_or(&self.token))
     }
 
-    /// Core as this machine's person, for the commands only they may run (agent.toml's `admin_token`).
+    /// Core as this machine's person, for the commands only they may run (MB-270; James, thread 2800
+    /// [3968]): on a Mac, their token from the Keychain, where macOS asks them each time (`pointman token
+    /// keep` puts it there, keychain.py); elsewhere, asked for in the terminal and not kept. agent.toml's
+    /// `admin_token` still works, but any agent here can read it.
     pub fn as_person(&self) -> Result<api::Core> {
-        let Some(t) = &self.admin_token else {
+        if let Some(t) = &self.admin_token {
+            eprintln!("agent.toml's admin_token can be read by any agent here: `pointman token keep` moves it into the Keychain");
+            return api::Core::new(&self.server, t);
+        }
+        let token = if cfg!(target_os = "macos") { keychain_token(&self.server) } else { ask_token() };
+        let Some(t) = token else {
             bail!(
-                "this asks core as you: add admin_token = \"...\" to {} (on the server: \
-                 pointman core token create mac-cli --role admin)",
-                config::default_config_path().display()
+                "this acts as you: {}",
+                if cfg!(target_os = "macos") {
+                    "keep your token in the Keychain with `pointman token keep` (or click Allow when macOS asks)"
+                } else {
+                    "run it in a terminal and give your token when asked"
+                }
             )
         };
-        api::Core::new(&self.server, t)
+        api::Core::new(&self.server, &t)
     }
+}
+
+/// keychain.py's: the person's token for a server, readable by no app without asking them.
+const KEYCHAIN_SERVICE: &str = "ai.pointman.person";
+
+fn keychain_token(server: &str) -> Option<String> {
+    use std::process::Command;
+    let find = |reveal: bool| {
+        let mut c = Command::new("security");
+        c.args(["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", server]);
+        if reveal {
+            c.arg("-w");
+        }
+        c.output().ok().filter(|o| o.status.success())
+    };
+    find(false)?;
+    eprintln!("macOS will ask to let `security` read your Pointman token: click Allow if you ran this (never Always Allow)");
+    let t = String::from_utf8(find(true)?.stdout).ok()?.trim().to_string();
+    (!t.is_empty()).then_some(t)
+}
+
+/// The token from the terminal, typed without echo; None when there's no terminal.
+fn ask_token() -> Option<String> {
+    use std::io::{BufRead, Write};
+    use std::os::fd::AsRawFd;
+    let tty = std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty").ok()?;
+    let fd = tty.as_raw_fd();
+    let mut was: libc::termios = unsafe { std::mem::zeroed() };
+    if unsafe { libc::tcgetattr(fd, &mut was) } != 0 {
+        return None;
+    }
+    let mut quiet = was;
+    quiet.c_lflag &= !libc::ECHO;
+    write!(&tty, "This acts as you. Your Pointman token (not kept): ").ok()?;
+    unsafe { libc::tcsetattr(fd, libc::TCSANOW, &quiet) };
+    let mut line = String::new();
+    let read = std::io::BufReader::new(&tty).read_line(&mut line);
+    unsafe { libc::tcsetattr(fd, libc::TCSANOW, &was) };
+    writeln!(&tty).ok();
+    read.ok()?;
+    let t = line.trim().to_string();
+    (!t.is_empty()).then_some(t)
 }
 
 /// A command this binary doesn't do itself yet: the Python `pointman` does it, with the same

@@ -36,7 +36,7 @@ The node's Unix socket (docs/dev/stream.md) already carries sessions' MCP calls 
 
 ```json
 {"id": 1, "op": "session.start", "handle": "scene", "thread": 1229, "folder": "/Users/…/scene",
- "argv": ["claude", "--dangerously-load-development-channels", "server:message-board-channel", "…"],
+ "argv": ["claude", "--dangerously-load-development-channels", "server:pointman-channel", "…"],
  "env": {"MB_RUN_ID": "512"}, "label": "@scene · #1229"}
 {"id": 1, "ok": true, "pane": "w3:p1", "state": "working"}
 ```

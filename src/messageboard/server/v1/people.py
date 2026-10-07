@@ -9,7 +9,7 @@ import time
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from .. import audit, avatars, board, db as core_db, pairing, sessions, vault
+from .. import audit, avatars, board, db as core_db, node_binding, pairing, sessions, vault
 from .common import FAILED_AUTH, ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, person, workspace
 from .models import (ApiCallOut, AppOut, AuditOut, MachineDecision, MachineKeyOut, MeChanges, MeOut, MemberOut, NodeOut,
                      MemberChanges, NewPairing, NodePublishingOut, Page, ResidentSessionOut, Pair, Paired, PairingOut, ProgressOut, SessionOut, StatusCountsOut, StatusOut, PublishingFailureOut, PublishingJobOut,
@@ -28,7 +28,7 @@ def workspaces_of(c: sqlite3.Connection, member_id: int) -> list[WorkspaceOut]:
 
 def app_out(r, current_id: int | None) -> AppOut:
     return AppOut(id=encode("app", r["id"]), name=r["name"], created_at=iso(r["created_at"]),
-                  last_used_at=iso(r["last_used"]), current=r["id"] == current_id)
+                  last_used_at=iso(r["last_used"]), current=r["id"] == current_id, device=r["paired_at"] is not None)
 
 
 def picture(request: Request, sha: str | None) -> str | None:
@@ -87,11 +87,11 @@ def remove_avatar(request: Request, p=Depends(person), c: sqlite3.Connection = D
 def register_push(body: PushDevice, request: Request, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
     """This phone's APNs token, so core can notify you (mentions, DMs, decisions). Sending it again
     is the same as once."""
-    c.execute("""INSERT INTO push_devices (token, device_name, environment, member_id, created_at)
-                 VALUES (?, ?, ?, ?, ?)
+    c.execute("""INSERT INTO push_devices (token, device_name, environment, member_id, created_at, topic)
+                 VALUES (?, ?, ?, ?, ?, ?)
                  ON CONFLICT(token) DO UPDATE SET device_name = excluded.device_name,
-                 environment = excluded.environment, member_id = excluded.member_id""",
-              (body.token, body.device_name or p.name, body.environment, p.member_id, core_db.now()))
+                 environment = excluded.environment, member_id = excluded.member_id, topic = excluded.topic""",
+              (body.token, body.device_name or p.name, body.environment, p.member_id, core_db.now(), body.topic))
     return PushRegistered(enabled=bool(request.app.state.ctx.notifier.enabled))
 
 
@@ -306,8 +306,11 @@ def list_nodes(request: Request, w: Workspace = Depends(workspace), c: sqlite3.C
         info = json.loads(r["info"] or "{}")
         s = on_stream.get(r["name"])
         seen = max(filter(None, (r["last_seen"], s and s["last_seen"])), default=None)
-        out.append(NodeOut(id=encode("node", r["id"]), name=r["name"],
-                           machine=(s and s["machine"]) or r["machine"] or info.get("hostname"),
+        machine = (s and s["machine"]) or r["machine"] or info.get("hostname")
+        # a node goes by its machine's short name, the one `--node` takes (mac-m4, nixos: James, 2850 [3791]);
+        # one from before short names, by its token's
+        name = machine if machine and sessions.MACHINE_NAME.fullmatch(machine) else r["name"]
+        out.append(NodeOut(id=encode("node", r["id"]), name=name, machine=machine,
                            platform=info.get("platform"), version=(s and s["version"]) or info.get("version"),
                            online=bool(s) or bool(r["last_seen"] and now - r["last_seen"] < ONLINE_SECONDS),
                            last_seen_at=iso(seen), disk_free_gb=info.get("disk_free_gb"),
@@ -315,7 +318,7 @@ def list_nodes(request: Request, w: Workspace = Depends(workspace), c: sqlite3.C
                            via="stream" if s else "http", kinds=list(s["kinds"]) if s else [],
                            extensions=node_extensions(s, info),
                            publishing=publishing_out(info),
-                           sessions=resident.get((s and s["machine"]) or r["machine"] or info.get("hostname"), [])))
+                           sessions=resident.get(machine, [])))
     return sorted(out, key=lambda n: (not n.online, n.name))
 
 
@@ -376,7 +379,7 @@ def publishing_out(info: dict) -> NodePublishingOut | None:
 def key_out(k: dict) -> MachineKeyOut:
     return MachineKeyOut(machine=k["machine"], status=k["status"], fingerprint=k["fingerprint"],
                          approved_fingerprint=k["approved_fingerprint"], sent_at=iso(k["sent_at"]),
-                         approved_at=iso(k["approved_at"]), approved_by=k["approved_by"])
+                         approved_at=iso(k["approved_at"]), approved_by=k["approved_by"], key=k.get("key"))
 
 
 def owner_or_admin(w: Workspace, p) -> None:
@@ -387,8 +390,13 @@ def owner_or_admin(w: Workspace, p) -> None:
 
 @router.get("/workspaces/{ws}/machines", response_model=list[MachineKeyOut], tags=["nodes"])
 def list_machines(w: Workspace = Depends(workspace), p=Depends(person), c: sqlite3.Connection = Depends(conn)):
-    """Machines that sent a key for secrets: approved, waiting, or with a new key to approve."""
-    return [key_out(k) for k in vault.all_machine_keys(c)]
+    """The workspace's machines that sent a key for secrets: approved, waiting, or with a new key to approve."""
+    return [key_out(k) for k in vault.all_machine_keys(c) if node_binding.workspace_of_machine(c, k["machine"]) == w.id]
+
+
+def own_machine(c: sqlite3.Connection, w: Workspace, machine: str) -> None:
+    if node_binding.workspace_of_machine(c, machine) != w.id:
+        raise not_found("machine")
 
 
 @router.post("/workspaces/{ws}/machines/{machine}/approve", response_model=MachineKeyOut, tags=["nodes"])
@@ -397,6 +405,7 @@ def approve_machine(machine: str, body: MachineDecision, w: Workspace = Depends(
     """Approve a machine's key, so secrets can be sealed to it: only the key whose fingerprint you
     compared. Owners and admins; audited."""
     owner_or_admin(w, p)
+    own_machine(c, w, machine)
     try:
         with core_db.transaction(c):
             out = vault.approve(c, machine, p.handle, body.fingerprint)
@@ -411,6 +420,7 @@ def reject_machine(machine: str, w: Workspace = Depends(workspace), p=Depends(pe
                    c: sqlite3.Connection = Depends(conn)):
     """Refuse a machine's key: nothing is sealed to it. Owners and admins; audited."""
     owner_or_admin(w, p)
+    own_machine(c, w, machine)
     try:
         with core_db.transaction(c):
             vault.reject(c, machine)

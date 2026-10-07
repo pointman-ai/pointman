@@ -87,7 +87,8 @@ def key_status(row) -> str:
 def key_out(row) -> dict:
     return {"machine": row["machine"], "status": key_status(row), "fingerprint": fingerprint(row["public_key"]),
             "approved_fingerprint": fingerprint(row["approved_key"]) if row["approved_key"] else None,
-            "sent_at": row["updated_at"], "approved_at": row["approved_at"], "approved_by": row["approved_by"]}
+            "sent_at": row["updated_at"], "approved_at": row["approved_at"], "approved_by": row["approved_by"],
+            "key": row["approved_key"]}     # what to seal to (an app sealing a terminal's key, MB-259)
 
 
 FORMATS = ("v1", "age")

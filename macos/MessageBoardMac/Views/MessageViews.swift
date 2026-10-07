@@ -340,7 +340,6 @@ struct FlowRow: Layout {
 /// Click opens the file in the thread's column (← → to page through the thread's files);
 /// the context menu opens it in a window of its own.
 struct AttachmentLink<Label: View>: View {
-    @Environment(\.openWindow) private var openWindow
     let attachment: Attachment
     let message: Message
     @ViewBuilder var label: Label
@@ -348,16 +347,31 @@ struct AttachmentLink<Label: View>: View {
     var body: some View {
         NavigationLink(value: attachment.route(in: message)) { label }
             .buttonStyle(.plain).clickable()
-            .contextMenu {
-                Button("Open in New Window") {
-                    openWindow(id: "file", value: FileWindow(asset: attachment.asset.id, version: attachment.version?.id,
-                                                             thread: message.threadId ?? message.id))
-                }
-                Button("Copy Link") {
-                    Pasteboard.copy(AppModel.link(asset: attachment.asset.id, version: attachment.version?.id))
-                }
-            }
+            .modifier(AttachmentMenu(attachment: attachment, message: message))
             .help(attachment.asset.title)
+    }
+}
+
+/// A file's right-click menu: open it (here, or in a window of its own) and copy its link.
+struct AttachmentMenu: ViewModifier {
+    @Environment(\.openWindow) private var openWindow
+    @Environment(Navigator.self) private var nav: Navigator?
+    let attachment: Attachment
+    let message: Message
+    /// "Open File" too, for a card whose click plays it instead (a video)
+    var withOpen = false
+
+    func body(content: Content) -> some View {
+        content.contextMenu {
+            if withOpen { Button("Open File") { nav?.open(attachment.route(in: message)) } }
+            Button("Open in New Window") {
+                openWindow(id: "file", value: FileWindow(asset: attachment.asset.id, version: attachment.version?.id,
+                                                         thread: message.threadId ?? message.id))
+            }
+            Button("Copy Link") {
+                Pasteboard.copy(AppModel.link(asset: attachment.asset.id, version: attachment.version?.id))
+            }
+        }
     }
 }
 
@@ -368,7 +382,12 @@ struct AttachmentsView: View {
         let atts = message.attachments
         if atts.count == 1, let only = atts.first {
             VStack(alignment: .leading, spacing: Space.s) {
-                AttachmentLink(attachment: only, message: message) { AttachmentCard(attachment: only) }
+                if only.asset.kind == "video" {        // plays in the card (InlineVideo.swift)
+                    AttachmentCard(attachment: only, playing: message)
+                        .modifier(AttachmentMenu(attachment: only, message: message, withOpen: true))
+                } else {
+                    AttachmentLink(attachment: only, message: message) { AttachmentCard(attachment: only) }
+                }
                 if let link = only.version?.link { WorkLink(url: link.url, label: link.label) }
             }
         } else {
@@ -418,50 +437,81 @@ struct AttachmentTile: View {
 
 struct AttachmentCard: View {
     let attachment: Attachment
+    /// its post, for a video that plays in the card (InlineVideo.swift); the card opens the file otherwise
+    var playing: Message? = nil
 
     var body: some View {
         let a = attachment.asset, v = attachment.version
-        let aspect = min(max((v?.thumb?.aspect ?? 16 / 9), 0.75), 2.2)
+        let inline = playing != nil && a.kind == "video"
+        let aspect = inline ? InlineVideo.aspect(attachment) : min(max((v?.thumb?.aspect ?? 16 / 9), 0.75), 2.2)
+        let started = playing.map { InlineVideo.shared.current == .init(message: $0.id, asset: a.id) } ?? false
         VStack(alignment: .leading, spacing: 0) {
-            ZStack {
-                if a.kind == "audio" {
-                    RemoteImage(file: v?.file("waveform"), maxPixel: 900, contentMode: .fit)
-                        .padding(.horizontal, 10).frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Color(white: 0.1))
+            Group {
+                if inline, let playing {
+                    InlineVideoArea(attachment: attachment, message: playing) { RemoteImage(file: attachment.thumb, maxPixel: 900) }
+                        .clickable()
                 } else {
-                    RemoteImage(file: attachment.thumb, maxPixel: 900)
+                    picture(a, v)
                 }
             }
             .fillBox(a.kind == "audio" ? 3 : aspect)
-            .overlay {
-                if ["video", "timeline", "audio"].contains(a.kind) {
-                    Image(systemName: "play.fill").font(.title2).foregroundStyle(.white)
-                        .padding(14).background(.black.opacity(0.45), in: Circle())
+            .overlay(alignment: .topLeading) { if !started { KindBadge(kind: a.kind).padding(8) } }
+            .overlay(alignment: .topTrailing) {
+                if inline, let playing {
+                    ExpandFileButton(route: attachment.route(in: playing)).clickable().help("Open the file").padding(6)
                 }
             }
-            .overlay(alignment: .topLeading) { KindBadge(kind: a.kind).padding(8) }
             .overlay(alignment: .bottomTrailing) {
-                if let d = v?.duration, a.kind != "image" {
+                if let d = v?.duration, a.kind != "image", !started {
                     Text(Fmt.timecode(d)).font(.caption2.monospacedDigit().weight(.semibold))
                         .padding(.horizontal, 6).padding(.vertical, 3)
                         .background(.black.opacity(0.6), in: Capsule()).foregroundStyle(.white).padding(8)
                 }
             }
-            HStack {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(a.title).font(.callout.weight(.semibold)).lineLimit(1)
-                    Text(a.path).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer()
-                if let v, v.number > 1 { Text("v\(v.number)").font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+            if inline, let playing {
+                NavigationLink(value: attachment.route(in: playing)) { titleBar(a, v) }.buttonStyle(.plain).clickable()
+            } else {
+                titleBar(a, v)
             }
-            .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(.quaternary.opacity(0.5))
         }
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(.quaternary))
+        .frame(maxWidth: inline ? InlineVideo.width(attachment, widest: 420) : nil, alignment: .leading)
         .frame(maxWidth: 420, alignment: .leading)
+    }
+
+    /// The still (or the waveform), with a play mark for what plays on the file page.
+    @ViewBuilder private func picture(_ a: Asset, _ v: Version?) -> some View {
+        ZStack {
+            if a.kind == "audio" {
+                RemoteImage(file: v?.file("waveform"), maxPixel: 900, contentMode: .fit)
+                    .padding(.horizontal, 10).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(white: 0.1))
+            } else {
+                RemoteImage(file: attachment.thumb, maxPixel: 900)
+            }
+        }
+        .overlay {
+            if ["video", "timeline", "audio"].contains(a.kind) {
+                Image(systemName: "play.fill").font(.title2).foregroundStyle(.white)
+                    .padding(14).background(.black.opacity(0.45), in: Circle())
+            }
+        }
+    }
+
+    private func titleBar(_ a: Asset, _ v: Version?) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(a.title).font(.callout.weight(.semibold)).lineLimit(1)
+                Text(a.path).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+            if let v, v.number > 1 { Text("v\(v.number)").font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(.quaternary.opacity(0.5))
+        .contentShape(Rectangle())
     }
 }
 

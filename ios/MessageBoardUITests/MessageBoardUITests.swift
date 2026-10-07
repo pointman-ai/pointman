@@ -1145,6 +1145,40 @@ final class MessageBoardUITests: XCTestCase {
     /// A post's actions on the phone (DAILIES_THREAD: a thread whose last post is someone else's,
     /// "…swipe me right…"): scrolling still works with every post swipeable, swiping a post right
     /// puts its author's @handle in the reply box, and a long-press offers reply, copy and reactions.
+    /// Videos play in the thread (MB-268): play starts one in its card, in its own shape; starting
+    /// another stops the first; the expand button opens the file page. Needs a thread
+    /// (DAILIES_THREAD) with a vertical video post and then a wide one.
+    func testInlineVideo() throws {
+        let app = try launch(["-DailiesThread", env["DAILIES_THREAD"] ?? "1"])
+        let plays = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'play-'"))
+        let first = plays.element(boundBy: 0)
+        _ = first.waitForExistence(timeout: 15)
+        shot(app, "video-0-open")
+        XCTAssertTrue(first.exists, "a video card's play button")
+        let tall = String(first.identifier.dropFirst(5))
+        shot(app, "video-1-cards")
+        first.tap()
+        let playing = app.descendants(matching: .any)["inline-video-\(tall)"]
+        XCTAssertTrue(playing.waitForExistence(timeout: 10), "it plays in the card")
+        sleep(2)
+        shot(app, "video-2-playing")
+        let second = plays.element(boundBy: 0)               // the other card's, now the only play button
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        let wide = String(second.identifier.dropFirst(5))
+        XCTAssertNotEqual(tall, wide)
+        if !second.isHittable { app.swipeUp() }
+        second.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["inline-video-\(wide)"].waitForExistence(timeout: 10))
+        XCTAssertFalse(playing.exists, "one plays at a time")
+        sleep(2)
+        shot(app, "video-3-second")
+        app.buttons["expand-file"].firstMatch.tap()
+        XCTAssertFalse(app.descendants(matching: .any)["inline-video-\(wide)"].waitForExistence(timeout: 3) &&
+                       app.descendants(matching: .any)["inline-video-\(wide)"].isHittable, "the file page is open")
+        sleep(2)
+        shot(app, "video-4-file-page")
+    }
+
     func testPostActions() throws {
         let app = try launch(["-DailiesThread", env["DAILIES_THREAD"] ?? "1"])
         let last = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'swipe me right'")).firstMatch

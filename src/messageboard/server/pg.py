@@ -575,7 +575,8 @@ CREATE TABLE IF NOT EXISTS requests (
     member_id bigint REFERENCES members(id),
     machine text,
     workspace_id bigint NOT NULL DEFAULT 1,
-    parent_id bigint
+    parent_id bigint,
+    post_id bigint
 );
 CREATE TABLE IF NOT EXISTS agents (
     name text PRIMARY KEY,
@@ -854,7 +855,8 @@ CREATE TABLE IF NOT EXISTS push_devices (
     device_name text,
     environment text NOT NULL DEFAULT 'development',
     created_at double precision NOT NULL,
-    member_id bigint REFERENCES members(id)
+    member_id bigint REFERENCES members(id),
+    topic text
 );
 CREATE TABLE IF NOT EXISTS search_outbox (
     message_id bigint PRIMARY KEY,
@@ -1079,6 +1081,7 @@ ALTER TABLE requests ADD COLUMN IF NOT EXISTS workspace_id bigint NOT NULL DEFAU
 ALTER TABLE requests ADD COLUMN IF NOT EXISTS parent_id bigint;
 CREATE INDEX IF NOT EXISTS requests_parent ON requests (parent_id);
 ALTER TABLE extension_releases ADD COLUMN IF NOT EXISTS platform text NOT NULL DEFAULT '';
+ALTER TABLE push_devices ADD COLUMN IF NOT EXISTS topic text;   -- the app id it registered from (MB-119)
 ALTER TABLE extension_releases DROP CONSTRAINT IF EXISTS extension_releases_workspace_id_ext_version_key;
 CREATE UNIQUE INDEX IF NOT EXISTS extension_releases_one
     ON extension_releases (workspace_id, ext, version, platform);
@@ -1236,11 +1239,13 @@ CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE ON requests
     FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
 CREATE OR REPLACE TRIGGER events_job_new AFTER INSERT ON requests
     FOR EACH ROW WHEN (substr(new.kind, 1, 6) <> 'agent.' AND substr(new.kind, 1, 7) <> 'secret_'
-                       AND substr(new.kind, 1, 6) <> 'oauth_')
+                       AND substr(new.kind, 1, 6) <> 'oauth_' AND substr(new.kind, 1, 9) <> 'terminal.'
+                       AND substr(new.kind, 1, 8) <> 'session.')
     EXECUTE FUNCTION events_job();
 CREATE OR REPLACE TRIGGER events_job_changed AFTER UPDATE OF status, progress, message, result ON requests
     FOR EACH ROW WHEN (substr(new.kind, 1, 6) <> 'agent.' AND substr(new.kind, 1, 7) <> 'secret_'
-                       AND substr(new.kind, 1, 6) <> 'oauth_'
+                       AND substr(new.kind, 1, 6) <> 'oauth_' AND substr(new.kind, 1, 9) <> 'terminal.'
+                       AND substr(new.kind, 1, 8) <> 'session.'
                        AND (new.status IS DISTINCT FROM old.status OR new.progress IS DISTINCT FROM old.progress
                             OR new.message IS DISTINCT FROM old.message OR new.result IS DISTINCT FROM old.result))
     EXECUTE FUNCTION events_job();
@@ -1468,6 +1473,54 @@ CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT ON item_runs
     FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
 CREATE OR REPLACE TRIGGER events_item_run AFTER INSERT ON item_runs
     FOR EACH ROW EXECUTE FUNCTION events_item_run();
+-- an agent at work started, changed or stopped (MB-212): a work.updated event in each of its workspaces,
+-- which carries its rows as GET …/at-work shows them to each viewer (v1/agents.at_work). Runs, thread
+-- presence and item moves fire it here; sessions.report and waking.report call it for sessions' changes
+CREATE OR REPLACE FUNCTION mb_work_updated(who bigint) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM pg_advisory_xact_lock(EVENTS_LOCK);
+    INSERT INTO events (at, workspace_id, kind, subject)
+    SELECT mb_now(), w.workspace_id, 'work.updated', who
+    FROM workspace_members w JOIN members m ON m.id = w.member_id WHERE w.member_id = who AND m.kind = 'agent';
+END $$;
+CREATE OR REPLACE FUNCTION events_work() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM mb_work_updated((to_jsonb(new) ->> TG_ARGV[0])::bigint);
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER events_work_run_started AFTER INSERT ON agent_runs
+    FOR EACH ROW EXECUTE FUNCTION events_work('member_id');
+CREATE OR REPLACE TRIGGER events_work_run_changed AFTER UPDATE OF status, activity ON agent_runs
+    FOR EACH ROW WHEN (new.status IS DISTINCT FROM old.status OR new.activity IS DISTINCT FROM old.activity)
+    EXECUTE FUNCTION events_work('member_id');
+CREATE OR REPLACE TRIGGER events_work_present AFTER INSERT ON thread_presence
+    FOR EACH ROW EXECUTE FUNCTION events_work('member_id');
+CREATE OR REPLACE TRIGGER events_work_present_changed AFTER UPDATE OF doing ON thread_presence
+    FOR EACH ROW WHEN (new.doing IS DISTINCT FROM old.doing) EXECUTE FUNCTION events_work('member_id');
+CREATE OR REPLACE TRIGGER events_work_moved AFTER INSERT ON item_moves
+    FOR EACH ROW WHEN (new.by_id IS NOT NULL) EXECUTE FUNCTION events_work('by_id');
+CREATE OR REPLACE FUNCTION events_work_item_run() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM mb_work_updated((SELECT member_id FROM agent_runs WHERE id = new.run_id));
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER events_work_item_run AFTER INSERT ON item_runs
+    FOR EACH ROW EXECUTE FUNCTION events_work_item_run();
+-- extensions' panels on the telemetry board (ext_panels.py, MB-276): each one's latest chart, and the job
+-- asked for a fresh one
+CREATE TABLE IF NOT EXISTS extension_panels (
+    workspace_id bigint NOT NULL,
+    machine text NOT NULL,
+    ext text NOT NULL,
+    panel text NOT NULL,
+    spec text,
+    made_at double precision,
+    seen text,
+    job bigint,
+    asked_at double precision,
+    PRIMARY KEY (workspace_id, machine, ext, panel)
+);
+CREATE INDEX IF NOT EXISTS extension_panels_job ON extension_panels (job);
 CREATE TABLE IF NOT EXISTS node_health (
     workspace_id bigint NOT NULL,
     machine text NOT NULL,
@@ -1518,6 +1571,8 @@ ALTER TABLE milestones ADD COLUMN IF NOT EXISTS why text;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS body text;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS ref text;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS extra text;
+-- the post a job answers: an extension's slash command, or a tap on its buttons (ext_commands.py, MB-276)
+ALTER TABLE requests ADD COLUMN IF NOT EXISTS post_id bigint;
 CREATE TABLE IF NOT EXISTS kinds (
     workspace_id bigint NOT NULL,
     name text NOT NULL,
@@ -1638,6 +1693,69 @@ BEGIN
 END $$;
 CREATE OR REPLACE TRIGGER tokens_kind AFTER INSERT ON tokens
     FOR EACH ROW WHEN (new.kind IS NULL) EXECUTE FUNCTION tokens_kind();
+
+-- terminals from the apps (terminals.py, docs/dev/terminals.md, MB-259). A question an agent's pane is
+-- blocked on, as a card in its thread (the post's `question`): a change of state is a question.updated
+-- event, about the card's post
+CREATE TABLE IF NOT EXISTS questions (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    workspace_id bigint NOT NULL,
+    channel_id bigint NOT NULL,
+    message_id bigint NOT NULL,
+    machine text NOT NULL,
+    handle text NOT NULL,
+    thread bigint NOT NULL,
+    pane text NOT NULL,
+    kind text NOT NULL,
+    text text NOT NULL,
+    options text NOT NULL,
+    state text NOT NULL DEFAULT 'open',
+    answer text,
+    answered_by bigint REFERENCES members(id),
+    answered_at double precision,
+    request_id bigint,
+    created_at double precision NOT NULL,
+    updated_at double precision NOT NULL
+);
+CREATE INDEX IF NOT EXISTS questions_message ON questions(message_id);
+CREATE INDEX IF NOT EXISTS questions_open ON questions(machine, pane) WHERE state = 'open';
+CREATE OR REPLACE FUNCTION events_question() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO events (at, workspace_id, channel_id, kind, subject)
+    VALUES (mb_now(), new.workspace_id, new.channel_id, 'question.updated', new.message_id);
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER events_lock BEFORE UPDATE ON questions
+    FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
+CREATE OR REPLACE TRIGGER events_question_changed AFTER UPDATE OF state, answer ON questions
+    FOR EACH ROW WHEN (new.state IS DISTINCT FROM old.state OR new.answer IS DISTINCT FROM old.answer)
+    EXECUTE FUNCTION events_question();
+-- each terminal opened (a session watched, or a shell): who, where, how long and how many bytes, never
+-- what. Its frames go through core's memory only (the relay); the row is its record
+CREATE TABLE IF NOT EXISTS terminals (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    workspace_id bigint NOT NULL,
+    member_id bigint NOT NULL REFERENCES members(id),
+    token_id bigint,
+    machine text NOT NULL,
+    kind text NOT NULL,
+    handle text,
+    thread bigint,
+    folder text,
+    request_id bigint,
+    opened_at double precision NOT NULL,
+    closed_at double precision,
+    close_reason text,
+    bytes_up bigint NOT NULL DEFAULT 0,
+    bytes_down bigint NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS terminals_open ON terminals(id) WHERE closed_at IS NULL;
+CREATE INDEX IF NOT EXISTS questions_request ON questions(request_id);
+-- a device's own token (security review 2026-10-07, B2): minted by pairing from a device that was one
+-- itself, or marked where core runs (`pointman token device`). Only these open terminals and answer
+-- sessions' questions: a token made over the API (like the one in a Mac's agent.toml) never is one
+ALTER TABLE tokens ADD COLUMN IF NOT EXISTS paired_at double precision;
+ALTER TABLE pairings ADD COLUMN IF NOT EXISTS device integer NOT NULL DEFAULT 0;
 
 -- until a second workspace exists, a new member joins the one there is; on a new board the first
 -- person is its owner, and it takes their name

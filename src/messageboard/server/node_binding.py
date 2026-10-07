@@ -67,3 +67,16 @@ def check(conn, p, machine: str | None) -> None:
         audit.by(conn, p, "node.machine_mismatch", f"node_{p.token_id}", {"bound": bound, "said": machine})
     if enforcing():
         raise Mismatch(bound)
+
+
+def workspace_of_machine(conn, machine: str) -> int:
+    """The workspace a machine is in: its node token's (bound to it, else the one that sent its key).
+    One no token speaks for counts as the first workspace's, the board from before workspaces (security
+    review 2026-10-07, B6)."""
+    row = conn.execute("""SELECT w.workspace_id FROM node_machines n JOIN tokens t ON t.id = n.token_id
+                          JOIN workspace_members w ON w.member_id = t.member_id
+                          WHERE n.machine = ? ORDER BY n.bound_at, w.workspace_id LIMIT 1""", (machine,)).fetchone() \
+        or conn.execute("""SELECT w.workspace_id FROM machine_keys k JOIN tokens t ON t.name = k.token_name
+                           JOIN workspace_members w ON w.member_id = t.member_id
+                           WHERE k.machine = ? ORDER BY w.workspace_id LIMIT 1""", (machine,)).fetchone()
+    return row[0] if row else 1

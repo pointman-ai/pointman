@@ -74,6 +74,7 @@ class LocalMCP:
         # longer than that; connecting, and the tool list, give up much sooner (core.timeout)
         self.http = http or httpx.Client(base_url=self.url, timeout=httpx.Timeout(330, connect=10))
         self.ids = itertools.count(1)
+        self.refreshing: threading.Thread | None = None
 
     def session_id(self) -> str | None:
         if self.fixed:                    # a woken run: the Mac says which, for its whole life
@@ -144,6 +145,12 @@ class LocalMCP:
         text = (core.get("result") or {}).get("instructions")
         return self.kept("instructions", text) if text else None
 
+    def refresh_tools(self, kept: list) -> None:
+        got = self.core("tools/list", {}, timeout=15).get("result") or {}
+        if (tools := got.get("tools")) is not None and tools != kept:
+            self.kept("tools", tools)
+            self.send({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+
     def send(self, msg: dict) -> None:
         with self.lock:
             self.out.write(json.dumps(msg) + "\n")
@@ -170,6 +177,15 @@ class LocalMCP:
         if method == "ping":
             return {"jsonrpc": "2.0", "id": mid, "result": {}}
         if method == "tools/list":
+            # at once from the last copy too, and core's fetched behind it: Claude Code starts a woken run's
+            # turn only once it has every server's tools, and asking core from Bali is a new connection to
+            # Germany (0.8 s, MB-203). Core's list is the same for everyone and changes only with a
+            # deploy; when it has, the session is told to ask again (listChanged)
+            kept = None if (msg.get("params") or {}).get("cursor") else self.kept("tools")
+            if kept is not None:
+                self.refreshing = threading.Thread(target=self.refresh_tools, args=(kept,), daemon=True)
+                self.refreshing.start()
+                return {"jsonrpc": "2.0", "id": mid, "result": {"tools": kept}}
             got = self.core("tools/list", dict(msg.get("params") or {}), timeout=15)
             if "result" in got:
                 self.kept("tools", got["result"].get("tools"))

@@ -56,7 +56,15 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
     t = db.now()
     before = {(r["handle"], r["thread"]): (r["state"], r["state_since"]) for r in conn.execute(
         "SELECT handle, thread, state, state_since FROM resident_sessions WHERE machine = ?", (machine,))}
+    after = {(str(s["handle"])[:64], int(s["thread"])): str(s.get("state") or "missing")[:16]
+             for s in sessions[:500] if s.get("handle") and s.get("thread") is not None}
+    was = {k: v[0] for k, v in before.items()}
+    moved = {k[0] for k in set(was) | set(after) if was.get(k) != after.get(k)
+             and not (was.get(k) == "stopping" and after.get(k) == "idle")}     # as below: still stopping
+    changed = [r[0] for r in conn.execute(f"SELECT id FROM members WHERE handle IN ({','.join('?' * len(moved))})",
+                                          list(moved))] if moved else []
     with db.transaction(conn):
+        db.work_updated(conn, changed, lock_only=True)   # at work changed (MB-212): told after these writes
         conn.execute("DELETE FROM resident_sessions WHERE machine = ?", (machine,))
         for s in sessions[:500]:
             if not s.get("handle") or s.get("thread") is None:
@@ -76,6 +84,7 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
                                 state_since = excluded.state_since, updated_at = excluded.updated_at""",
                          (machine, handle, thread, state, (str(s["session_id"])[:64] if s.get("session_id") else None),
                           s.get("since"), min(since, t), t))
+        db.work_updated(conn, changed)
 
 
 def core_woken(agents: list[dict], kinds_on) -> dict[str, dict]:

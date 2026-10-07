@@ -97,8 +97,9 @@ def test_health_asks_until_there_is_one(node):  # noqa: F811
     assert "extension/swap/account" not in {p["id"] for p in node.check()}     # not counted yet: no alert
     node.ext_jobs.have = {"swap": {"account": 0}}
     got = {p["id"]: p for p in node.check()}["extension/swap/account"]
+    # named with its extension, which it stands without in Needs you
     assert (got["kind"], got["parent"], got["needs"], got["name"]) == ("credential", "extension/swap", ["auth"],
-                                                                        "Claude account")
+                                                                        "Swap: Claude account")
     assert got["why"] == "No Claude account yet: /swap add in any thread"
     # fixed from the CLI or Machines: the form is in the apps
     msg, result = node.fix("extension/swap/account", "auth", False, {"id": 1})

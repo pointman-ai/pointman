@@ -21,6 +21,14 @@ from .models import HealthCheck, HealthFix, HealthJobOut, NodeHealthOut, NodeHea
 router = APIRouter()
 
 
+@router.get("/health", include_in_schema=False)
+def core_health():
+    """Is core up: the container's health check and deploys (MB-160: off /api/health). No token."""
+    from ... import __version__
+
+    return {"ok": True, "version": __version__}
+
+
 def catalogue(request: Request, c, workspace_id: int) -> dict[str, str]:
     """What core says is latest: each extension's version in the workspace's catalogue, core's own and
     those from their own repos (MB-37)."""

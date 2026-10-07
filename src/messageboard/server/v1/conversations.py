@@ -13,7 +13,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
-from .. import agent_extensions, audit, board, db as core_db, decisions, github_watch, pins, search as core_search, secret_access, secret_requests, spawning, thread_status
+from .. import agent_extensions, audit, board, db as core_db, decisions, ext_commands, github_watch, pins, search as core_search, secret_access, secret_requests, spawning, thread_status
 from ..renditions import RESIZABLE
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, workspace
 from .models import (Answer, AnswerOut, CommandResult, CommandRun, AnswerResult, AttachedFileOut, AuthorOut, ChannelOut, ChannelRead,
@@ -193,6 +193,9 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
     for r in c.execute(f"SELECT x.message_id, m.handle FROM mentions x JOIN members m ON m.id = x.member_id "
                        f"WHERE x.message_id IN ({marks(ids)}) ORDER BY m.handle", ids):
         mentions.setdefault(r["message_id"], []).append(r["handle"])
+    from .terminals import questions_out
+
+    questions = questions_out(c, [r["id"] for r in rows if r["kind"] == "question"])
     out = []
     for r in rows:
         a = authors[r["author_id"]]
@@ -204,7 +207,10 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
                            mentions=mentions.get(r["id"], []), decision=decision_out(r),
                            secret_request=secret_requests.out(meta),
                            chart=meta.get("chart") if r["kind"] == "chart" else None,
-                           machine=r["machine"] or (a["machine"] if a["session_id"] else None)))
+                           machine=r["machine"] or (a["machine"] if a["session_id"] else None),
+                           extension=meta.get("extension"), blocks=meta.get("blocks"),
+                           blocks_version=meta.get("blocks_version"),
+                           question=questions.get(r["id"])))
     return out
 
 
@@ -254,6 +260,9 @@ def command(c: sqlite3.Connection, p, text: str, thread_id: int | None, channel_
         return secret_access.run(c, p, text, thread_id=thread_id)
     if workspace_id is not None and agent_extensions.parse(text) is not None:     # /agent <name> add|remove <ext>
         return agent_extensions.run(c, registry, p, text, thread_id=thread_id, workspace_id=workspace_id)
+    if workspace_id is not None and ext_commands.parse(text) is not None:          # /rota usage: an extension's own
+        return ext_commands.run(c, registry, p, text, thread_id=thread_id, channel_id=channel_id,
+                                workspace_id=workspace_id)
     return None
 
 
@@ -527,6 +536,23 @@ def get_post(post: str, w: Workspace = Depends(workspace), p=Depends(actor), c: 
                         thread=thread_out(c, x, p.member_id, board.message(c, row["thread_id"] or row["id"])))
 
 
+@router.post("/workspaces/{ws}/posts/{post}/actions/{n}", response_model=PostOut, tags=["conversations"])
+def tap_action(post: str, n: int, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
+               c: sqlite3.Connection = Depends(conn), x=Depends(core)):
+    """Tap button n of an extension's answer (MB-276), counting its actions blocks' buttons in order: the
+    command runs as you on the post's machine, and its answer replaces the post's blocks. The post comes
+    back with `extension.status` running; it changes again when the answer's in."""
+    if w.role == "guest":
+        raise ApiError(403, "forbidden", "guests can't ask machines for work")
+    row = post_row(c, w, p, post)
+    try:
+        with core_db.transaction(c):
+            ext_commands.tap(c, _registry(request), p, row["id"], n, w.id)
+    except board.BoardError as e:
+        raise ApiError(400, "invalid_request", str(e)) from None
+    return posts_out(c, x, p.member_id, [board.message(c, row["id"])])[0]
+
+
 def post_row(c: sqlite3.Connection, w: Workspace, p, post: str) -> sqlite3.Row:
     row = c.execute("SELECT * FROM messages WHERE id = ? AND deleted = 0", (decode("post", post),)).fetchone()
     if row is None:
@@ -724,7 +750,10 @@ def list_commands(request: Request, w: Workspace = Depends(workspace), p=Depends
     listed = commands.listing(c, p.member_id)
     if admin_commands.may(w.role, p.kind):          # a workspace's owners and admins: the admin commands too
         listed += [agent_extensions.listing(c, _registry(request), w.id), *admin_commands.listing(c)]
+    if w.role != "guest":                           # each extension's own (/rota usage), where it's installed
+        listed += ext_commands.listing(_registry(request), c, w.id)
     return [CommandOut(name=cmd["name"], usage=cmd["usage"], summary=cmd["summary"], private=cmd.get("private", False),
+                       extension=cmd.get("extension"), verbs=cmd.get("verbs"),
                        args=[CommandArgOut(**{k: v for k, v in a.items() if k in CommandArgOut.model_fields})
                              for a in cmd.get("args", [])])
             for cmd in listed]

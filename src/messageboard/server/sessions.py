@@ -102,6 +102,13 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
                          (machine, s["session_id"], s.get("name"), s.get("cwd"), s.get("pid"), s.get("status"),
                           s.get("kind"), s.get("version"), s.get("started_at"), t))
         live = {s["session_id"]: s for s in sessions}
+        # whose status changes: at work started, changed or stopped (MB-212), told after these writes
+        changed = [m["id"] for m in conn.execute(
+            "SELECT id, session_id, session_status FROM members WHERE session_id IS NOT NULL AND machine = ?",
+            (machine,)).fetchall()
+            if ((live[m["session_id"]].get("status") or "open") if m["session_id"] in live else "closed")
+            != m["session_status"]]
+        db.work_updated(conn, changed, lock_only=True)
         for sid in live:        # made by its channel (attach) before this Mac reported it
             conn.execute("UPDATE members SET machine = ? WHERE session_id = ? AND machine IS NULL", (machine, sid))
         for m in conn.execute("SELECT id, session_id FROM members WHERE session_id IS NOT NULL AND machine = ?",
@@ -112,6 +119,7 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
                              (s.get("status") or "open", t, m["id"]))
             else:      # gone from the registry: closed (session_seen keeps when it was last open)
                 conn.execute("UPDATE members SET session_status = 'closed' WHERE id = ?", (m["id"],))
+        db.work_updated(conn, changed)
 
 
 RUN_NAME = "board @"     # how the Mac names a session it starts for a mention (wake.py: --name "board @x thread N")

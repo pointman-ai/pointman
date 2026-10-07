@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_registry, api_usage, audit, avatars, board, commands, db, decisions, design, docs, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, node_binding, oauth, otel, pg, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, thread_status, usage, v1, vault, waking
+from . import admin, agent_registry, api_usage, audit, avatars, board, commands, db, decisions, design, docs, ext_commands, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, node_binding, oauth, otel, pg, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, terminals, thread_status, usage, v1, vault, waking
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -476,9 +476,17 @@ def create_moved_app(new_url: str) -> FastAPI:
     return app
 
 
+# what a projects token (admin.PROJECTS) may do: who it is, the items list, and the workspace and project
+# files, read and applied (`pointman projects export|apply`); nothing else
+PROJECTS_ROUTES = re.compile(r"/v1/me|/v1/workspaces/[^/]+/(?:items|projects\.toml|projects/[^/]+/toml)")
+PROJECTS_WRITES = re.compile(r"/v1/workspaces/[^/]+/(?:projects\.toml|projects/[^/]+/toml)")
+
+
 class ReadOnlyTokens:
     """A reader token (admin.READER, `mbr_…`) reads and nothing else, wherever it's sent: GET and HEAD
     only. Never the stream (an app's stream makes calls that write) and never MCP (every call a POST).
+    A projects token (admin.PROJECTS, `mbp_…`) reads and applies the workspace and project files only
+    (PROJECTS_ROUTES): agents apply them as their person with it, and it reaches nothing else (MB-270).
     Refused here, before any route runs, so no route can forget to check."""
 
     def __init__(self, app):
@@ -486,21 +494,33 @@ class ReadOnlyTokens:
 
     async def __call__(self, scope, receive, send):
         if scope["type"] in ("http", "websocket"):
-            from .admin import READER
+            from .admin import PROJECTS, READER
 
             auth = next((v for k, v in scope.get("headers") or [] if k == b"authorization"), b"")
-            if auth[:7].lower() == b"bearer " and auth[7:].strip().startswith(READER.encode()):
+            token = auth[7:].strip() if auth[:7].lower() == b"bearer " else b""
+            if token.startswith(READER.encode()):
                 if scope["type"] == "websocket":
                     await send({"type": "websocket.close", "code": 4403})
                     return
                 if scope["method"] not in ("GET", "HEAD"):
-                    body = b'{"error":{"code":"forbidden","message":"a read-only token: GET and HEAD only"}}'
-                    await send({"type": "http.response.start", "status": 403,
-                                "headers": [(b"content-type", b"application/json"),
-                                            (b"content-length", str(len(body)).encode())]})
-                    await send({"type": "http.response.body", "body": body})
+                    return await self._refuse(send, "a read-only token: GET and HEAD only")
+            elif token.startswith(PROJECTS.encode()):
+                if scope["type"] == "websocket":
+                    await send({"type": "websocket.close", "code": 4403})
                     return
+                path, method = scope.get("path") or "", scope["method"]
+                if not ((method in ("GET", "HEAD") and PROJECTS_ROUTES.fullmatch(path))
+                        or (method == "PUT" and PROJECTS_WRITES.fullmatch(path))):
+                    return await self._refuse(send, "a projects token: only the workspace and project files "
+                                                    "(and who it is, and the items list)")
         return await self.app(scope, receive, send)
+
+    @staticmethod
+    async def _refuse(send, message: str) -> None:
+        body = json.dumps({"error": {"code": "forbidden", "message": message}}).encode()
+        await send({"type": "http.response.start", "status": 403,
+                    "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
+        await send({"type": "http.response.body", "body": body})
 
 
 class TimeMCP:
@@ -717,6 +737,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         clock_task = asyncio.create_task(clock())
         waker = asyncio.create_task(core_wakes())
         jobs_watch = asyncio.create_task(streams.watch_jobs())     # the stream's job list (stream.py)
+        terminal_sweep = asyncio.create_task(streams.terminals.run(changes))   # idle terminals close (terminals.py)
         router = asyncio.create_task(shadow_routing())
         indexer = asyncio.create_task(search_indexing())
         asyncio.get_running_loop().run_in_executor(None, adopt_plain_images)
@@ -739,6 +760,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             clock_task.cancel()
             waker.cancel()
             jobs_watch.cancel()
+            terminal_sweep.cancel()
             watcher.cancel()
 
     app = FastAPI(title="Pointman", version=__version__, lifespan=lifespan)
@@ -1726,7 +1748,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.post("/api/requests")
     def create_request(body: RequestIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        if body.kind not in REQUEST_KINDS and body.kind not in ctx.registry.command_kinds():
+        if body.kind not in REQUEST_KINDS and body.kind not in ctx.registry.command_kinds() \
+                or body.kind.startswith(terminals.CORE_KINDS):     # core's own, owners only (terminals.py)
             raise HTTPException(400, f"unknown request kind {body.kind!r}")
         t = db.now()
         rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, created_at, updated_at)
@@ -1737,8 +1760,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/api/requests")
     def list_requests(status: str | None = None, limit: int = Query(50, le=500),
                       p: Principal = Depends(viewer), conn=Depends(get_db)):
-        # the parts of a split render are its own business: an app sees the render, a node every part
-        whole = "" if node_binding.is_node(p) else " AND parent_id IS NULL"
+        # the parts of a split render are its own business: an app sees the render, a node every part; a
+        # terminal's jobs (terminals.py) are the node's that took them, over the stream, never a listing's
+        whole = (" AND substr(kind, 1, 9) <> 'terminal.' AND substr(kind, 1, 8) <> 'session.'"
+                 + ("" if node_binding.is_node(p) else " AND parent_id IS NULL"))
         if status == "open":
             rows = conn.execute(f"SELECT * FROM requests WHERE status IN ('queued', 'running'){whole} "
                                 "ORDER BY id DESC LIMIT ?", (limit,))
@@ -1752,7 +1777,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.post("/api/requests/claim")
     def claim_request(body: ClaimIn, p: Principal = Depends(agent), conn=Depends(get_db)):
         speaks_for(conn, p, body.machine)
-        where, args = "status = 'queued'", []
+        # a terminal's jobs go to a node on the stream, bound to its machine (stream.py), never by a claim
+        where, args = "status = 'queued' AND substr(kind, 1, 9) <> 'terminal.' AND substr(kind, 1, 8) <> 'session.'", []
         if body.kinds is not None:
             # kinds a stream node on this machine has taken over are its alone (docs/dev/stream.md)
             kinds = [k for k in body.kinds if k not in streams.kinds_on(body.machine)]
@@ -1776,7 +1802,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.patch("/api/requests/{rid}")
     def patch_request(rid: int, body: RequestPatch, p: Principal = Depends(viewer), conn=Depends(get_db)):
         r = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
-        if r is None:
+        if r is None or r["kind"].startswith(terminals.CORE_KINDS) and r["claimed_by"] != p.name:
+            # a terminal's job is only the node's that took it: nobody else cancels or fails it
             raise HTTPException(404, "no such request")
         if not node_binding.is_node(p) and (body.status != "cancelled" or body.progress is not None
                                             or body.result is not None):
@@ -1802,13 +1829,27 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             with db.transaction(conn):
                 splits.after_update(conn, rid, media_url)
         row = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
+        if r["post_id"] and body.status in ("done", "failed", "cancelled") and r["status"] != body.status:
+            # an extension's answer to a post: its slash command, or a tap on its buttons (ext_commands.py)
+            with db.transaction(conn):
+                ext_commands.on_done(conn, ctx.registry, row, body.status, body.result, body.message)
+        elif r["created_by"] == "telemetry" and body.status in ("done", "failed", "cancelled"):
+            ext_panels.on_done(conn, row, body.status, body.result)       # an extension's telemetry panel
         if r["kind"] == "spawn" and body.status == "failed" and r["status"] != "failed":
             spawning.failed(conn, row, body.message)
+        if r["kind"] == terminals.ANSWER_KIND and body.status == "failed" and r["status"] != "failed":
+            terminals.answer_failed(conn, r)      # the pane didn't take it: the card is open again
+        if r["kind"] == terminals.OPEN_KIND and body.status in ("done", "failed", "cancelled"):
+            # the node finished a terminal without saying so on the stream (it refused to open it, say)
+            tid = str((db.loads(r["params"], {}) or {}).get("terminal") or "")
+            if tid.startswith("term_") and tid[5:].isdigit():
+                streams.terminals.ended(int(tid[5:]), body.message or body.status)
         if r["kind"].startswith("secret_"):
             # the agent that asked hears back through its tool; the vault logs what was done
             if body.status == "done" and r["status"] != "done":
                 vault.on_request_done(conn, row, body.result)
-        elif body.status in ("done", "failed") and r["status"] != body.status:
+        elif body.status in ("done", "failed") and r["status"] != body.status \
+                and not r["kind"].startswith(terminals.CORE_KINDS):     # a terminal's end isn't news
             notifier.send_async(conn_factory=lambda: db.connect(db_path),
                                 title="Mac: " + ("done" if body.status == "done" else "failed"),
                                 body=body.message or r["kind"].replace("_", " "),

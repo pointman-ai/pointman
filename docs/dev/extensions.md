@@ -27,6 +27,13 @@ puts its text into each run's prompt; James, [3295]), and neither is `core`. The
 kinds (`extension`, `mcp`, `service`, and `login`, which went with Claude Design) are only in the
 old `…/integrations` paths, deprecated: neither the apps (MB-239) nor the CLI (MB-238) call them.
 
+**The rule** (James, thread 649 [3979], [3980]): extensions run on nodes and in the desktop apps,
+never in core, and an extension never needs a change to core. Core passes what they have to say through
+generically (the "/" menu and the answers' posts, blocks, telemetry panels, events, credential forms,
+health parts), the same way for every extension, so a community extension plugs in without us. Code in
+core or the apps that knows one extension (the apps' rota accounts view, MB-44) is a debt to move into
+the extension, not a pattern.
+
 ## The extension manifest
 
 Every extension ships an `extension.toml` at the root of its package. Core's registry, the node and
@@ -111,6 +118,7 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | | `cancellable`, `resumable` | no | `resumable`: the command saves checkpoints and continues after a node restart (hours-long renders) |
 | | `ready_when` | no | A field of the extension's status (`connected`): core routes the command only to nodes where it's true, and holds it otherwise ("waiting for Resolve") |
 | | `outputs` | no | The output kinds it may produce (below) |
+| | `slash`, `summary` | no | Its own slash command, `/<id> <slash>`, and what it does for the "/" menu: see [Slash commands and blocks](#slash-commands-and-blocks). `add` is taken when the extension has `credentials` |
 | `tools[]` | `name`, `command`, `description` | yes | An agent tool that makes a request of `command`. Its input schema is the command's `params` |
 | | `returns` | no | `accepted` (default) gives the request's id at once, for long jobs; `result` waits for the result, for quick ones (a still) |
 | `events[]` | `name`, `description` | yes | `<id>.<noun>`. Status the extension reports. The latest of each per node is kept in core and shown under the machine |
@@ -122,6 +130,7 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | `sessions` | `env` | for runs' hooks | The environment variables it may set on the agent runs its node starts (`CLAUDE_CODE_OAUTH_TOKEN`); the node drops any other, and never sets `MB_*`, `PATH` or `HOME` from one. With it, the node asks the extension before each run (`session.prepare`) and tells it how the run ended (`session.ended`). Rota picks each run's Claude account this way (thread 2255, MB-39) |
 | | `clients` | no | Whose runs it hears about: any of `claude` (the default), `codex`, `gemini` |
 | `credentials[]` | `id`, `title`, `item` | for what it needs from a person | A form the apps draw (MB-154): `help` (where to get the value), `item` (the vault item it's stored as: `rota.{label}` asks for a label too; `permissions.secrets` must cover it), `value` (a regular expression a pasted value must match), `placeholder`, `needed` (default 1). The node reports each form with how many items this machine holds (`have`), and health asks for one (a `credential` part, needing `auth`) until there are `needed`. The apps offer `/<id> add` and an Add button on that part; `pointman add` says what's needed. `sign_in = true`: the extension can sign the person in itself (MB-216), so the apps offer **Sign in** too: core queues `credential.sign_in` for the machine, the extension's `credentials.sign_in` gives a link the person opens anywhere, the code that page shows goes back through core (kept in memory, given to the node once) as `credential.code`, the extension's `credentials.code` turns it into the value, and the node seals that to every machine core names and stores it as the form's item (agent/sign_in.py). Rota does it with `claude setup-token` |
+| `panels[]` | `id`, `title`, `description`, `command` | for the telemetry board | A panel people can add to the telemetry board (James, thread 649 [3962]): `command` answers as a slash command does, and its first chart block is the panel. `size` (`small`, `medium` (default), `full`) and `refresh` (its events that make the panel stale) are optional. See [Slash commands and blocks](#slash-commands-and-blocks) |
 | `links[]` | `kind`, `match`, `show` | yes | How a link to the service shows in a post: a pill with the parts in `show`, in that order (James, thread 868 [1948]). `kind` is the service's name for it (`pull`), `match` what such a link looks like (`https://github.com/{owner}/{repo}/pull/{number}`). Parts: `state` (an icon, as the service draws it), `number`, `sha`, `title`, `checks` (CI: passing, failing, in progress), `lines` (+added −removed), `repo`. As with outputs, a new part is a change to the apps; an app skips a part it doesn't know |
 
 ### Outputs: the viewing half is data
@@ -140,6 +149,43 @@ of kinds the apps already draw, published like any other file:
 | `progress` | A job card: stage, fraction, ETA, items done (frames), per GPU | new: loupe draws it |
 
 A new kind is a change to the apps, so it goes through loupe, never through an extension.
+
+### Slash commands and blocks
+
+An extension adds to the apps without shipping them code (MB-276; James, thread 649 [3935]–[3962]; the
+shape agreed with loupe in [3966], [3970]). Core and the apps know nothing about any one extension.
+
+- **The "/" menu:** a command with `slash = "usage"` is `/rota usage`. `GET /v1/workspaces/{ws}/commands`
+  lists one entry per extension with any, wherever a node last reported it installed (node health):
+  `extension` is its id, `verbs` each verb and its `summary`, and `args` the verb, then the commands'
+  params in their schema's order (each with the `verbs` it belongs to, `choices` from an `enum`), then
+  `machine` when it's on more than one. The apps fold their own `/<id> add` (the credentials form) in.
+- **Running one:** `/rota usage` posted in a thread makes a job of that command on the machine (params as
+  `name=value` or in order, typed by the schema and checked against it), and a post there from the
+  machine's own member (`@mac`), its `extension` saying which, the command, who asked and `status`
+  (running, done, failed). Posted at the top of a channel, it starts a thread.
+- **The answer:** the command's result is `{text, blocks}`. Core puts both on the post (`text` for agents
+  and older apps; `blocks` and `blocks_version` for the apps) and never makes a mention from it. A failure
+  says why on the post. Blocks, version 1:
+
+| Block | Fields | Drawn as |
+|---|---|---|
+| `text` | `markdown` | Text, as a post's |
+| `chart` | `spec` (chart/v1, checked as `post_chart`'s) | A chart card: stat tiles, tables, bars, lines… |
+| `actions` | `buttons`: `[{title, command, params, confirm?}]`, at most 6 | Buttons. `command` is one of the extension's own, `params` checked against it |
+
+  A block that doesn't check is left out and named in `extension.problems`, so its author sees why.
+- **Buttons:** `POST /v1/workspaces/{ws}/posts/{post}/actions/{n}` (n counts every actions block's
+  buttons in order) runs that command as the person who tapped it, on the post's machine. Its answer
+  replaces the post's blocks (`extension.tapped_by`, `tapped`); a failed one keeps what was there.
+- **Commands as jobs:** `POST /v1/workspaces/{ws}/jobs` takes any command of an extension the workspace
+  can have, from core's folder or its own repo (before MB-276, only core's: rota's were "unknown kind").
+- **Telemetry panels** (server/ext_panels.py): each `[[panels]]` of an extension on a machine is on the
+  board's `available` list as `<extension>/<panel>@<machine>` (`rota/accounts@mac-m4`), and people put
+  it in the layout with a size. When someone looks at the board, core runs the panel's command on that
+  machine if its chart is missing or stale (older than 5 minutes, or one of its `refresh` events has
+  changed in the node's heartbeat), keeps the first chart block of the answer, and shows the last one
+  it has meanwhile.
 
 ## Running an extension: the node and the process
 

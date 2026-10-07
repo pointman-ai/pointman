@@ -410,9 +410,13 @@ def node_op(op: str, *, timeout: float = 30, socket_path: Path | None = None, **
 
 
 def node_command() -> str | None:
-    """The Rust node's binary (`mb-node`, docs/dev/stream.md), if this machine has one."""
-    found = shutil.which("mb-node") or str(Path.home() / ".local/bin/mb-node")
-    return found if Path(found).exists() else None
+    """The Rust node's binary (docs/dev/stream.md), if this machine has one: `pointman-node`, as
+    node_update.install_binary puts it, or `mb-node` from before the rename."""
+    for name in ("pointman-node", "mb-node"):
+        found = shutil.which(name) or str(Path.home() / ".local/bin" / name)
+        if Path(found).exists():
+            return found
+    return None
 
 
 def local_board(board: dict, session_id: str | None, machine: str | None, via: str = "local") -> dict | None:

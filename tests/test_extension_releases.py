@@ -151,6 +151,10 @@ def test_a_release_joins_its_workspaces_catalogue_and_is_served_only_there(gh):
     assert {k: rota["source"][k] for k in ("repo", "tag", "commit")} == \
         {"repo": "pointman-ai/mb-rota", "tag": "v0.6.0", "commit": SHA}
     assert {"resolve", "blender"} <= set(catalogue(c, james))          # core's own are still there
+    # its commands are jobs as core's own are (MB-276: the apps' Swap now was refused as an unknown kind)
+    job = c.post("/v1/workspaces/ws_1/jobs", json={"kind": "rota.status", "machine": "studio"}, headers=james)
+    assert job.status_code == 201, job.text
+    assert c.post("/v1/workspaces/ws_1/jobs", json={"kind": "rota.nope"}, headers=james).status_code == 400
 
     # the package core made: its hash names it, and only what the repo's code is went in
     r = c.get("/v1/extensions/rota/package", headers=james)
@@ -409,8 +413,8 @@ def test_pointman_add_keeps_to_versions_as_uv_does(gh, cli_add, tmp_path, capsys
     for tag in ("v0.5.0", "v0.7.0"):
         gh["fake"].releases["pointman-ai/mb-rota"][tag] = rota_files(tag[1:])
 
-    # not in the catalogue, and no owner's token here: it says how
-    with pytest.raises(SystemExit, match="asks core as you, an owner: add admin_token"):
+    # not in the catalogue, and no token of yours here (agent.toml or the Keychain): it says how
+    with pytest.raises(SystemExit, match="`pointman add rota` acts as you"):
         cli.main(["add", "rota"])
     cfg.admin_token = "james"
     cli.main(["add", "rota==0.6.0"])                  # brought in by name, that release, then installed

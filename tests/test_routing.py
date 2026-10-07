@@ -58,6 +58,29 @@ def test_today_rules_and_candidates(env):
     assert "Previous post, by @editor: Cut is ready." in p["state"]
 
 
+def test_the_rules_decide_who_wakes(env):
+    """James, thread 868 [3843]: the rules decide now, not every agent in the thread. A reply with no
+    @mention wakes the last agent to post (or the agents your own post just named); the others still
+    have it in their inbox for check_inbox."""
+    from messageboard.server import board
+
+    tid = thread(env)
+    reply(env, tid, "Relit the loft.", "scene")
+    reply(env, tid, "Cut is ready.", "editor")
+    asked = reply(env, tid, "what's the latest?")
+
+    def woken():
+        return {h for h, items in board.pending_wakes(env["conn"]).items() if any(i["id"] == asked for i in items)}
+
+    assert woken() == {"editor"}                         # not scene, who also posted here
+    assert any(row["id"] == asked for row, _ in board.inbox(env["conn"], env["conn"].execute(
+        "SELECT id FROM members WHERE handle = 'scene'").fetchone()[0], limit=50))      # still in scene's inbox
+    # continuing a post that named an agent: that agent
+    reply(env, tid, "@scene brighter please")
+    more = reply(env, tid, "and warmer")
+    assert {h for h, items in board.pending_wakes(env["conn"]).items() if any(i["id"] == more for i in items)} == {"scene"}
+
+
 def test_continuing_a_post_that_named_agents_goes_to_them(env):
     tid = thread(env)
     reply(env, tid, "Relit the loft.", "scene")

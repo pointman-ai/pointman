@@ -126,8 +126,8 @@ def test_node_remove_puts_a_moved_server_back(node, monkeypatch, capsys):
 
 
 def test_core_ext_goes_to_cores_catalogue(monkeypatch, capsys):
-    """`pointman core ext add|list|remove` (MB-37) with agent.toml's admin token; the calls themselves are
-    in tests/test_extension_releases.py."""
+    """`pointman core ext add|list|remove` (MB-37) as you (agent.toml's admin token here; MB-270: the
+    Keychain's on a Mac); the calls themselves are in tests/test_extension_releases.py."""
     asked = []
     monkeypatch.setattr(config, "load", lambda: type("C", (), {"server": "https://core", "admin_token": "t"})())
     monkeypatch.setattr(cli, "core_ext", lambda admin, args: asked.append(
@@ -136,7 +136,7 @@ def test_core_ext_goes_to_cores_catalogue(monkeypatch, capsys):
     cli.main(["core", "ext", "list"])
     assert asked == [("add", "pointman-ai/mb-rota", "v0.6.0"), ("list", None, None)]
     monkeypatch.setattr(config, "load", lambda: type("C", (), {"server": "https://core", "admin_token": None})())
-    with pytest.raises(SystemExit, match="admin_token"):
+    with pytest.raises(SystemExit, match="pointman core ext acts as you"):
         cli.main(["core", "ext", "list"])
 
 

@@ -140,7 +140,8 @@ class Agent:
                                        roots=lambda: [a.dir for a in wake.load(self.waker.path).agents])
         self._credentials_at = 0.0
         self.waker.run_hooks = self.ext_jobs       # rota and the like pick each run's account ([sessions])
-        self.sign_ins = sign_in.SignIns(self.ext_jobs, self.client, cfg.name, self._finish)
+        self.sign_ins = sign_in.SignIns(self.ext_jobs, self.client, cfg.name, self._finish,
+                                        counted=lambda: self.health.now.set())
         # node health: what this node runs and what each part needs; fixes when asked (thread 2255)
         self.health = Health(cfg, self.client, ext_jobs=self.ext_jobs, integrations=self.integrations,
                              state_dir=STATE_DIR, folders=lambda: [a.dir for a in wake.load(self.waker.path).agents],
@@ -1179,6 +1180,12 @@ class Agent:
             drop_mb.migrate(run=subprocess.run, claude=find_claude())
         except Exception as e:  # noqa: BLE001 - never stops the node: they're moved next start
             log.warning("dropping mb: %s", e)
+        try:                                         # the board's MCP server is `pointman` here too (MB-115)
+            from . import mcp_rename
+            from .wake import find_claude
+            mcp_rename.migrate(run=subprocess.run, claude=find_claude())
+        except Exception as e:  # noqa: BLE001 - never stops the node: it tries again next start
+            log.warning("MCP rename: %s", e)
         threads = [threading.Thread(target=self.heartbeat_loop, daemon=True)]
         if self.cfg.dailies:
             threads += [threading.Thread(target=self.worker, args=("heavy", self.heavy), daemon=True),

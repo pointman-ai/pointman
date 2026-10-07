@@ -1147,6 +1147,24 @@ def test_the_rest_of_what_the_apps_call(env):
     assert "panels" in c.get("/v1/workspaces/ws_1/telemetry", headers=james).json()
 
 
+def test_pushes_go_to_the_app_id_each_phone_registered_with(env):
+    """MB-119: the iPhone app moved from ai.aurelio.dailies to ai.pointman.ios, and both are installed
+    for a while; each device's pushes go to the bundle id it registered with, if core knows it."""
+    from messageboard.server.push import Notifier
+
+    c, james = env["client"], env["james"]
+    conn = db.connect(env["data"] / "board.db")
+    assert c.post("/v1/me/push", json={"token": "a" * 64}, headers=james).status_code == 200
+    assert c.post("/v1/me/push", json={"token": "b" * 64, "topic": "ai.pointman.ios"}, headers=james).status_code == 200
+    assert c.post("/v1/me/push", json={"token": "c" * 64, "topic": "not a bundle id"}, headers=james).status_code == 422
+    topics = dict(conn.execute("SELECT token, topic FROM push_devices").fetchall())
+    assert topics == {"a" * 64: None, "b" * 64: "ai.pointman.ios"}
+    n = Notifier(topic="ai.aurelio.dailies", topics=("ai.pointman.ios",))
+    assert n.topic_for(None) == "ai.aurelio.dailies"
+    assert n.topic_for("ai.pointman.ios") == "ai.pointman.ios"
+    assert n.topic_for("com.someone.else") == "ai.aurelio.dailies"      # only ids core knows
+
+
 def test_pairing_a_new_device_from_an_app(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     made = c.post("/v1/me/pairings", json={"name": "iPad"}, headers=james)
@@ -1885,3 +1903,9 @@ def test_the_apps_timings_are_a_persons_and_owners_read_them(env):
     db.prune_events(conn)
     assert conn.execute("SELECT count(*) FROM app_timings").fetchone()[0] == 0
     conn.close()
+
+
+def test_core_answers_its_health_on_v1(env):
+    """MB-160: the container's health check and deploys read /v1/health, so /api can go. No token."""
+    r = env["client"].get("/v1/health")
+    assert r.status_code == 200 and r.json()["ok"] is True and r.json()["version"]

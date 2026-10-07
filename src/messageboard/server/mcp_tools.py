@@ -21,7 +21,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import audit, avatars, board, charts, db, decisions, design, github_app, github_watch, mcp_access, node_binding, pins, secret_requests, sessions, spawning, splits, thread_status, vault
+from . import audit, avatars, board, charts, db, decisions, design, ext_commands, ext_panels, github_app, github_watch, mcp_access, node_binding, pins, secret_requests, sessions, spawning, splits, terminals, thread_status, vault
 from . import search as hybrid
 from .v1 import common as v1common
 from .v1 import items as v1items
@@ -152,6 +152,13 @@ def directory(conn, budget: int = INSTRUCTIONS_LIMIT) -> str:
         if len(text) <= budget:
             return text
     return text[:budget].rsplit("\n", 1)[0]       # whole lines only
+
+
+# The tools a woken run answers with, loaded with the session rather than found when needed: Claude Code
+# keeps most MCP tools behind a search, and finding post_message first is a whole extra model turn
+# before an agent's first reply (MB-203: 3.7 s in a test run; ToolSearch came first in 1 in 5 runs).
+# These six are about 2k tokens; all 43 would be 11k
+ALWAYS_LOAD = {"anthropic/alwaysLoad": True}
 
 
 def build(ctx) -> MCPServer:
@@ -570,7 +577,7 @@ def build(ctx) -> MCPServer:
             return head + "\n\n" + ("\n".join(lines) or "(no threads yet: post_message(channel=..., title=...) "
                                                          "starts one)") + more
 
-    @mcp.tool()
+    @mcp.tool(meta=ALWAYS_LOAD)
     async def read_thread(thread_id: int, context: Context) -> str:
         """A thread: its title and every post, first to last (reply with post_message(thread_id=...))."""
         async with session(context) as (conn, p, url):
@@ -590,7 +597,7 @@ def build(ctx) -> MCPServer:
             return (head + "\n\n" + render(conn, [root], p, url)
                     + ("\n" + render(conn, replies, p, url, indent="    ") if replies else "\n    (no replies yet)"))
 
-    @mcp.tool()
+    @mcp.tool(meta=ALWAYS_LOAD)
     async def get_message(message_id: int, context: Context) -> str:
         """One message with every attachment listed."""
         async with session(context) as (conn, p, url):
@@ -638,7 +645,7 @@ def build(ctx) -> MCPServer:
             return (f"Asked [{mid}]: when they allow it, their answer @mentions you and you're woken here with "
                     f"{server}. End your turn now, or carry on with what doesn't need it.")
 
-    @mcp.tool()
+    @mcp.tool(meta=ALWAYS_LOAD)
     async def post_message(text: str, context: Context, thread_id: int | None = None, channel: str | None = None,
                            title: str | None = None, attach_asset_ids: list[int] | None = None,
                            reply_to: int | None = None, options: list[str] | None = None,
@@ -734,6 +741,16 @@ def build(ctx) -> MCPServer:
                         "up, then it says hello in the thread; @mention it with its part. (Next time, put its task "
                         "on the lines after `/spawn …` and it starts at once.) Post `/despawn " + card["handle"]
                         + "` when its work is done.")
+            if ext_commands.parse(text) is not None:          # an extension's own (/rota usage), as in the apps
+                try:
+                    with db.transaction(conn):
+                        mid = ext_commands.run(conn, getattr(ctx, "registry", None), p, text, thread_id=thread_id, channel_id=ch["id"],
+                                               workspace_id=workspace_of(conn, p).id)
+                except board.BoardError as e:
+                    raise ToolError(str(e)) from e
+                if mid is not None:
+                    return (f"[{mid}] {board.message(conn, mid)['body']} The machine's answer replaces that post when "
+                            f"it's in: get_message({mid}) reads it.")
             if options is not None:
                 try:
                     options, pick = decisions.check(options, pick)
@@ -860,7 +877,7 @@ def build(ctx) -> MCPServer:
             out = f"Updated chart [{message_id}]: {len(chart['data']['rows'])} rows."
             return out + "".join(f"\nWarning {w}" for w in warnings)
 
-    @mcp.tool()
+    @mcp.tool(meta=ALWAYS_LOAD)
     async def check_inbox(context: Context, limit: int = 20, peek: bool = False) -> str:
         """What needs your attention: messages that @mention you, DMs to you, and replies in threads you're in.
 
@@ -883,7 +900,7 @@ def build(ctx) -> MCPServer:
             rest = board.unread_inbox(conn, p.member_id) if not peek else 0
             return "\n\n".join(out) + (f"\n\n({rest} more waiting: call check_inbox again)" if rest else "")
 
-    @mcp.tool()
+    @mcp.tool(meta=ALWAYS_LOAD)
     async def wait_for_inbox(context: Context, timeout_seconds: int = 50) -> str:
         """Wait (up to timeout_seconds, max 55) until something arrives in your inbox, then return it.
 
@@ -1398,7 +1415,7 @@ def build(ctx) -> MCPServer:
                 parts.append("Files:\n" + "\n".join(f"  asset {a['id']} · {a['kind']} · {a['path']}" for a in assets))
             return "\n\n".join(parts) or f"Nothing matches {query!r}."
 
-    @mcp.tool()
+    @mcp.tool(meta=ALWAYS_LOAD)
     async def react(message_id: int, emoji: str, context: Context) -> str:
         """Add an emoji reaction to a message (or remove yours). 👀 = looking at it, ✅ = done."""
         async with session(context) as (conn, p, url):
@@ -1470,12 +1487,13 @@ def build(ctx) -> MCPServer:
         new layout: panels=[{"panel": "cpu", "size": "medium"}, ...], sizes small (a stat card),
         medium (half the width) or full; panels=[] puts the default back. The apps show it as Telemetry."""
         async with session(context) as (conn, p, url):
+            extra = ext_panels.available(getattr(ctx, "registry", None), conn, workspace_of(conn, p).id)     # extensions' (MB-276)
             if panels is not None:
                 try:
-                    telemetry_board.set_layout(conn, panels, p.handle)
+                    telemetry_board.set_layout(conn, panels, p.handle, extra)
                 except telemetry_board.LayoutError as e:
                     raise ToolError(str(e)) from e
-            return telemetry_board.text(conn)
+            return telemetry_board.text(conn, extra)
 
     @mcp.tool()
     async def list_members(context: Context) -> str:
@@ -1566,19 +1584,27 @@ def build(ctx) -> MCPServer:
                 out.append(info.get("hostname") or "?")
         return out
 
-    def command_lines() -> str:
+    def command_lines(found: dict | None = None) -> str:
         lines = []
-        for kind, (m, c) in commands.items():
+        for kind, (m, c) in (commands if found is None else found).items():
             params = ", ".join(c.params.get("properties", {}))
             lines.append(f"- {kind}: {c.title} ({m.extension.name}). params: {params or 'none'}")
         return "\n".join(lines) or "- (none: core has no extensions)"
 
+    def commands_for(conn, p) -> dict:
+        """Core's extensions' commands and those of the caller's workspace's from their own repos (rota's:
+        MB-276, which run_on_machine refused as unknown)."""
+        ws = workspace_of(conn, p).id
+        return {c.kind: (m, c) for m in ext_commands.manifests(getattr(ctx, "registry", None), conn, ws).values()
+                for c in m.commands}
+
     async def run_on_machine(command: str, context: Context, params: dict | None = None, machine: str | None = None,
                              thread_id: int | None = None, split: bool = False) -> str:
         async with session(context) as (conn, p, url):
-            if command not in commands:
-                raise ToolError(f"there's no command {command!r}. These are:\n{command_lines()}")
-            m, c = commands[command]
+            found = commands_for(conn, p)
+            if command not in found or command.startswith(terminals.CORE_KINDS):    # core's own, never a tool's
+                raise ToolError(f"there's no command {command!r}. These are:\n{command_lines(found)}")
+            m, c = found[command]
             params = dict(params or {})
             if thread_id is not None:
                 board.message(conn, thread_id)            # a thread that exists, or a BoardError
@@ -1623,7 +1649,8 @@ def build(ctx) -> MCPServer:
         "shares a blender.render's frames between every machine running Blender (give frames, and as file a "
         "board link to the .blend shared with share_file(as_is=True)): each takes parts as it's free, and "
         "the parts are joined into one video at the end.\n"
-        "Commands:\n" + command_lines())
+        "Commands (and those of your workspace's extensions from their own repos, like rota's; an unknown "
+        "command lists every one):\n" + command_lines())
     mcp.tool()(run_on_machine)
 
     @mcp.tool()
@@ -1632,7 +1659,7 @@ def build(ctx) -> MCPServer:
         and its result: for a render, the file it published."""
         async with session(context) as (conn, p, url):
             r = conn.execute("SELECT * FROM requests WHERE id = ?", (request_id,)).fetchone()
-            if r is None:
+            if r is None or r["kind"].startswith(terminals.CORE_KINDS):     # a terminal's: its node's alone
                 raise ToolError(f"no request {request_id}")
             line = f"Request {r['id']} · {r['kind']} · {r['status']}"
             if r["progress"] is not None and r["status"] == "running":

@@ -65,7 +65,8 @@ class AgentConfig:
     token: str
     root: Path
     name: str = ""
-    admin_token: str = ""      # lets `mb member|token|pair` manage a server that runs elsewhere
+    admin_token: str = ""      # acts as you; better in the Keychain (`pointman token keep`, MB-270): agents can read this
+    projects_token: str = ""   # yours too, but only reads and applies the workspace and project files
     stable_seconds: int = 20
     scan_interval: int = 300
     ignore: list[str] = field(default_factory=lambda: list(DEFAULT_IGNORE))
@@ -143,7 +144,7 @@ def load(path: Path = CONFIG_PATH) -> AgentConfig:
     cfg.name = d.get("name", os.uname().nodename.split(".")[0])
     cfg.video = base
     for key in ("stable_seconds", "scan_interval", "notes_file", "min_free_gb", "resolve", "blender", "keep_awake", "dailies",
-                "auto_render_idle_minutes", "upload_parallel", "upload_part_mb", "admin_token", "light_workers",
+                "auto_render_idle_minutes", "upload_parallel", "upload_part_mb", "admin_token", "projects_token", "light_workers",
                 "extensions", "extensions_dir", "docs_repo", "extension_settings"):
         if key in d:
             setattr(cfg, key, d[key])

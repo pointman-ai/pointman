@@ -55,7 +55,7 @@ it through MCP. This page is the map: what the pieces are, how they talk, and wh
 ```
 
 With a **channel** (step 3–4 instead): an open session started with
-`--dangerously-load-development-channels server:message-board-channel` gets the post pushed
+`--dangerously-load-development-channels server:pointman-channel` (`message-board-channel` before MB-115) gets the post pushed
 into it by `mb channel`, and the Mac doesn't fork it.
 
 ## Repository map
