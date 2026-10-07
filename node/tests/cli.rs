@@ -201,8 +201,9 @@ fn vault_run_puts_a_file_in_a_private_folder_and_removes_it() {
     let (key_file, seal) = sealed(&dir, &payload, 13);
     let core = Core::start(vec![(200, json!({"sealed": seal, "secret_id": 13}))]);
     let dir = scratch("file", &core);
-    let script = "cat \"$GCP\"; echo; stat -f '%Lp' \"$GCP\" 2>/dev/null || stat -c '%a' \"$GCP\"; \
-                  d=$(dirname \"$GCP\"); stat -f '%Lp' \"$d\" 2>/dev/null || stat -c '%a' \"$d\"; echo \"$GCP\"";
+    // GNU's stat first: its -f is "filesystem status", which succeeds; BSD's -c fails, so a Mac falls through
+    let script = "cat \"$GCP\"; echo; stat -c '%a' \"$GCP\" 2>/dev/null || stat -f '%Lp' \"$GCP\"; \
+                  d=$(dirname \"$GCP\"); stat -c '%a' \"$d\" 2>/dev/null || stat -f '%Lp' \"$d\"; echo \"$GCP\"";
     let out = pointman(
         &dir,
         &[
