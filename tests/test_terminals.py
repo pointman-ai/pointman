@@ -684,7 +684,9 @@ def test_a_signed_open_is_checked_and_passed_through(core):
                             (sign(k, fp, **{**asked, "sealed_key_sha256": "0" * 64}), "sealed_key_sha256"),
                             (sign(k, fp, **{**asked, "machine": "nixos"}), "machine"),
                             (sign(k, fp, **{**asked, "ts": int(time.time()) - 300}), "ts"),
-                            (sign(k, fp, **{**asked, "nonce": "x"}), "nonce")):
+                            (sign(k, fp, **{**asked, "nonce": "x"}), "nonce"),
+                            (sign(k, fp, **{x: v for x, v in asked.items() if x != "folder"}), "folder"),
+                            (sign(k, fp, **{**asked, "thread": float(core["n"])}), "thread")):
             r = c.post(url, headers=james, json={**body, "signed": signed})
             assert r.status_code == 400 and why in r.json()["error"]["message"], (why, r.text)
         signed = sign(k, fp, **asked)

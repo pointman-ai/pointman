@@ -102,8 +102,9 @@ def check(conn, member_id: int, signed, expected: dict) -> str:
     if not isinstance(data, dict):
         raise Refused("signed.payload: a JSON object")
     for k, v in expected.items():
-        if data.get(k) != v:
-            raise Refused(f"signed.payload: {k} isn't what's asked ({v!r})")
+        # present, of the same type and equal: a null field is written out, and True isn't thread 1
+        if k not in data or type(data[k]) is not type(v) or data[k] != v:
+            raise Refused(f"signed.payload: {k} isn't what's asked ({json.dumps(v)})")
     ts = data.get("ts")
     if type(ts) is not int or abs(time.time() - ts) > CLOCK_SECONDS:
         raise Refused(f"signed.payload: ts, in unix seconds, within {CLOCK_SECONDS} s of now")
