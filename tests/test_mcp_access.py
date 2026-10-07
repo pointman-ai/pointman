@@ -160,3 +160,54 @@ def test_the_board_is_found_under_its_new_name_too(tmp_path, monkeypatch):
     assert user and local[str(tmp_path)] == user
     servers = json.loads(wake.board_mcp_config(wake.WakeAgent("scene", tmp_path), claude_json).read_text())["mcpServers"]
     assert set(servers) == {"pointman", "own"}                 # the board once, under the name runs use (MB-115)
+
+
+def test_rules_too_broad_or_pointmans_own_are_refused():
+    from messageboard.server import agent_registry as ar
+
+    for ok in ("Bash(gh pr merge:*)", "Edit(src/**)", "WebFetch(domain:github.com)", "mcp__linear__create_issue",
+               "Read", "Bash(npm run test:*)"):
+        assert ar.rule_problem(ok) is None, ok
+    for bad, why in (("Bash", "every command"), ("Bash(*)", "every command"), ("Bash(:*)", "every command"),
+                     ("Write", "every file"), ("Edit(/**)", "every file"), ("Bash(pointman secrets add:*)", "Pointman"),
+                     ("Bash(sudo rm:*)", "another user"), ("mcp__pointman__post_message", "board"),
+                     ("Shell(ls)", "isn't a tool"), ("Bash(ls) && rm", "permission rule"), ("", "permission rule")):
+        assert why in (ar.rule_problem(bad) or ""), (bad, ar.rule_problem(bad))
+
+
+def test_an_agent_asks_for_a_permission_a_person_allows_and_its_runs_have_it(env):
+    # James, thread 649 [4359]: spark-voice's `gh pr merge` was stopped at a permission check; no terminal step
+    c, james, mac, scene, conn, root = setup(env)
+    text, err = call(c, scene, "request_permission", rule="Bash(gh pr merge:*)", reason="merge the release PR",
+                     thread_id=root)
+    assert not err, text
+    ask = c.get(f"/api/threads/{root}", headers=james).json()["posts"][-1]
+    assert "`Bash(gh pr merge:*)`" in ask["body"] and "@james" in ask["body"]
+    assert ask["meta"]["decision"]["options"] == ["Allow for @scene", "Not now"]
+    for rule, why in (("Bash", "every command"), ("Bash(pointman token create x:*)", "Pointman")):
+        text, err = call(c, scene, "request_permission", rule=rule, reason="x", thread_id=root)
+        assert err and why in text, rule
+    c.post(f"/v1/workspaces/ws_1/posts/post_{ask['id']}/answer", json={"choice": 1}, headers=james)
+    assert c.get("/v1/workspaces/ws_1/agents/scene", headers=james).json()["permissions"] == ["Bash(gh pr merge:*)"]
+    audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]
+    assert any(a["action"] == "agent.permission_grant" and a["detail"]["rule"] == "Bash(gh pr merge:*)" for a in audit)
+    run = c.post("/v1/node/runs", json={"handle": "scene", "message_id": root}, headers=mac).json()
+    assert run["permissions"] == ["Bash(gh pr merge:*)"]
+    text, err = call(c, scene, "request_permission", rule="Bash(gh pr merge:*)", reason="again", thread_id=root)
+    assert err and "already" in text
+    # an owner can take it back (or set the list) in the agent's settings
+    r = c.patch("/v1/workspaces/ws_1/agents/scene", json={"permissions": []}, headers=james)
+    assert r.status_code == 200 and r.json()["permissions"] == []
+    assert c.patch("/v1/workspaces/ws_1/agents/scene", json={"permissions": ["Bash(*)"]},
+                   headers=james).status_code in (400, 422)
+
+
+def test_the_python_node_adds_granted_rules_unless_this_machine_says_no(tmp_path, monkeypatch):
+    allow = tmp_path / "node-allow.toml"
+    monkeypatch.setenv("MB_NODE_ALLOW", str(allow))
+    rules = ["Bash(gh pr merge:*)", "Bash(*)", "Edit(src/**)"]
+    assert wake.granted_rules(rules) == ["Bash(gh pr merge:*)", "Edit(src/**)"]      # no file: on; too broad: dropped
+    allow.write_text("permission_grants = false\n")
+    assert wake.granted_rules(rules) == []
+    allow.write_text('extensions = ["karpathy"]\n')
+    assert wake.granted_rules(rules) == ["Bash(gh pr merge:*)", "Edit(src/**)"]

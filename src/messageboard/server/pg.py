@@ -1316,6 +1316,8 @@ CREATE INDEX IF NOT EXISTS agent_settings_workspace ON agent_settings(workspace_
 ALTER TABLE agent_settings ADD COLUMN IF NOT EXISTS behaviors text;
 -- MCP servers from its machine's Claude Code config that its runs get too (mcp_access.py): a JSON list
 ALTER TABLE agent_settings ADD COLUMN IF NOT EXISTS mcp_servers text;
+-- Claude Code permission rules a person granted it (agent_registry.rule_problem; request_permission): a JSON list
+ALTER TABLE agent_settings ADD COLUMN IF NOT EXISTS permissions text;
 CREATE OR REPLACE FUNCTION events_agent() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO events (at, workspace_id, kind, subject) VALUES (mb_now(), new.workspace_id, 'agent.updated',
@@ -1331,7 +1333,8 @@ CREATE OR REPLACE TRIGGER events_agent_settings_changed AFTER UPDATE ON agent_se
                        OR new.client IS DISTINCT FROM old.client OR new.model IS DISTINCT FROM old.model
                        OR new.mcp IS DISTINCT FROM old.mcp OR new.resident IS DISTINCT FROM old.resident
                        OR new.limits IS DISTINCT FROM old.limits OR new.behaviors IS DISTINCT FROM old.behaviors
-                       OR new.mcp_servers IS DISTINCT FROM old.mcp_servers)
+                       OR new.mcp_servers IS DISTINCT FROM old.mcp_servers
+                       OR new.permissions IS DISTINCT FROM old.permissions)
     EXECUTE FUNCTION events_agent();
 
 -- projects (projects.py): items, their people, relations and moves, sprints, milestones, kinds, teams

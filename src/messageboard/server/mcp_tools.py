@@ -647,6 +647,23 @@ def build(ctx) -> MCPServer:
             return (f"Asked [{mid}]: when they allow it, their answer @mentions you and you're woken here with "
                     f"{server}. End your turn now, or carry on with what doesn't need it.")
 
+    @mcp.tool()
+    async def request_permission(rule: str, reason: str, thread_id: int, context: Context) -> str:
+        """Ask for a Claude Code permission rule you need, when an action of yours is stopped at a
+        permission check: like "Bash(gh pr merge:*)". A decision for the workspace's owners, posted in the
+        thread you're working in: if they allow it, your node adds the rule to your runs, and their answer
+        wakes you here to carry on. Name exactly what you need, never a whole tool. reason: what it's for,
+        in a line. Never ask a person to change your permissions by hand or run the command for you."""
+        async with session(context) as (conn, p, url):
+            try:
+                with db.transaction(conn):
+                    mid = mcp_access.request_permission(conn, p.member_id, rule, reason, thread_id)
+                    board.in_thread(conn, p.member_id, mid, "posting")
+            except board.BoardError as e:
+                raise ToolError(str(e)) from e
+            return (f"Asked [{mid}]: when they allow it, their answer @mentions you and your next run may do "
+                    f"{rule.strip()} without asking. End your turn now, or carry on with what doesn't need it.")
+
     @mcp.tool(meta=ALWAYS_LOAD)
     async def post_message(text: str, context: Context, thread_id: int | None = None, channel: str | None = None,
                            title: str | None = None, attach_asset_ids: list[int] | None = None,

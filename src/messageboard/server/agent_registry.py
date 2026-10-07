@@ -14,6 +14,9 @@ it's resident, and its limits.
   with each run it starts; the node adds only those it has installed and allowed to the wake prompt.
 - **MCP servers** (`mcp_servers`, mcp_access.py) are servers from its machine's Claude Code config
   that its runs get besides the board, granted by a person: core sends them with each run too.
+- **Permissions** (`permissions`, mcp_access.py's request_permission) are Claude Code permission rules
+  ("Bash(gh pr merge:*)") a person granted it: its node adds them to its runs' allowed tools, unless its
+  node-allow.toml turns grants off. Nothing too broad (`rule_problem`).
 """
 
 from __future__ import annotations
@@ -25,7 +28,8 @@ from . import db
 CLIENTS = ("claude", "codex", "gemini")
 MCP_MODES = ("board", "all")
 LIMITS = ("max_minutes", "max_budget_usd", "max_runs_per_hour")
-FIELDS = ("machine", "folder", "client", "model", "mcp", "resident", "limits", "behaviors", "mcp_servers")
+FIELDS = ("machine", "folder", "client", "model", "mcp", "resident", "limits", "behaviors", "mcp_servers",
+          "permissions")
 MODEL = re.compile(r"^[A-Za-z0-9._:\[\]/-]{1,100}$")
 MACHINE = re.compile(r"^[^\x00-\x1f/]{1,64}$")
 BEHAVIOR = re.compile(r"^[a-z][a-z0-9_]{1,31}$")    # an extension's id (extensions/manifest.py)
@@ -34,6 +38,36 @@ MAX_BEHAVIORS = 16
 # Drive", agent/connectors.py; James, thread 1018 [4229])
 SERVER = re.compile(r"^(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}|claude\.ai [A-Za-z0-9][A-Za-z0-9 ._-]{0,60})$")
 MAX_SERVERS = 20
+MAX_PERMISSIONS = 30
+# a Claude Code permission rule: a tool, or a tool and what it may do ("Bash(gh pr merge:*)", "Edit(src/**)")
+RULE = re.compile(r"^(?P<tool>[A-Za-z][A-Za-z0-9_-]*(?:__[A-Za-z0-9_.-]+){0,2})(?:\((?P<arg>[^()\n\x00]{1,200})\))?$")
+TOOLS = ("Bash", "Edit", "MultiEdit", "Write", "NotebookEdit", "Read", "Glob", "Grep", "WebFetch", "WebSearch")
+NEEDS_ARG = ("Bash", "Edit", "MultiEdit", "Write", "NotebookEdit")       # bare, each lets it do anything of that kind
+POINTMAN = ("pointman", "pm", "mb", "pointman-node", "mb-node")
+
+
+def rule_problem(rule) -> str | None:
+    """Why a permission rule can't be granted, or None: a known tool (or an MCP server's), never one so
+    broad it's every command or every file, nor Pointman's own commands (those that act as a person
+    stay with the person) or the board's tools (every run has them)."""
+    if not isinstance(rule, str) or not (m := RULE.match(rule.strip())):
+        return "a Claude Code permission rule, like Bash(gh pr merge:*) or Edit(src/**)"
+    tool, arg = m["tool"], (m["arg"] or "").strip()
+    if tool.startswith("mcp__"):
+        if tool.split("__")[1] in ("pointman", "message-board"):
+            return "the board's tools are every run's already"
+        return None
+    if tool not in TOOLS:
+        return f"{tool} isn't a tool a rule can name ({', '.join(TOOLS)}, or mcp__<server>__<tool>)"
+    if tool in NEEDS_ARG and (not arg or not arg.strip("*: /~.")):
+        return f"{tool} on its own (or with only wildcards) is every {'command' if tool == 'Bash' else 'file'}: name what"
+    if tool == "Bash":
+        first = arg.split()[0].rstrip(":*") if arg.split() else ""
+        if first in POINTMAN:
+            return "Pointman's own commands: the ones agents may run are theirs already, and the rest act as a person"
+        if first in ("sudo", "su", "doas"):
+            return "nothing as another user"
+    return None
 
 class Invalid(ValueError):
     pass
@@ -85,6 +119,14 @@ def check(changes: dict) -> dict:
                     raise Invalid(f"mcp_servers: up to {MAX_SERVERS} MCP servers' names, as in the machine's "
                                   "Claude Code config")
                 value = db.dumps(list(dict.fromkeys(value))) if value else None
+        elif key == "permissions":
+            if value is not None:
+                if not isinstance(value, list) or len(value) > MAX_PERMISSIONS:
+                    raise Invalid(f"permissions: up to {MAX_PERMISSIONS} Claude Code permission rules")
+                for r in value:
+                    if why := rule_problem(r):
+                        raise Invalid(f"permissions: {r!r}: {why}")
+                value = db.dumps(list(dict.fromkeys(r.strip() for r in value))) if value else None
         else:
             raise Invalid(f"{key}: not a setting")
         out[key] = value
@@ -104,6 +146,11 @@ def behaviors_of(conn, member_id: int) -> list[str]:
 def mcp_servers_of(conn, member_id: int) -> list[str]:
     row = conn.execute("SELECT mcp_servers FROM agent_settings WHERE member_id = ?", (member_id,)).fetchone()
     return behaviors(row["mcp_servers"]) if row else []
+
+
+def permissions_of(conn, member_id: int) -> list[str]:
+    row = conn.execute("SELECT permissions FROM agent_settings WHERE member_id = ?", (member_id,)).fetchone()
+    return behaviors(row["permissions"]) if row else []
 
 
 def import_from_node(conn, machine: str | None, agents: list[dict]) -> int:

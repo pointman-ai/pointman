@@ -716,6 +716,8 @@ class AgentOut(BaseModel):
                                                  "those it has installed to each wake prompt")
     mcp_servers: list[str] = Field([], description="MCP servers from its machine's Claude Code config that its runs "
                                                    "get besides the board (granted by a person)")
+    permissions: list[str] = Field([], description="Claude Code permission rules a person granted it "
+                                                   "(\"Bash(gh pr merge:*)\"): its runs may do these without asking")
     source: str | None = Field(None, description="node: as its machine's wake.toml says | core: edited here | "
                                                  "none: not set up")
     wakes: bool = Field(False, description="a node wakes it when it's mentioned")
@@ -734,6 +736,8 @@ class AgentChanges(BaseModel):
     limits: AgentLimits | None = None
     behaviors: list[str] | None = Field(None, description="extension ids, the whole list; [] or null for none")
     mcp_servers: list[str] | None = Field(None, description="MCP servers' names, the whole list; [] or null for none")
+    permissions: list[str] | None = Field(None, description="Claude Code permission rules, the whole list; [] or null "
+                                                            "for none")
 
 
 class NewChannel(BaseModel):

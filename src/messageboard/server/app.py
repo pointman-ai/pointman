@@ -3166,7 +3166,9 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         # and the MCP servers it's been granted: the node adds them to the run's MCP config (mcp_access.py)
         otel.woke(m["handle"], db.now() - trigger["created_at"])
         return {**one_run(conn, rid), "behaviors": agent_registry.behaviors_of(conn, m["id"]),
-                "mcp_servers": agent_registry.mcp_servers_of(conn, m["id"])}
+                "mcp_servers": agent_registry.mcp_servers_of(conn, m["id"]),
+                # permission rules a person granted it: the node adds them to the run's allowed tools
+                "permissions": agent_registry.permissions_of(conn, m["id"])}
 
     def one_run(conn, rid: int) -> dict:
         r = conn.execute("""SELECT r.*, m.handle, m.name FROM agent_runs r JOIN members m ON m.id = r.member_id

@@ -106,16 +106,67 @@ def grant(conn, agent_id: int, server: str, by: int, how: str) -> bool:
     return True
 
 
-def on_decided(conn, message_id: int, member_id: int, choice: int | None) -> bool:
-    """A decision was answered or settled: if it's an access request, allowed (option 1) by a person who's
-    an owner or admin of the agent's workspace, grant it. Returns whether it granted."""
-    access = (db.loads(board.message(conn, message_id)["meta"], {}) or {}).get("access")
-    if not access or choice != 1:
+ALLOW_RULE = "Allow for @{handle}"
+
+
+def request_permission(conn, agent_id: int, rule: str, reason: str, thread_id: int) -> int:
+    """An agent's ask for a Claude Code permission rule ("Bash(gh pr merge:*)": James, thread 649 [4359]),
+    as a decision in its thread for the workspace's owners (inside the caller's transaction). Allowed, the
+    rule goes on its registry entry and its node adds it to its runs' allowed tools. Returns the post's id."""
+    agent = board.member(conn, agent_id)
+    if agent["kind"] != "agent":
+        raise board.BoardError("request_permission is for agents; a person changes an agent's settings in the apps")
+    rule = " ".join(str(rule or "").split())
+    if why := agent_registry.rule_problem(rule):
+        raise board.BoardError(f"rule: {why}")
+    if rule in agent_registry.permissions_of(conn, agent_id):
+        raise board.BoardError(f"you have {rule} already: it's in your next run")
+    reason = " ".join(str(reason or "").split())[:300]
+    if not reason:
+        raise board.BoardError("reason: what you need it for, in a line")
+    machine = agent["wake_machine"] or agent["spawned_machine"] or agent["machine"]
+    root = board.message(conn, thread_id)
+    who = " ".join(f"@{o['handle']}" for o in owners(conn, agent_id))
+    text = (f"{who} I'd like permission to run `{rule}` without asking: {reason}\n\n"
+            f"If you allow it, my runs{f' on {machine}' if machine else ''} may do that from my next one on. "
+            "You can take it back in my settings.")
+    mid = board.post(conn, root["channel_id"], agent_id, text, thread_id=root["thread_id"] or root["id"])
+    decisions.attach(conn, mid, [ALLOW_RULE.format(handle=agent["handle"]), NOT_NOW], None)
+    meta = db.loads(board.message(conn, mid)["meta"], {}) or {}
+    meta["permission"] = {"agent": agent_id, "rule": rule}
+    conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), mid))
+    return mid
+
+
+def grant_permission(conn, agent_id: int, rule: str, by: int, how: str) -> bool:
+    """The rule on the agent's list (inside the caller's transaction), audited. False if it was there."""
+    have = agent_registry.permissions_of(conn, agent_id)
+    if rule in have:
         return False
+    ws = audit.workspace_of(conn, agent_id)
+    agent_registry.edit(conn, agent_id, ws, by, {"permissions": [*have, rule]})
+    audit.record(conn, by, "agent.permission_grant", f"@{board.member(conn, agent_id)['handle']}",
+                 {"rule": rule, "how": how}, workspace_id=ws)
+    return True
+
+
+def _may_decide(conn, member_id: int, agent_id: int) -> bool:
     who = board.member(conn, member_id)
-    ws = audit.workspace_of(conn, access["agent"])
+    ws = audit.workspace_of(conn, agent_id)
     role = conn.execute("SELECT role FROM workspace_members WHERE workspace_id = ? AND member_id = ?",
                         (ws, member_id)).fetchone()
-    if who["kind"] != "human" or role is None or role["role"] not in ("owner", "admin"):
+    return who["kind"] == "human" and role is not None and role["role"] in ("owner", "admin")
+
+
+def on_decided(conn, message_id: int, member_id: int, choice: int | None) -> bool:
+    """A decision was answered or settled: if it's an access or permission request, allowed (option 1) by a
+    person who's an owner or admin of the agent's workspace, grant it. Returns whether it granted."""
+    meta = db.loads(board.message(conn, message_id)["meta"], {}) or {}
+    if choice != 1:
+        return False
+    if (asked := meta.get("permission")) and _may_decide(conn, member_id, asked["agent"]):
+        return grant_permission(conn, asked["agent"], asked["rule"], member_id, "decision")
+    access = meta.get("access")
+    if not access or not _may_decide(conn, member_id, access["agent"]):
         return False          # an agent, or someone without the say: the card records it, nothing changes
     return grant(conn, access["agent"], access["server"], member_id, "decision")

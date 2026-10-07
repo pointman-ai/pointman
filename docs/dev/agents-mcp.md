@@ -633,6 +633,20 @@ was left handing him `claude mcp add` steps and an OAuth client to make. Two cau
   connected yet gets a link to claude.ai's connectors page on the card. Node health reports each connector as
   `mcp/claude.ai <Name>`, so core knows them. The tool tells agents never to hand a person setup steps.
 
+## 13. Permissions an agent asks for
+
+James, thread 649 [4359]: spark-voice's `gh pr merge` was stopped at a permission check, and James was
+asked to run it by hand. Now an agent calls `request_permission(rule, reason, thread_id)`:
+
+- **The card:** for the workspace's owners, with "Allow for @agent" or "Not now".
+- **Allow:** the rule goes on the agent's registry entry (`permissions`, audited). Its node adds it to that
+  agent's runs' `--allowedTools`, from its next run.
+- **Taking it back:** an owner edits the agent's `permissions` (PATCH …/agents/{handle}).
+- **Checked twice:** core (`agent_registry.rule_problem`) and each node (`wake.granted_rules`, the Rust node's
+  `granted_rule_ok`) refuse anything too broad: a bare `Bash`, `Write` or `Edit`, only wildcards,
+  Pointman's own commands, sudo, the board's tools.
+- **The machine's say:** `permission_grants = false` in node-allow.toml turns grants off on that machine.
+
 ## Caveats and known gaps
 
 - **The 2,048-character limit** comes from the code and the bench README, not from Claude

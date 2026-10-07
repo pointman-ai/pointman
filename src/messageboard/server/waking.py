@@ -36,7 +36,7 @@ def resident_agents(conn, every: bool = False) -> list[dict]:
     and the tools allowed without asking aren't core's at all: the node sets them."""
     try:
         rows = conn.execute(f"""SELECT m.handle, s.machine, s.folder, s.client, s.model, s.mcp, s.limits, s.behaviors,
-                                       s.mcp_servers, s.resident
+                                       s.mcp_servers, s.permissions, s.resident
                                 FROM agent_settings s JOIN members m ON m.id = s.member_id
                                 WHERE {'s.folder IS NOT NULL' if every else 's.resident = 1'}
                                   AND m.despawned_at IS NULL""").fetchall()
@@ -51,7 +51,8 @@ def resident_agents(conn, every: bool = False) -> list[dict]:
                     "idle_minutes": limits.get("idle_minutes", 30),
                     "max_runs_per_hour": limits.get("max_runs_per_hour") or 12,
                     "behaviors": db.loads(r["behaviors"], []) or [],
-                    "mcp_servers": db.loads(r["mcp_servers"], []) or []})
+                    "mcp_servers": db.loads(r["mcp_servers"], []) or [],
+                    "permissions": db.loads(r["permissions"], []) or []})
     return out
 
 
@@ -200,6 +201,7 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
                     "prompt": prompt_v4(handle, items),
                     # added to the prompt by the node, from those it has installed (docs/dev/behaviors.md)
                     "behaviors": a.get("behaviors") or [], "mcp_servers": a.get("mcp_servers") or [],
+                    "permissions": a.get("permissions") or [],
                     # not resident: the node runs it as `claude -p`, which ends with its turn (RUNS)
                     "resident": a.get("resident", True)}
                 conn.execute("INSERT INTO resident_threads (handle, thread, session_id) VALUES (?, ?, ?) "

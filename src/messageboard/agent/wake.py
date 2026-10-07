@@ -108,6 +108,21 @@ CLI_TOOLS = tuple(f"Bash(pointman {c}:*)" for c in CLI_COMMANDS)          # `mb`
 BOARD_TOOLS = ("mcp__pointman", "mcp__message-board")
 
 
+def granted_rules(rules) -> list[str]:
+    """Permission rules a person granted this agent (core's request_permission), as its runs may use them:
+    each checked again here (agent_registry.rule_problem), and none when this machine's node-allow.toml
+    says `permission_grants = false` (the node has the last word)."""
+    from ..server.agent_registry import rule_problem
+    from .extensions import allow_file
+
+    try:
+        if tomllib.loads(allow_file().read_text(encoding="utf-8")).get("permission_grants") is False:
+            return []
+    except (OSError, ValueError):
+        pass
+    return [r for r in rules or [] if isinstance(r, str) and rule_problem(r) is None]
+
+
 def session_tools(configured: list[str]) -> list[str]:
     """--allowedTools for a session the node starts: wake.toml's, the board's under either name, then
     Pointman's CLI."""
@@ -1102,7 +1117,7 @@ class Waker:
                    "--permission-mode", self.cfg.permission_mode, "--name", f"board @{agent.handle} thread {root}"]
             if self.cfg.max_budget_usd > 0:
                 cmd += ["--max-budget-usd", str(self.cfg.max_budget_usd)]
-            cmd += ["--allowedTools", *session_tools(self.cfg.allowed_tools)]
+            cmd += ["--allowedTools", *session_tools(self.cfg.allowed_tools), *granted_rules(run.get("permissions"))]
             via = self.cfg.board_mcp
             local = via in ("local", "node")
             if agent.mcp != "all" and (mcp := board_mcp_config(agent, session_id=session_id, machine=self.machine,
@@ -1161,7 +1176,8 @@ class Waker:
                     # compaction (MB-94); a resumed one ignores --append-system-prompt, so its prompt has them
                     argv[1] = plain
                     argv += ["--append-system-prompt", guidance]
-                argv += ["--allowedTools", *session_tools(self.cfg.allowed_tools)]
+                argv += ["--allowedTools", *session_tools(self.cfg.allowed_tools),
+                         *granted_rules(run.get("permissions"))]
                 if agent.mcp != "all" and (mcp := board_mcp_config(agent, session_id=session_id, machine=self.machine,
                                                                     local=True, via="node", granted=agent.mcp_servers)):
                     argv += run_mcp_flags(agent, mcp, agent.mcp_servers, self.cfg.claude)

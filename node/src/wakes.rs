@@ -119,6 +119,10 @@ pub struct Allow {
     /// answer once a device is pinned, nothing before.
     #[serde(default)]
     pub require_signed: Option<Vec<String>>,
+    /// Whether permission rules a person granted an agent in the apps (core's request_permission) reach its
+    /// runs here. On unless this file says `permission_grants = false`: the node has the last word.
+    #[serde(default)]
+    pub permission_grants: Option<bool>,
     #[serde(skip)]
     file: PathBuf,
 }
@@ -159,6 +163,14 @@ impl Allow {
         }
         wake.permission_mode = mode;
         wake.allowed_tools = tools;
+        if self.permission_grants != Some(false) {
+            // rules a person granted this agent (request_permission), each checked again here
+            for r in wake.permissions.iter().filter(|r| granted_rule_ok(r)) {
+                if !wake.allowed_tools.contains(r) {
+                    wake.allowed_tools.push(r.clone());
+                }
+            }
+        }
         Ok(())
     }
 
@@ -412,6 +424,8 @@ pub struct Wake {
     pub add_dirs: Vec<PathBuf>,
     /// MCP servers granted to the agent (mcp_access.py): here, the claude.ai connectors it may load.
     pub mcp_servers: Vec<String>,
+    /// Claude Code permission rules a person granted it (agent_registry.rule_problem): its runs may do these.
+    pub permissions: Vec<String>,
     /// A resident agent's session lives in a herdr pane; any other's runs as `claude -p` and ends with
     /// its turn (runs.rs). Cores before that only woke resident ones, so it's resident unless it says.
     pub resident: bool,
@@ -499,6 +513,11 @@ pub fn parse_wake(p: &Value) -> Result<Wake, String> {
         Some(_) => return Err("mcp_servers: a list of server names".into()),
     };
     let resident = p.get("resident").and_then(Value::as_bool).unwrap_or(true);
+    let permissions: Vec<String> = match p.get("permissions") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+        Some(_) => return Err("permissions: a list of permission rules".into()),
+    };
     Ok(Wake {
         run_id,
         handle,
@@ -515,8 +534,49 @@ pub fn parse_wake(p: &Value) -> Result<Wake, String> {
         behaviors,
         add_dirs: Vec::new(),
         mcp_servers,
+        permissions,
         resident,
     })
+}
+
+/// A granted permission rule this node passes on (agent_registry.rule_problem, checked again here): a known
+/// tool or an MCP server's, never one that's every command or every file, Pointman's own, or as another user.
+pub fn granted_rule_ok(rule: &str) -> bool {
+    // Tool, or Tool(what): the tool a name, what printable and without parentheses (one argument to
+    // --allowedTools=, never a flag)
+    let (tool, arg) = match rule.split_once('(') {
+        Some((t, rest)) => match rest.strip_suffix(')') {
+            Some(a)
+                if !a.is_empty() && a.len() <= 200 && !a.chars().any(|c| c.is_control() || c == '(' || c == ')') =>
+            {
+                (t, a.trim())
+            }
+            _ => return false,
+        },
+        None => (rule, ""),
+    };
+    if !valid_tool(tool) || tool.contains('*') {
+        return false;
+    }
+    if let Some(rest) = tool.strip_prefix("mcp__") {
+        return !matches!(rest.split("__").next(), Some("pointman" | "message-board"));
+    }
+    const TOOLS: [&str; 10] =
+        ["Bash", "Edit", "MultiEdit", "Write", "NotebookEdit", "Read", "Glob", "Grep", "WebFetch", "WebSearch"];
+    if !TOOLS.contains(&tool) {
+        return false;
+    }
+    let every = arg.chars().all(|c| "*: /~.".contains(c));
+    if ["Bash", "Edit", "MultiEdit", "Write", "NotebookEdit"].contains(&tool) && every {
+        return false;
+    }
+    if tool == "Bash" {
+        let first = arg.split_whitespace().next().unwrap_or("").trim_end_matches([':', '*']);
+        if ["pointman", "pm", "mb", "pointman-node", "mb-node", "sudo", "su", "doas"].contains(&first) {
+            return false;
+        }
+    }
+    true
 }
 
 // ------------------------------------------------------------------------------- the board, as MCP
@@ -1408,6 +1468,34 @@ mod tests {
                           "projects": {folder.to_string_lossy(): {"mcpServers": {"figma": {}}}}});
         std::fs::write(&cj, body.to_string()).unwrap();
         assert_eq!(machine_servers(&cj, &folder), vec!["pointman", "spacesheep", "figma", "blender"]);
+    }
+
+    #[test]
+    fn granted_rules_reach_the_runs_unless_the_node_says_no() {
+        for ok in ["Bash(gh pr merge:*)", "Edit(src/**)", "mcp__linear__create_issue", "Read"] {
+            assert!(granted_rule_ok(ok), "{ok}");
+        }
+        for bad in [
+            "Bash",
+            "Bash(*)",
+            "Write",
+            "Edit(/**)",
+            "Bash(pointman token create:*)",
+            "Bash(sudo ls)",
+            "mcp__pointman__post_message",
+            "Shell(ls)",
+        ] {
+            assert!(!granted_rule_ok(bad), "{bad}");
+        }
+        let mut w = parse_wake(&with("permissions", json!(["Bash(gh pr merge:*)", "Bash(*)"]))).unwrap();
+        let allow: Allow = toml::from_str("").unwrap();
+        allow.apply_to(&mut w).unwrap();
+        assert!(w.allowed_tools.contains(&"Bash(gh pr merge:*)".to_string()));
+        assert!(!w.allowed_tools.contains(&"Bash(*)".to_string()), "too broad: dropped here too");
+        let mut w = parse_wake(&with("permissions", json!(["Bash(gh pr merge:*)"]))).unwrap();
+        let off: Allow = toml::from_str("permission_grants = false").unwrap();
+        off.apply_to(&mut w).unwrap();
+        assert!(!w.allowed_tools.contains(&"Bash(gh pr merge:*)".to_string()), "this machine turned grants off");
     }
 
     #[test]
