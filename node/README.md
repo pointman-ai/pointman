@@ -391,6 +391,33 @@ on `packaging/install-linux.sh`, which runs it as a systemd user service).
 - **Logs** say which terminal, its kind, target, size and bytes each way, and which question and
   option. Never what's typed or shown, a question's words, or a key.
 
+### Signed by the person's device (MB-269, step S3; docs/dev/terminals-signing.md)
+
+Core can't make a node open a shell, type into a session or press an answer: those need a signature from
+a device the person pinned **at this machine**.
+
+- **Pinning:** `pointman-node allow --device <fingerprint>` (the fingerprint the phone or Mac shows under
+  Settings › This device). The node asks core for the workspace owners' devices (`GET /v1/node/devices`,
+  with its own token), works out each listed key's fingerprint itself, and pins the one that matches,
+  with the workspace it signs for: `devices = [{name, key, fingerprint, handle, added}]` and `workspace`
+  in node-allow.toml. Core can list a key of its own, but the person would have to type its
+  fingerprint here. `--device-remove <fingerprint>` unpins one, and `--devices` lists them and what
+  needs signing.
+- **What needs a signature:** `require_signed` in node-allow.toml (`shell`, `session`, `keys`, `answer`;
+  `allow --require-signed …`, or `default`). Unset, it's `shell`, `keys` and `answer` once a device is
+  pinned, and nothing before (James, thread 2800 [3955]: everything now, signing straight after).
+- **The check,** for `terminal.open` and `session.answer` carrying `signed: {device, payload, signature}`:
+  the device is pinned here; ECDSA P-256 with SHA-256 over `"pointman-sig-v1\n" + payload` verifies
+  (raw r‖s, either half of S); the payload's `op`, `machine` (this one) and `ws` (the pinned workspace)
+  are right; `ts` is within 60 s; its `nonce` (32 hex) hasn't been seen in 10 minutes. Then the rest
+  must match the job exactly: for an open, `kind`, `handle`, `thread`, `folder`, `open_id` and
+  `sealed_key_sha256` (SHA-256 of the 92 decoded bytes, lowercase hex); for an answer, `question`,
+  `pane` and `key`. A refusal says why and names the device, never what was signed.
+- **A signed terminal's frames carry a tag:** `0x00` and keystrokes, or `0x01` and a control as JSON
+  (`{"op": "keys", "on": true}`, `resize`, `close`). An empty frame is still the app being there. Core's
+  plaintext `keys` is ignored for it, and anywhere `keys` needs a signature. An unsigned terminal's
+  frames stay raw keystrokes.
+
 ### `mb-node mcp`: one Claude Code session's MCP server
 
 ```sh
@@ -424,10 +451,11 @@ answer to stdout. Headers: `authorization: Bearer $MB_TOKEN`, `x-mb-session: $MB
 
 Tells the running node, through its socket, what it takes from now on (`--kinds ""` for nothing).
 
-### `mb-node allow [--folder <path>] [--terminals session,shell|off] [--allow-file PATH]`
+### `mb-node allow [--folder <path>] [--terminals session,shell|off] [--questions on|off] [--device <fp>] [--device-remove <fp>] [--devices] [--require-signed …] [--allow-file PATH]`
 
-Adds a root to this node's allowlist (above) and prints the folders now allowed; or sets which
-terminals the apps may open here. The file's other settings stay.
+Adds a root to this node's allowlist (above) and prints the folders now allowed; sets which
+terminals the apps may open here and whether agents' questions go to them; pins or unpins a person's
+device, and says what needs its signature. The file's other settings stay.
 
 ### `mb-node session-exec <file>` (hidden)
 
@@ -442,7 +470,7 @@ from launch to its answer to `initialize`.
 
 ## Testing
 
-- `cargo test`: 91 unit tests, 5 for the command line, 17 end-to-end tests and 5 for terminals. The
+- `cargo test`: 98 unit tests, 6 for the command line, 17 end-to-end tests and 9 for terminals. The
   live session tests are ignored by default (they start a herdr server; see below).
   - Unit: frames, header filtering, reply matching out of order, calls failing with a dropped stream
     or waiting for one, frame limit, backoff, offer changes, config precedence, socket permissions,
@@ -488,6 +516,11 @@ from launch to its answer to `initialize`.
       one, and `gone` for one answered in herdr instead.
     - A session watched: the pane's size, the whole screen then only a changed row, keys dropped
       until `keys on`, then typed as they came, and closed when the session ends.
+    - Signed (MB-269): unsigned, an unpinned device, another key's signature, a stale time, another
+      machine, kind, sealed key or open id, and a replayed nonce all refused; a signed shell taking
+      tagged keys and sealed `keys`, `resize` and `close`, ignoring core's plaintext `keys`, and closing
+      on an untagged frame; answers unsigned or signed for another option refused, the right one typed.
+    - `allow --device` (`tests/cli.rs`): pinned by the fingerprint worked out from the key, never core's.
 
   Every test relay gets its own `MB_CACHE`, so tests never touch the cache `mb mcp` uses.
 - `scripts/e2e_local_core.py`: against a **real local core** (`scripts/local_core.py`: a fresh data

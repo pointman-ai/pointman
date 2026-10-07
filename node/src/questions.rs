@@ -35,6 +35,7 @@ use tracing::{debug, info, warn};
 use crate::jobs::{self, Outcome};
 use crate::proto::Command;
 use crate::sessions::{self, Sessions, State};
+use crate::signed::{self, Here, Nonces};
 use crate::stream::Stream;
 use crate::wakes::Allow;
 
@@ -305,14 +306,33 @@ pub struct Questions {
     sessions: Arc<Sessions>,
     /// node-allow.toml: `questions = true` switches this on.
     allow_file: PathBuf,
+    /// This machine's name, which a signed answer names.
+    machine: String,
+    nonces: Arc<Nonces>,
     poll: Duration,
     sent: Mutex<HashMap<(String, u64), Sent>>,
     serial: AtomicU64,
 }
 
 impl Questions {
-    pub fn new(stream: Arc<Stream>, sessions: Arc<Sessions>, allow_file: PathBuf, poll: Duration) -> Arc<Self> {
-        Arc::new(Questions { stream, sessions, allow_file, poll, sent: Mutex::default(), serial: AtomicU64::new(0) })
+    pub fn new(
+        stream: Arc<Stream>,
+        sessions: Arc<Sessions>,
+        allow_file: PathBuf,
+        machine: String,
+        nonces: Arc<Nonces>,
+        poll: Duration,
+    ) -> Arc<Self> {
+        Arc::new(Questions {
+            stream,
+            sessions,
+            allow_file,
+            machine,
+            nonces,
+            poll,
+            sent: Mutex::default(),
+            serial: AtomicU64::new(0),
+        })
     }
 
     /// Whether this machine sends questions to the apps now (the file's read every time).
@@ -505,16 +525,29 @@ impl Questions {
     }
 
     async fn choose(&self, p: &Value) -> Result<(String, Value), String> {
-        if !self.allowed() {
-            return Err(
-                "this machine doesn't take answers from the apps: questions = true in its node-allow.toml".into()
-            );
-        }
+        let allow = Allow::load(&self.allow_file).ok().filter(|a| a.questions).ok_or_else(|| {
+            "this machine doesn't take answers from the apps: questions = true in its node-allow.toml".to_string()
+        })?;
         let id = p.get("question").and_then(Value::as_str).ok_or("no question")?;
         let handle = p.get("handle").and_then(Value::as_str).unwrap_or_default().to_string();
         let thread = p.get("thread").and_then(Value::as_u64).ok_or("no thread")?;
         let key = p.get("key").and_then(Value::as_str).ok_or("no key")?;
         let k = (handle.clone(), thread);
+        // signed by a device pinned here (MB-269), for this question, pane and option
+        let signer = match p.get("signed").filter(|v| !v.is_null()) {
+            Some(signed) => {
+                let here =
+                    Here { machine: &self.machine, workspace: allow.workspace.as_deref(), devices: &allow.devices };
+                let v = signed::verify(signed, "session.answer", &here, &self.nonces)?;
+                let pane = self.sent.lock().unwrap().get(&k).map(|s| s.pane.clone());
+                v.matches(&[("question", json!(id)), ("pane", json!(pane)), ("key", json!(key))])?;
+                Some(v.device.fingerprint)
+            }
+            None if allow.requires("answer") => {
+                return Err("this machine takes an answer only when a device pinned here signs it".into())
+            }
+            None => None,
+        };
         // taken now, before anything's awaited: a second answer finds it taken
         let (pane, asked) = {
             let mut sent = self.sent.lock().unwrap();
@@ -547,7 +580,8 @@ impl Questions {
         }
         typed?;
         let label = asked.options.iter().find(|c| c.key == key).map(|c| c.label.clone()).unwrap_or_default();
-        info!("question {id}: option {key} chosen for @{handle} #{thread} (pane {pane})");
+        let by = signer.map(|f| format!(", signed by {f}")).unwrap_or_default();
+        info!("question {id}: option {key} chosen for @{handle} #{thread} (pane {pane}){by}");
         Ok((
             format!("chose \"{}\" for @{handle}", cut(&label, 80)),
             json!({"question": id, "key": key, "label": label}),

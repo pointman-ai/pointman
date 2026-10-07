@@ -239,3 +239,43 @@ fn vault_run_without_a_key_spends_no_ticket() {
     assert!(!missing.exists(), "no key is made");
     assert!(core.got().is_empty(), "core was never asked");
 }
+
+/// MB-269: `allow --device` pins a device by the fingerprint the person reads off it, worked out here
+/// from each listed key: a device core lists under someone else's fingerprint isn't the one pinned.
+#[test]
+fn a_device_is_pinned_by_its_own_fingerprint() {
+    use base64::Engine;
+    use sha2::Digest;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let key_of = |seed: u8| {
+        let sk = p256::ecdsa::SigningKey::from_slice(&[seed; 32]).unwrap();
+        b64.encode(sk.verifying_key().to_encoded_point(false).as_bytes())
+    };
+    let (phone, other) = (key_of(5), key_of(6));
+    let digest = sha2::Sha256::digest(b64.decode(&phone).unwrap());
+    let hex: String = digest[..8].iter().map(|b| format!("{b:02X}")).collect();
+    let fp = format!("{}-{}-{}-{}", &hex[..4], &hex[4..8], &hex[8..12], &hex[12..]);
+    let listed = json!({"ws": "ws_1", "devices": [
+        {"fingerprint": fp, "key": other, "name": "not it", "handle": "x"},
+        {"fingerprint": "0000-0000-0000-0000", "key": phone, "name": "James's iPhone", "handle": "james"}]});
+    let core = Core::start(vec![(200, listed.clone()), (200, listed)]);
+    let dir = scratch("device", &core);
+    let allow = dir.join("allow.toml");
+    let a = allow.to_str().unwrap();
+    let out = pointman(&dir, &["node", "allow", "--device", &fp.to_lowercase().replace('-', ""), "--allow-file", a]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let said = text(&out.stdout);
+    assert!(said.contains(&format!("pinned James's iPhone (@james, {fp}) for workspace ws_1")), "{said}");
+    assert!(said.contains("signed by a pinned device: shell, keys, answer"), "{said}");
+    let file = std::fs::read_to_string(&allow).unwrap();
+    assert!(file.contains(&phone) && !file.contains(&other) && file.contains("workspace = \"ws_1\""), "{file}");
+    let got = core.got();
+    assert_eq!((got[0].method.as_str(), got[0].path.as_str()), ("GET", "/v1/node/devices"));
+    assert_eq!(got[0].auth, format!("Bearer {TOKEN}"), "asked with this machine's own token");
+    // one it doesn't list: nothing pinned
+    let out = pointman(&dir, &["node", "allow", "--device", "1111-2222-3333-4444", "--allow-file", a]);
+    assert!(!out.status.success() && text(&out.stderr).contains("no device 1111-2222-3333-4444"));
+    // and unpinned again
+    let out = pointman(&dir, &["node", "allow", "--device-remove", &fp, "--allow-file", a]);
+    assert!(text(&out.stdout).contains("no devices pinned here"), "{}", text(&out.stdout));
+}

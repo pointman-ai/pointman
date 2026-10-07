@@ -714,3 +714,256 @@ async fn a_session_is_watched_then_typed_into_after_keys_on() {
     let log = node.log_text();
     assert!(!log.contains("Reading the files") && !log.contains("hi\x1b"), "{log}");
 }
+
+// ------------------------------------------------------------------------------- signed (MB-269)
+
+/// A person's device: a P-256 key (as the Secure Enclave's), its fingerprint, and what it signs.
+struct Phone {
+    sk: p256::ecdsa::SigningKey,
+    key: String,
+    fp: String,
+}
+
+impl Phone {
+    fn new(seed: u8) -> Phone {
+        use sha2::Digest;
+        let sk = p256::ecdsa::SigningKey::from_slice(&[seed; 32]).unwrap();
+        let raw = sk.verifying_key().to_encoded_point(false).as_bytes().to_vec();
+        let hex: String = sha2::Sha256::digest(&raw)[..8].iter().map(|b| format!("{b:02X}")).collect();
+        let fp = format!("{}-{}-{}-{}", &hex[..4], &hex[4..8], &hex[8..12], &hex[12..]);
+        Phone { sk, key: B64.encode(raw), fp }
+    }
+
+    /// `signed`, as the app sends it: the payload's keys sorted, no spaces.
+    fn sign(&self, payload: &Value) -> Value {
+        use p256::ecdsa::signature::Signer;
+        let text = serde_json::to_string(payload).unwrap();
+        let sig: p256::ecdsa::Signature = self.sk.sign(format!("pointman-sig-v1\n{text}").as_bytes());
+        json!({"device": self.fp, "payload": text, "signature": B64.encode(sig.to_bytes())})
+    }
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64
+}
+
+fn sha256_hex(b: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// An allowlist with these devices pinned for ws_1 (so shell, keys and answer need a signature).
+fn pinned(dir: &Scratch, terminals: &str, questions: bool, phones: &[&Phone]) -> String {
+    let file = dir.path("allow.toml");
+    let devices: String = phones
+        .iter()
+        .map(|p| {
+            format!(
+                "[[devices]]\nname = \"phone\"\nkey = \"{}\"\nfingerprint = \"{}\"\nhandle = \"james\"\n",
+                p.key, p.fp
+            )
+        })
+        .collect();
+    std::fs::write(&file, format!("terminals = {terminals}\nquestions = {questions}\nworkspace = \"ws_1\"\n{devices}"))
+        .unwrap();
+    file.to_string_lossy().into_owned()
+}
+
+/// Sends `cmd` as job `job` and checks it's refused, saying `why`.
+async fn refused(core: &mut Mock, ctl: &tokio::sync::mpsc::UnboundedSender<Ctl>, job: i64, mut cmd: Value, why: &str) {
+    cmd["id"] = json!(job);
+    ctl.send(Ctl::Send(cmd)).unwrap();
+    let r = report(core, job).await;
+    assert_eq!(r["status"], "failed", "{r}");
+    assert!(r["message"].as_str().unwrap().contains(why), "{why}: {r}");
+}
+
+/// What the app signs to open a shell, and the command core sends for it.
+fn open_payload(app: &App, open_id: &str, folder: &Path, nonce: u32) -> Value {
+    json!({"op": "terminal.open", "ws": "ws_1", "machine": MACHINE, "ts": unix_now(), "nonce": format!("{nonce:032x}"),
+           "kind": "shell", "handle": null, "thread": null, "folder": folder, "open_id": open_id,
+           "sealed_key_sha256": sha256_hex(&B64.decode(&app.sealed).unwrap())})
+}
+
+fn signed_shell(job: i64, id: &str, app: &App, folder: &Path, open_id: &str, signed: Value) -> Value {
+    json!({"t": "command", "id": job, "kind": "terminal.open", "params": {
+        "terminal": id, "kind": "shell", "handle": null, "thread": null, "folder": folder, "cols": 100, "rows": 30,
+        "sealed_key": app.sealed, "keys": true, "open_id": open_id, "signed": signed}})
+}
+
+/// S5: unsigned, an unpinned device, another key, a replay, a stale time, another machine or kind, another
+/// sealed key, all refused; a signed shell takes tagged keys and sealed controls, and ignores core's
+/// plaintext ones.
+#[tokio::test]
+async fn shells_open_only_when_a_pinned_device_signs() {
+    let dir = Scratch::new("tsign");
+    let mut core = Mock::start(Opts::default()).await;
+    let phone = Phone::new(11);
+    let stranger = Phone::new(12);
+    let (key, allow) =
+        (dir.path("secret.key").to_string_lossy().into_owned(), pinned(&dir, r#"["shell"]"#, false, &[&phone]));
+    let _node = Node::start(
+        &dir,
+        &core.url(),
+        TOKEN,
+        &[
+            "--kinds",
+            "terminal.open",
+            "--machine",
+            MACHINE,
+            "--key-file",
+            &key,
+            "--allow-file",
+            &allow,
+            "--shell",
+            "/bin/sh",
+        ],
+    );
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let folder = dir.0.clone();
+    let oid = "open-0123456789abcdef";
+
+    // refused, each with why
+    let app = App::new(&dir.path("secret.key"), 80, "shell");
+    // unsigned
+    let mut cmd = signed_shell(0, "term_g1", &app, &folder, oid, Value::Null);
+    cmd["params"].as_object_mut().unwrap().remove("signed");
+    refused(&mut core, &ctl, 1101, cmd, "only when a device pinned here signs it").await;
+    // a device that isn't pinned here
+    let app = App::new(&dir.path("secret.key"), 81, "shell");
+    refused(
+        &mut core,
+        &ctl,
+        1102,
+        signed_shell(0, "term_g2", &app, &folder, oid, stranger.sign(&open_payload(&app, oid, &folder, 1))),
+        "doesn't know the device",
+    )
+    .await;
+    // the stranger's signature under the phone's name
+    let mut s = stranger.sign(&open_payload(&app, oid, &folder, 2));
+    s["device"] = json!(phone.fp);
+    refused(&mut core, &ctl, 1103, signed_shell(0, "term_g3", &app, &folder, oid, s), "doesn't verify").await;
+    // stale; for another machine; for a session; for another sealed key; for another open
+    let mut p = open_payload(&app, oid, &folder, 3);
+    p["ts"] = json!(unix_now() - 120);
+    refused(&mut core, &ctl, 1104, signed_shell(0, "term_g4", &app, &folder, oid, phone.sign(&p)), "clock").await;
+    let mut p = open_payload(&app, oid, &folder, 4);
+    p["machine"] = json!("laptop");
+    refused(&mut core, &ctl, 1105, signed_shell(0, "term_g5", &app, &folder, oid, phone.sign(&p)), "another machine")
+        .await;
+    let mut p = open_payload(&app, oid, &folder, 5);
+    p["kind"] = json!("session");
+    refused(
+        &mut core,
+        &ctl,
+        1106,
+        signed_shell(0, "term_g6", &app, &folder, oid, phone.sign(&p)),
+        "doesn't match the request (kind)",
+    )
+    .await;
+    let other_app = App::new(&dir.path("secret.key"), 82, "shell");
+    refused(
+        &mut core,
+        &ctl,
+        1107,
+        signed_shell(0, "term_g7", &app, &folder, oid, phone.sign(&open_payload(&other_app, oid, &folder, 6))),
+        "(sealed_key_sha256)",
+    )
+    .await;
+    refused(
+        &mut core,
+        &ctl,
+        1108,
+        signed_shell(
+            0,
+            "term_g8",
+            &app,
+            &folder,
+            "open-another-one-123",
+            phone.sign(&open_payload(&app, oid, &folder, 7)),
+        ),
+        "(open_id)",
+    )
+    .await;
+
+    // signed: it opens, and its keys come tagged
+    let mut app = App::new(&dir.path("secret.key"), 83, "shell");
+    let good = phone.sign(&open_payload(&app, oid, &folder, 8));
+    ctl.send(Ctl::Send(signed_shell(1201, "term_g9", &app, &folder, oid, good.clone()))).unwrap();
+    ctl_frame(&mut core, "term_g9", "opened", 5.0).await;
+    let mut screen = Screen::new();
+    ctl.send(Ctl::Send(app.frame_bytes("term_g9", b"\x00echo SIGNED_$((1+1))\n"))).unwrap();
+    screen.until(&mut core, &app, "term_g9", "SIGNED_2", 10.0).await.unwrap();
+    // core's plaintext keys off doesn't count; the device's sealed one does
+    ctl.send(Ctl::Send(json!({"t": "term_ctl", "id": "term_g9", "op": "keys", "on": false}))).unwrap();
+    ctl.send(Ctl::Send(app.frame_bytes("term_g9", b"\x00echo STILL_$((2+1))\n"))).unwrap();
+    screen.until(&mut core, &app, "term_g9", "STILL_3", 5.0).await.unwrap();
+    ctl.send(Ctl::Send(app.frame_bytes("term_g9", b"\x01{\"op\":\"keys\",\"on\":false}"))).unwrap();
+    ctl.send(Ctl::Send(app.frame_bytes("term_g9", b"\x00echo NOPE_$((3+1))\n"))).unwrap();
+    ctl.send(Ctl::Send(app.frame_bytes("term_g9", b"\x01{\"op\":\"keys\",\"on\":true}"))).unwrap();
+    ctl.send(Ctl::Send(app.frame_bytes("term_g9", b"\x01{\"op\":\"resize\",\"cols\":60,\"rows\":15}"))).unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    ctl.send(Ctl::Send(app.frame_bytes("term_g9", b"\x00stty size\n"))).unwrap();
+    screen.until(&mut core, &app, "term_g9", "15 60", 5.0).await.unwrap();
+    assert!(!screen.out.contains("NOPE_4"), "{}", screen.out);
+    ctl.send(Ctl::Send(app.frame_bytes("term_g9", b"\x01{\"op\":\"close\",\"reason\":\"from the phone\"}"))).unwrap();
+    assert_eq!(ctl_frame(&mut core, "term_g9", "closed", 5.0).await["reason"], "from the phone");
+    // the same signed open again: its nonce was used
+    let app2 = App::new(&dir.path("secret.key"), 84, "shell");
+    let mut again = signed_shell(0, "term_g10", &app2, &folder, oid, good);
+    again["params"]["sealed_key"] = json!(app.sealed);
+    refused(&mut core, &ctl, 1109, again, "used before").await;
+
+    // a frame without a tag on a signed terminal closes it
+    let mut app = App::new(&dir.path("secret.key"), 85, "shell");
+    ctl.send(Ctl::Send(signed_shell(
+        1202,
+        "term_g11",
+        &app,
+        &folder,
+        oid,
+        phone.sign(&open_payload(&app, oid, &folder, 9)),
+    )))
+    .unwrap();
+    ctl_frame(&mut core, "term_g11", "opened", 5.0).await;
+    ctl.send(Ctl::Send(app.frame("term_g11", "echo untagged\n"))).unwrap();
+    assert_eq!(ctl_frame(&mut core, "term_g11", "closed", 5.0).await["reason"], "a frame that isn't one");
+}
+
+/// S5 for answers: unsigned refused once a device is pinned; one signed for another option refused; the
+/// right one typed.
+#[tokio::test]
+async fn answers_need_a_pinned_devices_signature() {
+    let dir = Scratch::new("tsigq");
+    let (herdr, xdg) = serve_herdr(&dir);
+    {
+        let mut h = herdr.lock().unwrap();
+        h.status = "blocked".into();
+        h.screen = ASKING.into();
+    }
+    let mut core = Mock::start(Opts::default()).await;
+    let phone = Phone::new(21);
+    let allow = pinned(&dir, r#"["session"]"#, true, &[&phone]);
+    let _node = node_on_herdr(&dir, &core, &xdg, "session.answer", &allow);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    core.call(10.0, |f| f["path"] == "/v1/node/questions").await.unwrap();
+    let pay = |key: &str, n: u32| {
+        json!({"op": "session.answer", "ws": "ws_1", "machine": MACHINE, "ts": unix_now(),
+               "nonce": format!("{n:032x}"), "question": "q_1", "pane": "w1:p1", "key": key})
+    };
+    ctl.send(Ctl::Send(answer(1301, "q_1", "1"))).unwrap();
+    assert!(report(&mut core, 1301).await["message"]
+        .as_str()
+        .unwrap()
+        .contains("only when a device pinned here signs"));
+    let mut cmd = answer(1302, "q_1", "1");
+    cmd["params"]["signed"] = phone.sign(&pay("3", 1));
+    ctl.send(Ctl::Send(cmd)).unwrap();
+    assert!(report(&mut core, 1302).await["message"].as_str().unwrap().contains("doesn't match the request (key)"));
+    assert!(herdr.lock().unwrap().keys.is_empty());
+    let mut cmd = answer(1303, "q_1", "3");
+    cmd["params"]["signed"] = phone.sign(&pay("3", 2));
+    ctl.send(Ctl::Send(cmd)).unwrap();
+    assert_eq!(report(&mut core, 1303).await["status"], "done");
+    assert_eq!(herdr.lock().unwrap().keys, [["down", "down", "enter"]]);
+}

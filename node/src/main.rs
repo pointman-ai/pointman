@@ -15,6 +15,7 @@ mod questions;
 mod relay;
 mod secrets;
 mod sessions;
+mod signed;
 mod socket;
 mod stream;
 mod terminals;
@@ -230,7 +231,8 @@ enum VaultCmd {
 }
 
 #[derive(Args)]
-#[command(group = clap::ArgGroup::new("what").required(true).multiple(true).args(["folder", "terminals", "questions"]))]
+#[command(group = clap::ArgGroup::new("what").required(true).multiple(true)
+    .args(["folder", "terminals", "questions", "device", "device_remove", "devices", "require_signed"]))]
 struct AllowArgs {
     /// The folder to allow (a root: agents may run in it and anywhere inside it)
     #[arg(long)]
@@ -241,6 +243,20 @@ struct AllowArgs {
     /// Whether agents' questions here go to the apps as cards, and their answers come back: on or off
     #[arg(long, value_parser = ["on", "off"])]
     questions: Option<String>,
+    /// Pin a person's device, by the fingerprint it shows (Settings › This device): what it signs opens
+    /// shells, types and answers here. Core lists the devices; only this machine pins one.
+    #[arg(long, value_name = "FINGERPRINT")]
+    device: Option<String>,
+    /// Unpin a device
+    #[arg(long, value_name = "FINGERPRINT")]
+    device_remove: Option<String>,
+    /// The devices pinned here
+    #[arg(long)]
+    devices: bool,
+    /// What needs a pinned device's signature: shell, session, keys, answer, or default (shell, keys and
+    /// answer once a device is pinned)
+    #[arg(long, value_delimiter = ',')]
+    require_signed: Option<Vec<String>>,
     /// The allowlist [default: ~/.config/message-board/node-allow.toml]
     #[arg(long)]
     allow_file: Option<PathBuf>,
@@ -472,6 +488,42 @@ fn allow(a: AllowArgs) -> Result<()> {
         let how = if on { "sends agents' questions to the apps as cards" } else { "keeps agents' questions here" };
         println!("{} {how}", file.display());
     }
+    if let Some(fp) = &a.device {
+        let board = cli::board()?;
+        let (ws, device) = cli::node::device_from_core(&board.core(None)?, fp)?;
+        let pinned = wakes::pin_device(&file, device.clone(), &ws).map_err(anyhow::Error::msg)?;
+        println!(
+            "pinned {} (@{}, {}) for workspace {ws}: {} device(s) here",
+            device.name,
+            device.handle,
+            device.fingerprint,
+            pinned.len()
+        );
+    }
+    if let Some(fp) = &a.device_remove {
+        let left = wakes::unpin_device(&file, fp).map_err(anyhow::Error::msg)?;
+        println!("unpinned {}: {} device(s) left", signed::normalize(fp), left.len());
+    }
+    if let Some(what) = &a.require_signed {
+        match wakes::set_require_signed(&file, what).map_err(anyhow::Error::msg)? {
+            Some(list) => println!("{} needs a signature for: {}", file.display(), list.join(", ")),
+            None => println!("{} needs a signature for shell, keys and answer once a device is pinned", file.display()),
+        }
+    }
+    if a.devices || a.device.is_some() || a.device_remove.is_some() || a.require_signed.is_some() {
+        let allow = wakes::Allow::load(&file).map_err(anyhow::Error::msg)?;
+        if allow.devices.is_empty() {
+            println!("no devices pinned here");
+        }
+        for d in &allow.devices {
+            println!("  {}  {} (@{})", d.fingerprint, d.name, d.handle);
+        }
+        let need: Vec<&str> = signed::SIGNABLE.iter().copied().filter(|w| allow.requires(w)).collect();
+        println!(
+            "signed by a pinned device: {}",
+            if need.is_empty() { "nothing".to_string() } else { need.join(", ") }
+        );
+    }
     Ok(())
 }
 
@@ -541,6 +593,7 @@ async fn run(a: RunArgs) -> Result<()> {
         stream.clone(),
     );
     tokio::spawn(waker.clone().monitor());
+    let nonces = std::sync::Arc::new(signed::Nonces::default());
     let terminals = terminals::Terminals::new(
         terminals::Options {
             allow_file: allow_file.clone(),
@@ -549,14 +602,21 @@ async fn run(a: RunArgs) -> Result<()> {
             shell: a.shell.map(|p| config::expand(&p)),
             idle: Duration::from_secs(a.terminal_idle_secs.max(1)),
             max_life: terminals::MAX_LIFE,
+            nonces: nonces.clone(),
         },
         stream.clone(),
         sessions.clone(),
         vault.clone(),
     );
     terminals.start();
-    let questions =
-        questions::Questions::new(stream.clone(), sessions.clone(), allow_file.clone(), Duration::from_millis(700));
+    let questions = questions::Questions::new(
+        stream.clone(),
+        sessions.clone(),
+        allow_file.clone(),
+        machine_name.clone(),
+        nonces,
+        Duration::from_millis(700),
+    );
     tokio::spawn(questions.clone().watch());
     let ctx = jobs::Ctx {
         name: cfg.name.into(),

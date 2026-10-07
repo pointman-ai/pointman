@@ -49,6 +49,7 @@ use crate::jobs::Outcome;
 use crate::proto::Command;
 use crate::secrets::Vault;
 use crate::sessions::{self, Sessions, State};
+use crate::signed::{self, Here, Nonces};
 use crate::stream::Stream;
 use crate::wakes::{self, Allow};
 
@@ -202,8 +203,16 @@ pub struct Open {
     pub cols: u16,
     pub rows: u16,
     pub sealed_key: String,
-    /// Keys from the start: a shell's, when core says so; a session never.
+    /// Keys from the start: a shell's, when core says so (and a signature, when one's required); a
+    /// session never.
     pub keys: bool,
+    /// The app's own id for this open, which its signature names (MB-269).
+    pub open_id: Option<String>,
+    /// The pinned device whose signature opened it, if one did.
+    pub signer: Option<String>,
+    /// Whether a plaintext `keys` from core counts: never for a signed terminal (its keys come sealed),
+    /// nor where keys need a signature.
+    pub plain_keys: bool,
 }
 
 /// A terminal's id as core makes them: `term_` and up to 64 letters, digits, `-` and `_`.
@@ -261,7 +270,29 @@ pub fn parse_open(p: &Value) -> Result<Open, String> {
         }
     }
     let keys = kind == Kind::Shell && p.get("keys").and_then(Value::as_bool).unwrap_or(false);
-    Ok(Open { terminal, kind, handle, thread, folder, cols, rows, sealed_key, keys })
+    let open_id = match p.get("open_id") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(o))
+            if (16..=64).contains(&o.len()) && o.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') =>
+        {
+            Some(o.clone())
+        }
+        Some(_) => return Err("open_id: 16 to 64 letters, digits, - and _".into()),
+    };
+    Ok(Open {
+        terminal,
+        kind,
+        handle,
+        thread,
+        folder,
+        cols,
+        rows,
+        sealed_key,
+        keys,
+        open_id,
+        signer: None,
+        plain_keys: true,
+    })
 }
 
 /// A shell's folder: `~`, `~/…` or absolute, and there; home when none is given.
@@ -503,6 +534,10 @@ struct Term {
     target: String,
     sealer: Sealer,
     keys: AtomicBool,
+    /// The device that signed its open: its frames then start with a tag (0x00 keys, 0x01 a control).
+    signer: Option<String>,
+    /// Whether core's plaintext `keys` counts.
+    plain_keys: bool,
     /// The seq the app's next frame must have.
     next_in: Mutex<u64>,
     next_out: AtomicU64,
@@ -533,6 +568,8 @@ pub struct Options {
     pub shell: Option<PathBuf>,
     pub idle: Duration,
     pub max_life: Duration,
+    /// Signed requests' nonces, shared with the questions' answers.
+    pub nonces: Arc<Nonces>,
 }
 
 pub struct Terminals {
@@ -704,13 +741,48 @@ impl Terminals {
             if bytes.is_empty() {
                 return; // still there
             }
-            if !term.keys.load(Ordering::Relaxed) {
-                debug!("terminal {id}: keys are off; {} bytes not typed", bytes.len());
+            // a signed terminal's frames say what they are: keys, or a control sealed like them
+            let keys = match (&term.signer, bytes[0]) {
+                (None, _) => bytes,
+                (Some(_), 0x00) => bytes[1..].to_vec(),
+                (Some(_), 0x01) => return self.sealed_control(&term, &bytes[1..]),
+                (Some(_), tag) => {
+                    warn!("terminal {id}: a frame tagged {tag:#04x}");
+                    return self.close(id, "a frame that isn't one", true);
+                }
+            };
+            if keys.is_empty() {
                 return;
             }
-            let _ = term.input.send(Input::Keys(bytes));
+            if !term.keys.load(Ordering::Relaxed) {
+                debug!("terminal {id}: keys are off; {} bytes not typed", keys.len());
+                return;
+            }
+            let _ = term.input.send(Input::Keys(keys));
             return;
         }
+        if f["op"] == "keys" && !term.plain_keys {
+            // keys come sealed from the device here, never from core in the clear
+            warn!("terminal {id}: a plaintext keys from core, ignored");
+            return;
+        }
+        self.control(&term, f);
+    }
+
+    /// A control sealed in a signed terminal's frame: `{"op": "keys" | "resize" | "close", …}`.
+    fn sealed_control(&self, term: &Term, json_bytes: &[u8]) {
+        match serde_json::from_slice::<Value>(json_bytes) {
+            Ok(v) if v.is_object() => self.control(term, &v),
+            _ => {
+                warn!("terminal {}: a sealed control that isn't one", term.id);
+                self.close(&term.id, "a frame that isn't one", true);
+            }
+        }
+    }
+
+    /// One control, from core in the clear or sealed by the app.
+    fn control(&self, term: &Term, f: &Value) {
+        let id = term.id.as_str();
         match f["op"].as_str().unwrap_or_default() {
             "resize" => {
                 let dim = |k: &str, max: u64| f[k].as_u64().filter(|n| (1..=max).contains(n)).map(|n| n as u16);
@@ -776,8 +848,33 @@ impl Terminals {
         if let Some(m) = cmd.machine.as_deref().filter(|m| *m != self.opts.machine) {
             return Err(format!("this terminal is for machine {m}; this node is on {}", self.opts.machine));
         }
-        let open = parse_open(&cmd.params)?;
-        Allow::load(&self.opts.allow_file)?.check_terminal(open.kind.as_str())?;
+        let mut open = parse_open(&cmd.params)?;
+        let kind = open.kind.as_str();
+        let allow = Allow::load(&self.opts.allow_file)?;
+        allow.check_terminal(kind)?;
+        // signed by a device pinned here (MB-269), and for exactly this open
+        if let Some(signed) = cmd.params.get("signed").filter(|v| !v.is_null()) {
+            let here =
+                Here { machine: &self.opts.machine, workspace: allow.workspace.as_deref(), devices: &allow.devices };
+            let v = signed::verify(signed, "terminal.open", &here, &self.opts.nonces)?;
+            let raw = B64.decode(open.sealed_key.trim()).map_err(|_| "the terminal's key isn't base64".to_string())?;
+            let field = |k: &str| cmd.params.get(k).cloned().unwrap_or(Value::Null);
+            v.matches(&[
+                ("kind", json!(kind)),
+                ("handle", field("handle")),
+                ("thread", field("thread")),
+                ("folder", field("folder")),
+                ("open_id", field("open_id")),
+                ("sealed_key_sha256", json!(signed::sha256_hex(&raw))),
+            ])?;
+            open.signer = Some(v.device.fingerprint.clone());
+        } else if allow.requires(kind) {
+            return Err(format!(
+                "this machine opens a {kind} only when a device pinned here signs it (`pointman-node allow --device`)"
+            ));
+        }
+        open.plain_keys = open.signer.is_none() && !allow.requires("keys");
+        open.keys = open.keys && (open.signer.is_some() || !allow.requires("keys"));
         let _opening = {
             let map = self.open.lock().unwrap();
             let mut opening = self.opening.lock().unwrap();
@@ -816,6 +913,8 @@ impl Terminals {
             target,
             sealer: Sealer::new(key),
             keys: AtomicBool::new(keys),
+            signer: open.signer.clone(),
+            plain_keys: open.plain_keys,
             next_in: Mutex::new(0),
             next_out: AtomicU64::new(0),
             activity: Mutex::new(Instant::now()),
@@ -839,12 +938,13 @@ impl Terminals {
         let target = folder.display().to_string();
         let (term, input) = self.register(&open, target.clone(), key, open.keys);
         info!(
-            "terminal {} opened: a shell ({}) in {target}, {}×{}, keys {}",
+            "terminal {} opened: a shell ({}) in {target}, {}×{}, keys {}, {}",
             open.terminal,
             shell.display(),
             open.cols,
             open.rows,
-            if open.keys { "on" } else { "off" }
+            if open.keys { "on" } else { "off" },
+            open.signer.as_deref().map(|f| format!("signed by {f}")).unwrap_or_else(|| "unsigned".into())
         );
         self.ctl(&open.terminal, "opened", json!({"cols": open.cols, "rows": open.rows}));
         tokio::spawn(self.clone().run_shell(term.clone(), master, child, input));
