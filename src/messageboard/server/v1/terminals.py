@@ -9,13 +9,13 @@ from __future__ import annotations
 
 import sqlite3
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 
-from .. import audit, node_binding, pairing, sessions, terminals
+from .. import audit, devices, node_binding, pairing, sessions, terminals
 from .. import db as core_db
-from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, workspace
-from .models import (NewQuestion, NewTerminal, QuestionAnswer, QuestionMade, QuestionOption, QuestionOut,
-                     QuestionPatch, TerminalOut)
+from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, person, workspace
+from .models import (DeviceOut, NewDevice, NewQuestion, NewTerminal, QuestionAnswer, QuestionMade, QuestionOption,
+                     QuestionOut, QuestionPatch, Signed, TerminalOut)
 
 router = APIRouter()
 
@@ -42,6 +42,17 @@ def refused(e: terminals.Refused) -> ApiError:
     return ApiError(e.status, e.code, e.message)
 
 
+def checked(c: sqlite3.Connection, p, signed: Signed | None, expected: dict) -> str | None:
+    """A signed request's device (its fingerprint), once core has checked the signature and that it says
+    what's asked; None for an unsigned one (the node decides, with require_signed)."""
+    if signed is None:
+        return None
+    try:
+        return devices.check(c, p.member_id, signed, expected)
+    except devices.Refused as e:
+        raise ApiError(e.status, "invalid_request", e.message) from None
+
+
 def speaks_for(c: sqlite3.Connection, p, machine: str) -> None:
     """The node's token speaks for this machine, strictly here whatever MB_NODE_BINDING says: bound to it
     (the first time, now), never another (security review 2026-10-07, B4)."""
@@ -57,7 +68,8 @@ def speaks_for(c: sqlite3.Connection, p, machine: str) -> None:
 def question_out(r, answered_by: str | None) -> QuestionOut:
     return QuestionOut(id=encode("question", r["id"]), text=r["text"], kind=r["kind"],
                        options=[QuestionOption(**o) for o in core_db.loads(r["options"], [])], state=r["state"],
-                       answered_by=answered_by, answer=r["answer"], answered_at=iso(r["answered_at"]))
+                       answered_by=answered_by, answer=r["answer"], answered_at=iso(r["answered_at"]),
+                       machine=r["machine"], pane=r["pane"])
 
 
 def questions_out(c: sqlite3.Connection, message_ids: list[int]) -> dict[int, QuestionOut]:
@@ -156,8 +168,11 @@ def answer_question(question: str, body: QuestionAnswer, request: Request, w: Wo
     if not request.app.state.ctx.streams.takes(q["machine"], terminals.ANSWER_KIND, w.id):
         raise ApiError(409, "conflict", f"{q['machine']}'s node isn't on the stream to type the answer: try again "
                                         "when it's back")
+    device = checked(c, p, body.signed, {"op": terminals.ANSWER_KIND, "ws": encode("workspace", w.id),
+                                         "machine": q["machine"], "question": encode("question", q["id"]),
+                                         "pane": q["pane"], "key": body.key})
     try:
-        terminals.answer(c, q, body.key, p, w.id)
+        terminals.answer(c, q, body.key, p, w.id, body.signed.model_dump() if body.signed else None, device)
     except terminals.Refused as e:
         raise refused(e) from None
     return one(c, q["id"])
@@ -196,12 +211,80 @@ def open_terminal(body: NewTerminal, request: Request, w: Workspace = Depends(wo
         folder = (body.folder or "").strip() or None
         if folder and ("\x00" in folder or "\n" in folder):
             raise ApiError(400, "invalid_request", "folder")
+    if body.signed is not None and body.open_id is None:
+        raise ApiError(400, "invalid_request", "open_id: a signed open names one")
+    device = checked(c, p, body.signed, {"op": terminals.OPEN_KIND, "ws": encode("workspace", w.id), "machine": machine,
+                                         "kind": body.kind, "handle": handle, "thread": thread, "folder": folder,
+                                         "open_id": body.open_id,
+                                         "sealed_key_sha256": devices.sealed_key_sha256(body.sealed_key)})
     try:
         tid, rid, at = terminals.open_terminal(c, p=p, workspace_id=w.id, machine=machine, kind=body.kind,
                                                handle=handle, thread=thread, folder=folder, cols=body.cols,
-                                               rows=body.rows, sealed_key=body.sealed_key)
+                                               rows=body.rows, sealed_key=body.sealed_key, open_id=body.open_id,
+                                               signed=body.signed.model_dump() if body.signed else None,
+                                               device=device)
     except terminals.Refused as e:
         raise refused(e) from None
-    streams.terminals.add(tid, p.member_id, p.token_id, machine, rid)
+    streams.terminals.add(tid, p.member_id, p.token_id, machine, rid, signed=device is not None)
     return TerminalOut(id=encode("terminal", tid), machine=machine, kind=body.kind, handle=handle,
                        thread=encode("thread", thread), folder=folder, opened_at=iso(at))
+
+
+# ---------------------------------------------------------------- device keys (devices.py, MB-272)
+
+
+def device_out(d: dict, token_id: int | None) -> DeviceOut:
+    return DeviceOut(id=encode("device", d["id"]), name=d["name"], key=d["public_key"], fingerprint=d["fingerprint"],
+                     created_at=iso(d["created_at"]), current=d["token_id"] == token_id)
+
+
+def a_device(c: sqlite3.Connection, p) -> None:
+    if not pairing.is_device(c, p.token_id):
+        raise ApiError(403, "forbidden", "only an app paired as a device registers or removes device keys")
+
+
+@router.post("/me/devices", response_model=DeviceOut, tags=["you"])
+def add_device(body: NewDevice, response: Response, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+    """This app's own key, made in its Secure Enclave (only its public half comes here): a node trusts it
+    once it's pinned on that machine by its fingerprint. The same key again is the same device. A device's
+    app only; audited."""
+    a_device(c, p)
+    try:
+        with core_db.transaction(c):
+            d, new = devices.add(c, p.member_id, p.token_id, " ".join(body.name.split()), body.key)
+            if new:
+                audit.by(c, p, "device.added", encode("device", d["id"]), {"name": d["name"], "fingerprint": d["fingerprint"]})
+    except devices.Refused as e:
+        raise ApiError(e.status, "invalid_request" if e.status == 400 else "conflict", e.message) from None
+    response.status_code = 201 if new else 200
+    return device_out(d, p.token_id)
+
+
+@router.get("/me/devices", response_model=list[DeviceOut], tags=["you"])
+def list_devices(p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+    """Your devices' keys, oldest first."""
+    return [device_out(d, p.token_id) for d in devices.of(c, [p.member_id])]
+
+
+@router.delete("/me/devices/{device}", status_code=204, tags=["you"])
+def remove_device(device: str, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+    """Forget one of your devices' keys here. Nodes that pinned it keep it until it's unpinned there
+    (`pointman-node allow --device-remove`). A device's app only; audited."""
+    a_device(c, p)
+    with core_db.transaction(c):
+        row = c.execute("DELETE FROM devices WHERE id = ? AND member_id = ? RETURNING name, fingerprint",
+                        (decode("device", device), p.member_id)).fetchone()
+        if row is None:
+            raise not_found("device")
+        audit.by(c, p, "device.removed", device, {"name": row["name"], "fingerprint": row["fingerprint"]})
+    return Response(status_code=204)
+
+
+@router.get("/node/devices", include_in_schema=False)
+def node_devices(p=Depends(node), c: sqlite3.Connection = Depends(conn)) -> dict:
+    """The workspace owners' device keys, for `pointman-node allow --device <fingerprint>` to pin the one
+    the person names on the machine. Core can't pin one: the person types its fingerprint there."""
+    ws = audit.workspace_of(c, p.member_id)
+    return {"ws": encode("workspace", ws),
+            "devices": [{"fingerprint": d["fingerprint"], "key": d["public_key"], "name": d["name"],
+                         "handle": d["handle"]} for d in devices.of(c, terminals.owners(c, ws))]}

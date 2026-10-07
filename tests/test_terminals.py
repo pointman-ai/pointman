@@ -144,7 +144,8 @@ def test_a_blocked_pane_becomes_a_card_an_owner_answers(core):
         assert card["id"] == made["post"] and card["kind"] == "question" and card["author"]["handle"] == "scene"
         assert card["question"] == {"id": made["id"], "text": "Bash command\n  rm -rf build\nDo you want to proceed? "
                                     "(cc @editor)", "kind": "permission", "options": OPTIONS, "state": "open",
-                                    "answered_by": None, "answer": None, "answered_at": None}
+                                    "answered_by": None, "answer": None, "answered_at": None, "machine": "studio",
+                                    "pane": "w1:p2"}
         assert card["mentions"] == []                      # the pane's words mention no one
         assert "rm -rf build" in card["text"] and "3. No" in card["text"]
         assert ask(core).json()["id"] == made["id"]        # the same again (a reconnect): the same card
@@ -164,7 +165,7 @@ def test_a_blocked_pane_becomes_a_card_an_owner_answers(core):
         cmd = next_of(node, "command")
         assert cmd["kind"] == "session.answer" and cmd["machine"] == "studio"
         assert cmd["params"] == {"question": made["id"], "handle": "scene", "thread": core["n"], "pane": "w1:p2",
-                                 "key": "1"}
+                                 "key": "1", "signed": None}
         e = event(app, "question.updated")
         assert e["data"]["question"]["state"] == "answered" and e["data"]["post_id"] == made["post"]
         assert e["data"]["thread"] == core["thread"] and e["data"]["post"]["question"]["answer"] == "1"
@@ -175,7 +176,7 @@ def test_a_blocked_pane_becomes_a_card_an_owner_answers(core):
     answered = rows(core, "SELECT action, target, detail FROM audit WHERE action = 'question.answered'")
     assert [(r["action"], r["target"]) for r in answered] == [("question.answered", made["id"])]
     assert json.loads(answered[0]["detail"]) == {"machine": "studio", "kind": "permission",
-                                             "target": f"@scene in {core['thread']}", "key": "1"}
+                                             "target": f"@scene in {core['thread']}", "key": "1", "device": None}
     # nobody sees it among the workspace's jobs
     assert all(not j["kind"].startswith(("session.", "terminal."))
                for j in c.get("/v1/workspaces/ws_1/jobs", headers=james).json()["items"])
@@ -274,7 +275,8 @@ def frames_relayed(core, caplog):
         cmd = next_of(node, "command")
         assert cmd["kind"] == "terminal.open" and cmd["machine"] == "studio"
         assert cmd["params"] == {"terminal": tid, "kind": "shell", "handle": None, "thread": None,
-                                 "folder": "~/Documents", "cols": 80, "rows": 24, "sealed_key": key, "keys": True}
+                                 "folder": "~/Documents", "cols": 80, "rows": 24, "sealed_key": key, "keys": True,
+                                 "open_id": None, "signed": None}
 
         node.send_json({"t": "term_ctl", "id": tid, "op": "opened", "cols": 80, "rows": 24, "extra": "dropped"})
         assert next_of(app, "term_ctl") == {"t": "term_ctl", "id": tid, "op": "opened", "cols": 80, "rows": 24}
@@ -300,7 +302,7 @@ def frames_relayed(core, caplog):
         core, "SELECT action, detail FROM audit WHERE action LIKE 'terminal.%'")}
     [req] = rows(core, "SELECT status, params FROM requests WHERE kind = 'terminal.open'")
     [row] = rows(core, "SELECT * FROM terminals")
-    assert audit["terminal.opened"] == {"machine": "studio", "kind": "shell", "target": "~/Documents"}
+    assert audit["terminal.opened"] == {"machine": "studio", "kind": "shell", "target": "~/Documents", "device": None}
     closed = audit["terminal.closed"]
     assert closed["reason"] == "done" and closed["bytes_up"] == closed["bytes_down"] == len(base64.b64decode(secret))
     assert closed["machine"] == "studio" and closed["seconds"] >= 0
@@ -607,3 +609,113 @@ def test_the_first_device_is_picked_by_id_when_names_repeat(core, capsys):
         assert core["c"].post("/v1/workspaces/ws_1/terminals", headers=fake, json=body).status_code == 403
     with pytest.raises(SystemExit):
         cli.cmd_token(argparse.Namespace(action="device", name="nobody's", data=str(core["data"])))
+
+
+# ---------------------------------------------------------------- signed by a device (MB-272, terminals-signing.md)
+
+
+def device_key():
+    """An app's Secure Enclave key, as a test makes one: (private key, its public half as the app sends it)."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    k = ec.generate_private_key(ec.SECP256R1())
+    raw = k.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    return k, base64.b64encode(raw).decode()
+
+
+def sign(k, fingerprint, **fields):
+    """A signed request as the apps make one: sorted keys, no spaces, raw r‖s over the prefix and payload."""
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+
+    fields = {"ts": int(time.time()), "nonce": os.urandom(16).hex(), **fields}
+    payload = json.dumps(fields, sort_keys=True, separators=(",", ":"))
+    r, s = decode_dss_signature(k.sign(b"pointman-sig-v1\n" + payload.encode(), ec.ECDSA(hashes.SHA256())))
+    return {"device": fingerprint, "payload": payload,
+            "signature": base64.b64encode(r.to_bytes(32, "big") + s.to_bytes(32, "big")).decode()}
+
+
+def test_a_device_registers_its_key_and_nodes_list_them(core):
+    c, james = core["c"], core["james"]
+    k, public = device_key()
+    r = c.post("/v1/me/devices", headers=james, json={"name": "James's iPhone", "key": public})
+    assert r.status_code == 201, r.text
+    d = r.json()
+    raw = base64.b64decode(public)
+    fp = __import__("hashlib").sha256(raw).hexdigest()[:16].upper()
+    assert d["fingerprint"] == "-".join(fp[i:i + 4] for i in range(0, 16, 4)) and d["key"] == public
+    assert d["id"].startswith("dev_") and d["current"]
+    again = c.post("/v1/me/devices", headers=james, json={"name": "again", "key": public})
+    assert again.status_code == 200 and again.json()["id"] == d["id"]
+    assert c.post("/v1/me/devices", headers=james, json={"name": "x", "key": base64.b64encode(b"\x04" + b"1" * 64).decode()}
+                  ).status_code == 400                           # not a point on P-256
+    admin = make_token(core["data"], "cli", "admin", "human")    # a person's token, not a device's
+    assert c.post("/v1/me/devices", headers=admin, json={"name": "x", "key": device_key()[1]}).status_code == 403
+    assert [x["id"] for x in c.get("/v1/me/devices", headers=james).json()] == [d["id"]]
+    listed = c.get("/v1/node/devices", headers=core["mac"]).json()
+    assert listed == {"ws": "ws_1", "devices": [{"fingerprint": d["fingerprint"], "key": public,
+                                                  "name": "James's iPhone", "handle": "james"}]}
+    assert c.get("/v1/node/devices", headers=james).status_code == 403
+    assert c.delete(f"/v1/me/devices/{d['id']}", headers=james).status_code == 204
+    assert c.get("/v1/me/devices", headers=james).json() == []
+    actions = [r["action"] for r in rows(core, "SELECT action FROM audit WHERE action LIKE 'device.%' ORDER BY id")]
+    assert actions == ["device.added", "device.removed"]
+
+
+def test_a_signed_open_is_checked_and_passed_through(core):
+    c, james = core["c"], core["james"]
+    k, public = device_key()
+    fp = c.post("/v1/me/devices", headers=james, json={"name": "iPhone", "key": public}).json()["fingerprint"]
+    key, _ = sealed_key()
+    digest = __import__("hashlib").sha256(base64.b64decode(key)).hexdigest()
+    open_id = "open_" + os.urandom(8).hex()
+    asked = {"op": "terminal.open", "ws": "ws_1", "machine": "studio", "kind": "session", "handle": "scene",
+             "thread": core["n"], "folder": None, "open_id": open_id, "sealed_key_sha256": digest}
+    body = {"machine": "studio", "kind": "session", "handle": "scene", "thread": core["thread"], "cols": 80,
+            "rows": 24, "sealed_key": key, "open_id": open_id}
+    url = "/v1/workspaces/ws_1/terminals"
+    with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
+        other, _ = device_key()
+        for signed, why in ((sign(k, "0000-0000-0000-0000", **asked), "device"),
+                            (sign(other, fp, **asked), "doesn't verify"),
+                            (sign(k, fp, **{**asked, "kind": "shell"}), "kind"),
+                            (sign(k, fp, **{**asked, "sealed_key_sha256": "0" * 64}), "sealed_key_sha256"),
+                            (sign(k, fp, **{**asked, "machine": "nixos"}), "machine"),
+                            (sign(k, fp, **{**asked, "ts": int(time.time()) - 300}), "ts"),
+                            (sign(k, fp, **{**asked, "nonce": "x"}), "nonce"),
+                            (sign(k, fp, **{x: v for x, v in asked.items() if x != "folder"}), "folder"),
+                            (sign(k, fp, **{**asked, "thread": float(core["n"])}), "thread")):
+            r = c.post(url, headers=james, json={**body, "signed": signed})
+            assert r.status_code == 400 and why in r.json()["error"]["message"], (why, r.text)
+        signed = sign(k, fp, **asked)
+        assert c.post(url, headers=james, json={**body, "open_id": None, "signed": signed}).status_code == 400
+        r = c.post(url, headers=james, json={**body, "signed": signed})
+        assert r.status_code == 201, r.text
+        tid = r.json()["id"]
+        cmd = next_of(node, "command")
+        assert cmd["params"]["signed"] == signed and cmd["params"]["open_id"] == open_id   # unchanged
+        # its keys go sealed: plaintext keys from the app are dropped, resize still goes
+        app.send_json({"t": "term_ctl", "id": tid, "op": "keys", "on": True})
+        app.send_json({"t": "term_ctl", "id": tid, "op": "resize", "cols": 90, "rows": 30})
+        assert next_of(node, "term_ctl")["op"] == "resize"
+    opened = rows(core, "SELECT detail FROM audit WHERE action = 'terminal.opened'")
+    assert json.loads(opened[0]["detail"])["device"] == fp
+
+
+def test_a_signed_answer_is_checked_and_passed_through(core):
+    c, james = core["c"], core["james"]
+    k, public = device_key()
+    fp = c.post("/v1/me/devices", headers=james, json={"name": "iPhone", "key": public}).json()["fingerprint"]
+    with stream(c, core["mac"], NODE) as node:
+        qid = ask(core).json()["id"]
+        q = c.get(f"/v1/workspaces/ws_1/questions/{qid}", headers=james).json()
+        assert q["machine"] == "studio" and q["pane"] == "w1:p2"
+        asked = {"op": "session.answer", "ws": "ws_1", "machine": "studio", "question": qid, "pane": "w1:p2", "key": "1"}
+        url = f"/v1/workspaces/ws_1/questions/{qid}/answer"
+        r = c.post(url, headers=james, json={"key": "3", "signed": sign(k, fp, **asked)})
+        assert r.status_code == 400 and "key" in r.json()["error"]["message"]
+        signed = sign(k, fp, **asked)
+        assert c.post(url, headers=james, json={"key": "1", "signed": signed}).status_code == 200
+        assert next_of(node, "command")["params"]["signed"] == signed

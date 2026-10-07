@@ -215,6 +215,8 @@ class QuestionOut(BaseModel):
     answered_by: str | None = Field(None, description="who answered it (handle)")
     answer: str | None = Field(None, description="the key they chose")
     answered_at: str | None = None
+    machine: str | None = Field(None, description="where the session is: a signed answer names it")
+    pane: str | None = Field(None, description="herdr's pane: a signed answer names it")
 
 
 class PostOut(BaseModel):
@@ -1424,8 +1426,19 @@ class QuestionPatch(BaseModel):
     state: Literal["gone"] = Field(description="the pane isn't blocked any more")
 
 
+class Signed(BaseModel):
+    """A request signed by one of your devices (docs/dev/terminals-signing.md): core checks it and passes
+    it to the node unchanged, and the node checks it against the devices pinned there."""
+    device: str = Field(max_length=19, examples=["1A2B-3C4D-5E6F-7A8B"], description="the device's fingerprint")
+    payload: str = Field(max_length=4096, description="JSON, sorted keys and no spaces: what's asked, with ws, "
+                                                      "machine, ts (unix seconds) and nonce (32 hex)")
+    signature: str = Field(max_length=200, description='ECDSA P-256 over SHA-256 of "pointman-sig-v1\\n" + payload, '
+                                                       "base64 of the raw r‖s (64 bytes)")
+
+
 class QuestionAnswer(BaseModel):
     key: str = Field(min_length=1, max_length=16, description="one of the question's options")
+    signed: Signed | None = Field(None, description='op "session.answer", question, pane and key')
 
 
 class NewTerminal(BaseModel):
@@ -1438,7 +1451,12 @@ class NewTerminal(BaseModel):
     cols: int = Field(ge=1, le=1000)
     rows: int = Field(ge=1, le=1000)
     sealed_key: str = Field(max_length=200, description="a fresh random 32-byte key, sealed to the machine's key "
-                                                        "(v1, secret 0) as /secrets add seals values")
+                                                        "(docs/dev/terminals.md)")
+    open_id: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{16,64}$",
+                                description="a random id the app picks, in its signature: the node binds the "
+                                            "terminal to it")
+    signed: Signed | None = Field(None, description='op "terminal.open", kind, handle, thread, folder, open_id and '
+                                                    "sealed_key_sha256 (of its 92 bytes, lowercase hex)")
 
 
 class TerminalOut(BaseModel):
@@ -1450,3 +1468,20 @@ class TerminalOut(BaseModel):
     thread: str | None = None
     folder: str | None = None
     opened_at: str
+
+
+class NewDevice(BaseModel):
+    name: str = Field(min_length=1, max_length=64, examples=["James's iPhone"])
+    key: str = Field(max_length=200, description="the P-256 public key, base64 of its 65-byte X9.63 form (04‖X‖Y)")
+
+
+class DeviceOut(BaseModel):
+    """An app's own key, made in its Secure Enclave: a node trusts it once it's pinned there by fingerprint
+    (`pointman-node allow --device`)."""
+    id: str = Field(examples=["dev_3"])
+    name: str
+    key: str
+    fingerprint: str = Field(examples=["1A2B-3C4D-5E6F-7A8B"], description="the first 16 hex of SHA-256 over its "
+                                                                          "65 bytes")
+    created_at: str
+    current: bool = Field(False, description="registered by the app making this request")
