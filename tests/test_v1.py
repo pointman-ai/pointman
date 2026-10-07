@@ -1885,3 +1885,9 @@ def test_the_apps_timings_are_a_persons_and_owners_read_them(env):
     db.prune_events(conn)
     assert conn.execute("SELECT count(*) FROM app_timings").fetchone()[0] == 0
     conn.close()
+
+
+def test_core_answers_its_health_on_v1(env):
+    """MB-160: the container's health check and deploys read /v1/health, so /api can go. No token."""
+    r = env["client"].get("/v1/health")
+    assert r.status_code == 200 and r.json()["ok"] is True and r.json()["version"]
