@@ -147,8 +147,12 @@ struct AssetDetailView: View {
         case "document":
             if let doc = v.file("document") { DocumentViewer(file: doc) }
         default:
-            RemoteImage(file: v.thumb, contentMode: .fit).frame(maxHeight: 400)
-            if let main = mainFile(v) {
+            if let pdf = v.pdf {
+                DocumentViewer(file: pdf)
+            } else {
+                RemoteImage(file: v.thumb, contentMode: .fit).frame(maxHeight: 400)
+            }
+            if let main = mainFile(v) ?? v.pdf {
                 Button { Task { await preview(main) } } label: { Label("Quick Look", systemImage: "eye") }
             }
         }

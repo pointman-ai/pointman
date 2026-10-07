@@ -12,6 +12,7 @@ enum PanelKeys {
     static var origin: CGPoint = .zero
     private static var installed = false
     private static var holding: Task<Void, Never>?
+    private static var navigator: (() -> Navigator?)?
 
     static func install(_ nav: @escaping () -> Navigator?) {
         guard !installed else { return }
@@ -20,12 +21,13 @@ enum PanelKeys {
             guard let panels = nav()?.panels, isMain(event.window), !panels.isSingle else { return event }
             return key(event, panels) ? nil : event
         }
-        // ⌘ held on its own for a moment: every panel key shows; anything else hides it
+        // ⌘ held on its own for a moment: the panel keys show (with one panel, the ones that split it);
+        // anything else hides them, as does leaving the app with ⌘ still down (⌘Tab)
         NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { event in
             guard let panels = nav()?.panels else { return event }
             let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
             holding?.cancel()
-            if event.type == .flagsChanged, flags == .command, !panels.isSingle, isMain(event.window) {
+            if event.type == .flagsChanged, flags == .command, isMain(event.window) {
                 holding = Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(700))
                     if !Task.isCancelled { panels.showingKeys = true }
@@ -34,6 +36,13 @@ enum PanelKeys {
                 panels.showingKeys = false
             }
             return event
+        }
+        navigator = nav
+        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                holding?.cancel()
+                if let panels = navigator?()?.panels, panels.showingKeys { panels.showingKeys = false }
+            }
         }
         NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
             guard let panels = nav()?.panels, !panels.isSingle, isMain(event.window),

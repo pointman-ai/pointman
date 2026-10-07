@@ -44,6 +44,9 @@ struct Version: Codable, Hashable, Identifiable {
     let pageUrl: String?
 
     func file(_ role: String) -> FileRef? { files.first { $0.role == role } }
+    /// A PDF, however it was shared (James, 649 [4352]): a document's, or a file shared as it is
+    /// (kind "other", its original), which the file page previews the same way.
+    var pdf: FileRef? { files.first { $0.mime == "application/pdf" || $0.fileExtension == "pdf" } }
     /// Where the work lives, for a design (`meta.link`: its claude.ai or Figma link, and the label
     /// to show: "Open in Claude"); nil for anything else.
     var link: (url: URL, label: String)? {

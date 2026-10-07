@@ -85,11 +85,11 @@ final class Navigator {
         self.focus = focus
     }
 
-    /// A page from a link: above the open thread, or on its own where there's no thread under it
-    /// (Today, a project's card) or something's open over the thread (a file).
+    /// A page from a link: in a panel beside the open thread (649 [4330]), or on its own where
+    /// there's no thread (Today, a project's card) or something's open over the thread (a file).
     func openPage(_ url: URL) {
         guard let thread, detailPath.isEmpty, !onBoard else { open(.doc(url)); return }
-        if let open = pages[thread] { open.show(url) } else { pages[thread] = OpenPage(url: url) }
+        withAnimation(.snappy(duration: 0.2)) { panels.openPage(url, from: thread) }
     }
 
     func closePage(_ thread: Int) {

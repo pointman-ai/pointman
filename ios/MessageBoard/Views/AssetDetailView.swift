@@ -153,7 +153,7 @@ struct AssetDetailView: View {
         case "document":
             if let doc = v.file("document") { DocumentViewer(file: doc) }
         default:
-            RemoteImage(file: v.thumb, contentMode: .fit)
+            if let pdf = v.pdf { DocumentViewer(file: pdf) } else { RemoteImage(file: v.thumb, contentMode: .fit) }
         }
     }
 

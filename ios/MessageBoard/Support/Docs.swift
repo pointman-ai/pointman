@@ -76,6 +76,8 @@ struct PagePane: View {
     @Environment(Navigator.self) private var nav
     let thread: Int
     let open: OpenPage
+    /// in a Tiles panel beside the thread: the panel's strip zooms and closes it
+    var inPanel = false
 
     var body: some View {
         let page = open.page
@@ -95,17 +97,19 @@ struct PagePane: View {
                     .help("Reload")
                 Button { NSWorkspace.shared.open(page.web?.url ?? open.url) } label: { Image(systemName: "safari").hoverTarget() }
                     .help("Open in Browser")
-                Button { withAnimation(.snappy(duration: 0.25)) { nav.pageFull.toggle() } } label: {
-                    Image(systemName: nav.pageFull ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .hoverTarget()
+                if !inPanel {
+                    Button { withAnimation(.snappy(duration: 0.25)) { nav.pageFull.toggle() } } label: {
+                        Image(systemName: nav.pageFull ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                            .hoverTarget()
+                    }
+                    .help(nav.pageFull ? "Show the thread again" : "Fill the window with the page")
+                    .accessibilityLabel(nav.pageFull ? "Show the thread" : "Full window")
+                    Button { withAnimation(.snappy(duration: 0.25)) { nav.closePage(thread) } } label: {
+                        Image(systemName: "xmark").hoverTarget()
+                    }
+                    .help("Close the page")
+                    .accessibilityLabel("Close the page")
                 }
-                .help(nav.pageFull ? "Show the thread again" : "Fill the window with the page")
-                .accessibilityLabel(nav.pageFull ? "Show the thread" : "Full window")
-                Button { withAnimation(.snappy(duration: 0.25)) { nav.closePage(thread) } } label: {
-                    Image(systemName: "xmark").hoverTarget()
-                }
-                .help("Close the page")
-                .accessibilityLabel("Close the page")
             }
             .buttonStyle(.plain).foregroundStyle(.secondary)
             .padding(.horizontal, 12).padding(.vertical, 5)

@@ -65,6 +65,7 @@
 		700622E10CCB850C98CE2D9F /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4193E3324916943FAA73B9E /* Models.swift */; };
 		72A6137DE3E25FFAACE32F9C /* Sheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = A850E9C2236D26398BD83CBC /* Sheets.swift */; };
 		73A2223EE1255423645A6958 /* QuestionCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD7AC50C372D44DE5759A093 /* QuestionCard.swift */; };
+		74F87322FD2232027DC55900 /* TerminalPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1FCDD831F940CE988CE4E5F /* TerminalPanel.swift */; };
 		775CA063333DC3DA31212531 /* MediaCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF9C520871534B0EDDF4CD16 /* MediaCache.swift */; };
 		799AF3B0FE33B16309947BB5 /* MediaViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D100FA34FC80A180A6BB037 /* MediaViews.swift */; };
 		80FFE89EDD692414A7B25B60 /* ReadPlace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38DBC6733F036726B55284F6 /* ReadPlace.swift */; };
@@ -253,6 +254,7 @@
 		E67C20857FD817C042F1419D /* BoardV1.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardV1.swift; sourceTree = "<group>"; };
 		EC67C57EA249DE65C485119B /* Docs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Docs.swift; path = ../ios/MessageBoard/Support/Docs.swift; sourceTree = "<group>"; };
 		F01DFF3A2CC7B87318250C6A /* ChartView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChartView.swift; sourceTree = "<group>"; };
+		F1FCDD831F940CE988CE4E5F /* TerminalPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalPanel.swift; sourceTree = "<group>"; };
 		F26F817D08F273025BAAAA2B /* MessageBoardMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MessageBoardMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F9A5BB5EA4451E04AB0D42B9 /* Syntax.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Syntax.swift; path = ../ios/MessageBoard/Support/Syntax.swift; sourceTree = "<group>"; };
 		FAD0A02A0AE3BEDDB0ACEBA9 /* SpawnCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpawnCard.swift; sourceTree = "<group>"; };
@@ -513,6 +515,7 @@
 				374376CFD720B2E2F12F157D /* Panels.swift */,
 				1D3DD1A902577F1DA1802E64 /* PanelsView.swift */,
 				2A737C37C740360714B15228 /* PanelTree.swift */,
+				F1FCDD831F940CE988CE4E5F /* TerminalPanel.swift */,
 			);
 			path = Panels;
 			sourceTree = "<group>";
@@ -743,6 +746,7 @@
 				63998BA0911D1536C47640B9 /* Syntax.swift in Sources */,
 				2891575A74F05E4FDB24BC75 /* TelemetryView.swift in Sources */,
 				E80803C84A718A1E16BD2AA4 /* TerminalPane.swift in Sources */,
+				74F87322FD2232027DC55900 /* TerminalPanel.swift in Sources */,
 				4482106E8F79A20EA8C618C4 /* TerminalSigning.swift in Sources */,
 				B890A2671F34C911848FB046 /* Terminals.swift in Sources */,
 				86244939393D4A4AA12E1567 /* ThreadListView.swift in Sources */,

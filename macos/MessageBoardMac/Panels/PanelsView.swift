@@ -63,7 +63,7 @@ struct PanelsView: View {
             guard let content = note.object as? PanelContent else { return }
             withAnimation(.snappy(duration: 0.2)) { panels.split(.h, content: content) }
         }
-        .overlay { if panels.showingKeys && multi { PanelKeysCard().transition(.opacity) } }
+        .overlay { if panels.showingKeys { PanelKeysCard(single: !multi).transition(.opacity) } }
         .animation(.easeOut(duration: 0.15), value: panels.showingKeys)
         .onChange(of: panels.focused) { _, _ in
             if case .thread? = panels.focusedPanel?.content?.kind, let t = panels.focusedPanel?.content?.thread, nav.thread != t {
@@ -118,6 +118,8 @@ enum PanelTitles {
         switch content.kind {
         case .thread: return content.thread.map { model.knownThread($0)?.title ?? "Thread \($0)" } ?? "Thread"
         case .file, .artifact: return content.title ?? content.asset.map { "\(content.kind.title) \($0)" } ?? content.kind.title
+        case .terminal: return model.terminal.map { "Terminal · \($0.target.machine)" } ?? content.kind.title
+        case .page: return content.url.flatMap { URL(string: $0)?.host() } ?? content.kind.title
         default: return content.kind.title
         }
     }
@@ -193,7 +195,7 @@ private struct PanelFrame: View {
                         Divider()
                     }
                     Menu("Show Here") {
-                        ForEach(PanelKind.allCases.filter { $0 != .file && $0 != .artifact }) { kind in
+                        ForEach(PanelKind.allCases.filter { ![.file, .artifact, .page].contains($0) }) { kind in
                             Button { panels.set(panel.id, content: PanelChooser.content(kind, nav: nav)) } label: {
                                 Label(kind.title, systemImage: kind.symbol)
                             }
@@ -253,8 +255,12 @@ private struct PanelBody: View {
         case .accounts?:
             AccountsPanel(source: panel.content?.source)
         case .terminal?:
-            ContentUnavailableView("Terminals come soon", systemImage: "apple.terminal",
-                                   description: Text("A terminal opens in a panel once terminals reach the apps (MB-265)."))
+            TerminalPanel()
+        case .page?:
+            if let open = nav.panels.webPage(panel), let thread = panel.content?.thread {
+                PagePane(thread: thread, open: open, inPanel: true)
+                    .id(ObjectIdentifier(open))             // its own web view and delegate, per page
+            }
         }
     }
 }
@@ -280,13 +286,13 @@ private struct PanelChooser: View {
                             Image(systemName: kind.symbol).frame(width: 18)
                             Text(kind.title)
                             Spacer()
-                            if let why = Self.unavailable(kind) { Text(why).font(.caption).foregroundStyle(.tertiary) }
+                            if let why = unavailable(kind) { Text(why).font(.caption).foregroundStyle(.tertiary) }
                         }
                         .padding(.horizontal, Space.s).frame(height: 30)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).hoverTarget()
-                    .disabled(Self.unavailable(kind) != nil)
+                    .disabled(unavailable(kind) != nil)
                 }
             }
             .frame(maxWidth: 280)
@@ -298,17 +304,17 @@ private struct PanelChooser: View {
         .focused($focused)
         .onAppear { if nav.panels.focused == panel.id { focused = true } }
         .onKeyPress(characters: .decimalDigits, phases: .down) { press in
-            guard let n = Int(press.characters), (1...Self.kinds.count).contains(n), Self.unavailable(Self.kinds[n - 1]) == nil else { return .ignored }
+            guard let n = Int(press.characters), (1...Self.kinds.count).contains(n), unavailable(Self.kinds[n - 1]) == nil else { return .ignored }
             pick(Self.kinds[n - 1])
             return .handled
         }
     }
 
-    /// files and artifacts come from their cards (Open as Panel), or dragged; a terminal with MB-265
-    private static func unavailable(_ kind: PanelKind) -> String? {
+    /// files and artifacts come from their cards (Open as Panel), or dragged; the app has one terminal
+    private func unavailable(_ kind: PanelKind) -> String? {
         switch kind {
         case .file, .artifact: "from a post's file"
-        case .terminal: "soon"
+        case .terminal: nav.panels.hasTerminal ? "in another panel" : nil
         default: nil
         }
     }
@@ -593,19 +599,26 @@ extension Notification.Name {
     static let openPanel = Notification.Name("mb.openPanel")
 }
 
-/// While ⌘ is held: every panel key (asset 1392's last section).
+/// While ⌘ is held: every panel key (asset 1392's last section). With one panel, the ones that make more.
 private struct PanelKeysCard: View {
+    /// the window has one panel: only the keys that split it, bring one back or open a layout
+    var single = false
+
     private static let keys: [[(String, String)]] = [
         [("Split right", "⌘D"), ("Split down", "⇧⌘D"), ("Zoom panel", "⇧⌘↩"), ("Sidebar", "⌃⌘S")],
         [("Move focus", "⌘⌥ ←↑↓→"), ("Swap panel", "⌃⌘ ←↑↓→"), ("Resize", "⌥⇧⌘ ←↑↓→"), ("Even out", "⌥⌘=")],
         [("Close panel", "⌘W"), ("Reopen", "⇧⌘T"), ("Save layout", "⇧⌘S"), ("Open layout", "⌃1–9")],
+    ]
+    private static let singleKeys: [[(String, String)]] = [
+        [("Split right", "⌘D"), ("Split down", "⇧⌘D"), ("Sidebar", "⌃⌘S")],
+        [("Reopen", "⇧⌘T"), ("Open layout", "⌃1–9")],
     ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.m) {
             Text("Panel keys").font(.headline)
             HStack(alignment: .top, spacing: Space.xl) {
-                ForEach(Array(Self.keys.enumerated()), id: \.offset) { _, column in
+                ForEach(Array((single ? Self.singleKeys : Self.keys).enumerated()), id: \.offset) { _, column in
                     VStack(alignment: .leading, spacing: Space.s) {
                         ForEach(column, id: \.0) { what, keys in
                             HStack(spacing: Space.m) {
@@ -617,6 +630,9 @@ private struct PanelKeysCard: View {
                         }
                     }
                 }
+            }
+            if single {
+                Text("Or drag a thread from the list onto an edge of this one.").font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(Space.l)

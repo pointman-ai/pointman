@@ -21,8 +21,11 @@ final class Panels {
     private(set) var current: Int?
     /// the thread panel focused last: where a thread picked in the list opens while another kind is focused
     private var lastThread: UUID?
+    /// each page panel's web view, made when it's first drawn (its address is in the tree)
+    @ObservationIgnored private var webPages: [UUID: OpenPage] = [:]
 
-    private static let key = "panels.window.v1"
+    /// The tests run inside the app, with its settings: they keep their panels under a key of their own
+    static let key = NSClassFromString("XCTestCase") == nil ? "panels.window.v1" : "panels.window.tests"
 
     init() {
         if let data = UserDefaults.standard.data(forKey: Self.key),
@@ -43,6 +46,8 @@ final class Panels {
 
     var count: Int { tree.count }
     var isSingle: Bool { tree.count == 1 }
+    /// a terminal panel shows the app's terminal, so the pane on the right stays shut
+    var hasTerminal: Bool { tree.leaves.contains { $0.content?.kind == .terminal } }
     var focusedPanel: Panel? { tree.panel(focused) }
     /// the window has drifted from the saved layout it's on (an amber dot on its name)
     var edited: Bool { current.map { layouts[$0].tree.shape != tree.shape } ?? false }
@@ -85,6 +90,36 @@ final class Panels {
         persist()
     }
 
+    // MARK: pages
+
+    /// A page from a link in a thread (James, 649 [4330]): in a panel on the thread's right, or in
+    /// the page panel that thread opened before (the new page in it). The thread keeps the focus, so
+    /// the reply box stays where it was.
+    func openPage(_ url: URL, from thread: Int) {
+        let content = PanelContent(kind: .page, thread: thread, url: url.absoluteString)
+        if let there = tree.leaves.first(where: { $0.content?.kind == .page && $0.content?.thread == thread }) {
+            tree.set(there.id, content: content)
+            webPages[there.id]?.show(url)
+            if zoomed != nil { zoomed = nil }
+            persist()
+            return
+        }
+        let beside = tree.leaves.first { $0.content == .thread(thread) }?.id ?? focused
+        let was = focused
+        split(beside, .h, before: false, content: content)
+        focused = was
+        persist()
+    }
+
+    /// A page panel's web view: the same one while the panel stays, so it keeps its place.
+    func webPage(_ panel: Panel) -> OpenPage? {
+        if let open = webPages[panel.id] { return open }
+        guard let address = panel.content?.url, let url = URL(string: address) else { return nil }
+        let open = OpenPage(url: url)
+        webPages[panel.id] = open
+        return open
+    }
+
     // MARK: splitting, closing, moving
 
     /// A new panel beside the focused one (right, or below), asking what goes in it unless told; it takes the focus.
@@ -121,6 +156,7 @@ final class Panels {
         let id = id ?? focused
         let neighbours = PanelDirection.allCases.compactMap { tree.neighbour(of: id, $0) }
         guard let gone = tree.close(id) else { return }
+        webPages[id] = nil
         closed.append(gone)
         if closed.count > 20 { closed.removeFirst() }
         if zoomed == id { zoomed = nil }

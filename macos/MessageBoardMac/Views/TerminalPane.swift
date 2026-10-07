@@ -10,15 +10,19 @@ import SwiftUI
 struct TerminalPane: View {
     @Environment(AppModel.self) private var model
     let session: TerminalSession
+    /// in a Tiles panel (TerminalPanel): the panel's own strip closes it, so no Hide
+    var inPanel = false
 
     var body: some View {
         VStack(spacing: Space.s) {
             HStack(spacing: Space.s) {
                 TerminalLiveBanner(session: session)
-                Button { model.terminalShown = false } label: { Image(systemName: "sidebar.trailing") }
-                    .buttonStyle(.plain).hoverTarget()
-                    .help("Hide the terminal; it stays open (⌥⌘T)")
-                    .accessibilityLabel("Hide the terminal")
+                if !inPanel {
+                    Button { model.terminalShown = false } label: { Image(systemName: "sidebar.trailing") }
+                        .buttonStyle(.plain).hoverTarget()
+                        .help("Hide the terminal; it stays open (⌥⌘T)")
+                        .accessibilityLabel("Hide the terminal")
+                }
             }
             ZStack {
                 MacTerminalCanvas(session: session)
@@ -220,9 +224,9 @@ struct MacTerminalScreen: NSViewRepresentable {
 }
 
 extension View {
-    /// The terminal's pane on the right of the thread, while one is open and shown.
-    func terminalPane(_ model: AppModel) -> some View {
-        inspector(isPresented: Binding(get: { model.terminalShown && model.terminal != nil },
+    /// The terminal's pane on the right of the thread, while one is open and shown, and no panel has it.
+    func terminalPane(_ model: AppModel, inPanel: Bool = false) -> some View {
+        inspector(isPresented: Binding(get: { model.terminalShown && model.terminal != nil && !inPanel },
                                        set: { model.terminalShown = $0 })) {
             Group {
                 if let session = model.terminal { TerminalPane(session: session) }
@@ -238,9 +242,11 @@ struct MacTerminalBanner: View {
     @Environment(AppModel.self) private var model
     /// a project's board has the window: there's no pane, so the banner stays
     var always = false
+    /// a Tiles panel shows the terminal: no banner over it
+    var inPanel = false
 
     var body: some View {
-        if let session = model.terminal, always || !model.terminalShown {
+        if let session = model.terminal, always || (!model.terminalShown && !inPanel) {
             TerminalLiveBanner(session: session, show: always ? nil : { model.terminalShown = true })
                 .frame(maxWidth: 640)
                 .padding(.horizontal, Space.m).padding(.vertical, Space.xs)

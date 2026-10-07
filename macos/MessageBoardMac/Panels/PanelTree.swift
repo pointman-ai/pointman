@@ -2,14 +2,14 @@ import CoreGraphics
 import Foundation
 
 // Tiles (James, thread 649 [4106], design asset 1392): the thread pane is one tree of splits, tmux's
-// way. A panel shows one thing (a thread, the Claude accounts, a file, an artifact, Inbox); a split
+// way. A panel shows one thing (a thread, the Claude accounts, a file, an artifact, a web page, Inbox); a split
 // puts two side by side (h) or one over the other (v), the first taking `ratio` of the room. With one
 // panel it's the app as it always was. Everything here is plain values, so it's tested on its own
 // (PanelTreeTests); Panels.swift keeps the window's tree, and PanelsView.swift draws it.
 
 /// What a panel shows.
 enum PanelKind: String, Codable, CaseIterable, Identifiable {
-    case thread, accounts, terminal, file, artifact, inbox
+    case thread, accounts, terminal, file, artifact, page, inbox
 
     var id: String { rawValue }
 
@@ -20,6 +20,7 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
         case .terminal: "Terminal"
         case .file: "File"
         case .artifact: "Artifact"
+        case .page: "Page"
         case .inbox: "Inbox"
         }
     }
@@ -31,6 +32,7 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
         case .terminal: "apple.terminal"
         case .file: "doc"
         case .artifact: "doc.richtext"
+        case .page: "globe"
         case .inbox: "tray"
         }
     }
@@ -47,6 +49,9 @@ struct PanelContent: Codable, Hashable {
     var source: String? = nil
     /// a file's or an artifact's name, for its strip before it loads
     var title: String? = nil
+    /// a page's address (a Spacesheep page, one of our docs); `thread` is the thread it was opened
+    /// from, where Add to Chat puts what's picked on it
+    var url: String? = nil
 
     static func thread(_ id: Int) -> PanelContent { .init(kind: .thread, thread: id) }
 }

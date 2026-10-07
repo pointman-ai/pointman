@@ -2781,27 +2781,35 @@ final class SettingsScrollTests: XCTestCase {
     }
 }
 
-/// A page above the thread it's talked about in, and what Add to Chat writes (James, 1018 [2376]).
+/// A page in a panel beside the thread it's talked about in (649 [4330]), and what Add to Chat writes.
 @MainActor
 final class PageAboveThreadTests: XCTestCase {
     private let plans = URL(string: "https://spacesheep.dev/@james/plans")!
 
-    func testAPageOpensAboveTheOpenThread() {
+    override func setUp() {
+        UserDefaults.standard.removeObject(forKey: Panels.key)     // one panel, as on a first launch
+    }
+
+    func testAPageOpensInAPanelBesideTheOpenThread() {
+        XCTAssertEqual(Panels.key, "panels.window.tests")          // never the app's own panels
         let nav = Navigator()
         nav.sidebar = .channel(1)
         nav.show(thread: 40)
+        nav.panels.show(thread: 40)
         XCTAssertTrue(nav.handle(plans))
-        XCTAssertEqual(nav.pages[40]?.url, plans)
-        XCTAssertTrue(nav.detailPath.isEmpty)                     // the thread stays on screen, under it
-        nav.pageFull = true
-        XCTAssertTrue(nav.pageFills)
-        nav.show(thread: 41)                                      // another thread: no page, every column back
-        XCTAssertFalse(nav.pageFills)
-        XCTAssertNil(nav.pages[41])
-        nav.show(thread: 40)
-        XCTAssertEqual(nav.pages[40]?.url, plans)                 // still there when you come back
-        nav.closePage(40)
-        XCTAssertNil(nav.pages[40])
+        var page: Panel? { nav.panels.tree.leaves.first { $0.content?.kind == .page } }
+        XCTAssertEqual(page?.content?.url, plans.absoluteString)
+        XCTAssertEqual(page?.content?.thread, 40)                 // Add to Chat writes in this thread
+        XCTAssertEqual(nav.panels.count, 2)
+        XCTAssertEqual(nav.panels.focusedPanel?.content, .thread(40))   // the thread keeps the focus
+        XCTAssertTrue(nav.detailPath.isEmpty)
+        XCTAssertNil(nav.pages[40])                               // nothing above the thread
+        let other = URL(string: "https://spacesheep.dev/@james/other")!
+        XCTAssertTrue(nav.handle(other))                          // the next link: the same panel, the new page
+        XCTAssertEqual(nav.panels.count, 2)
+        XCTAssertEqual(page?.content?.url, other.absoluteString)
+        nav.panels.close(page!.id)
+        XCTAssertTrue(nav.panels.isSingle)
     }
 
     func testWithNoThreadUnderItAPageOpensOnItsOwn() {
