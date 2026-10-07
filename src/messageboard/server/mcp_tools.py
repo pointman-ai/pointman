@@ -21,7 +21,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import audit, avatars, board, charts, db, decisions, design, ext_panels, github_app, github_watch, mcp_access, node_binding, pins, secret_requests, sessions, spawning, splits, thread_status, vault
+from . import audit, avatars, board, charts, db, decisions, design, ext_commands, ext_panels, github_app, github_watch, mcp_access, node_binding, pins, secret_requests, sessions, spawning, splits, thread_status, vault
 from . import search as hybrid
 from .v1 import common as v1common
 from .v1 import items as v1items
@@ -1574,19 +1574,26 @@ def build(ctx) -> MCPServer:
                 out.append(info.get("hostname") or "?")
         return out
 
-    def command_lines() -> str:
+    def command_lines(found: dict | None = None) -> str:
         lines = []
-        for kind, (m, c) in commands.items():
+        for kind, (m, c) in (commands if found is None else found).items():
             params = ", ".join(c.params.get("properties", {}))
             lines.append(f"- {kind}: {c.title} ({m.extension.name}). params: {params or 'none'}")
         return "\n".join(lines) or "- (none: core has no extensions)"
 
+    def commands_for(conn, p) -> dict:
+        """Core's extensions' commands and those of the caller's workspace's from their own repos (rota's:
+        MB-276, which run_on_machine refused as unknown)."""
+        ws = workspace_of(conn, p).id
+        return {c.kind: (m, c) for m in ext_commands.manifests(registry, conn, ws).values() for c in m.commands}
+
     async def run_on_machine(command: str, context: Context, params: dict | None = None, machine: str | None = None,
                              thread_id: int | None = None, split: bool = False) -> str:
         async with session(context) as (conn, p, url):
-            if command not in commands:
-                raise ToolError(f"there's no command {command!r}. These are:\n{command_lines()}")
-            m, c = commands[command]
+            found = commands_for(conn, p)
+            if command not in found:
+                raise ToolError(f"there's no command {command!r}. These are:\n{command_lines(found)}")
+            m, c = found[command]
             params = dict(params or {})
             if thread_id is not None:
                 board.message(conn, thread_id)            # a thread that exists, or a BoardError
@@ -1631,7 +1638,8 @@ def build(ctx) -> MCPServer:
         "shares a blender.render's frames between every machine running Blender (give frames, and as file a "
         "board link to the .blend shared with share_file(as_is=True)): each takes parts as it's free, and "
         "the parts are joined into one video at the end.\n"
-        "Commands:\n" + command_lines())
+        "Commands (and those of your workspace's extensions from their own repos, like rota's; an unknown "
+        "command lists every one):\n" + command_lines())
     mcp.tool()(run_on_machine)
 
     @mcp.tool()

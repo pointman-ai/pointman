@@ -218,3 +218,17 @@ def test_a_panel_on_the_telemetry_board(tally):
     # fresh: not asked again
     assert c.post("/api/requests/claim", json={"kinds": ["tally.usage"], "machine": "studio"},
                   headers=tally["mac"]).json() is None
+
+
+def test_run_on_machine_takes_a_catalogue_extensions_commands(tally, monkeypatch):
+    """Agents' run_on_machine looks the command up in the workspace's extensions when it's called, not
+    only core's own when core started (MB-276: rota's commands were "no command")."""
+    from messageboard.server import ext_commands
+    from tests.test_board import call
+
+    real = ext_commands.manifests
+    registry = tally["app"].state.ctx.registry
+    tally_m = registry.manifests.pop("tally")              # not core's own: only the catalogue has it
+    monkeypatch.setattr(ext_commands, "manifests", lambda reg, conn, ws: {**real(reg, conn, ws), "tally": tally_m})
+    text, err = call(tally["client"], tally["scene"], "run_on_machine", command="tally.bump", params={"by": 2})
+    assert not err and "tally.bump queued" in text, text
