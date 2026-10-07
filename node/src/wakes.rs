@@ -412,6 +412,9 @@ pub struct Wake {
     pub add_dirs: Vec<PathBuf>,
     /// MCP servers granted to the agent (mcp_access.py): here, the claude.ai connectors it may load.
     pub mcp_servers: Vec<String>,
+    /// A resident agent's session lives in a herdr pane; any other's runs as `claude -p` and ends with
+    /// its turn (runs.rs). Cores before that only woke resident ones, so it's resident unless it says.
+    pub resident: bool,
 }
 
 pub fn valid_uuid(s: &str) -> bool {
@@ -495,6 +498,7 @@ pub fn parse_wake(p: &Value) -> Result<Wake, String> {
         Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
         Some(_) => return Err("mcp_servers: a list of server names".into()),
     };
+    let resident = p.get("resident").and_then(Value::as_bool).unwrap_or(true);
     Ok(Wake {
         run_id,
         handle,
@@ -511,6 +515,7 @@ pub fn parse_wake(p: &Value) -> Result<Wake, String> {
         behaviors,
         add_dirs: Vec::new(),
         mcp_servers,
+        resident,
     })
 }
 
@@ -560,7 +565,9 @@ impl Board {
         // the board's entry under its new name or its old one (MB-115)
         let token = from_file
             .or_else(|| local.get("pointman").or_else(|| local.get("message-board")).and_then(token_of))
-            .or_else(|| d.pointer("/mcpServers/pointman").or_else(|| d.pointer("/mcpServers/message-board")).and_then(token_of));
+            .or_else(|| {
+                d.pointer("/mcpServers/pointman").or_else(|| d.pointer("/mcpServers/message-board")).and_then(token_of)
+            });
         (token, local)
     }
 }
@@ -682,7 +689,7 @@ pub fn board_tools() -> Vec<String> {
 }
 
 pub fn cli_tools() -> Vec<String> {
-    CLI_COMMANDS.iter().map(|c| format!("Bash(pointman {c}:*)")).collect()       // `mb` is gone (MB-232)
+    CLI_COMMANDS.iter().map(|c| format!("Bash(pointman {c}:*)")).collect() // `mb` is gone (MB-232)
 }
 
 /// `settings`, when a session's servers are kept to its config: Claude Code's settings that do it in place
@@ -778,6 +785,18 @@ struct Kept {
     sessions: Vec<(String, u64, String)>,
 }
 
+/// Where a `claude -p` run's stream and errors are kept: the Python node's place on a Mac, so what reads
+/// them (bench/wake_split.py) still finds them; the node's state elsewhere.
+pub fn run_logs(state_dir: &Path) -> PathBuf {
+    let mac = config::home().join("Library/Logs/message-board/runs");
+    // only the node's own state dir: a node started elsewhere (a test's) keeps its runs to itself
+    if state_dir == config::home().join(".local/state/message-board") && mac.parent().is_some_and(Path::is_dir) {
+        mac
+    } else {
+        state_dir.join("runs")
+    }
+}
+
 pub struct Options {
     pub allow_file: PathBuf,
     pub claude: Option<PathBuf>,
@@ -794,7 +813,9 @@ pub struct Waker {
     opts: Options,
     sessions: Arc<Sessions>,
     stream: Arc<Stream>,
-    runs: Mutex<HashMap<i64, Run>>,
+    /// Runs of agents that aren't resident, as `claude -p` (runs.rs).
+    pub runs: Arc<crate::runs::Runs>,
+    live: Mutex<HashMap<i64, Run>>,
     known: Mutex<HashMap<(String, u64), String>>,
 }
 
@@ -811,13 +832,15 @@ struct Reported {
 
 impl Waker {
     pub fn new(opts: Options, sessions: Arc<Sessions>, stream: Arc<Stream>) -> Arc<Self> {
-        let w = Waker { opts, sessions, stream, runs: Mutex::default(), known: Mutex::default() };
+        let logs = run_logs(&opts.state_dir);
+        let print = crate::runs::Runs::new(stream.clone(), logs);
+        let w = Waker { opts, sessions, stream, runs: print, live: Mutex::default(), known: Mutex::default() };
         // runs and sessions a previous run of the node was keeping
         if let Some(kept) = std::fs::read(w.kept_file()).ok().and_then(|b| serde_json::from_slice::<Kept>(&b).ok()) {
             if !kept.runs.is_empty() {
                 info!("picking up {} run(s) the node was finishing", kept.runs.len());
             }
-            w.runs.lock().unwrap().extend(kept.runs.into_iter().map(|r| (r.run_id, r)));
+            w.live.lock().unwrap().extend(kept.runs.into_iter().map(|r| (r.run_id, r)));
             w.known.lock().unwrap().extend(kept.sessions.into_iter().map(|(h, t, id)| ((h, t), id)));
         }
         Arc::new(w)
@@ -829,7 +852,7 @@ impl Waker {
 
     fn keep(&self) {
         let kept = Kept {
-            runs: self.runs.lock().unwrap().values().cloned().collect(),
+            runs: self.live.lock().unwrap().values().cloned().collect(),
             sessions: self.known.lock().unwrap().iter().map(|((h, t), id)| (h.clone(), *t, id.clone())).collect(),
         };
         let tmp = self.kept_file().with_extension("json.tmp");
@@ -842,7 +865,7 @@ impl Waker {
     }
 
     fn track(&self, run_id: i64, handle: &str, thread: u64, working: bool) {
-        self.runs
+        self.live
             .lock()
             .unwrap()
             .insert(run_id, Run { run_id, handle: handle.into(), thread, started: now(), seen_working: working });
@@ -850,7 +873,7 @@ impl Waker {
     }
 
     fn finish_run(&self, run_id: i64, status: &'static str, error: Option<String>) {
-        self.runs.lock().unwrap().remove(&run_id);
+        self.live.lock().unwrap().remove(&run_id);
         self.keep();
         let mut body = json!({"status": status});
         if let Some(e) = &error {
@@ -925,7 +948,8 @@ impl Waker {
         let (config, strict) = mcp_config(&wake, &token, &self.opts.relay, dot_mcp(&folder), local);
         let file = write_mcp_config(&self.opts.state_dir.join("mcp"), &wake.handle, wake.thread, &config)?;
         let settings = strict.then(|| {
-            let own: Vec<String> = config["mcpServers"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
+            let own: Vec<String> =
+                config["mcpServers"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
             let wants = wake.mcp_servers.iter().any(|g| crate::connectors::is_connector(g));
             let account = if wants { crate::connectors::listed(&claude) } else { Some(Vec::new()) };
             let urls: Vec<String> = config["mcpServers"]
@@ -935,6 +959,44 @@ impl Waker {
             crate::connectors::settings(&own, &wake.mcp_servers, account.as_deref(), &machine, &urls)
         });
         let argv = argv(&claude, &wake, &file, settings.as_ref());
+        if !wake.resident {
+            // not resident: `claude -p`, which ends with its turn (runs.rs)
+            let env = vec![
+                ("MB_RUN_ID".to_string(), wake.run_id.to_string()),
+                ("PATH".to_string(), session_path()),
+                ("CLAUDE_CODE_DISABLE_CRON".to_string(), "1".to_string()),
+            ];
+            let pid = self
+                .runs
+                .start(crate::runs::Start {
+                    run_id: wake.run_id,
+                    handle: &wake.handle,
+                    thread: wake.thread,
+                    connectors: wake
+                        .mcp_servers
+                        .iter()
+                        .filter(|g| crate::connectors::is_connector(g))
+                        .cloned()
+                        .collect(),
+                    model: wake.model.clone(),
+                    argv: crate::runs::print_argv(&argv),
+                    env,
+                    folder: &folder,
+                    prompt: &wake.prompt,
+                })
+                .await?;
+            self.known.lock().unwrap().insert((wake.handle.clone(), wake.thread), wake.session_id.clone());
+            self.keep();
+            let how = if wake.resume { "resumed" } else { "new" };
+            info!(
+                "agent.wake: @{} #{} ({how}) as claude -p, pid {pid} (run {})",
+                wake.handle, wake.thread, wake.run_id
+            );
+            return Ok((
+                format!("@{}'s run for thread {} started ({how})", wake.handle, wake.thread),
+                json!({"pid": pid, "state": "working"}),
+            ));
+        }
         let env =
             BTreeMap::from([("MB_RUN_ID".to_string(), wake.run_id.to_string()), ("PATH".to_string(), session_path())]);
         let req = sessions::Request {
@@ -1004,6 +1066,12 @@ impl Waker {
         if text.chars().count() > 20_000 {
             return Err("the text is over 20,000 characters".into());
         }
+        if self.runs.has(&handle, thread).is_some() {
+            // a `claude -p` run going on: the posts reach it at its next step
+            let run = self.runs.prompt(&handle, thread, text).await?;
+            info!("agent.prompt: @{handle} #{thread}: into run {run}");
+            return Ok((format!("gave @{handle}'s run for thread {thread} the posts"), json!({"state": "working"})));
+        }
         let req = sessions::Request {
             op: "session.prompt".into(),
             handle: Some(handle.clone()),
@@ -1026,6 +1094,10 @@ impl Waker {
 
     async fn stop(&self, params: &Value) -> Result<(String, Value), String> {
         let (handle, thread) = Self::key_of(params)?;
+        if let Some(run) = self.runs.stop(&handle, thread) {
+            info!("agent.stop: @{handle} #{thread}: run {run} stopped");
+            return Ok((format!("@{handle}'s run for thread {thread} stopped"), json!({})));
+        }
         let req = sessions::Request {
             op: "session.stop".into(),
             handle: Some(handle.clone()),
@@ -1034,7 +1106,7 @@ impl Waker {
         };
         self.sessions.handle(req).await?;
         let ending: Vec<Run> =
-            self.runs.lock().unwrap().values().filter(|r| r.handle == handle && r.thread == thread).cloned().collect();
+            self.live.lock().unwrap().values().filter(|r| r.handle == handle && r.thread == thread).cloned().collect();
         for r in ending {
             let (status, error) = if r.seen_working {
                 ("done", None)
@@ -1080,12 +1152,12 @@ impl Waker {
     }
 
     fn reap(&self, states: &HashMap<(String, u64), State>) {
-        let runs: Vec<Run> = self.runs.lock().unwrap().values().cloned().collect();
+        let runs: Vec<Run> = self.live.lock().unwrap().values().cloned().collect();
         let mut changed = false;
         for r in runs {
             let state = states.get(&(r.handle.clone(), r.thread)).copied().unwrap_or(State::Missing);
             if matches!(state, State::Working | State::Blocked) && !r.seen_working {
-                if let Some(run) = self.runs.lock().unwrap().get_mut(&r.run_id) {
+                if let Some(run) = self.live.lock().unwrap().get_mut(&r.run_id) {
                     run.seen_working = true;
                 }
                 changed = true;
@@ -1231,13 +1303,43 @@ mod tests {
     #[test]
     fn the_cli_but_its_admin_commands() {
         let t = cli_tools();
-        for c in ["post", "secrets run", "vault run", "node", "projects", "machine fingerprint", "wake", "run", "restart",
-                  "agents", "list"] {
+        for c in [
+            "post",
+            "secrets run",
+            "vault run",
+            "node",
+            "projects",
+            "machine fingerprint",
+            "wake",
+            "run",
+            "restart",
+            "agents",
+            "list",
+        ] {
             assert!(t.contains(&format!("Bash(pointman {c}:*)")) && !t.contains(&format!("Bash(mb {c}:*)")));
         }
-        for c in ["member", "nodes", "integrations", "health", "machine", "token", "pair", "core", "serve", "launchd",
-                  "secrets", "vault", "secrets add", "vault add", "secrets remove", "agent", "init", "add",
-                  "upgrade", "remove"] {
+        for c in [
+            "member",
+            "nodes",
+            "integrations",
+            "health",
+            "machine",
+            "token",
+            "pair",
+            "core",
+            "serve",
+            "launchd",
+            "secrets",
+            "vault",
+            "secrets add",
+            "vault add",
+            "secrets remove",
+            "agent",
+            "init",
+            "add",
+            "upgrade",
+            "remove",
+        ] {
             assert!(!t.contains(&format!("Bash(pointman {c}:*)")));
         }
         assert!(!t.iter().any(|x| x == "Bash(pointman:*)" || x == "Bash(mb:*)"));
@@ -1497,7 +1599,7 @@ mod tests {
         let servers = cfg["mcpServers"].as_object().unwrap();
         let mut names: Vec<&String> = servers.keys().collect();
         names.sort();
-        assert_eq!(names, ["local-one", "pointman", "proj"]);         // the project's own board entry gives way
+        assert_eq!(names, ["local-one", "pointman", "proj"]); // the project's own board entry gives way
         assert_eq!(
             servers["pointman"],
             json!({"type": "stdio", "command": "/bin/mb-node", "args": ["mcp", "--socket", "/s/node.sock"],

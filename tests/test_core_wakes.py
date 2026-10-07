@@ -24,7 +24,7 @@ def core(tmp_path, monkeypatch):
     monkeypatch.setenv("MB_STREAM", "1")
     monkeypatch.setenv("MB_CORE_WAKES", "1")
     agents = [dict(AGENT)]
-    monkeypatch.setattr(waking, "resident_agents", lambda conn: agents)
+    monkeypatch.setattr(waking, "resident_agents", lambda conn, every=False: agents)
     with TestClient(create_app(tmp_path)) as c:
         mac = make_token(tmp_path, "mac", "agent")
         james = make_token(tmp_path, "james", "admin")
@@ -160,6 +160,12 @@ def test_resident_agents_come_from_the_registry(tmp_path, monkeypatch):
     assert [a["handle"] for a in got] == ["scene"]
     assert got[0]["machine"] == "studio" and got[0]["max_runs_per_hour"] == 4 and got[0]["idle_minutes"] == 30
     assert got[0]["behaviors"] == ["karpathy"]
+    # every agent, for a node that runs those that aren't resident too (James, thread 649 [4328]: Rust-only)
+    every = waking.resident_agents(conn, every=True)
+    assert sorted((a["handle"], a["resident"]) for a in every) == [("editor", False), ("scene", True)]
+    assert sorted(waking.core_woken(every, lambda m: {"agent.wake"})) == ["scene"]            # the old Rust node
+    assert sorted(waking.core_woken(every, lambda m: {"agent.wake", waking.RUNS})) == ["editor", "scene"]
+    assert waking.core_woken(every, lambda m: {"agent.run"}) == {}                          # wakes it must take
 
 
 

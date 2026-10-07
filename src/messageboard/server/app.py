@@ -631,7 +631,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             def look() -> None:
                 conn = db.connect(db_path)
                 try:
-                    agents = waking.core_woken(waking.resident_agents(conn), streams.kinds_on)
+                    agents = waking.core_woken(waking.resident_agents(conn, every=True), streams.kinds_on)
                     if not agents:
                         return
                     daemons = {r[0] for r in conn.execute(
@@ -3000,7 +3000,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         pending = board.pending_wakes(conn)
         if not env("CORE_WAKES"):
             return pending
-        return waking.for_python_waker(pending, waking.core_woken(waking.resident_agents(conn), streams.kinds_on))
+        return waking.for_python_waker(pending, waking.core_woken(waking.resident_agents(conn, every=True), streams.kinds_on))
 
     @app.get("/api/wake/pending")
     def wake_pending(p: Principal = Depends(agent), conn=Depends(get_db)):

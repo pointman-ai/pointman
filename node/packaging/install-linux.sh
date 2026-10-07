@@ -6,7 +6,8 @@
 # The binary is core's build for this machine, which `pointman node update` puts at ~/.local/bin/pointman-node
 # (static, so NixOS runs it as it is). --build builds this checkout with cargo instead (on NixOS:
 # nix-shell -p cargo rustc gcc --run "node/packaging/install-linux.sh --build …") and puts it there.
-# --with-wakes: it also takes core's wakes for resident agents (agent.wake/prompt/stop, docs/dev/sessions.md),
+# --with-wakes: it also takes core's wakes (agent.wake/prompt/stop, docs/dev/sessions.md), for every agent
+# on this machine (agent.run: one that isn't resident runs as `claude -p`, node/src/runs.rs),
 # and its allowlist gets each folder in this machine's wake.toml.
 # --with-terminals: it also takes the apps' terminals and agents' questions (terminal.open, session.answer;
 # MB-259), and its allowlist switches on both kinds of terminal (session, shell) and agents' questions.
@@ -43,7 +44,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 KINDS=${1:-node_ping,secret_read,secret_save,secret_reseal}
-if [ "$WAKES" = yes ]; then KINDS="$KINDS,agent.wake,agent.prompt,agent.stop"; fi
+if [ "$WAKES" = yes ]; then KINDS="$KINDS,agent.wake,agent.prompt,agent.stop,agent.run"; fi
 if [ "$TERMINALS" = yes ]; then KINDS="$KINDS,terminal.open,session.answer"; fi
 NAME="$(hostname -s 2>/dev/null || uname -n)-rust"
 

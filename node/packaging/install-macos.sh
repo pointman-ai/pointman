@@ -2,9 +2,10 @@
 # Install the Rust node as a launchd service for this user, beside the Python node (docs/dev/stream.md).
 #   node/packaging/install-macos.sh [--with-wakes] [--with-terminals] [kinds]   install or update, then (re)start it
 #   node/packaging/install-macos.sh --uninstall              stop it and remove the service (the binary stays)
-# --with-wakes: it also takes core's wakes for resident agents (agent.wake/prompt/stop, docs/dev/sessions.md),
+# --with-wakes: it also takes core's wakes (agent.wake/prompt/stop, docs/dev/sessions.md), for every agent
+# on this machine (agent.run: one that isn't resident runs as `claude -p`, node/src/runs.rs),
 # and its allowlist gets each folder in this machine's wake.toml (nothing else: add more with
-# `mb-node allow --folder <path>`). Core only wakes agents the registry marks resident.
+# `mb-node allow --folder <path>`).
 # --with-terminals: it also takes the apps' terminals and agents' questions (terminal.open, session.answer;
 # MB-259), and its allowlist switches on both kinds of terminal (session, shell) and agents' questions.
 # Undo them with `mb-node allow --terminals off --questions off`: the node then refuses every terminal and
@@ -35,7 +36,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 KINDS=${1:-node_ping,secret_read,secret_save,secret_reseal}
-if [ "$WAKES" = yes ]; then KINDS="$KINDS,agent.wake,agent.prompt,agent.stop"; fi
+if [ "$WAKES" = yes ]; then KINDS="$KINDS,agent.wake,agent.prompt,agent.stop,agent.run"; fi
 if [ "$TERMINALS" = yes ]; then KINDS="$KINDS,terminal.open,session.answer"; fi
 cargo build --release --manifest-path "$HERE/Cargo.toml"
 mkdir -p "$HOME/.local/bin" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"

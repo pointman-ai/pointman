@@ -1,4 +1,5 @@
-"""Core wakes resident agents (docs/dev/sessions.md, "Next: core wakes resident agents"; PRD step 2).
+"""Core wakes resident agents (docs/dev/sessions.md, "Next: core wakes resident agents"; PRD step 2), and the
+rest too on a machine whose node takes RUNS (the Rust node, which runs them as `claude -p`).
 
 For an agent the registry marks resident, core decides when it wakes, makes the run, and sends the
 node on its machine a command over the stream: `agent.wake` to start or resume its session for a
@@ -22,25 +23,30 @@ from . import board, db
 log = logging.getLogger("messageboard.waking")
 
 KINDS = ("agent.wake", "agent.prompt", "agent.stop")
+# a node that also takes this runs agents that aren't resident (`claude -p`, the Rust node's runs.rs): core then
+# wakes every agent on its machine, not only resident ones (James, thread 649 [4328]: Rust-only)
+RUNS = "agent.run"
 NAMESPACE = uuid.UUID("6f1c2a52-3a0e-4c7e-9a35-8b1f0d2a9e11")   # the waker's, so ids look alike
 OPEN = ("working", "idle", "blocked")
 
-def resident_agents(conn) -> list[dict]:
+def resident_agents(conn, every: bool = False) -> list[dict]:
     """The registry's resident agents (agent_registry.py): {handle, machine, folder, client, model, mcp,
-    idle_minutes, max_runs_per_hour, behaviors}. How long an idle session stays is the registry's limit, else 30
-    minutes. The permission mode and the tools allowed without asking aren't core's at all: the node
-    sets them."""
+    idle_minutes, max_runs_per_hour, behaviors, resident}; with `every`, the others too (for a node taking
+    RUNS). How long an idle session stays is the registry's limit, else 30 minutes. The permission mode
+    and the tools allowed without asking aren't core's at all: the node sets them."""
     try:
-        rows = conn.execute("""SELECT m.handle, s.machine, s.folder, s.client, s.model, s.mcp, s.limits, s.behaviors,
-                                      s.mcp_servers
-                               FROM agent_settings s JOIN members m ON m.id = s.member_id
-                               WHERE s.resident = 1 AND m.despawned_at IS NULL""").fetchall()
+        rows = conn.execute(f"""SELECT m.handle, s.machine, s.folder, s.client, s.model, s.mcp, s.limits, s.behaviors,
+                                       s.mcp_servers, s.resident
+                                FROM agent_settings s JOIN members m ON m.id = s.member_id
+                                WHERE {'s.folder IS NOT NULL' if every else 's.resident = 1'}
+                                  AND m.despawned_at IS NULL""").fetchall()
     except db.OperationalError:          # a core from before the registry
         return []
     out = []
     for r in rows:
         limits = db.loads(r["limits"], {}) or {}
         out.append({"handle": r["handle"], "machine": r["machine"], "folder": r["folder"],
+                    "resident": bool(r["resident"]),
                     "client": r["client"] or "claude", "model": r["model"], "mcp": r["mcp"] or "board",
                     "idle_minutes": limits.get("idle_minutes", 30),
                     "max_runs_per_hour": limits.get("max_runs_per_hour") or 12,
@@ -88,8 +94,10 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
 
 
 def core_woken(agents: list[dict], kinds_on) -> dict[str, dict]:
-    """The resident agents core wakes now: their machine has a node on the stream taking agent.wake."""
-    return {a["handle"]: a for a in agents if "agent.wake" in kinds_on(a.get("machine"))}
+    """The agents core wakes now: their machine has a node on the stream taking agent.wake, and either
+    they're resident or that node takes RUNS too (`agents` from resident_agents(conn, every=True))."""
+    return {a["handle"]: a for a in agents
+            if "agent.wake" in (k := kinds_on(a.get("machine"))) and (a.get("resident", True) or RUNS in k)}
 
 
 def for_python_waker(pending: dict, woken: dict) -> dict:
@@ -191,7 +199,9 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
                     "session": {"id": session_id, "how": "resume" if known else "new"},
                     "prompt": prompt_v4(handle, items),
                     # added to the prompt by the node, from those it has installed (docs/dev/behaviors.md)
-                    "behaviors": a.get("behaviors") or [], "mcp_servers": a.get("mcp_servers") or []}
+                    "behaviors": a.get("behaviors") or [], "mcp_servers": a.get("mcp_servers") or [],
+                    # not resident: the node runs it as `claude -p`, which ends with its turn (RUNS)
+                    "resident": a.get("resident", True)}
                 conn.execute("INSERT INTO resident_threads (handle, thread, session_id) VALUES (?, ?, ?) "
                              "ON CONFLICT DO NOTHING", (handle, root, session_id))
             rid = _queue(conn, kind, params, a.get("machine"), m["id"])
