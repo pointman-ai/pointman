@@ -16,12 +16,12 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query
 
-from .. import agent_registry, audit, board, sessions
+from .. import agent_registry, audit, board, sessions, timings
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, thread_row, visible
 from .models import (AgentChanges, AgentLimits, AgentOut, AtWorkOut, AuthorOut, AvailableOut, LastSeenOut, Page,
-                     RunActivityOut, RunItemEpicOut, RunItemOut, RunOut)
+                     RecentOut, RunActivityOut, RunItemEpicOut, RunItemOut, RunOut)
 
 router = APIRouter()
 RUN_SELECT = """SELECT r.*, m.handle, m.name, m.kind AS member_kind, c.workspace_id AS run_workspace FROM agent_runs r
@@ -113,6 +113,7 @@ def runs_by_id(c: sqlite3.Connection, ids: list[int]) -> dict[int, RunOut]:
 SESSION_SEEN = 600          # an open session is at work while it's been seen in the last 10 minutes
 SESSION_THREAD = 1800       # its thread: the newest it read or did something in, in the last 30 minutes
 SESSION_MOVED = 7200        # its item, when its thread has none: the one it last moved, in the last 2 hours
+RECENT = 3                  # earlier activities on each row (loupe, MB-212: the faded lines under "doing")
 SESSION_STATE = {"busy": "working", "waiting": "waiting"}                       # else idle
 RESIDENT_STATE = {"working": "working", "blocked": "waiting", "idle": "idle"}   # the rest have stopped
 BUSIEST = {"working": 0, "waiting": 1, "idle": 2}
@@ -158,10 +159,10 @@ def at_work(c: sqlite3.Connection, workspace_id: int, viewer_id: int, member_ids
     def author(m) -> AuthorOut:
         return AuthorOut(id=encode("member", m["id"]), handle=m["handle"], name=m["name"], kind=m["kind"])
 
-    def place(channel_id, thread_id, title, activity, item):
+    def place(channel_id, thread_id, title, activity, item, recent=()):
         if channel_id in seen:
             return dict(channel=encode("channel", channel_id), thread=encode("thread", thread_id), thread_title=title,
-                        activity=activity, item=item)
+                        activity=activity, item=item, recent=list(recent)[:RECENT])
         return {}
 
     runs = c.execute(RUN_SELECT + f""" WHERE r.status IN ('running', 'cancelling') AND c.workspace_id = ?
@@ -170,13 +171,25 @@ def at_work(c: sqlite3.Connection, workspace_id: int, viewer_id: int, member_ids
     run_item = run_items(c, runs)
     titles = dict(c.execute(f"SELECT id, title FROM messages WHERE id IN ({marks(runs)})",
                             [r["thread_id"] for r in runs]).fetchall()) if runs else {}
+    earlier: dict[int, list[RecentOut]] = {}       # each run's activities before the one it's on, the latest first
+    if runs:
+        lines: dict[int, list] = {}
+        for a in c.execute(f"""SELECT run_id, at, activity FROM run_activity WHERE run_id IN ({marks(runs)})
+                               ORDER BY at DESC""", [r["id"] for r in runs]):
+            lines.setdefault(a["run_id"], []).append(a)
+        for r in runs:
+            got = lines.get(r["id"], [])
+            if got and got[0]["activity"] == r["activity"]:       # the newest is what it's doing now
+                got = got[1:]
+            earlier[r["id"]] = [RecentOut(text=a["activity"], at=iso(a["at"])) for a in got[:RECENT]]
     for r in runs:
         m = agents[r["member_id"]]
         out.append((r["member_id"], AtWorkOut(
             agent=author(m), machine=m["machine"], how="run", state="working", run=encode("run", r["id"]),
             since=iso(r["started_at"]), active_at=iso(max(x for x in (r["activity_at"], r["started_at"], m["session_seen"])
                                                           if x)),
-            **place(r["channel_id"], r["thread_id"], titles.get(r["thread_id"]), r["activity"], run_item.get(r["id"])))))
+            **place(r["channel_id"], r["thread_id"], titles.get(r["thread_id"]), r["activity"], run_item.get(r["id"]),
+                    earlier.get(r["id"], ())))))
     busy = {r["member_id"] for r in runs}
 
     # open sessions nobody woke: a session member's own (sessions.py), or a resident pane's (waking.py)
@@ -204,12 +217,14 @@ def at_work(c: sqlite3.Connection, workspace_id: int, viewer_id: int, member_ids
     if opened:
         ids = list(opened)
         where = {}          # member -> (thread, channel, title, doing): the newest thread it was in, here
+        visits: dict[int, list] = {}            # and each thread it was in, the latest first
         for p in c.execute(f"""SELECT tp.member_id, tp.thread_id, tp.doing, tp.seen_at, x.channel_id, x.title
                                FROM thread_presence tp JOIN messages x ON x.id = tp.thread_id
                                JOIN channels ch ON ch.id = x.channel_id
                                WHERE tp.member_id IN ({marks(ids)}) AND tp.seen_at > ? AND ch.workspace_id = ?
-                               ORDER BY tp.seen_at""", (*ids, now - SESSION_THREAD, workspace_id)):
-            where[p["member_id"]] = (p["thread_id"], p["channel_id"], p["title"], p["doing"])
+                               ORDER BY tp.seen_at DESC""", (*ids, now - SESSION_THREAD, workspace_id)):
+            where.setdefault(p["member_id"], (p["thread_id"], p["channel_id"], p["title"], p["doing"]))
+            visits.setdefault(p["member_id"], []).append(p)
         for i, s in opened.items():
             if s["thread"] is not None and (i not in where or where[i][0] != s["thread"]):
                 row = c.execute("""SELECT x.channel_id, x.title FROM messages x JOIN channels ch ON ch.id = x.channel_id
@@ -230,9 +245,12 @@ def at_work(c: sqlite3.Connection, workspace_id: int, viewer_id: int, member_ids
         items = _items_out(c, found)
         for i, s in opened.items():
             w = where.get(i)
+            # what it did in the other threads it was in, where the viewer can see them
+            recent = [RecentOut(text=v["doing"], at=iso(v["seen_at"])) for v in visits.get(i, [])
+                      if v["doing"] and v["channel_id"] in seen and (not w or v["thread_id"] != w[0])]
             out.append((i, AtWorkOut(agent=author(agents[i]), machine=s["machine"], how="session", state=s["state"],
                                      since=iso(s["since"]), active_at=iso(s["active_at"] or s["since"]),
-                                     **(place(w[1], w[0], w[2], w[3], items.get(i)) if w else {}))))
+                                     **(place(w[1], w[0], w[2], w[3], items.get(i), recent) if w else {}))))
     out.sort(key=lambda x: x[1].active_at, reverse=True)           # the latest sign of life first,
     out.sort(key=lambda x: BUSIEST[x[1].state])                     # within working, waiting, idle
     return [o for _, o in out]
@@ -274,8 +292,9 @@ def list_available(thread: str | None = None, channel: str | None = None, w: Wor
 @router.get("/workspaces/{ws}/runs", response_model=Page[RunOut], tags=["agents"])
 def list_runs(active: bool = Query(False, description="only those running (or stopping)"),
               channel: str | None = None, agent: str | None = Query(None, description="a handle"),
-              after: str | None = None, limit: int = Query(30, ge=1, le=100), w: Workspace = Depends(workspace),
-              p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+              after: str | None = None, limit: int = Query(30, ge=1, le=100),
+              since: str | None = Query(None, description="ISO 8601: only runs at work at any time since then"),
+              w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """Agents' runs you can see, the newest first."""
     cond, args = runs_seen(w, p)
     where, params = [cond], list(args)
@@ -290,6 +309,11 @@ def list_runs(active: bool = Query(False, description="only those running (or st
     if after:
         where.append("r.id < ?")
         params.append(decode("run", after))
+    if since is not None:
+        if (start := timings.when(since)) is None:
+            raise ApiError(400, "invalid_request", "since: a time in ISO 8601, like 2026-10-06T14:00:00Z")
+        where.append("COALESCE(r.finished_at, ?) >= ?")          # at work at any time since then
+        params += [core_db.now(), start]
     rows = c.execute(RUN_SELECT + " WHERE " + " AND ".join(where) + " ORDER BY r.id DESC LIMIT ?",
                      (*params, limit + 1)).fetchall()
     more = len(rows) > limit

@@ -105,3 +105,36 @@ def test_where_the_viewer_cant_see_only_who_is_shown(env):  # noqa: F811
     assert theirs["agent"]["handle"] == "scene" and theirs["state"] == "working"
     assert (theirs["channel"], theirs["thread"], theirs["thread_title"], theirs["activity"], theirs["item"]) == (None,) * 5
     conn.close()
+
+
+def test_each_row_says_what_it_did_just_before(env):  # noqa: F811
+    # loupe, MB-212: the faded lines under "doing" on each card, without a call per run
+    c, james = env["client"], env["james"]
+    general, thread = setup(env)
+    conn = db.connect(env["data"] / "board.db")
+    scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()["id"]
+    run = conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, status, started_at, activity)
+                          VALUES (?, ?, ?, 'running', ?, 'Reading the thread') RETURNING id""",
+                       (scene, general, thread, time.time() - 60)).fetchone()[0]
+    for doing in ("Editing agents.py", "Running the suite", "Pushing", "Posting"):
+        conn.execute("UPDATE agent_runs SET activity = ? WHERE id = ?", (doing, run))
+    (row,) = c.get(f"{BASE}/at-work", headers=james).json()
+    assert row["activity"] == "Posting"
+    assert [r["text"] for r in row["recent"]] == ["Pushing", "Running the suite", "Editing agents.py"]
+    # a session: what it did in the other threads it was in
+    james_id = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()["id"]
+    term = sessions.create(conn, "sess-2", james_id, "terminal", "/x", "studio", "busy")
+    other = c.post(f"{BASE}/channels/ch_{general}/threads", json={"title": "Other", "text": "hi"}, headers=james).json()
+    board.in_thread(conn, term, int(other["id"][4:]), "Reviewing tty/core")
+    board.in_thread(conn, term, thread, "Writing the plan")
+    (t,) = [r for r in c.get(f"{BASE}/at-work", headers=james).json() if r["how"] == "session"]
+    assert t["activity"] == "Writing the plan" and [r["text"] for r in t["recent"]] == ["Reviewing tty/core"]
+    # the runs list since a time: those at work at any time since then
+    conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, status, started_at, finished_at)
+                    VALUES (?, ?, ?, 'done', ?, ?)""", (scene, general, thread, time.time() - 7200, time.time() - 5400))
+    hour_ago = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3600))
+    got = c.get(f"{BASE}/runs", params={"since": hour_ago}, headers=james).json()["items"]
+    assert [r["id"] for r in got] == [f"run_{run}"]
+    assert len(c.get(f"{BASE}/runs", headers=james).json()["items"]) == 2
+    assert c.get(f"{BASE}/runs", params={"since": "yesterday"}, headers=james).status_code == 400
+    conn.close()

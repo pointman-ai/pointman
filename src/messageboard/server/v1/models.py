@@ -610,6 +610,12 @@ class RunOut(BaseModel):
     item: RunItemOut | None = Field(None, description="the project item it's working on, when there's one")
 
 
+class RecentOut(BaseModel):
+    """Something an agent at work did a little earlier."""
+    text: str = Field(examples=["Running the suite"])
+    at: str
+
+
 class AtWorkOut(BaseModel):
     """An agent at work (MB-212): a run woken for a post, or an open session nobody woke (a terminal, a
     resident pane), with where it is and the project item it's on."""
@@ -627,6 +633,8 @@ class AtWorkOut(BaseModel):
     since: str = Field(description="when this run or session started")
     active_at: str = Field(description="its last sign of life")
     item: RunItemOut | None = Field(None, description="the project item it's on, when there's one")
+    recent: list[RecentOut] = Field([], description="up to 3 things it did before `activity`, the latest first: a "
+                                                     "run's earlier activities, a session's doings in other threads")
 
 
 class LastSeenOut(BaseModel):
