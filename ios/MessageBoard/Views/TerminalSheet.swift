@@ -19,7 +19,7 @@ struct TerminalSheet: View {
             VStack(spacing: 0) {
                 TerminalLiveBanner(session: session)
                     .padding(.horizontal, Space.m).padding(.vertical, Space.s)
-                ZStack {
+                ZStack(alignment: .top) {
                     TerminalCanvas(session: session, box: screen)
                     phaseOverlay
                 }
@@ -94,7 +94,7 @@ struct TerminalSheet: View {
             KeyBar(box: screen)
         } else if session.isLive && session.target.kind == .session {
             HStack(spacing: Space.m) {
-                Label("Read-only: you're watching", systemImage: "eye")
+                Label("Watching", systemImage: "eye")              // the banner says read-only (loupe, [4096])
                     .font(.subheadline).foregroundStyle(.secondary)
                 Spacer(minLength: Space.s)
                 if TerminalTyping.allowed { takeKeys }
@@ -133,31 +133,131 @@ final class TerminalScreenBox {
     var ctrl = false
 }
 
-/// The terminal's area: a shell fills it and follows its size; a session's pane is drawn at the size
-/// the node said it is, scaled down to fit (the agent's pane keeps its size).
+/// The terminal's area. A shell fills it and follows its size, its text inset from the dark's edge.
+/// A session's pane keeps the agent's size: it's drawn whole and fitted, with pinch to zoom, pan and a
+/// double tap between fitted and 1:1, as Photos does (loupe, thread 2800 [4096]); turning the phone
+/// gives it more room. The dark ends at the pane's edge.
 struct TerminalCanvas: View {
     let session: TerminalSession
     let box: TerminalScreenBox
 
     var body: some View {
-        GeometryReader { geo in
-            let fit = layout(geo.size)
-            TerminalScreen(session: session, box: box, fixed: session.target.kind == .session ? session.paneSize : nil)
-                .frame(width: fit.size.width, height: fit.size.height)
-                .scaleEffect(fit.scale, anchor: .topLeading)
-                .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+        Group {
+            if session.target.kind == .session, let pane = session.paneSize {
+                ZoomingPane(session: session, box: box, pane: pane)
+            } else {
+                TerminalScreen(session: session, box: box)
+                    .padding(TerminalScreen.inset)
+                    .background(Color(uiColor: TerminalScreen.background))
+            }
         }
-        .background(Color(uiColor: TerminalScreen.background))
         .accessibilityIdentifier("terminal-screen")
         .onAppear { session.onScreen = true }
         .onDisappear { session.onScreen = false }
     }
+}
 
-    private func layout(_ space: CGSize) -> (size: CGSize, scale: CGFloat) {
-        guard session.target.kind == .session, let pane = session.paneSize, box.cell.width > 0 else { return (space, 1) }
-        let natural = CGSize(width: CGFloat(pane.cols) * box.cell.width + 1, height: CGFloat(pane.rows) * box.cell.height + 1)
-        let scale = min(1, space.width / natural.width, space.height / natural.height)
-        return (natural, max(scale, 0.2))
+/// A session's pane in a zooming scroll view: the SwiftTerm view at the pane's own cells, inset in its
+/// dark card, fitted at first.
+struct ZoomingPane: UIViewRepresentable {
+    let session: TerminalSession
+    let box: TerminalScreenBox
+    let pane: TerminalSession.Size
+
+    func makeCoordinator() -> Coordinator { Coordinator(session: session, box: box) }
+
+    func makeUIView(context: Context) -> PaneScrollView {
+        let scroll = PaneScrollView()
+        scroll.delegate = context.coordinator
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.showsVerticalScrollIndicator = false
+        scroll.bouncesZoom = true
+        scroll.contentInsetAdjustmentBehavior = .never
+        let tv = TerminalScreen.attach(session: session, box: box, coordinator: context.coordinator)
+        tv.isScrollEnabled = false                       // a pane's screen, repainted: no scrollback to move through
+        scroll.card.addSubview(tv)
+        scroll.terminal = tv
+        let tap = UITapGestureRecognizer(target: scroll, action: #selector(PaneScrollView.toggleZoom(_:)))
+        tap.numberOfTapsRequired = 2
+        scroll.addGestureRecognizer(tap)
+        return scroll
+    }
+
+    func updateUIView(_ scroll: PaneScrollView, context: Context) {
+        guard let tv = scroll.terminal else { return }
+        if tv.acceptsKeys != session.keysOn { tv.acceptsKeys = session.keysOn }
+        let cell = box.cell.width > 0 ? box.cell : CGSize(width: 8, height: 16)
+        let natural = CGSize(width: CGFloat(pane.cols) * cell.width + 1, height: CGFloat(pane.rows) * cell.height + 1)
+        scroll.setPane(natural)
+        if tv.getTerminal().cols != pane.cols || tv.getTerminal().rows != pane.rows { tv.resize(cols: pane.cols, rows: pane.rows) }
+    }
+
+    final class Coordinator: TerminalScreen.Coordinator, UIScrollViewDelegate {
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { (scrollView as? PaneScrollView)?.card }
+        func scrollViewDidZoom(_ scrollView: UIScrollView) { (scrollView as? PaneScrollView)?.center() }
+    }
+}
+
+/// The scroll view a pane zooms in: its card (the dark, rounded, inset) holds the terminal.
+final class PaneScrollView: UIScrollView {
+    let card = UIView()
+    weak var terminal: KeyedTerminalView?
+    private var natural: CGSize = .zero
+    private var fitted = true
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        card.backgroundColor = TerminalScreen.background
+        card.layer.cornerRadius = Radius.card
+        card.layer.cornerCurve = .continuous
+        card.clipsToBounds = true
+        addSubview(card)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not from a storyboard") }
+
+    /// The pane at its own size (in points at the terminal's font): the card is that plus the inset.
+    func setPane(_ size: CGSize) {
+        guard size != natural else { return }
+        natural = size
+        let inset = TerminalScreen.inset
+        zoomScale = 1
+        card.frame = CGRect(x: 0, y: 0, width: size.width + 2 * inset, height: size.height + 2 * inset)
+        terminal?.frame = CGRect(x: inset, y: inset, width: size.width, height: size.height)
+        contentSize = card.frame.size
+        fitted = true
+        setNeedsLayout()
+    }
+
+    /// fitted: the whole pane in view; 1:1 is the terminal's own font; up to twice that
+    private var fit: CGFloat {
+        guard card.bounds.width > 0, bounds.width > 0 else { return 1 }
+        return min(1, bounds.width / card.bounds.width, bounds.height / card.bounds.height)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        minimumZoomScale = fit
+        maximumZoomScale = 2
+        if fitted, abs(zoomScale - fit) > 0.001 { zoomScale = fit }   // first, and on turning the phone
+        center()
+    }
+
+    /// across, the card sits in the middle while it's narrower than the view; down, at the top
+    func center() {
+        let x = max(0, (bounds.width - card.frame.width) / 2)
+        if abs(contentInset.left - x) > 0.5 { contentInset = UIEdgeInsets(top: 0, left: x, bottom: 0, right: x) }
+        fitted = abs(zoomScale - fit) < 0.01
+    }
+
+    @objc func toggleZoom(_ tap: UITapGestureRecognizer) {
+        if zoomScale > fit + 0.01 {
+            setZoomScale(fit, animated: true)
+        } else {
+            let at = tap.location(in: card)
+            let size = CGSize(width: bounds.width, height: bounds.height)
+            zoom(to: CGRect(x: at.x - size.width / 2, y: at.y - size.height / 2, width: size.width, height: size.height), animated: true)
+        }
     }
 }
 
@@ -186,15 +286,23 @@ final class KeyedTerminalView: TerminalView {
 struct TerminalScreen: UIViewRepresentable {
     static let background = UIColor(red: 0.055, green: 0.063, blue: 0.082, alpha: 1)
     static let foreground = UIColor(white: 0.9, alpha: 1)
+    /// the text's distance from the dark's edge (loupe, [4096]: it touched it, and the corner clipped it)
+    static let inset: CGFloat = Space.s
 
     let session: TerminalSession
     let box: TerminalScreenBox
-    /// a session's pane size: the terminal stays at it whatever the view's frame
-    let fixed: TerminalSession.Size?
 
     func makeCoordinator() -> Coordinator { Coordinator(session: session, box: box) }
 
     func makeUIView(context: Context) -> KeyedTerminalView {
+        let tv = Self.attach(session: session, box: box, coordinator: context.coordinator)
+        tv.isScrollEnabled = true
+        return tv
+    }
+
+    /// The session's SwiftTerm view (made once, then taken back from wherever it was), wired to this
+    /// host: its delegate, its keys, the cell size and the node's bytes.
+    static func attach(session: TerminalSession, box: TerminalScreenBox, coordinator: Coordinator) -> KeyedTerminalView {
         let (tv, new) = TerminalViewCache.view(for: session.id) {
             let tv = KeyedTerminalView(frame: .zero, font: .monospacedSystemFont(ofSize: 13, weight: .regular))
             tv.nativeBackgroundColor = Self.background
@@ -205,7 +313,7 @@ struct TerminalScreen: UIViewRepresentable {
             return tv
         }
         if !new { tv.removeFromSuperview() }
-        tv.terminalDelegate = context.coordinator
+        tv.terminalDelegate = coordinator
         tv.acceptsKeys = session.keysOn
         box.view = tv
         let optimal = tv.getOptimalFrameSize().size, terminal = tv.getTerminal()
@@ -223,12 +331,9 @@ struct TerminalScreen: UIViewRepresentable {
             context.coordinator.focused = true
             DispatchQueue.main.async { _ = tv.becomeFirstResponder() }
         }
-        if let fixed, tv.getTerminal().cols != fixed.cols || tv.getTerminal().rows != fixed.rows {
-            tv.resize(cols: fixed.cols, rows: fixed.rows)
-        }
     }
 
-    final class Coordinator: NSObject, TerminalViewDelegate {
+    class Coordinator: NSObject, TerminalViewDelegate {
         let session: TerminalSession
         let box: TerminalScreenBox
         var focused = false
@@ -373,10 +478,11 @@ struct TerminalAccessoryBar: View {
                 .accessibilityHint("Shows the terminal")
                 .accessibilityIdentifier("terminal-show")
                 if session.isOpen {
-                    Button("End", role: .destructive) { session.close() }
+                    Button("End") { session.close() }.buttonStyle(.bordered)
+                        .accessibilityHint("Closes the terminal")
                         .accessibilityIdentifier("terminal-end")
                 } else {
-                    Button("Dismiss") { model.terminal = nil }
+                    Button("Dismiss") { model.terminal = nil }.buttonStyle(.bordered)
                 }
             }
             .padding(.horizontal, Space.m)

@@ -45,7 +45,7 @@ struct TerminalPane: View {
                 HStack(spacing: Space.m) {
                     Button("Open again") { Task { await model.openTerminal(session.target) } }
                         .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)   // on the terminal's dark, in any theme
-                    Button("Close") { model.terminal = nil }
+                    Button("Done") { model.terminal = nil }      // one word in both apps (loupe, [4096])
                 }
             }
             .padding(Space.xl)
@@ -60,8 +60,7 @@ struct TerminalPane: View {
     @ViewBuilder private var keysBar: some View {
         if session.isLive && session.target.kind == .session {
             HStack(spacing: Space.m) {
-                Label(session.keysOn ? "You have the keys: what you type goes into its session"
-                                     : "Read-only: you're watching", systemImage: session.keysOn ? "keyboard" : "eye")
+                Label(session.keysOn ? "You have the keys" : "Watching", systemImage: session.keysOn ? "keyboard" : "eye")
                     .font(.callout).foregroundStyle(.secondary)
                 Spacer(minLength: Space.s)
                 if session.keysOn {
@@ -77,17 +76,39 @@ struct TerminalPane: View {
     }
 }
 
-/// A shell fills the pane and follows its size. A session's pane keeps the agent's size: the font
-/// shrinks (to 7 pt at the least) until its columns and rows fit.
+/// A shell fills the pane and follows its size. A session's pane keeps the agent's size, its exact
+/// columns and rows: the font shrinks (to 7 pt at the least) until it fits, and past that it scrolls,
+/// rather than wrap Claude Code's lines (loupe, thread 2800 [4096]). The dark ends at the pane's edge,
+/// with the text inset from it.
 struct MacTerminalCanvas: View {
     let session: TerminalSession
     static let font: CGFloat = 13
+    static let inset: CGFloat = Space.s
 
     var body: some View {
         GeometryReader { geo in
-            MacTerminalScreen(session: session, fontSize: fontSize(geo.size))
+            if session.target.kind == .session, let pane = session.paneSize {
+                let scroller = MacTerminalScreen.scroller
+                let size = fontSize(CGSize(width: geo.size.width - 2 * Self.inset - scroller, height: geo.size.height - 2 * Self.inset))
+                let cell = MacTerminalScreen.cell(at: size)
+                ScrollView([.horizontal, .vertical]) {
+                    // SwiftTerm takes its scroller's width off the frame before counting columns, and rounds its
+                    // cells to the pixel: the scroller added, and half a cell more each way, so none goes short
+                    MacTerminalScreen(session: session, fontSize: size)
+                        .frame(width: (CGFloat(pane.cols) + 0.5) * cell.width + scroller, height: (CGFloat(pane.rows) + 0.5) * cell.height)
+                        .padding(Self.inset)
+                        .background(Color(nsColor: MacTerminalScreen.background),
+                                    in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+                        .frame(minWidth: geo.size.width, minHeight: geo.size.height, alignment: .top)   // at the top, not mid-pane
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            } else {
+                MacTerminalScreen(session: session, fontSize: Self.font)
+                    .padding(Self.inset)
+                    .background(Color(nsColor: MacTerminalScreen.background),
+                                in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+            }
         }
-        .background(Color(nsColor: MacTerminalScreen.background))
         .accessibilityIdentifier("terminal-screen")
         .onAppear { session.onScreen = true }
         .onDisappear { session.onScreen = false }
@@ -122,11 +143,17 @@ struct MacTerminalScreen: NSViewRepresentable {
     let session: TerminalSession
     let fontSize: CGFloat
 
-    /// one cell at a size of the terminal's font, as SwiftTerm measures it ("W", the line's height)
+    /// the width SwiftTerm's view keeps for its scroller (MacTerminalView: a legacy-style one)
+    static var scroller: CGFloat { NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) }
+
+    /// one cell at a size of the terminal's font, as SwiftTerm measures it: "W"'s advance and the
+    /// line's height, each snapped to the screen's pixels (AppleTerminalView.computeFontDimensions)
     static func cell(at size: CGFloat) -> CGSize {
         let font = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
-        let width = font.advancement(forGlyph: font.glyph(withName: "W")).width
-        return CGSize(width: max(1, width), height: ceil(font.ascender - font.descender + font.leading))
+        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        let width = (font.advancement(forGlyph: font.glyph(withName: "W")).width * scale).rounded() / scale
+        let height = ceil(ceil(font.ascender - font.descender + font.leading) * scale) / scale
+        return CGSize(width: max(1, width), height: max(1, height))
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(session: session) }
@@ -152,6 +179,11 @@ struct MacTerminalScreen: NSViewRepresentable {
         if context.coordinator.fontSize != fontSize {
             context.coordinator.fontSize = fontSize
             tv.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        }
+        // a session's pane, at the agent's own columns and rows whatever the frame
+        if session.target.kind == .session, let pane = session.paneSize,
+           tv.getTerminal().cols != pane.cols || tv.getTerminal().rows != pane.rows {
+            tv.resize(cols: pane.cols, rows: pane.rows)
         }
     }
 

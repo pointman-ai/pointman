@@ -743,7 +743,8 @@ struct TerminalLiveBanner: View {
                     .accessibilityIdentifier("terminal-show")
             }
             if session.isOpen {
-                Button("End", role: .destructive) { session.close() }.buttonStyle(.bordered).clickable()
+                Button("End") { session.close() }.buttonStyle(.bordered).clickable()
+                    .accessibilityHint("Closes the terminal")
                     .accessibilityIdentifier("terminal-end")
             } else if show != nil {
                 Button("Dismiss") { model.terminal = nil }.buttonStyle(.bordered).clickable()

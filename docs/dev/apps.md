@@ -307,8 +307,13 @@ trusts it in Xcode.
   - While the view is on screen, an empty sealed frame goes every 5 minutes. The node's idle clock
     counts only frames from the app that open.
 - **A session** opens read-only until **Take the keys** (`term_ctl keys`). It's drawn at the agent's
-  pane size from `opened`: scaled to fit on the iPhone, and in a smaller font (7 pt at least) on the
-  Mac. A shell fills the view and follows it with `resize`.
+  pane size from `opened`, so Claude Code's lines never wrap (loupe, 2800 [4096]).
+  - **iPhone:** fitted at first, in a zooming scroll view (`ZoomingPane`): pinch, pan, and a double
+    tap between fitted and 1:1, as Photos does. Turning the phone gives it more room.
+  - **Mac:** the font shrinks to fit, 7 pt at the least. Past that it scrolls, at the pane's exact
+    columns.
+  - The dark ends at the pane's edge, with the text inset 8 pt.
+  - A shell fills the view and follows it with `resize`.
 - **The iPhone's key bar** (while you have the keys): Esc, Ctrl (held for the next key), Tab, and the
   arrows. The arrows are sent as the program asked for them (`ESC O A` in application cursor mode).
   The bar also hides the keyboard.
