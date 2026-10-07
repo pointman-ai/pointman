@@ -96,8 +96,9 @@ def rows(core, sql, args=()):
         cx.close()
 
 
-def eventually(check, seconds=5):
-    """check() true within a few seconds (core records a close just after it tells both sides)."""
+def eventually(check, seconds=20):
+    """check() true within a few seconds (core records a close just after it tells both sides; 20 s, as a busy
+    machine running the suite once took over 5)."""
     deadline = time.time() + seconds
     while not check() and time.time() < deadline:
         time.sleep(0.05)
