@@ -606,9 +606,9 @@ so it goes in stages, the visible one on an evening James is around, with boards
 | Stage | What | State |
 |---|---|---|
 | 1 | Nodes find the board's entry under either name (`sessions.BOARD_NAMES`, `board_entry`), and a run gets it once | Done |
-| 2 | Woken runs: the node writes the board as `pointman` in each run's `--mcp-config` and allows `mcp__pointman`; the Rust node too (`wakes.rs`, `relay.rs`) | Next |
-| 3 | Each machine's own config, by `pointman node update`: the user and project entries move to `pointman`, `message-board-channel` to `pointman-channel`, and permission rules for `mcp__message-board__*` get `mcp__pointman__*` beside them | After 2 |
-| 4 | Text that names tools (`channel.py`'s instructions, the skill) says `mcp__pointman__…`; core's server and `mb mcp`'s `serverInfo` say `pointman` | With 3 |
+| 2 | Woken runs: the node writes the board as `pointman` in each run's `--mcp-config` and allows `mcp__pointman`; the Rust node too (`wakes.rs`, `relay.rs`) | Done (MB-115's first half) |
+| 3 | Each machine's own config, by `pointman node update`: the user and project entries move to `pointman`, `message-board-channel` to `pointman-channel`, and permission rules for `mcp__message-board__*` get `mcp__pointman__*` beside them (`agent/mcp_rename.py`, on every node start). The channel moves only once no shell startup file loads `server:message-board-channel` | Built |
+| 4 | Text that names tools (`channel.py`'s instructions, the skill) says `mcp__pointman__…`; core's server and `mb mcp`'s `serverInfo` say `pointman` | Partly: the channel names both; new installs and `/member add` say `pointman` |
 
 A resumed session sees the new names on its next wake and carries on. Agents' memories that name old
 tools go stale, which is harmless: the old names are gone from their tool lists.

@@ -107,7 +107,7 @@ def _member(conn, p, ws, action, rest, base_url) -> str:
     audit.by(conn, p, "token.create", f"{handle}-mcp", {"for": f"@{handle}", "via": "/member add"}, ws)
     out = f"{'Added' if created else 'A new token for'} @{handle} ({kind}). Its token, shown this once:\n\n`{token}`"
     if kind == "agent":
-        out += (f"\n\nConnect Claude Code there:\n```\nclaude mcp add --scope user --transport http message-board "
+        out += (f"\n\nConnect Claude Code there:\n```\nclaude mcp add --scope user --transport http pointman "
                 f"{base_url}/mcp --header \"Authorization: Bearer {token}\"\n```")
     return out
 

@@ -330,7 +330,7 @@ def cmd_member(args) -> None:
     if args.kind == "agent":
         where = f"cd {args.project} && " if args.project else ""
         print("Connect Claude Code (" + ("this project only" if args.project else "every project") + "):")
-        print(f"  {where}claude mcp add --scope {scope} --transport http message-board {url}/mcp "
+        print(f"  {where}claude mcp add --scope {scope} --transport http pointman {url}/mcp "
               f"--header \"Authorization: Bearer {token}\"")
         print("\nInstall the skill (teaches agents how to use the board):")
         print(f"  curl -fsSL {url}/skill/install.sh | sh")

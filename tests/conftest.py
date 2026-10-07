@@ -48,6 +48,17 @@ def _no_real_services(monkeypatch):
     from messageboard.agent import keychain
 
     monkeypatch.setattr(keychain, "available", lambda: False)
+    # nor this machine's Claude Code and Codex config (MB-232, MB-115): a test passes its own files
+    from messageboard.agent import drop_mb, mcp_rename
+
+    for module, own in ((drop_mb, "claude_json"), (mcp_rename, "home")):
+        real = module.migrate
+
+        def guarded(*a, _real=real, _own=own, **k):
+            if k.get(_own) is None:
+                raise AssertionError("a test reached this machine's own MCP config: pass it files in tmp_path")
+            return _real(*a, **k)
+        monkeypatch.setattr(module, "migrate", guarded)
 
 
 @pytest.fixture(autouse=True)

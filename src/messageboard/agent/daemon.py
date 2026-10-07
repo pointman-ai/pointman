@@ -1179,6 +1179,12 @@ class Agent:
             drop_mb.migrate(run=subprocess.run, claude=find_claude())
         except Exception as e:  # noqa: BLE001 - never stops the node: they're moved next start
             log.warning("dropping mb: %s", e)
+        try:                                         # the board's MCP server is `pointman` here too (MB-115)
+            from . import mcp_rename
+            from .wake import find_claude
+            mcp_rename.migrate(run=subprocess.run, claude=find_claude())
+        except Exception as e:  # noqa: BLE001 - never stops the node: it tries again next start
+            log.warning("MCP rename: %s", e)
         threads = [threading.Thread(target=self.heartbeat_loop, daemon=True)]
         if self.cfg.dailies:
             threads += [threading.Thread(target=self.worker, args=("heavy", self.heavy), daemon=True),
