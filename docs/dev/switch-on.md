@@ -42,6 +42,10 @@ node/packaging/install-macos.sh --with-wakes --with-terminals
   ["session", "shell"]` and `questions = true` into the allowlist. `~/.local/bin/mb-node allow
   --terminals off --questions off` (or `--terminals shell`, `session`) changes it at once, with no
   restart.
+- **Your devices (MB-269, once the apps sign):** on each machine, `~/.local/bin/mb-node allow --device
+  <fingerprint>` (or `pointman-node` on Linux) for each phone or Mac you'll use, its fingerprint from
+  Settings › This device. From then on shells, typing and answers there need that device's
+  signature.
 - **On Linux** (nixos): `node/packaging/install-linux.sh`, with the same flags, makes it a systemd user
   service (`pointman-rust-node`) running core's build, which `pointman node update` puts at
   `~/.local/bin/pointman-node` (`--build` builds the checkout instead). For a shell from the apps

@@ -20,6 +20,7 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 libc = "0.2"
 mb-herdr = { path = "../crates/mb-herdr" }
 mb-vault = { path = "../crates/mb-vault" }
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
 serde = { version = "1", features = ["derive"] }

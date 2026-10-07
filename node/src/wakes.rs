@@ -108,6 +108,17 @@ pub struct Allow {
     /// what's on screen to core, and an answer approves what the agent asked.
     #[serde(default)]
     pub questions: bool,
+    /// Devices pinned here (MB-269): a person's phone or Mac, added at this machine with `allow --device`,
+    /// never by core. Only what they sign opens what `require_signed` lists.
+    #[serde(default)]
+    pub devices: Vec<crate::signed::Device>,
+    /// The workspace those devices sign for (pinned with the first of them).
+    #[serde(default)]
+    pub workspace: Option<String>,
+    /// What needs a pinned device's signature: shell, session, keys, answer. Unset: shell, keys and
+    /// answer once a device is pinned, nothing before.
+    #[serde(default)]
+    pub require_signed: Option<Vec<String>>,
     #[serde(skip)]
     file: PathBuf,
 }
@@ -149,6 +160,14 @@ impl Allow {
         wake.permission_mode = mode;
         wake.allowed_tools = tools;
         Ok(())
+    }
+
+    /// Whether `what` (shell, session, keys, answer) needs a pinned device's signature here.
+    pub fn requires(&self, what: &str) -> bool {
+        match &self.require_signed {
+            Some(list) => list.iter().any(|w| w == what),
+            None => !self.devices.is_empty() && crate::signed::DEFAULT_REQUIRED.contains(&what),
+        }
     }
 
     /// Whether the apps may open this kind of terminal here: only when this file says so.
@@ -257,6 +276,77 @@ pub fn allow_questions(file: &Path, on: bool) -> Result<bool, String> {
         }
     })?;
     Ok(on)
+}
+
+fn devices_value(devices: &[crate::signed::Device]) -> Result<toml::Value, String> {
+    toml::Value::try_from(devices).map_err(|e| e.to_string())
+}
+
+/// `pointman node allow --device <fingerprint>`: pins a device (as core listed it for `workspace`), or
+/// replaces one with its fingerprint. A workspace other than the one pinned already is refused.
+/// Returns every device pinned.
+pub fn pin_device(
+    file: &Path,
+    device: crate::signed::Device,
+    workspace: &str,
+) -> Result<Vec<crate::signed::Device>, String> {
+    let allow = Allow::load(file)?;
+    if let Some(ws) = allow.workspace.as_deref().filter(|w| *w != workspace) {
+        return Err(format!("this machine's devices sign for workspace {ws}, not {workspace}"));
+    }
+    let mut devices = allow.devices;
+    devices.retain(|d| crate::signed::normalize(&d.fingerprint) != crate::signed::normalize(&device.fingerprint));
+    devices.push(device);
+    let value = devices_value(&devices)?;
+    edit_allow(file, |t| {
+        t.insert("devices".into(), value);
+        t.insert("workspace".into(), toml::Value::String(workspace.to_string()));
+    })?;
+    Ok(devices)
+}
+
+/// `pointman node allow --device-remove <fingerprint>`. Returns the devices left.
+pub fn unpin_device(file: &Path, fingerprint: &str) -> Result<Vec<crate::signed::Device>, String> {
+    let mut devices = Allow::load(file)?.devices;
+    let before = devices.len();
+    devices.retain(|d| crate::signed::normalize(&d.fingerprint) != crate::signed::normalize(fingerprint));
+    if devices.len() == before {
+        return Err(format!("no device {} is pinned here", crate::signed::normalize(fingerprint)));
+    }
+    let value = devices_value(&devices)?;
+    edit_allow(file, |t| {
+        if devices.is_empty() {
+            t.remove("devices");
+        } else {
+            t.insert("devices".into(), value);
+        }
+    })?;
+    Ok(devices)
+}
+
+/// `pointman node allow --require-signed shell,keys,answer` (or `default`). Returns the list now.
+pub fn set_require_signed(file: &Path, what: &[String]) -> Result<Option<Vec<String>>, String> {
+    let mut want: Vec<String> = Vec::new();
+    for w in what.iter().map(|w| w.trim()).filter(|w| !w.is_empty()) {
+        if w == "default" {
+            Allow::load(file)?;
+            edit_allow(file, |t| {
+                t.remove("require_signed");
+            })?;
+            return Ok(None);
+        }
+        if !crate::signed::SIGNABLE.contains(&w) {
+            return Err(format!("{w:?} isn't something to sign: shell, session, keys, answer (or default)"));
+        }
+        if !want.iter().any(|x| x == w) {
+            want.push(w.to_string());
+        }
+    }
+    Allow::load(file)?;
+    edit_allow(file, |t| {
+        t.insert("require_signed".into(), toml::Value::Array(want.iter().map(|w| w.as_str().into()).collect()));
+    })?;
+    Ok(Some(want))
 }
 
 /// Rewrites the allowlist with `change` made to it, owner-only; every other setting in it stays.
@@ -1268,6 +1358,48 @@ mod tests {
         assert!(allow_questions(&file, true).unwrap() && Allow::load(&file).unwrap().questions);
         assert!(!allow_questions(&file, false).unwrap() && !Allow::load(&file).unwrap().questions);
         assert_eq!(Allow::load(&file).unwrap().folders.len(), 2);
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    /// MB-269: devices pinned at the machine, the workspace they sign for, and what needs a signature.
+    #[test]
+    fn devices_are_pinned_here_and_decide_what_needs_signing() {
+        let d = scratch("devices");
+        let file = d.join("node-allow.toml");
+        std::fs::write(&file, "folders = [\"/tmp\"]\nterminals = [\"shell\"]\n").unwrap();
+        let none = Allow::load(&file).unwrap();
+        for w in ["shell", "session", "keys", "answer"] {
+            assert!(!none.requires(w), "nothing's signed before a device is pinned ({w})");
+        }
+        let (_, phone) = crate::signed::tests::device(1);
+        let (_, mac) = crate::signed::tests::device(2);
+        assert_eq!(pin_device(&file, phone.clone(), "ws_1").unwrap().len(), 1);
+        assert_eq!(pin_device(&file, mac.clone(), "ws_1").unwrap().len(), 2);
+        assert_eq!(pin_device(&file, phone.clone(), "ws_1").unwrap().len(), 2, "pinned again: replaced");
+        assert!(pin_device(&file, phone.clone(), "ws_2").unwrap_err().contains("workspace ws_1"));
+        let a = Allow::load(&file).unwrap();
+        assert_eq!(
+            (a.devices.len(), a.workspace.as_deref(), a.terminals.clone()),
+            (2, Some("ws_1"), vec!["shell".into()])
+        );
+        assert_eq!(a.devices[0], mac, "as pinned");
+        for (w, need) in [("shell", true), ("keys", true), ("answer", true), ("session", false)] {
+            assert_eq!(a.requires(w), need, "{w}");
+        }
+        assert_eq!(
+            set_require_signed(&file, &["session".into(), "shell".into()]).unwrap().unwrap(),
+            ["session", "shell"]
+        );
+        let a = Allow::load(&file).unwrap();
+        assert!(a.requires("session") && a.requires("shell") && !a.requires("keys"));
+        assert!(set_require_signed(&file, &["root".into()]).unwrap_err().contains("isn't something to sign"));
+        assert_eq!(set_require_signed(&file, &["default".into()]).unwrap(), None);
+        assert!(Allow::load(&file).unwrap().requires("keys"));
+        assert_eq!(unpin_device(&file, &phone.fingerprint.to_lowercase()).unwrap().len(), 1);
+        assert!(unpin_device(&file, &phone.fingerprint).unwrap_err().contains("no device"));
+        assert!(unpin_device(&file, &mac.fingerprint).unwrap().is_empty());
+        assert!(!Allow::load(&file).unwrap().requires("shell"), "none pinned: nothing signed");
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
         std::fs::remove_dir_all(d).ok();
     }
 
