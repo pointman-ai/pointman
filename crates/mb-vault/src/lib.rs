@@ -7,6 +7,11 @@
 //!   ChaCha20-Poly1305 with the secret's id as associated data). Both open.
 //! - **Files:** what's sealed is a small JSON payload, a whole file or some variables from a `.env`
 //!   file, and writing one merges variables into a `.env` file without saying any value.
+//! - **Secret ids** are 1 and up: 0 and below are refused both ways, so nothing sealed for something
+//!   else can pass as a secret.
+//! - **A terminal's key** (MB-259) is sealed in a domain of its own ([`seal_terminal_key`]): v1's
+//!   layout, but its own HKDF info and the machine and kind as associated data, so no vault job can
+//!   open or reseal one (shipwright's review, B1).
 //!
 //! No error here ever carries a secret's value.
 
@@ -29,10 +34,12 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use x25519_dalek::{PublicKey, StaticSecret};
+use zeroize::Zeroizing;
 
 /// A secret is at most this big.
 pub const MAX_BYTES: u64 = 64 * 1024;
 const INFO: &[u8] = b"messageboard secret v1";
+const TERMINAL_INFO: &[u8] = b"pointman terminal v1";
 const AGE_HEADER: &[u8] = b"age-encryption.org/v1\n";
 
 /// Why a secret couldn't be read or written. Its message never carries a value.
@@ -144,16 +151,31 @@ fn bound(secret_id: i64) -> Vec<u8> {
     format!("messageboard secret {secret_id}\n").into_bytes()
 }
 
-fn v1_cipher(shared: &[u8; 32], ephemeral: &[u8], recipient: &[u8]) -> ChaCha20Poly1305 {
+fn v1_cipher(shared: &[u8; 32], ephemeral: &[u8], recipient: &[u8], info: &[u8]) -> ChaCha20Poly1305 {
     let salt = [ephemeral, recipient].concat();
-    let mut okm = [0u8; 32];
-    Hkdf::<Sha256>::new(Some(&salt), shared).expand(INFO, &mut okm).expect("32 bytes is a valid length");
-    ChaCha20Poly1305::new(Key::from_slice(&okm))
+    let mut okm = Zeroizing::new([0u8; 32]);
+    Hkdf::<Sha256>::new(Some(&salt), shared).expand(info, okm.as_mut()).expect("32 bytes is a valid length");
+    ChaCha20Poly1305::new(Key::from_slice(okm.as_ref()))
+}
+
+fn secret_id_ok(secret_id: i64) -> Result<()> {
+    if secret_id <= 0 {
+        return err(format!("{secret_id} isn't a secret's id"));
+    }
+    Ok(())
+}
+
+fn public_key_of(recipient: &str) -> Result<[u8; 32]> {
+    B64.decode(recipient)
+        .ok()
+        .and_then(|r| r.try_into().ok())
+        .ok_or_else(|| SecretError("not an X25519 public key".into()))
 }
 
 /// payload, openable only with the private key behind `recipient` (a machine's public key, base64):
 /// as age when that machine opens it, otherwise the format before it.
 pub fn seal(payload: &[u8], recipient: &str, secret_id: i64, as_age: bool) -> Result<String> {
+    secret_id_ok(secret_id)?;
     if as_age {
         let r = age::x25519::Recipient::from_str(&age_recipient(recipient)?)
             .map_err(|_| SecretError("not an X25519 public key".into()))?;
@@ -161,25 +183,80 @@ pub fn seal(payload: &[u8], recipient: &str, secret_id: i64, as_age: bool) -> Re
             .map_err(|_| SecretError("couldn't seal it".into()))?;
         return Ok(B64.encode(sealed));
     }
-    let theirs: [u8; 32] = B64
-        .decode(recipient)
-        .ok()
-        .and_then(|r| r.try_into().ok())
-        .ok_or_else(|| SecretError("not an X25519 public key".into()))?;
-    let eph = StaticSecret::random_from_rng(OsRng);
-    let mine = PublicKey::from(&eph);
-    let shared = eph.diffie_hellman(&PublicKey::from(theirs));
     let mut nonce = [0u8; 12];
     OsRng.fill_bytes(&mut nonce);
-    let aad = secret_id.to_string();
-    let sealed = v1_cipher(shared.as_bytes(), mine.as_bytes(), &theirs)
-        .encrypt(Nonce::from_slice(&nonce), Payload { msg: payload, aad: aad.as_bytes() })
+    seal_v1(
+        payload,
+        &public_key_of(recipient)?,
+        INFO,
+        secret_id.to_string().as_bytes(),
+        StaticSecret::random_from_rng(OsRng),
+        nonce,
+    )
+}
+
+/// v1: an ephemeral X25519 key agreed with the recipient's, HKDF-SHA256 (salt: both public keys) with
+/// `info`, then ChaCha20-Poly1305: base64 of ephemeral key ‖ nonce ‖ ciphertext ‖ tag.
+fn seal_v1(
+    payload: &[u8],
+    theirs: &[u8; 32],
+    info: &[u8],
+    aad: &[u8],
+    eph: StaticSecret,
+    nonce: [u8; 12],
+) -> Result<String> {
+    let mine = PublicKey::from(&eph);
+    let shared = eph.diffie_hellman(&PublicKey::from(*theirs));
+    let sealed = v1_cipher(shared.as_bytes(), mine.as_bytes(), theirs, info)
+        .encrypt(Nonce::from_slice(&nonce), Payload { msg: payload, aad })
         .map_err(|_| SecretError("couldn't seal it".into()))?;
     Ok(B64.encode([mine.as_bytes().as_slice(), &nonce, &sealed].concat()))
 }
 
+fn open_v1(raw: &[u8], key: &MachineKey, info: &[u8], aad: &[u8]) -> Option<Vec<u8>> {
+    if raw.len() < 44 + 16 {
+        return None;
+    }
+    let (eph, rest) = raw.split_at(32);
+    let (nonce, body) = rest.split_at(12);
+    let eph: [u8; 32] = eph.try_into().unwrap();
+    let shared = key.secret.diffie_hellman(&PublicKey::from(eph));
+    let mine = PublicKey::from(&key.secret);
+    v1_cipher(shared.as_bytes(), &eph, mine.as_bytes(), info)
+        .decrypt(Nonce::from_slice(nonce), Payload { msg: body, aad })
+        .ok()
+}
+
+fn terminal_aad(machine: &str, kind: &str) -> Vec<u8> {
+    format!("{machine}\n{kind}").into_bytes()
+}
+
+/// A terminal's fresh 32-byte key (MB-259), sealed to a machine (`recipient`, its public key in
+/// base64) for one kind of terminal there: v1's layout (92 bytes), HKDF info `pointman terminal v1`,
+/// associated data `"{machine}\n{kind}"`. The apps seal; the node opens with [`unseal_terminal_key`].
+pub fn seal_terminal_key(key: &[u8; 32], recipient: &str, machine: &str, kind: &str) -> Result<String> {
+    let mut nonce = [0u8; 12];
+    OsRng.fill_bytes(&mut nonce);
+    let theirs = public_key_of(recipient)?;
+    seal_v1(key, &theirs, TERMINAL_INFO, &terminal_aad(machine, kind), StaticSecret::random_from_rng(OsRng), nonce)
+}
+
+/// A terminal's key, if it was sealed to this machine's key for this machine's name and this kind.
+pub fn unseal_terminal_key(sealed: &str, key: &MachineKey, machine: &str, kind: &str) -> Result<Zeroizing<[u8; 32]>> {
+    let cant = || SecretError("this machine's key can't open it, for this machine and kind of terminal".into());
+    let raw = B64.decode(sealed.trim()).map_err(|_| cant())?;
+    if raw.len() != 32 + 12 + 32 + 16 {
+        return Err(cant());
+    }
+    let opened = Zeroizing::new(open_v1(&raw, key, TERMINAL_INFO, &terminal_aad(machine, kind)).ok_or_else(cant)?);
+    let mut out = Zeroizing::new([0u8; 32]);
+    out.copy_from_slice(&opened);
+    Ok(out)
+}
+
 /// What `sealed` holds, if this machine's key can open it and it's the secret `secret_id`.
 pub fn unseal(sealed: &str, key: &MachineKey, secret_id: i64) -> Result<Vec<u8>> {
+    secret_id_ok(secret_id)?;
     let cant = || SecretError("this Mac's key can't open it (was the key replaced after it was shared?)".into());
     let raw = B64.decode(sealed.trim()).map_err(|_| cant())?;
     if raw.starts_with(AGE_HEADER) {
@@ -190,18 +267,7 @@ pub fn unseal(sealed: &str, key: &MachineKey, secret_id: i64) -> Result<Vec<u8>>
         }
         return Ok(opened[b.len()..].to_vec());
     }
-    if raw.len() < 44 + 16 {
-        return Err(cant());
-    }
-    let (eph, rest) = raw.split_at(32);
-    let (nonce, body) = rest.split_at(12);
-    let eph: [u8; 32] = eph.try_into().unwrap();
-    let shared = key.secret.diffie_hellman(&PublicKey::from(eph));
-    let mine = PublicKey::from(&key.secret);
-    let aad = secret_id.to_string();
-    v1_cipher(shared.as_bytes(), &eph, mine.as_bytes())
-        .decrypt(Nonce::from_slice(nonce), Payload { msg: body, aad: aad.as_bytes() })
-        .map_err(|_| cant())
+    open_v1(&raw, key, INFO, secret_id.to_string().as_bytes()).ok_or_else(cant)
 }
 
 // ------------------------------------------------------------------ files
@@ -576,6 +642,64 @@ mod tests {
             assert!(unseal(&sealed, &other, 7).is_err()); // nor another machine's
         }
     }
+
+    #[test]
+    fn no_secret_is_zero_or_below() {
+        let key = MachineKey::from_bytes([3u8; 32]);
+        for sid in [0, -1, i64::MIN] {
+            for as_age in [false, true] {
+                assert!(seal(b"x", &key.public_key(), sid, as_age).unwrap_err().0.contains("isn't a secret's id"));
+            }
+            let sealed = seal(b"x", &key.public_key(), 1, false).unwrap();
+            assert!(unseal(&sealed, &key, sid).unwrap_err().0.contains("isn't a secret's id"));
+        }
+    }
+
+    /// shipwright's review, B1: a terminal's key and a secret can't pass for each other, so no vault
+    /// job (reseal, save) opens a terminal's key, and a key sealed for one machine or kind opens for no other.
+    #[test]
+    fn a_terminals_key_is_its_own_domain() {
+        let key = MachineKey::from_bytes([5u8; 32]);
+        let t = [9u8; 32];
+        let sealed = seal_terminal_key(&t, &key.public_key(), "nixos", "session").unwrap();
+        assert_eq!(B64.decode(&sealed).unwrap().len(), 92);
+        assert_eq!(*unseal_terminal_key(&sealed, &key, "nixos", "session").unwrap(), t);
+        assert!(unseal_terminal_key(&sealed, &key, "nixos", "shell").is_err(), "another kind");
+        assert!(unseal_terminal_key(&sealed, &key, "studio", "session").is_err(), "another machine");
+        assert!(unseal_terminal_key(&sealed, &MachineKey::from_bytes([6u8; 32]), "nixos", "session").is_err());
+        // as a secret, for any id: never
+        for sid in [1, 2, 7, 1 << 40] {
+            assert!(unseal(&sealed, &key, sid).is_err());
+        }
+        // and a secret's seal isn't a terminal's key, even with its id spelled as a machine and kind
+        let secret = seal(&t, &key.public_key(), 1, false).unwrap();
+        assert!(unseal_terminal_key(&secret, &key, "1", "").is_err());
+        assert!(unseal_terminal_key(&secret, &key, "nixos", "session").is_err());
+    }
+
+    /// The vector for the apps (CryptoKit): every input fixed, so their seal must give these bytes
+    /// (checked against Python's cryptography too). Machine key 32 × 0x01, ephemeral key 32 × 0x02,
+    /// nonce 12 × 0x03, the terminal's key 32 × 0x09, for a session on nixos.
+    #[test]
+    fn a_terminals_key_known_answer() {
+        let machine = MachineKey::from_bytes([1u8; 32]);
+        let sealed = seal_v1(
+            &[9u8; 32],
+            &public_key_of(&machine.public_key()).unwrap(),
+            TERMINAL_INFO,
+            &terminal_aad("nixos", "session"),
+            StaticSecret::from([2u8; 32]),
+            [3u8; 12],
+        )
+        .unwrap();
+        assert_eq!(machine.public_key(), TERMINAL_KAT_MACHINE_PUBLIC);
+        assert_eq!(sealed, TERMINAL_KAT_SEALED);
+        assert_eq!(*unseal_terminal_key(&sealed, &machine, "nixos", "session").unwrap(), [9u8; 32]);
+    }
+
+    const TERMINAL_KAT_MACHINE_PUBLIC: &str = "pOCSkrZRwni5dyxWn1+puxPZBrRqtoyd+dwrRAn4ogk=";
+    const TERMINAL_KAT_SEALED: &str =
+        "zo060cy2M+x7cMF4FKXHbs0CloUFDTRHRboFhw5YfVkDAwMDAwMDAwMDAwNmPdCnwW2bxM/t23gra9WkdyRO3OwH1FHEg6mtqlHvMoNpP35lyAIK+zuid/mqV8w=";
 
     #[test]
     fn fingerprints_and_age_spellings() {

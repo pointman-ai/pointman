@@ -6,8 +6,9 @@
 # and its allowlist gets each folder in this machine's wake.toml (nothing else: add more with
 # `mb-node allow --folder <path>`). Core only wakes agents the registry marks resident.
 # --with-terminals: it also takes the apps' terminals and agents' questions (terminal.open, session.answer;
-# MB-259), and its allowlist switches on both kinds of terminal (session, shell). Undo that one with
-# `mb-node allow --terminals off`: the node then refuses every terminal, whatever core sends.
+# MB-259), and its allowlist switches on both kinds of terminal (session, shell) and agents' questions.
+# Undo them with `mb-node allow --terminals off --questions off`: the node then refuses every terminal and
+# answer, whatever core sends.
 # kinds default to the jobs it has taken over so far. While it runs, the Python node on this machine
 # isn't given those kinds; stop it and they go back to the Python node at once.
 set -eu
@@ -56,7 +57,7 @@ PY
 fi
 
 if [ "$TERMINALS" = yes ]; then
-    "$BIN" allow --terminals session,shell
+    "$BIN" allow --terminals session,shell --questions on
 fi
 
 cat > "$PLIST" <<PLIST

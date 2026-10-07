@@ -3,20 +3,26 @@
 //!
 //! - **Opening:** only kinds this machine's node-allow.toml lists (`terminals = ["session",
 //!   "shell"]`; none by default). `sealed_key` is a fresh 32-byte key sealed to this machine's
-//!   vault key (v1, secret 0); a key the node has used before is refused, so a core that replays an
-//!   old open and its frames can't type them into a new shell.
+//!   vault key in a domain of its own (mb-vault's `seal_terminal_key`: HKDF info `pointman terminal
+//!   v1`, this machine's name and the kind as associated data), so no vault job can open or reseal
+//!   it (shipwright's review, B1), and a key sealed for a session can't open a shell. A key the node
+//!   has used before is refused, so a core that replays an old open and its frames can't type them
+//!   into a new shell.
 //! - **Frames:** `{"t": "term", "id", "seq", "data"}`, `data` base64 of ChaCha20-Poly1305 under the
 //!   key, no associated data. The nonce is a big-endian u32 direction (0 app → node, 1 node → app)
-//!   and the big-endian u64 seq. Each side counts from 0; a frame whose seq isn't higher than the
-//!   last one taken, or that doesn't open, is dropped.
+//!   and the big-endian u64 seq. Each side counts from 0, one by one: an app's frame with any other
+//!   seq, or one that doesn't open, closes the terminal. An empty one is the app saying it's still
+//!   there.
 //! - **Control:** `term_ctl` ops `resize {cols, rows}`, `keys {on}` and `close {reason}` come in;
 //!   `opened {cols, rows}` and `closed {reason}` go out.
 //! - **A session** opens read-only: the node sends the pane's screen (herdr has no raw output, so
 //!   it's repainted: the whole screen first, then the rows that changed), and types what comes in
 //!   only after `keys on`. **A shell** takes keys from the start (`keys` true) and resizes.
-//! - **Closing:** after 15 minutes without a frame either way, when the stream drops (core doesn't
-//!   send `terminal.open` again after a reconnect), when the app or core closes it, or when the
-//!   shell or session ends. Logs say which terminal, its kind, size and bytes, never what's in it.
+//! - **Closing:** after 15 minutes without a frame from the app that opens (output and anything
+//!   unsealed don't count), after 8 hours whatever happens, when the stream drops (core doesn't send
+//!   `terminal.open` again after a reconnect), when the app or core closes it, or when the shell or
+//!   session ends. A shell's whole session is hung up, every job it started included. Logs say
+//!   which terminal, its kind, size and bytes, never what's in it.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Write as _;
@@ -53,8 +59,11 @@ pub fn is_terminal_kind(kind: &str) -> bool {
     KINDS.contains(&kind)
 }
 
-/// A terminal with no frame either way for this long is closed (core counts the same).
+/// A terminal with no frame from the app that opens, for this long, is closed. Apps send an empty
+/// one every 5 minutes while the terminal's on screen.
 pub const IDLE: Duration = Duration::from_secs(15 * 60);
+/// A terminal is closed after this long, whatever happens.
+pub const MAX_LIFE: Duration = Duration::from_secs(8 * 60 * 60);
 /// At most this many terminals open on a node at once.
 pub const MAX_OPEN: usize = 8;
 /// The most a frame carries, before sealing and base64 (well under the stream's 1 MiB).
@@ -137,8 +146,7 @@ impl UsedKeys {
             return Ok(false);
         }
         self.seen.insert(digest.clone());
-        self.order.push_back(digest.clone());
-        let rewrite = self.order.len() > KEPT_KEYS;
+        self.order.push_back(digest);
         while self.order.len() > KEPT_KEYS {
             if let Some(old) = self.order.pop_front() {
                 self.seen.remove(&old);
@@ -147,17 +155,21 @@ impl UsedKeys {
         if let Some(dir) = self.file.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
-        let mut opts = std::fs::OpenOptions::new();
-        opts.create(true).mode(0o600);
-        if rewrite {
-            opts.write(true).truncate(true);
-        } else {
-            opts.append(true);
-        }
-        let mut f = opts.open(&self.file).map_err(|e| format!("{}: {e}", self.file.display()))?;
-        let text: String =
-            if rewrite { self.order.iter().map(|d| format!("{d}\n")).collect() } else { format!("{digest}\n") };
-        f.write_all(text.as_bytes()).map_err(|e| format!("{}: {e}", self.file.display()))?;
+        // the whole list to a new file, then a rename: a crash leaves the old list or the new one
+        let tmp = self.file.with_extension("new");
+        let wrote = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)
+            .and_then(|mut f| {
+                let text: String = self.order.iter().map(|d| format!("{d}\n")).collect();
+                f.write_all(text.as_bytes())?;
+                f.sync_all()
+            })
+            .and_then(|_| std::fs::rename(&tmp, &self.file));
+        wrote.map_err(|e| format!("{}: {e}", self.file.display()))?;
         Ok(true)
     }
 }
@@ -300,25 +312,49 @@ pub fn repaint(before: Option<&[String]>, now: &[String]) -> Option<String> {
 
 // ------------------------------------------------------------------------------- a shell's PTY
 
-/// A PTY: its master (non-blocking, close-on-exec) and its slave, sized.
+/// `ptsname` keeps its answer in one buffer for the whole process: one caller at a time.
+static PTSNAME: Mutex<()> = Mutex::new(());
+
+fn os_err<T>(r: libc::c_int, ok: T) -> std::io::Result<T> {
+    if r < 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(ok)
+    }
+}
+
+/// A PTY: its master (non-blocking) and its slave, sized. Both are close-on-exec from the moment they
+/// open (`/dev/ptmx` and the slave opened with O_CLOEXEC, as posix_openpt does), so no program another
+/// thread starts meanwhile inherits either (shipwright's review).
 fn open_pty(cols: u16, rows: u16) -> std::io::Result<(OwnedFd, OwnedFd)> {
-    let (mut master, mut slave): (libc::c_int, libc::c_int) = (-1, -1);
-    let mut size = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
-    // SAFETY: openpty writes two fds into the ints given; no name buffer, default termios
-    let r = unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut(), &mut size) };
-    if r != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: both fds were just opened and are owned here alone
-    let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
-    for fd in [master.as_raw_fd(), slave.as_raw_fd()] {
-        // SAFETY: fcntl on an fd this function owns
-        unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
-    }
-    // SAFETY: as above
+    let flags = libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC;
+    // SAFETY: a path that's a C string, flags as above
+    let m = unsafe { libc::open(c"/dev/ptmx".as_ptr(), flags) };
+    os_err(m, ())?;
+    // SAFETY: just opened, owned here alone
+    let master = unsafe { OwnedFd::from_raw_fd(m) };
+    // SAFETY: grantpt and unlockpt on the master just opened
+    os_err(unsafe { libc::grantpt(master.as_raw_fd()) }, ())?;
+    os_err(unsafe { libc::unlockpt(master.as_raw_fd()) }, ())?;
+    let name = {
+        let _one = PTSNAME.lock().unwrap();
+        // SAFETY: ptsname's buffer is copied out before the lock is let go
+        let p = unsafe { libc::ptsname(master.as_raw_fd()) };
+        if p.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        unsafe { std::ffi::CStr::from_ptr(p) }.to_owned()
+    };
+    // SAFETY: the slave's path from ptsname, flags as above
+    let sl = unsafe { libc::open(name.as_ptr(), flags) };
+    os_err(sl, ())?;
+    // SAFETY: just opened, owned here alone
+    let slave = unsafe { OwnedFd::from_raw_fd(sl) };
+    set_size(&master, cols, rows);
+    // SAFETY: fcntl on the master this function owns
     unsafe {
-        let flags = libc::fcntl(master.as_raw_fd(), libc::F_GETFL);
-        libc::fcntl(master.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK);
+        let fl = libc::fcntl(master.as_raw_fd(), libc::F_GETFL);
+        libc::fcntl(master.as_raw_fd(), libc::F_SETFL, fl | libc::O_NONBLOCK);
     }
     Ok((master, slave))
 }
@@ -329,19 +365,28 @@ fn set_size(master: &OwnedFd, cols: u16, rows: u16) {
     unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ as _, &size) };
 }
 
+/// This account's name and login shell, from the user database (`getpwuid_r`, so no other thread's
+/// lookup can change them under it), never from the node's environment.
+pub fn account() -> (Option<String>, Option<String>) {
+    let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut found: *mut libc::passwd = std::ptr::null_mut();
+    let mut buf = vec![0 as libc::c_char; 16 * 1024];
+    // SAFETY: getpwuid_r fills `pw` with pointers into `buf`, which outlives every read below
+    let r = unsafe { libc::getpwuid_r(libc::getuid(), &mut pw, buf.as_mut_ptr(), buf.len(), &mut found) };
+    if r != 0 || found.is_null() {
+        return (None, None);
+    }
+    let text = |p: *const libc::c_char| {
+        // SAFETY: a C string in `buf`, or null
+        (!p.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned())
+    };
+    (text(pw.pw_name).filter(|n| !n.is_empty()), text(pw.pw_shell).filter(|s| !s.is_empty()))
+}
+
 /// The person's login shell: their account's, else $SHELL, else /bin/sh.
 pub fn login_shell() -> PathBuf {
-    // SAFETY: getpwuid's record is read at once, on this thread
-    let from_account = unsafe {
-        let pw = libc::getpwuid(libc::getuid());
-        if pw.is_null() || (*pw).pw_shell.is_null() {
-            None
-        } else {
-            Some(std::ffi::CStr::from_ptr((*pw).pw_shell).to_string_lossy().into_owned())
-        }
-    };
-    from_account
-        .filter(|s| !s.is_empty())
+    account()
+        .1
         .or_else(|| std::env::var("SHELL").ok().filter(|s| !s.is_empty()))
         .map(PathBuf::from)
         .filter(|p| p.is_file())
@@ -353,7 +398,7 @@ pub fn login_shell() -> PathBuf {
 fn spawn_shell(shell: &Path, folder: &Path, slave: OwnedFd) -> std::io::Result<tokio::process::Child> {
     let name = shell.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "sh".into());
     let home = config::home();
-    let user = std::env::var("USER").unwrap_or_default();
+    let user = account().0.unwrap_or_default();
     let mut cmd = tokio::process::Command::new(shell);
     cmd.arg0(format!("-{name}"))
         .current_dir(folder)
@@ -385,6 +430,34 @@ fn spawn_shell(shell: &Path, folder: &Path, slave: OwnedFd) -> std::io::Result<t
         });
     }
     cmd.spawn()
+}
+
+/// Every process in a session (the shell's: its id is the shell's pid), whatever process group each is
+/// in: the shell, and every job it started. Found by asking each process its session (`getsid`), since
+/// a Mac's `pkill` and `ps` can't say. Never session 0 or 1.
+fn session_members(sid: u32) -> Vec<libc::pid_t> {
+    if sid <= 1 {
+        return Vec::new();
+    }
+    let Ok(out) =
+        std::process::Command::new("ps").args(["-A", "-o", "pid="]).stderr(std::process::Stdio::null()).output()
+    else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .split_whitespace()
+        .filter_map(|p| p.parse::<libc::pid_t>().ok())
+        // SAFETY: getsid only reads a process's session id
+        .filter(|&p| p > 1 && unsafe { libc::getsid(p) } == sid as libc::pid_t)
+        .collect()
+}
+
+/// A signal to every process in a session.
+fn signal_session(sid: u32, signal: libc::c_int) {
+    for p in session_members(sid) {
+        // SAFETY: a signal to a process in the shell's own session
+        unsafe { libc::kill(p, signal) };
+    }
 }
 
 /// Reads what's there now: Ok(0) at the end (the shell's gone: EIO on a Mac).
@@ -430,8 +503,8 @@ struct Term {
     target: String,
     sealer: Sealer,
     keys: AtomicBool,
-    /// The last seq taken from the app.
-    last_in: Mutex<Option<u64>>,
+    /// The seq the app's next frame must have.
+    next_in: Mutex<u64>,
     next_out: AtomicU64,
     activity: Mutex<Instant>,
     opened: Instant,
@@ -459,6 +532,7 @@ pub struct Options {
     /// The shell to open [default: the person's login shell].
     pub shell: Option<PathBuf>,
     pub idle: Duration,
+    pub max_life: Duration,
 }
 
 pub struct Terminals {
@@ -467,13 +541,33 @@ pub struct Terminals {
     sessions: Arc<Sessions>,
     vault: Arc<Vault>,
     open: Mutex<HashMap<String, Arc<Term>>>,
+    /// Ids being opened: taken before the first await, so two opens of one id, or a ninth
+    /// terminal, can't slip in between a check and the open.
+    opening: Mutex<HashSet<String>>,
     used: Mutex<UsedKeys>,
+}
+
+/// An id being opened; let go when the open's done, whichever way.
+struct Opening<'a>(&'a Terminals, String);
+
+impl Drop for Opening<'_> {
+    fn drop(&mut self) {
+        self.0.opening.lock().unwrap().remove(&self.1);
+    }
 }
 
 impl Terminals {
     pub fn new(opts: Options, stream: Arc<Stream>, sessions: Arc<Sessions>, vault: Arc<Vault>) -> Arc<Self> {
         let used = UsedKeys::load(opts.state_dir.join("terminal-keys"));
-        Arc::new(Terminals { opts, stream, sessions, vault, open: Mutex::default(), used: Mutex::new(used) })
+        Arc::new(Terminals {
+            opts,
+            stream,
+            sessions,
+            vault,
+            open: Mutex::default(),
+            opening: Mutex::default(),
+            used: Mutex::new(used),
+        })
     }
 
     /// Takes the stream's terminal frames, closes idle terminals, and closes them all when the stream drops.
@@ -503,16 +597,23 @@ impl Terminals {
                         }
                     }
                     _ = tokio::time::sleep(every) => {
-                        let idle: Vec<String> = me
+                        let due: Vec<(String, &str)> = me
                             .open
                             .lock()
                             .unwrap()
                             .values()
-                            .filter(|t| t.activity.lock().unwrap().elapsed() >= me.opts.idle)
-                            .map(|t| t.id.clone())
+                            .filter_map(|t| {
+                                if t.opened.elapsed() >= me.opts.max_life {
+                                    Some((t.id.clone(), "open too long"))
+                                } else if t.activity.lock().unwrap().elapsed() >= me.opts.idle {
+                                    Some((t.id.clone(), "idle"))
+                                } else {
+                                    None
+                                }
+                            })
                             .collect();
-                        for id in idle {
-                            me.close(&id, "idle", true);
+                        for (id, why) in due {
+                            me.close(&id, why, true);
                         }
                     }
                 }
@@ -541,7 +642,6 @@ impl Terminals {
             let frame = json!({"t": "term", "id": term.id, "seq": seq, "data": data}).to_string();
             if self.stream.send_frame(frame) {
                 term.bytes_out.fetch_add(chunk.len() as u64, Ordering::Relaxed);
-                term.touch();
             }
         }
     }
@@ -571,24 +671,39 @@ impl Terminals {
             debug!("a {} frame for terminal {id:?}, which isn't open here", f["t"]);
             return;
         };
-        term.touch();
         if f["t"] == "term" {
+            // a frame out of turn, or one that doesn't open, is someone else's: the terminal closes
             let (Some(seq), Some(data)) = (f["seq"].as_u64(), f["data"].as_str()) else {
                 warn!("terminal {id}: a frame without seq or data");
-                return;
+                return self.close(id, "a frame that isn't one", true);
             };
-            let mut last = term.last_in.lock().unwrap();
-            if last.is_some_and(|l| seq <= l) {
-                warn!("terminal {id}: frame {seq} again or out of order; dropped");
-                return;
-            }
-            let Some(bytes) = term.sealer.open(TO_NODE, seq, data) else {
-                warn!("terminal {id}: frame {seq} doesn't open with its key; dropped");
-                return;
+            let opened = {
+                let mut next = term.next_in.lock().unwrap();
+                if seq != *next {
+                    Err(format!("frame {seq} came when {} was due", *next))
+                } else {
+                    match term.sealer.open(TO_NODE, seq, data) {
+                        Some(bytes) => {
+                            *next += 1;
+                            Ok(bytes)
+                        }
+                        None => Err(format!("frame {seq} doesn't open with its key")),
+                    }
+                }
             };
-            *last = Some(seq);
-            drop(last);
+            let bytes = match opened {
+                Ok(b) => b,
+                Err(why) => {
+                    warn!("terminal {id}: {why}");
+                    return self.close(id, "a frame out of turn, or one that doesn't open", true);
+                }
+            };
+            // only the app's own frames keep it open: nothing core makes up, and no output
+            term.touch();
             term.bytes_in.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+            if bytes.is_empty() {
+                return; // still there
+            }
             if !term.keys.load(Ordering::Relaxed) {
                 debug!("terminal {id}: keys are off; {} bytes not typed", bytes.len());
                 return;
@@ -663,18 +778,21 @@ impl Terminals {
         }
         let open = parse_open(&cmd.params)?;
         Allow::load(&self.opts.allow_file)?.check_terminal(open.kind.as_str())?;
-        {
+        let _opening = {
             let map = self.open.lock().unwrap();
-            if map.contains_key(&open.terminal) {
+            let mut opening = self.opening.lock().unwrap();
+            if map.contains_key(&open.terminal) || opening.contains(&open.terminal) {
                 return Err(format!("terminal {} is already open", open.terminal));
             }
-            if map.len() >= MAX_OPEN {
+            if map.len() + opening.len() >= MAX_OPEN {
                 return Err(format!("this node has {MAX_OPEN} terminals open already: close one first"));
             }
-        }
-        let key = self.vault.key()?;
-        let opened = mb_vault::unseal(&open.sealed_key, &key, 0).map_err(|e| format!("the terminal's key: {e}"))?;
-        let key: [u8; 32] = opened.try_into().map_err(|_| "the terminal's key isn't 32 bytes".to_string())?;
+            opening.insert(open.terminal.clone());
+            Opening(self, open.terminal.clone())
+        };
+        let machine_key = self.vault.key()?;
+        let key = mb_vault::unseal_terminal_key(&open.sealed_key, &machine_key, &self.opts.machine, open.kind.as_str())
+            .map_err(|e| format!("the terminal's key: {e}"))?;
         if !self.used.lock().unwrap().first_use(&key)? {
             return Err("this terminal's key has been used before: each terminal needs a fresh one".into());
         }
@@ -698,7 +816,7 @@ impl Terminals {
             target,
             sealer: Sealer::new(key),
             keys: AtomicBool::new(keys),
-            last_in: Mutex::new(None),
+            next_in: Mutex::new(0),
             next_out: AtomicU64::new(0),
             activity: Mutex::new(Instant::now()),
             opened: Instant::now(),
@@ -744,6 +862,8 @@ impl Terminals {
         mut input: mpsc::UnboundedReceiver<Input>,
     ) {
         let mut closed = term.closed.subscribe();
+        // the shell leads its own session: its id is the shell's pid (gone from `child` once it's waited on)
+        let sid = child.id().unwrap_or(0);
         let mut buf = vec![0u8; CHUNK];
         let mut pending: VecDeque<u8> = VecDeque::new();
         let why = loop {
@@ -794,11 +914,11 @@ impl Terminals {
                 }
                 got = input.recv() => match got {
                     Some(Input::Keys(bytes)) => {
+                        // never half a paste: a shell that isn't reading closes instead
                         if pending.len() + bytes.len() > 4 * MAX_INPUT {
-                            warn!("terminal {}: input is backing up; {} bytes dropped", term.id, bytes.len());
-                        } else {
-                            pending.extend(bytes);
+                            break Some("the shell isn't taking input".into());
                         }
+                        pending.extend(bytes);
                     }
                     Some(Input::Resize(c, r)) => {
                         set_size(master.get_ref(), c, r);
@@ -808,16 +928,29 @@ impl Terminals {
                 },
             }
         };
-        // hang the shell up: its whole session, then for good if it lingers
-        if let Some(pid) = child.id() {
-            // SAFETY: signals to the shell's own process group (it's its session's leader)
-            unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGHUP) };
-            if tokio::time::timeout(Duration::from_secs(2), child.wait()).await.is_err() {
-                unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
-                let _ = child.wait().await;
+        // hang up the shell's whole session (every job it started), then for good whatever lingers
+        drop(master);
+        if sid > 1 {
+            // SAFETY: a signal to the shell's own process group (it leads its session)
+            unsafe { libc::kill(-(sid as libc::pid_t), libc::SIGHUP) };
+            let _ = tokio::task::spawn_blocking(move || signal_session(sid, libc::SIGHUP)).await;
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                let _ = child.try_wait(); // the shell itself, once it's gone
+                let left = tokio::task::spawn_blocking(move || session_members(sid)).await.unwrap_or_default();
+                if left.is_empty() {
+                    break;
+                }
+                if Instant::now() > deadline {
+                    // SAFETY: as above, then each process that's left in the session
+                    unsafe { libc::kill(-(sid as libc::pid_t), libc::SIGKILL) };
+                    let _ = tokio::task::spawn_blocking(move || signal_session(sid, libc::SIGKILL)).await;
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
             }
         }
-        drop(master);
+        let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
         if let Some(why) = why {
             self.close(&term.id, &why, true);
         }
@@ -866,13 +999,24 @@ impl Terminals {
         let mut closed = term.closed.subscribe();
         let mut shown: Option<Vec<String>> = None;
         let mut checked = Instant::now();
+        // a character split across two frames waits for its other half
+        let mut carry: Vec<u8> = Vec::new();
         let why = loop {
             tokio::select! {
                 _ = shut(&mut closed) => break None,
                 got = input.recv() => match got {
                     Some(Input::Keys(bytes)) => {
+                        // only into the agent: once it's gone, the pane is a shell, and typing stops
+                        if matches!(self.sessions.pane_state(&pane).await, State::Exited | State::Missing) {
+                            break Some("the agent's session ended".to_string());
+                        }
+                        carry.extend(bytes);
+                        let text = take_utf8(&mut carry);
+                        if text.is_empty() {
+                            continue;
+                        }
                         // what a person's keyboard sends, as it is: their keys now
-                        if let Err(e) = self.sessions.send_raw(&pane, &String::from_utf8_lossy(&bytes)).await {
+                        if let Err(e) = self.sessions.send_raw(&pane, &text).await {
                             warn!("terminal {}: typing into pane {pane}: {e}", term.id);
                         }
                     }
@@ -905,6 +1049,35 @@ impl Terminals {
         };
         if let Some(why) = why {
             self.close(&term.id, &why, true);
+        }
+    }
+}
+
+/// The whole characters at the front of `buf`, taken out; an unfinished one at the end stays. Bytes
+/// that can never be a character come out as U+FFFD.
+pub fn take_utf8(buf: &mut Vec<u8>) -> String {
+    let mut out = String::new();
+    loop {
+        match std::str::from_utf8(buf) {
+            Ok(s) => {
+                out.push_str(s);
+                buf.clear();
+                return out;
+            }
+            Err(e) => {
+                let good = e.valid_up_to();
+                out.push_str(std::str::from_utf8(&buf[..good]).expect("checked"));
+                match e.error_len() {
+                    None => {
+                        buf.drain(..good);
+                        return out;
+                    }
+                    Some(bad) => {
+                        out.push('\u{FFFD}');
+                        buf.drain(..good + bad);
+                    }
+                }
+            }
         }
     }
 }
@@ -1025,6 +1198,22 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
         std::fs::remove_dir_all(d).ok();
+    }
+
+    #[test]
+    fn characters_split_across_frames_arrive_whole() {
+        let mut b = Vec::new();
+        b.extend("aé".as_bytes()[..2].iter()); // 'a' and é's first byte
+        assert_eq!(take_utf8(&mut b), "a");
+        assert_eq!(b, [0xC3]);
+        b.push(0xA9);
+        assert_eq!(take_utf8(&mut b), "é");
+        assert!(b.is_empty());
+        b.extend([b'x', 0xFF, b'y', 0xE2, 0x82]);
+        assert_eq!(take_utf8(&mut b), "x\u{FFFD}y");
+        assert_eq!(b, [0xE2, 0x82]);
+        b.push(0xAC);
+        assert_eq!(take_utf8(&mut b), "€");
     }
 
     #[test]

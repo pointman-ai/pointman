@@ -18,7 +18,10 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 // ------------------------------------------------------------------------------- the app's side
 
-/// What an app does: a fresh key sealed to the machine (v1, secret 0), and frames under it.
+/// The machine the test nodes run as (`--machine`), which a terminal's key is sealed for.
+const MACHINE: &str = "testbox";
+
+/// What an app does: a fresh key sealed to the machine for one kind of terminal, and frames under it.
 struct App {
     cipher: ChaCha20Poly1305,
     sealed: String,
@@ -33,24 +36,32 @@ fn nonce(direction: u32, seq: u64) -> [u8; 12] {
 }
 
 impl App {
-    fn new(machine_key: &Path, byte: u8) -> App {
+    fn new(machine_key: &Path, byte: u8, kind: &str) -> App {
+        App::for_machine(machine_key, byte, MACHINE, kind)
+    }
+
+    fn for_machine(machine_key: &Path, byte: u8, machine: &str, kind: &str) -> App {
         let public = mb_vault::MachineKey::load(machine_key).unwrap().public_key();
         let key = [byte; 32];
         App {
             cipher: ChaCha20Poly1305::new(Key::from_slice(&key)),
-            sealed: mb_vault::seal(&key, &public, 0, false).unwrap(),
+            sealed: mb_vault::seal_terminal_key(&key, &public, machine, kind).unwrap(),
             next: 0,
         }
     }
 
     fn frame(&mut self, id: &str, text: &str) -> Value {
-        let seq = self.next;
-        self.next += 1;
-        self.frame_at(id, seq, text)
+        self.frame_bytes(id, text.as_bytes())
     }
 
-    fn frame_at(&self, id: &str, seq: u64, text: &str) -> Value {
-        let data = self.cipher.encrypt(Nonce::from_slice(&nonce(0, seq)), text.as_bytes()).unwrap();
+    fn frame_bytes(&mut self, id: &str, bytes: &[u8]) -> Value {
+        let seq = self.next;
+        self.next += 1;
+        self.frame_at(id, seq, bytes)
+    }
+
+    fn frame_at(&self, id: &str, seq: u64, bytes: &[u8]) -> Value {
+        let data = self.cipher.encrypt(Nonce::from_slice(&nonce(0, seq)), bytes).unwrap();
         json!({"t": "term", "id": id, "seq": seq, "data": B64.encode(data)})
     }
 
@@ -113,14 +124,24 @@ async fn ctl_frame(core: &mut Mock, id: &str, op: &str, secs: f64) -> Value {
     .unwrap_or_else(|| panic!("no {op} for {id}"))
 }
 
+/// A job's report, from everything core was sent (reports can come in any order).
 async fn report(core: &mut Mock, job: i64) -> Value {
-    core.call(5.0, |f| f["path"] == format!("/v1/node/requests/{job}")).await.expect("the job's report")["body"].clone()
+    core.seen(0, 5.0, |f| f["path"] == format!("/v1/node/requests/{job}")).await.expect("the job's report")["body"]
+        .clone()
+}
+
+fn allow_with(dir: &Scratch, terminals: &str, questions: bool) -> String {
+    let file = dir.path("allow.toml");
+    std::fs::write(
+        &file,
+        format!("folders = []\nclients = [\"claude\"]\nterminals = {terminals}\nquestions = {questions}\n"),
+    )
+    .unwrap();
+    file.to_string_lossy().into_owned()
 }
 
 fn allow(dir: &Scratch, terminals: &str) -> String {
-    let file = dir.path("allow.toml");
-    std::fs::write(&file, format!("folders = []\nclients = [\"claude\"]\nterminals = {terminals}\n")).unwrap();
-    file.to_string_lossy().into_owned()
+    allow_with(dir, terminals, false)
 }
 
 /// The node, taking terminals and questions, with its own key, allowlist and /bin/sh.
@@ -129,6 +150,8 @@ fn node(dir: &Scratch, core: &Mock, terminals: &str, extra: &[&str]) -> Node {
     let mut args = vec![
         "--kinds",
         "node_ping,terminal.open,session.answer",
+        "--machine",
+        MACHINE,
         "--key-file",
         &key,
         "--allow-file",
@@ -145,6 +168,12 @@ fn open_shell(job: i64, id: &str, app: &App, folder: &Path) -> Value {
         "terminal": id, "kind": "shell", "folder": folder, "cols": 100, "rows": 30, "sealed_key": app.sealed, "keys": true}})
 }
 
+/// Whether a process is still there.
+fn alive(pid: i32) -> bool {
+    // SAFETY: signal 0 only asks whether it exists
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
 // ------------------------------------------------------------------------------- shells
 
 #[tokio::test]
@@ -154,7 +183,7 @@ async fn a_shell_types_resizes_and_closes_without_logging_a_byte() {
     let node = node(&dir, &core, r#"["shell"]"#, &[]);
     let (_, hello, _, ctl) = core.hello(5.0).await.expect("hello");
     assert_eq!(hello["kinds"], json!(["node_ping", "terminal.open", "session.answer"]));
-    let mut app = App::new(&dir.path("secret.key"), 1);
+    let mut app = App::new(&dir.path("secret.key"), 1, "shell");
 
     ctl.send(Ctl::Send(open_shell(501, "term_s1", &app, &dir.0))).unwrap();
     let opened = ctl_frame(&mut core, "term_s1", "opened", 5.0).await;
@@ -166,14 +195,10 @@ async fn a_shell_types_resizes_and_closes_without_logging_a_byte() {
     screen.until(&mut core, &app, "term_s1", "HELLO_42", 10.0).await.unwrap();
     let folder = dir.0.canonicalize().unwrap();
     screen.until(&mut core, &app, "term_s1", &format!("HELLO_42 {} clean", folder.display()), 5.0).await.unwrap();
-
-    // a frame again (its seq not higher), one under another key, one from the node's direction: dropped
-    ctl.send(Ctl::Send(app.frame_at("term_s1", 0, "echo NOPE_$((1+1))\n"))).unwrap();
-    let other = App::new(&dir.path("secret.key"), 2);
-    ctl.send(Ctl::Send(other.frame_at("term_s1", 50, "echo NOPE_$((2+1))\n"))).unwrap();
+    // an empty frame is the app still being there: nothing's typed, and the next frame follows on
+    ctl.send(Ctl::Send(app.frame("term_s1", ""))).unwrap();
     ctl.send(Ctl::Send(app.frame("term_s1", "echo YES_$((2+2))\n"))).unwrap();
     screen.until(&mut core, &app, "term_s1", "YES_4", 5.0).await.unwrap();
-    assert!(!screen.out.contains("NOPE_2") && !screen.out.contains("NOPE_3"), "{}", screen.out);
 
     // resize: the shell sees the new size
     ctl.send(Ctl::Send(json!({"t": "term_ctl", "id": "term_s1", "op": "resize", "cols": 50, "rows": 20}))).unwrap();
@@ -196,7 +221,7 @@ async fn a_shell_types_resizes_and_closes_without_logging_a_byte() {
     ctl.send(Ctl::Send(app.frame("term_s1", "echo LATE\n"))).unwrap();
 
     // a second shell, with a fresh key, ends when its shell exits
-    let mut app2 = App::new(&dir.path("secret.key"), 3);
+    let mut app2 = App::new(&dir.path("secret.key"), 3, "shell");
     ctl.send(Ctl::Send(open_shell(502, "term_s2", &app2, &dir.0))).unwrap();
     ctl_frame(&mut core, "term_s2", "opened", 5.0).await;
     ctl.send(Ctl::Send(app2.frame("term_s2", "exit 3\n"))).unwrap();
@@ -208,10 +233,44 @@ async fn a_shell_types_resizes_and_closes_without_logging_a_byte() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     let log = node.log_text();
     assert!(log.contains("terminal term_s1 closed (done): shell on"), "{log}");
-    assert!(log.contains("doesn't open with its key") && log.contains("again or out of order"), "{log}");
-    for secret in ["HELLO", "YES_", "NOPE", "stty", "LATE", &app.sealed] {
+    for secret in ["HELLO", "YES_", "stty", "LATE", &app.sealed] {
         assert!(!log.contains(secret), "{secret:?} is in the log:\n{log}");
     }
+}
+
+/// shipwright's review: a frame out of turn (again, early) or one that doesn't open is someone else's,
+/// and the terminal closes rather than skip it.
+#[tokio::test]
+async fn frames_out_of_turn_close_the_terminal() {
+    let dir = Scratch::new("tturn");
+    let mut core = Mock::start(Opts::default()).await;
+    let node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let nope = b"echo NOPE_$((1+1))\n";
+    for (job, id, byte) in [(510, "term_f1", 41u8), (511, "term_f2", 42), (512, "term_f3", 43)] {
+        let mut app = App::new(&dir.path("secret.key"), byte, "shell");
+        ctl.send(Ctl::Send(open_shell(job, id, &app, &dir.0))).unwrap();
+        ctl_frame(&mut core, id, "opened", 5.0).await;
+        let bad = match id {
+            // the same frame again
+            "term_f1" => {
+                ctl.send(Ctl::Send(app.frame(id, "echo A\n"))).unwrap();
+                app.frame_at(id, 0, nope)
+            }
+            // one early: 5 when 0 was due
+            "term_f2" => app.frame_at(id, 5, nope),
+            // one under another key
+            _ => App::new(&dir.path("secret.key"), 99, "shell").frame_at(id, 0, nope),
+        };
+        ctl.send(Ctl::Send(bad)).unwrap();
+        let mut screen = Screen::new();
+        let why = screen.until(&mut core, &app, id, "never shown", 5.0).await.unwrap_err();
+        assert_eq!(why, "a frame out of turn, or one that doesn't open", "{id}");
+        assert!(!screen.out.contains("NOPE_2"), "{id}: {}", screen.out);
+    }
+    let log = node.log_text();
+    assert!(log.contains("frame 0 came when 1 was due") && log.contains("frame 5 came when 0 was due"), "{log}");
+    assert!(log.contains("frame 0 doesn't open with its key"), "{log}");
 }
 
 #[tokio::test]
@@ -220,7 +279,7 @@ async fn terminals_are_refused_unless_allowed_and_keys_are_one_use() {
     let mut core = Mock::start(Opts::default()).await;
     let _node = node(&dir, &core, r#"["session"]"#, &[]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
-    let app = App::new(&dir.path("secret.key"), 4);
+    let app = App::new(&dir.path("secret.key"), 4, "shell");
 
     // shells aren't allowed here: refused, and the app hears why
     ctl.send(Ctl::Send(open_shell(601, "term_r1", &app, &dir.0))).unwrap();
@@ -229,6 +288,16 @@ async fn terminals_are_refused_unless_allowed_and_keys_are_one_use() {
     let failed = report(&mut core, 601).await;
     assert_eq!(failed["status"], "failed");
     assert!(failed["message"].as_str().unwrap().contains("doesn't open shell terminals"), "{failed}");
+    // nor sessions when only shells are; nor anything when the file isn't valid
+    allow(&dir, r#"["shell"]"#);
+    let s = App::new(&dir.path("secret.key"), 30, "session");
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 611, "kind": "terminal.open", "params": {
+        "terminal": "term_r11", "kind": "session", "handle": "scene", "thread": 1, "sealed_key": s.sealed}})))
+        .unwrap();
+    assert!(report(&mut core, 611).await["message"].as_str().unwrap().contains("doesn't open session terminals"));
+    std::fs::write(dir.path("allow.toml"), "terminals = [\"shell\"\n").unwrap();
+    ctl.send(Ctl::Send(open_shell(612, "term_r12", &App::new(&dir.path("secret.key"), 31, "shell"), &dir.0))).unwrap();
+    assert!(report(&mut core, 612).await["message"].as_str().unwrap().contains("isn't valid"));
 
     // allowed now (the file is read at each open)
     allow(&dir, r#"["session", "shell"]"#);
@@ -238,18 +307,46 @@ async fn terminals_are_refused_unless_allowed_and_keys_are_one_use() {
     ctl.send(Ctl::Send(open_shell(603, "term_r3", &app, &dir.0))).unwrap();
     let failed = report(&mut core, 603).await;
     assert!(failed["message"].as_str().unwrap().contains("used before"), "{failed}");
-    // a key sealed to another machine doesn't open
-    let elsewhere = App::new(&dir.path("other.key"), 5);
-    ctl.send(Ctl::Send(open_shell(604, "term_r4", &elsewhere, &dir.0))).unwrap();
-    let failed = report(&mut core, 604).await;
-    assert!(failed["message"].as_str().unwrap().starts_with("the terminal's key:"), "{failed}");
+    // keys that don't open here: sealed to another machine's key, for another machine's name, or for another kind
+    for (n, other) in [
+        App::new(&dir.path("other.key"), 5, "shell"),
+        App::for_machine(&dir.path("secret.key"), 6, "otherbox", "shell"),
+        App::new(&dir.path("secret.key"), 7, "session"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let job = 604 + n as i64;
+        ctl.send(Ctl::Send(open_shell(job, &format!("term_r4{n}"), other, &dir.0))).unwrap();
+        let failed = report(&mut core, job).await;
+        assert!(failed["message"].as_str().unwrap().starts_with("the terminal's key:"), "{failed}");
+    }
+    // nor a command for another machine
+    let mut cmd = open_shell(608, "term_r8", &App::new(&dir.path("secret.key"), 32, "shell"), &dir.0);
+    cmd["machine"] = json!("elsewhere");
+    ctl.send(Ctl::Send(cmd)).unwrap();
+    assert!(report(&mut core, 608).await["message"].as_str().unwrap().contains("for machine elsewhere"));
     // nor a session with no agent here
-    let s = App::new(&dir.path("secret.key"), 6);
-    ctl.send(Ctl::Send(json!({"t": "command", "id": 605, "kind": "terminal.open", "params": {
-        "terminal": "term_r5", "kind": "session", "handle": "scene", "thread": 1, "sealed_key": s.sealed}})))
+    let s = App::new(&dir.path("secret.key"), 33, "session");
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 609, "kind": "terminal.open", "params": {
+        "terminal": "term_r9", "kind": "session", "handle": "scene", "thread": 1, "sealed_key": s.sealed}})))
         .unwrap();
-    let failed = report(&mut core, 605).await;
-    assert_eq!(failed["status"], "failed", "{failed}");
+    assert_eq!(report(&mut core, 609).await["status"], "failed");
+
+    // eight at most, and an id that's open isn't opened again
+    for n in 0..7u8 {
+        let a = App::new(&dir.path("secret.key"), 50 + n, "shell");
+        ctl.send(Ctl::Send(open_shell(620 + n as i64, &format!("term_c{n}"), &a, &dir.0))).unwrap();
+        ctl_frame(&mut core, &format!("term_c{n}"), "opened", 5.0).await;
+    }
+    let ninth = App::new(&dir.path("secret.key"), 60, "shell");
+    ctl.send(Ctl::Send(open_shell(630, "term_c9", &ninth, &dir.0))).unwrap();
+    assert!(report(&mut core, 630).await["message"].as_str().unwrap().contains("8 terminals open already"));
+    ctl.send(Ctl::Send(json!({"t": "term_ctl", "id": "term_c0", "op": "close", "reason": "room"}))).unwrap();
+    ctl_frame(&mut core, "term_c0", "closed", 5.0).await;
+    let again = App::new(&dir.path("secret.key"), 61, "shell");
+    ctl.send(Ctl::Send(open_shell(631, "term_c1", &again, &dir.0))).unwrap();
+    assert!(report(&mut core, 631).await["message"].as_str().unwrap().contains("already open"));
 }
 
 #[tokio::test]
@@ -259,15 +356,32 @@ async fn an_idle_terminal_closes_and_a_lost_stream_closes_the_rest() {
     let node = node(&dir, &core, r#"["shell"]"#, &["--terminal-idle-secs", "2"]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
 
-    let app = App::new(&dir.path("secret.key"), 7);
+    // output doesn't keep it open: only the app's own frames do
+    let mut app = App::new(&dir.path("secret.key"), 7, "shell");
     ctl.send(Ctl::Send(open_shell(701, "term_i1", &app, &dir.0))).unwrap();
     ctl_frame(&mut core, "term_i1", "opened", 5.0).await;
+    ctl.send(Ctl::Send(app.frame("term_i1", "while :; do echo tick; sleep 0.2; done\n"))).unwrap();
     let closed = ctl_frame(&mut core, "term_i1", "closed", 8.0).await;
     assert_eq!(closed["reason"], "idle");
     assert!(report(&mut core, 701).await["message"].as_str().unwrap().ends_with(": idle"));
 
+    // an empty frame now and then keeps it open past the idle time; then it closes
+    let mut app = App::new(&dir.path("secret.key"), 9, "shell");
+    ctl.send(Ctl::Send(open_shell(704, "term_i4", &app, &dir.0))).unwrap();
+    ctl_frame(&mut core, "term_i4", "opened", 5.0).await;
+    for _ in 0..8 {
+        ctl.send(Ctl::Send(app.frame("term_i4", ""))).unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let closed = ctl_frame(&mut core, "term_i4", "closed", 8.0).await;
+    assert_eq!(closed["reason"], "idle");
+    let log = node.log_text();
+    let lived = log.lines().find(|l| l.contains("terminal term_i4 closed (idle)")).unwrap().to_string();
+    let secs: f64 = lived.split("open ").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
+    assert!(secs >= 5.0, "kept open by its empty frames: {lived}");
+
     // a cancelled job closes its terminal
-    let app = App::new(&dir.path("secret.key"), 10);
+    let app = App::new(&dir.path("secret.key"), 10, "shell");
     ctl.send(Ctl::Send(open_shell(703, "term_i3", &app, &dir.0))).unwrap();
     ctl_frame(&mut core, "term_i3", "opened", 5.0).await;
     ctl.send(Ctl::Send(json!({"t": "cancel", "id": 703}))).unwrap();
@@ -275,7 +389,7 @@ async fn an_idle_terminal_closes_and_a_lost_stream_closes_the_rest() {
     assert_eq!(closed["reason"], "cancelled");
     assert_eq!(report(&mut core, 703).await["status"], "cancelled");
 
-    let app = App::new(&dir.path("secret.key"), 8);
+    let app = App::new(&dir.path("secret.key"), 8, "shell");
     ctl.send(Ctl::Send(open_shell(702, "term_i2", &app, &dir.0))).unwrap();
     ctl_frame(&mut core, "term_i2", "opened", 5.0).await;
     ctl.send(Ctl::Close).unwrap();
@@ -286,6 +400,34 @@ async fn an_idle_terminal_closes_and_a_lost_stream_closes_the_rest() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     panic!("not closed with the stream:\n{}", node.log_text());
+}
+
+/// shipwright's review: closing hangs up the shell's whole session, a job that ignores the hangup too.
+#[tokio::test]
+async fn closing_ends_every_job_the_shell_started() {
+    let dir = Scratch::new("tjobs");
+    let mut core = Mock::start(Opts::default()).await;
+    let _node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let mut app = App::new(&dir.path("secret.key"), 70, "shell");
+    ctl.send(Ctl::Send(open_shell(720, "term_j1", &app, &dir.0))).unwrap();
+    ctl_frame(&mut core, "term_j1", "opened", 5.0).await;
+    let mut screen = Screen::new();
+    // (the quotes keep the typed line, which the terminal echoes, from reading as the answer)
+    // ($! before a space: an interactive shell's history expansion leaves it be)
+    ctl.send(Ctl::Send(app.frame("term_j1", "(trap '' HUP; exec sleep 300) & echo 'P''ID='$! 'E''ND'\n"))).unwrap();
+    screen.until(&mut core, &app, "term_j1", " END", 10.0).await.unwrap();
+    let pid: i32 = screen.out.rsplit("PID=").next().unwrap().split(" END").next().unwrap().trim().parse().unwrap();
+    assert!(alive(pid), "the job runs");
+    ctl.send(Ctl::Send(json!({"t": "term_ctl", "id": "term_j1", "op": "close", "reason": "bye"}))).unwrap();
+    ctl_frame(&mut core, "term_j1", "closed", 5.0).await;
+    for _ in 0..60 {
+        if !alive(pid) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("job {pid} outlived its terminal");
 }
 
 // ------------------------------------------------------------------------------- a stand-in herdr
@@ -387,6 +529,23 @@ const ASKING: &str = "⏺ Checking the login.
    3. No, and tell Claude what to do differently (esc)
 ";
 
+/// The node on the stand-in herdr, with `kinds` and its allowlist.
+fn node_on_herdr(dir: &Scratch, core: &Mock, xdg: &Path, kinds: &str, allow: &str) -> Node {
+    let key = dir.path("secret.key").to_string_lossy().into_owned();
+    Node::start_with_env(
+        dir,
+        &core.url(),
+        TOKEN,
+        &["--kinds", kinds, "--machine", MACHINE, "--key-file", &key, "--allow-file", allow, "--herdr-session", "fk"],
+        &[("XDG_CONFIG_HOME", xdg)],
+    )
+}
+
+fn answer(job: i64, question: &str, key: &str) -> Value {
+    json!({"t": "command", "id": job, "kind": "session.answer", "params": {
+        "question": question, "handle": "scene", "thread": 77, "pane": "w1:p1", "key": key}})
+}
+
 #[tokio::test]
 async fn questions_become_cards_and_answers_choose_on_screen() {
     let dir = Scratch::new("tq");
@@ -397,27 +556,18 @@ async fn questions_become_cards_and_answers_choose_on_screen() {
         h.screen = ASKING.into();
     }
     let mut core = Mock::start(Opts::default()).await;
-    let key = dir.path("secret.key").to_string_lossy().into_owned();
-    let allow = allow(&dir, r#"["session"]"#);
-    let node = Node::start_with_env(
-        &dir,
-        &core.url(),
-        TOKEN,
-        &[
-            "--kinds",
-            "terminal.open,session.answer",
-            "--key-file",
-            &key,
-            "--allow-file",
-            &allow,
-            "--herdr-session",
-            "fk",
-        ],
-        &[("XDG_CONFIG_HOME", xdg.as_path())],
-    );
+    let allow = allow_with(&dir, r#"["session"]"#, false);
+    let node = node_on_herdr(&dir, &core, &xdg, "terminal.open,session.answer", &allow);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
 
-    // the question comes to core once, as read off the screen
+    // off unless this machine says so (shipwright's review, B5): nothing goes to core, nothing's typed
+    tokio::time::sleep(Duration::from_millis(2000)).await;
+    assert!(core.history.lock().unwrap().iter().all(|f| f["path"] != "/v1/node/questions"));
+    ctl.send(Ctl::Send(answer(800, "q_1", "1"))).unwrap();
+    assert!(report(&mut core, 800).await["message"].as_str().unwrap().contains("questions = true"));
+    allow_with(&dir, r#"["session"]"#, true);
+
+    // the question comes to core once, as read off the screen, without the option that stops it asking
     let posted =
         core.call(10.0, |f| f["path"] == "/v1/node/questions").await.unwrap_or_else(|| panic!("{}", node.log_text()));
     let q = &posted["body"];
@@ -427,36 +577,33 @@ async fn questions_become_cards_and_answers_choose_on_screen() {
     );
     assert_eq!(q["kind"], "permission");
     assert_eq!(q["text"], "Bash command\n\n  gh auth status\n\nDo you want to proceed?");
-    assert_eq!(q["options"][2], json!({"key": "3", "label": "No, and tell Claude what to do differently (esc)"}));
+    assert_eq!(
+        q["options"],
+        json!([{"key": "1", "label": "Yes"}, {"key": "3", "label": "No, and tell Claude what to do differently (esc)"}])
+    );
     let id = core.history.lock().unwrap().len();
     tokio::time::sleep(Duration::from_millis(1600)).await;
     let posts = core.history.lock().unwrap().iter().skip(id).filter(|f| f["path"] == "/v1/node/questions").count();
     assert_eq!(posts, 0, "sent once while it's the same question");
     let qid = "q_1";
 
-    // an answer that isn't an option, or for another question, types nothing
-    ctl.send(Ctl::Send(json!({"t": "command", "id": 801, "kind": "session.answer", "params": {
-        "question": qid, "handle": "scene", "thread": 77, "pane": "w1:p1", "key": "9"}})))
-        .unwrap();
+    // an answer that isn't an option, one that would stop it asking, or one for another question: nothing typed
+    ctl.send(Ctl::Send(answer(801, qid, "9"))).unwrap();
     assert!(report(&mut core, 801).await["message"].as_str().unwrap().contains("isn't one of"));
-    ctl.send(Ctl::Send(json!({"t": "command", "id": 802, "kind": "session.answer", "params": {
-        "question": "q_99", "handle": "scene", "thread": 77, "pane": "w1:p1", "key": "1"}})))
-        .unwrap();
+    ctl.send(Ctl::Send(answer(807, qid, "2"))).unwrap();
+    assert!(report(&mut core, 807).await["message"].as_str().unwrap().contains("would stop it asking"));
+    ctl.send(Ctl::Send(answer(802, "q_99", "1"))).unwrap();
     assert!(report(&mut core, 802).await["message"].as_str().unwrap().contains("isn't open"));
     assert!(herdr.lock().unwrap().keys.is_empty());
 
-    // a tap on "No": the choice moves down twice, then Enter
-    ctl.send(Ctl::Send(json!({"t": "command", "id": 803, "kind": "session.answer", "params": {
-        "question": qid, "handle": "scene", "thread": 77, "pane": "w1:p1", "key": "3"}})))
-        .unwrap();
-    let done = report(&mut core, 803).await;
-    assert_eq!(done["status"], "done", "{done}");
-    assert_eq!(herdr.lock().unwrap().keys, [["down", "down", "enter"]]);
-    // answered twice: no
-    ctl.send(Ctl::Send(json!({"t": "command", "id": 804, "kind": "session.answer", "params": {
-        "question": qid, "handle": "scene", "thread": 77, "pane": "w1:p1", "key": "1"}})))
-        .unwrap();
-    assert!(report(&mut core, 804).await["message"].as_str().unwrap().contains("answered already"));
+    // two taps at once: one is typed, a tap on "No" (down twice, then Enter), and the other is refused
+    ctl.send(Ctl::Send(answer(803, qid, "3"))).unwrap();
+    ctl.send(Ctl::Send(answer(804, qid, "1"))).unwrap();
+    let (a, b) = (report(&mut core, 803).await, report(&mut core, 804).await);
+    assert_eq!([&a["status"], &b["status"]].iter().filter(|s| **s == "done").count(), 1, "{a} {b}");
+    let refused = if a["status"] == "done" { &b } else { &a };
+    assert!(refused["message"].as_str().unwrap().contains("answered already"), "{refused}");
+    assert_eq!(herdr.lock().unwrap().keys.len(), 1, "typed once");
 
     // it stops asking: an answered card isn't marked gone
     herdr.lock().unwrap().status = "working".into();
@@ -478,6 +625,28 @@ async fn questions_become_cards_and_answers_choose_on_screen() {
         .await
         .unwrap_or_else(|| panic!("{}", node.log_text()));
     assert_eq!((gone["method"].clone(), gone["body"].clone()), (json!("PATCH"), json!({"state": "gone"})));
+
+    // another: an answer for it after the screen changed types nothing
+    {
+        let mut h = herdr.lock().unwrap();
+        h.status = "blocked".into();
+        h.screen = ASKING.replace("gh auth status", "rm -rf build");
+    }
+    core.call(10.0, |f| f["path"] == "/v1/node/questions").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    herdr.lock().unwrap().screen = ASKING.replace("gh auth status", "rm -rf /");
+    ctl.send(Ctl::Send(answer(805, "q_3", "1"))).unwrap();
+    let r = report(&mut core, 805).await;
+    let m = r["message"].as_str().unwrap();
+    assert!(m.contains("changed") || m.contains("isn't open"), "{r}");
+    assert_eq!(herdr.lock().unwrap().keys.len(), 1, "nothing more typed");
+
+    // switched off: what's on a card is gone
+    let next = core.call(10.0, |f| f["path"] == "/v1/node/questions").await.unwrap();
+    assert!(next["body"]["text"].as_str().unwrap().contains("rm -rf /"));
+    allow_with(&dir, r#"["session"]"#, false);
+    let gone = core.call(10.0, |f| f["path"] == "/v1/node/questions/q_4").await.unwrap();
+    assert_eq!(gone["body"], json!({"state": "gone"}));
     // the question is never in the log
     assert!(!node.log_text().contains("gh auth status"), "{}", node.log_text());
 }
@@ -492,17 +661,10 @@ async fn a_session_is_watched_then_typed_into_after_keys_on() {
         h.screen = "⏺ Reading the files\n  Yes, three of them\n> ".into();
     }
     let mut core = Mock::start(Opts::default()).await;
-    let key = dir.path("secret.key").to_string_lossy().into_owned();
     let allow = allow(&dir, r#"["session"]"#);
-    let node = Node::start_with_env(
-        &dir,
-        &core.url(),
-        TOKEN,
-        &["--kinds", "terminal.open", "--key-file", &key, "--allow-file", &allow, "--herdr-session", "fk"],
-        &[("XDG_CONFIG_HOME", xdg.as_path())],
-    );
+    let node = node_on_herdr(&dir, &core, &xdg, "terminal.open", &allow);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
-    let mut app = App::new(&dir.path("secret.key"), 9);
+    let mut app = App::new(&dir.path("secret.key"), 9, "session");
     // no thread: the agent's newest session here
     ctl.send(Ctl::Send(json!({"t": "command", "id": 901, "kind": "terminal.open", "params": {
         "terminal": "term_w1", "kind": "session", "handle": "scene", "thread": null, "cols": 80, "rows": 24,
@@ -528,18 +690,24 @@ async fn a_session_is_watched_then_typed_into_after_keys_on() {
     assert!(herdr.lock().unwrap().typed.is_empty());
     ctl.send(Ctl::Send(json!({"t": "term_ctl", "id": "term_w1", "op": "keys", "on": true}))).unwrap();
     ctl.send(Ctl::Send(app.frame("term_w1", "hi\x1b[A\r"))).unwrap();
+    // a character split across two frames arrives whole
+    let e = "é".as_bytes();
+    ctl.send(Ctl::Send(app.frame_bytes("term_w1", &e[..1]))).unwrap();
+    ctl.send(Ctl::Send(app.frame_bytes("term_w1", &e[1..]))).unwrap();
     for _ in 0..40 {
-        if !herdr.lock().unwrap().typed.is_empty() {
+        if herdr.lock().unwrap().typed.len() >= 2 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert_eq!(herdr.lock().unwrap().typed, ["hi\x1b[A\r"], "keys as the keyboard sends them");
+    assert_eq!(herdr.lock().unwrap().typed, ["hi\x1b[A\r", "é"], "keys as the keyboard sends them");
 
-    // the session ends: so does the terminal
+    // the session ends: typing stops (the pane is a shell now), and the terminal closes
     herdr.lock().unwrap().exited = true;
+    ctl.send(Ctl::Send(app.frame("term_w1", "rm -rf ~\r"))).unwrap();
     let closed = ctl_frame(&mut core, "term_w1", "closed", 8.0).await;
     assert_eq!(closed["reason"], "the agent's session ended");
+    assert_eq!(herdr.lock().unwrap().typed.len(), 2, "nothing typed into the shell");
     let done = report(&mut core, 901).await;
     assert_eq!(done["status"], "done", "{done}");
     assert_eq!((done["result"]["thread"].clone(), done["result"]["pane"].clone()), (json!(77), json!("w1:p1")));

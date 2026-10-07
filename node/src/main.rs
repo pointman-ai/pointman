@@ -230,7 +230,7 @@ enum VaultCmd {
 }
 
 #[derive(Args)]
-#[command(group = clap::ArgGroup::new("what").required(true).multiple(true).args(["folder", "terminals"]))]
+#[command(group = clap::ArgGroup::new("what").required(true).multiple(true).args(["folder", "terminals", "questions"]))]
 struct AllowArgs {
     /// The folder to allow (a root: agents may run in it and anywhere inside it)
     #[arg(long)]
@@ -238,6 +238,9 @@ struct AllowArgs {
     /// The terminals the apps may open here: session, shell, both (session,shell), or off
     #[arg(long, value_delimiter = ',')]
     terminals: Option<Vec<String>>,
+    /// Whether agents' questions here go to the apps as cards, and their answers come back: on or off
+    #[arg(long, value_parser = ["on", "off"])]
+    questions: Option<String>,
     /// The allowlist [default: ~/.config/message-board/node-allow.toml]
     #[arg(long)]
     allow_file: Option<PathBuf>,
@@ -464,6 +467,11 @@ fn allow(a: AllowArgs) -> Result<()> {
             println!("{} allows terminals from the apps: {}", file.display(), on.join(", "));
         }
     }
+    if let Some(q) = &a.questions {
+        let on = wakes::allow_questions(&file, q == "on").map_err(anyhow::Error::msg)?;
+        let how = if on { "sends agents' questions to the apps as cards" } else { "keeps agents' questions here" };
+        println!("{} {how}", file.display());
+    }
     Ok(())
 }
 
@@ -535,18 +543,20 @@ async fn run(a: RunArgs) -> Result<()> {
     tokio::spawn(waker.clone().monitor());
     let terminals = terminals::Terminals::new(
         terminals::Options {
-            allow_file,
+            allow_file: allow_file.clone(),
             machine: machine_name.clone(),
             state_dir: socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home),
             shell: a.shell.map(|p| config::expand(&p)),
             idle: Duration::from_secs(a.terminal_idle_secs.max(1)),
+            max_life: terminals::MAX_LIFE,
         },
         stream.clone(),
         sessions.clone(),
         vault.clone(),
     );
     terminals.start();
-    let questions = questions::Questions::new(stream.clone(), sessions.clone(), Duration::from_millis(700));
+    let questions =
+        questions::Questions::new(stream.clone(), sessions.clone(), allow_file.clone(), Duration::from_millis(700));
     tokio::spawn(questions.clone().watch());
     let ctx = jobs::Ctx {
         name: cfg.name.into(),

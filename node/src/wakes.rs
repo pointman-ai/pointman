@@ -103,6 +103,11 @@ pub struct Allow {
     /// login shell). None unless this file says so.
     #[serde(default)]
     pub terminals: Vec<String>,
+    /// Whether agents' questions (a resident session's permission prompts) go to the apps as cards,
+    /// and taps on them come back as answers (MB-259). Off unless this file says so: the cards carry
+    /// what's on screen to core, and an answer approves what the agent asked.
+    #[serde(default)]
+    pub questions: bool,
     #[serde(skip)]
     file: PathBuf,
 }
@@ -239,6 +244,19 @@ pub fn allow_terminals(file: &Path, kinds: &[String]) -> Result<Vec<String>, Str
         }
     })?;
     Ok(want)
+}
+
+/// `pointman node allow --questions on|off`: whether agents' questions go to the apps (MB-259). Returns it.
+pub fn allow_questions(file: &Path, on: bool) -> Result<bool, String> {
+    Allow::load(file)?;
+    edit_allow(file, |t| {
+        if on {
+            t.insert("questions".into(), toml::Value::Boolean(true));
+        } else {
+            t.remove("questions");
+        }
+    })?;
+    Ok(on)
 }
 
 /// Rewrites the allowlist with `change` made to it, owner-only; every other setting in it stays.
@@ -1244,6 +1262,11 @@ mod tests {
         assert!(allow_terminals(&file, &["root".into()]).unwrap_err().contains("isn't a kind"));
         assert!(allow_terminals(&file, &["off".into()]).unwrap().is_empty());
         assert!(Allow::load(&file).unwrap().terminals.is_empty());
+        assert_eq!(Allow::load(&file).unwrap().folders.len(), 2);
+        // questions: off unless switched on, and switched off again
+        assert!(!Allow::load(&file).unwrap().questions);
+        assert!(allow_questions(&file, true).unwrap() && Allow::load(&file).unwrap().questions);
+        assert!(!allow_questions(&file, false).unwrap() && !Allow::load(&file).unwrap().questions);
         assert_eq!(Allow::load(&file).unwrap().folders.len(), 2);
         std::fs::remove_dir_all(d).ok();
     }

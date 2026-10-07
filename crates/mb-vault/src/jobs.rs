@@ -110,6 +110,10 @@ pub async fn run<C: Core>(
     home: &Path,
 ) -> Result<Done> {
     let sid = params["secret_id"].as_i64().ok_or_else(|| SecretError("the job has no secret id".into()))?;
+    // ids are 1 and up: nothing else (a terminal's key, say) is ever read, opened or sealed as a secret
+    if sid <= 0 {
+        return Err(SecretError(format!("{sid} isn't a secret's id")));
+    }
     let path = params["path"].as_str().unwrap_or_default();
     let cwd = params["cwd"].as_str();
     match kind {
@@ -259,5 +263,37 @@ mod tests {
         assert!(run(&core, "secret_read", &json!({"secret_id": 7, "path": "/etc/hosts"}), "studio", &studio, h)
             .await
             .is_err());
+    }
+
+    /// shipwright's review, B1: a core that answers secret 0's seal with a terminal's sealed key, then
+    /// asks for it to be resealed to a machine of its own, gets nothing: no job takes an id below 1,
+    /// and a terminal's key doesn't open as a secret whatever the id.
+    #[tokio::test]
+    async fn a_terminals_key_is_never_resealed() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let studio = MachineKey::load(&h.join("studio.key")).unwrap();
+        let evil = MachineKey::load(&h.join("evil.key")).unwrap();
+        let terminal = crate::seal_terminal_key(&[7u8; 32], &studio.public_key(), "studio", "shell").unwrap();
+        let core = Fake {
+            keys: json!({"evil": evil.public_key()}),
+            stored: Mutex::new(BTreeMap::from([("studio".to_string(), terminal)])),
+            log: Mutex::new(Vec::new()),
+        };
+        for sid in [0, -1] {
+            for kind in ["secret_reseal", "secret_save", "secret_read"] {
+                let p = json!({"secret_id": sid, "machines": ["evil"], "path": "~/x"});
+                let e = run(&core, kind, &p, "studio", &studio, h).await.unwrap_err().to_string();
+                assert!(e.contains("isn't a secret's id"), "{kind} {sid}: {e}");
+            }
+        }
+        assert!(core.log.lock().unwrap().is_empty(), "nothing was asked of core");
+        // under a real id, the terminal's key doesn't open as that secret either
+        let e = run(&core, "secret_reseal", &json!({"secret_id": 1, "machines": ["evil"]}), "studio", &studio, h)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("can't open it"), "{e}");
+        assert!(!core.stored.lock().unwrap().contains_key("evil"));
     }
 }

@@ -38,9 +38,10 @@ node/packaging/install-macos.sh --with-wakes --with-terminals
 
 - Log: `~/Library/Logs/message-board-node.log`. Check it: `pointman nodes` shows a `stream` node on
   this machine with the kinds it takes.
-- Terminals are this machine's call: `--with-terminals` writes `terminals = ["session", "shell"]` into
-  the allowlist. `~/.local/bin/mb-node allow --terminals off` (or `shell`, `session`) changes it at
-  once, with no restart.
+- Terminals and agents' questions are this machine's call: `--with-terminals` writes `terminals =
+  ["session", "shell"]` and `questions = true` into the allowlist. `~/.local/bin/mb-node allow
+  --terminals off --questions off` (or `--terminals shell`, `session`) changes it at once, with no
+  restart.
 - **On Linux** (nixos): `node/packaging/install-linux.sh`, with the same flags, makes it a systemd user
   service (`pointman-rust-node`) running core's build, which `pointman node update` puts at
   `~/.local/bin/pointman-node` (`--build` builds the checkout instead). For a shell from the apps

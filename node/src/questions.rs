@@ -11,15 +11,24 @@
 //!   is sent once it reads the same twice in a row, so a dialog still drawing isn't.
 //! - **Answering** moves the choice with the arrow keys and presses Enter, only if the same question
 //!   is still on screen and the key is one of its options: an old answer is never pressed into a new
-//!   dialog, and core can't type anything else this way.
+//!   dialog, and core can't type anything else this way. One answer per question, ever: it's taken
+//!   before the screen is read again, so two at once can't both be typed.
+//! - **Off unless this machine says so** (`questions = true` in node-allow.toml, read every time):
+//!   cards carry what's on screen to core, and an answer approves what the agent asked
+//!   (shipwright's review, B5). Options that would stop it asking again ("don't ask again", "allow
+//!   all") are never on a card and never answered from the apps.
+//! - "The same question" is the whole dialog (to its rule, every option in full), compared by a
+//!   hash, not the shortened text a card shows.
 //! - The trust question Claude Code asks at start isn't sent: the waker deals with it.
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, value::to_raw_value, Map, Value};
+use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 use tracing::{debug, info, warn};
 
@@ -27,6 +36,7 @@ use crate::jobs::{self, Outcome};
 use crate::proto::Command;
 use crate::sessions::{self, Sessions, State};
 use crate::stream::Stream;
+use crate::wakes::Allow;
 
 /// The command kinds this module answers.
 pub const KINDS: [&str; 1] = ["session.answer"];
@@ -47,6 +57,15 @@ pub const MAX_LABEL: usize = 200;
 pub struct Choice {
     pub key: String,
     pub label: String,
+    /// One that stops the agent asking again: never on a card, never answered from the apps.
+    pub hidden: bool,
+}
+
+/// An option that would stop the agent asking again ("Yes, and don't ask again for …", "Yes, allow
+/// all edits during this session"): a person chooses that at the machine, never with a tap.
+pub fn stops_asking(label: &str) -> bool {
+    let l = label.to_lowercase().replace('’', "'");
+    ["don't ask again", "do not ask again", "allow all", "always allow"].iter().any(|p| l.contains(p))
 }
 
 /// A question read off a screen.
@@ -58,12 +77,19 @@ pub struct Asked {
     pub options: Vec<Choice>,
     /// Which option is chosen on screen now (its index).
     pub focus: Option<usize>,
+    /// The whole dialog's hash, whichever option is chosen.
+    pub digest: String,
 }
 
 impl Asked {
-    /// The same question (whichever option is chosen on screen).
+    /// The same question (whichever option is chosen on screen): the whole dialog, not the card's text.
     pub fn same(&self, other: &Asked) -> bool {
-        self.kind == other.kind && self.text == other.text && self.options == other.options
+        self.kind == other.kind && self.digest == other.digest
+    }
+
+    /// The options a card shows.
+    pub fn card_options(&self) -> Vec<&Choice> {
+        self.options.iter().filter(|c| !c.hidden).collect()
     }
 
     /// The keys that choose `key` from where the choice is now: arrows, then Enter.
@@ -133,6 +159,15 @@ fn cut(s: &str, max: usize) -> String {
     }
 }
 
+fn digest_of<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
+    let mut h = Sha256::new();
+    for p in parts {
+        h.update(p.as_bytes());
+        h.update(b"\n");
+    }
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// Lines as text: their common indent gone, runs of blank lines as one, none at either end.
 fn as_text(lines: &[&str]) -> String {
     let common = lines.iter().filter(|l| !l.trim().is_empty()).map(|l| indent(l)).min().unwrap_or(0);
@@ -159,7 +194,7 @@ pub fn read_question(screen: &str) -> Asked {
     let text_alone = || {
         let shown: Vec<&str> = lines.iter().rev().filter(|l| !l.trim().is_empty()).take(15).copied().collect();
         let shown: Vec<&str> = shown.into_iter().rev().collect();
-        Asked { kind: "question", text: as_text(&shown), options: vec![], focus: None }
+        Asked { kind: "question", text: as_text(&shown), options: vec![], focus: None, digest: digest_of(shown) }
     };
     let Some(f) = lines.iter().rposition(|l| focused(l).is_some()) else { return text_alone() };
     let (col, first) = focused(lines[f]).unwrap();
@@ -220,7 +255,8 @@ pub fn read_question(screen: &str) -> Asked {
             Some((_, rest)) if numbered_menu => rest,
             _ => label.as_str(),
         };
-        options.push(Choice { key: (n + 1).to_string(), label: cut(label.trim(), MAX_LABEL) });
+        let label = label.trim();
+        options.push(Choice { key: (n + 1).to_string(), label: cut(label, MAX_LABEL), hidden: stops_asking(label) });
         if *chosen {
             focus = Some(n);
         }
@@ -233,7 +269,17 @@ pub fn read_question(screen: &str) -> Asked {
     let text = as_text(&lines[top..start]);
     let lower = text.to_lowercase();
     let kind = if lower.contains("do you want to") || lower.contains("permission") { "permission" } else { "question" };
-    Asked { kind, text, options, focus }
+    // the same question: the whole dialog, from its rule (however far up) to its last option, every
+    // line in full, the chosen option's marker left out
+    let mut first_line = start;
+    while first_line > 0 && !is_rule(lines[first_line - 1]) {
+        first_line -= 1;
+    }
+    let whole: Vec<String> = (first_line..end)
+        .map(|i| if i == f { format!("{}{}", " ".repeat(col), first) } else { lines[i].to_string() })
+        .collect();
+    let digest = digest_of(whole.iter().map(String::as_str).chain(rows.iter().skip(MAX_OPTIONS).map(|r| r.0.as_str())));
+    Asked { kind, text, options, focus, digest }
 }
 
 // ------------------------------------------------------------------------------- the watcher
@@ -247,6 +293,8 @@ struct Sent {
     id: Option<String>,
     sending: bool,
     answered: bool,
+    /// An answer being typed now: no other one starts.
+    answering: bool,
     /// When sending last failed: tried again after a while.
     failed_at: Option<Instant>,
     retry_after: Duration,
@@ -255,14 +303,21 @@ struct Sent {
 pub struct Questions {
     stream: Arc<Stream>,
     sessions: Arc<Sessions>,
+    /// node-allow.toml: `questions = true` switches this on.
+    allow_file: PathBuf,
     poll: Duration,
     sent: Mutex<HashMap<(String, u64), Sent>>,
     serial: AtomicU64,
 }
 
 impl Questions {
-    pub fn new(stream: Arc<Stream>, sessions: Arc<Sessions>, poll: Duration) -> Arc<Self> {
-        Arc::new(Questions { stream, sessions, poll, sent: Mutex::default(), serial: AtomicU64::new(0) })
+    pub fn new(stream: Arc<Stream>, sessions: Arc<Sessions>, allow_file: PathBuf, poll: Duration) -> Arc<Self> {
+        Arc::new(Questions { stream, sessions, allow_file, poll, sent: Mutex::default(), serial: AtomicU64::new(0) })
+    }
+
+    /// Whether this machine sends questions to the apps now (the file's read every time).
+    fn allowed(&self) -> bool {
+        Allow::load(&self.allow_file).map(|a| a.questions).unwrap_or(false)
     }
 
     /// Looks at the resident sessions while the node takes `session.answer`.
@@ -272,6 +327,15 @@ impl Questions {
         loop {
             tokio::time::sleep(self.poll).await;
             if !self.stream.takes("session.answer") {
+                continue;
+            }
+            if !self.allowed() {
+                // switched off: what was sent is gone, and nothing more goes
+                let keys: Vec<(String, u64)> = self.sent.lock().unwrap().keys().cloned().collect();
+                for k in keys {
+                    self.end(&k);
+                }
+                seen.clear();
                 continue;
             }
             let views = match self.sessions.views().await {
@@ -288,8 +352,8 @@ impl Questions {
                     continue;
                 }
                 let asked = read_question(&screen);
-                if asked.options.is_empty() {
-                    debug!("@{} #{} is blocked with no menu on screen: nothing to send", v.handle, v.thread);
+                if asked.card_options().is_empty() {
+                    debug!("@{} #{} is blocked with nothing on screen to tap: not sent", v.handle, v.thread);
                     continue;
                 }
                 blocked.insert((v.handle.clone(), v.thread), (v.pane.clone(), asked));
@@ -348,6 +412,7 @@ impl Questions {
                         id: None,
                         sending: true,
                         answered: false,
+                        answering: false,
                         failed_at: None,
                         retry_after: Duration::from_secs(30),
                     },
@@ -355,7 +420,8 @@ impl Questions {
             }
         }
         let (handle, thread) = key.clone();
-        let options: Vec<Value> = asked.options.iter().map(|c| json!({"key": c.key, "label": c.label})).collect();
+        let options: Vec<Value> =
+            asked.card_options().iter().map(|c| json!({"key": c.key, "label": c.label})).collect();
         let body = json!({"handle": handle, "thread": thread, "pane": pane, "kind": asked.kind, "text": asked.text,
                           "options": options});
         let me = self.clone();
@@ -439,49 +505,66 @@ impl Questions {
     }
 
     async fn choose(&self, p: &Value) -> Result<(String, Value), String> {
+        if !self.allowed() {
+            return Err(
+                "this machine doesn't take answers from the apps: questions = true in its node-allow.toml".into()
+            );
+        }
         let id = p.get("question").and_then(Value::as_str).ok_or("no question")?;
         let handle = p.get("handle").and_then(Value::as_str).unwrap_or_default().to_string();
         let thread = p.get("thread").and_then(Value::as_u64).ok_or("no thread")?;
         let key = p.get("key").and_then(Value::as_str).ok_or("no key")?;
         let k = (handle.clone(), thread);
+        // taken now, before anything's awaited: a second answer finds it taken
         let (pane, asked) = {
-            let sent = self.sent.lock().unwrap();
+            let mut sent = self.sent.lock().unwrap();
             let s = sent
-                .get(&k)
+                .get_mut(&k)
                 .filter(|s| s.id.as_deref() == Some(id))
                 .ok_or_else(|| format!("question {id} isn't open on this node (@{handle} #{thread})"))?;
-            if s.answered {
+            if s.answered || s.answering {
                 return Err(format!("question {id} was answered already"));
             }
+            if let Some(given) = p.get("pane").and_then(Value::as_str) {
+                if given != s.pane {
+                    return Err(format!("question {id} is in pane {}, not {given}", s.pane));
+                }
+            }
+            match s.asked.options.iter().find(|c| c.key == key) {
+                None => return Err(format!("{key:?} isn't one of question {id}'s options")),
+                Some(c) if c.hidden => {
+                    return Err(format!("{key:?} would stop it asking: that's chosen at the machine"))
+                }
+                Some(_) => {}
+            }
+            s.answering = true;
             (s.pane.clone(), s.asked.clone())
         };
-        if let Some(given) = p.get("pane").and_then(Value::as_str) {
-            if given != pane {
-                return Err(format!("question {id} is in pane {pane}, not {given}"));
-            }
-        }
-        if !asked.options.iter().any(|c| c.key == key) {
-            return Err(format!("{key:?} isn't one of question {id}'s options"));
-        }
-        // right before the keys go in: still asking, the same question
-        if self.sessions.pane_state(&pane).await != State::Blocked {
-            return Err(format!("@{handle} isn't asking any more"));
-        }
-        let now = read_question(&self.sessions.screen(&pane, false).await?);
-        if !now.same(&asked) {
-            return Err("the question on screen changed: nothing was typed".into());
-        }
-        let keys = now.keys_for(key).ok_or("which option is chosen on screen isn't clear: nothing was typed")?;
-        self.sessions.send_keys(&pane, &keys).await?;
-        let label = asked.options.iter().find(|c| c.key == key).map(|c| c.label.clone()).unwrap_or_default();
+        let typed = self.type_answer(&handle, &pane, &asked, key).await;
         if let Some(s) = self.sent.lock().unwrap().get_mut(&k) {
-            s.answered = true;
+            s.answering = false;
+            s.answered = typed.is_ok();
         }
+        typed?;
+        let label = asked.options.iter().find(|c| c.key == key).map(|c| c.label.clone()).unwrap_or_default();
         info!("question {id}: option {key} chosen for @{handle} #{thread} (pane {pane})");
         Ok((
             format!("chose \"{}\" for @{handle}", cut(&label, 80)),
             json!({"question": id, "key": key, "label": label}),
         ))
+    }
+
+    /// The keys that choose `key`, right after checking it's still asking, the same question.
+    async fn type_answer(&self, handle: &str, pane: &str, asked: &Asked, key: &str) -> Result<(), String> {
+        if self.sessions.pane_state(pane).await != State::Blocked {
+            return Err(format!("@{handle} isn't asking any more"));
+        }
+        let now = read_question(&self.sessions.screen(pane, false).await?);
+        if !now.same(asked) {
+            return Err("the question on screen changed: nothing was typed".into());
+        }
+        let keys = now.keys_for(key).ok_or("which option is chosen on screen isn't clear: nothing was typed")?;
+        self.sessions.send_keys(pane, &keys).await
     }
 }
 
@@ -524,6 +607,9 @@ mod tests {
             ]
         );
         assert_eq!(a.options.iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["1", "2", "3"]);
+        // "don't ask again" is never on a card (shipwright's review, B5), but still counted when moving
+        assert_eq!(a.options.iter().map(|c| c.hidden).collect::<Vec<_>>(), [false, true, false]);
+        assert_eq!(a.card_options().iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["1", "3"]);
         assert_eq!(a.focus, Some(0));
         assert_eq!(a.keys_for("1").unwrap(), ["enter"]);
         assert_eq!(a.keys_for("3").unwrap(), ["down", "down", "enter"]);
@@ -591,6 +677,38 @@ Which colour should the button be?
         // a `>` inside text isn't a menu, nor is one quoted line
         assert!(read_question("a > b\nx>y").options.is_empty());
         assert!(read_question("> fix the bug\n\n⏺ On it.").options.is_empty());
+    }
+
+    #[test]
+    fn options_that_stop_it_asking() {
+        for l in [
+            "Yes, and don't ask again for ls",
+            "Yes, and don’t ask again",
+            "Yes, allow all edits during this session",
+            "Always allow",
+        ] {
+            assert!(stops_asking(l), "{l}");
+        }
+        for l in ["Yes", "No, and tell Claude what to do differently (esc)", "Allow once"] {
+            assert!(!stops_asking(l), "{l}");
+        }
+    }
+
+    /// The same question is the whole dialog: two edits that differ only above the card's 20 lines
+    /// aren't the same, though their cards read alike (shipwright's review, B5).
+    #[test]
+    fn the_same_question_is_the_whole_dialog() {
+        let dialog = |first: &str| {
+            let diff: String = (0..30).map(|n| format!("   {n} line\n")).collect();
+            format!("────────\n Edit file\n   {first}\n{diff} Do you want to make this edit?\n ❯ 1. Yes\n   2. No\n")
+        };
+        let (a, b) = (read_question(&dialog("rm -rf build")), read_question(&dialog("rm -rf ~")));
+        assert_eq!(a.text, b.text, "the card's text is cut to 20 lines");
+        assert!(!a.same(&b));
+        assert!(a.same(&read_question(&dialog("rm -rf build"))));
+        // and a label cut short on the card still counts in full
+        let long = |end: &str| format!(" Q?\n ❯ 1. {}{end}\n   2. No\n", "y".repeat(300));
+        assert!(!read_question(&long("a")).same(&read_question(&long("b"))));
     }
 
     #[test]

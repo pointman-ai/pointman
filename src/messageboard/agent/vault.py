@@ -111,6 +111,14 @@ def _bound(secret_id: int) -> bytes:
     return f"messageboard secret {secret_id}\n".encode()
 
 
+def check_id(secret_id) -> int:
+    """A secret's id: 1 and up. Nothing else (a terminal's key, sealed in a domain of its own, say) is
+    ever read, opened or sealed as a secret (shipwright's review of terminals, B1)."""
+    if isinstance(secret_id, bool) or not isinstance(secret_id, int) or secret_id <= 0:
+        raise SecretError(f"{secret_id!r} isn't a secret's id")
+    return secret_id
+
+
 def _box(shared: bytes, ephemeral: bytes, recipient: bytes) -> ChaCha20Poly1305:
     key = HKDF(algorithm=hashes.SHA256(), length=32, salt=ephemeral + recipient, info=_INFO).derive(shared)
     return ChaCha20Poly1305(key)
@@ -119,6 +127,7 @@ def _box(shared: bytes, ephemeral: bytes, recipient: bytes) -> ChaCha20Poly1305:
 def seal(payload: bytes, recipient: str, secret_id: int, *, age: bool = False) -> str:
     """payload, openable only with the private key behind `recipient` (a machine's public key):
     as age when that machine opens it, otherwise the format before it."""
+    check_id(secret_id)
     if age:
         from pyrage import encrypt, x25519
         return base64.b64encode(encrypt(_bound(secret_id) + payload,
@@ -133,6 +142,7 @@ def seal(payload: bytes, recipient: str, secret_id: int, *, age: bool = False) -
 
 
 def unseal(sealed: str, key: X25519PrivateKey, secret_id: int) -> bytes:
+    check_id(secret_id)
     raw = base64.b64decode(sealed)
     if raw.startswith(_AGE):
         try:
