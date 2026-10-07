@@ -7,6 +7,9 @@ then serves on 127.0.0.1 until stopped. Run it from the repo root with the repo'
 
     PYTHONDONTWRITEBYTECODE=1 .venv/bin/python node/scripts/local_core.py --dir /tmp/mbcore --port 8765
 
+With --s3, files go to a fake bucket (moto, on a port of its own) as production's go to Hetzner's, so
+uploads take the bucket's way: parts PUT straight to presigned URLs.
+
 Tokens are made the way tests/test_server.py's make_token makes them.
 """
 
@@ -49,6 +52,26 @@ def make_token(data_dir: Path, name: str, role: str, kind: str) -> Path:
     return path
 
 
+def fake_bucket() -> str:
+    """A moto S3 server on a free port with an empty bucket, and core's storage pointed at it."""
+    import socket
+
+    import boto3
+    from moto.server import ThreadedMotoServer
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    ThreadedMotoServer(ip_address="127.0.0.1", port=port, verbose=False).start()
+    endpoint = f"http://127.0.0.1:{port}"
+    os.environ.update({"MB_STORAGE": "s3", "MB_S3_BUCKET": "local-core", "MB_S3_REGION": "us-east-1",
+                       "MB_S3_ENDPOINT": endpoint, "MB_S3_PATH_STYLE": "1",
+                       "MB_S3_ACCESS_KEY": "test", "MB_S3_SECRET_KEY": "test"})
+    boto3.client("s3", endpoint_url=endpoint, region_name="us-east-1", aws_access_key_id="test",
+                 aws_secret_access_key="test").create_bucket(Bucket="local-core")
+    return endpoint
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--dir", required=True, help="the data dir (made if needed)")
@@ -57,9 +80,11 @@ def main() -> None:
     ap.add_argument("--token", action="append", default=[], metavar="NAME:ROLE:KIND",
                     help="a token to make, e.g. mac:daemon:agent or editor:member:agent (repeatable); "
                          "default: localnode:daemon:agent, scene:member:agent, james:admin:human")
+    ap.add_argument("--s3", action="store_true", help="keep files in a fake bucket (moto) instead of the data dir")
     a = ap.parse_args()
     data = Path(a.dir).resolve()
     data.mkdir(parents=True, exist_ok=True)
+    bucket = fake_bucket() if a.s3 else None
     app = create_app(data)
     wanted = [t.split(":") for t in a.token] or [["localnode", "daemon", "agent"], ["scene", "member", "agent"],
                                                   ["james", "admin", "human"]]
@@ -67,7 +92,7 @@ def main() -> None:
     for name, role, kind in wanted:
         path = data / f"{name}.token"
         files[name] = str(path if path.exists() else make_token(data, name, role, kind))
-    out = {"server": f"http://127.0.0.1:{a.port}", "tokens": files}
+    out = {"server": f"http://127.0.0.1:{a.port}", "tokens": files, "s3": bucket}
     if not a.token:
         out.update(node_token_file=files["localnode"], session_token_file=files["scene"],
                    person_token_file=files["james"])

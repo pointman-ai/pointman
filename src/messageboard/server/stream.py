@@ -163,7 +163,9 @@ def _claim_sql(kinds: list[str], machine: str | None, workspace_id: int | None =
 
 def _command(row) -> dict:
     return {"t": "command", "id": row["id"], "kind": row["kind"], "params": board.for_nodes(db.loads(row["params"]) or {}),
-            "machine": row["machine"], "created_at": row["created_at"]}
+            "machine": row["machine"], "created_at": row["created_at"],
+            # who asked: a node posts what an agent's share_file publishes as that agent
+            "created_by": row["created_by"]}
 
 
 def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, Streams]:

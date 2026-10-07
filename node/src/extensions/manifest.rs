@@ -47,15 +47,11 @@ pub struct Permissions {
     pub secrets: Vec<String>,
     #[serde(default)]
     pub folders: Vec<String>,
-    #[serde(default)]
-    pub network: bool,
 }
 
 #[derive(Deserialize, Debug, Clone)]
 pub struct Command {
     pub kind: String,
-    #[serde(default)]
-    pub resumable: bool,
 }
 
 #[derive(Deserialize, Debug, Clone)]

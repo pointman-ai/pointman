@@ -57,7 +57,14 @@ const BARE_KINDS: &[&str] = &["publish", "rescan"];
 /// Core's calls an extension may make through `core.call`, by method and path prefix: what the
 /// dailies publisher needs (its syncs, the folder index), and nothing that names a person or a
 /// secret.
-const CORE_CALLS: &[(&str, &str)] = &[];
+const CORE_CALLS: &[(&str, &str)] = &[
+    ("GET", "/v1/node/syncs"),
+    ("PATCH", "/v1/node/syncs/"),
+    ("PUT", "/v1/node/agent/index"),
+    ("DELETE", "/v1/node/assets/"),
+    ("GET", "/v1/node/notes"),
+    ("POST", "/v1/node/notes/"),
+];
 
 /// Uploads and publishing, for commands' outputs and extensions' `files.publish` (files.rs).
 pub trait Files: Send + Sync {
@@ -66,6 +73,15 @@ pub trait Files: Send + Sync {
     fn publish<'a>(&'a self, body: Value, roots: &'a [PathBuf]) -> BoxFuture<'a, anyhow::Result<Value>>;
     /// A JSON body sent gzipped (`PUT /v1/node/agent/index`), over HTTPS: (status, body).
     fn put_gzip<'a>(&'a self, path: &'a str, body: &'a Value) -> BoxFuture<'a, anyhow::Result<(u16, Value)>>;
+}
+
+impl Files for crate::files::Files {
+    fn publish<'a>(&'a self, body: Value, roots: &'a [PathBuf]) -> BoxFuture<'a, anyhow::Result<Value>> {
+        Box::pin(crate::files::Files::publish(self, body, roots))
+    }
+    fn put_gzip<'a>(&'a self, path: &'a str, body: &'a Value) -> BoxFuture<'a, anyhow::Result<(u16, Value)>> {
+        Box::pin(crate::files::Files::put_gzip(self, path, body))
+    }
 }
 
 /// Where the node finds its extensions and their state.
@@ -678,7 +694,15 @@ impl Extensions {
         // the job's task is aborted when it's cancelled: the guard tells the extension to stop
         let (cancel_tx, cancel_rx) = watch::channel(false);
         let guard = CancelOnDrop { host: host.clone(), cid: format!("req-{}", cmd.id), armed: true };
-        let out = host.run(&kind, cmd.params.clone(), &guard.cid, &progress, cancel_rx, Duration::from_secs(30)).await;
+        let mut params = cmd.params.clone();
+        if kind != cmd.kind {
+            // core's share_file job, as the Python node passed it on: which request, and who asked
+            if let Some(p) = params.as_object_mut() {
+                p.insert("request_id".into(), json!(cmd.id));
+                p.insert("by".into(), json!(cmd.created_by));
+            }
+        }
+        let out = host.run(&kind, params, &guard.cid, &progress, cancel_rx, Duration::from_secs(30)).await;
         let mut guard = guard;
         guard.armed = false;
         drop(cancel_tx);
@@ -970,7 +994,8 @@ impl NodeMethods for Extensions {
                 }
                 "core.call" => {
                     let m = p.get("method").and_then(Value::as_str).unwrap_or("GET").to_uppercase();
-                    let path = p.get("path").and_then(Value::as_str).unwrap_or("");
+                    let full = p.get("path").and_then(Value::as_str).unwrap_or("");
+                    let (path, query_string) = full.split_once('?').unwrap_or((full, ""));
                     let ok = CORE_CALLS.iter().any(|(cm, prefix)| *cm == m && path.starts_with(prefix))
                         && !path.contains("..");
                     if !ok {
@@ -985,7 +1010,11 @@ impl NodeMethods for Extensions {
                             .await
                             .map_err(|e| format!("{e:#}"))?
                     } else {
-                        let query = p.get("query").and_then(Value::as_object).cloned().unwrap_or_default();
+                        let mut query = p.get("query").and_then(Value::as_object).cloned().unwrap_or_default();
+                        for pair in query_string.split('&').filter(|x| !x.is_empty()) {
+                            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+                            query.insert(unescape(k), json!(unescape(v)));
+                        }
                         self.core(&m, path, query, body).await?
                     };
                     Ok(json!({"status": status, "body": body}))
@@ -994,6 +1023,31 @@ impl NodeMethods for Extensions {
             }
         })
     }
+}
+
+/// A query string's part, %-decoded (`+` as a space).
+fn unescape(s: &str) -> String {
+    let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match (bytes[i], bytes.get(i + 1).copied().and_then(hex), bytes.get(i + 2).copied().and_then(hex)) {
+            (b'%', Some(hi), Some(lo)) => {
+                out.push(hi * 16 + lo);
+                i += 3;
+            }
+            (b'+', _, _) => {
+                out.push(b' ');
+                i += 1;
+            }
+            (b, _, _) => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// A job's progress in a line, for the board (extensions.py's `describe`).
@@ -1111,6 +1165,13 @@ for line in sys.stdin:
         assert!(none.env.is_empty() && none.account.is_none());
         x.stop();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn query_strings_are_decoded() {
+        assert_eq!(unescape("2026-10-08T05%3A00%3A00Z"), "2026-10-08T05:00:00Z");
+        assert_eq!(unescape("a+b%2"), "a b%2");
+        assert_eq!(unescape("caf%C3%A9"), "café");
     }
 
     #[test]

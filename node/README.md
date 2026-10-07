@@ -545,6 +545,11 @@ from launch to its answer to `initialize`.
     studio reseal for laptop, and laptop saves into its own home.
   - Finally it looks for the value, and for either machine's private key, in every tool answer,
     post, request, both nodes' logs, the relays' logs, core's log and core's database.
+- `scripts/e2e_files.py`: uploads and publishing (`src/files.rs`) against a **real local core**,
+  twice: core keeping files itself, then with a bucket (`local_core.py --s3`, moto), so parts go to
+  presigned URLs. Each time files.rs's ignored test publishes a 50 MB file and a small one as one
+  asset over a real stream, then uploads the big one again. The script reads the asset back as a
+  person, downloads both files and checks their bytes, and checks the second upload sent nothing.
 - `tests/sessions_live.rs`, against a **live herdr**, only ever in the node's own test session
   `mb-node-test`. Each test stops that session's server first, so the node starts it, and stops it
   at the end, also when a test fails. Panes run `/bin/sh` with a config of the test's own.
@@ -600,6 +605,7 @@ MB_NODE_REAL_CLAUDE=1 cargo test --test sessions_live real_claude -- --ignored -
 cd node && cargo build --release
 PYTHONDONTWRITEBYTECODE=1 ../.venv/bin/python scripts/e2e_local_core.py --n 200 --launches 20
 PYTHONDONTWRITEBYTECODE=1 ../.venv/bin/python scripts/e2e_secrets.py
+PYTHONDONTWRITEBYTECODE=1 ../.venv/bin/python scripts/e2e_files.py
 ```
 
 ## Measured

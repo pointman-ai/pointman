@@ -301,12 +301,12 @@ mod tests {
     #[tokio::test]
     async fn ping_and_unknown_kinds() {
         let ctx = ctx();
-        let ping = Command { id: 1, kind: "node_ping".into(), params: json!({}), machine: None };
+        let ping = Command { id: 1, kind: "node_ping".into(), params: json!({}), machine: None, created_by: None };
         let out = perform(&ctx, &ping).await;
         assert_eq!(out.status, "done");
         assert_eq!(out.message, "pong from studio");
         assert_eq!(out.result, Some(json!({"node": "studio", "version": VERSION})));
-        let other = Command { id: 2, kind: "render".into(), params: json!({}), machine: None };
+        let other = Command { id: 2, kind: "render".into(), params: json!({}), machine: None, created_by: None };
         let out = perform(&ctx, &other).await;
         assert_eq!((out.status, out.result), ("failed", None));
         // a vault job with the stream down fails, saying why
@@ -315,6 +315,7 @@ mod tests {
             kind: "secret_save".into(),
             params: json!({"secret_id": 1, "path": "~/x"}),
             machine: None,
+            created_by: None,
         };
         let out = perform(&ctx, &save).await;
         assert_eq!(out.status, "failed");
@@ -324,7 +325,7 @@ mod tests {
 
     #[tokio::test]
     async fn ping_waits_when_asked() {
-        let ping = Command { id: 1, kind: "node_ping".into(), params: json!({"delay_ms": 120}), machine: None };
+        let ping = Command { id: 1, kind: "node_ping".into(), params: json!({"delay_ms": 120}), machine: None, created_by: None };
         let t = Instant::now();
         assert_eq!(perform(&ctx(), &ping).await.status, "done");
         assert!(t.elapsed() >= Duration::from_millis(120));

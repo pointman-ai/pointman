@@ -131,6 +131,9 @@ pub struct Incoming {
     pub params: Option<Value>,
     #[serde(default)]
     pub machine: Option<String>,
+    // command: the member who asked (an agent's share_file is posted as that agent)
+    #[serde(default)]
+    pub created_by: Option<String>,
     // welcome
     #[serde(default)]
     pub protocol: Option<u32>,
@@ -152,6 +155,8 @@ pub struct Command {
     pub kind: String,
     pub params: Value,
     pub machine: Option<String>,
+    /// who asked (core's `created_by`, a handle), when core says
+    pub created_by: Option<String>,
 }
 
 /// What core asks of the node's jobs.

@@ -10,6 +10,7 @@ mod cli;
 mod config;
 mod connectors;
 mod extensions;
+mod files;
 mod health;
 mod jobs;
 mod proto;
@@ -555,6 +556,7 @@ async fn run(a: RunArgs) -> Result<()> {
     let offer = proto::Offer { kinds: base_kinds.clone(), extensions: vec![] };
     let url = config::stream_url(&cfg.server)?;
     let tls = if url.starts_with("wss://") { Some(stream::tls_config()?) } else { None };
+    let (token, server) = (cfg.token.clone(), cfg.server.clone());
     let link = stream::Link { url, tls, token: cfg.token, name: cfg.name.clone(), machine: cfg.machine };
     let socket_path = a.socket.map(|p| config::expand(&p)).unwrap_or_else(config::default_socket);
     let listener = socket::bind(&socket_path)?;
@@ -663,6 +665,7 @@ async fn run(a: RunArgs) -> Result<()> {
             stream.clone(),
             vault.clone(),
         );
+        x.set_files(files::Files::new(stream.clone(), Some(token.clone()), server.clone()));
         x.start();
         // rota picks each woken run's account (the waker's session hooks)
         waker.runs.set_hooks(x.clone());

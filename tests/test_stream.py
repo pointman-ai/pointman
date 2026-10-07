@@ -126,7 +126,8 @@ def test_jobs_come_down_as_commands_and_survive_a_reconnect(core):
         rid = c.post("/api/requests", headers=james, json={"kind": "node_ping", "params": {"n": 1}}).json()["id"]
         cmd = ws.receive_json()
         assert cmd == {"t": "command", "id": rid, "kind": "node_ping", "params": {"n": 1}, "machine": None,
-                       "created_at": cmd["created_at"]}
+                       "created_at": cmd["created_at"], "created_by": cmd["created_by"]}
+        assert cmd["created_by"] == "james"               # who asked: a share_file posts as them
         assert c.get("/api/requests", headers=james, params={"status": "running"}).json()[0]["id"] == rid
     with connect(c, core["mac"]) as (ws, _):
         again = ws.receive_json()

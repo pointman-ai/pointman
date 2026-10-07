@@ -332,6 +332,21 @@ impl Stream {
         tx.is_some_and(|tx| tx.send(reply).is_ok())
     }
 
+    /// For other modules' tests: a connection that's up, whose frames come out of the receiver.
+    #[cfg(test)]
+    pub(crate) fn connect_for_test(&self) -> mpsc::UnboundedReceiver<String> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let said = self.state.lock().unwrap().offered;
+        self.attach(tx, said);
+        rx
+    }
+
+    /// For other modules' tests: core's answer to call `id`.
+    #[cfg(test)]
+    pub(crate) fn answer_for_test(&self, id: u64, status: u16, body: &Value) -> bool {
+        self.deliver(id, Reply { status, body: Some(serde_json::value::to_raw_value(body).unwrap()) })
+    }
+
     /// Keeps the stream up until `shutdown` turns true. What core asks (commands, cancels) goes to `orders`.
     pub async fn run(
         self: Arc<Self>,
@@ -535,7 +550,7 @@ impl Stream {
                     return;
                 };
                 let params = f.params.unwrap_or_default();
-                let _ = orders.send(Order::Run(Command { id, kind, params, machine: f.machine }));
+                let _ = orders.send(Order::Run(Command { id, kind, params, machine: f.machine, created_by: f.created_by }));
             }
             "cancel" => match f.id {
                 Some(id) => {
