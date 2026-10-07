@@ -300,7 +300,8 @@ def build_file(src: Path, progress: Progress, work: Path | None = None) -> Build
     archive for another machine. Big ones go to the bucket in parallel parts and come back as a
     presigned link that takes parallel range requests. A video also gets what the phone plays (a
     proxy, poster and thumb, as build_video makes) when there's a work folder, beside the original:
-    otherwise a ProRes render shared as it is shows as a file nobody can watch."""
+    otherwise a ProRes render shared as it is shows as a file nobody can watch. A PDF is a document,
+    the original with a page's thumb, so the apps preview it."""
     from .config import kind_of
 
     original = OutFile("file", src, src.name, mime_of(src))
@@ -311,6 +312,11 @@ def build_file(src: Path, progress: Progress, work: Path | None = None) -> Build
             return Build("video", [*video.files, original], {**video.meta, "as_is": True})
         except Exception as e:  # noqa: BLE001 - no playable copy (no video stream, a codec ffmpeg can't read): the original alone
             log.warning("as_is %s: no playable copy (%s); sharing the original alone", src.name, e)
+    if work is not None and src.suffix.lower() == ".pdf":
+        # a PDF is posted as it is anyway (a document's file is the original, plus a page's thumb), so
+        # as_is costs it nothing, and as "other" the apps couldn't show it (James, thread 649 [4352]: the W-9)
+        doc = build_document(src, work, progress)
+        return Build("document", doc.files, {**doc.meta, "as_is": True})
     progress("file", None)
     return Build("other", [original], meta)
 

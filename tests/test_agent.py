@@ -319,6 +319,24 @@ def test_a_file_shared_as_is_goes_up_untouched(tmp_path):
     assert build.meta == {"bytes": 18000, "format": "mp4"}
 
 
+def test_a_pdf_shared_as_is_is_still_a_document_the_apps_preview(tmp_path, monkeypatch):
+    """James, thread 649 [4352]: a W-9 shared as_is came out as "other", with no preview. A document's file
+    is the original anyway, so as_is keeps it a document (the original, untouched, plus a thumb when one renders)."""
+    from messageboard.agent import media
+
+    def no_render(src, work):
+        raise RuntimeError("no page rendered here")      # QuickLook isn't asked: a thumb is optional
+    monkeypatch.setattr(media, "rasterize", no_render)
+    src = tmp_path / "w9.pdf"
+    src.write_bytes(b"%PDF-1.4 not really a pdf" * 10)
+    work = tmp_path / "work"
+    work.mkdir()
+    build = media.build_file(src, lambda *a: None, work)
+    assert build.kind == "document" and build.meta["as_is"] and build.files[0].path == src
+    assert build.files[0].role == "document"
+    assert media.build_file(src, lambda *a: None).kind == "other"           # no work folder: the file alone, as before
+
+
 @needs_ffmpeg
 def test_a_video_shared_as_is_also_gets_what_the_phone_plays(tmp_path):
     """share_file as_is of a video: the original, untouched, plus a proxy, poster and thumb, so the
