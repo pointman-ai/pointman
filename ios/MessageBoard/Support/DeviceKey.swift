@@ -56,6 +56,9 @@ enum DeviceKey {
         #if targetEnvironment(simulator)
         return false
         #else
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "MBNoDeviceKey") { return false }   // renders and harnesses: no Touch ID asked
+        #endif
         return SecureEnclave.isAvailable
         #endif
     }
