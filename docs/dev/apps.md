@@ -335,6 +335,19 @@ trusts it in Xcode.
   - `TerminalUITests` types into a shell, through a real core and a node, and checks Hide and End.
 - **Debug:** `-MBTerminal "shell studio ~/x"` or `-MBTerminal "session scene studio 868"` opens one at
   launch.
+- **This device's key** (MB-271, signing step S1 of [terminals-signing.md](terminals-signing.md);
+  `Support/DeviceKey.swift`):
+  - A P-256 key made in the Secure Enclave. It signs only after Face ID or Touch ID
+    (`.biometryCurrentSet`; `.userPresence` where there's no biometry). The enclave's handle to it is
+    in the Keychain, this device only.
+  - At launch an owner's app sends its public half (X9.63, base64) to `POST /v1/me/devices`, once per
+    key.
+  - Settings › This device shows its fingerprint, the first 16 hex of SHA-256 over the 65 bytes.
+    It also shows the command to pin it on a machine, `pointman-node allow --device <fingerprint>`.
+  - A signature covers `pointman-sig-v1\n` + the payload: JSON with sorted keys and no spaces
+    (`SignedPayload`), with `ws`, `machine`, `ts` and a 32-hex `nonce`. It's raw r ‖ s, base64.
+  - The simulator has no usable enclave (it says it has one, then refuses), so debug builds there use
+    a software key kept in its Keychain.
 
 ### Profiles and Settings
 

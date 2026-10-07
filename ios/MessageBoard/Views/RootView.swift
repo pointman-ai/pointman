@@ -89,6 +89,7 @@ struct MainTabs: View {
         }
         .task { await model.followEvents() }        // others' posts the moment they're written
         .task { await model.openTerminalFromLaunch() }
+        .task { await model.registerDevice() }                // MB-271: this device's key, for signed terminals
         .onChange(of: phase) { _, new in
             if new == .active { Task { await model.refreshBoard() } }
             if new == .background { model.terminal?.wentAway() } else if new == .active { model.terminal?.cameBack() }

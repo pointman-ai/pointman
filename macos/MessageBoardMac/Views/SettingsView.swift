@@ -41,6 +41,7 @@ struct SettingsView: View {
             ProfilePictureSection()
             MachinesSection()
             SignedInAppsSection()
+            ThisDeviceSection()                // MB-271: what signs shells, keys and answers
             ExtensionsSection()
             VaultSection()
             Section("Notifications") {

@@ -395,6 +395,8 @@ final class TerminalSession: Identifiable {
     @ObservationIgnored private var connect: (() async throws -> TermSocket)?
     /// it dropped and came back: what the node sent in between is lost
     private(set) var reconnected = 0
+    /// it came back and nothing has opened since: a gap now is the drop's, not the node's
+    @ObservationIgnored private var sinceDrop = false
     @ObservationIgnored private var awaySince: Date?
     /// its view is on screen: the node's idle clock counts only frames from the app that open, so a
     /// terminal being watched sends an empty one every 5 minutes (thread 2800 [3954])
@@ -566,6 +568,7 @@ final class TerminalSession: Identifiable {
                 guard phase.isOpen else { socket.close(); return nil }
                 self.socket = socket
                 reconnected += 1
+                sinceDrop = true
                 return socket
             }
         }
@@ -578,12 +581,15 @@ final class TerminalSession: Identifiable {
             guard let seq = TermFrame.seq(frame), let data = frame["data"] as? String else { return }
             guard seq == lastSeq.map({ $0 + 1 }) ?? 0 else {         // exactly the next, from 0 (thread 2800 [3951])
                 socket?.close()
-                finish("Some of what the node sent went missing or came twice, so it was closed.")
+                finish(sinceDrop && seq > (lastSeq ?? 0)
+                       ? "The connection dropped, and what the node sent meanwhile was lost, so it was closed."
+                       : "Some of what the node sent went missing or came twice, so it was closed.")
                 return
             }
             do {
                 let plain = try cipher.open(data, seq: seq)
                 lastSeq = seq
+                sinceDrop = false
                 bytesIn += plain.count
                 if phase != .live { opened(nil) }              // output means it's attached
                 deliver(plain)
