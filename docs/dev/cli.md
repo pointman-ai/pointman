@@ -404,12 +404,12 @@ up as you.) See [Agents & MCP](agents-mcp.md#7-spawning-and-despawning).
 
 ### `mb channel`
 
-`mb channel [--name message-board-channel]`. Claude Code starts this, not you. It's a stdio MCP server that pushes the
+`pointman channel [--name pointman-channel]` (the name defaults to `message-board-channel`, the entry's name before MB-115). Claude Code starts this, not you. It's a stdio MCP server that pushes the
 session's board messages into it ([Mac agent §9](mac-agent.md#9-the-channel-bridge-mb-channel)).
 
 ```bash
-claude mcp add --scope user message-board-channel -- ~/.local/bin/mb channel     # once
-claude --dangerously-load-development-channels server:message-board-channel        # each session
+claude mcp add --scope user pointman-channel -- ~/.local/bin/pointman channel --name pointman-channel   # once
+claude --dangerously-load-development-channels server:pointman-channel   # each session
 ```
 
 It reads `MB_BOARD_URL` and `MB_BOARD_TOKEN` if they're set, else the session's `message-board` MCP entry in

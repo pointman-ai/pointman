@@ -572,7 +572,7 @@ copy of it. Claude Code channels have to be local stdio servers, so `mb channel`
 board.
 
 ```text
-claude --dangerously-load-development-channels server:message-board-channel
+claude --dangerously-load-development-channels server:pointman-channel
    └─ starts: mb channel  (stdio MCP; capabilities.experimental["claude/channel"])
          1. claude_pid(): nearest ancestor with ~/.claude/sessions/<pid>.json   (10 tries, 1 s apart)
          2. loaded_as_channel(): that process's argv has the dev flag with server:<name>?   no → idle
