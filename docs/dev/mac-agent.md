@@ -140,6 +140,7 @@ The timers in the main loop are only a safety net. A share from the app gets cla
 | `extensions` | `[]` | Extensions run in their own process: `"resolve"` moves the Resolve bridge out; `"blender"` (or any other) takes its command kinds from requests ([Extensions](extensions.md#on-the-python-node-today)) |
 | `extensions_dir` | `~/.local/share/message-board/extensions` | Where they're installed, one folder per extension |
 | `extension_settings` | `{}` | Each extension's settings on this machine, as `[extension_settings.opendesign]` with `path = …`; left out, its manifest's defaults |
+| `moved` | `[]` | What the Rust node does now (MB-191's switch), so this node leaves it alone. `"dailies"`: no watching, publishing, syncs, file index, review-notes.md or `publish`/`rescan` jobs here (the `dailies` extension has them); Resolve and the notes its markers come from stay. `"extensions"`: no extension but Resolve starts here, and none of their jobs is taken (Blender's, sign-ins, `docs.publish`, `extension.install`/`remove`). An extension's id moves only that one: `["dailies", "rota", "opendesign", "spacesheep"]` keeps Blender here |
 
 `DEFAULT_IGNORE` skips dotfiles and dot-folders, `__pycache__`, `node_modules`, `*.egg-info`, `site-packages`, app and
 project bundles (`*.app`, `*.fcpbundle`, `*.logicx`, `*.cmproj`, …), Blender backups (`*.blend1`, `*.blend@`), `~*`

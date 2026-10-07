@@ -32,6 +32,7 @@ from .. import __version__
 from ..extensions.host import ExtensionError, version_key
 from . import node_update
 from .client import ServerError
+from .config import moved
 from .behaviors import installed
 from .extensions import allow_file, allowed, failed_versions, requirements, upkeep_allowed, wanted
 from .wake import find_claude, find_cli
@@ -458,7 +459,8 @@ class Health:
     def extension_parts(self) -> list[dict]:
         hosts, out = self._hosts(), []
         guidance = set(installed(self.cfg.extensions_dir))    # no process: behavior_parts has them
-        for ext_id in sorted(set(hosts) | (set(wanted(self.cfg, self.state_dir)) - {"resolve"} - guidance)):
+        here = {e for e in wanted(self.cfg, self.state_dir) if not moved(self.cfg, e)}   # not the Rust node's
+        for ext_id in sorted(set(hosts) | (here - {"resolve"} - guidance)):
             pid = f"extension/{ext_id}"
             host = hosts.get(ext_id)
             if host is None:

@@ -34,7 +34,7 @@ from . import vault
 from .client import ServerError
 from .config import AgentConfig
 from .docs_publish import KIND as DOCS, DocsError, DocsPublisher
-from .extensions import wanted
+from .extensions import runs_here
 
 log = logging.getLogger(__name__)
 
@@ -48,7 +48,7 @@ class McpIntegrations:
         self.cfg, self.client, self.key = cfg, client, key
         self.state_dir, self.env = Path(state_dir), env
         self.hosts: dict[str, ExtensionHost] = {}
-        for ext_id in wanted(cfg, state_dir):       # agent.toml's, and those added from the apps
+        for ext_id in runs_here(cfg, state_dir):    # agent.toml's, and those added from the apps
             try:
                 host = self._host(ext_id)
                 if host is not None:

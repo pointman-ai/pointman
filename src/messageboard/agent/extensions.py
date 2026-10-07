@@ -35,7 +35,7 @@ from ..extensions.host import ExtensionError, ExtensionHost, Output, find, versi
 from ..extensions.manifest import VERSION, Manifest, ManifestError, in_range, load
 from . import media, pages, sequences, vault
 from .client import ServerError
-from .config import AgentConfig
+from .config import AgentConfig, moved
 from .resolve import ResolveUnavailable
 
 log = logging.getLogger(__name__)
@@ -431,6 +431,11 @@ def wanted(cfg: AgentConfig, state_dir: Path) -> list[str]:
     return out + [e for e in turned.get("on", []) if e not in out and e in ok]
 
 
+def runs_here(cfg: AgentConfig, state_dir: Path) -> list[str]:
+    """Those of them this node starts: not the ones the Rust node runs now (agent.toml's `moved`)."""
+    return [e for e in wanted(cfg, state_dir) if not moved(cfg, e)]
+
+
 def _turned(state_dir: Path) -> dict:
     try:
         return json.loads((Path(state_dir) / "extensions" / "enabled.json").read_text(encoding="utf-8"))
@@ -484,7 +489,7 @@ class NodeExtensions:
         self._tried: dict[str, Path] = {}           # the version of each it last tried, so follow() tries once
         self._moving = threading.Lock()             # held while one moves to another version (follow, install)
         self.have: dict[str, dict[str, int]] = {}   # each extension's credentials this machine holds (MB-154)
-        for ext_id in wanted(cfg, state_dir):
+        for ext_id in runs_here(cfg, state_dir):
             if ext_id == "resolve":                 # Resolve's goes through the daemon's Resolve thread
                 continue
             self._add(ext_id)
@@ -553,7 +558,7 @@ class NodeExtensions:
             self._moving.release()
 
     def _follow(self) -> list[str]:
-        want = [e for e in wanted(self.cfg, self.state_dir) if e != "resolve"]
+        want = [e for e in runs_here(self.cfg, self.state_dir) if e != "resolve"]
         hosts, done = dict(self.hosts), []        # swapped in whole: other threads read self.hosts
         for ext_id in [e for e in hosts if e not in want]:
             hosts.pop(ext_id).stop()
@@ -752,6 +757,8 @@ class NodeExtensions:
             note = ""
         if ext_id == "resolve" or got.mcp is not None or got.behavior is not None:
             return f"{name} {version} installed on {self.cfg.name}{note}; {when_it_runs(got)}"
+        if moved(self.cfg, ext_id):                 # the Rust node runs it, from the same folder
+            return f"{name} {version} installed on {self.cfg.name}{note}; the Rust node runs it"
         with self._moving:
             old = self.hosts.get(ext_id)
             new = self._make(ext_id)

@@ -37,7 +37,7 @@ from . import machine as agent_machine
 from . import sessions as agent_sessions
 from . import usage as agent_usage
 from .client import Client, ServerError
-from .config import CACHE_DIR, MAC, STATE_DIR, AgentConfig, kind_of
+from .config import CACHE_DIR, MAC, STATE_DIR, AgentConfig, kind_of, moved
 from .extensions import NodeExtensions, ResolveViaExtension, wanted
 from .health import Health
 from .integrations import McpIntegrations
@@ -82,6 +82,9 @@ class Agent:
         if not cfg.dailies or not MAC:      # Resolve and keeping awake (caffeinate) are the Mac's dailies
             cfg.resolve = False
             cfg.keep_awake = "never"
+        # the dailies' watching and publishing, unless the Rust node's dailies extension does them now
+        # (agent.toml's `moved`): Resolve and the notes its markers come from stay here either way
+        self.publishing = cfg.dailies and not moved(cfg, "dailies")
         self.client = Client(cfg.server, cfg.token, parallel=cfg.upload_parallel,
                              part_size=cfg.upload_part_mb << 20)
         STATE_DIR.mkdir(parents=True, exist_ok=True)
@@ -585,14 +588,16 @@ class Agent:
     # ------------------------------------------------------------ requests and notes
 
     def poll_requests(self) -> None:
-        kinds = ["publish", "rescan"] if self.cfg.dailies else []
+        kinds = ["publish", "rescan"] if self.publishing else []
         if self.bridge and self.resolve_status.get("connected"):
             # the apps' kinds, and the Resolve extension's own (its manifest's, as agents' tools ask)
             kinds += ["resolve_render", "resolve_still", "resolve.render", "resolve.still"]
         if self.secret_key is not None:
             kinds += ["secret_read", "secret_save", "secret_reseal"]
         kinds += ["spawn", "despawn", "rename_agent"]
-        kinds += self.ext_jobs.kinds() + ["extension.install", "extension.remove"]
+        kinds += self.ext_jobs.kinds()
+        if not moved(self.cfg, "extensions"):          # else the Rust node installs and removes them
+            kinds += ["extension.install", "extension.remove"]
         kinds += self.integrations.kinds()
         kinds += ["health.check", "health.fix"]
         if any(c.sign_in for h in self.ext_jobs.hosts.values() for c in h.manifest.credentials):
@@ -805,9 +810,11 @@ class Agent:
         self.state.set("notes_since", since)
         with self.lock:
             self.state.set("pending_markers", json.dumps(self.pending_markers))
-        written = self.write_notes_files()
+        # review-notes.md is the dailies' (the extension's once they've moved): here only Resolve's markers
+        written = self.write_notes_files() if self.publishing else None
         for n in changed:
-            if n["id"] not in self.pending_markers and not n.get("deleted") and not n.get("synced_at"):
+            if written is not None and n["id"] not in self.pending_markers and not n.get("deleted") \
+                    and not n.get("synced_at"):
                 info = {"notes_file": written.get(n["asset"]["project"]["slug"])}
                 try:
                     self.client.note_synced(n["id"], info)
@@ -846,7 +853,7 @@ class Agent:
             "hostname": self.cfg.name, "version": __version__, "platform": platform.platform(terse=True),
             "root": str(self.cfg.root),
             "disk_free_gb": round(shutil.disk_usage(CACHE_DIR if CACHE_DIR.exists() else Path.home()).free / 1e9, 1),
-            "dailies": self.cfg.dailies,
+            "dailies": self.cfg.dailies, "moved": list(self.cfg.moved),
             "queue": {"waiting": len(self.candidates), "queued": self.heavy.qsize() + self.light.qsize()
                       + self.resolve_q.qsize(), "active": list(self.active.values()),
                       "published": counts.get("published", 0), "failed": counts.get("failed", 0)},
@@ -937,7 +944,7 @@ class Agent:
                     self.want_requests = bool(r["requests"]) or self.want_requests
                     self.want_notes = True
                     self.kick.set()
-                if self.cfg.dailies and r.get("syncs") != syncs:   # a sync was added, changed or stopped
+                if self.publishing and r.get("syncs") != syncs:   # a sync was added, changed or stopped
                     syncs = r.get("syncs")
                     try:
                         self.refresh_syncs()
@@ -1165,9 +1172,12 @@ class Agent:
         self.client_name = me["name"]
         if me["role"] not in ("daemon", "agent", "admin"):
             raise SystemExit(f"token {me['name']!r} has role {me['role']!r}; the agent needs an agent token")
-        if self.cfg.dailies:
+        if self.publishing:
             log.info("agent %s -> %s, watching %s (publishing changes since %s)", me["name"], self.cfg.server,
                      self.cfg.root, datetime.fromtimestamp(self.baseline).isoformat(timespec="minutes"))
+        elif self.cfg.dailies:
+            log.info("agent %s -> %s: the Rust node publishes the dailies (moved = %s); Resolve stays here",
+                     me["name"], self.cfg.server, self.cfg.moved)
         else:
             log.info("agent %s -> %s on %s: no dailies (sessions, waking, spawning and secrets)", me["name"],
                      self.cfg.server, self.cfg.name)
@@ -1187,13 +1197,14 @@ class Agent:
         except Exception as e:  # noqa: BLE001 - never stops the node: it tries again next start
             log.warning("MCP rename: %s", e)
         threads = [threading.Thread(target=self.heartbeat_loop, daemon=True)]
-        if self.cfg.dailies:
+        if self.publishing:
             threads += [threading.Thread(target=self.worker, args=("heavy", self.heavy), daemon=True),
                         *[threading.Thread(target=self.worker, args=(f"light-{i + 1}" if i else "light", self.light),
-                                           daemon=True) for i in range(max(1, self.cfg.light_workers))],
-                        threading.Thread(target=self.resolve_loop, daemon=True)]
+                                           daemon=True) for i in range(max(1, self.cfg.light_workers))]]
+        if self.cfg.dailies:
+            threads.append(threading.Thread(target=self.resolve_loop, daemon=True))
         if not once:
-            if self.cfg.dailies:
+            if self.publishing:
                 threads.append(threading.Thread(target=self.watch_loop, daemon=True))
             threads.append(threading.Thread(target=self.wake_loop, daemon=True))
             threads.append(threading.Thread(target=self.events_loop, daemon=True))
@@ -1211,12 +1222,12 @@ class Agent:
             self.live_events = False
         last_requests = last_notes = 0.0
         last_extensions = time.time()
-        if self.cfg.dailies:
+        if self.publishing:
             self._step("syncs", self.refresh_syncs)     # what to publish by itself, before the first scan
             self._step("scan", self.full_scan)
         try:
             while not self.stop.is_set():
-                if self.cfg.dailies:
+                if self.publishing:
                     if self.scan_now.is_set() or time.time() - self.last_scan > self.cfg.scan_interval:
                         self.scan_now.clear()
                         self._step("scan", self.full_scan)

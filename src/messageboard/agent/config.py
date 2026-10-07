@@ -99,6 +99,11 @@ class AgentConfig:
     # a checkout of the repo whose docs this node publishes through Spacesheep (docs_publish.py): off
     # unless set, since publishing runs the repo's docs/dev/tools/build.py here (the node has the last word)
     docs_repo: str = ""
+    # what the Rust node does now, so this one leaves it alone (MB-191's switch, thread 649 [4366]):
+    # "dailies" (watching `root`, publishing, and the board's publish and rescan jobs; Resolve and its
+    # notes stay), "extensions" (every extension but Resolve: none starts here and none of their jobs
+    # is taken), or one extension by its id
+    moved: list[str] = field(default_factory=list)
 
     # ---------------------------------------------------------------- rules
 
@@ -129,6 +134,14 @@ class AgentConfig:
         return kind is not None
 
 
+def moved(cfg, part: str) -> bool:
+    """Whether the Rust node does this part now (agent.toml's `moved`): "dailies", or an extension by
+    its id, which "extensions" covers too, all but Resolve's (it stays with the Resolve thread here
+    until it moves by name)."""
+    parts = getattr(cfg, "moved", None) or []
+    return part in parts or ("extensions" in parts and part not in ("dailies", "resolve"))
+
+
 def _profile(d: dict | None, base: VideoProfile) -> VideoProfile:
     d = d or {}
     return VideoProfile(height=int(d.get("height", base.height)), bitrate=str(d.get("bitrate", base.bitrate)),
@@ -145,7 +158,7 @@ def load(path: Path = CONFIG_PATH) -> AgentConfig:
     cfg.video = base
     for key in ("stable_seconds", "scan_interval", "notes_file", "min_free_gb", "resolve", "blender", "keep_awake", "dailies",
                 "auto_render_idle_minutes", "upload_parallel", "upload_part_mb", "admin_token", "projects_token", "light_workers",
-                "extensions", "extensions_dir", "docs_repo", "extension_settings"):
+                "extensions", "extensions_dir", "docs_repo", "extension_settings", "moved"):
         if key in d:
             setattr(cfg, key, d[key])
     if "ignore" in d:
