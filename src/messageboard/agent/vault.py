@@ -119,9 +119,40 @@ def check_id(secret_id) -> int:
     return secret_id
 
 
-def _box(shared: bytes, ephemeral: bytes, recipient: bytes) -> ChaCha20Poly1305:
-    key = HKDF(algorithm=hashes.SHA256(), length=32, salt=ephemeral + recipient, info=_INFO).derive(shared)
+def _box(shared: bytes, ephemeral: bytes, recipient: bytes, info: bytes = _INFO) -> ChaCha20Poly1305:
+    key = HKDF(algorithm=hashes.SHA256(), length=32, salt=ephemeral + recipient, info=info).derive(shared)
     return ChaCha20Poly1305(key)
+
+
+# A terminal's key (MB-259) is sealed in a domain of its own, never as a secret (the review's B1): HKDF info
+# `pointman terminal v1`, associated data "{machine}\n{kind}". The apps seal it and the Rust node opens it
+# (mb-vault's seal_terminal_key / unseal_terminal_key); these are the same, for tests and tools.
+_TERMINAL_INFO = b"pointman terminal v1"
+
+
+def seal_terminal_key(key: bytes, recipient: str, machine: str, kind: str) -> str:
+    """A terminal's 32-byte key sealed to a machine's public key, for that machine and kind: 92 bytes."""
+    if len(key) != 32:
+        raise SecretError("a terminal's key is 32 bytes")
+    theirs = base64.b64decode(recipient)
+    eph = X25519PrivateKey.generate()
+    mine = eph.public_key().public_bytes(*_RAW)
+    nonce = os.urandom(12)
+    sealed = _box(eph.exchange(X25519PublicKey.from_public_bytes(theirs)), mine, theirs, _TERMINAL_INFO) \
+        .encrypt(nonce, key, f"{machine}\n{kind}".encode())
+    return base64.b64encode(mine + nonce + sealed).decode()
+
+
+def unseal_terminal_key(sealed: str, key: X25519PrivateKey, machine: str, kind: str) -> bytes:
+    raw = base64.b64decode(sealed)
+    if len(raw) != 92:
+        raise SecretError("that isn't a sealed terminal key")
+    eph, nonce, body = raw[:32], raw[32:44], raw[44:]
+    try:
+        return _box(key.exchange(X25519PublicKey.from_public_bytes(eph)), eph, key.public_key().public_bytes(*_RAW),
+                    _TERMINAL_INFO).decrypt(nonce, body, f"{machine}\n{kind}".encode())
+    except (InvalidTag, ValueError):
+        raise SecretError("this machine's key can't open it, for this machine and kind of terminal") from None
 
 
 def seal(payload: bytes, recipient: str, secret_id: int, *, age: bool = False) -> str:

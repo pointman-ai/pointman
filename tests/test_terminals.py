@@ -110,11 +110,27 @@ def ask(core, **over):
     return core["c"].post("/v1/node/questions", headers=core["mac"], json=body)
 
 
-def sealed_key() -> tuple[str, X25519PrivateKey]:
-    """A fresh 32-byte key sealed to a machine's key as the apps seal it: the vault's v1, secret 0."""
+def sealed_key(machine_name: str = "studio", kind: str = "shell") -> tuple[str, X25519PrivateKey]:
+    """A fresh 32-byte key sealed to a machine's key as the apps seal it: in the terminal's own domain, for
+    that machine and kind (vault.seal_terminal_key, as mb-vault's)."""
     machine = X25519PrivateKey.generate()
     public = base64.b64encode(machine.public_key().public_bytes_raw()).decode()
-    return agent_vault.seal(os.urandom(32), public, 0), machine
+    return agent_vault.seal_terminal_key(os.urandom(32), public, machine_name, kind), machine
+
+
+class Logged(logging.Handler):
+    """Everything logged while it's on, at every level (the suite runs with `-p no:logging`, so no caplog)."""
+
+    def __init__(self):
+        super().__init__(logging.DEBUG)
+        self.lines = []
+
+    def emit(self, record):
+        self.lines.append(record.getMessage())
+
+    @property
+    def text(self) -> str:
+        return "\n".join(self.lines)
 
 
 def test_a_blocked_pane_becomes_a_card_an_owner_answers(core):
@@ -222,11 +238,24 @@ def test_an_answer_waits_for_the_node_to_be_on_the_stream(core):
     assert c.get(f"/v1/workspaces/ws_1/questions/{qid}", headers=james).json()["state"] == "open"
 
 
-def test_frames_are_relayed_by_id_and_never_opened(core, caplog):
-    caplog.set_level(logging.DEBUG)
+def test_frames_are_relayed_by_id_and_never_opened(core, monkeypatch):
+    logged, root = Logged(), logging.getLogger()
+    monkeypatch.setattr(root, "level", logging.DEBUG)
+    root.addHandler(logged)
+    try:
+        frames_relayed(core, logged)
+    finally:
+        root.removeHandler(logged)
+
+
+def frames_relayed(core, caplog):
     c, james = core["c"], core["james"]
     key, machine = sealed_key()
-    assert len(agent_vault.unseal(key, machine, 0)) == 32          # what the node will do with it
+    assert len(agent_vault.unseal_terminal_key(key, machine, "studio", "shell")) == 32   # what the node will do with it
+    with pytest.raises(agent_vault.SecretError):
+        agent_vault.unseal(key, machine, 0)                                           # never as a secret (B1)
+    with pytest.raises(agent_vault.SecretError):
+        agent_vault.unseal_terminal_key(key, machine, "studio", "session")            # nor as another kind
     body = {"machine": "studio", "kind": "shell", "folder": "~/Documents", "cols": 80, "rows": 24, "sealed_key": key}
     r = c.post("/v1/workspaces/ws_1/terminals", headers=james, json=body)
     assert r.status_code == 409                                     # no node on the stream with terminals on
