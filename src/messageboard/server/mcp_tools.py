@@ -21,7 +21,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import audit, avatars, board, charts, db, decisions, design, github_app, github_watch, mcp_access, node_binding, pins, secret_requests, sessions, spawning, splits, thread_status, vault
+from . import audit, avatars, board, charts, db, decisions, design, github_app, github_watch, mcp_access, node_binding, pins, secret_requests, sessions, spawning, splits, terminals, thread_status, vault
 from . import search as hybrid
 from .v1 import common as v1common
 from .v1 import items as v1items
@@ -1583,7 +1583,7 @@ def build(ctx) -> MCPServer:
     async def run_on_machine(command: str, context: Context, params: dict | None = None, machine: str | None = None,
                              thread_id: int | None = None, split: bool = False) -> str:
         async with session(context) as (conn, p, url):
-            if command not in commands:
+            if command not in commands or command.startswith(terminals.CORE_KINDS):    # core's own, never a tool's
                 raise ToolError(f"there's no command {command!r}. These are:\n{command_lines()}")
             m, c = commands[command]
             params = dict(params or {})
@@ -1639,7 +1639,7 @@ def build(ctx) -> MCPServer:
         and its result: for a render, the file it published."""
         async with session(context) as (conn, p, url):
             r = conn.execute("SELECT * FROM requests WHERE id = ?", (request_id,)).fetchone()
-            if r is None:
+            if r is None or r["kind"].startswith(terminals.CORE_KINDS):     # a terminal's: its node's alone
                 raise ToolError(f"no request {request_id}")
             line = f"Request {r['id']} · {r['kind']} · {r['status']}"
             if r["progress"] is not None and r["status"] == "running":

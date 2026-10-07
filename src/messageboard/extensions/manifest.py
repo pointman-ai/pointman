@@ -22,6 +22,7 @@ from jsonschema.exceptions import SchemaError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 ID = r"^[a-z][a-z0-9_]{1,31}$"
+RESERVED_IDS = {"terminal", "session"}
 VERSION = r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$"
 RANGE_PART = re.compile(r"^(>=|<=|>|<|==)\s*(\d+(?:\.\d+){0,2})$")
 
@@ -84,6 +85,14 @@ class Extension(_Strict):
     @classmethod
     def _range(cls, v: str) -> str:
         in_range("0.0.0", v)   # raises on a malformed range
+        return v
+
+    @field_validator("id")
+    @classmethod
+    def _not_cores(cls, v: str) -> str:
+        # terminal.* and session.* are core's own commands to a node (server/terminals.py)
+        if v in RESERVED_IDS:
+            raise ValueError(f"{v!r} is core's own: pick another id")
         return v
 
 

@@ -95,7 +95,7 @@ def encode(kind: str, n: int | None) -> str | None:
 
 def decode(kind: str, value: str) -> int:
     prefix, _, number = (value or "").partition("_")
-    if prefix != PREFIXES[kind] or not number.isdigit():
+    if prefix != PREFIXES[kind] or not (number.isascii() and number.isdigit()) or len(number) > 18:
         raise not_found(kind)
     return int(number)
 

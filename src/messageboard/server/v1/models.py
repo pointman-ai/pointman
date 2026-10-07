@@ -58,6 +58,8 @@ class AppOut(BaseModel):
     created_at: str | None
     last_used_at: str | None
     current: bool = Field(description="the app making this request")
+    device: bool = Field(False, description="paired as a device (from another device, or marked where core runs): "
+                                            "only a device answers sessions' questions and opens terminals")
 
 
 class MeOut(MemberOut):

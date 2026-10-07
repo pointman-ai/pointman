@@ -1227,6 +1227,17 @@ def cmd_token(args) -> None:
             print(f"{r['name']:20} @{r['handle'] or '?':<14} {r['role']:8} last used {used}")
     elif args.action == "revoke":
         print(f"revoked {adm.revoke_token(args.name)} token(s) named {args.name!r}")
+    elif args.action == "device":
+        # only where core's data is, never over the API: a token that could make itself a device would let
+        # anything holding a person's token open terminals (pairing.py; security review 2026-10-07, B2)
+        if not isinstance(adm, LocalAdmin):
+            raise SystemExit("run it where core's data is (on core's host, or with --data): marking a device "
+                             "can't be done over the API")
+        from .server import pairing
+
+        n = pairing.mark_device(adm.conn, args.name)
+        print(f"{n} app token(s) named {args.name!r} are devices now: they open terminals and answer sessions' "
+              "questions, and pair other devices")
 
 
 def token_keychain(action: str, read=None) -> None:
@@ -1994,7 +2005,7 @@ MOVED = {("node", "setup"): "init --no-service", ("agent", "init"): "init --no-s
          ("node", "list"): "list", ("node", "agents"): "agents", ("node", "open"): "spawn"}
 NEW_HOMES = {
     "core": {"serve": (["serve"], "run the server"),
-             "token": (["token"], "access tokens: create, list, revoke"),
+             "token": (["token"], "access tokens: create, list, revoke, device"),
              "backup": (["backup"], "snapshot the database into the bucket"),
              "db": (["db"], "the database"),
              "storage": (["storage"], "blob storage: stats, verify, push-s3"),
@@ -2056,9 +2067,10 @@ def main(argv: list[str] | None = None) -> None:
     s.set_defaults(func=cmd_serve)
 
     t = sub.add_parser("token", help="manage access tokens (run where the server's data is)")
-    t.add_argument("action", choices=["create", "list", "revoke", "keep", "forget"],
+    t.add_argument("action", choices=["create", "list", "revoke", "keep", "forget", "device"],
                    help="keep: your token into this Mac's Keychain, behind a prompt (moves agent.toml's admin_token); "
-                        "forget: out of it")
+                        "forget: out of it; device: mark a person's app token as a device's (for terminals; only "
+                        "where core's data is)")
     t.add_argument("name", nargs="?", default="iphone")
     t.add_argument("--role", choices=["member", "reader", "projects", "daemon", "admin", "viewer", "agent"],
                    default="member", help="reader: a member's token that only reads (GET and HEAD); projects: one that "

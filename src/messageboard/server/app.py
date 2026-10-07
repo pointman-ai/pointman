@@ -1760,8 +1760,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/api/requests")
     def list_requests(status: str | None = None, limit: int = Query(50, le=500),
                       p: Principal = Depends(viewer), conn=Depends(get_db)):
-        # the parts of a split render are its own business: an app sees the render, a node every part
-        whole = "" if node_binding.is_node(p) else " AND parent_id IS NULL"
+        # the parts of a split render are its own business: an app sees the render, a node every part; a
+        # terminal's jobs (terminals.py) are the node's that took them, over the stream, never a listing's
+        whole = (" AND substr(kind, 1, 9) <> 'terminal.' AND substr(kind, 1, 8) <> 'session.'"
+                 + ("" if node_binding.is_node(p) else " AND parent_id IS NULL"))
         if status == "open":
             rows = conn.execute(f"SELECT * FROM requests WHERE status IN ('queued', 'running'){whole} "
                                 "ORDER BY id DESC LIMIT ?", (limit,))
@@ -1775,7 +1777,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.post("/api/requests/claim")
     def claim_request(body: ClaimIn, p: Principal = Depends(agent), conn=Depends(get_db)):
         speaks_for(conn, p, body.machine)
-        where, args = "status = 'queued'", []
+        # a terminal's jobs go to a node on the stream, bound to its machine (stream.py), never by a claim
+        where, args = "status = 'queued' AND substr(kind, 1, 9) <> 'terminal.' AND substr(kind, 1, 8) <> 'session.'", []
         if body.kinds is not None:
             # kinds a stream node on this machine has taken over are its alone (docs/dev/stream.md)
             kinds = [k for k in body.kinds if k not in streams.kinds_on(body.machine)]
@@ -1799,7 +1802,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.patch("/api/requests/{rid}")
     def patch_request(rid: int, body: RequestPatch, p: Principal = Depends(viewer), conn=Depends(get_db)):
         r = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
-        if r is None:
+        if r is None or r["kind"].startswith(terminals.CORE_KINDS) and r["claimed_by"] != p.name:
+            # a terminal's job is only the node's that took it: nobody else cancels or fails it
             raise HTTPException(404, "no such request")
         if not node_binding.is_node(p) and (body.status != "cancelled" or body.progress is not None
                                             or body.result is not None):

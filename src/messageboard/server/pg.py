@@ -1732,6 +1732,12 @@ CREATE TABLE IF NOT EXISTS terminals (
     bytes_down bigint NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS terminals_open ON terminals(id) WHERE closed_at IS NULL;
+CREATE INDEX IF NOT EXISTS questions_request ON questions(request_id);
+-- a device's own token (security review 2026-10-07, B2): minted by pairing from a device that was one
+-- itself, or marked where core runs (`pointman token device`). Only these open terminals and answer
+-- sessions' questions: a token made over the API (like the one in a Mac's agent.toml) never is one
+ALTER TABLE tokens ADD COLUMN IF NOT EXISTS paired_at double precision;
+ALTER TABLE pairings ADD COLUMN IF NOT EXISTS device integer NOT NULL DEFAULT 0;
 
 -- until a second workspace exists, a new member joins the one there is; on a new board the first
 -- person is its owner, and it takes their name

@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from fastapi.testclient import TestClient
 
 from messageboard.agent import vault as agent_vault
-from messageboard.server import db, terminals
+from messageboard.server import db, pairing, terminals
 from messageboard.server.app import create_app
 from tests.test_server import make_token
 
@@ -31,6 +31,7 @@ def core(tmp_path, monkeypatch):
     with TestClient(create_app(tmp_path)) as c:
         mac = make_token(tmp_path, "mac", "agent")
         james = make_token(tmp_path, "james", "admin")            # the first person: the workspace's owner
+        device(tmp_path, "james")                                 # his phone: a device (pairing.py)
         editor = make_token(tmp_path, "editor", "member", "human")
         scene = make_token(tmp_path, "scene", "member", "agent")
         general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
@@ -43,6 +44,15 @@ def core(tmp_path, monkeypatch):
             {"handle": "scene", "thread": n, "state": "blocked"}]}).status_code == 200
         yield {"c": c, "mac": mac, "james": james, "editor": editor, "scene": scene, "thread": thread, "n": n,
                "data": tmp_path}
+
+
+def device(data, name):
+    """Mark app tokens called `name` as a device's, as `pointman token device` does where core runs."""
+    cx = db.connect(data / "board.db")
+    try:
+        assert pairing.mark_device(cx, name)
+    finally:
+        cx.close()
 
 
 @pytest.fixture
@@ -362,3 +372,173 @@ def test_terminals_left_open_by_the_last_core_close_at_start(tmp_path, monkeypat
             time.sleep(0.05)
         assert cx.execute("SELECT close_reason FROM terminals").fetchone()[0] == "core restarted"
         assert cx.execute("SELECT action FROM audit WHERE action = 'terminal.closed'").fetchone()
+
+
+# ---------------------------------------------------------------- the review's fixes (security review 2026-10-07)
+
+
+def pair_from(c, asker, name):
+    """A new device paired with a code the asker's app made: its headers."""
+    code = c.post("/v1/me/pairings", headers=asker, json={"name": name}).json()["code"]
+    token = c.post("/v1/pair", json={"code": code, "name": name}).json()["token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_only_a_devices_app_answers_and_opens_terminals(core):
+    """B2: a person's token made over the API (the admin token in a Mac's agent.toml) isn't a device's,
+    and can't pair its way to being one; a device pairs devices."""
+    c, james = core["c"], core["james"]
+    admin = make_token(core["data"], "agent-toml", "admin", "human")
+    cx = db.connect(core["data"] / "board.db")
+    cx.execute("UPDATE tokens SET member_id = (SELECT id FROM members WHERE handle = 'james') WHERE name = 'agent-toml'")
+    cx.close()
+    key, _ = sealed_key()
+    body = {"machine": "studio", "kind": "shell", "cols": 80, "rows": 24, "sealed_key": key}
+    with stream(c, core["mac"], NODE) as node:
+        qid = ask(core).json()["id"]
+        laundered = pair_from(c, admin, "laundered")             # paired, but from a token that isn't a device
+        for who in (admin, laundered):
+            r = c.post("/v1/workspaces/ws_1/terminals", headers=who, json=body)
+            assert r.status_code == 403 and "device" in r.json()["error"]["message"]
+            assert c.post(f"/v1/workspaces/ws_1/questions/{qid}/answer", headers=who,
+                          json={"key": "1"}).status_code == 403
+        ipad = pair_from(c, james, "iPad")                       # from his phone, a device
+        apps = {a["name"]: a for a in c.get("/v1/apps", headers=ipad).json()}
+        assert apps["iPad"]["device"] and apps["iPad"]["current"] and not apps["laundered"]["device"]
+        assert c.post(f"/v1/workspaces/ws_1/questions/{qid}/answer", headers=ipad, json={"key": "1"}).status_code == 200
+        assert next_of(node, "command")["kind"] == "session.answer"
+    paired = rows(core, "SELECT detail FROM audit WHERE action = 'app.paired' ORDER BY id")
+    assert [json.loads(r["detail"])["device"] for r in paired] == [False, True]
+
+
+def test_option_keys_panes_and_words_carry_no_control_characters(core):
+    """B4: a key is typed into the pane, so only printable ASCII; the words are shown, never obeyed."""
+    assert ask(core, options=[{"key": "1\r!id\x1b[B\x032", "label": "Yes"}]).status_code == 400
+    assert ask(core, options=[{"key": "\u00e9", "label": "Yes"}]).status_code == 400
+    assert ask(core, pane="w1 p2; rm").status_code == 400
+    made = ask(core, text="Run \x1b[31mthis\x1b[0m?\r\n\tok", options=[{"key": "y", "label": "Yes\x07"}]).json()
+    q = core["c"].get(f"/v1/workspaces/ws_1/questions/{made['id']}", headers=core["james"]).json()
+    assert q["text"] == "Run [31mthis[0m?\n\tok" and q["options"] == [{"key": "y", "label": "Yes"}]
+
+
+def test_legacy_routes_neither_show_nor_touch_a_terminals_jobs(core):
+    """B4: /api/requests (any member's) doesn't list them; only the node that took one may change it; a
+    claim never takes one."""
+    c, james = core["c"], core["james"]
+    key, _ = sealed_key()
+    other = make_token(core["data"], "nixos", "agent")
+    with stream(c, core["mac"], NODE) as node:
+        qid = ask(core).json()["id"]
+        c.post(f"/v1/workspaces/ws_1/questions/{qid}/answer", headers=james, json={"key": "1"})
+        answer = next_of(node, "command")
+        c.post("/v1/workspaces/ws_1/terminals", headers=james,
+               json={"machine": "studio", "kind": "shell", "cols": 80, "rows": 24, "sealed_key": key})
+        opened = next_of(node, "command")
+        for who in (james, core["mac"]):
+            listed = c.get("/api/requests", headers=who).json()
+            assert not [r for r in listed if r["kind"].startswith(("terminal.", "session."))]
+        assert c.patch(f"/api/requests/{opened['id']}", headers=james, json={"status": "cancelled"}).status_code == 404
+        assert c.patch(f"/api/requests/{answer['id']}", headers=other, json={"status": "failed"}).status_code == 404
+        assert c.get(f"/v1/workspaces/ws_1/questions/{qid}", headers=james).json()["state"] == "answered"
+    # a terminal's job, queued again, isn't taken by a claim (kinds or none)
+    eventually(lambda: rows(core, "SELECT closed_at FROM terminals")[0]["closed_at"] is not None)
+    cx = db.connect(core["data"] / "board.db")
+    cx.execute("UPDATE requests SET status = 'queued', claimed_by = NULL WHERE id = ?", (opened["id"],))
+    cx.close()
+    for kinds in (None, ["terminal.open"]):
+        r = c.post("/api/requests/claim", headers=core["mac"], json={"kinds": kinds, "machine": "studio"})
+        assert r.status_code == 200 and (r.json() or {}).get("kind") != "terminal.open"
+
+
+def test_a_node_not_bound_to_the_machine_gets_no_terminal_jobs(core):
+    """B4: in MB_NODE_BINDING's log mode a node may say it's another machine; it still gets none of that
+    machine's terminals or answers."""
+    c, james = core["c"], core["james"]
+    impostor = make_token(core["data"], "nixos", "agent")
+    c.post("/api/agent/resident", headers=impostor, json={"machine": "nixos", "sessions": []})   # bound to nixos
+    key, _ = sealed_key()
+    with stream(c, impostor, NODE):                              # says it's studio
+        r = c.post("/v1/workspaces/ws_1/terminals", headers=james,
+                   json={"machine": "studio", "kind": "shell", "cols": 80, "rows": 24, "sealed_key": key})
+        assert r.status_code == 409
+        r = c.post("/v1/node/questions", headers=impostor, json={
+            "handle": "scene", "thread": core["n"], "pane": "p1", "kind": "question", "text": "?",
+            "options": OPTIONS, "machine": "studio"})
+        assert r.status_code == 403
+
+
+def test_machines_belong_to_their_nodes_workspace(core):
+    """B6: another workspace's owner neither sees studio nor opens a terminal on it."""
+    c = core["c"]
+    _, machine = sealed_key()
+    public = base64.b64encode(machine.public_key().public_bytes_raw()).decode()
+    c.put("/api/agent/machine-key", headers=core["mac"], json={"machine": "studio", "public_key": public})
+    acme = make_token(core["data"], "acme", "member", "human")
+    cx = db.connect(core["data"] / "board.db")
+    cx.execute("INSERT INTO workspaces (id, slug, name, created_at) VALUES (2, 'acme', 'Acme', 0)")
+    cx.execute("UPDATE workspace_members SET workspace_id = 2, role = 'owner' WHERE member_id = "
+               "(SELECT id FROM members WHERE handle = 'acme')")
+    cx.close()
+    device(core["data"], "acme")
+    assert [m["machine"] for m in c.get("/v1/workspaces/ws_1/machines", headers=core["james"]).json()] == ["studio"]
+    assert c.get("/v1/workspaces/ws_2/machines", headers=acme).json() == []
+    fp = c.get("/v1/workspaces/ws_1/machines", headers=core["james"]).json()[0]["fingerprint"]
+    assert c.post("/v1/workspaces/ws_2/machines/studio/approve", headers=acme, json={"fingerprint": fp}).status_code == 404
+    key, _ = sealed_key()
+    with stream(c, core["mac"], NODE):
+        r = c.post("/v1/workspaces/ws_2/terminals", headers=acme,
+                   json={"machine": "studio", "kind": "shell", "cols": 80, "rows": 24, "sealed_key": key})
+        assert r.status_code == 409
+
+
+def test_frames_go_only_to_the_app_that_opened_it(core):
+    """A terminal is its opening app's (the only one with its key), not every app of its person's; and
+    an id that isn't ASCII digits is dropped, not a crash."""
+    c, james = core["c"], core["james"]
+    mac_app = pair_from(c, james, "Mac app")
+    key, _ = sealed_key()
+    with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as phone, stream(c, mac_app, APP) as other:
+        tid = c.post("/v1/workspaces/ws_1/terminals", headers=james,
+                     json={"machine": "studio", "kind": "shell", "cols": 80, "rows": 24, "sealed_key": key}).json()["id"]
+        next_of(node, "command")
+        other.send_json({"t": "term", "id": tid, "seq": 0, "data": "AAAA"})        # his, but not the opener: dropped
+        other.send_json({"t": "term", "id": "term_\u00b2", "seq": 0, "data": "AAAA"})
+        other.send_json({"t": "term_ctl", "id": "term_\u00b2", "op": "close"})
+        phone.send_json({"t": "term", "id": tid, "seq": 0, "data": "BBBB"})
+        assert next_of(node, "term")["data"] == "BBBB"
+        node.send_json({"t": "term", "id": tid, "seq": 0, "data": "CCCC"})
+        assert next_of(phone, "term")["data"] == "CCCC"
+        other.send_json({"t": "call", "id": 7, "method": "GET", "path": "/v1/me"})
+        assert next_of(other, "reply", "term")["t"] == "reply"                     # alive, and sent no frame
+        node.send_json({"t": "term", "id": "term_\u00b2", "seq": 1, "data": "x"})
+        node.send_json({"t": "call", "id": 8, "method": "GET", "path": "/v1/node/me"})
+        assert next_of(node, "reply")["id"] == 8                                   # the node's stream too
+
+
+@pytest.fixture
+def short(monkeypatch):
+    monkeypatch.setattr(terminals, "SWEEP_SECONDS", 0.05)
+    monkeypatch.setattr(terminals, "MAX_SECONDS", 0.5)
+
+
+def test_a_terminal_closes_after_its_longest_life(short, core):
+    c, james = core["c"], core["james"]
+    key, _ = sealed_key()
+    with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
+        tid = c.post("/v1/workspaces/ws_1/terminals", headers=james,
+                     json={"machine": "studio", "kind": "shell", "cols": 80, "rows": 24, "sealed_key": key}).json()["id"]
+        next_of(node, "command")
+        app.send_json({"t": "term", "id": tid, "seq": 0, "data": "AAAA"})     # busy, but not forever
+        close = {"t": "term_ctl", "id": tid, "op": "close", "reason": "too long"}
+        assert next_of(node, "term_ctl") == close and next_of(app, "term_ctl") == close
+
+
+def test_a_deleted_card_cant_be_answered(core):
+    c, james = core["c"], core["james"]
+    with stream(c, core["mac"], NODE):
+        made = ask(core).json()
+        cx = db.connect(core["data"] / "board.db")
+        cx.execute("UPDATE messages SET deleted = 1 WHERE id = ?", (int(made["post"][5:]),))
+        cx.close()
+        assert c.post(f"/v1/workspaces/ws_1/questions/{made['id']}/answer", headers=james,
+                      json={"key": "1"}).status_code == 409

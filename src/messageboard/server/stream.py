@@ -24,7 +24,7 @@ import httpx
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from .. import __version__
-from . import board, db, otel, terminals
+from . import audit, board, db, node_binding, otel, terminals
 from .v1 import events as v1_events
 
 log = logging.getLogger("messageboard.stream")
@@ -58,6 +58,8 @@ class Node:
     since: float = field(default_factory=db.now)
     last_seen: float = field(default_factory=db.now)
     send: Callable[[dict], Awaitable[None]] | None = field(default=None, repr=False)   # a frame to it (terminals)
+    bound: bool = False                 # its token is bound to `machine` (node_binding.py): terminals need that
+    workspace_id: int | None = None     # its token's workspace: a terminal's jobs go only to a node of the same
 
     def out(self) -> dict:
         return {"node": self.name, "machine": self.machine, "version": self.version, "via": "stream",
@@ -76,6 +78,7 @@ class App:
     since: float = field(default_factory=db.now)
     last_seen: float = field(default_factory=db.now)
     send: Callable[[dict], Awaitable[None]] | None = field(default=None, repr=False)
+    token_id: int | None = None         # which app it is: a terminal's frames go only to the app that opened it
 
 
 class Streams:
@@ -102,6 +105,12 @@ class Streams:
 
     def list(self) -> list[dict]:
         return [n.out() for n in sorted(self.nodes.values(), key=lambda n: (n.machine or "", n.name))]
+
+    def takes(self, machine: str | None, kind: str, workspace_id: int) -> bool:
+        """A node on this machine takes this kind of terminal job: bound to the machine, and the workspace's
+        (security review 2026-10-07, B4 and B6)."""
+        return any(n.machine == machine and n.bound and n.workspace_id == workspace_id and kind in n.kinds
+                   for n in list(self.nodes.values()))
 
     def kinds_on(self, machine: str | None) -> set[str]:
         """The request kinds a stream node on this machine has taken over: core gives those to it alone,
@@ -133,8 +142,12 @@ def _event(e) -> dict:
     return {"t": "event", "cursor": e.cursor, "type": e.type, "data": data}
 
 
-def _claim_sql(kinds: list[str], machine: str | None) -> tuple[str, list]:
-    """The same choice POST /api/requests/claim makes: queued, of these kinds, for this machine or any."""
+TERMINAL_KINDS_SQL = "(substr(kind, 1, 9) = 'terminal.' OR substr(kind, 1, 8) = 'session.')"
+
+
+def _claim_sql(kinds: list[str], machine: str | None, workspace_id: int | None = None) -> tuple[str, list]:
+    """The same choice POST /api/requests/claim makes: queued, of these kinds, for this machine or any; a
+    terminal's (terminals.CORE_KINDS) only for this machine and workspace."""
     where = f"status = 'queued' AND kind IN ({','.join('?' * len(kinds))})"
     args: list = list(kinds)
     if machine:
@@ -142,6 +155,9 @@ def _claim_sql(kinds: list[str], machine: str | None) -> tuple[str, list]:
         args.append(machine)
     else:
         where += " AND machine IS NULL"
+    if any(k.startswith(terminals.CORE_KINDS) for k in kinds):
+        where += f" AND (NOT {TERMINAL_KINDS_SQL} OR (machine = ? AND workspace_id = ?))"
+        args += [machine, workspace_id]
     return where, args
 
 
@@ -317,11 +333,22 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 await send({"t": "error", "error": why})
                 await ws.close(code=4403)
                 return
+        def standing() -> tuple[bool, int]:
+            """Whether its token is bound to the machine it named, strictly (not MB_NODE_BINDING's log
+            mode), and its workspace: what a node needs to be given a terminal's jobs."""
+            conn = db.connect(db_path)
+            try:
+                bound = bool(hello.get("machine")) and \
+                    node_binding.machine_of(conn, p.token_id) == str(hello["machine"])[:64]
+                return bound, audit.workspace_of(conn, p.member_id)
+            finally:
+                conn.close()
+        bound, workspace_id = await asyncio.to_thread(standing)
         node = Node(conn_id=conn_id, name=str(hello.get("node") or p.name)[:64],
                     machine=(str(hello["machine"])[:64] if hello.get("machine") else None),
                     version=str(hello.get("version") or "")[:32], protocol=hello["protocol"],
                     kinds=_kinds(hello.get("kinds")), token_name=p.name, extensions=_extensions(hello.get("extensions")),
-                    send=send)
+                    send=send, bound=bound, workspace_id=workspace_id)
         streams.nodes[conn_id] = node
         otel.connected("node", 1)
         await send({"t": "welcome", "protocol": PROTOCOL, "core": __version__, "node": node.name,
@@ -352,9 +379,11 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     conn.close()
 
             def claim() -> dict | None:
-                if not node.kinds:
+                # a terminal's jobs only for a node whose token is bound to its machine (B4)
+                kinds = [k for k in node.kinds if node.bound or not k.startswith(terminals.CORE_KINDS)]
+                if not kinds:
                     return None
-                where, args = _claim_sql(node.kinds, node.machine)
+                where, args = _claim_sql(kinds, node.machine, node.workspace_id)
                 conn = db.connect(db_path)
                 try:
                     with db.transaction(conn):
@@ -468,7 +497,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
         workspaces pushed from its cursor (`after`), then as they happen. Far behind: a `gap`, so it
         reloads rather than replay everything. No commands, whatever it says it takes."""
         app_conn = App(conn_id=conn_id, name=str(hello.get("app") or p.name)[:64], member_id=p.member_id, token_name=p.name,
-                       version=str(hello.get("version") or "")[:32], send=send)
+                       version=str(hello.get("version") or "")[:32], send=send, token_id=p.token_id)
 
         spaces: list[int] = []               # its person's workspaces, as of the last batch
 
@@ -489,7 +518,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             after = -1
         _, start, _ = await asyncio.to_thread(batch, None)
         streams.apps[conn_id] = app_conn
-        streams.terminals.app_back(p.member_id)      # its person's terminals have an app again
+        streams.terminals.app_back(p.token_id)       # its terminals have their app again
         otel.connected("app", 1)
         await send({"t": "welcome", "protocol": PROTOCOL, "core": __version__, "app": app_conn.name,
                     "cursor": f"evt_{start}", "ping": PING_SECONDS})
@@ -550,7 +579,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             gone.closed = True
             pusher.cancel()
             streams.apps.pop(conn_id, None)          # its calls in flight finish, as a node's do
-            streams.terminals.app_left(p.member_id)  # its person's last app gone: their terminals close soon
+            streams.terminals.app_left(p.token_id)   # its last stream gone: its terminals close soon
             otel.connected("app", -1)
             log.info("stream: app %s disconnected", app_conn.name)
 

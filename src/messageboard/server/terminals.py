@@ -23,6 +23,8 @@ import base64
 import binascii
 import json
 import logging
+import re
+import threading
 import time
 from dataclasses import dataclass
 
@@ -39,11 +41,16 @@ SEALED_KEY_BYTES = 32 + 12 + 32 + 16      # the vault's v1 seal of a 32-byte key
 IDLE_SECONDS = 15 * 60                    # no frame either way for this long: closed (the node counts the same)
 APP_GRACE_SECONDS = 30                    # the opener's apps all gone this long: closed (a phone's blip isn't)
 UNTAKEN_SECONDS = 60                      # no node took terminal.open by then: closed
+MAX_SECONDS = 8 * 3600                    # whatever happens, closed after this long (the node's limit too)
 SWEEP_SECONDS = 10
 OPEN_PER_PERSON = 8
 MAX_OPTIONS = 12
 APP_OPS = ("resize", "keys", "close")     # what an app may send about a terminal
 NODE_OPS = ("opened", "closed", "close")  # and a node
+NUMBER = re.compile(r"[0-9]{1,18}")       # ids' numbers: ASCII digits only ("²" is a digit to str.isdigit)
+OPTION_KEY = re.compile(r"[\x20-\x7e]{1,16}")    # typed into a pane: printable ASCII, never a control key
+PANE = re.compile(r"[A-Za-z0-9:._-]{1,128}")
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")    # shown, never obeyed: no escapes in a card
 
 
 class Refused(Exception):
@@ -65,7 +72,7 @@ def thread_number(value) -> int | None:
         return value
     if isinstance(value, str):
         n = value.removeprefix("thr_")
-        return int(n) if n.isdigit() else None
+        return int(n) if NUMBER.fullmatch(n) else None
     return None
 
 
@@ -95,11 +102,18 @@ def on_machine(conn, agent, machine: str) -> bool:
                         (machine, agent["handle"])).fetchone() is not None
 
 
+def clean_text(text: str) -> str:
+    """A pane's words as a card shows them: no control characters but new lines and tabs."""
+    return CONTROL.sub("", text)
+
+
 def clean_options(options) -> list[dict]:
     out, keys = [], set()
     for o in options or []:
-        key, label = str(o.get("key") or "").strip()[:16], " ".join(str(o.get("label") or "").split())[:200]
-        if not key or not label or key in keys:
+        key, label = str(o.get("key") or ""), " ".join(clean_text(str(o.get("label") or "")).split())[:200]
+        if not OPTION_KEY.fullmatch(key):
+            raise Refused(400, "invalid_request", "options: a key is 1 to 16 printable ASCII characters")
+        if not label or key in keys:
             raise Refused(400, "invalid_request", "options: each needs a key and a label, and keys differ")
         keys.add(key)
         out.append({"key": key, "label": label})
@@ -159,6 +173,8 @@ def answer(conn, q, key: str, p, workspace_id: int) -> int:
     key into the pane. Returns the command's request id."""
     if key not in {o["key"] for o in db.loads(q["options"], [])}:
         raise Refused(400, "invalid_request", "key: one of the question's options")
+    if conn.execute("SELECT 1 FROM messages WHERE id = ? AND deleted = 0", (q["message_id"],)).fetchone() is None:
+        raise Refused(409, "conflict", "that question's card was deleted")
     t = db.now()
     with db.transaction(conn):
         if not conn.execute("""UPDATE questions SET state = 'answered', answer = ?, answered_by = ?, answered_at = ?,
@@ -214,9 +230,13 @@ def target_of(kind: str, handle: str | None, thread: int | None, folder: str | N
 
 def open_terminal(conn, *, p, workspace_id: int, machine: str, kind: str, handle: str | None, thread: int | None,
                   folder: str | None, cols: int, rows: int, sealed_key: str) -> tuple[int, int, float]:
-    """The record and the node's command: (terminal id, request id, opened at)."""
+    """The record and the node's command: (terminal id, request id, opened at). At most OPEN_PER_PERSON
+    open at once, counted under the transaction's writer lock, so two opens at once can't both pass."""
     t = db.now()
     with db.transaction(conn):
+        if conn.execute("SELECT COUNT(*) FROM terminals WHERE member_id = ? AND closed_at IS NULL",
+                        (p.member_id,)).fetchone()[0] >= OPEN_PER_PERSON:
+            raise Refused(429, "rate_limited", f"at most {OPEN_PER_PERSON} terminals open at once: close one")
         tid, = conn.execute("""INSERT INTO terminals (workspace_id, member_id, token_id, machine, kind, handle, thread,
                                                       folder, opened_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                             (workspace_id, p.member_id, getattr(p, "token_id", None), machine, kind, handle, thread,
@@ -266,6 +286,7 @@ class Live:
     """A terminal open now, as the relay holds it."""
     id: int
     member_id: int
+    token_id: int | None              # the app that opened it: the only one with its key
     machine: str
     request_id: int
     opened: float                     # monotonic, as are the others
@@ -273,7 +294,7 @@ class Live:
     node: str | None = None           # the node stream (its connection id) that was sent terminal.open
     up: int = 0                       # bytes app → node
     down: int = 0                     # bytes node → app
-    apps_left: float | None = None    # when the opener's last app left the stream
+    apps_left: float | None = None    # when the opening app left the stream
 
 
 def _bytes(data: str) -> int:
@@ -282,7 +303,7 @@ def _bytes(data: str) -> int:
 
 
 def _id(value) -> int | None:
-    if isinstance(value, str) and value.startswith("term_") and value[5:].isdigit():
+    if isinstance(value, str) and value.startswith("term_") and NUMBER.fullmatch(value[5:]):
         return int(value[5:])
     return None
 
@@ -318,40 +339,41 @@ def frame(msg: dict, ops: tuple[str, ...]) -> tuple[int, dict] | None:
 
 
 class Relay:
-    """Terminals open now and the streams they're between: each frame from the opener's apps goes to the
-    node that holds the terminal, and each from that node to the opener's apps. In this process's memory
-    only: core runs one. (Terminals are added from a route's worker thread, so every look at them copies
-    the list first.)"""
+    """Terminals open now and the streams they're between: each frame from the app that opened one (its
+    token's streams) goes to the node that holds it, and each from that node to that app. In this
+    process's memory only: core runs one. (Terminals are added from a route's worker thread: `add` and
+    `took` share a lock, and every look at them copies the list first.)"""
 
     def __init__(self, streams, db_path):
         self.streams = streams
         self.db_path = db_path
         self.live: dict[int, Live] = {}
         self.taken: dict[int, str] = {}       # terminal.open sent to a node before its terminal was added
+        self.lock = threading.Lock()
         self.loop: asyncio.AbstractEventLoop | None = None
 
-    def add(self, tid: int, member_id: int, machine: str, request_id: int) -> None:
+    def add(self, tid: int, member_id: int, token_id: int | None, machine: str, request_id: int) -> None:
         now = time.monotonic()
-        self.live[tid] = Live(tid, member_id, machine, request_id, now, now, node=self.taken.pop(tid, None))
-
-    def open_for(self, member_id: int) -> int:
-        return sum(1 for t in list(self.live.values()) if t.member_id == member_id)
+        with self.lock:
+            self.live[tid] = Live(tid, member_id, token_id, machine, request_id, now, now,
+                                  node=self.taken.pop(tid, None))
 
     def took(self, params: dict, conn_id: str) -> None:
         """A node stream was sent terminal.open: that node holds the terminal now."""
         tid = _id(params.get("terminal"))
         if tid is None:
             return
-        if tid in self.live:
-            self.live[tid].node = conn_id
-        else:
-            self.taken[tid] = conn_id
+        with self.lock:
+            if tid in self.live:
+                self.live[tid].node = conn_id
+            else:
+                self.taken[tid] = conn_id
 
-    def _apps(self, member_id: int) -> list:
-        return [a for a in list(self.streams.apps.values()) if a.member_id == member_id]
+    def _apps(self, token_id: int | None) -> list:
+        return [a for a in list(self.streams.apps.values()) if token_id is not None and a.token_id == token_id]
 
     async def _to_apps(self, t: Live, out: dict) -> None:
-        for a in self._apps(t.member_id):
+        for a in self._apps(t.token_id):
             if a.send is not None:
                 await a.send(out)
 
@@ -363,15 +385,16 @@ class Relay:
     async def from_app(self, app, msg: dict) -> None:
         got = frame(msg, APP_OPS)
         t = self.live.get(got[0]) if got else None
-        if t is None or t.member_id != app.member_id:
-            return                        # not a terminal this person opened: dropped
+        if t is None or t.token_id is None or app.token_id != t.token_id:
+            return                        # not a terminal this app opened: dropped
         out = got[1]
         t.seen = time.monotonic()
         if out["t"] == "term":
             t.up += _bytes(out["data"])
         await self._to_node(t, out)
         if out.get("op") == "close":
-            await self.close(t, out["reason"] or "closed in the app", apps={**out, "op": "closed"})
+            reason = out["reason"] or "closed in the app"
+            await self.close(t, reason, apps={**out, "op": "closed", "reason": reason})
 
     async def from_node(self, node, msg: dict) -> None:
         got = frame(msg, NODE_OPS)
@@ -421,24 +444,26 @@ class Relay:
             await self.close(t, "node gone", apps={"t": "term_ctl", "id": f"term_{t.id}", "op": "closed",
                                                     "reason": "node gone"})
 
-    def app_left(self, member_id: int) -> None:
-        if not self._apps(member_id):
+    def app_left(self, token_id: int | None) -> None:
+        """One of an app's streams closed: if it has none left, its terminals close soon."""
+        if not self._apps(token_id):
             now = time.monotonic()
             for t in list(self.live.values()):
-                if t.member_id == member_id and t.apps_left is None:
+                if t.token_id == token_id and t.apps_left is None:
                     t.apps_left = now
 
-    def app_back(self, member_id: int) -> None:
+    def app_back(self, token_id: int | None) -> None:
         for t in list(self.live.values()):
-            if t.member_id == member_id:
+            if t.token_id == token_id:
                 t.apps_left = None
 
     async def sweep_once(self) -> None:
         now = time.monotonic()
         for t in list(self.live.values()):
             ctl = {"t": "term_ctl", "id": f"term_{t.id}", "op": "close"}
-            if now - t.seen >= IDLE_SECONDS:
-                await self.close(t, "idle", node={**ctl, "reason": "idle"}, apps={**ctl, "reason": "idle"})
+            if now - t.seen >= IDLE_SECONDS or now - t.opened >= MAX_SECONDS:
+                why = "idle" if now - t.seen >= IDLE_SECONDS else "too long"
+                await self.close(t, why, node={**ctl, "reason": why}, apps={**ctl, "reason": why})
             elif t.apps_left is not None and now - t.apps_left >= APP_GRACE_SECONDS:
                 await self.close(t, "app gone", node={**ctl, "reason": "app gone"})
             elif t.node is None and now - t.opened >= UNTAKEN_SECONDS:

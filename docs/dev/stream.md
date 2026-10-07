@@ -188,16 +188,18 @@ its bytes go on the stream, both ways, as frames core relays without opening:
 {"t": "term_ctl", "id": "term_7", "op": "resize", "cols": 100, "rows": 30}
 ```
 
-- **Relayed by id:** from the opener's apps to the node that was sent the terminal's `terminal.open`,
-  and from that node to every app of the opener on the stream. A frame for an id its sender doesn't
+- **Relayed by id:** from the app that opened the terminal (its token's streams) to the node that was
+  sent its `terminal.open`, and from that node back to that app. A frame for an id its sender doesn't
   hold is dropped, as is one that isn't well formed or an op from the wrong side (`resize` and `keys`
   are an app's, `opened` and `closed` a node's, `close` either's).
+- **Only a node bound to the machine:** a terminal's jobs go to a node whose token is bound to the
+  request's machine (strictly, whatever `MB_NODE_BINDING` says) and is in the request's workspace.
 - **Never opened, kept or logged:** core passes on only the fields above. The key was sealed to the
   machine in the app, so core couldn't open them if it tried. A frame is still at most 1 MiB.
 - **Closed by core** after 15 idle minutes (`close {reason: "idle"}` to both), when the node's stream
-  drops (`closed {reason: "node gone"}` to the apps), and 30 s after the opener's last app has left
-  (`close {reason: "app gone"}` to the node). On a reconnect, core never sends a node
-  `terminal.open` again.
+  drops (`closed {reason: "node gone"}` to the apps), 30 s after the opening app has left
+  (`close {reason: "app gone"}` to the node), and 8 hours after it opened (`close {reason: "too long"}`).
+  On a reconnect, core never sends a node `terminal.open` again.
 
 ## Which nodes are on it
 
