@@ -215,6 +215,14 @@ class PostOut(BaseModel):
                                                           "draw it as a card with Add it")
     chart: dict | None = Field(None, description="a chart post's spec (charts.md)")
     machine: str | None = Field(None, description="the computer an agent posted from")
+    extension: dict | None = Field(None, description="an extension's answer (MB-276): {id, name, command, machine, "
+                                                     "asked_by, status: running | done | failed, error?, problems?, "
+                                                     "tapped_by?, tapped?}")
+    blocks: list[dict] | None = Field(None, description="what to draw in place of `text` (MB-276): text {markdown}, "
+                                                        "chart {spec: chart/v1}, actions {buttons: [{title, command, "
+                                                        "params, confirm?}]}; a button is POST …/posts/{id}/actions/{n}")
+    blocks_version: int | None = Field(None, description="the blocks' version: an app that knows an older one draws "
+                                                         "`text`")
 
 
 class LastPostOut(BaseModel):
@@ -949,6 +957,7 @@ class CommandArgOut(BaseModel):
     choices: list[str] | None = None
     prefixes: list[str] | None = None
     choices_by: dict | None = Field(None, description="choices that depend on an earlier argument: {arg, values}")
+    verbs: list[str] | None = Field(None, description="an extension's command: only after these verbs")
 
 
 class CommandOut(BaseModel):
@@ -959,6 +968,9 @@ class CommandOut(BaseModel):
     args: list[CommandArgOut] = []
     private: bool = Field(False, description="never posted: send it to POST …/commands/run, and show the answer "
                                               "to the person who ran it only (MB-224: /member, /token, /machine, /pair)")
+    extension: str | None = Field(None, description="an extension's own commands (MB-276): its id. Posted like any "
+                                                    "command; its machine answers in the thread")
+    verbs: list[dict] | None = Field(None, description="an extension's: each verb (the first argument) and what it does")
 
 
 class CommandRun(BaseModel):

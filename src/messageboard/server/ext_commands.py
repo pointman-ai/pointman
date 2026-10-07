@@ -1,0 +1,290 @@
+"""Extensions' own slash commands, and the posts they answer with (MB-276; James, thread 649 [3935]–[3962]:
+community extensions plug into the apps, all of it in the extension; the shape agreed with loupe in [3966],
+[3970]).
+
+- **In the "/" menu:** one entry per extension that's on a machine of the workspace (as its node last
+  reported, node health) and has commands with a `slash` verb: `/rota usage`. The verb comes first, then
+  the command's params in their schema's order, then `machine` when it's on more than one.
+- **From a thread:** `/rota usage` makes a job of that command on the machine, and a post there from the
+  machine, its meta's `extension` saying which, the command, who asked and how it's going. The extension
+  answers `{text, blocks}`: core puts both on the post, `text` for agents and older apps, `blocks` for the
+  apps to draw (`blocks_version`). An answer with a chart is a chart post too (its first chart), so apps
+  that don't draw blocks yet show it.
+- **Blocks** (BLOCKS_VERSION 1): `text` (markdown), `chart` (a chart/v1 spec, checked as post_chart's) and
+  `actions` (buttons, each a command of the same extension with its params). A tap runs it as the person
+  on the same machine, and its answer replaces the post's blocks (`tap`). A block that doesn't check is
+  left out, and the post says why, so an extension's author sees it. An answer with a chart is a chart
+  post too (its first), so apps that don't draw blocks yet show it.
+- **Commands as jobs:** an extension from its own repo is in the catalogue, not core's folder; its commands
+  are request kinds as core's own are (`kinds`). Answers never @mention anyone: the post is only updated.
+"""
+
+from __future__ import annotations
+
+import re
+import shlex
+
+from jsonschema import Draft202012Validator
+
+from . import board, charts, db, extension_releases
+
+BLOCKS_VERSION = 1
+MAX_BLOCKS = 20
+MAX_BUTTONS = 6
+MAX_TEXT = 8000                  # characters of an answer's text, and of a text block
+COMMAND = re.compile(r"/([a-z][a-z0-9_]{1,31})(?:\s+(.*))?", re.S)
+
+
+def manifests(registry, conn, workspace_id: int) -> dict:
+    """Every extension the workspace can have: core's own and those from their own repos."""
+    return {i: m for i, (m, _) in extension_releases.manifests(registry, conn, workspace_id=workspace_id).items()}
+
+
+def kinds(registry, conn, workspace_id: int) -> set[str]:
+    """Every command an extension of the workspace's has: what a job may be."""
+    return {c.kind for m in manifests(registry, conn, workspace_id).values() for c in m.commands}
+
+
+def machines_with(conn, workspace_id: int, ext_id: str) -> list[str]:
+    """The machines whose node last reported the extension installed (node health)."""
+    rows = conn.execute("SELECT machine, parts FROM node_health WHERE workspace_id = ? ORDER BY machine",
+                        (workspace_id,)).fetchall()
+    return [r["machine"] for r in rows
+            if any(isinstance(x, dict) and x.get("id") == f"extension/{ext_id}" for x in db.loads(r["parts"], []) or [])]
+
+
+def machine_member(conn, machine: str) -> int | None:
+    """The member a machine's node posts as (@mac): its node token's, as bound (node_binding)."""
+    row = conn.execute("""SELECT t.member_id FROM node_machines n JOIN tokens t ON t.id = n.token_id
+                          WHERE n.machine = ? AND t.member_id IS NOT NULL ORDER BY n.bound_at DESC LIMIT 1""",
+                       (machine,)).fetchone()
+    return row[0] if row else None
+
+
+# ---------------------------------------------------------------- the "/" menu
+
+def listing(registry, conn, workspace_id: int) -> list[dict]:
+    out = []
+    for ext_id, m in sorted(manifests(registry, conn, workspace_id).items()):
+        verbs = [c for c in m.commands if c.slash]
+        machines = machines_with(conn, workspace_id, ext_id) if verbs else []
+        if not machines:
+            continue
+        args: list[dict] = [{"name": "verb", "choices": [c.slash for c in verbs]}]
+        params: dict[str, dict] = {}
+        for c in verbs:
+            required = set(c.params.get("required") or [])
+            for name, prop in (c.params.get("properties") or {}).items():
+                a = params.setdefault(name, {"name": name, "optional": True, "verbs": []})
+                a["verbs"].append(c.slash)
+                a["optional"] = a["optional"] and name not in required
+                if isinstance(prop.get("enum"), list):
+                    a["choices"] = [str(x) for x in prop["enum"]]
+                if prop.get("description"):
+                    a.setdefault("hint", str(prop["description"])[:120])
+        args += params.values()
+        if len(machines) > 1:
+            args.append({"name": "machine", "optional": True, "choices": machines,
+                         "hint": f"where it runs (it's on {', '.join(machines)})"})
+        out.append({"name": ext_id, "usage": f"/{ext_id} <{'|'.join(c.slash for c in verbs)}> …",
+                    "summary": f"{m.extension.name}: {m.extension.summary}", "extension": ext_id,
+                    "verbs": [{"name": c.slash, "summary": c.summary or c.title} for c in verbs], "args": args})
+    return out
+
+
+# ---------------------------------------------------------------- running one from a thread
+
+def parse(text: str) -> tuple[str, list[str]] | None:
+    m = COMMAND.fullmatch((text or "").strip())
+    if m is None:
+        return None
+    rest = m.group(2) or ""
+    try:
+        words = shlex.split(rest)
+    except ValueError:           # an unclosed quote: words as typed
+        words = rest.split()
+    return m.group(1), words
+
+
+def _params(ext_id: str, cmd, words: list[str]) -> dict:
+    """Words as the command's params: `name=value`, or in the order its schema lists them (the last
+    takes the rest). Numbers and booleans as the schema says."""
+    props = cmd.params.get("properties") or {}
+    names, params, loose = list(props), {}, []
+    for w in words:
+        key, eq, value = w.partition("=")
+        if eq and key in props:
+            params[key] = value
+        else:
+            loose.append(w)
+    free = [n for n in names if n not in params]
+    for i, w in enumerate(loose):
+        if i >= len(free):
+            raise board.BoardError(f"/{ext_id} {cmd.slash} takes {', '.join(names) or 'nothing'}: "
+                                   f"{' '.join(loose[i:])!r} is extra")
+        params[free[i]] = " ".join(loose[i:]) if i == len(free) - 1 else w
+        if i == len(free) - 1:
+            break
+    for name, value in list(params.items()):
+        kind = (props.get(name) or {}).get("type")
+        try:
+            if kind == "integer":
+                params[name] = int(value)
+            elif kind == "number":
+                params[name] = float(value)
+            elif kind == "boolean":
+                params[name] = str(value).lower() in ("1", "true", "yes", "on")
+        except ValueError:
+            raise board.BoardError(f"/{ext_id} {cmd.slash}: {name} is a {kind}, not {value!r}") from None
+    errors = list(Draft202012Validator(cmd.params).iter_errors(params))
+    if errors:
+        raise board.BoardError(f"/{ext_id} {cmd.slash}: {errors[0].message}")
+    return params
+
+
+def _request(conn, kind: str, params: dict, p, machine: str, workspace_id: int, post_id: int) -> int:
+    t = db.now()
+    return conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+                                                 created_at, updated_at, post_id)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                        (kind, db.dumps(params), p.handle, p.member_id, machine, workspace_id, t, t,
+                         post_id)).fetchone()[0]
+
+
+def run(conn, registry, p, text: str, *, thread_id: int | None, channel_id: int, workspace_id: int) -> int | None:
+    """A post that's an extension's slash command runs it: returns the answer's post, or None when the
+    text isn't one (an ordinary post). Inside the caller's transaction."""
+    parsed = parse(text)
+    if parsed is None:
+        return None
+    ext_id, words = parsed
+    m = manifests(registry, conn, workspace_id).get(ext_id)
+    verbs = [c.slash for c in m.commands if c.slash] if m is not None else []
+    if not verbs:
+        return None
+    if not words or m.slash(words[0]) is None:
+        raise board.BoardError(f"/{ext_id} takes one of: {', '.join(verbs)}")
+    cmd, rest = m.slash(words[0]), words[1:]
+    machines = machines_with(conn, workspace_id, ext_id)
+    if not machines:
+        raise board.BoardError(f"{m.extension.name} isn't on any machine here: add it on one first")
+    machine = rest.pop() if rest and rest[-1] in machines else (machines[0] if len(machines) == 1 else None)
+    if machine is None:
+        raise board.BoardError(f"/{ext_id} {cmd.slash}: which machine? It's on {', '.join(machines)}")
+    params = _params(ext_id, cmd, rest)
+    meta = {"extension": {"id": ext_id, "name": m.extension.name, "command": cmd.kind, "machine": machine,
+                          "asked_by": p.handle, "status": "running", "text": text.strip()[:300]},
+            "blocks_version": BLOCKS_VERSION}
+    author = machine_member(conn, machine) or p.member_id
+    title = None if thread_id else f"{m.extension.name}: {cmd.title}"
+    mid = board.post(conn, channel_id, author, f"{m.extension.name} is working on `/{ext_id} {cmd.slash}` "
+                     f"(asked by {p.handle}).", thread_id=thread_id, meta=meta, title=title, machine=machine)
+    meta["extension"]["job"] = _request(conn, cmd.kind, params, p, machine, workspace_id, mid)
+    conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), mid))
+    return mid
+
+
+# ---------------------------------------------------------------- answers and blocks
+
+def check_blocks(blocks, m) -> tuple[list[dict], list[str]]:
+    """The blocks the apps can draw, and why any others were left out."""
+    if not isinstance(blocks, list):
+        return [], ["blocks: a list"]
+    out, problems = [], []
+    for i, b in enumerate(blocks[:MAX_BLOCKS]):
+        kind = b.get("type") if isinstance(b, dict) else None
+        if kind == "text" and isinstance(b.get("markdown"), str):
+            out.append({"type": "text", "markdown": b["markdown"][:MAX_TEXT]})
+        elif kind == "chart" and isinstance(b.get("spec"), dict):
+            try:
+                spec, _ = charts.validate_spec(b["spec"])
+                out.append({"type": "chart", "spec": spec.model_dump(mode="json")})
+            except charts.ChartError as e:
+                problems.append(f"block {i}: {e.code.value}{f' at {e.path}' if e.path else ''}: {e.message}")
+        elif kind == "actions" and isinstance(b.get("buttons"), list):
+            buttons = []
+            for j, x in enumerate(b["buttons"][:MAX_BUTTONS]):
+                x = x if isinstance(x, dict) else {}
+                cmd, params = m.command(str(x.get("command"))), x.get("params") or {}
+                if cmd is None or not str(x.get("title") or "").strip():
+                    why = "a title and one of its own commands"
+                elif not isinstance(params, dict):
+                    why = "params: an object"
+                else:
+                    why = next((e.message for e in Draft202012Validator(cmd.params).iter_errors(params)), None)
+                if why:
+                    problems.append(f"block {i} button {j}: {why}")
+                    continue
+                buttons.append({"title": str(x["title"]).strip()[:40], "command": cmd.kind, "params": params,
+                                **({"confirm": str(x["confirm"])[:200]} if x.get("confirm") else {})})
+            if buttons:
+                out.append({"type": "actions", "buttons": buttons})
+        else:
+            problems.append(f"block {i}: a text, chart or actions block")
+    if len(blocks) > MAX_BLOCKS:
+        problems.append(f"only the first {MAX_BLOCKS} blocks")
+    return out, problems
+
+
+def on_done(conn, registry, request, status: str, result, message: str | None) -> None:
+    """A job that answers a post (an extension's slash command, or a tap on one of its buttons) has
+    finished: the post shows its answer, or why there's none."""
+    row = conn.execute("SELECT * FROM messages WHERE id = ?", (request["post_id"],)).fetchone()
+    if row is None or row["deleted"]:
+        return
+    meta = db.loads(row["meta"], {}) or {}
+    ext = meta.get("extension") or {}
+    if ext.get("job") != request["id"]:
+        return                       # a later tap owns the post now
+    m = manifests(registry, conn, request["workspace_id"]).get(ext.get("id"))
+    body = row["body"]
+    if status == "done" and m is not None:
+        answer = result if isinstance(result, dict) else {"text": str(result or "")}
+        blocks, problems = check_blocks(answer.get("blocks") or [], m)
+        text = str(answer.get("text") or "").strip()[:MAX_TEXT]
+        body = text or "\n\n".join(b["markdown"] for b in blocks if b["type"] == "text") or \
+            f"{ext.get('name')} answered `{ext.get('command')}`."
+        meta["blocks"], ext["status"] = blocks, "done"
+        ext.pop("error", None)
+        if problems:
+            ext["problems"] = problems[:10]
+        else:
+            ext.pop("problems", None)
+    else:
+        why = (message or ("not an extension here any more" if m is None else status))[:500]
+        ext["status"], ext["error"] = "failed", why
+        if not meta.get("blocks"):   # a first answer that failed; a failed tap keeps what was there
+            body = f"{ext.get('name')} couldn't do `/{ext.get('id')} …`: {why}"
+    meta["extension"] = ext
+    # its first chart is the post's own too: apps that don't draw blocks yet draw a chart post (James,
+    # thread 649 [3985]: /rota usage as a chart today), and agents read it as one
+    chart = next((b["spec"] for b in meta.get("blocks") or [] if b["type"] == "chart"), None)
+    if chart is not None:
+        meta["chart"] = chart
+    else:
+        meta.pop("chart", None)
+    conn.execute("UPDATE messages SET meta = ?, body = ?, kind = ?, updated_at = ? WHERE id = ?",
+                 (db.dumps(meta), body, "chart" if chart is not None else "message", db.now(), row["id"]))
+
+
+def tap(conn, registry, p, post_id: int, n: int, workspace_id: int) -> int:
+    """Button n of a post's actions (counting every actions block's buttons in order): its command runs
+    as the person who tapped it, on the post's machine, and its answer replaces the post's blocks."""
+    row = conn.execute("SELECT * FROM messages WHERE id = ?", (post_id,)).fetchone()
+    meta = (db.loads(row["meta"], {}) or {}) if row is not None and not row["deleted"] else {}
+    ext = meta.get("extension") or {}
+    buttons = [x for b in meta.get("blocks") or [] if b.get("type") == "actions" for x in b.get("buttons") or []]
+    if not ext or not 0 <= n < len(buttons):
+        raise board.BoardError("no such button on that post")
+    if ext.get("status") == "running":
+        raise board.BoardError(f"{ext.get('name')} is still answering: try again when it's done")
+    m = manifests(registry, conn, workspace_id).get(ext.get("id"))
+    button = buttons[n]
+    cmd = m.command(button["command"]) if m is not None else None
+    if cmd is None:
+        raise board.BoardError(f"{ext.get('name')} no longer has {button['command']}")
+    ext["job"] = _request(conn, cmd.kind, button.get("params") or {}, p, ext["machine"], workspace_id, post_id)
+    ext.update(status="running", tapped_by=p.handle, tapped=button["title"])
+    meta["extension"] = ext
+    conn.execute("UPDATE messages SET meta = ?, updated_at = ? WHERE id = ?", (db.dumps(meta), db.now(), post_id))
+    return ext["job"]

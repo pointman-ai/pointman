@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_registry, api_usage, audit, avatars, board, commands, db, decisions, design, docs, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, node_binding, oauth, otel, pg, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, thread_status, usage, v1, vault, waking
+from . import admin, agent_registry, api_usage, audit, avatars, board, commands, db, decisions, design, docs, ext_commands, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, node_binding, oauth, otel, pg, pins, push, registry, routing, schema, search, sessions, skill, spawning, splits, stream, telemetry, thread_status, usage, v1, vault, waking
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
 from .storage import BlobCache, from_env
@@ -1822,6 +1822,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             with db.transaction(conn):
                 splits.after_update(conn, rid, media_url)
         row = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
+        if r["post_id"] and body.status in ("done", "failed", "cancelled") and r["status"] != body.status:
+            # an extension's answer to a post: its slash command, or a tap on its buttons (ext_commands.py)
+            with db.transaction(conn):
+                ext_commands.on_done(conn, ctx.registry, row, body.status, body.result, body.message)
+        elif r["created_by"] == "telemetry" and body.status in ("done", "failed", "cancelled"):
+            ext_panels.on_done(conn, row, body.status, body.result)       # an extension's telemetry panel
         if r["kind"] == "spawn" and body.status == "failed" and r["status"] != "failed":
             spawning.failed(conn, row, body.message)
         if r["kind"].startswith("secret_"):

@@ -575,7 +575,8 @@ CREATE TABLE IF NOT EXISTS requests (
     member_id bigint REFERENCES members(id),
     machine text,
     workspace_id bigint NOT NULL DEFAULT 1,
-    parent_id bigint
+    parent_id bigint,
+    post_id bigint
 );
 CREATE TABLE IF NOT EXISTS agents (
     name text PRIMARY KEY,
@@ -1503,6 +1504,21 @@ BEGIN
 END $$;
 CREATE OR REPLACE TRIGGER events_work_item_run AFTER INSERT ON item_runs
     FOR EACH ROW EXECUTE FUNCTION events_work_item_run();
+-- extensions' panels on the telemetry board (ext_panels.py, MB-276): each one's latest chart, and the job
+-- asked for a fresh one
+CREATE TABLE IF NOT EXISTS extension_panels (
+    workspace_id bigint NOT NULL,
+    machine text NOT NULL,
+    ext text NOT NULL,
+    panel text NOT NULL,
+    spec text,
+    made_at double precision,
+    seen text,
+    job bigint,
+    asked_at double precision,
+    PRIMARY KEY (workspace_id, machine, ext, panel)
+);
+CREATE INDEX IF NOT EXISTS extension_panels_job ON extension_panels (job);
 CREATE TABLE IF NOT EXISTS node_health (
     workspace_id bigint NOT NULL,
     machine text NOT NULL,
@@ -1553,6 +1569,8 @@ ALTER TABLE milestones ADD COLUMN IF NOT EXISTS why text;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS body text;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS ref text;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS extra text;
+-- the post a job answers: an extension's slash command, or a tap on its buttons (ext_commands.py, MB-276)
+ALTER TABLE requests ADD COLUMN IF NOT EXISTS post_id bigint;
 CREATE TABLE IF NOT EXISTS kinds (
     workspace_id bigint NOT NULL,
     name text NOT NULL,

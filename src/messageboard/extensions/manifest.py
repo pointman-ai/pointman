@@ -131,11 +131,29 @@ class Command(_Strict):
     resumable: bool = Field(default=False, description="saves checkpoints and continues after a node restart")
     ready_when: str | None = Field(default=None, description="a status field that must be true for core to send it")
     outputs: list[OutputKind] = []
+    # its own slash command (MB-276; thread 649 [3966], [3970]): `/<extension> <slash> [params…]` in a
+    # thread runs it on the machine the extension's on, and its answer ({text, blocks}) is posted there
+    slash: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9-]{0,23}$",
+                              description="the verb of its slash command: /<extension id> <verb>")
+    summary: str | None = Field(default=None, max_length=120, description="what the slash command does, for the menu")
 
     @field_validator("params")
     @classmethod
     def _params(cls, v: dict) -> dict:
         return _schema_object(v, "params")
+
+
+class Panel(_Strict):
+    """A panel on the telemetry board (MB-276; James, thread 649 [3962]): its command answers as a slash
+    command does, and the first chart block (chart/v1, which the apps already draw) is the panel. People
+    add it to their layout like core's own (server/ext_panels.py)."""
+    id: str = Field(pattern=r"^[a-z][a-z0-9_]{1,31}$")
+    title: str = Field(min_length=1, max_length=60)
+    description: str = Field(min_length=1, max_length=200)
+    command: str = Field(description="the command whose answer's first chart block is the panel")
+    size: Literal["small", "medium", "full"] = "medium"
+    refresh: list[str] = Field(default=[], description="its events that make the panel stale (else it's asked again "
+                                                        "when it's older than a few minutes)")
 
 
 class Tool(_Strict):
@@ -283,6 +301,7 @@ class Manifest(_Strict):
     behavior: Behavior | None = None
     sessions: Sessions | None = None
     credentials: list[Credential] = []
+    panels: list[Panel] = []
 
     @property
     def service(self) -> bool:
@@ -310,8 +329,9 @@ class Manifest(_Strict):
     def _names(self) -> Manifest:
         ext = self.extension.id
         if self.run is None and (self.commands or self.tools or self.events or self.mcp or self.sessions
-                                 or self.credentials):
-            raise ValueError("commands, tools, events, an MCP server, sessions and credentials need a process: add [run]")
+                                 or self.credentials or self.panels):
+            raise ValueError("commands, tools, events, an MCP server, sessions, credentials and panels need a process: "
+                             "add [run]")
         _unique([c.id for c in self.credentials], "credentials id")
         for c in self.credentials:
             if not c.item.startswith(f"{ext}."):
@@ -334,6 +354,18 @@ class Manifest(_Strict):
         for c in self.commands:
             if c.ready_when and not re.fullmatch(r"[a-z][a-z0-9_]*", c.ready_when):
                 raise ValueError(f"{c.kind}: ready_when must name one status field")
+        verbs = [c.slash for c in self.commands if c.slash]
+        _unique(verbs, "slash verb")
+        if "add" in verbs and self.credentials:
+            # the apps' own /<extension> add opens its [[credentials]] form
+            raise ValueError("slash verb 'add' is taken by its [[credentials]] form")
+        for p in self.panels:
+            if p.command not in kinds:
+                raise ValueError(f"panel {p.id!r} shows {p.command!r}, which isn't one of its commands")
+            for e in p.refresh:
+                if e not in {x.name for x in self.events}:
+                    raise ValueError(f"panel {p.id!r} refreshes on {e!r}, which isn't one of its events")
+        _unique([p.id for p in self.panels], "panel id")
         for t in self.tools:
             if not t.name.startswith(f"{ext}_"):
                 raise ValueError(f"tool {t.name!r} must start with {ext}_")
@@ -353,6 +385,10 @@ class Manifest(_Strict):
 
     def command(self, kind: str) -> Command | None:
         return next((c for c in self.commands if c.kind == kind), None)
+
+    def slash(self, verb: str) -> Command | None:
+        """The command `/<extension> <verb>` runs."""
+        return next((c for c in self.commands if c.slash and c.slash == verb), None)
 
     def tool_specs(self) -> list[dict]:
         """MCP tool definitions for the agents granted this extension: the command's params are the

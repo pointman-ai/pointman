@@ -151,6 +151,10 @@ def test_a_release_joins_its_workspaces_catalogue_and_is_served_only_there(gh):
     assert {k: rota["source"][k] for k in ("repo", "tag", "commit")} == \
         {"repo": "pointman-ai/mb-rota", "tag": "v0.6.0", "commit": SHA}
     assert {"resolve", "blender"} <= set(catalogue(c, james))          # core's own are still there
+    # its commands are jobs as core's own are (MB-276: the apps' Swap now was refused as an unknown kind)
+    job = c.post("/v1/workspaces/ws_1/jobs", json={"kind": "rota.status", "machine": "studio"}, headers=james)
+    assert job.status_code == 201, job.text
+    assert c.post("/v1/workspaces/ws_1/jobs", json={"kind": "rota.nope"}, headers=james).status_code == 400
 
     # the package core made: its hash names it, and only what the repo's code is went in
     r = c.get("/v1/extensions/rota/package", headers=james)

@@ -13,7 +13,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, Header, Query, Request
 
 from .. import db as core_db
-from .. import splits
+from .. import ext_commands, splits
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, once
 from .models import JobOut, NewJob, Page
@@ -86,8 +86,9 @@ def new_job(body: NewJob, request: Request, idempotency_key: str | None = Header
     ctx = request.app.state.ctx
     if w.role == "guest":
         raise ApiError(403, "forbidden", "guests can't ask machines for work")
+    # an extension's commands, core's own or from its own repo (rota.status: MB-44's buttons, MB-276)
     if body.kind.startswith(HIDDEN) or (body.kind not in ctx.request_kinds
-                                        and body.kind not in ctx.registry.command_kinds()):
+                                        and body.kind not in ext_commands.kinds(ctx.registry, c, w.id)):
         raise ApiError(400, "invalid_request", f"unknown kind {body.kind!r}: see GET /v1/extensions")
 
     def make():

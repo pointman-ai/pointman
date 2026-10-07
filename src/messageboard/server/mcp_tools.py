@@ -21,7 +21,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import audit, avatars, board, charts, db, decisions, design, github_app, github_watch, mcp_access, node_binding, pins, secret_requests, sessions, spawning, splits, thread_status, vault
+from . import audit, avatars, board, charts, db, decisions, design, ext_panels, github_app, github_watch, mcp_access, node_binding, pins, secret_requests, sessions, spawning, splits, thread_status, vault
 from . import search as hybrid
 from .v1 import common as v1common
 from .v1 import items as v1items
@@ -1477,12 +1477,13 @@ def build(ctx) -> MCPServer:
         new layout: panels=[{"panel": "cpu", "size": "medium"}, ...], sizes small (a stat card),
         medium (half the width) or full; panels=[] puts the default back. The apps show it as Telemetry."""
         async with session(context) as (conn, p, url):
+            extra = ext_panels.available(registry, conn, workspace_of(conn, p).id)     # extensions' (MB-276)
             if panels is not None:
                 try:
-                    telemetry_board.set_layout(conn, panels, p.handle)
+                    telemetry_board.set_layout(conn, panels, p.handle, extra)
                 except telemetry_board.LayoutError as e:
                     raise ToolError(str(e)) from e
-            return telemetry_board.text(conn)
+            return telemetry_board.text(conn, extra)
 
     @mcp.tool()
     async def list_members(context: Context) -> str:
